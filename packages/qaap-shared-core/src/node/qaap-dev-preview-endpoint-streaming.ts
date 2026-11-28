@@ -598,7 +598,8 @@ export async function proxyWebSocketExtracted(ctx: QaapDevPreviewEndpointContext
             return;
         }
         // `localhost` keeps dev-server host checks happy regardless of loopback family.
-        const headers = buildQaapPreviewUpstreamHeaders(req.headers, `localhost:${port}`);
+        const cookieScope = { isolatedHost: !!ctx.previewHostLabel?.(req) };
+        const headers = buildQaapPreviewUpstreamHeaders(req.headers, `localhost:${port}`, cookieScope);
         const proxyReq = http.request({
             hostname: targetHost,
             port,
@@ -631,7 +632,7 @@ export async function proxyWebSocketExtracted(ctx: QaapDevPreviewEndpointContext
                 return;
             }
             const upgradeHeaders = { ...proxyRes.headers };
-            sanitizeQaapPreviewResponseHeaders(upgradeHeaders);
+            sanitizeQaapPreviewResponseHeaders(upgradeHeaders, cookieScope);
             const headerLines = Object.entries(upgradeHeaders)
                 .filter(([, value]) => value !== undefined)
                 .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`);

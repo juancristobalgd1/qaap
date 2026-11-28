@@ -21,6 +21,26 @@ export const QAAP_RESERVED_COOKIE_NAMES: ReadonlySet<string> = new Set([
     BROWSER_TOKEN_COOKIE_NAME,
 ]);
 
+/**
+ * On an isolated preview host (`<hostLabel>.<QAAP_PREVIEW_BASE_DOMAIN>`, its own origin) the browser never
+ * sends or stores Qaap's own `theia-connection-token`: a cookie of that name there is the PREVIEWED app's.
+ * A previewed Theia/Qaap app needs it to open its Socket.IO (its backend answers 403 without it), so on
+ * isolated hosts only the session and capability cookies stay reserved.
+ */
+const QAAP_ISOLATED_HOST_RESERVED_COOKIE_NAMES: ReadonlySet<string> = new Set(
+    [...QAAP_RESERVED_COOKIE_NAMES].filter(name => name !== BROWSER_TOKEN_COOKIE_NAME),
+);
+
+/** How the cookie filters treat a request: on an isolated preview host or a shared Qaap origin. */
+export interface QaapPreviewCookieScope {
+    /** The request is on an isolated preview host (its own origin, not Qaap's). */
+    readonly isolatedHost?: boolean;
+}
+
+function reservedCookieNames(scope: QaapPreviewCookieScope | undefined): ReadonlySet<string> {
+    return scope?.isolatedHost ? QAAP_ISOLATED_HOST_RESERVED_COOKIE_NAMES : QAAP_RESERVED_COOKIE_NAMES;
+}
+
 /** `x-qaap-*` headers are internal control-plane / proxy markers (e.g. the tenant HMAC assertion). */
 const QAAP_INTERNAL_HEADER_PREFIX = 'x-qaap-';
 
@@ -30,7 +50,7 @@ function cookieName(pair: string): string {
 }
 
 /** Removes Qaap-owned cookies from a `Cookie` request header, keeping the app's own cookies. */
-export function stripQaapReservedCookies(cookieHeader: string | string[] | undefined): string | undefined {
+export function stripQaapReservedCookies(cookieHeader: string | string[] | undefined, scope?: QaapPreviewCookieScope): string | undefined {
     if (cookieHeader === undefined) {
         return undefined;
     }
@@ -38,17 +58,17 @@ export function stripQaapReservedCookies(cookieHeader: string | string[] | undef
     const kept = joined
         .split(';')
         .map(pair => pair.trim())
-        .filter(pair => pair.length > 0 && !QAAP_RESERVED_COOKIE_NAMES.has(cookieName(pair)));
+        .filter(pair => pair.length > 0 && !reservedCookieNames(scope).has(cookieName(pair)));
     return kept.length > 0 ? kept.join('; ') : undefined;
 }
 
 /** Drops `Set-Cookie` entries from the previewed app that would overwrite a Qaap-owned cookie. */
-export function filterQaapReservedSetCookies(setCookie: string | string[] | undefined): string[] | undefined {
+export function filterQaapReservedSetCookies(setCookie: string | string[] | undefined, scope?: QaapPreviewCookieScope): string[] | undefined {
     if (setCookie === undefined) {
         return undefined;
     }
     const entries = Array.isArray(setCookie) ? setCookie : [setCookie];
-    const kept = entries.filter(entry => !QAAP_RESERVED_COOKIE_NAMES.has(cookieName(entry.split(';')[0] ?? '')));
+    const kept = entries.filter(entry => !reservedCookieNames(scope).has(cookieName(entry.split(';')[0] ?? '')));
     return kept.length > 0 ? kept : undefined;
 }
 
@@ -56,6 +76,7 @@ export function filterQaapReservedSetCookies(setCookie: string | string[] | unde
 export function buildQaapPreviewUpstreamHeaders(
     incoming: http.IncomingHttpHeaders,
     host: string,
+    scope?: QaapPreviewCookieScope,
 ): http.OutgoingHttpHeaders {
     const headers: http.OutgoingHttpHeaders = {};
     for (const [key, value] of Object.entries(incoming)) {
@@ -69,7 +90,7 @@ export function buildQaapPreviewUpstreamHeaders(
         }
         headers[key] = value;
     }
-    const cookie = stripQaapReservedCookies(incoming.cookie);
+    const cookie = stripQaapReservedCookies(incoming.cookie, scope);
     if (cookie) {
         headers.cookie = cookie;
     }
@@ -78,12 +99,12 @@ export function buildQaapPreviewUpstreamHeaders(
 }
 
 /** Applies {@link filterQaapReservedSetCookies} to a response header bag in place. */
-export function sanitizeQaapPreviewResponseHeaders(headers: http.IncomingHttpHeaders | http.OutgoingHttpHeaders): void {
+export function sanitizeQaapPreviewResponseHeaders(headers: http.IncomingHttpHeaders | http.OutgoingHttpHeaders, scope?: QaapPreviewCookieScope): void {
     for (const key of Object.keys(headers)) {
         if (key.toLowerCase() !== 'set-cookie') {
             continue;
         }
-        const filtered = filterQaapReservedSetCookies(headers[key] as string | string[] | undefined);
+        const filtered = filterQaapReservedSetCookies(headers[key] as string | string[] | undefined, scope);
         if (filtered) {
             headers[key] = filtered;
         } else {

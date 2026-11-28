@@ -33,7 +33,9 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
             return;
         }
         // Qaap session/capability cookies and x-qaap-* internal headers never reach the dev server.
-        const headers = buildQaapPreviewUpstreamHeaders(incoming.headers, `localhost:${targetPort}`);
+        // On an isolated preview host the app's own Theia connection token passes (see QaapPreviewCookieScope).
+        const cookieScope = { isolatedHost: !!ctx.previewHostLabel?.(incoming) };
+        const headers = buildQaapPreviewUpstreamHeaders(incoming.headers, `localhost:${targetPort}`, cookieScope);
         headers['accept-encoding'] = 'identity';
         delete headers.connection;
 
@@ -50,7 +52,7 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
             // The upstream body can fail mid-stream (dev server restart): end the browser response with it.
             proxyRes.on('error', () => outgoing.destroy());
             const responseHeaders = { ...proxyRes.headers };
-            sanitizeQaapPreviewResponseHeaders(responseHeaders);
+            sanitizeQaapPreviewResponseHeaders(responseHeaders, cookieScope);
             // Only the proxy's own holding 503 may carry the waiting marker.
             delete responseHeaders[QAAP_DEV_PREVIEW_WAITING_HEADER];
             // Every proxied preview is rendered inside Qaap's mini-browser. Remove upstream

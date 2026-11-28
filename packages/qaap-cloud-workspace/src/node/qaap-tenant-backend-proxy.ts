@@ -425,7 +425,8 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             return stripQaapReservedCookies(raw);
         }
         const capability = this.cookiePairs(raw).filter(pair => pair.startsWith(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=`));
-        const app = this.cookiePairs(stripQaapReservedCookies(raw));
+        // Isolated preview host: the app's own `theia-connection-token` is not Qaap's and must reach it.
+        const app = this.cookiePairs(stripQaapReservedCookies(raw, { isolatedHost: true }));
         const kept = [...capability, ...app];
         return kept.length > 0 ? kept.join('; ') : undefined;
     }
@@ -435,7 +436,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         const entries = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
         const kept = route.kind === 'preview'
             ? entries.filter(entry => entry.startsWith(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=`)
-                || (filterQaapReservedSetCookies(entry) ?? []).length > 0)
+                || (filterQaapReservedSetCookies(entry, { isolatedHost: true }) ?? []).length > 0)
             : filterQaapReservedSetCookies(entries) ?? [];
         return kept.length > 0 ? kept : undefined;
     }

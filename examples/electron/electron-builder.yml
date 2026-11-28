@@ -69,7 +69,8 @@ publish:
 
 mac:
   category: public.app-category.developer-tools
-  icon: icon.png
+  # macOS does not mask app icons: icon-mac.png carries Apple's rounded body (824px on 1024) and margin.
+  icon: icon-mac.png
   # Unsigned: no identity, no hardened runtime, no notarization (see "PENDIENTE: firmar").
   identity: null
   hardenedRuntime: false
