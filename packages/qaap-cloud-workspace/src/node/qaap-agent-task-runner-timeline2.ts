@@ -770,12 +770,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
                 applyQaapGitCli(childEnv, task.id, gitCli, owner, ctx.agentSandboxFor?.(task.cwd));
             }
-            // Stage the `qaaq-bg` background-job CLI (host only; tracked under task.id for cleanup like qaaq-git).
+            // Stage the `qaaq-bg` background-job CLI (host or sandbox sharedRoot; tracked under task.id for cleanup like qaaq-git).
             const bgCli = ctx.applyAgentBgCliEnv?.(childEnv, task);
             if (bgCli) {
                 const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
                 const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
-                applyQaapBgCli(childEnv, task.id, bgCli, owner);
+                applyQaapBgCli(childEnv, task.id, bgCli, owner, ctx.agentSandboxFor?.(task.cwd));
             }
             // Fails closed before any Codex process: no token while the gate is wired means no gate for its tool calls.
             assertCodexGateTokenIssued({

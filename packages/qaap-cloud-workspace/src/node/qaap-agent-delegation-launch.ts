@@ -198,29 +198,44 @@ export interface QaapBgCliWiring {
 }
 
 /**
- * Stages the `qaaq-bg` CLI executable and its 0600 per-task token file on the host and wires `PATH`,
- * `QAAP_BG_URL` and `QAAP_BG_TOKEN_FILE` on `env`. Not staged for task sandboxes: the backend cannot own a
- * job's process group inside one yet, so the endpoint refuses there anyway. Every directory created is tracked
- * under `taskId` so `releaseQaapDelegationMcpConfigFile(taskId)` cleans it up.
+ * Stages the `qaaq-bg` CLI executable and its 0600 per-task token file (on host or below a sandbox's
+ * `sharedRoot`, like `qaaq-git`) and wires `PATH`, `QAAP_BG_URL` and `QAAP_BG_TOKEN_FILE` on `env`.
+ * Every directory created is tracked under `taskId` so `releaseQaapDelegationMcpConfigFile(taskId)` cleans it up.
  */
 export function applyQaapBgCli(
     env: NodeJS.ProcessEnv,
     taskId: string,
     wiring: QaapBgCliWiring,
     owner: AgentPromptOwner | undefined,
+    sandbox?: Pick<QaapTaskSandbox, 'name' | 'sharedRoot'>,
 ): { readonly binDir: string; readonly tokenFile: string } | undefined {
     try {
-        const nodeBin = process.execPath;
-        const electronRunAsNode = typeof process.versions.electron === 'string';
-        const scriptPath = resolveQaapBgCliPath();
-        const tokenFile = writeQaapDelegationTokenFile(taskId, wiring.token, owner);
+        let baseDir: string | undefined;
+        let nodeBin = process.execPath;
+        let electronRunAsNode = typeof process.versions.electron === 'string';
+        let scriptPath = resolveQaapBgCliPath();
+        if (sandbox) {
+            if (!sandbox.sharedRoot) {
+                throw new Error(`The task sandbox ${sandbox.name} shares no directory with the backend.`);
+            }
+            baseDir = ensureQaapDelegationSandboxBase(sandbox.sharedRoot, owner);
+            sweepSandboxBaseThrottled(baseDir, owner);
+            const staged = writeAgentPromptFile(fs.readFileSync(scriptPath, 'utf8'), owner, {
+                fileName: QAAP_BG_CLI_FILE, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bg-cli-`, baseDir,
+            });
+            rememberConfigDir(taskId, staged.dir);
+            scriptPath = staged.file;
+            nodeBin = QAAP_DELEGATION_SANDBOX_NODE;
+            electronRunAsNode = false;
+        }
+        const tokenFile = writeQaapDelegationTokenFile(taskId, wiring.token, owner, baseDir);
         const quotePosix = (value: string): string => `'${value.replace(/'/g, '\'\\\'\'')}'`;
         const wrapperContent = process.platform === 'win32'
             ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
             : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
         const wrapperName = process.platform === 'win32' ? 'qaaq-bg.cmd' : 'qaaq-bg';
         const wrapper = writeAgentPromptFile(wrapperContent, owner, {
-            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bg-bin-`,
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bg-bin-`, ...(baseDir ? { baseDir } : {}),
         });
         rememberConfigDir(taskId, wrapper.dir);
         if (process.platform !== 'win32') {

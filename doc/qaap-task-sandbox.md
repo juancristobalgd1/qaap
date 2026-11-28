@@ -167,6 +167,20 @@ the backend address on the sandbox network (`resolveAgentReachableOrigin`, same 
 `sharedRoot` or a backend address gets no delegation (no token issued). No new mount and no image change is needed;
 children are ordinary conversations with their own worktree and sandbox, and `child_apply` runs in the backend.
 
+**Background jobs inside a sandbox (`qaaq-bg`, `QAAP_AGENT_BG_CLI`).** `QaapAgentBackgroundJobService` spawns the job
+through the normal spawn seam, so it runs in the task's sandbox as the sandbox user, at the task cwd, with the same
+toolchain and files the agent saw: one attached exec per job (`/bin/sh -c <command>`, detached on the backend so the
+turn-end reap of the agent's group never reaches it). The exec client exits with the job's real exit code, and a signal
+to it (stop, 60 min timeout), or its death, ends the job's process group inside the container (broker: the exec server
+kills the remote tree; direct: the kill trap). The job registers a holder on the sandbox (`QaapTaskSandboxService.hold`,
+which never creates one), so the task's `release()` at `finishTask` leaves the sandbox running; the job releases it when
+it settles and the normal linger and end follow. A held sandbox stays a live entry, so a later turn of the worktree joins
+it and no create or spare adoption can replace it. The CLI and its token are staged below `sharedRoot` like `qaaq-git`;
+logs go to `<sharedRoot>/.qaap-bg/<conversation>/bg-N.log` (backend-owned 0711/0750/0640, group = the agent uid), read
+by the backend only through `O_NOFOLLOW` plus an owner/inode check. Running jobs count as busy on `/runtime/busy`.
+Jobs die with the backend (marked `lost` on restart); per-tenant container isolation (`QAAP_CLOUD_MODE=docker`) is not
+supported.
+
 ## Devcontainer handling
 
 `QaapDevcontainerResolver` reads `.devcontainer/devcontainer.json` or `.devcontainer.json`

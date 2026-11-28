@@ -13,6 +13,11 @@ import * as path from 'path';
 import { QaapDevcontainerResolver } from './qaap-devcontainer-config';
 import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import {
+    QaapAgentBackgroundJobService,
+    type QaapAgentBackgroundJobSpawned,
+    type QaapAgentBackgroundJobSpawnRequest,
+} from './qaap-agent-background-job-service';
 
 /** Records every Docker CLI call instead of running it; `inspect` misses until a `run` happened. */
 class FakeDockerSandboxService extends QaapTaskSandboxService {
@@ -307,6 +312,38 @@ describe('QaapTaskSandboxService', function (): void {
         const again = await service.acquire({ taskId: 't2', cwd: worktreeA });
         expect(again).to.equal(sandbox);
         expect(service.callsOf('run')).to.have.length(1);
+        await service.end(sandbox.root);
+    });
+
+    it('keeps a sandbox held by a background job alive after its task is released, and ends it once the job lets go', async () => {
+        const service = new FakeDockerSandboxService();
+        const sandbox = await service.acquire({ taskId: 't1', cwd: worktreeA });
+        expect(service.hold('qaaq-bg:c1:bg-1', path.join(worktreeA, '.'))).to.equal(sandbox);
+        service.release('t1');
+        await new Promise(resolve => setImmediate(resolve));
+        expect(service.callsOf('rm')).to.have.length(0);
+        expect(service.sandboxFor(worktreeA)).to.equal(sandbox);
+        service.release('qaaq-bg:c1:bg-1');
+        await new Promise(resolve => setImmediate(resolve));
+        expect(service.callsOf('rm')).to.deep.equal([['rm', '-f', sandbox.name]]);
+    });
+
+    it('a hold cancels a pending linger end, never creates a sandbox, and a held sandbox is reused instead of replaced', async () => {
+        setEnv({ QAAP_TASK_SANDBOX_LINGER_MS: '60000' });
+        const service = new FakeDockerSandboxService();
+        expect(service.hold('qaaq-bg:c1:bg-1', worktreeA)).to.equal(undefined);
+        expect(service.callsOf('run')).to.have.length(0);
+        const sandbox = await service.acquire({ taskId: 't1', cwd: worktreeA });
+        service.release('t1'); // linger timer armed
+        expect(service.hold('qaaq-bg:c1:bg-1', worktreeA)).to.equal(sandbox);
+        // A later turn of the same worktree joins the held sandbox: no new container (direct run or broker
+        // create, where a spare would be adopted) can replace the one the job runs in.
+        const again = await service.acquire({ taskId: 't2', cwd: worktreeA });
+        expect(again).to.equal(sandbox);
+        expect(service.callsOf('run')).to.have.length(1);
+        service.release('t2');
+        service.release('qaaq-bg:c1:bg-1');
+        expect(service.callsOf('rm')).to.have.length(0); // lingering again, as after any last release
         await service.end(sandbox.root);
     });
 
@@ -731,6 +768,29 @@ describe('QaapTenantSpawnService with a per-task sandbox', () => {
         expect(args[args.lastIndexOf(sandbox.name) + 1]).to.equal('/tmp/.qaap-exec/run');
         expect(spawnService.launches[0].args.slice(-3)).to.deep.equal(['/bin/sh', '-c', 'qaiq --print']);
         expect(spawnService.launches[1].args.slice(-3)).to.deep.equal(['npm', 'run', 'dev']);
+    });
+
+    it('runs a qaaq-bg job inside the sandbox through one attached, detached exec', async () => {
+        const launches: Array<{ file: string; args: string[]; options: { detached?: boolean } }> = [];
+        class CapturingSpawnService extends RoutingSpawnService {
+            protected override launchProcess(file: string, args: string[], options?: object): ChildProcess {
+                launches.push({ file, args, options: (options ?? {}) as { detached?: boolean } });
+                return new EventEmitter() as ChildProcess;
+            }
+        }
+        class ExposedJobService extends QaapAgentBackgroundJobService {
+            run(request: QaapAgentBackgroundJobSpawnRequest): Promise<QaapAgentBackgroundJobSpawned> {
+                return this.spawnJob(request);
+            }
+        }
+        const jobs = new ExposedJobService();
+        Object.assign(jobs, { tenantSpawn: new CapturingSpawnService(fakeSandboxService(true)) });
+        const spawned = await jobs.run({ command: 'npm install', cwd: sandbox.root, jobId: 'bg-1', conversationId: 'c1', sandbox });
+        expect(spawned.identity).to.equal(undefined);
+        expect(launches).to.have.length(1);
+        expect(launches[0].args).to.include('docker').and.to.include('exec').and.to.include(sandbox.name);
+        expect(launches[0].args.slice(-3)).to.deep.equal(['/bin/sh', '-c', 'npm install']);
+        expect(launches[0].options.detached).to.equal(process.platform !== 'win32');
     });
 
     it('leaves spawns untouched when the flag is off or the cwd has no sandbox', () => {

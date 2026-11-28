@@ -2641,18 +2641,17 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /**
-     * Whether turns in `cwd` get the `qaaq-bg` background-job CLI (tool-gate tokens + flag; never in a task sandbox
-     * or with per-tenant container isolation, where the backend cannot own the job's process group yet).
+     * Whether turns in `cwd` get the `qaaq-bg` background-job CLI: tool-gate tokens + flag, and either no task
+     * sandbox or one that shares a directory with the backend (where the CLI, its token and the job logs go).
+     * Never with per-tenant container isolation (QAAP_CLOUD_MODE=docker), where the backend cannot own the job.
      * @internal Used by the extracted qaap-agent-task-runner-* modules.
      */
     agentBgCliAvailable(cwd?: string): boolean {
-        if (!this.toolGateTokens || !isQaapAgentBgCliEnabled()) {
+        if (!this.toolGateTokens || !isQaapAgentBgCliEnabled() || this.tenantSpawn.isContainerIsolationEnabled()) {
             return false;
         }
-        if (cwd && this.agentSandboxFor(cwd)) {
-            return false;
-        }
-        return !this.tenantSpawn.isContainerIsolationEnabled();
+        const sandbox = cwd ? this.agentSandboxFor(cwd) : undefined;
+        return !sandbox || !!sandbox.sharedRoot;
     }
 
     /**

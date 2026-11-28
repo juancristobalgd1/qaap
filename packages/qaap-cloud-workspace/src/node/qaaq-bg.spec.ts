@@ -17,7 +17,7 @@ import {
     isQaapAgentBgCliEnabled,
     parseQaapAgentBgRunRequest,
 } from '../common/qaap-agent-bg-protocol';
-import { applyQaapBgCli, releaseQaapDelegationMcpConfigFile, resolveQaapBgCliPath } from './qaap-agent-delegation-launch';
+import { QAAP_DELEGATION_SANDBOX_NODE, applyQaapBgCli, releaseQaapDelegationMcpConfigFile, resolveQaapBgCliPath } from './qaap-agent-delegation-launch';
 
 interface CliResult { exitCode: number; stdout: string; stderr: string }
 
@@ -130,6 +130,27 @@ describe('qaaq-bg agent background-job CLI', () => {
         expect(isQaapAgentBgCliEnabled({})).to.equal(true);
         expect(isQaapAgentBgCliEnabled({ QAAP_AGENT_BG_CLI: 'off' })).to.equal(false);
         expect(isQaapAgentBgCliEnabled({ QAAP_AGENT_BG_CLI: '0' })).to.equal(false);
+    });
+
+    it('stages the CLI, its wrapper and token below a task sandbox sharedRoot, run by the sandbox node', () => {
+        const sharedRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaaq-bg-shared-')));
+        const taskId = `bg-cli-sandbox-${Date.now()}`;
+        try {
+            const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
+            const staged = applyQaapBgCli(env, taskId, { url: 'http://10.0.0.2:3000', token: 'tok-bg-sbx' }, undefined, { name: 'qaap-task-x', sharedRoot });
+            expect(staged).to.not.equal(undefined);
+            expect(staged!.binDir.startsWith(sharedRoot + path.sep)).to.equal(true);
+            expect(staged!.tokenFile.startsWith(sharedRoot + path.sep)).to.equal(true);
+            const wrapper = fs.readFileSync(path.join(staged!.binDir, 'qaaq-bg'), 'utf8');
+            expect(wrapper).to.contain(QAAP_DELEGATION_SANDBOX_NODE).and.to.contain(sharedRoot);
+            expect(env[QAAP_AGENT_BG_URL_ENV]).to.equal('http://10.0.0.2:3000');
+            expect(applyQaapBgCli({}, `${taskId}-none`, { url: 'u', token: 't' }, undefined, { name: 'no-shared' })).to.equal(undefined);
+            releaseQaapDelegationMcpConfigFile(taskId);
+            expect(fs.existsSync(staged!.binDir)).to.equal(false);
+        } finally {
+            releaseQaapDelegationMcpConfigFile(taskId);
+            fs.rmSync(sharedRoot, { recursive: true, force: true });
+        }
     });
 
     it('stages an executable wrapper on PATH with a 0600 token file and cleans it up on task release', () => {

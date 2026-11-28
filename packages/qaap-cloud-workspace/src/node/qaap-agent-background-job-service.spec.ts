@@ -22,6 +22,7 @@ import {
     type QaapAgentBackgroundJobSpawned,
 } from './qaap-agent-background-job-service';
 import { recordBackgroundJobsExtracted } from './qaap-agent-conversation-store-background-jobs';
+import type { QaapTaskSandbox } from './qaap-task-sandbox';
 import { maybeAutoContinueIncompleteTurn } from './qaap-agent-conversation-store-helpers';
 import { resolveLoopBudgetKey } from './qaap-agent-conversation-store-utils';
 
@@ -49,6 +50,22 @@ class TestableJobService extends QaapAgentBackgroundJobService {
     signals: Array<{ pid: number | undefined; signal: NodeJS.Signals }> = [];
     baseDir = '';
     spawnError: Error | undefined;
+    /** Holders registered on the (fake) task sandbox, in order; `released` lists the ones let go. */
+    held: string[] = [];
+    released: string[] = [];
+    holdFails = false;
+
+    protected override holdSandbox(holderId: string): boolean {
+        if (this.holdFails) {
+            return false;
+        }
+        this.held.push(holderId);
+        return true;
+    }
+
+    protected override releaseSandbox(holderId: string): void {
+        this.released.push(holderId);
+    }
 
     protected override async spawnJob(request: QaapAgentBackgroundJobSpawnRequest): Promise<QaapAgentBackgroundJobSpawned> {
         if (this.spawnError) {
@@ -64,8 +81,12 @@ class TestableJobService extends QaapAgentBackgroundJobService {
         this.signals.push({ pid: job.child.pid, signal });
     }
 
-    protected override logBaseDir(): string {
-        return this.baseDir;
+    protected override logBaseDir(sandbox?: QaapTaskSandbox): string {
+        return sandbox ? super.logBaseDir(sandbox) : this.baseDir;
+    }
+
+    jobIdentity(conversationId: string, jobId: string): unknown {
+        return (this.live.get(`${conversationId}\0${jobId}`) as { identity?: unknown } | undefined)?.identity;
     }
 
     protected override now(): number {
@@ -97,6 +118,7 @@ interface Harness {
     activeTasks: Set<string>;
     spawnBudget: Map<string, number>;
     sandboxed: boolean;
+    sandbox: Partial<QaapTaskSandbox> | undefined;
 }
 
 function conversation(overrides: Partial<QaapAgentConversation> = {}): QaapAgentConversation {
@@ -122,7 +144,10 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
     const conversations = new Map(initial.map(conv => [conv.id, conv]));
     const events = new Emitter<QaapAgentConversationEvent>();
     const posted: Harness['posted'] = [];
-    const state = { activeTasks: new Set<string>(), spawnBudget: new Map<string, number>(), sandboxed: false };
+    const state = {
+        activeTasks: new Set<string>(), spawnBudget: new Map<string, number>(), sandboxed: false,
+        sandbox: undefined as Partial<QaapTaskSandbox> | undefined,
+    };
     const ctx = {
         conversations,
         fire: (event: QaapAgentConversationEvent) => events.fire(event),
@@ -152,7 +177,7 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
     Object.assign(service, {
         store,
         tenantSpawn: {
-            agentSandboxFor: () => state.sandboxed ? { name: 'sbx' } : undefined,
+            agentSandboxFor: () => state.sandbox ?? (state.sandboxed ? { name: 'sbx' } : undefined),
             isContainerIsolationEnabled: () => false,
             resolveSpawnIdentity: () => ({}),
         },
@@ -169,6 +194,8 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
         set spawnBudget(value: Map<string, number>) { state.spawnBudget = value; },
         get sandboxed(): boolean { return state.sandboxed; },
         set sandboxed(value: boolean) { state.sandboxed = value; },
+        get sandbox(): Partial<QaapTaskSandbox> | undefined { return state.sandbox; },
+        set sandbox(value: Partial<QaapTaskSandbox> | undefined) { state.sandbox = value; },
     };
 }
 
@@ -367,7 +394,7 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(next.id).to.equal('bg-3');
     });
 
-    it('refuses sandboxed tasks and caps the log file', async () => {
+    it('refuses a sandbox that shares no directory with the backend, and caps the log file', async () => {
         const sandboxed = make();
         sandboxed.sandboxed = true;
         let error: unknown;
@@ -376,7 +403,8 @@ describe('QaapAgentBackgroundJobService', () => {
         } catch (e) {
             error = e;
         }
-        expect(String((error as Error).message)).to.contain('not supported in sandboxed tasks yet');
+        expect(String((error as Error).message)).to.contain('shares a directory with the backend');
+        expect(sandboxed.service.spawned).to.have.length(0);
 
         const h = make();
         const job = await h.service.start(caller(), 'yes');
@@ -400,6 +428,120 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(ids).to.have.length(10);
         expect(ids[0]).to.equal('bg-3');
         expect(ids[9]).to.equal('bg-12');
+    });
+
+    describe('in a task sandbox', () => {
+        const sandboxFor = (): Partial<QaapTaskSandbox> => {
+            const sharedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-bg-shared-'));
+            fs.chmodSync(sharedRoot, 0o777);
+            return { name: 'qaap-task-abc', root: '/repo', sharedRoot };
+        };
+
+        it('runs the job through the sandbox exec, captures its exit code, logs below sharedRoot and holds the sandbox until it ends', async () => {
+            const h = make();
+            h.sandbox = sandboxFor();
+            try {
+                const job = await h.service.start(caller(), 'npm install');
+                expect(h.service.spawned[0].sandbox?.name).to.equal('qaap-task-abc');
+                expect(job.logPath.startsWith(path.join(h.sandbox.sharedRoot!, '.qaap-bg') + path.sep)).to.equal(true);
+                expect((fs.statSync(path.join(h.sandbox.sharedRoot!, '.qaap-bg')).mode & 0o777).toString(8)).to.equal('711');
+                expect(h.service.held).to.have.length(1);
+                expect(h.service.released).to.deep.equal([]);
+                // The local child is the backend-owned exec client: no agent-uid relay identity.
+                expect(h.service.jobIdentity('conv-a', 'bg-1')).to.equal(undefined);
+
+                h.service.children[0].out('ERR! peer dep\n');
+                h.service.children[0].exit(3);
+                expect(h.service.list('conv-a')[0]).to.deep.include({ state: 'failed', exitCode: 3 });
+                expect(h.service.released).to.deep.equal(h.service.held);
+                expect(h.service.readLog('conv-a', 'bg-1')).to.contain('ERR! peer dep');
+                h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+                expect(h.posted[0].content).to.contain('finished with exit code 3').and.contain(job.logPath);
+            } finally {
+                fs.rmSync(h.sandbox.sharedRoot!, { recursive: true, force: true });
+            }
+        });
+
+        it('stop signals the exec client (which ends the job group inside the sandbox) and releases the sandbox even if no exit is reported', async () => {
+            const h = make();
+            h.sandbox = sandboxFor();
+            try {
+                await h.service.start(caller(), 'npm test');
+                h.service.stop('conv-a', 'bg-1');
+                expect(h.service.signals[0]).to.deep.equal({ pid: 4000, signal: 'SIGTERM' });
+                h.service.advance(QAAP_AGENT_BG_KILL_GRACE_MS);
+                expect(h.service.signals.map(entry => entry.signal)).to.deep.equal(['SIGTERM', 'SIGKILL']);
+                expect(h.service.released).to.deep.equal([]);
+                h.service.advance(10_000);
+                expect(h.service.list('conv-a')[0].state).to.equal('stopped');
+                expect(h.service.released).to.deep.equal(h.service.held);
+            } finally {
+                fs.rmSync(h.sandbox.sharedRoot!, { recursive: true, force: true });
+            }
+        });
+
+        it('refuses when the sandbox already ended, without spawning', async () => {
+            const h = make();
+            h.sandbox = sandboxFor();
+            h.service.holdFails = true;
+            try {
+                let error: unknown;
+                try {
+                    await h.service.start(caller(), 'npm ci');
+                } catch (e) {
+                    error = e;
+                }
+                expect((error as { status?: number }).status).to.equal(409);
+                expect(h.service.spawned).to.have.length(0);
+            } finally {
+                fs.rmSync(h.sandbox.sharedRoot!, { recursive: true, force: true });
+            }
+        });
+
+        it('refuses a log base the backend does not own or others can write', async () => {
+            const h = make();
+            h.sandbox = sandboxFor();
+            try {
+                fs.mkdirSync(path.join(h.sandbox.sharedRoot!, '.qaap-bg'), { mode: 0o777 });
+                fs.chmodSync(path.join(h.sandbox.sharedRoot!, '.qaap-bg'), 0o777);
+                let error: unknown;
+                try {
+                    await h.service.start(caller(), 'npm ci');
+                } catch (e) {
+                    error = e;
+                }
+                expect(String((error as Error).message)).to.contain('only the backend can write');
+                expect(h.service.held).to.deep.equal([]);
+            } finally {
+                fs.rmSync(h.sandbox.sharedRoot!, { recursive: true, force: true });
+            }
+        });
+    });
+
+    it('never reads a log replaced by a link or another file', async () => {
+        const h = make();
+        const job = await h.service.start(caller(), 'echo hi');
+        h.service.children[0].out('hi\n');
+        h.service.children[0].exit(0);
+        expect(h.service.readLog('conv-a', 'bg-1')).to.contain('hi');
+        const secret = path.join(h.service.baseDir, 'secret.txt');
+        fs.writeFileSync(secret, 'top secret\n');
+        fs.rmSync(job.logPath);
+        fs.symlinkSync(secret, job.logPath);
+        expect(h.service.readLog('conv-a', 'bg-1')).to.equal('');
+        fs.rmSync(job.logPath);
+        fs.copyFileSync(secret, job.logPath);
+        expect(h.service.readLog('conv-a', 'bg-1')).to.equal('');
+    });
+
+    it('counts running jobs for the busy probe, per owner', async () => {
+        const h = make([conversation(), conversation({ id: 'conv-b', ownerLogin: 'bob' })]);
+        await h.service.start(caller('conv-a'), 'npm ci');
+        await h.service.start(caller('conv-b'), 'npm ci');
+        expect(h.service.runningJobCount()).to.equal(2);
+        expect(h.service.runningJobCount('Alice')).to.equal(1);
+        h.service.children[0].exit(0);
+        expect(h.service.runningJobCount('alice')).to.equal(0);
     });
 
     it('strips ANSI escapes', () => {

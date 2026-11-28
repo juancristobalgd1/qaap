@@ -350,6 +350,28 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         this.scheduleEnd(entry);
     }
 
+    /**
+     * Register `holderId` on the LIVE sandbox that owns `cwd`, exactly like a task, without ever creating one:
+     * a backend-owned background job (`qaaq-bg`) keeps the sandbox it runs in alive after the task that started
+     * it is released (no end, no linger timer) until `release(holderId)`. Because the entry stays live, a later
+     * acquire for the worktree joins it, so no create (and no spare adoption) ever replaces a sandbox whose jobs
+     * still run. Returns the sandbox, or undefined when no live sandbox owns `cwd`.
+     */
+    hold(holderId: string, cwd: string): QaapTaskSandbox | undefined {
+        const sandbox = this.sandboxFor(cwd);
+        const entry = sandbox ? this.entries.get(sandbox.root) : undefined;
+        if (!sandbox || !entry) {
+            return undefined;
+        }
+        if (entry.teardownTimer) {
+            clearTimeout(entry.teardownTimer);
+            entry.teardownTimer = undefined;
+        }
+        entry.tasks.add(holderId);
+        this.taskRoots.set(holderId, sandbox.root);
+        return sandbox;
+    }
+
     protected scheduleEnd(entry: SandboxEntry): void {
         const end = (): void => {
             this.end(entry.sandbox.root).catch(error =>

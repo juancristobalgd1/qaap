@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { json } from 'body-parser';
@@ -24,6 +24,7 @@ import {
     QAAP_TENANT_LOGIN_ENV,
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
@@ -74,6 +75,9 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
 
     @inject(QaapAgentTaskRunner)
     protected readonly taskRunner: QaapAgentTaskRunner;
+
+    @inject(QaapAgentBackgroundJobService) @optional()
+    protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
 
     protected deployDrainTimer: NodeJS.Timeout | undefined;
     /** Fresh random token per process; undefined when it could not be written (deploy endpoints then refuse). */
@@ -155,7 +159,9 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
                 process.env[QAAP_TENANT_BACKEND_SECRET_ENV],
                 process.env[QAAP_TENANT_LOGIN_ENV],
             )) {
-                res.json(this.busyStatus(this.taskRunner.countRunningTasks()));
+                // A running `qaaq-bg` job is work in flight too: the reaper and a runtime migration must not stop
+                // the backend (and with it the job) just because no agent turn is streaming.
+                res.json(this.busyStatus(this.taskRunner.countRunningTasks() + (this.backgroundJobs?.runningJobCount() ?? 0)));
                 return;
             }
         }
@@ -164,7 +170,7 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
             res.status(401).json({ error: 'Not signed in' });
             return;
         }
-        res.json(this.busyStatus(this.taskRunner.runningTaskCountForOwner(ownerLogin)));
+        res.json(this.busyStatus(this.taskRunner.runningTaskCountForOwner(ownerLogin) + (this.backgroundJobs?.runningJobCount(ownerLogin) ?? 0)));
     }
 
     /**

@@ -6,7 +6,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import {
     truncateBackgroundJobCommand,
@@ -28,6 +28,7 @@ import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { rememberAgentProcessIdentity, signalAgentProcess, type AgentProcessIdentity } from './qaap-agent-process-signal';
 import { childProcessEnv } from './qaap-child-process-env';
+import { QaapTaskSandboxService, type QaapTaskSandbox } from './qaap-task-sandbox';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
 /** Background resumes Qaap posts per human-authored root turn. */
@@ -40,6 +41,8 @@ const RESUME_LOG_LINES = 40;
 const RESUME_LOG_MAX_CHARS = 2048;
 /** Bytes read from the end of a log to build a tail. */
 const LOG_TAIL_READ_BYTES = 256 * 1024;
+/** After SIGKILL, a job whose process never reports its exit is settled anyway after this long. */
+const FORCE_SETTLE_MS = 10_000;
 const LOG_TRUNCATED_NOTICE = '\n[qaaq-bg: log limit reached; further output is discarded]\n';
 
 /** Route-level error carrying an HTTP status code. */
@@ -71,6 +74,8 @@ export interface QaapAgentBackgroundJobSpawnRequest {
     readonly cwd: string;
     readonly jobId: string;
     readonly conversationId: string;
+    /** The task sandbox the job runs in (the spawn seam routes it there), if any. */
+    readonly sandbox?: QaapTaskSandbox;
 }
 
 export interface QaapAgentBackgroundJobSpawned {
@@ -91,6 +96,9 @@ interface LiveJob {
     stopReason?: 'stopped' | 'timed-out';
     lifetimeTimer?: { cancel(): void };
     killTimer?: { cancel(): void };
+    forceSettleTimer?: { cancel(): void };
+    /** Holder id registered on the task sandbox the job runs in; released when the job settles. */
+    readonly sandboxHolder?: string;
     settled: boolean;
 }
 
@@ -111,6 +119,12 @@ interface PendingResume {
  * - When the last running job of an idle, autonomous conversation ends, the agent is resumed once with the
  *   exit code and log tail (guarded by the loop budget and a per-root-turn cap).
  * - Jobs do not survive a backend restart: running jobs persisted on a conversation are marked `lost` at start.
+ * - Sandboxed tasks (`QAAP_TASK_SANDBOX`): the same spawn seam runs the job INSIDE the task's sandbox (as the
+ *   sandbox user, cwd and toolchain as the agent saw them) through one attached exec per job: the local exec
+ *   client exits with the job's real exit code, and a signal to it (or its death) ends the job's process group
+ *   inside the container. The job holds the sandbox (`QaapTaskSandboxService.hold`) until it settles, so the
+ *   task's release and the linger never destroy it underneath the job. Its log lives below the sandbox's
+ *   `sharedRoot`, which the backend and the sandbox see at the identical path.
  */
 @injectable()
 export class QaapAgentBackgroundJobService implements BackendApplicationContribution {
@@ -120,6 +134,12 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
 
     @inject(QaapTenantSpawnService)
     protected readonly tenantSpawn: QaapTenantSpawnService;
+
+    @inject(QaapTaskSandboxService) @optional()
+    protected readonly taskSandboxes: QaapTaskSandboxService | undefined;
+
+    /** dev:ino of every log this process created, so a later read can prove it opens that very file. */
+    protected readonly logInodes = new Map<string, string>();
 
     /** Running jobs by `${conversationId}\0${jobId}`. */
     protected readonly live = new Map<string, LiveJob>();
@@ -169,7 +189,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         if (!conv) {
             throw new QaapAgentBackgroundJobError(404, 'Conversation not found.');
         }
-        this.assertSpawnSupported(caller.cwd);
+        const sandbox = this.assertSpawnSupported(caller.cwd);
         const runningHere = [...this.live.values()].filter(entry => entry.conversationId === caller.conversationId).length;
         if (runningHere >= QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION) {
             throw new QaapAgentBackgroundJobError(429,
@@ -179,14 +199,23 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             throw new QaapAgentBackgroundJobError(429, 'Too many background jobs are running on this server. Try again when one finishes.');
         }
         const id = this.nextJobId(conv);
-        const logDir = this.ensureLogDir(caller.conversationId, caller.cwd);
+        const logDir = this.ensureLogDir(caller.conversationId, caller.cwd, sandbox);
         const logPath = path.join(logDir, `${id}.log`);
         const logFd = this.openLog(logPath, caller.cwd);
+        // Hold the sandbox BEFORE spawning: the task that asked may be released (turn end) at any moment.
+        const sandboxHolder = sandbox ? `qaaq-bg:${caller.conversationId}:${id}:${this.now()}` : undefined;
+        if (sandboxHolder && !this.holdSandbox(sandboxHolder, caller.cwd)) {
+            this.closeFd(logFd);
+            throw new QaapAgentBackgroundJobError(409, 'The task sandbox has already ended; start the job from an active turn.');
+        }
         let spawned: QaapAgentBackgroundJobSpawned;
         try {
-            spawned = await this.spawnJob({ command, cwd: caller.cwd, jobId: id, conversationId: caller.conversationId });
+            spawned = await this.spawnJob({ command, cwd: caller.cwd, jobId: id, conversationId: caller.conversationId, ...(sandbox ? { sandbox } : {}) });
         } catch (error) {
             this.closeFd(logFd);
+            if (sandboxHolder) {
+                this.releaseSandbox(sandboxHolder);
+            }
             throw new QaapAgentBackgroundJobError(500, `Could not start the background job: ${error instanceof Error ? error.message : String(error)}`);
         }
         const startedAt = this.now();
@@ -206,6 +235,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             logFd,
             logBytes: 0,
             logTruncated: false,
+            ...(sandboxHolder ? { sandboxHolder } : {}),
             settled: false,
         };
         this.live.set(this.key(caller.conversationId, id), job);
@@ -222,6 +252,13 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.cancelPendingResume(caller.conversationId);
         this.store.recordBackgroundJobs(caller.conversationId, jobs => [...jobs, record]);
         return record;
+    }
+
+    /** Running jobs on this backend, or only those of `ownerLogin`'s conversations (busy probe). */
+    runningJobCount(ownerLogin?: string): number {
+        const owner = ownerLogin?.trim().toLowerCase();
+        return [...this.live.values()].filter(job => !owner
+            || this.store.get(job.conversationId)?.ownerLogin?.trim().toLowerCase() === owner).length;
     }
 
     /** The conversation's jobs (newest last), or one job. */
@@ -293,9 +330,18 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.signalGroup(job, 'SIGTERM');
         job.killTimer?.cancel();
         job.killTimer = this.schedule(() => {
-            if (!job.settled) {
-                this.signalGroup(job, 'SIGKILL');
+            if (job.settled) {
+                return;
             }
+            this.signalGroup(job, 'SIGKILL');
+            // A process that cannot even be killed (or whose exit is never reported) must not pin the slot,
+            // the conversation's row or the sandbox forever.
+            job.forceSettleTimer = this.schedule(() => {
+                if (!job.settled) {
+                    this.writeLog(job, '\n[qaaq-bg: the job did not report its exit after SIGKILL]\n');
+                    this.settle(job, null, 'SIGKILL');
+                }
+            }, FORCE_SETTLE_MS);
         }, QAAP_AGENT_BG_KILL_GRACE_MS);
     }
 
@@ -306,9 +352,14 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         job.settled = true;
         job.lifetimeTimer?.cancel();
         job.killTimer?.cancel();
+        job.forceSettleTimer?.cancel();
         // The shell is gone; make sure nothing it started keeps running in its group.
         this.signalGroup(job, 'SIGKILL', true);
         this.live.delete(this.key(job.conversationId, job.id));
+        if (job.sandboxHolder) {
+            // The normal release path: the sandbox ends after its linger once no task or job holds it.
+            this.releaseSandbox(job.sandboxHolder);
+        }
         const state: QaapAgentBackgroundJobState = job.stopReason
             ?? (code === 0 ? 'succeeded' : 'failed');
         const exitCode = typeof code === 'number' ? code : undefined;
@@ -443,8 +494,16 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     protected readLogTail(logPath: string, lines: number): string {
         let fd: number | undefined;
         try {
-            fd = fs.openSync(logPath, 'r');
-            const size = fs.fstatSync(fd).size;
+            // Never follow a link planted at the path, and only read the file this backend created.
+            fd = fs.openSync(logPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+            const stat = fs.fstatSync(fd);
+            const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+            const knownInode = this.logInodes.get(logPath);
+            if (!stat.isFile() || stat.nlink !== 1 || (currentUid !== undefined && stat.uid !== currentUid)
+                || (knownInode !== undefined && knownInode !== `${stat.dev}:${stat.ino}`)) {
+                return '';
+            }
+            const size = stat.size;
             const length = Math.min(size, LOG_TAIL_READ_BYTES);
             const buffer = Buffer.alloc(length);
             fs.readSync(fd, buffer, 0, length, size - length);
@@ -473,14 +532,28 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         return `bg-${next}`;
     }
 
-    /** Refuses where the backend cannot own the job's process group (v1). */
-    protected assertSpawnSupported(cwd: string): void {
-        if (this.tenantSpawn.agentSandboxFor(cwd)) {
-            throw new QaapAgentBackgroundJobError(501, 'Background jobs are not supported in sandboxed tasks yet.');
-        }
+    /**
+     * Refuses where the backend cannot own the job (per-tenant container isolation), and sandboxes that share no
+     * directory with the backend (nowhere to put a log the agent can read). Returns the task sandbox, if any.
+     */
+    protected assertSpawnSupported(cwd: string): QaapTaskSandbox | undefined {
         if (this.tenantSpawn.isContainerIsolationEnabled()) {
             throw new QaapAgentBackgroundJobError(501, 'Background jobs are not supported with per-tenant container isolation yet.');
         }
+        const sandbox = this.tenantSpawn.agentSandboxFor(cwd);
+        if (sandbox && !sandbox.sharedRoot) {
+            throw new QaapAgentBackgroundJobError(501, 'Background jobs need a task sandbox that shares a directory with the backend.');
+        }
+        return sandbox;
+    }
+
+    /** Registers `holderId` on the live sandbox owning `cwd` (see `QaapTaskSandboxService.hold`). */
+    protected holdSandbox(holderId: string, cwd: string): boolean {
+        return !!this.taskSandboxes?.hold(holderId, cwd);
+    }
+
+    protected releaseSandbox(holderId: string): void {
+        this.taskSandboxes?.release(holderId);
     }
 
     /**
@@ -499,12 +572,15 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             stdio: ['ignore', 'pipe', 'pipe'],
             detached: process.platform !== 'win32',
         });
-        const identity = this.spawnIdentity(request.cwd);
+        // In a sandbox the local child is the backend-owned exec client: signals go to it (it forwards them to the
+        // job's group inside the container), never through the agent-uid relay.
+        const identity = request.sandbox ? undefined : this.spawnIdentity(request.cwd);
         rememberAgentProcessIdentity(child, identity);
         return { child, ...(identity ? { identity } : {}) };
     }
 
     protected spawnIdentity(cwd: string): AgentProcessIdentity | undefined {
+        // Also the group the log is shared with: the sandbox user is the tenant agent uid too.
         try {
             const identity = this.tenantSpawn.resolveSpawnIdentity(cwd);
             return identity.uid !== undefined ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
@@ -533,22 +609,42 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
      * same path for `qaaq-bg logs` and the resume prompt, and must never be tricked into reading another file. In
      * production each tenant backend has its own container and tmpdir.
      */
-    protected ensureLogDir(conversationId: string, cwd: string): string {
-        const base = this.logBaseDir();
-        fs.mkdirSync(base, { recursive: true, mode: 0o711 });
-        const dir = path.join(base, conversationId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 96) || 'conversation');
-        fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
-        const stat = fs.lstatSync(dir);
-        const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-        if (!stat.isDirectory() || (currentUid !== undefined && stat.uid !== currentUid)) {
-            throw new QaapAgentBackgroundJobError(500, 'Refusing a background job log directory the backend does not own.');
+    protected ensureLogDir(conversationId: string, cwd: string, sandbox?: QaapTaskSandbox): string {
+        const base = this.logBaseDir(sandbox);
+        try {
+            fs.mkdirSync(base, { mode: 0o711 });
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+                throw error;
+            }
         }
+        // The base sits in a directory others can write (/tmp, a sandbox sharedRoot the agent uid may write):
+        // only a real directory this backend owns and nobody else can write is trusted.
+        this.assertBackendOwnedDir(base, 0o022);
+        const dir = path.join(base, conversationId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 96) || 'conversation');
+        try {
+            fs.mkdirSync(dir, { mode: 0o750 });
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+                throw error;
+            }
+        }
+        this.assertBackendOwnedDir(dir, 0o022);
         this.shareWithAgentGroup(dir, cwd, 0o750);
         return dir;
     }
 
-    protected logBaseDir(): string {
-        return path.join(os.tmpdir(), 'qaap-agent-bg');
+    protected assertBackendOwnedDir(dir: string, forbiddenModeBits: number): void {
+        const stat = fs.lstatSync(dir);
+        const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+        if (!stat.isDirectory() || (currentUid !== undefined && stat.uid !== currentUid) || (stat.mode & forbiddenModeBits) !== 0) {
+            throw new QaapAgentBackgroundJobError(500, `Refusing the background job log directory ${dir}: it is not a directory only the backend can write.`);
+        }
+    }
+
+    /** Host: `<tmpdir>/qaap-agent-bg`. Sandbox: `<sharedRoot>/.qaap-bg`, at the identical path inside the sandbox. */
+    protected logBaseDir(sandbox?: QaapTaskSandbox): string {
+        return sandbox?.sharedRoot ? path.join(sandbox.sharedRoot, '.qaap-bg') : path.join(os.tmpdir(), 'qaap-agent-bg');
     }
 
     protected openLog(logPath: string, cwd: string): number {
@@ -558,6 +654,8 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             /* replaced below */
         }
         const fd = fs.openSync(logPath, 'wx', 0o640);
+        const stat = fs.fstatSync(fd);
+        this.logInodes.set(logPath, `${stat.dev}:${stat.ino}`);
         this.shareWithAgentGroup(logPath, cwd, 0o640);
         return fd;
     }
