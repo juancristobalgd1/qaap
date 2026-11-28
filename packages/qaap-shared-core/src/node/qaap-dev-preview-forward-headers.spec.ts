@@ -28,6 +28,18 @@ describe('qaap-dev-preview-forward-headers', () => {
                 .to.equal('app=1; theme=dark');
         });
 
+        it('lets a previewed app\'s own Theia connection token through on an isolated preview host only', () => {
+            const raw = 'app=1; qaap_sid=secret; qaap_preview_access=cap; theia-connection-token=nested';
+            expect(stripQaapReservedCookies(raw, { isolatedHost: true })).to.equal('app=1; theia-connection-token=nested');
+            expect(stripQaapReservedCookies(raw)).to.equal('app=1');
+            const setCookies = ['theia-connection-token=nested; Path=/; HttpOnly', 'qaap_sid=evil', 'app=1'];
+            expect(filterQaapReservedSetCookies(setCookies, { isolatedHost: true }))
+                .to.deep.equal(['theia-connection-token=nested; Path=/; HttpOnly', 'app=1']);
+            expect(filterQaapReservedSetCookies(setCookies)).to.deep.equal(['app=1']);
+            const upstream = buildQaapPreviewUpstreamHeaders({ cookie: raw }, 'localhost:3000', { isolatedHost: true });
+            expect(upstream.cookie).to.equal('app=1; theia-connection-token=nested');
+        });
+
         it('returns undefined when only Qaap cookies were present', () => {
             expect(stripQaapReservedCookies('qaap_sid=secret')).to.equal(undefined);
             expect(stripQaapReservedCookies(undefined)).to.equal(undefined);
