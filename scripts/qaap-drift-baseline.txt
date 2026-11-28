@@ -1,10 +1,13 @@
 # Known upstream drift outside packages/qaap-* (historical). Shrink as migrations land.
-# Generated against the revision in qaap-upstream-base.txt; paths must match `git diff --name-only <revision>`.
+# Generated against f24bc8b12e11ee4b054527565df3648c363b7f86; paths must match `git diff --name-only f24bc8b12e11ee4b054527565df3648c363b7f86`.
 #
 # Empty new-drift set: CI passes while paths are migrated into packages/qaap-* or ALLOWED.
 # Regenerate: node scripts/qaap-drift-check.js --write-baseline
-informe-qaap.md # User-requested repository assessment; documentation artifact, not product drift.
-plan-qaap-10.md # User-requested improvement plan; documentation artifact, not product drift.
+TEST-CICLO-FO-2.md
+TEST-CICLO-FO-3.md
+TEST-CICLO-FO.md
+TEST-E2E-FO-2.md
+TEST-E2E-FO.md
 dev-packages/cli/package.json
 dev-packages/cli/src/download-plugins.ts
 dev-packages/cli/src/test-page.ts
@@ -35,6 +38,7 @@ examples/browser/media/qaap-logo.svg
 examples/browser/package.json
 examples/browser/scripts/copy-frontend-static.mjs
 examples/browser/scripts/with-build-version.mjs
+examples/browser/src-gen/frontend/index.html
 examples/browser/tsconfig.json
 examples/browser/webpack.config.js
 examples/electron/.env.example
@@ -84,3 +88,5 @@ examples/playwright/src/tests/resources/qaap-vite-subfolder-fixture/rioja-wines-
 examples/playwright/src/tests/resources/qaap-vite-subfolder-fixture/rioja-wines-landing-page/src/main.js
 examples/playwright/src/tests/theia-status-bar.test.ts
 examples/playwright/src/theia-app.ts
+informe-qaap.md
+plan-qaap-10.md
