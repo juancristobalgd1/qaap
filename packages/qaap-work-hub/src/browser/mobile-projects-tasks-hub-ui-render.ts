@@ -32,6 +32,7 @@ import { syncStickyComposerStepPillInRoots } from '@theia/qaap-composer/lib/brow
 import { syncStickyComposerGoalLoopPillInRoots } from '@theia/qaap-composer/lib/browser/qaap-sticky-composer-goal-loop-pill';
 import { syncOpenTranscriptTaskPlanCard } from '@theia/qaap-transcript/lib/browser/qaap-transcript-task-plan-card';
 import { syncOpenTranscriptPullRequestWatchRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-pull-request-watch-row';
+import { syncOpenTranscriptBackgroundJobsRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
 import { resolveGoalLoopPillLabel } from '@theia/qaap-shared-core/lib/common/qaap-agent-goal-loop-labels';
 import {
     resolveLatestTranscriptTodos,
@@ -500,10 +501,11 @@ export function updateGoalLoopChromeExtracted(ctx: MobileProjectsTasksHubUiConte
             [ctx.host.stickyComposerHost, ctx.host.transcriptComposerHost],
             { label: resolveGoalLoopPillLabel(summary) },
         );
-        // Re-mount the task plan card and PR watch row when a Work Hub re-render replaced the transcript chat host.
+        // Re-mount the task plan card, PR watch and background-jobs rows when a Work Hub re-render replaced the transcript chat host.
         const activeChatHost = ctx.host.transcriptLiveUi?.resolveActiveTranscriptChatHost();
         syncOpenTranscriptTaskPlanCard(ctx.host, activeChatHost);
         syncOpenTranscriptPullRequestWatchRow(ctx.host, activeChatHost);
+        syncOpenTranscriptBackgroundJobsRow(ctx.host, activeChatHost);
 }
 
 export function resolveActiveConversationTodoStepProgressExtracted(ctx: MobileProjectsTasksHubUiContext): ReturnType<typeof resolveTodoStepProgress> {

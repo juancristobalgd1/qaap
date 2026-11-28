@@ -1,0 +1,153 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import type { Request, Response } from '@theia/core/shared/express';
+import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import { QAAP_AGENT_BG_TOKEN_HEADER } from '../common/qaap-agent-bg-protocol';
+import type { QaapAgentBackgroundJobCaller } from './qaap-agent-background-job-service';
+import { QaapAgentBgEndpoint } from './qaap-agent-bg-endpoint';
+import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
+
+class TestableBgEndpoint extends QaapAgentBgEndpoint {
+    overrideEnv: NodeJS.ProcessEnv = {};
+
+    async call(route: 'run' | 'status' | 'logs' | 'stop', req: Request, res: Response): Promise<void> {
+        try {
+            if (route === 'run') {
+                await this.handleRun(req, res);
+            } else if (route === 'status') {
+                this.handleStatus(req, res);
+            } else if (route === 'logs') {
+                this.handleLogs(req, res);
+            } else {
+                this.handleStop(req, res);
+            }
+        } catch (error) {
+            this.sendError(res, error);
+        }
+    }
+
+    protected override env(): NodeJS.ProcessEnv {
+        return this.overrideEnv;
+    }
+}
+
+function makeReq(token: string | undefined, body: unknown = {}): Request {
+    return { body, header: (name: string) => name.toLowerCase() === QAAP_AGENT_BG_TOKEN_HEADER ? token : undefined } as unknown as Request;
+}
+
+function makeRes(): { readonly statusCode: number; readonly body: unknown; res: Response } {
+    const out = { statusCode: 200, body: undefined as unknown };
+    const res = {
+        headersSent: false,
+        status(code: number) {
+            out.statusCode = code;
+            return res;
+        },
+        json(payload: unknown) {
+            out.body = payload;
+            (res as { headersSent: boolean }).headersSent = true;
+            return res;
+        },
+    } as unknown as Response;
+    return { get statusCode() { return out.statusCode; }, get body() { return out.body; }, res };
+}
+
+describe('QaapAgentBgEndpoint', () => {
+    function createHarness(options: { readonly readOnly?: boolean; readonly conversationId?: string } = {}): {
+        endpoint: TestableBgEndpoint;
+        tokens: QaapToolGateTokenService;
+        bgToken: string;
+        started: Array<{ caller: QaapAgentBackgroundJobCaller; command: string }>;
+    } {
+        const tokens = new QaapToolGateTokenService();
+        const bgToken = tokens.issueAgentBg('t1', 'alice', '/repo');
+        const started: Array<{ caller: QaapAgentBackgroundJobCaller; command: string }> = [];
+        const jobsByConversation = new Map<string, QaapAgentBackgroundJob[]>([
+            ['conv-a', [{ id: 'bg-1', command: 'npm ci', startedAt: 1, state: 'running', logPath: '/tmp/a/bg-1.log' }]],
+            ['conv-b', [{ id: 'bg-1', command: 'secret', startedAt: 1, state: 'running', logPath: '/tmp/b/bg-1.log' }]],
+        ]);
+        const endpoint = new TestableBgEndpoint();
+        Object.assign(endpoint, {
+            tokens,
+            store: {
+                findTaskById: (id: string) => id === 't1' ? { id: 't1', cwd: '/repo', readOnlyWorkspace: options.readOnly } : undefined,
+                taskToConversation: new Map([['t1', { conversationId: options.conversationId ?? 'conv-a' }]]),
+            },
+            jobs: {
+                start: async (callerArg: QaapAgentBackgroundJobCaller, command: string) => {
+                    started.push({ caller: callerArg, command });
+                    return { id: 'bg-2', command, startedAt: 2, state: 'running', logPath: '/tmp/a/bg-2.log' };
+                },
+                list: (conversationId: string) => jobsByConversation.get(conversationId) ?? [],
+                find: (conversationId: string, id: string) => jobsByConversation.get(conversationId)?.find(job => job.id === id),
+                readLog: () => 'tail',
+                stop: (conversationId: string, id: string) => jobsByConversation.get(conversationId)?.find(job => job.id === id),
+            },
+        });
+        return { endpoint, tokens, bgToken, started };
+    }
+
+    it('starts a job for the token\'s own task and conversation, ignoring any body-supplied identity', async () => {
+        const h = createHarness();
+        const out = makeRes();
+        await h.endpoint.call('run', makeReq(h.bgToken, { command: 'npm install', conversationId: 'conv-b', cwd: '/etc' }), out.res);
+        expect(out.statusCode).to.equal(200);
+        expect(h.started).to.deep.equal([{ caller: { conversationId: 'conv-a', taskId: 't1', cwd: '/repo' }, command: 'npm install' }]);
+    });
+
+    it('lists only the caller conversation\'s jobs', async () => {
+        const h = createHarness();
+        const out = makeRes();
+        await h.endpoint.call('status', makeReq(h.bgToken), out.res);
+        expect((out.body as { jobs: QaapAgentBackgroundJob[] }).jobs.map(job => job.command)).to.deep.equal(['npm ci']);
+    });
+
+    it('refuses invalid tokens, other scopes, read-only turns for run/stop, and the disabled flag', async () => {
+        const h = createHarness();
+        const gate = h.tokens.issue('t1', 'alice', '/repo');
+        const invalid = makeRes();
+        await h.endpoint.call('run', makeReq('nope', { command: 'x' }), invalid.res);
+        expect(invalid.statusCode).to.equal(401);
+        const wrongScope = makeRes();
+        await h.endpoint.call('run', makeReq(gate, { command: 'x' }), wrongScope.res);
+        expect(wrongScope.statusCode).to.equal(403);
+
+        const ro = createHarness({ readOnly: true });
+        const refused = makeRes();
+        await ro.endpoint.call('run', makeReq(ro.bgToken, { command: 'x' }), refused.res);
+        expect(refused.statusCode).to.equal(403);
+        const status = makeRes();
+        await ro.endpoint.call('status', makeReq(ro.bgToken), status.res);
+        expect(status.statusCode).to.equal(200);
+
+        h.endpoint.overrideEnv = { QAAP_AGENT_BG_CLI: '0' };
+        const disabled = makeRes();
+        await h.endpoint.call('status', makeReq(h.bgToken), disabled.res);
+        expect(disabled.statusCode).to.equal(404);
+    });
+
+    it('refuses a token from another tenant on a tenant backend', async () => {
+        const h = createHarness();
+        h.endpoint.overrideEnv = { QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'bob' };
+        const out = makeRes();
+        await h.endpoint.call('status', makeReq(h.bgToken), out.res);
+        expect(out.statusCode).to.equal(403);
+    });
+
+    it('validates job ids and command bodies', async () => {
+        const h = createHarness();
+        const badId = makeRes();
+        await h.endpoint.call('logs', makeReq(h.bgToken, { id: '../../etc/passwd' }), badId.res);
+        expect(badId.statusCode).to.equal(400);
+        const noCommand = makeRes();
+        await h.endpoint.call('run', makeReq(h.bgToken, {}), noCommand.res);
+        expect(noCommand.statusCode).to.equal(400);
+        const missing = makeRes();
+        await h.endpoint.call('status', makeReq(h.bgToken, { id: 'bg-9' }), missing.res);
+        expect(missing.statusCode).to.equal(404);
+    });
+});

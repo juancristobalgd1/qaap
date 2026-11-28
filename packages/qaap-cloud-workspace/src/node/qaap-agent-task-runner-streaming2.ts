@@ -425,6 +425,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 userQuery,
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
                 ...(ctx.agentGitCliAvailable?.() ? { gitCli: true } : {}),
+                ...(ctx.agentBgCliAvailable?.(cwd) ? { bgCli: true } : {}),
             },
         );
         // Inject important project context for every agent: cross-project context from the request
