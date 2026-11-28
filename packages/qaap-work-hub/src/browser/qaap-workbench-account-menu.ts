@@ -96,6 +96,8 @@ export interface QaapAccountMenuEntriesOptions {
      * Settings row: the IDE preferences command would open behind the hub.
      */
     readonly openSettings?: () => void | Promise<void>;
+    /** Work Hub: open the Usage dialog (cost, tokens, providers), otherwise only the sidebar's chart icon. */
+    readonly openUsage?: () => void | Promise<void>;
     /**
      * Work Hub: open the Work Hub search dialog on its Commands tab. When set, the Command Palette entry
      * runs this instead of the IDE quick-command palette (which is not the product palette on the hub).
@@ -175,6 +177,14 @@ export function buildQaapAccountMenuEntries(
                 run: () => options.openSettings?.(),
             }]
             : [];
+    const usage: QaapAccountMenuEntry[] = workHub && options?.openUsage
+        ? [{
+            kind: 'action',
+            label: nls.localizeByDefault('Usage'),
+            iconClass: 'codicon-graph',
+            run: () => options.openUsage?.(),
+        }]
+        : [];
     if (!signedIn) {
         return [
             {
@@ -199,6 +209,7 @@ export function buildQaapAccountMenuEntries(
         },
         { kind: 'separator' },
         ...settings,
+        ...usage,
         ...(billing ? [billing] : []),
         ...ideWorkbenchLinks,
         { kind: 'separator' },

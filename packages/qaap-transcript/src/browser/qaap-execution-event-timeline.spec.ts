@@ -703,6 +703,24 @@ describe('qaap-execution-event-timeline', () => {
             expect(el.querySelectorAll('.theia-mobile-diff-summary-file').length).to.equal(3);
         });
 
+        it('opens a file row in Changes by its full path (click and keyboard)', () => {
+            const opened: string[] = [];
+            const el = createMobileDiffSummaryElement(1, 1, 0, 0, [
+                { name: 'TEST-CICLO-FO-3.md', path: 'docs/TEST-CICLO-FO-3.md', type: 'add', added: 7 },
+            ], undefined, { onOpenFile: filePath => opened.push(filePath) });
+            const row = el.querySelector('.theia-mobile-diff-summary-file') as HTMLElement;
+            expect(row.classList.contains('theia-mod-clickable')).to.equal(true);
+            expect(row.getAttribute('role')).to.equal('button');
+            row.click();
+            row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            expect(opened).to.deep.equal(['docs/TEST-CICLO-FO-3.md', 'docs/TEST-CICLO-FO-3.md']);
+        });
+
+        it('leaves rows static without an open handler', () => {
+            const el = createMobileDiffSummaryElement(1, 0, 1, 0, [{ name: 'only.ts', type: 'modify' }]);
+            expect(el.querySelector('.theia-mobile-diff-summary-file')?.classList.contains('theia-mod-clickable')).to.equal(false);
+        });
+
         it('renders the localized singular header', () => {
             const el = createMobileDiffSummaryElement(1, 0, 1, 0, [
                 { name: 'only.ts', type: 'modify' },

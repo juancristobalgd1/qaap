@@ -12,8 +12,9 @@ import {
     conversationShouldWatchDevPreview,
     resolveReadyTranscriptPreviewUrlFromProbe,
 } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
-import { probeQaapDevPreviewPort } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
-import { ensureTranscriptDevPreview } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
+import { probeQaapDevPreviewPort, probeQaapIdentityPreview } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
+import { ensureTranscriptDevPreview, extractDevPreviewPortFromUrl } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
+import { parseQaapIdentityPreviewRequestPath } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { transcriptPreviewTabProbeModeExtracted } from './mobile-projects-transcript-surfaces-ui-timeline';
@@ -99,6 +100,8 @@ export async function refreshTranscriptPreviewTabProbeExtracted(ctx: MobileProje
                 ctx.stageTranscriptPreviewReadyUrl(conversationScopeId, normalized);
             }
         } else if (ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) === 'preview') {
+            // Nothing answers (any more): take down an "Open preview" offer an earlier answer put up.
+            clearTranscriptPreviewReadyOverlayExtracted(ctx);
             ctx.updateTranscriptPreviewRunButtonState(conv);
             void ctx.discoverAndMountTranscriptPreviewIfReady(project, summary);
         }
@@ -110,6 +113,51 @@ export async function refreshTranscriptPreviewTabProbeExtracted(ctx: MobileProje
         if (latestConv && ctx.shouldKeepTranscriptPreviewTabProbe(project, summary, latestConv)) {
             ctx.scheduleTranscriptPreviewTabProbe(project, summary, latestConv);
         }
+    }
+}
+
+/**
+ * Whether `previewUrl` answers right now (identity preview or dev-server port), asked fresh from the backend.
+ * The cached "probe-ready" URL can come from an agent's execution event or an earlier probe, so on its own it
+ * says nothing about the server now. Unknown URL shapes count as not ready.
+ */
+export async function isTranscriptPreviewUrlReadyNow(previewUrl: string): Promise<boolean> {
+    try {
+        const parsed = new URL(previewUrl, window.location.origin);
+        const identity = parseQaapIdentityPreviewRequestPath(parsed.pathname);
+        if (identity) {
+            return (await probeQaapIdentityPreview(identity.previewId, undefined, previewUrl)).ready === true;
+        }
+        const port = extractDevPreviewPortFromUrl(previewUrl);
+        return port !== undefined && (await probeQaapDevPreviewPort(port)).ready === true;
+    } catch {
+        return false;
+    }
+}
+
+/** Removes the "Dev server reachable / Open preview" offer from the empty Browser panel. */
+export function clearTranscriptPreviewReadyOverlayExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext): void {
+    ctx.host.transcriptEmbeddedPreview?.root
+        ?.querySelector('.theia-mobile-transcript-preview-empty-overlay > .theia-mobile-transcript-preview-ready')
+        ?.remove();
+}
+
+/**
+ * Offers "Open preview" on the empty Browser panel only after a fresh probe says the preview answers now,
+ * and takes a stale offer down otherwise. Showing it from the cached URL alone put a dead "Open preview"
+ * on screen while the server was still compiling, had crashed, or never started.
+ */
+export async function verifyTranscriptPreviewReadyOverlayExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, previewUrl: string): Promise<void> {
+    const root = ctx.host.transcriptEmbeddedPreview?.root;
+    const ready = await isTranscriptPreviewUrlReadyNow(previewUrl);
+    // The panel may have changed while the probe ran (another conversation, a mounted preview).
+    if (!root || ctx.host.transcriptEmbeddedPreview?.root !== root || !root.isConnected) {
+        return;
+    }
+    if (ready) {
+        updateTranscriptPreviewReadyOverlayExtracted(ctx, previewUrl);
+    } else {
+        clearTranscriptPreviewReadyOverlayExtracted(ctx);
     }
 }
 

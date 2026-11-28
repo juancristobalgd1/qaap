@@ -29,7 +29,8 @@ const QAAP_PRODUCT_NAME = 'Qaap';
 /**
  * macOS title bar with the traffic lights drawn inside the Qaap top bar instead of a separate native
  * title strip. The frontend reserves the space to the right of the lights (see
- * `qaap-electron-macos-titlebar.css`). `y` puts the 12px lights' centre (y + 6) at the middle of the 52px Qaap bar.
+ * `qaap-electron-macos-titlebar.css`). `y` puts the lights' centre (measured at y ≈ 27.5) on the line where the Work
+ * Hub header, the sessions sidebar header and the views panel tab bar centre their controls.
  */
 const QAAP_MACOS_TRAFFIC_LIGHT_POSITION = { x: 13, y: 21 };
 

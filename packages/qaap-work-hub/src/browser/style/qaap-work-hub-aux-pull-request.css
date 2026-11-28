@@ -228,3 +228,29 @@
 .qaap-work-hub-aux-pr-back:hover {
   text-decoration: underline;
 }
+
+/* The found pull request uses the Pull requests section's detail surface (.qaap-pr): its top row
+ * (back · owner/repo #N ↗ · merge) leads, the detail fills the panel width. */
+.qaap-work-hub-aux-pr-full {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.qaap-work-hub-aux-pr-full > .qaap-pr-topbar {
+  padding: 8px 12px 0;
+}
+
+.qaap-work-hub-aux-pr-full .qaap-pr {
+  max-width: none;
+  padding: 8px 12px 84px;
+}
+
+/* No branch pull request to return to: the back arrow has nowhere to go. */
+.qaap-work-hub-aux-pr-full.qaap-mod-no-back > .qaap-pr-topbar > .qaap-pr-icon-button:first-child {
+  display: none;
+}
+
+.qaap-work-hub-aux-pr-full > .qaap-work-hub-aux-pr-footer {
+  padding: 0 12px 16px;
+}

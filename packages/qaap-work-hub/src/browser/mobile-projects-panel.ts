@@ -745,6 +745,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                 workHub: true,
                 openBilling: () => this.openBillingSheet?.(),
                 openSettings: () => this.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND),
+                openUsage: () => this.sessionsSidebar?.openUsageDialog(),
                 openCommandSearch: () => this.openWorkHubCommandSearch(),
             }),
             {

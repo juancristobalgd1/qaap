@@ -60,6 +60,23 @@ describe('qaap-task-workspace-dirty', () => {
             expect(dirty.kind === 'dirty' && [...dirty.files].sort()).to.deep.equal(['README.md', 'hello.txt']);
         });
 
+        it('ignores the files Qaap itself writes (.qaap/, .theia/), alone or next to real changes', async () => {
+            git(['init', '-q']);
+            fs.writeFileSync(path.join(root, 'README.md'), 'base\n');
+            git(['add', '-A']);
+            git(['-c', 'user.email=qaap@test', '-c', 'user.name=qaap', 'commit', '-q', '-m', 'init']);
+            fs.mkdirSync(path.join(root, '.qaap'));
+            fs.writeFileSync(path.join(root, '.qaap', 'memory.md'), 'notes\n');
+            fs.writeFileSync(path.join(root, '.qaap', 'preview.json'), '{}\n');
+            fs.mkdirSync(path.join(root, '.theia'));
+            fs.writeFileSync(path.join(root, '.theia', 'settings.json'), '{}\n');
+            expect(await readDirtyWorkspace(root, localGitRead)).to.deep.equal({ kind: 'clean' });
+
+            fs.writeFileSync(path.join(root, 'README.md'), 'edited\n');
+            const dirty = await readDirtyWorkspace(root, localGitRead);
+            expect(dirty).to.deep.equal({ kind: 'dirty', files: ['README.md'], total: 1 });
+        });
+
         it('caps the listed paths but keeps the full total', async () => {
             git(['init', '-q']);
             fs.writeFileSync(path.join(root, 'README.md'), 'base\n');

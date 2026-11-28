@@ -278,6 +278,7 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
             workHub: true,
             openBilling: () => ctx.host.openBillingSheet?.(),
             openSettings: () => ctx.host.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND),
+            openUsage: () => ctx.host.sessionsSidebar?.openUsageDialog(),
             openCommandSearch: () => openSessionsSidebarSearchExtracted(ctx, 'commands'),
         }),
         {

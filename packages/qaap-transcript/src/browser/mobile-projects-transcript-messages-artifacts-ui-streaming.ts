@@ -236,6 +236,7 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                 0,
                 changedFiles.map(f => ({
                     name: f.path.split('/').pop() ?? f.path,
+                    path: f.path,
                     type: f.kind === 'created' ? 'add' : 'modify',
                     added: f.added,
                     removed: f.removed,
@@ -246,6 +247,16 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                     if (project && convSummary) {
                         ctx.host.executionSurfaceTabsUi.selectTranscriptTab('review', project, convSummary);
                     }
+                },
+                {
+                    // A file row opens that file's change in Changes (the Review button opens the whole list).
+                    onOpenFile: ctx.host.openTranscriptReviewFile
+                        ? filePath => {
+                            void Promise.resolve(ctx.host.openTranscriptReviewFile?.(filePath)).catch(error => {
+                                console.warn('[qaap-mobile-shell] Failed to open transcript review file:', error);
+                            });
+                        }
+                        : undefined,
                 },
             );
             appendTurnResultFooter(ctx, diffSummary, turn);

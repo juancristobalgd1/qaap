@@ -26,6 +26,12 @@ export type QaapDirtyWorkspaceCheck =
     | { readonly kind: 'dirty'; readonly files: readonly string[]; readonly total: number }
     | { readonly kind: 'unknown'; readonly reason: string };
 
+/**
+ * Files Qaap itself writes into a project (`.qaap/memory.md`, `.qaap/preview.json`, `.theia/settings.json`):
+ * product state, not the user's work, so they never make a tree "dirty" and never trigger the dialog.
+ */
+const QAAP_MANAGED_PATH = /^\.(?:qaap|theia)\//;
+
 /** Git flags for a read-only status that never takes optional locks, runs fsmonitor or hooks. */
 const DIRTY_CHECK_GIT_ARGS: readonly string[] = [
     '-c', 'core.fsmonitor=false',
@@ -74,13 +80,17 @@ export async function readDirtyWorkspace(cwd: string, gitRead: QaapGitRead): Pro
         if (entry.length < 4) {
             continue;
         }
-        total++;
-        if (files.length < QAAP_DIRTY_WORKSPACE_LISTED_FILES) {
-            files.push(entry.slice(3));
-        }
+        const filePath = entry.slice(3);
         // A rename or copy is followed by its original path as a separate NUL-terminated entry.
         if (entry[0] === 'R' || entry[0] === 'C' || entry[1] === 'R' || entry[1] === 'C') {
             index++;
+        }
+        if (QAAP_MANAGED_PATH.test(filePath)) {
+            continue;
+        }
+        total++;
+        if (files.length < QAAP_DIRTY_WORKSPACE_LISTED_FILES) {
+            files.push(filePath);
         }
     }
     if (total === 0 || await headHasNoFiles(cwd, gitRead)) {

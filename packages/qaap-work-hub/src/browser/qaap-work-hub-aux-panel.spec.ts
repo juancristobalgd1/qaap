@@ -400,7 +400,7 @@ describe('qaap-work-hub-aux-panel', () => {
         expect(view.element.hidden).to.equal(false);
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(lookups).to.equal(1);
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-title')?.textContent).to.equal('Fix the login redirect');
+        expect(view.element.querySelector('.qaap-pr-title')?.textContent).to.equal('Fix the login redirect');
         view.dispose();
     });
 

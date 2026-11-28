@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { BrowserWindow, shell, webContents, WebContentsView } from 'electron';
+import { BrowserWindow, shell, webContents, WebContentsView, type WebContents } from 'electron';
 import { injectable } from '@theia/core/shared/inversify';
 import type { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import {
@@ -166,6 +166,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         this.views.set(options.viewId, entry);
 
         const wc = view.webContents;
+        this.applyNavigationPolicy(wc, entry);
         wc.setWindowOpenHandler(({ url }) => {
             if (isAllowedQaapNativeBrowserUrl(url, entry.shellOrigin)) {
                 void shell.openExternal(url);
@@ -244,6 +245,22 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         }
 
         return this.emitState(entry);
+    }
+
+    /**
+     * Theia's `onWebContentsCreated` adds a `will-navigate` guard to EVERY WebContents that cancels all
+     * renderer-initiated navigation (it protects the shell window). The Browser view hosts the user's app,
+     * which must follow its own redirects, links, form posts and reloads: an app whose `/` redirects to
+     * `app.html` stayed on a blank page, and reload was cancelled (ERR_ABORTED). Replace that guard here
+     * with the Browser's own URL policy (http/https, never the Qaap shell itself).
+     */
+    protected applyNavigationPolicy(wc: WebContents, entry: Pick<ManagedNativeBrowserView, 'shellOrigin'>): void {
+        wc.removeAllListeners('will-navigate');
+        wc.on('will-navigate', event => {
+            if (!isAllowedQaapNativeBrowserUrl(event.url, entry.shellOrigin)) {
+                event.preventDefault();
+            }
+        });
     }
 
     async navigate(viewId: string, url: string, options?: { readonly hard?: boolean }): Promise<void> {
