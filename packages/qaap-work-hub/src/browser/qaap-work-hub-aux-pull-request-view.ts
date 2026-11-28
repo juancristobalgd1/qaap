@@ -8,16 +8,12 @@ import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { lookupQaapGithubPullRequest, startGithubOAuth, type QaapGithubPullRequestLookup } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
 import { HubEmptyStateDom } from './mobile-projects-hub-empty-state-dom';
 import {
     pullRequestDisplayState,
     isQaapWorkHubPinnedPullRequestTarget,
     qaapWorkHubPullRequestTargetKey,
-    recentPullRequestComments,
-    summarizePullRequestChecks,
-    summarizePullRequestReview,
-    type QaapWorkHubPullRequestDisplayState,
-    type QaapWorkHubPullRequestReviewStatus,
     type QaapWorkHubPullRequestTarget,
 } from './qaap-work-hub-aux-pull-request-model';
 
@@ -26,8 +22,6 @@ export const QAAP_WORK_HUB_AUX_PULL_REQUEST_REFRESH_MS = 60_000;
 
 /** Least time between automatic fetches of the same target (opening, visibility, polling). Try again is not automatic. */
 export const QAAP_WORK_HUB_AUX_PULL_REQUEST_MIN_AUTO_GAP_MS = 15_000;
-
-const COMMENT_TEXT_LIMIT = 240;
 
 export interface QaapWorkHubAuxPullRequestWatchAction {
     readonly watching: boolean;
@@ -85,6 +79,13 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
     /** Whether the panel shows this view. The poll runs only while it is true. */
     protected visible = false;
     protected timer: number | undefined;
+    /**
+     * The found pull request is drawn by the same detail surface as the Pull requests section (header, Summary /
+     * Timeline / Code tabs, checks, comments, merge), kept across refreshes so the open tab survives a poll.
+     */
+    protected detailUi: MobileProjectsPullRequestDetailUi | undefined;
+    protected detailHost: MobileProjectsPullRequestDetailHost | undefined;
+    protected detailElement: HTMLElement | undefined;
     protected readonly onVisibilityChange = (): void => {
         if (this.element.ownerDocument.hidden) {
             this.clearTimer();
@@ -249,7 +250,8 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
     }
 
     protected render(): void {
-        const banner = this.createPinnedBanner();
+        // The full detail names its pull request in its own top row (owner/repo #N and the back arrow).
+        const banner = this.result?.kind === 'found' ? undefined : this.createPinnedBanner();
         this.scroll.replaceChildren(...(banner ? [banner, this.buildContent()] : [this.buildContent()]));
     }
 
@@ -348,194 +350,78 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
     }
 
     protected createDetail(pr: QaapGithubPullRequestSummary): HTMLElement {
-        const root = document.createElement('div');
-        root.className = 'qaap-work-hub-aux-pr-detail';
-        root.append(this.createHeader(pr), this.createChecks(pr), this.createReview(pr), this.createComments(pr), this.createFooter(pr));
-        return root;
-    }
-
-    protected createHeader(pr: QaapGithubPullRequestSummary): HTMLElement {
-        const header = document.createElement('header');
-        header.className = 'qaap-work-hub-aux-pr-head';
-        const meta = document.createElement('div');
-        meta.className = 'qaap-work-hub-aux-pr-meta';
-        const state = pullRequestDisplayState(pr);
-        const chip = document.createElement('span');
-        chip.className = `qaap-work-hub-aux-pr-state qaap-work-hub-aux-pr-state-${state}`;
-        chip.textContent = this.stateLabel(state);
-        const number = document.createElement('span');
-        number.className = 'qaap-work-hub-aux-pr-number';
-        number.textContent = `#${pr.number}`;
-        meta.append(chip, number);
-        const title = document.createElement('h2');
-        title.className = 'qaap-work-hub-aux-pr-title';
-        title.textContent = pr.title;
-        const branches = document.createElement('p');
-        branches.className = 'qaap-work-hub-aux-pr-branches';
-        branches.textContent = `${pr.base} ← ${pr.branch}`;
-        const stats = document.createElement('p');
-        stats.className = 'qaap-work-hub-aux-pr-stats';
-        stats.textContent = nls.localize('qaap/workHubAuxPanel/prDiffStats', '+{0} −{1} in {2} files', pr.adds, pr.dels, pr.files);
-        header.append(meta, title, branches, stats);
-        return header;
-    }
-
-    protected createChecks(pr: QaapGithubPullRequestSummary): HTMLElement {
-        const section = this.section(nls.localizeByDefault('Checks'));
-        const summary = summarizePullRequestChecks(pr.checks);
-        if (summary.total === 0) {
-            section.append(this.paragraph(nls.localize('qaap/workHubAuxPanel/prNoChecks', 'No checks reported.')));
-            return section;
+        const { ui, host, element } = this.ensureDetailSurface();
+        host.pullRequestDetail = pr;
+        ui.render();
+        // Back leaves a specific pull request for the branch's one; with nothing to go back to, it is hidden.
+        element.classList.toggle('qaap-mod-no-back', !this.onBackToBranch);
+        const footer = element.querySelector(':scope > .qaap-work-hub-aux-pr-footer');
+        const watch = this.createWatchFooter(pr);
+        if (footer) {
+            footer.remove();
         }
-        section.append(this.paragraph(nls.localize(
-            'qaap/workHubAuxPanel/prChecksSummary', '{0} passed, {1} failed, {2} pending', summary.passed, summary.failed, summary.pending,
-        ), 'qaap-work-hub-aux-pr-checks-summary'));
-        if (summary.failedChecks.length) {
-            const list = document.createElement('ul');
-            list.className = 'qaap-work-hub-aux-pr-list';
-            for (const check of summary.failedChecks) {
-                const item = document.createElement('li');
-                item.className = 'qaap-work-hub-aux-pr-check-failed';
-                if (check.url) {
-                    // A button, not an anchor: the host opens it in the system browser on desktop.
-                    const link = document.createElement('button');
-                    link.type = 'button';
-                    link.className = 'qaap-work-hub-aux-pr-check-link';
-                    link.textContent = check.name;
-                    const url = check.url;
-                    link.addEventListener('click', () => this.openExternal(url));
-                    item.append(link);
-                } else {
-                    item.textContent = check.name;
-                }
-                list.append(item);
-            }
-            section.append(list);
+        if (watch) {
+            element.append(watch);
         }
-        return section;
-    }
-
-    protected createReview(pr: QaapGithubPullRequestSummary): HTMLElement {
-        const section = this.section(nls.localizeByDefault('Review'));
-        const status = summarizePullRequestReview(pr);
-        section.append(this.paragraph(this.reviewLabel(status), `qaap-work-hub-aux-pr-review qaap-work-hub-aux-pr-review-${status}`));
-        const requested = (pr.requestedReviewers ?? []).map(reviewer => reviewer.login);
-        if (requested.length) {
-            section.append(this.paragraph(nls.localize('qaap/workHubAuxPanel/prReviewers', 'Requested: {0}', requested.join(', '))));
-        }
-        return section;
-    }
-
-    protected createComments(pr: QaapGithubPullRequestSummary): HTMLElement {
-        const section = this.section(nls.localize('qaap/workHubAuxPanel/prComments', 'Recent comments'));
-        const comments = recentPullRequestComments(pr);
-        if (!comments.length) {
-            section.append(this.paragraph(nls.localize('qaap/workHubAuxPanel/prNoComments', 'No comments yet.')));
-            return section;
-        }
-        const list = document.createElement('ul');
-        list.className = 'qaap-work-hub-aux-pr-list qaap-work-hub-aux-pr-comments';
-        for (const comment of comments) {
-            const item = document.createElement('li');
-            const who = document.createElement('strong');
-            who.textContent = comment.actor ?? nls.localizeByDefault('Unknown');
-            item.append(who);
-            if (comment.createdAt) {
-                const when = document.createElement('time');
-                when.dateTime = comment.createdAt;
-                when.textContent = new Date(comment.createdAt).toLocaleString();
-                item.append(' ', when);
-            }
-            const text = document.createElement('p');
-            const body = comment.text?.trim() ?? '';
-            text.textContent = body.length > COMMENT_TEXT_LIMIT ? `${body.slice(0, COMMENT_TEXT_LIMIT)}…` : body;
-            item.append(text);
-            list.append(item);
-        }
-        section.append(list);
-        return section;
-    }
-
-    protected createFooter(pr: QaapGithubPullRequestSummary): HTMLElement {
-        const footer = document.createElement('footer');
-        footer.className = 'qaap-work-hub-aux-pr-footer';
-        const open = document.createElement('button');
-        open.type = 'button';
-        open.className = 'qaap-work-hub-aux-pr-open';
-        open.textContent = nls.localizeByDefault('Open on GitHub');
-        open.addEventListener('click', () => this.openExternal(pr.htmlUrl));
-        footer.append(open);
-        const state = pullRequestDisplayState(pr);
-        const watchAction = (state === 'open' || state === 'draft') ? this.resolveWatchAction?.(pr) : undefined;
-        if (watchAction) {
-            const watchBtn = document.createElement('button');
-            watchBtn.type = 'button';
-            watchBtn.className = 'qaap-work-hub-aux-pr-open qaap-work-hub-aux-pr-watch';
-            watchBtn.textContent = watchAction.watching
-                ? nls.localize('qaap/prWatch/stopWatching', 'Stop watching')
-                : nls.localizeByDefault('Watch');
-            watchBtn.addEventListener('click', () => {
-                if (watchBtn.disabled) {
-                    return;
-                }
-                watchBtn.disabled = true;
-                void watchAction.onToggle().then(() => {
-                    this.render();
-                }, (error: unknown) => {
-                    watchBtn.disabled = false;
-                    const message = error instanceof Error && error.message ? error.message : String(error);
-                    MobileSnackbar.show(message, { kind: 'warning' });
-                });
-            });
-            footer.append(watchBtn);
-        }
-        return footer;
-    }
-
-    protected section(heading: string): HTMLElement {
-        const section = document.createElement('section');
-        section.className = 'qaap-work-hub-aux-pr-section';
-        const title = document.createElement('h3');
-        title.className = 'qaap-work-hub-aux-pr-section-title';
-        title.textContent = heading;
-        section.append(title);
-        return section;
-    }
-
-    protected paragraph(text: string, className?: string): HTMLParagraphElement {
-        const element = document.createElement('p');
-        if (className) {
-            element.className = className;
-        }
-        element.textContent = text;
         return element;
     }
 
-    protected stateLabel(state: QaapWorkHubPullRequestDisplayState): string {
-        switch (state) {
-            case 'merged':
-                return nls.localize('qaap/workHubAuxPanel/prStateMerged', 'Merged');
-            case 'closed':
-                return nls.localizeByDefault('Closed');
-            case 'draft':
-                return nls.localize('qaap/workHubAuxPanel/prStateDraft', 'Draft');
-            default:
-                return nls.localizeByDefault('Open');
+    protected ensureDetailSurface(): { ui: MobileProjectsPullRequestDetailUi; host: MobileProjectsPullRequestDetailHost; element: HTMLElement } {
+        if (this.detailUi && this.detailHost && this.detailElement) {
+            return { ui: this.detailUi, host: this.detailHost, element: this.detailElement };
         }
+        const element = document.createElement('div');
+        element.className = 'qaap-work-hub-aux-pr-full';
+        const scroll = document.createElement('div');
+        scroll.className = 'qaap-work-hub-aux-pr-full-scroll';
+        const host: MobileProjectsPullRequestDetailHost = {
+            pullRequestDetail: undefined,
+            inboxPullRequests: [],
+            inboxPullRequestsLoading: false,
+            inboxPullRequestsLoaded: true,
+            inboxGithubSignedIn: true,
+            scroll,
+            closePullRequestDetail: () => this.onBackToBranch?.(),
+            refreshInboxPullRequests: async () => this.requestLoad(true),
+            onPullRequestMerged: () => this.requestLoad(true),
+        };
+        const ui = new MobileProjectsPullRequestDetailUi(host);
+        element.append(ui.getTopbar(), scroll);
+        this.detailUi = ui;
+        this.detailHost = host;
+        this.detailElement = element;
+        return { ui, host, element };
     }
 
-    protected reviewLabel(status: QaapWorkHubPullRequestReviewStatus): string {
-        switch (status) {
-            case 'changes-requested':
-                return nls.localize('qaap/workHubAuxPanel/prReviewChanges', 'Changes requested');
-            case 'approved':
-                return nls.localize('qaap/workHubAuxPanel/prReviewApproved', 'Approved');
-            case 'review-requested':
-                return nls.localize('qaap/workHubAuxPanel/prReviewRequested', 'Review requested');
-            case 'commented':
-                return nls.localize('qaap/workHubAuxPanel/prReviewCommented', 'Commented');
-            default:
-                return nls.localize('qaap/workHubAuxPanel/prReviewNone', 'No reviews yet');
+    /** Watch / Stop watching for an open or draft task pull request, under the detail. */
+    protected createWatchFooter(pr: QaapGithubPullRequestSummary): HTMLElement | undefined {
+        const state = pullRequestDisplayState(pr);
+        const watchAction = (state === 'open' || state === 'draft') ? this.resolveWatchAction?.(pr) : undefined;
+        if (!watchAction) {
+            return undefined;
         }
+        const footer = document.createElement('footer');
+        footer.className = 'qaap-work-hub-aux-pr-footer';
+        const watchBtn = document.createElement('button');
+        watchBtn.type = 'button';
+        watchBtn.className = 'qaap-work-hub-aux-pr-open qaap-work-hub-aux-pr-watch';
+        watchBtn.textContent = watchAction.watching
+            ? nls.localize('qaap/prWatch/stopWatching', 'Stop watching')
+            : nls.localizeByDefault('Watch');
+        watchBtn.addEventListener('click', () => {
+            if (watchBtn.disabled) {
+                return;
+            }
+            watchBtn.disabled = true;
+            void watchAction.onToggle().then(() => {
+                this.render();
+            }, (error: unknown) => {
+                watchBtn.disabled = false;
+                const message = error instanceof Error && error.message ? error.message : String(error);
+                MobileSnackbar.show(message, { kind: 'warning' });
+            });
+        });
+        footer.append(watchBtn);
+        return footer;
     }
 }

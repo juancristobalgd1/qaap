@@ -77,46 +77,40 @@ describe('qaap-work-hub-aux-pull-request-view', () => {
 
     const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
-    it('shows a skeleton while loading, then the pull request with its checks, review and comments', async () => {
+    it('shows a skeleton while loading, then the pull request in the same detail surface as the Pull requests section', async () => {
         const stub = stubLookup([{ kind: 'found', pullRequest: pullRequest() }]);
-        const opened: string[] = [];
-        const view = create({ lookup: stub.lookup, openExternal: url => opened.push(url) });
+        const view = create({ lookup: stub.lookup });
         view.sync(taskTarget, true);
         expect(view.element.querySelector('.qaap-work-hub-aux-pr-skeleton')).to.not.equal(null);
         await settle();
 
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-title')?.textContent).to.equal('Fix the login redirect');
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-number')?.textContent).to.equal('#7');
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-state')?.textContent).to.equal('Open');
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-branches')?.textContent).to.equal('main ← qaap/task/c1');
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-checks-summary')?.textContent).to.equal('1 passed, 1 failed, 1 pending');
-        const failed = view.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-pr-check-failed .qaap-work-hub-aux-pr-check-link');
-        expect(failed?.textContent).to.equal('lint');
-        failed!.click();
-        expect(opened).to.deep.equal(['https://ci.example/lint']);
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-review')?.textContent).to.equal('Commented');
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-comments p')?.textContent).to.equal('Looks close.');
+        expect(view.element.querySelector('.qaap-work-hub-aux-pr-full .qaap-pr-title')?.textContent).to.equal('Fix the login redirect');
+        expect(view.element.querySelector('.qaap-pr-topbar .qaap-pr-crumb-repo')?.textContent).to.equal('acme/app');
+        expect(view.element.querySelector('.qaap-pr-topbar .qaap-pr-crumb-number')?.textContent).to.equal('#7');
+        const tabs = [...view.element.querySelectorAll('.qaap-pr-tab')].map(tab => tab.textContent?.trim());
+        expect(tabs.join(' ')).to.match(/Summary/).and.to.match(/Timeline/).and.to.match(/Code/);
+        expect(view.element.textContent).to.contain('lint');
         expect(stub.calls).to.deep.equal([taskTarget]);
     });
 
-    it('shows the state of a draft or merged pull request', async () => {
-        const view = create({ lookup: stubLookup([{ kind: 'found', pullRequest: pullRequest({ draft: true }) }]).lookup });
+    it('keeps the open detail tab across a refresh of the same pull request', async () => {
+        const stub = stubLookup([{ kind: 'found', pullRequest: pullRequest() }]);
+        const view = create({ lookup: stub.lookup, minAutoGapMs: 0 });
         view.sync(taskTarget, true);
         await settle();
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-state')?.textContent).to.equal('Draft');
-
-        const merged = create({ lookup: stubLookup([{ kind: 'found', pullRequest: pullRequest({ state: 'merged' }) }]).lookup });
-        merged.sync(taskTarget, true);
+        const timeline = [...view.element.querySelectorAll<HTMLElement>('.qaap-pr-tab')].find(tab => /Timeline/.test(tab.textContent ?? ''));
+        timeline!.click();
+        (view as unknown as { requestLoad(manual: boolean): void }).requestLoad(true);
         await settle();
-        expect(merged.element.querySelector('.qaap-work-hub-aux-pr-state')?.textContent).to.equal('Merged');
+        const active = view.element.querySelector('.qaap-pr-tab[aria-selected="true"], .qaap-pr-tab.theia-mod-active, .qaap-pr-tab.is-active');
+        expect(active?.textContent ?? '').to.match(/Timeline/);
     });
 
-    it('says when the checks have not reported yet and when there are no comments', async () => {
+    it('renders a pull request without checks or comments', async () => {
         const view = create({ lookup: stubLookup([{ kind: 'found', pullRequest: pullRequest({ checks: [], timeline: [] }) }]).lookup });
         view.sync(taskTarget, true);
         await settle();
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-section')?.textContent).to.contain('No checks reported.');
-        expect(view.element.textContent).to.contain('No comments yet.');
+        expect(view.element.querySelector('.qaap-pr-title')?.textContent).to.equal('Fix the login redirect');
     });
 
     it('offers Connect GitHub when there is no GitHub session and starts the sign-in', async () => {
@@ -148,7 +142,7 @@ describe('qaap-work-hub-aux-pull-request-view', () => {
         view.element.querySelector<HTMLButtonElement>('.q-empty-action')!.click();
         await settle();
         expect(stub.calls).to.have.length(2);
-        expect(view.element.querySelector('.qaap-work-hub-aux-pr-title')?.textContent).to.equal('Fix the login redirect');
+        expect(view.element.querySelector('.qaap-pr-title')?.textContent).to.equal('Fix the login redirect');
     });
 
     it('treats a lookup that throws as an error, never as an empty view', async () => {
@@ -299,13 +293,11 @@ describe('qaap-work-hub-aux-pull-request-view', () => {
         });
     });
 
-    it('opens the pull request on GitHub from its footer button', async () => {
-        const opened: string[] = [];
-        const view = create({ lookup: stubLookup([{ kind: 'found', pullRequest: pullRequest() }]).lookup, openExternal: url => opened.push(url) });
+    it('links the pull request on GitHub from its top row', async () => {
+        const view = create({ lookup: stubLookup([{ kind: 'found', pullRequest: pullRequest() }]).lookup });
         view.sync(taskTarget, true);
         await settle();
-        view.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-pr-open')!.click();
-        expect(opened).to.deep.equal(['https://github.com/acme/app/pull/7']);
+        expect(view.element.querySelector<HTMLAnchorElement>('.qaap-pr-topbar .qaap-pr-crumb')?.href).to.equal('https://github.com/acme/app/pull/7');
     });
 
     it('offers Watch and toggles to Stop watching for open pull requests', async () => {
@@ -333,14 +325,15 @@ describe('qaap-work-hub-aux-pull-request-view', () => {
     describe('a specific pull request', () => {
         const pinned: QaapWorkHubPullRequestTarget = { owner: 'zed', repo: 'lib', number: 117, scope: 'pinned:zed/lib#117' };
 
-        it('looks it up by owner, repo and number and says which one it shows', async () => {
+        it('looks it up by owner, repo and number and names it in the detail top row, without the old banner', async () => {
             const stub = stubLookup([{ kind: 'found', pullRequest: pullRequest({ owner: 'zed', repo: 'lib', number: 117 }) }]);
             const view = create({ lookup: stub.lookup });
             view.sync(pinned, true);
             await settle();
             expect(stub.calls[0]).to.deep.include({ owner: 'zed', repo: 'lib', number: 117 });
-            expect(view.element.querySelector('.qaap-work-hub-aux-pr-pinned-label')?.textContent).to.contain('zed/lib#117');
-            expect(view.element.querySelector('.qaap-work-hub-aux-pr-title')?.textContent).to.equal('Fix the login redirect');
+            expect(view.element.querySelector('.qaap-work-hub-aux-pr-pinned')).to.equal(null);
+            expect(view.element.querySelector('.qaap-pr-topbar')?.textContent).to.contain('zed/lib').and.to.contain('#117');
+            expect(view.element.querySelector('.qaap-pr-title')?.textContent).to.equal('Fix the login redirect');
         });
 
         it('offers Back only when a branch pull request can be returned to', async () => {
@@ -348,10 +341,11 @@ describe('qaap-work-hub-aux-pull-request-view', () => {
             const view = create({ lookup: stub.lookup });
             view.sync(pinned, true);
             await settle();
-            expect(view.element.querySelector('.qaap-work-hub-aux-pr-back')).to.equal(null);
+            expect(view.element.querySelector('.qaap-work-hub-aux-pr-full')?.classList.contains('qaap-mod-no-back')).to.equal(true);
             let backs = 0;
             view.sync(pinned, true, () => backs++);
-            view.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-pr-back')!.click();
+            expect(view.element.querySelector('.qaap-work-hub-aux-pr-full')?.classList.contains('qaap-mod-no-back')).to.equal(false);
+            view.element.querySelector<HTMLButtonElement>('.qaap-pr-topbar button')!.click();
             expect(backs).to.equal(1);
         });
 
