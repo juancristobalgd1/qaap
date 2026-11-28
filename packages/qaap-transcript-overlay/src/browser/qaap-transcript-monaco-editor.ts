@@ -78,6 +78,12 @@ export async function createTranscriptPreviewMonacoEditor(
             editor.setSize({ width, height });
         }
     };
+    // `createSimpleInline` builds an inline editor that grows with its text: `SimpleMonacoEditor.refresh()`
+    // (on every content, model or configuration change) lays it out at `getContentHeight()`. In the Files
+    // view the editor fills a fixed pane and scrolls, so that re-sized it to the whole file (8640px for
+    // ~480 lines) after the first layout: nothing left to scroll while the pane clipped the rest. Keep its
+    // refreshes on the pane size instead.
+    (editor as unknown as { autoresize(): void }).autoresize = layoutToHost;
 
     if (options?.focus) {
         editor.focus();

@@ -2791,18 +2791,32 @@ body>.theia-mobile-transcript-files-menu {
   overflow: hidden;
 }
 
+/*
+ * The editor never sizes its host. With `height: 100%` of a flex child, the host grew to the editor's
+ * own height; `layoutToHost` / automaticLayout then measured that and laid Monaco out at the whole file
+ * (8650px for ~480 lines), so it had nothing to scroll while the body clipped the rest: the open file
+ * could not be scrolled. The host takes the free space of the column (flex-basis 0) and the editor is
+ * pinned inside it, so Monaco is laid out at the visible height and scrolls itself.
+ */
 .theia-mobile-transcript-files-monaco-host {
-  flex: 1 1 auto;
+  position: relative;
+  flex: 1 1 0;
   min-height: 0;
   width: 100%;
-  height: 100%;
+  height: auto;
+  overflow: hidden;
+}
+
+.theia-mobile-transcript-files-monaco-host > .monaco-editor {
+  position: absolute !important;
+  inset: 0;
 }
 
 .theia-mobile-transcript-files-monaco-host .monaco-editor,
 .theia-mobile-transcript-files-monaco-host .monaco-editor .overflow-guard {
   width: 100% !important;
   height: 100% !important;
-  min-height: 100%;
+  min-height: 0;
 }
 
 .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-view {
