@@ -411,7 +411,7 @@ export const AGENT_PROMPT_WRITE_SCRIPT = [
     "const i=JSON.parse(fs.readFileSync(0,'utf8'));",
     'try{',
     'fs.mkdirSync(i.dir,{mode:0o700});',
-    "const fd=fs.openSync(i.file,'wx',0o600);",
+    "const fd=fs.openSync(i.file,'wx',typeof i.mode==='number'?i.mode:0o600);",
     "try{const b=Buffer.from(i.text,'utf8');let o=0;while(o<b.length){o+=fs.writeSync(fd,b,o,b.length-o);}}finally{fs.closeSync(fd);}",
     '}catch(e){process.stderr.write(String(e&&e.message));process.exit(1);}',
 ].join('');
@@ -432,17 +432,18 @@ export const AGENT_PROMPT_REMOVE_SCRIPT = [
 export function writeAgentPromptFile(
     text: string,
     owner?: AgentPromptOwner,
-    options: { readonly fileName?: string; readonly dirPrefix?: string; readonly baseDir?: string } = {},
+    options: { readonly fileName?: string; readonly dirPrefix?: string; readonly baseDir?: string; readonly mode?: number } = {},
 ): { readonly file: string; readonly dir: string } {
     const fileName = options.fileName ?? 'prompt.txt';
     const baseDir = options.baseDir ?? os.tmpdir();
+    const mode = options.mode ?? 0o600;
     // The prefix always starts with `qaap-agent-prompt-`: removeAgentPromptTempDir only removes such dirs.
     const dirPrefix = `qaap-agent-prompt-${options.dirPrefix ?? ''}`;
     const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
     if (owner && owner.uid !== currentUid) {
         const dir = path.join(baseDir, `${dirPrefix}${randomBytes(16).toString('hex')}`);
         const file = path.join(dir, fileName);
-        if (!agentPromptOwnerRunner.run(owner, AGENT_PROMPT_WRITE_SCRIPT, { dir, file, text })) {
+        if (!agentPromptOwnerRunner.run(owner, AGENT_PROMPT_WRITE_SCRIPT, { dir, file, text, mode })) {
             throw new Error(`Could not write the agent prompt file as uid ${owner.uid}.`);
         }
         const stat = fs.lstatSync(dir);
@@ -454,7 +455,7 @@ export function writeAgentPromptFile(
     }
     const dir = fs.mkdtempSync(path.join(baseDir, dirPrefix));
     const file = path.join(dir, fileName);
-    fs.writeFileSync(file, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(file, text, { encoding: 'utf8', mode, flag: 'wx' });
     return { file, dir };
 }
 

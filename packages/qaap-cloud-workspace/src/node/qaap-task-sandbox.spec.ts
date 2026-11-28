@@ -369,6 +369,14 @@ describe('QaapTaskSandboxService', function (): void {
         expect(wrapped.args).to.include('ANTHROPIC_API_KEY');
         expect(joined).to.not.contain('/host/bin').and.to.not.contain('/Users/host').and.to.not.contain('DOCKER_HOST');
         expect(joined).to.contain('HOME=/tmp/qaap-home').and.to.contain(`-w ${worktreeA} ${sandbox.name} /tmp/.qaap-exec/run x1 /bin/sh -c qaiq`);
+        // Backend-staged CLI wrapper dirs below `<sharedRoot>/.qaap-delegation/` stay on PATH (for devcontainers without /usr/local/bin/qaaq-*).
+        const stagedBin = `${sandbox.sharedRoot}/.qaap-delegation/qaap-agent-prompt-delegation-bg-bin-123`;
+        const withStaged = service.wrapExec(sandbox, worktreeA, '/bin/sh', ['-c', 'qaaq-bg status'], {
+            PATH: `${stagedBin}:/host/bin:${sandbox.sharedRoot}/.qaap-delegation/../escape`,
+        }, 'x2');
+        const pathArg = withStaged.args.find(arg => arg.startsWith('PATH='));
+        expect(pathArg).to.satisfy((value: string) => value.startsWith(`PATH=${stagedBin}:`));
+        expect(pathArg).to.not.contain('/host/bin').and.to.not.contain('escape');
         // Secrets are never part of the container's persisted create-time config either.
         expect(service.callsOf('run')[0].join(' ')).to.not.contain('ANTHROPIC_API_KEY');
         await service.end(sandbox.root);

@@ -18,6 +18,7 @@ import {
     parseQaapAgentBgRunRequest,
 } from '../common/qaap-agent-bg-protocol';
 import { QAAP_DELEGATION_SANDBOX_NODE, applyQaapBgCli, releaseQaapDelegationMcpConfigFile, resolveQaapBgCliPath } from './qaap-agent-delegation-launch';
+import { AGENT_PROMPT_WRITE_SCRIPT, agentPromptOwnerRunner } from './qaap-agent-task-runner-utils';
 
 interface CliResult { exitCode: number; stdout: string; stderr: string }
 
@@ -163,9 +164,56 @@ describe('qaaq-bg agent background-job CLI', () => {
         expect(env.PATH?.startsWith(staged!.binDir)).to.equal(true);
         expect(fs.readFileSync(staged!.tokenFile, 'utf8')).to.equal('tok-bg-123');
         expect(fs.existsSync(path.join(staged!.binDir, process.platform === 'win32' ? 'qaaq-bg.cmd' : 'qaaq-bg'))).to.equal(true);
+        if (process.platform !== 'win32') {
+            expect(fs.statSync(path.join(staged!.binDir, 'qaaq-bg')).mode & 0o777).to.equal(0o700);
+        }
 
         releaseQaapDelegationMcpConfigFile(taskId);
         expect(fs.existsSync(staged!.binDir)).to.equal(false);
         expect(fs.existsSync(staged!.tokenFile)).to.equal(false);
+    });
+
+    it('creates the wrapper with mode 0700 via the owner runner when dropping privileges', () => {
+        if (process.platform === 'win32') {
+            return;
+        }
+        const taskId = `bg-cli-owner-${Date.now()}`;
+        const recorded: Array<{ file: string; mode?: number }> = [];
+        const originalRun = agentPromptOwnerRunner.run;
+        const fakeUid = (process.getuid?.() ?? 0) + 1;
+        const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaaq-bg-owner-'));
+        agentPromptOwnerRunner.run = (_owner, script, input) => {
+            if (script === AGENT_PROMPT_WRITE_SCRIPT) {
+                const { dir: targetDir, file, text, mode } = input as { dir: string; file: string; text: string; mode?: number };
+                fs.mkdirSync(targetDir, { mode: 0o700 });
+                fs.writeFileSync(file, text, { mode: mode ?? 0o600, flag: 'wx' });
+                recorded.push({ file, mode });
+                return true;
+            }
+            const { dir: removeDir } = input as { dir: string };
+            fs.rmSync(removeDir, { recursive: true, force: true });
+            return true;
+        };
+        const originalLstat = fs.lstatSync;
+        try {
+            // Simulate stat.uid matching fakeUid on the created dirs while verifying mode 0700 reaches the script.
+            (fs as unknown as { lstatSync: typeof fs.lstatSync }).lstatSync = ((target: fs.PathLike, opts?: fs.StatSyncOptions) => {
+                const st = originalLstat(target, opts as never);
+                if (typeof target === 'string' && target.includes('qaap-agent-prompt-')) {
+                    return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { uid: fakeUid });
+                }
+                return st;
+            }) as typeof fs.lstatSync;
+            const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
+            const staged = applyQaapBgCli(env, taskId, { url: 'http://127.0.0.1:4873', token: 'tok-bg-owner' }, { uid: fakeUid, gid: fakeUid });
+            expect(staged).to.not.equal(undefined);
+            const wrapperWrite = recorded.find(entry => path.basename(entry.file) === 'qaaq-bg');
+            expect(wrapperWrite?.mode).to.equal(0o700);
+        } finally {
+            (fs as unknown as { lstatSync: typeof fs.lstatSync }).lstatSync = originalLstat;
+            agentPromptOwnerRunner.run = originalRun;
+            releaseQaapDelegationMcpConfigFile(taskId);
+            fs.rmSync(baseDir, { recursive: true, force: true });
+        }
     });
 });

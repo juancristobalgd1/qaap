@@ -454,7 +454,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 'exec', '-i',
                 ...envArgs,
                 '-e', `HOME=${QAAP_TASK_SANDBOX_HOME}`,
-                '-e', `PATH=${this.containerPath()}`,
+                '-e', `PATH=${this.sandboxStagedCliPath(sandbox, env, this.containerPath())}`,
                 '-w', this.realpath(cwd),
                 sandbox.name,
                 `${EXEC_DIR}/run`, execId,
@@ -1112,7 +1112,27 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 result[key] = value;
             }
         }
-        return { ...result, ...sandbox.remoteEnv, HOME: QAAP_TASK_SANDBOX_HOME, PATH: this.brokerContainerPath() };
+        return { ...result, ...sandbox.remoteEnv, HOME: QAAP_TASK_SANDBOX_HOME, PATH: this.sandboxStagedCliPath(sandbox, env, this.brokerContainerPath()) };
+    }
+
+    /**
+     * Preserves per-task CLI wrapper directories staged by the backend under `<sharedRoot>/.qaap-delegation/`
+     * (`qaaq-bg`, `qaaq-git`, `qaaq-preview`) so devcontainer images without `/usr/local/bin/qaaq-*` still
+     * find them on `PATH`, while keeping every host PATH entry out of the sandbox.
+     */
+    protected sandboxStagedCliPath(sandbox: QaapTaskSandbox, env: NodeJS.ProcessEnv | undefined, basePath: string): string {
+        if (!sandbox.sharedRoot || !env?.PATH) {
+            return basePath;
+        }
+        const prefix = `${path.posix.normalize(sandbox.sharedRoot).replace(/\/+$/, '')}/.qaap-delegation/`;
+        const staged = env.PATH.split(':').filter(entry =>
+            entry.length > prefix.length
+            && !entry.includes('\0')
+            && !entry.includes('\n')
+            && !entry.split('/').includes('..')
+            && path.posix.normalize(entry).startsWith(prefix),
+        );
+        return staged.length > 0 ? `${staged.join(':')}:${basePath}` : basePath;
     }
 
     /** Run a command to completion through the exec server (postCreateCommand); collects output. */

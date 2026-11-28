@@ -169,15 +169,16 @@ export function applyQaapGitCli(
             ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
             : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
         const wrapperName = process.platform === 'win32' ? 'qaaq-git.cmd' : 'qaaq-git';
+        const wrapperMode = process.platform === 'win32' ? 0o600 : 0o700;
         const wrapper = writeAgentPromptFile(wrapperContent, owner, {
-            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}git-bin-`, ...(baseDir ? { baseDir } : {}),
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}git-bin-`, mode: wrapperMode, ...(baseDir ? { baseDir } : {}),
         });
         rememberConfigDir(taskId, wrapper.dir);
         if (process.platform !== 'win32') {
             try {
                 fs.chmodSync(wrapper.file, 0o700);
             } catch {
-                // Best-effort when owned by a dropped tenant uid.
+                // Already created 0o700 by the owner script when uid-dropped.
             }
         }
         env.QAAP_GIT_URL = wiring.url;
@@ -234,15 +235,16 @@ export function applyQaapBgCli(
             ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
             : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
         const wrapperName = process.platform === 'win32' ? 'qaaq-bg.cmd' : 'qaaq-bg';
+        const wrapperMode = process.platform === 'win32' ? 0o600 : 0o700;
         const wrapper = writeAgentPromptFile(wrapperContent, owner, {
-            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bg-bin-`, ...(baseDir ? { baseDir } : {}),
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bg-bin-`, mode: wrapperMode, ...(baseDir ? { baseDir } : {}),
         });
         rememberConfigDir(taskId, wrapper.dir);
         if (process.platform !== 'win32') {
             try {
                 fs.chmodSync(wrapper.file, 0o700);
             } catch {
-                // Best-effort when owned by a dropped tenant uid.
+                // Already created 0o700 by the owner script when uid-dropped.
             }
         }
         env.QAAP_BG_URL = wiring.url;
@@ -299,15 +301,16 @@ export function applyQaapPreviewCli(
             ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
             : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
         const wrapperName = process.platform === 'win32' ? 'qaaq-preview.cmd' : 'qaaq-preview';
+        const wrapperMode = process.platform === 'win32' ? 0o600 : 0o700;
         const wrapper = writeAgentPromptFile(wrapperContent, owner, {
-            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bin-`, ...(baseDir ? { baseDir } : {}),
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bin-`, mode: wrapperMode, ...(baseDir ? { baseDir } : {}),
         });
         rememberConfigDir(taskId, wrapper.dir);
         if (process.platform !== 'win32') {
             try {
                 fs.chmodSync(wrapper.file, 0o700);
             } catch {
-                // Best-effort when owned by a dropped tenant uid.
+                // Already created 0o700 by the owner script when uid-dropped.
             }
         }
         env[QAAP_PREVIEW_URL_ENV] = wiring.url;

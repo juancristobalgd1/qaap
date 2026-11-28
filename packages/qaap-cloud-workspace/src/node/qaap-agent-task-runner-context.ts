@@ -423,7 +423,7 @@ export interface QaapAgentTaskRunnerContext {
     ): { readonly url: string; readonly token: string } | undefined;
     /** Whether turns get the `qaaq-bg` background-job CLI (adds `qaaq-bg` guidance to the prompt). */
     agentBgCliAvailable?(cwd?: string): boolean;
-    /** Issues background-job CLI credentials (`qaaq-bg`) for non-read-only agent turns outside task sandboxes. */
+    /** Issues background-job CLI credentials (`qaaq-bg`) for non-read-only agent turns (host or sandbox with `sharedRoot`). */
     applyAgentBgCliEnv?(
         env: NodeJS.ProcessEnv,
         task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
