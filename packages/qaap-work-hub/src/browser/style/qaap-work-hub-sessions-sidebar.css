@@ -405,7 +405,11 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 10px 6px;
+  /* Same 52px row as the Work Hub header and the macOS title bar: the title and the trailing buttons centre on
+   * the line of the traffic lights (desktop app) and of the main header's controls (web and mobile). */
+  box-sizing: border-box;
+  min-height: 52px;
+  padding: 0 10px;
   border-bottom: none;
 }
 

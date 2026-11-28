@@ -35,6 +35,7 @@ import {
     type TranscriptPreviewLivenessVerdict,
 } from './transcript-preview-liveness';
 import type { QaapDevPreviewClaimState } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
+import { clearTranscriptPreviewReadyOverlayExtracted, verifyTranscriptPreviewReadyOverlayExtracted } from './mobile-projects-transcript-surfaces-ui-activity';
 
 export async function tryMountVerifiedTranscriptPreviewExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, host: HTMLElement,
         project: MobileProjectEntry,
@@ -890,7 +891,10 @@ export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesU
             ctx.updateTranscriptPreviewRunButtonState(conv);
             const probeReadyUrl = ctx.probeReadyPreviewUrl(conversationScopeId);
             if (probeReadyUrl) {
-                ctx.updateTranscriptPreviewReadyOverlay(probeReadyUrl);
+                // Never from the cached URL alone: offer "Open preview" only once a fresh probe says it answers.
+                void verifyTranscriptPreviewReadyOverlayExtracted(ctx, probeReadyUrl);
+            } else {
+                clearTranscriptPreviewReadyOverlayExtracted(ctx);
             }
             ctx.scheduleTranscriptPreviewTabProbe(project, summary);
             return;
