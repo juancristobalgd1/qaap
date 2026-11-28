@@ -87,13 +87,18 @@ describe('buildQaapAccountMenuEntries', () => {
                 workHub: true,
                 openBilling: () => undefined,
                 openSettings: () => { opened++; },
+                openUsage: () => { opened += 10; },
             });
             expect(hub.filter(e => e.kind === 'action').map(e => e.label)).to.deep.equal([
                 'Command Palette…',
                 'Settings',
+                'Usage',
                 'Billing',
                 'Sign Out',
             ]);
+            await hub.find(e => e.kind === 'action' && e.label === 'Usage')?.run?.();
+            expect(opened).to.equal(10);
+            opened = 0;
             const settings = hub.find(e => e.kind === 'action' && e.label === 'Settings');
             expect(settings?.commandId).to.equal(undefined);
             await settings?.run?.();

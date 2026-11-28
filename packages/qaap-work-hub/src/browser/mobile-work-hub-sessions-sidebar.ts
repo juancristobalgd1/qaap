@@ -150,6 +150,11 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly settingsBtn: HTMLButtonElement;
     /** Built lazily on first open; the sidebar only owns the entry point. */
     protected readonly usageDialog = new UsageDialog();
+
+    /** Opens the Usage dialog (also reachable from the avatar menu). */
+    openUsageDialog(): void {
+        this.usageDialog.open();
+    }
     protected readonly accountAvatar: HTMLSpanElement;
     protected readonly accountLabel: HTMLSpanElement;
     /** Short deployed git SHA from `/qaap/api/auth/config` (shown next to the account name). */
@@ -378,7 +383,7 @@ export class MobileWorkHubSessionsSidebar {
         this.usageBtn.setAttribute('aria-haspopup', 'dialog');
         this.usageBtn.addEventListener('click', event => {
             event.stopPropagation();
-            this.usageDialog.open();
+            this.openUsageDialog();
         });
         this.settingsBtn = document.createElement('button');
         this.settingsBtn.type = 'button';
