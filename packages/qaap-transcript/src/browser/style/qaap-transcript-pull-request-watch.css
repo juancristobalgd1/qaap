@@ -83,3 +83,81 @@
     padding: 0 var(--q-space-4, 8px);
   }
 }
+
+/*
+ * Background jobs row (qaap-transcript-background-jobs-row.ts): one line per running `qaaq-bg` job,
+ * same chrome as the PR watch row above. Theme tokens only.
+ */
+.theia-mobile-transcript-bg-jobs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-1, 2px);
+  min-width: 0;
+  margin: var(--q-space-2, 4px) var(--q-space-6, 12px);
+  padding: var(--q-space-2, 4px) var(--q-space-5, 10px);
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-md, 10px);
+  background: var(--theia-editorWidget-background);
+  color: var(--theia-descriptionForeground);
+  font-size: var(--q-text-meta, 13px);
+  line-height: var(--q-leading-snug, 1.35);
+}
+
+.theia-mobile-transcript-bg-jobs[hidden] {
+  display: none;
+}
+
+.theia-mobile-transcript-bg-jobs-job {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-3, 6px);
+  min-width: 0;
+}
+
+.theia-mobile-transcript-bg-jobs-job-icon {
+  flex: 0 0 auto;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-transcript-bg-jobs-job-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theia-mobile-transcript-bg-jobs-job-action {
+  flex: 0 0 auto;
+  appearance: none;
+  border: 0;
+  border-radius: var(--q-radius-sm, 6px);
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font: inherit;
+  font-weight: 500;
+  padding: var(--q-space-1, 2px) var(--q-space-3, 6px);
+  cursor: pointer;
+}
+
+.theia-mobile-transcript-bg-jobs-job-action:hover {
+  background: var(--theia-list-hoverBackground);
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-transcript-bg-jobs-job-action:focus-visible {
+  outline: 2px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .theia-mobile-transcript-bg-jobs-job-action {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 var(--q-space-4, 8px);
+  }
+}

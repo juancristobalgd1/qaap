@@ -34,6 +34,7 @@ import { TRANSCRIPT_SSE_COALESCE_RAF } from './mobile-projects-transcript-live-u
 import { markTranscriptConversationRetryOptimistic } from '../common/qaap-transcript-turn-recovery';
 import { syncOpenTranscriptTaskPlanCard } from './qaap-transcript-task-plan-card';
 import { syncOpenTranscriptPullRequestWatchRow } from './qaap-transcript-pull-request-watch-row';
+import { syncOpenTranscriptBackgroundJobsRow } from './qaap-transcript-background-jobs-row';
 
 export function touchTranscriptSemanticProgressFromConversationExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): void {
         const segments = resolveTranscriptStreamingAgentSegments(conv);
@@ -436,6 +437,8 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                         // forever — take the flag verbatim from the authoritative summary.
                         visualVerificationPending: summary.visualVerificationPending,
                         pullRequestWatch: summary.pullRequestWatch,
+                        // Omitted once the last job ends: assign verbatim so a cleared field does not stick.
+                        backgroundJobs: summary.backgroundJobs,
                     };
                     if (ctx.host.transcriptComposerSummary?.id === conversationId) {
                         ctx.host.transcriptComposerSummary = {
@@ -443,6 +446,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                             ...summary,
                             visualVerificationPending: summary.visualVerificationPending,
                             pullRequestWatch: summary.pullRequestWatch,
+                            backgroundJobs: summary.backgroundJobs,
                         };
                     }
                     // A settled turn that emitted `[QAAP capture]`/`[QAAP record]` flips this
@@ -471,6 +475,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 const activeChatHost = ctx.resolveActiveTranscriptChatHost();
                 syncOpenTranscriptTaskPlanCard(ctx.host, activeChatHost);
                 syncOpenTranscriptPullRequestWatchRow(ctx.host, activeChatHost);
+                syncOpenTranscriptBackgroundJobsRow(ctx.host, activeChatHost);
             },
             snapshot => snapshot.summariesById.get(conversationId),
             conversationId,
