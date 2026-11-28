@@ -3460,6 +3460,20 @@ body.qaap-theme-light .theia-mobile-tool-group.running .theia-mobile-tool-group-
   gap: 10px;
 }
 
+/* A file row opens its change in Changes. */
+.theia-mobile-diff-summary-file.theia-mod-clickable {
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.theia-mobile-diff-summary-file.theia-mod-clickable:hover,
+.theia-mobile-diff-summary-file.theia-mod-clickable:focus-visible {
+  background: var(--theia-list-hoverBackground);
+  outline: none;
+}
+
 .theia-mobile-diff-summary-file-main {
   display: flex;
   align-items: center;
