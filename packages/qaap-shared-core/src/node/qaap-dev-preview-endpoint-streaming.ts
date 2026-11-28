@@ -192,8 +192,44 @@ export function installPreviewUpgradeGateExtracted(ctx: QaapDevPreviewEndpointCo
                     return true;
                 }
             }
+            if (event === 'request') {
+                const [req, res] = args as [http.IncomingMessage, http.ServerResponse];
+                if (forwardPreviewOriginSocketIoRequestExtracted(ctx, req, res)) {
+                    return true;
+                }
+            }
             return emit.call(this, event, ...args);
         } as typeof server.emit;
+}
+
+/**
+ * `/socket.io/` HTTP requests (Socket.IO's long-polling transport) on an isolated preview host with a
+ * local record belong to the previewed app. engine.io answers every `/socket.io/` request on the
+ * server's `request` event before Express runs, whatever the host, so when the previewed app is
+ * itself a Theia/Qaap app its polling handshake reached THIS backend's Socket.IO and got
+ * `403 {"code":4,"message":"Forbidden"}`: the nested app never connected and showed "The
+ * application took too long to start" (VPS, 28 Nov 2026). Forward them to the preview like the
+ * isolated-host middleware does for every other path. Returns whether the request was taken.
+ */
+export function forwardPreviewOriginSocketIoRequestExtracted(
+    ctx: QaapDevPreviewEndpointContext,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+): boolean {
+        const rawUrl = req.url ?? '/';
+        const queryIndex = rawUrl.indexOf('?');
+        const pathname = queryIndex < 0 ? rawUrl : rawUrl.slice(0, queryIndex);
+        if (pathname !== '/socket.io' && !pathname.startsWith('/socket.io/')) {
+            return false;
+        }
+        const hostLabel = ctx.previewHostLabel(req);
+        const record = hostLabel ? ctx.portRegistry.getByHostLabel(hostLabel) : undefined;
+        if (!record || ctx.isIdeListenPort(record.port)) {
+            return false;
+        }
+        ctx.portRegistry.touchPreview(record.previewId, record.ownerLogin);
+        void ctx.forwardHttp(req as Request, res as Response, record.port, rawUrl, '');
+        return true;
 }
 
 export function onStartExtracted(ctx: QaapDevPreviewEndpointContext, server: http.Server): void {
