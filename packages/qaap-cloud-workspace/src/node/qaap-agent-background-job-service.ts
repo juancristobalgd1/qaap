@@ -500,7 +500,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
             const knownInode = this.logInodes.get(logPath);
             if (!stat.isFile() || stat.nlink !== 1 || (currentUid !== undefined && stat.uid !== currentUid)
-                || (knownInode !== undefined && knownInode !== `${stat.dev}:${stat.ino}`)) {
+                || (knownInode !== undefined && knownInode !== this.logIdentity(stat))) {
                 return '';
             }
             const size = stat.size;
@@ -655,9 +655,18 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
         const fd = fs.openSync(logPath, 'wx', 0o640);
         const stat = fs.fstatSync(fd);
-        this.logInodes.set(logPath, `${stat.dev}:${stat.ino}`);
+        this.logInodes.set(logPath, this.logIdentity(stat));
         this.shareWithAgentGroup(logPath, cwd, 0o640);
         return fd;
+    }
+
+    /**
+     * Identity of the log file this backend created. The inode number alone is not enough: Linux reuses a freed
+     * inode at once, so a file planted after the log is deleted can come back with the same `dev:ino`; the birth
+     * time tells them apart.
+     */
+    protected logIdentity(stat: fs.Stats): string {
+        return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
     }
 
     protected shareWithAgentGroup(target: string, cwd: string, mode: number): void {
