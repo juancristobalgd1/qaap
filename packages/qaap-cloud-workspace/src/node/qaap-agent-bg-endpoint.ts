@@ -48,19 +48,23 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
     protected readonly jobs: QaapAgentBackgroundJobService;
 
     configure(app: Application): void {
-        const route = (name: keyof typeof QAAP_AGENT_BG_ROUTES, handler: (req: Request, res: Response) => Promise<void> | void): void => {
-            app.post(`${QAAP_AGENT_BG_API_PATH}${QAAP_AGENT_BG_ROUTES[name]}`, json({ limit: BODY_LIMIT }), (req, res) => {
-                void Promise.resolve().then(() => handler(req, res)).catch(error => this.sendError(res, error));
-            });
-        };
-        route('run', (req, res) => this.handleRun(req, res));
-        route('status', (req, res) => this.handleStatus(req, res));
-        route('logs', (req, res) => this.handleLogs(req, res));
-        route('stop', (req, res) => this.handleStop(req, res));
+        const middleware = json({ limit: BODY_LIMIT });
+        app.post(`${QAAP_AGENT_BG_API_PATH}${QAAP_AGENT_BG_ROUTES.run}`, middleware, (req, res) => {
+            Promise.resolve().then(() => this.handleRun(req, res)).catch(error => this.sendError(res, error));
+        });
+        app.post(`${QAAP_AGENT_BG_API_PATH}${QAAP_AGENT_BG_ROUTES.status}`, middleware, (req, res) => {
+            Promise.resolve().then(() => this.handleStatus(req, res)).catch(error => this.sendError(res, error));
+        });
+        app.post(`${QAAP_AGENT_BG_API_PATH}${QAAP_AGENT_BG_ROUTES.logs}`, middleware, (req, res) => {
+            Promise.resolve().then(() => this.handleLogs(req, res)).catch(error => this.sendError(res, error));
+        });
+        app.post(`${QAAP_AGENT_BG_API_PATH}${QAAP_AGENT_BG_ROUTES.stop}`, middleware, (req, res) => {
+            Promise.resolve().then(() => this.handleStop(req, res)).catch(error => this.sendError(res, error));
+        });
     }
 
     protected async handleRun(req: Request, res: Response): Promise<void> {
-        const caller = this.authenticateAgent(req, true);
+        const caller = this.requireAuth(req, true);
         const parsed = parseQaapAgentBgRunRequest(req.body);
         if (!parsed.ok) {
             throw new QaapAgentBackgroundJobError(400, parsed.message);
@@ -70,7 +74,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
     }
 
     protected handleStatus(req: Request, res: Response): void {
-        const caller = this.authenticateAgent(req, false);
+        const caller = this.requireAuth(req, false);
         const id = (req.body as Record<string, unknown> | undefined)?.id;
         if (id !== undefined) {
             const job = isQaapAgentBgJobId(id) ? this.jobs.find(caller.conversationId, id) : undefined;
@@ -84,7 +88,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
     }
 
     protected handleLogs(req: Request, res: Response): void {
-        const caller = this.authenticateAgent(req, false);
+        const caller = this.requireAuth(req, false);
         const body = (req.body ?? {}) as Record<string, unknown>;
         const id = this.requireJobId(body.id);
         const tail = typeof body.tail === 'number' && Number.isInteger(body.tail) && body.tail > 0 ? body.tail : QAAP_AGENT_BG_DEFAULT_LOG_LINES;
@@ -94,7 +98,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
     }
 
     protected handleStop(req: Request, res: Response): void {
-        const caller = this.authenticateAgent(req, true);
+        const caller = this.requireAuth(req, true);
         const id = this.requireJobId((req.body as Record<string, unknown> | undefined)?.id);
         const job = this.jobs.stop(caller.conversationId, id);
         res.json({ ok: true, job });
@@ -111,7 +115,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
      * Resolves the caller from its `bg` token. `mutating` routes (run, stop) refuse read-only (plan) turns;
      * status and logs are reads. Either way the caller must be a signed-in user task attached to a conversation.
      */
-    protected authenticateAgent(req: Request, mutating: boolean): QaapAgentBackgroundJobCaller {
+    protected requireAuth(req: Request, mutating: boolean): QaapAgentBackgroundJobCaller {
         const env = this.env();
         if (!isQaapAgentBgCliEnabled(env)) {
             throw new QaapAgentBackgroundJobError(404, 'Agent background jobs are disabled on this server.');
