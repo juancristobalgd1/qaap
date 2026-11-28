@@ -120,6 +120,8 @@ import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from '@theia/qaap
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
 import { recordTaskPullRequestExtracted, type QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import { recordPullRequestWatchExtracted, type QaapPullRequestWatchRecordOptions } from './qaap-agent-conversation-store-pr-watch';
+import { recordBackgroundJobsExtracted } from './qaap-agent-conversation-store-background-jobs';
+import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import type { QaapPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { qaapGitReadEnv } from './qaap-child-process-env';
@@ -360,6 +362,14 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** Records the pull request watch state for `id` (see `QaapPullRequestWatchService`). */
     recordPullRequestWatch(id: string, pullRequestWatch: QaapPullRequestWatch, options?: QaapPullRequestWatchRecordOptions): QaapAgentConversation | undefined {
         return recordPullRequestWatchExtracted(this, id, pullRequestWatch, options);
+    }
+
+    /** Rewrites the conversation's `qaaq-bg` background jobs through `mutate`, announces and persists them. */
+    recordBackgroundJobs(
+        id: string,
+        mutate: (jobs: readonly QaapAgentBackgroundJob[]) => readonly QaapAgentBackgroundJob[],
+    ): QaapAgentConversation | undefined {
+        return recordBackgroundJobsExtracted(this, id, mutate);
     }
 
     linkConversationsToPullRequest(input: QaapLinkConversationsByBranchRequest): number {

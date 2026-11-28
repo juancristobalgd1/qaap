@@ -21,6 +21,7 @@ export type QaapConversationSummaryField =
     | 'linesChanged'
     | 'linkedPullRequest'
     | 'pullRequestWatch'
+    | 'backgroundJobs'
     | 'activityLabel'
     | 'autoApprove'
     | 'agentModel'
@@ -64,6 +65,7 @@ const SUMMARY_FIELD_KEYS: readonly (keyof QaapAgentConversationSummaryDTO)[] = [
     'linesRemoved',
     'linkedPullRequest',
     'pullRequestWatch',
+    'backgroundJobs',
     'activityLabel',
     'autoApprove',
     'agentModel',

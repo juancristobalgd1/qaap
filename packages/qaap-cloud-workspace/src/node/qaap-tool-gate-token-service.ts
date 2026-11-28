@@ -15,7 +15,7 @@ import { QAAP_AGENT_DELEGATION_MAX_DEPTH } from '../common/qaap-agent-delegation
  * `gate`: the harness's tool gate token. `delegate` / `preview`: the per-task Qaap MCP server's token (agent
  * delegation, agent preview tools); one MCP token carries whichever of these two the turn gets, never `gate`.
  */
-export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'git';
+export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'git' | 'bg';
 
 /** What a gate token stands for. The server reads it from here, never from a request body. */
 export interface QaapToolGateTokenGrant {
@@ -78,6 +78,8 @@ export class QaapToolGateTokenService {
     protected readonly delegationHashByTask = new Map<string, string>();
     /** Separate sealed-git CLI token of a task (scope `git` only), by task id. */
     protected readonly gitHashByTask = new Map<string, string>();
+    /** Separate background-job CLI token of a task (scope `bg` only), by task id. */
+    protected readonly bgHashByTask = new Map<string, string>();
     /** Tasks whose harness plugin reported in (`/arm`): the gate is really in the loop for them. */
     protected readonly armedTasks = new Set<string>();
     /** SHA-256 of the one-time nonce `/arm` requires, per task. Removed when used or when the task is revoked. */
@@ -88,17 +90,22 @@ export class QaapToolGateTokenService {
      * the `delegate` scope lives in a separate token ({@link issueDelegation}).
      */
     issue(taskId: string, owner: string | undefined, workspace: string): string {
-        // Replaces the gate token only; the task's separate delegation and git tokens (if any) stay valid.
+        // Replaces the gate token only; the task's separate delegation, git and bg tokens (if any) stay valid.
         const delegationHash = this.delegationHashByTask.get(taskId);
         const gitHash = this.gitHashByTask.get(taskId);
+        const bgHash = this.bgHashByTask.get(taskId);
         this.delegationHashByTask.delete(taskId);
         this.gitHashByTask.delete(taskId);
+        this.bgHashByTask.delete(taskId);
         this.revoke(taskId);
         if (delegationHash && this.grants.has(delegationHash)) {
             this.delegationHashByTask.set(taskId, delegationHash);
         }
         if (gitHash && this.grants.has(gitHash)) {
             this.gitHashByTask.set(taskId, gitHash);
+        }
+        if (bgHash && this.grants.has(bgHash)) {
+            this.bgHashByTask.set(taskId, bgHash);
         }
         const token = randomBytes(32).toString('hex');
         const hash = this.hash(token);
@@ -117,6 +124,20 @@ export class QaapToolGateTokenService {
         const hash = this.hash(token);
         this.grants.set(hash, { taskId, owner, workspace, scopes: ['git'], expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS });
         this.gitHashByTask.set(taskId, hash);
+        return token;
+    }
+
+    /**
+     * Issues (or replaces) the task's background-job CLI token (`qaaq-bg`) holding only the `bg` scope. It cannot
+     * authenticate the tool gate, delegation, preview or git endpoints, and is revoked when the task ends (jobs it
+     * started keep running; only new `qaaq-bg` calls from that task stop working).
+     */
+    issueAgentBg(taskId: string, owner: string | undefined, workspace: string): string {
+        this.revokeBg(taskId);
+        const token = randomBytes(32).toString('hex');
+        const hash = this.hash(token);
+        this.grants.set(hash, { taskId, owner, workspace, scopes: ['bg'], expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS });
+        this.bgHashByTask.set(taskId, hash);
         return token;
     }
 
@@ -224,7 +245,7 @@ export class QaapToolGateTokenService {
 
     /** Whether the live token for `taskId` holds `scope` (false when the task has no live token). */
     hasScope(taskId: string, scope: QaapToolGateTokenScope): boolean {
-        return [this.tokenHashByTask.get(taskId), this.delegationHashByTask.get(taskId), this.gitHashByTask.get(taskId)].some(hash => {
+        return [this.tokenHashByTask.get(taskId), this.delegationHashByTask.get(taskId), this.gitHashByTask.get(taskId), this.bgHashByTask.get(taskId)].some(hash => {
             const grant = hash ? this.grants.get(hash) : undefined;
             return !!grant && grant.expiresAt > this.now() && grant.scopes.includes(scope);
         });
@@ -250,6 +271,9 @@ export class QaapToolGateTokenService {
             }
             if (this.gitHashByTask.get(grant.taskId) === hash) {
                 this.gitHashByTask.delete(grant.taskId);
+            }
+            if (this.bgHashByTask.get(grant.taskId) === hash) {
+                this.bgHashByTask.delete(grant.taskId);
             }
             return undefined;
         }
@@ -296,6 +320,7 @@ export class QaapToolGateTokenService {
         }
         this.revokeDelegation(taskId);
         this.revokeGit(taskId);
+        this.revokeBg(taskId);
     }
 
     protected revokeDelegation(taskId: string): void {
@@ -311,6 +336,14 @@ export class QaapToolGateTokenService {
         if (hash) {
             this.grants.delete(hash);
             this.gitHashByTask.delete(taskId);
+        }
+    }
+
+    protected revokeBg(taskId: string): void {
+        const hash = this.bgHashByTask.get(taskId);
+        if (hash) {
+            this.grants.delete(hash);
+            this.bgHashByTask.delete(taskId);
         }
     }
 

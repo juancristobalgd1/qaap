@@ -38,6 +38,8 @@ import { QaapToolGateEndpoint } from './qaap-tool-gate-endpoint';
 import { QaapAgentDelegationEndpoint } from './qaap-agent-delegation-endpoint';
 import { QaapAgentPreviewEndpoint } from './qaap-agent-preview-endpoint';
 import { QaapAgentGitEndpoint } from './qaap-agent-git-endpoint';
+import { QaapAgentBgEndpoint } from './qaap-agent-bg-endpoint';
+import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
 import { QaapAgentPreviewService } from './qaap-agent-preview-service';
 import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
 import { QaapAgentDelegationService } from './qaap-agent-delegation-service';
@@ -456,6 +458,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     // Sealed agent git CLI (`qaaq-git push` / `qaaq-git pr create`): GitHub tokens stay on the backend.
     bind(QaapAgentGitEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentGitEndpoint);
+    bind(QaapAgentBackgroundJobService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentBackgroundJobService);
+    bind(QaapAgentBgEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentBgEndpoint);
     bind(QaapAgentApprovalEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentApprovalEndpoint);
     // Qaap-level agent lifecycle hooks + workspace trust review (doc/qaap-agent-hooks.md).

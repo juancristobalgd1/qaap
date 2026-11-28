@@ -1,0 +1,441 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import { EventEmitter } from 'events';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { Emitter } from '@theia/core/lib/common/event';
+import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import { toConversationSummary, type QaapAgentConversation, type QaapAgentConversationEvent, type QaapAgentMessage } from '../common/qaap-agent-conversation';
+import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
+import {
+    QAAP_AGENT_BG_RESUME_DELAY_MS,
+    QAAP_AGENT_BG_RESUME_MARKER,
+    QaapAgentBackgroundJobService,
+    stripAnsi,
+    type QaapAgentBackgroundJobChild,
+    type QaapAgentBackgroundJobSpawnRequest,
+    type QaapAgentBackgroundJobSpawned,
+} from './qaap-agent-background-job-service';
+import { recordBackgroundJobsExtracted } from './qaap-agent-conversation-store-background-jobs';
+import { maybeAutoContinueIncompleteTurn } from './qaap-agent-conversation-store-helpers';
+import { resolveLoopBudgetKey } from './qaap-agent-conversation-store-utils';
+
+class FakeChild extends EventEmitter {
+    readonly stdout = new EventEmitter();
+    readonly stderr = new EventEmitter();
+    constructor(readonly pid: number) {
+        super();
+    }
+    out(text: string): void {
+        this.stdout.emit('data', Buffer.from(text, 'utf8'));
+    }
+    exit(code: number | null, signal: NodeJS.Signals | null = null): void {
+        this.emit('exit', code, signal);
+    }
+}
+
+interface Timer { at: number; run: () => void; cancelled: boolean }
+
+class TestableJobService extends QaapAgentBackgroundJobService {
+    clock = 1_000_000;
+    timers: Timer[] = [];
+    children: FakeChild[] = [];
+    spawned: QaapAgentBackgroundJobSpawnRequest[] = [];
+    signals: Array<{ pid: number | undefined; signal: NodeJS.Signals }> = [];
+    baseDir = '';
+    spawnError: Error | undefined;
+
+    protected override async spawnJob(request: QaapAgentBackgroundJobSpawnRequest): Promise<QaapAgentBackgroundJobSpawned> {
+        if (this.spawnError) {
+            throw this.spawnError;
+        }
+        this.spawned.push(request);
+        const child = new FakeChild(4000 + this.children.length);
+        this.children.push(child);
+        return { child: child as unknown as QaapAgentBackgroundJobChild };
+    }
+
+    protected override signalGroup(job: { readonly child: QaapAgentBackgroundJobChild }, signal: NodeJS.Signals): void {
+        this.signals.push({ pid: job.child.pid, signal });
+    }
+
+    protected override logBaseDir(): string {
+        return this.baseDir;
+    }
+
+    protected override now(): number {
+        return this.clock;
+    }
+
+    protected override schedule(run: () => void, delayMs: number): { cancel(): void } {
+        const timer: Timer = { at: this.clock + delayMs, run, cancelled: false };
+        this.timers.push(timer);
+        return { cancel: () => { timer.cancelled = true; } };
+    }
+
+    advance(ms: number): void {
+        this.clock += ms;
+        for (const timer of [...this.timers]) {
+            if (!timer.cancelled && timer.at <= this.clock) {
+                timer.cancelled = true;
+                timer.run();
+            }
+        }
+    }
+}
+
+interface Harness {
+    readonly service: TestableJobService;
+    readonly conversations: Map<string, QaapAgentConversation>;
+    readonly posted: Array<{ conversationId: string; content: string; root: string; agentId: string }>;
+    readonly events: Emitter<QaapAgentConversationEvent>;
+    activeTasks: Set<string>;
+    spawnBudget: Map<string, number>;
+    sandboxed: boolean;
+}
+
+function conversation(overrides: Partial<QaapAgentConversation> = {}): QaapAgentConversation {
+    return {
+        id: 'conv-a',
+        cwd: '/repo',
+        agentId: 'claude',
+        ownerLogin: 'alice',
+        title: 'Install',
+        status: 'idle',
+        createdAt: 1,
+        updatedAt: 1,
+        interactionModeId: 'agent',
+        messages: [
+            { id: 'u1', role: 'user', content: 'install deps and run the tests', createdAt: 10, turnAgentId: 'claude' },
+            { id: 'a1', role: 'agent', content: 'Started npm install in the background.', createdAt: 20 },
+        ],
+        ...overrides,
+    };
+}
+
+function createHarness(initial: QaapAgentConversation[] = [conversation()]): Harness {
+    const conversations = new Map(initial.map(conv => [conv.id, conv]));
+    const events = new Emitter<QaapAgentConversationEvent>();
+    const posted: Harness['posted'] = [];
+    const state = { activeTasks: new Set<string>(), spawnBudget: new Map<string, number>(), sandboxed: false };
+    const ctx = {
+        conversations,
+        fire: (event: QaapAgentConversationEvent) => events.fire(event),
+        schedulePersist: () => undefined,
+    } as unknown as Parameters<typeof recordBackgroundJobsExtracted>[0];
+    const store = {
+        conversations,
+        onDidChange: events.event,
+        whenReady: async () => undefined,
+        get: (id: string) => conversations.get(id),
+        recordBackgroundJobs: (id: string, mutate: (jobs: readonly QaapAgentBackgroundJob[]) => readonly QaapAgentBackgroundJob[]) =>
+            recordBackgroundJobsExtracted(ctx, id, mutate),
+        getActiveTaskIdsForConversation: (id: string) => state.activeTasks.has(id) ? ['task-1'] : [],
+        resolveLoopBudgetKey: (conv: QaapAgentConversation, userMessageId: string) => resolveLoopBudgetKey(conv, userMessageId),
+        hasLoopSpawnBudget: (root: string) => (state.spawnBudget.get(root) ?? 0) < 4,
+        recordLoopSpawn: (root: string) => state.spawnBudget.set(root, (state.spawnBudget.get(root) ?? 0) + 1),
+        postAutoContinueMessage: (conversationId: string, content: string, conv: QaapAgentConversation, root: string, agentId: string) => {
+            posted.push({ conversationId, content, root, agentId });
+            const message: QaapAgentMessage = { id: `auto-${posted.length}`, role: 'user', content, createdAt: 99, autoContinueRootMessageId: root };
+            const next = { ...conversations.get(conversationId)!, status: 'streaming' as const, messages: [...conversations.get(conversationId)!.messages, message] };
+            conversations.set(conversationId, next);
+            return next;
+        },
+    };
+    const service = new TestableJobService();
+    service.baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-bg-spec-'));
+    Object.assign(service, {
+        store,
+        tenantSpawn: {
+            agentSandboxFor: () => state.sandboxed ? { name: 'sbx' } : undefined,
+            isContainerIsolationEnabled: () => false,
+            resolveSpawnIdentity: () => ({}),
+        },
+    });
+    (service as unknown as { init(): void }).init();
+    return {
+        service,
+        conversations,
+        posted,
+        events,
+        get activeTasks(): Set<string> { return state.activeTasks; },
+        set activeTasks(value: Set<string>) { state.activeTasks = value; },
+        get spawnBudget(): Map<string, number> { return state.spawnBudget; },
+        set spawnBudget(value: Map<string, number>) { state.spawnBudget = value; },
+        get sandboxed(): boolean { return state.sandboxed; },
+        set sandboxed(value: boolean) { state.sandboxed = value; },
+    };
+}
+
+const caller = (conversationId = 'conv-a'): { conversationId: string; cwd: string } => ({ conversationId, cwd: '/repo' });
+
+describe('QaapAgentBackgroundJobService', () => {
+    let harnesses: Harness[] = [];
+    const make = (initial?: QaapAgentConversation[]): Harness => {
+        const h = createHarness(initial);
+        harnesses.push(h);
+        return h;
+    };
+    afterEach(() => {
+        for (const h of harnesses) {
+            fs.rmSync(h.service.baseDir, { recursive: true, force: true });
+        }
+        harnesses = [];
+    });
+
+    it('runs a job, records it running, then succeeded with exit code and log, and resumes the idle agent once', async () => {
+        const h = make();
+        const job = await h.service.start(caller(), 'npm install');
+        expect(job).to.deep.include({ id: 'bg-1', command: 'npm install', state: 'running' });
+        expect(h.service.spawned[0]).to.deep.include({ command: 'npm install', cwd: '/repo', jobId: 'bg-1' });
+        expect(toConversationSummary(h.conversations.get('conv-a')!).backgroundJobs?.map(j => j.id)).to.deep.equal(['bg-1']);
+
+        h.service.children[0].out('\u001b[32madded 1200 packages\u001b[0m\n');
+        h.service.advance(6 * 60_000);
+        h.service.children[0].exit(0);
+
+        const settled = h.conversations.get('conv-a')!.backgroundJobs![0];
+        expect(settled).to.deep.include({ state: 'succeeded', exitCode: 0 });
+        expect(toConversationSummary(h.conversations.get('conv-a')!).backgroundJobs).to.equal(undefined);
+        expect(fs.readFileSync(job.logPath, 'utf8')).to.contain('added 1200 packages');
+        expect(h.service.readLog('conv-a', 'bg-1', 5)).to.contain('added 1200 packages').and.not.contain('\u001b');
+
+        expect(h.posted).to.have.length(0);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0]).to.deep.include({ conversationId: 'conv-a', root: 'u1', agentId: 'claude' });
+        expect(h.posted[0].content).to.contain(QAAP_AGENT_BG_RESUME_MARKER)
+            .and.contain('`npm install` (job bg-1) finished with exit code 0 after 6 min')
+            .and.contain('added 1200 packages')
+            .and.contain('Do not start it again unless it failed.');
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS * 2);
+        expect(h.posted).to.have.length(1);
+    });
+
+    it('resumes only after the LAST running job of the conversation ends, reporting every job that ended meanwhile', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm install');
+        await h.service.start(caller(), 'npm run build');
+        h.service.children[0].exit(1);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+        h.service.children[1].exit(0);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('job bg-1) finished with exit code 1').and.contain('job bg-2) finished with exit code 0');
+    });
+
+    it('does not resume when the job ended during a streaming turn, for pending messages, non-autonomous modes or an exhausted budget', async () => {
+        const streaming = make([conversation({ status: 'streaming' })]);
+        await streaming.service.start(caller(), 'npm ci');
+        streaming.service.children[0].exit(0);
+        streaming.conversations.set('conv-a', { ...streaming.conversations.get('conv-a')!, status: 'idle' });
+        streaming.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(streaming.posted).to.have.length(0);
+
+        const pending = make([conversation({ pendingUserMessages: [{ id: 'p1', content: 'also lint', createdAt: 30 }] as QaapAgentConversation['pendingUserMessages'] })]);
+        await pending.service.start(caller(), 'npm ci');
+        pending.service.children[0].exit(0);
+        pending.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(pending.posted).to.have.length(0);
+
+        for (const overrides of [{ interactionModeId: 'plan' }, { autoApprove: false }, { approvalPolicyId: 'request-approval' }]) {
+            const manual = make([conversation(overrides)]);
+            await manual.service.start(caller(), 'npm ci');
+            manual.service.children[0].exit(0);
+            manual.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+            expect(manual.posted, JSON.stringify(overrides)).to.have.length(0);
+        }
+
+        const priorResumes: QaapAgentMessage[] = [1, 2, 3].map(n => ({
+            id: `r${n}`, role: 'user', content: `${QAAP_AGENT_BG_RESUME_MARKER}\n\nprevious`, createdAt: 30 + n, autoContinueRootMessageId: 'u1',
+        }));
+        const capped = make([conversation({ messages: [...conversation().messages, ...priorResumes] })]);
+        await capped.service.start(caller(), 'npm ci');
+        capped.service.children[0].exit(0);
+        capped.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(capped.posted).to.have.length(0);
+
+        const budget = make();
+        budget.spawnBudget.set('u1', 4);
+        await budget.service.start(caller(), 'npm ci');
+        budget.service.children[0].exit(0);
+        budget.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(budget.posted).to.have.length(0);
+
+        const active = make();
+        await active.service.start(caller(), 'npm ci');
+        active.activeTasks.add('conv-a');
+        active.service.children[0].exit(0);
+        active.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(active.posted).to.have.length(0);
+    });
+
+    it('cancels a pending resume when the user sends a message, and keeps the job visible', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm ci');
+        h.service.children[0].exit(0);
+        const message: QaapAgentMessage = { id: 'u2', role: 'user', content: 'actually, stop', createdAt: 50 };
+        h.conversations.set('conv-a', { ...h.conversations.get('conv-a')!, messages: [...h.conversations.get('conv-a')!.messages, message] });
+        h.events.fire({ type: 'message', conversationId: 'conv-a', cwd: '/repo', message });
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+        expect(h.service.list('conv-a')[0].state).to.equal('succeeded');
+    });
+
+    it('enforces the per-conversation and per-backend caps', async () => {
+        const many = Array.from({ length: 5 }, (_, i) => conversation({ id: `conv-${i}` }));
+        const h = make(many);
+        for (let i = 0; i < 3; i++) {
+            await h.service.start(caller('conv-0'), `job ${i}`);
+        }
+        let error: unknown;
+        try {
+            await h.service.start(caller('conv-0'), 'one too many');
+        } catch (e) {
+            error = e;
+        }
+        expect((error as { status?: number }).status).to.equal(429);
+        for (const id of ['conv-1', 'conv-2']) {
+            for (let i = 0; i < 3; i++) {
+                await h.service.start(caller(id), `job ${i}`);
+            }
+        }
+        await h.service.start(caller('conv-3'), 'tenth');
+        error = undefined;
+        try {
+            await h.service.start(caller('conv-4'), 'eleventh');
+        } catch (e) {
+            error = e;
+        }
+        expect((error as { status?: number }).status).to.equal(429);
+        expect(h.service.spawned).to.have.length(10);
+    });
+
+    it('stop signals the whole group, escalates to SIGKILL after the grace, records stopped and does not resume', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm test');
+        h.service.stop('conv-a', 'bg-1');
+        expect(h.service.signals).to.deep.equal([{ pid: 4000, signal: 'SIGTERM' }]);
+        h.service.advance(QAAP_AGENT_BG_KILL_GRACE_MS);
+        expect(h.service.signals.map(s => s.signal)).to.deep.equal(['SIGTERM', 'SIGKILL']);
+        h.service.children[0].exit(null, 'SIGKILL');
+        expect(h.service.list('conv-a')[0].state).to.equal('stopped');
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+    });
+
+    it('never lets one conversation see or stop another conversation\'s jobs', async () => {
+        const h = make([conversation(), conversation({ id: 'conv-b' })]);
+        await h.service.start(caller('conv-a'), 'npm ci');
+        expect(h.service.list('conv-b')).to.deep.equal([]);
+        expect(h.service.find('conv-b', 'bg-1')).to.equal(undefined);
+        expect(() => h.service.stop('conv-b', 'bg-1')).to.throw('No background job bg-1');
+        expect(() => h.service.readLog('conv-b', 'bg-1')).to.throw('No background job bg-1');
+        expect(h.service.signals).to.deep.equal([]);
+    });
+
+    it('times out after the max lifetime, kills the group and reports "timed out" to the agent', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm run e2e');
+        h.service.advance(QAAP_AGENT_BG_MAX_LIFETIME_MS);
+        expect(h.service.signals[0]).to.deep.equal({ pid: 4000, signal: 'SIGTERM' });
+        h.service.children[0].exit(null, 'SIGTERM');
+        expect(h.service.list('conv-a')[0].state).to.equal('timed-out');
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('60-minute limit');
+    });
+
+    it('marks jobs persisted as running as lost on startup', async () => {
+        const h = make([conversation({
+            backgroundJobs: [
+                { id: 'bg-1', command: 'npm ci', startedAt: 1, state: 'running', logPath: '/tmp/x.log' },
+                { id: 'bg-2', command: 'npm test', startedAt: 1, state: 'succeeded', exitCode: 0, endedAt: 2, logPath: '/tmp/y.log' },
+            ],
+        })]);
+        h.service.onStart();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(h.service.list('conv-a').map(job => job.state)).to.deep.equal(['lost', 'succeeded']);
+        // Ids continue after the persisted ones.
+        const next = await h.service.start(caller(), 'npm ci');
+        expect(next.id).to.equal('bg-3');
+    });
+
+    it('refuses sandboxed tasks and caps the log file', async () => {
+        const sandboxed = make();
+        sandboxed.sandboxed = true;
+        let error: unknown;
+        try {
+            await sandboxed.service.start(caller(), 'npm ci');
+        } catch (e) {
+            error = e;
+        }
+        expect(String((error as Error).message)).to.contain('not supported in sandboxed tasks yet');
+
+        const h = make();
+        const job = await h.service.start(caller(), 'yes');
+        const chunk = 'y'.repeat(1024 * 1024);
+        for (let i = 0; i < 12; i++) {
+            h.service.children[0].out(chunk);
+        }
+        h.service.children[0].exit(0);
+        const size = fs.statSync(job.logPath).size;
+        expect(size).to.be.lessThan(10 * 1024 * 1024 + 200);
+        expect(fs.readFileSync(job.logPath, 'utf8')).to.contain('log limit reached');
+    });
+
+    it('keeps at most 10 jobs per conversation, dropping the oldest finished ones', async () => {
+        const h = make();
+        for (let i = 0; i < 12; i++) {
+            await h.service.start(caller(), `step ${i}`);
+            h.service.children[i].exit(0);
+        }
+        const ids = h.service.list('conv-a').map(job => job.id);
+        expect(ids).to.have.length(10);
+        expect(ids[0]).to.equal('bg-3');
+        expect(ids[9]).to.equal('bg-12');
+    });
+
+    it('strips ANSI escapes', () => {
+        expect(stripAnsi('\u001b[1m\u001b[31mERR\u001b[0m ok')).to.equal('ERR ok');
+    });
+});
+
+describe('textual auto-continue while a background job runs', () => {
+    const userMessage: QaapAgentMessage = {
+        id: 'u1', role: 'user', createdAt: 1, turnAgentId: 'claude',
+        content: 'Crea una landing page moderna para vinos Rioja, responsive, con hero y formulario de contacto.',
+    };
+    const agentMessage: QaapAgentMessage = {
+        id: 'a1', role: 'agent', content: 'Installing dependencies first.', createdAt: 2, runUserMessageId: 'u1',
+        segments: [{ type: 'tool', toolUseId: 't1', name: 'Bash', args: JSON.stringify({ command: 'qaaq-bg run -- npm install' }), finished: true }],
+    };
+    const run = (backgroundJobs?: QaapAgentBackgroundJob[]): number => {
+        let posts = 0;
+        const conv: QaapAgentConversation = {
+            id: 'c', cwd: '/repo', agentId: 'claude', title: 't', status: 'idle', createdAt: 1, updatedAt: 1,
+            interactionModeId: 'agent', messages: [userMessage, agentMessage], ...(backgroundJobs ? { backgroundJobs } : {}),
+        };
+        maybeAutoContinueIncompleteTurn('c', conv, 'u1', 'a1', 'claude', {
+            resolveLoopBudgetKey: (c, u) => resolveLoopBudgetKey(c, u),
+            countAutoContinueAttempts: () => 0,
+            hasLoopSpawnBudget: () => true,
+            recordLoopSpawn: () => undefined,
+            postAutoContinueMessage: () => { posts++; },
+            reportPreviewBootstrapFailure: () => undefined,
+        });
+        return posts;
+    };
+
+    it('is suppressed at settle while a job runs (the job end resumes instead), and works otherwise', () => {
+        expect(run()).to.equal(1);
+        expect(run([{ id: 'bg-1', command: 'npm install', startedAt: 1, state: 'running', logPath: '/tmp/l' }])).to.equal(0);
+        expect(run([{ id: 'bg-1', command: 'npm install', startedAt: 1, state: 'succeeded', exitCode: 0, endedAt: 2, logPath: '/tmp/l' }])).to.equal(1);
+    });
+});

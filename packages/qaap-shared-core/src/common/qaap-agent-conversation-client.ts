@@ -13,6 +13,7 @@ import {
     type QaapPullRequestWatchSummary,
     type QaapStartPullRequestWatchBody,
 } from './qaap-pull-request-watch';
+import { summarizeRunningBackgroundJobs, type QaapAgentBackgroundJob } from './qaap-agent-background-job';
 import type { QaapAgentEffortLevel } from './qaap-agent-effort';
 import type { QaapTaskPlan, QaapTaskPlanEditRequest } from './qaap-task-plan';
 import { fetchQaapGetWithTransientRetry } from '@theia/qaap-adapters/lib/common/qaap-transient-get';
@@ -144,6 +145,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly taskPullRequestEnabled?: boolean;
     /** Active or recently stopped pull request watch on this conversation. */
     readonly pullRequestWatch?: QaapPullRequestWatchSummary;
+    /** Background jobs (`qaaq-bg`) still running for this conversation; omitted when none. */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Subtask child conversation: the conversation whose plan created it. */
@@ -331,6 +334,8 @@ export interface QaapAgentConversationDTO {
     readonly taskPullRequest?: QaapTaskPullRequest;
     readonly taskPullRequestEnabled?: boolean;
     readonly pullRequestWatch?: QaapPullRequestWatch;
+    /** Last background jobs started with `qaaq-bg`, newest last. */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Subtask child conversation: the conversation whose plan created it. */
@@ -671,6 +676,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
         ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
+        ...(summarizeRunningBackgroundJobs(conv.backgroundJobs) ? { backgroundJobs: summarizeRunningBackgroundJobs(conv.backgroundJobs) } : {}),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
         ...(conv.origin ? { origin: conv.origin } : {}),
@@ -1147,6 +1153,18 @@ export async function respondTaskPullRequestConsent(id: string, allow: boolean):
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allow }),
     });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
+/** Stops background job `jobId` (its whole process group) on conversation `conversationId`. */
+export async function stopBackgroundJob(conversationId: string, jobId: string): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(
+        `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(conversationId)}/background-jobs/${encodeURIComponent(jobId)}`,
+        { method: 'DELETE', credentials: 'include' },
+    );
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);
     }

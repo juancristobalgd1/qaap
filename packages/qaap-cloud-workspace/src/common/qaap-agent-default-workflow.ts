@@ -38,6 +38,7 @@ const NO_CHECK_SUPPRESSION_MARKER = '[QAAP no check suppression]';
 
 const WEB_GENERATION_MARKER = '[QAAP web generation quality]';
 const VISUAL_EVIDENCE_MARKER = '[QAAP visual evidence]';
+const BACKGROUND_JOBS_MARKER = '[QAAP background jobs]';
 
 /** Harnesses whose tool set includes Claude Code's `TodoWrite` (Claude Code and its QAIQ fork). */
 const TODO_WRITE_HARNESS_IDS: ReadonlySet<string> = new Set(['claude', 'qaiq', 'openclaude']);
@@ -213,6 +214,8 @@ export interface QaapAgentDefaultWorkflowOptions {
     readonly previewTools?: boolean | 'mcp' | 'cli';
     /** When true, mention the sealed `qaaq-git` CLI for pushing feature branches and opening PRs. */
     readonly gitCli?: boolean;
+    /** When true, the turn has the `qaaq-bg` background-job CLI: long commands go there instead of `&`/nohup. */
+    readonly bgCli?: boolean;
 }
 
 /**
@@ -285,6 +288,16 @@ export function buildAgentDefaultWorkflowPromptBlock(options: QaapAgentDefaultWo
             ? ['When the user explicitly asks to push a branch or open a GitHub pull request, commit on a new non-default feature branch and run `qaaq-git push` or `qaaq-git pr create --title "..." [--body "..."] [--base <branch>] [--draft]` instead of raw `git push` or `gh` (GitHub credentials stay sealed on the Qaap backend).']
             : []),
         'Do not merge, delete branches, or rewrite shared history unless the user explicitly asks.',
+    ].join('\n');
+}
+
+/** Model-facing guidance for the `qaaq-bg` CLI. Not a user-facing string, so it is not localized. */
+export function buildAgentBackgroundJobsPromptBlock(): string {
+    return [
+        BACKGROUND_JOBS_MARKER,
+        'For commands that may exceed your command timeout (dependency installs, builds, test suites), run them with `qaaq-bg run -- <command>` instead of `&`, `nohup` or `setsid`: processes you background yourself are killed when your turn ends.',
+        'After starting a job you may end your turn; Qaap will resume you with its exit code and log tail when it finishes. Check progress with `qaaq-bg status` / `qaaq-bg logs <id>`.',
+        'Never start a long-lived dev server with qaaq-bg; jobs are limited to 3 at a time and 60 minutes each.',
     ].join('\n');
 }
 
@@ -543,6 +556,9 @@ export function appendAgentDefaultWorkflowToPrompt(
         }
     } else if (!prompt.includes(DEV_PREVIEW_MARKER)) {
         blocks.push(buildAgentDevPreviewPromptBlock());
+    }
+    if (options.bgCli && !prompt.includes(BACKGROUND_JOBS_MARKER)) {
+        blocks.push(buildAgentBackgroundJobsPromptBlock());
     }
     if (!prompt.includes(VISUAL_EVIDENCE_MARKER)) {
         blocks.push(buildAgentVisualEvidencePromptBlock());

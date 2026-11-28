@@ -583,6 +583,11 @@ export function maybeAutoContinueIncompleteTurn(
     if ((conv.pendingUserMessages?.length ?? 0) > 0) {
         return;
     }
+    // A `qaaq-bg` job still runs: the agent ended its turn to wait for it, and the job's end resumes the
+    // agent with its result (QaapAgentBackgroundJobService). A textual "keep going" now would race it.
+    if (conv.backgroundJobs?.some(job => job.state === 'running')) {
+        return;
+    }
     // A greeting or thanks is complete by definition: never re-prompt it as an unfinished task.
     if (isConversationalTurn(userMessage.content)) {
         return;

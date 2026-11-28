@@ -5,6 +5,7 @@
 
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapPullRequestWatchError, QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
+import { QaapAgentBackgroundJobError, QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
 import type { QaapStartPullRequestWatchBody } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import { QaapTaskPlanError, QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 import type { QaapTaskPlanEditRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
@@ -120,6 +121,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapPullRequestWatchService) @optional()
     protected readonly pullRequestWatches: QaapPullRequestWatchService | undefined;
+
+    @inject(QaapAgentBackgroundJobService) @optional()
+    protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
 
     @inject(QaapTaskPlanFanOutService) @optional()
     protected readonly taskPlans: QaapTaskPlanFanOutService | undefined;
@@ -348,6 +352,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 return;
             }
             this.handleStopPullRequestWatch(req, res);
+        });
+        app.delete(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/background-jobs/:jobId`, (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            this.handleStopBackgroundJob(req, res);
         });
         app.patch(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-plan`, (req, res) => {
             this.handleTaskPlan(req, res, plans => plans.edit(req.params.id, (req.body ?? {}) as QaapTaskPlanEditRequest));
@@ -1406,6 +1416,27 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         const conv = this.pullRequestWatches.stopWatch(req.params.id, 'user');
+        if (!conv) {
+            res.status(404).json({ error: 'Conversation not found.' });
+            return;
+        }
+        res.json(conv);
+    }
+
+    /** Stops a `qaaq-bg` background job of the conversation (the owner's Stop button). */
+    protected handleStopBackgroundJob(req: Request, res: Response): void {
+        if (!this.backgroundJobs) {
+            res.status(503).json({ error: 'Background jobs are not available on this server.' });
+            return;
+        }
+        try {
+            this.backgroundJobs.stop(req.params.id, req.params.jobId);
+        } catch (error) {
+            const status = error instanceof QaapAgentBackgroundJobError ? error.status : 400;
+            res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+            return;
+        }
+        const conv = this.store.get(req.params.id);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;

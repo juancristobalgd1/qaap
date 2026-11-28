@@ -31,6 +31,10 @@ import {
     type QaapPullRequestWatchSummary,
 } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
+import {
+    summarizeRunningBackgroundJobs,
+    type QaapAgentBackgroundJob,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import type { QaapAgentMessageWireDelta } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-wire-delta';
 import type { QaapAgentTaskReview, QaapAgentTaskState, QaapAgentTaskVerification, QaapCreateAgentTaskQaiqModel } from './qaap-agent-task';
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
@@ -405,6 +409,8 @@ export interface QaapAgentConversation {
     readonly taskPullRequestEnabled?: boolean;
     /** Pull request watched by `QaapPullRequestWatchService` so checks/reviews wake the agent. */
     readonly pullRequestWatch?: QaapPullRequestWatch;
+    /** Last background jobs started with `qaaq-bg` (`QaapAgentBackgroundJobService`), newest last. */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan of this task and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Set on a subtask's child conversation: the conversation whose plan created it. */
@@ -525,6 +531,8 @@ export interface QaapAgentConversationSummary {
     readonly taskPullRequest?: QaapTaskPullRequest;
     readonly taskPullRequestEnabled?: boolean;
     readonly pullRequestWatch?: QaapPullRequestWatchSummary;
+    /** Background jobs still running for this conversation (omitted when none). */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan of this task and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Set on a subtask's child conversation: the conversation whose plan created it. */
@@ -908,6 +916,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
         ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
+        ...backgroundJobsSummaryField(conv.backgroundJobs),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
         ...(conv.delegation ? { delegation: summarizeDelegation(conv.delegation) } : {}),
@@ -960,4 +969,11 @@ export type { QaapAgentContextUsage };
 function excerpt(text: string): string {
     const clean = text.replace(/\s+/g, ' ').trim();
     return clean.length > 160 ? `${clean.slice(0, 157)}…` : clean;
+}
+
+function backgroundJobsSummaryField(
+    jobs: readonly QaapAgentBackgroundJob[] | undefined,
+): { readonly backgroundJobs?: readonly QaapAgentBackgroundJob[] } {
+    const running = summarizeRunningBackgroundJobs(jobs);
+    return running ? { backgroundJobs: running } : {};
 }

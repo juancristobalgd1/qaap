@@ -60,6 +60,7 @@ import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
+import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
 import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapDelegationMcpConfigFile, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
 
 /** Task fields the delegation wiring reads. */
@@ -2635,6 +2636,45 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return undefined;
         }
         const token = this.toolGateTokens.issueAgentGit(task.id, task.ownerLogin, task.cwd);
+        addAgentReachableNoProxy(env, origin);
+        return { url: origin, token };
+    }
+
+    /**
+     * Whether turns in `cwd` get the `qaaq-bg` background-job CLI (tool-gate tokens + flag; never in a task sandbox
+     * or with per-tenant container isolation, where the backend cannot own the job's process group yet).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentBgCliAvailable(cwd?: string): boolean {
+        if (!this.toolGateTokens || !isQaapAgentBgCliEnabled()) {
+            return false;
+        }
+        if (cwd && this.agentSandboxFor(cwd)) {
+            return false;
+        }
+        return !this.tenantSpawn.isContainerIsolationEnabled();
+    }
+
+    /**
+     * Issues a `bg`-only task token for the `qaaq-bg` CLI so agents can run long commands as backend-owned
+     * background jobs that survive the turn-end reap of their process group.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentBgCliEnv(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
+    ): { readonly url: string; readonly token: string } | undefined {
+        if (!this.agentBgCliAvailable(task.cwd) || task.readOnlyWorkspace === true) {
+            return undefined;
+        }
+        if (this.resolveTaskAgentId(task as QaapAgentTask) === SHELL_AGENT_ID) {
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        if (!origin) {
+            return undefined;
+        }
+        const token = this.toolGateTokens!.issueAgentBg(task.id, task.ownerLogin, task.cwd);
         addAgentReachableNoProxy(env, origin);
         return { url: origin, token };
     }

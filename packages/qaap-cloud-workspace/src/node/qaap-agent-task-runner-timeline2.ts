@@ -33,6 +33,7 @@ import {
     applyQaapCursorPreviewMcp,
     applyQaapGeminiPreviewMcp,
     applyQaapGrokPreviewMcp,
+    applyQaapBgCli,
     applyQaapGitCli,
     applyQaapOpencodeDelegation,
     applyQaapPiDelegation,
@@ -768,6 +769,13 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
                 const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
                 applyQaapGitCli(childEnv, task.id, gitCli, owner, ctx.agentSandboxFor?.(task.cwd));
+            }
+            // Stage the `qaaq-bg` background-job CLI (host only; tracked under task.id for cleanup like qaaq-git).
+            const bgCli = ctx.applyAgentBgCliEnv?.(childEnv, task);
+            if (bgCli) {
+                const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                applyQaapBgCli(childEnv, task.id, bgCli, owner);
             }
             // Fails closed before any Codex process: no token while the gate is wired means no gate for its tool calls.
             assertCodexGateTokenIssued({

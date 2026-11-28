@@ -61,6 +61,7 @@ export const QAAP_DELEGATE_MCP_FILE = 'qaap-delegate-mcp.mjs';
 /** File name of the standalone preview CLI fallback under `resources/`. */
 export const QAAP_PREVIEW_CLI_FILE = 'qaaq-preview.mjs';
 export const QAAP_GIT_CLI_FILE = 'qaaq-git.mjs';
+export const QAAP_BG_CLI_FILE = 'qaaq-bg.mjs';
 
 /** Claude Code's per-tool-call timeout for MCP tools, in ms; set so the longest wait plus slack fits. */
 export const QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS = (QAAP_AGENT_DELEGATION_WAIT_MAX_SEC + 60) * 1000;
@@ -119,6 +120,10 @@ export function resolveQaapPreviewCliPath(): string {
 
 export function resolveQaapGitCliPath(): string {
     return resolveQaapCloudWorkspaceResource(QAAP_GIT_CLI_FILE);
+}
+
+export function resolveQaapBgCliPath(): string {
+    return resolveQaapCloudWorkspaceResource(QAAP_BG_CLI_FILE);
 }
 
 /** Credentials for a turn using the `qaaq-git` sealed push/PR CLI. */
@@ -182,6 +187,56 @@ export function applyQaapGitCli(
         return { binDir: wrapper.dir, tokenFile };
     } catch (error) {
         console.warn(`[qaap-git] could not stage qaaq-git CLI; the turn runs without it (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
+        return undefined;
+    }
+}
+
+/** Credentials for a turn using the `qaaq-bg` background-job CLI. */
+export interface QaapBgCliWiring {
+    readonly url: string;
+    readonly token: string;
+}
+
+/**
+ * Stages the `qaaq-bg` CLI executable and its 0600 per-task token file on the host and wires `PATH`,
+ * `QAAP_BG_URL` and `QAAP_BG_TOKEN_FILE` on `env`. Not staged for task sandboxes: the backend cannot own a
+ * job's process group inside one yet, so the endpoint refuses there anyway. Every directory created is tracked
+ * under `taskId` so `releaseQaapDelegationMcpConfigFile(taskId)` cleans it up.
+ */
+export function applyQaapBgCli(
+    env: NodeJS.ProcessEnv,
+    taskId: string,
+    wiring: QaapBgCliWiring,
+    owner: AgentPromptOwner | undefined,
+): { readonly binDir: string; readonly tokenFile: string } | undefined {
+    try {
+        const nodeBin = process.execPath;
+        const electronRunAsNode = typeof process.versions.electron === 'string';
+        const scriptPath = resolveQaapBgCliPath();
+        const tokenFile = writeQaapDelegationTokenFile(taskId, wiring.token, owner);
+        const quotePosix = (value: string): string => `'${value.replace(/'/g, '\'\\\'\'')}'`;
+        const wrapperContent = process.platform === 'win32'
+            ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
+            : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
+        const wrapperName = process.platform === 'win32' ? 'qaaq-bg.cmd' : 'qaaq-bg';
+        const wrapper = writeAgentPromptFile(wrapperContent, owner, {
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}bg-bin-`,
+        });
+        rememberConfigDir(taskId, wrapper.dir);
+        if (process.platform !== 'win32') {
+            try {
+                fs.chmodSync(wrapper.file, 0o700);
+            } catch {
+                // Best-effort when owned by a dropped tenant uid.
+            }
+        }
+        env.QAAP_BG_URL = wiring.url;
+        env.QAAP_BG_TOKEN_FILE = tokenFile;
+        const pathSep = process.platform === 'win32' ? ';' : ':';
+        env.PATH = env.PATH ? `${wrapper.dir}${pathSep}${env.PATH}` : wrapper.dir;
+        return { binDir: wrapper.dir, tokenFile };
+    } catch (error) {
+        console.warn(`[qaap-bg] could not stage qaaq-bg CLI; the turn runs without it (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
         return undefined;
     }
 }
