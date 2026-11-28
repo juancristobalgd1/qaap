@@ -889,6 +889,20 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
   max-width: min(76%, 680px);
 }
 
+/* The rule above centres every transcript row in the reading column and outranks the wrap's own
+ * `align-self: flex-end`, which left the user bubble floating mid-column. The wrap takes the whole
+ * column instead and the bubble (and its Edit / Copy / Undo row) sits on its right edge, flush with the
+ * agent's text; the bubble keeps its own width cap. */
+.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript:not(.theia-mod-empty-chat)>.theia-mobile-agent-transcript-user-wrap {
+  max-width: none;
+  align-items: flex-end;
+}
+
+.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript:not(.theia-mod-empty-chat)>.theia-mobile-agent-transcript-user-wrap>.theia-mobile-agent-transcript-msg.theia-mod-user {
+  align-self: flex-end;
+  max-width: min(74%, 620px);
+}
+
 .theia-mobile-agent-transcript-msg.theia-mod-user {
   border-radius: 14px 14px 5px 14px;
   border-color: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
