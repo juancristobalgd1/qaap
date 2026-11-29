@@ -134,7 +134,8 @@ describe('qaaq-bg agent background-job CLI', () => {
         expect(isQaapAgentBgCliEnabled({ QAAP_AGENT_BG_CLI: '0' })).to.equal(false);
     });
 
-    it('stages the CLI, its wrapper and token below a task sandbox sharedRoot, run by the sandbox node', () => {
+    // Task sandboxes are Linux/macOS only (they fail closed on win32).
+    (process.platform === 'win32' ? it.skip : it)('stages the CLI, its wrapper and token below a task sandbox sharedRoot, run by the sandbox node', () => {
         const sharedRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaaq-bg-shared-')));
         const taskId = `bg-cli-sandbox-${Date.now()}`;
         try {

@@ -458,7 +458,8 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(ids[9]).to.equal('bg-12');
     });
 
-    describe('in a task sandbox', () => {
+    // Task sandboxes are Linux/macOS only (they fail closed on win32) and these specs assert POSIX modes.
+    (process.platform === 'win32' ? describe.skip : describe)('in a task sandbox', () => {
         const sandboxFor = (): Partial<QaapTaskSandbox> => {
             const sharedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-bg-shared-'));
             fs.chmodSync(sharedRoot, 0o777);
