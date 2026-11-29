@@ -153,6 +153,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     docker.io \
     python3 \
     build-essential \
+    # Native npm modules in tenant projects run node-gyp, whose binding.gyp files shell out to
+    # pkg-config; libx11/libxkbfile headers are what Qaap's own monorepo (native-keymap) needs, so a
+    # user can install and build Qaap inside Qaap. Headers only: the compiler is already here.
+    pkg-config \
+    libx11-dev \
+    libxkbfile-dev \
     acl \
     util-linux \
     ripgrep \
