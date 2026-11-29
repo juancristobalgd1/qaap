@@ -136,6 +136,14 @@ describe('qaap-project-bootstrap-dev-errors', () => {
         expect(terminalOutputNeedsInstall('sh: 1: python3.12: not found')).to.equal(false);
     });
 
+    it('treats the native-module toolchain (pkg-config from node-gyp) as a system tool, not an install', () => {
+        const output = 'gyp: Call to \'pkg-config --cflags libsecret-1\' returned exit status 127\n/bin/sh: 1: pkg-config: not found';
+        expect(terminalOutputNeedsInstall(output)).to.equal(false);
+        const diagnosis = diagnoseBootstrapFailure(output, 'fallback');
+        expect(diagnosis.kind).to.equal('runtime-version');
+        expect(diagnosis.message).to.include('`pkg-config`').and.not.include('Install there');
+    });
+
     it('names Build and start and the opt-in only when the action exists; both copies are build-required', () => {
         expect(QAAP_PREVIEW_BUILD_REQUIRED_MESSAGE).not.to.include('Build and start');
         expect(QAAP_PREVIEW_BUILD_REQUIRED_MESSAGE).not.to.include('preview.json');
