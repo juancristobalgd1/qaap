@@ -300,8 +300,10 @@ describe('gate version probes fall back to a safe default', () => {
         if (process.platform === 'win32') {
             this.skip();
         }
-        const dropped = QaapCodexGateOverlayBuilder.codexVersionInvocation('/usr/local/bin/codex', { uid: 1001 });
-        expect(dropped.options).to.include({ uid: 1001, gid: 1001, cwd: '/' });
+        // Any uid other than this process's (CI runners run as 1001, the usual agent uid).
+        const agentUid = (typeof process.getuid === 'function' ? process.getuid() : 0) + 1;
+        const dropped = QaapCodexGateOverlayBuilder.codexVersionInvocation('/usr/local/bin/codex', { uid: agentUid });
+        expect(dropped.options).to.include({ uid: agentUid, gid: agentUid, cwd: '/' });
         expect([dropped.file, ...dropped.args].slice(-2)).to.deep.equal(['/usr/local/bin/codex', '--version']);
         const unchanged = QaapCodexGateOverlayBuilder.codexVersionInvocation('/usr/local/bin/codex');
         expect(unchanged).to.deep.equal({ file: '/usr/local/bin/codex', args: ['--version'], options: { timeout: 5000 } });
