@@ -40,6 +40,9 @@ import { peekPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { shouldCaptureSettledVisualTurn } from '@theia/qaap-shared-core/lib/common/qaap-visual-settlement';
 import { isPreviewRootBootingInBootstrap } from './qaap-autopilot-boot-guard';
+import URI from '@theia/core/lib/common/uri';
+import { QaapPreviewReloadAfterTurnTracker } from '../common/qaap-preview-reload-after-turn';
+import { qaapPreviewDocumentHasLiveReload } from './qaap-preview-live-reload-detect';
 
 // A cold dev server can spend well over 10s compiling its first page on a loaded VPS, so give
 // the first reload → readyState poll a 30s budget rather than the original 10s.
@@ -76,18 +79,68 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
     protected readonly autopilotInFlight = new Set<string>();
     /** Capture attempts per settled turn (`conversationId:messageCount`) — bounds retry loops. */
     protected readonly captureAttemptsByTurn = new Map<string, number>();
+    /** Turns that ended having edited files: the project's open preview is reloaded once for each. */
+    protected readonly reloadAfterTurn = new QaapPreviewReloadAfterTurnTracker();
 
     onStart(): void {
         this.conversations.start();
         this.conversations.onDidChangeDetail(event => {
             if (event.kind === 'snapshot' || event.kind === 'created' || event.kind === 'deleted') {
+                this.scanTurnsForPreviewReload();
                 void this.scanConversationSettlements();
                 return;
+            }
+            if (event.changedFields?.includes('status') || event.changedFields?.includes('linesChanged')) {
+                this.scanTurnsForPreviewReload();
             }
             if (event.changedFields?.includes('status') || event.changedFields?.includes('visualVerificationPending')) {
                 void this.scanConversationSettlements();
             }
         });
+    }
+
+    protected scanTurnsForPreviewReload(): void {
+        for (const summary of this.conversations.listAllSummaries()) {
+            if (this.reloadAfterTurn.observe(summary)) {
+                void this.reloadProjectPreviewAfterTurn(summary).catch(() => undefined);
+            }
+        }
+    }
+
+    /**
+     * After a turn that edited files, reload the open preview of that project so it shows the new
+     * version. Skipped for a page that already updates itself (HMR / live reload), a suspended
+     * frame (it reloads when shown again), a cross-origin preview, or a preview of another project.
+     */
+    protected async reloadProjectPreviewAfterTurn(summary: QaapAgentConversationSummaryDTO): Promise<void> {
+        const conversation = await getConversation(summary.id);
+        const candidates = [conversation.cwd, summary.parallelBaseCwd].filter((value): value is string => !!value);
+        if (!await this.isAnyPathInCurrentWorkspace(candidates)) {
+            return;
+        }
+        const previewRoot = resolveThreadPreviewRoot(conversation);
+        const previewUrl = this.bootstrap.previewUrl;
+        const bootstrapRoot = this.bootstrap.descriptor?.rootUri.toString();
+        // Fail closed: only the preview the bootstrap runs for this thread's own root.
+        if (!previewUrl || !previewRoot || !bootstrapRoot || bootstrapRoot !== URI.fromFilePath(previewRoot).toString()) {
+            return;
+        }
+        if (this.isCrossOriginPreview(previewUrl)) {
+            return;
+        }
+        const frame = this.previewSurfaces.getSurfaceForPreviewUrl(previewUrl)?.frame;
+        let win: Window | undefined;
+        let doc: Document | undefined;
+        try {
+            win = frame?.contentWindow ?? undefined;
+            doc = frame?.contentDocument ?? undefined;
+        } catch {
+            return;
+        }
+        if (!win || !doc || win.location.href === 'about:blank' || qaapPreviewDocumentHasLiveReload(doc, win)) {
+            return;
+        }
+        win.location.reload();
     }
 
     protected async scanConversationSettlements(): Promise<void> {

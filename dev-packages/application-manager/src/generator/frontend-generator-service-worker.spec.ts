@@ -211,6 +211,14 @@ describe('FrontendGenerator service worker caching strategy', () => {
         expect(await sw.request('/qaap/api/auth/session')).to.equal(undefined);
     });
 
+    it('never caches or answers requests of a live app preview', async () => {
+        const sw = loadServiceWorker();
+        expect(await sw.request('/qaap-preview/u-alice-w-file-wor-p-file-wor-x-5b358924-0z0tq7v1lh7mh1/web/style.css?v=4')).to.equal(undefined);
+        expect(await sw.request('/qaap-preview/u-alice-w-file-wor-p-file-wor-x-5b358924-0z0tq7v1lh7mh1/web/icon.png')).to.equal(undefined);
+        expect(await sw.request('/qaap-dev/5173/src/main.js')).to.equal(undefined);
+        expect(sw.fetches).to.have.length(0);
+    });
+
     it('serves content-hashed chunks cache-first (second request does not hit the network)', async () => {
         const sw = loadServiceWorker();
         expect(await sw.request('/chunk-ABC123XY.js')).to.equal('net:https://app.test/chunk-ABC123XY.js');
