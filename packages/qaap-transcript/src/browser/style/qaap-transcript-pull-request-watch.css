@@ -177,6 +177,15 @@
   opacity: 0.75;
 }
 
+/*
+ * The sticky composer is absolutely positioned over the bottom of the inline transcript (it publishes its height
+ * as --theia-mobile-projects-fab-lift, which the transcript already uses as bottom padding). The row sits after
+ * the scroller, so without this lift the composer covers it and Stop cannot be tapped (390px QA, 29 Nov 2026).
+ */
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-composer.theia-mod-agents-hub-inline-active .theia-mobile-agents-hub-inline-transcript .theia-mobile-transcript-bg-jobs {
+  margin-bottom: calc(var(--theia-mobile-projects-fab-lift, 0px) + var(--q-space-2, 4px));
+}
+
 /* Narrow viewport (same 767px breakpoint as MOBILE_NARROW_VIEWPORT_MEDIA_QUERY): the command shrinks, Stop never does. */
 @media (max-width: 767px) {
   .theia-mobile-transcript-bg-jobs {
