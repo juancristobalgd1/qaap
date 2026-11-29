@@ -68,7 +68,9 @@ import {
     autoContinueAllowedForInteraction,
     buildAgentAutoContinuePrompt,
     buildDevPreviewAutoContinueExhaustedReason,
+    countTrailingNoProgressAutoContinues,
     isIncompleteAgentTurn,
+    QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES,
 } from '@theia/qaap-transcript/lib/common/qaap-agent-turn-completion';
 import { messageRequestsDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { QAAP_AGENT_AUTO_CONTINUE_ENABLED } from './qaap-agent-conversation-store-constants';
@@ -91,6 +93,7 @@ import {
     type QaapTurnWatchdogLimits,
 } from '../common/qaap-agent-turn-watchdog';
 import { collectSubtasksForLeader } from '../common/qaap-team-mailbox';
+import { hasActiveBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 
 export function clearRunActive(
     conv: QaapAgentConversation,
@@ -585,7 +588,7 @@ export function maybeAutoContinueIncompleteTurn(
     }
     // A `qaaq-bg` job still runs: the agent ended its turn to wait for it, and the job's end resumes the
     // agent with its result (QaapAgentBackgroundJobService). A textual "keep going" now would race it.
-    if (conv.backgroundJobs?.some(job => job.state === 'running')) {
+    if (hasActiveBackgroundJob(conv.backgroundJobs)) {
         return;
     }
     // A greeting or thanks is complete by definition: never re-prompt it as an unfinished task.
@@ -600,6 +603,12 @@ export function maybeAutoContinueIncompleteTurn(
         return;
     }
     if (!isIncompleteAgentTurn(userMessage.content, agentMessage)) {
+        return;
+    }
+    // Hard stop for any failure the heuristics do not classify: the agent already answered this many
+    // "keep going" prompts in a row without running a tool (or with the same text). Counted from the
+    // transcript itself, so it holds even when a prompt lost its chain id and the per-chain budget reset.
+    if (countTrailingNoProgressAutoContinues(conv.messages) >= QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES) {
         return;
     }
     const rootUserMessageId = deps.resolveLoopBudgetKey(conv, userMessageId);

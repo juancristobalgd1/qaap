@@ -951,6 +951,11 @@ export class QaapAgentCliUpdateService {
             if (!found) {
                 continue;
             }
+            if (!target && backendUid === 0) {
+                // A root backend with no agent identity to drop to (e.g. a tenant backend whose target did not
+                // resolve) must not run a named agent CLI as itself: the release gate blocks it. Installed, version unknown.
+                return { bin };
+            }
             let file: string | undefined;
             let args: string[];
             if (dropsToTarget && target) {

@@ -49,6 +49,7 @@ import {
     type QaapTaskStatusRequest,
     type QaapTaskStatusResponse,
     type QaapTaskWaitRequest,
+    type QaapTaskWaitBackgroundJob,
     type QaapTaskWaitResponse,
 } from '../common/qaap-agent-delegation-protocol';
 import { sumQaapTurnUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
@@ -314,7 +315,7 @@ export class QaapAgentDelegationService {
                     pending.push(this.statusOf(conv));
                 }
             }
-            return { finished, pending, timedOut: !satisfied(), totals: this.totals(ctx, parent) };
+            return { finished, pending, timedOut: !satisfied(), totals: this.totals(ctx, parent), ...this.backgroundJobsOf(parent.id) };
         } finally {
             const left = (this.waitingParents.get(parent.id) ?? 1) - 1;
             if (left > 0) {
@@ -325,6 +326,25 @@ export class QaapAgentDelegationService {
                 this.scheduleWake(parent.id);
             }
         }
+    }
+
+    /**
+     * The caller's running `qaaq-bg` jobs, with a note telling the agent they resume it on their own. Agents reached
+     * for this tool to wait on background jobs, got an empty answer and polled with `sleep`.
+     */
+    protected backgroundJobsOf(conversationId: string): Pick<QaapTaskWaitResponse, 'backgroundJobs' | 'note'> {
+        const jobs: QaapTaskWaitBackgroundJob[] = (this.store.get(conversationId)?.backgroundJobs ?? [])
+            .filter(job => job.state === 'running' || job.state === 'stopping')
+            .map(job => ({ id: job.id, command: job.command, state: job.state as 'running' | 'stopping', startedAt: job.startedAt }));
+        if (jobs.length === 0) {
+            return {};
+        }
+        return {
+            backgroundJobs: jobs,
+            note: `qaaq_task_wait covers delegated subagents only, not background jobs. Background job(s) ${jobs.map(job => job.id).join(', ')} `
+                + 'still run; Qaap resumes you automatically with the exit code and log tail when they finish. '
+                + 'End your turn now: do not poll, sleep or call qaaq_task_wait for them.',
+        };
     }
 
     /**

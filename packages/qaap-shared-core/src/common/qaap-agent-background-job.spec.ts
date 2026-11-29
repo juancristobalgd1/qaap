@@ -5,7 +5,13 @@
 
 import { expect } from 'chai';
 import {
+    buildBackgroundJobResumePrompt,
+    hasActiveBackgroundJob,
+    isBackgroundJobResumePrompt,
+    parseBackgroundJobResumePrompt,
+    QAAP_AGENT_BG_RESUME_MARKER,
     retainBackgroundJobs,
+    summarizeDisplayedBackgroundJobs,
     summarizeRunningBackgroundJobs,
     truncateBackgroundJobCommand,
     type QaapAgentBackgroundJob,
@@ -30,6 +36,50 @@ describe('qaap-agent-background-job', () => {
         expect(kept).to.have.length(10);
         expect(kept[0].id).to.equal('bg-1');
         expect(kept[1].id).to.equal('bg-4');
+    });
+
+    it('treats a stopping job as active: summarized, retained and blocking', () => {
+        expect(summarizeRunningBackgroundJobs([job('bg-1', 'stopping')])?.map(j => j.id)).to.deep.equal(['bg-1']);
+        expect(hasActiveBackgroundJob([job('bg-1', 'stopping')])).to.equal(true);
+        expect(hasActiveBackgroundJob([job('bg-1', 'stopped')])).to.equal(false);
+        const jobs = [job('bg-1', 'stopping'), ...Array.from({ length: 11 }, (_, i) => job(`bg-${i + 2}`, 'failed'))];
+        expect(retainBackgroundJobs(jobs)[0].id).to.equal('bg-1');
+    });
+
+    it('shows jobs stopped since the last user message as a trace, and only those', () => {
+        const stopped = (id: string, endedAt: number): QaapAgentBackgroundJob => ({ ...job(id, 'stopped'), endedAt, stoppedBy: 'user' });
+        const shown = summarizeDisplayedBackgroundJobs([stopped('bg-1', 5), stopped('bg-2', 20), job('bg-3', 'running'), { ...job('bg-4', 'succeeded'), endedAt: 30 }], 10);
+        expect(shown?.map(j => j.id)).to.deep.equal(['bg-2', 'bg-3']);
+        expect(summarizeDisplayedBackgroundJobs([stopped('bg-1', 5)], 10)).to.equal(undefined);
+    });
+
+    it('carries a just-stopped job on the client summary until the user writes again', () => {
+        const base = { id: 'c1', cwd: '/w', agentId: 'claude', title: 't', status: 'idle', createdAt: 1, updatedAt: 2 };
+        const stoppedJob = { ...job('bg-3', 'stopped'), endedAt: 50, stoppedBy: 'user' as const };
+        const before = conversationToSummary({ ...base, messages: [{ id: 'u1', role: 'user', content: 'go', createdAt: 10 }], backgroundJobs: [stoppedJob] } as never);
+        expect(before.backgroundJobs?.map(j => j.state)).to.deep.equal(['stopped']);
+        const after = conversationToSummary({
+            ...base,
+            messages: [{ id: 'u1', role: 'user', content: 'go', createdAt: 10 }, { id: 'u2', role: 'user', content: 'next', createdAt: 60 }],
+            backgroundJobs: [stoppedJob],
+        } as never);
+        expect('backgroundJobs' in after).to.equal(false);
+    });
+
+    it('builds a resume prompt without the log path and parses it back for the transcript event', () => {
+        const prompt = buildBackgroundJobResumePrompt([
+            { id: 'bg-1', command: 'npm  install', outcome: 'exit 0', duration: 'less than a minute', logTail: 'added 3 packages\n```oops' },
+            { id: 'bg-2', command: 'npm test', outcome: 'exit 1', duration: '3 min', logTail: '' },
+        ]);
+        expect(prompt.startsWith(QAAP_AGENT_BG_RESUME_MARKER)).to.equal(true);
+        expect(prompt).to.contain('qaaq-bg logs bg-1').and.contain('do not repeat your previous summary');
+        expect(prompt).not.to.contain('.qaap-bg');
+        expect(isBackgroundJobResumePrompt(prompt)).to.equal(true);
+        expect(parseBackgroundJobResumePrompt(prompt)).to.deep.equal([
+            { id: 'bg-1', outcome: 'exit 0', duration: 'less than a minute', command: 'npm install', logTail: 'added 3 packages\n\'\'\'oops' },
+            { id: 'bg-2', outcome: 'exit 1', duration: '3 min', command: 'npm test', logTail: '' },
+        ]);
+        expect(parseBackgroundJobResumePrompt('hello')).to.equal(undefined);
     });
 
     it('truncates long commands to one line', () => {

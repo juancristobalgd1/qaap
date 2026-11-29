@@ -22,9 +22,9 @@ import {
 import type { QaapQaiqPendingControlRequest } from '../common/qaap-qaiq-stdio-approvals';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import { diffSensitiveFiles, hashSensitiveFiles } from './qaap-sensitive-files';
-import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable } from './qaap-trusted-executable';
+import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTrustedSystemExecutable } from './qaap-trusted-executable';
 import { childProcessEnv } from './qaap-child-process-env';
-import { NICE_COMMAND_NOT_EXECUTABLE, NICE_COMMAND_NOT_FOUND, withLowCpuPriority } from './qaap-exec-file-group';
+import { NICE_COMMAND_NOT_EXECUTABLE, NICE_COMMAND_NOT_FOUND, withLowCpuPriority, withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 
 // ─── Constants (re-exported for the helpers) ─────────────────────────────────
@@ -46,21 +46,71 @@ export interface QaapAgentStdinPrompt {
 /** Boot-time `codex --help` probes; each call is capped here (two may run in sequence). */
 const CODEX_HELP_PROBE_TIMEOUT_MS = 5_000;
 
-/** Runs one help command and resolves its stdout and stderr; never rejects (a failed run resolves what it printed). */
-export type QaapCodexHelpCommandRunner = (file: string, args: readonly string[], env: NodeJS.ProcessEnv) => Promise<string>;
+/**
+ * Runs one help command and resolves its stdout and stderr; never rejects (a failed run resolves what it printed).
+ * With an `identity` the command runs as that uid/gid (the agent uid of a backend that drops privileges).
+ */
+export type QaapCodexHelpCommandRunner = (
+    file: string,
+    args: readonly string[],
+    env: NodeJS.ProcessEnv,
+    identity?: AgentPromptOwner,
+) => Promise<string>;
 
-const runCodexHelpCommand: QaapCodexHelpCommandRunner = (file, args, env) => new Promise<string>(resolve => {
-    try {
+/** The `execFile` call one codex help command makes: argv and the options that decide who runs it. */
+export interface QaapCodexHelpProbeInvocation {
+    readonly file: string;
+    readonly args: string[];
+    readonly options: {
+        readonly timeout: number;
+        readonly cwd?: string;
+        readonly uid?: number;
+        readonly gid?: number;
+    };
+}
+
+/**
+ * Builds the codex help invocation. Without an `identity` (desktop, local, or a backend that does not drop
+ * privileges) it is `nice codex …` as this process, exactly as before. With one, the release gate forbids a
+ * named agent CLI under the backend uid (`LEAK:agent-uid:codex`, deploy of 90c063d): `nice` is spawned with
+ * the agent uid/gid, so the codex it execs runs as the agent too. The backend cannot signal that uid
+ * (no CAP_KILL), so coreutils `timeout`, running as the agent, enforces the deadline; `execFile`'s own timeout
+ * is only a later backstop. The dropped process starts in `/`, a cwd the agent can always enter.
+ */
+export function buildQaapCodexHelpProbeInvocation(file: string, args: readonly string[], identity?: AgentPromptOwner): QaapCodexHelpProbeInvocation {
+    if (!identity || process.platform === 'win32') {
         // Background work: below the backend's event loop for the tenant's single CPU (see withLowCpuPriority).
-        const command = withLowCpuPriority(file, args);
+        const asBackend = withLowCpuPriority(file, args);
+        return { file: asBackend.file, args: asBackend.args, options: { timeout: CODEX_HELP_PROBE_TIMEOUT_MS } };
+    }
+    const deadline = withSelfEnforcedDeadline(file, args, CODEX_HELP_PROBE_TIMEOUT_MS);
+    const command = withLowCpuPriority(deadline.file, deadline.args);
+    return {
+        file: command.file,
+        args: command.args,
+        options: {
+            timeout: CODEX_HELP_PROBE_TIMEOUT_MS + CODEX_HELP_PROBE_BACKSTOP_MS,
+            cwd: '/',
+            uid: identity.uid,
+            gid: identity.gid ?? identity.uid,
+        },
+    };
+}
+
+/** Extra wait past the agent-side `timeout` (which escalates to SIGKILL 2 s after its deadline). */
+const CODEX_HELP_PROBE_BACKSTOP_MS = 3_000;
+
+const runCodexHelpCommand: QaapCodexHelpCommandRunner = (file, args, env, identity) => new Promise<string>(resolve => {
+    try {
+        const command = buildQaapCodexHelpProbeInvocation(file, args, identity);
         execFile(command.file, command.args, {
+            ...command.options,
             encoding: 'utf8',
-            timeout: CODEX_HELP_PROBE_TIMEOUT_MS,
             killSignal: 'SIGTERM',
             windowsHide: true,
             env: childProcessEnv(env),
         }, (error, stdout, stderr) => {
-            // `nice` (POSIX) or direct spawn (Windows) could not start codex: answer empty, never `"\n"`.
+            // A wrapper (`nice`, `timeout`) could not start codex (127/126), or direct spawn failed: answer empty, never `"\n"`.
             const status = (error as { code?: unknown } | null)?.code;
             const notStarted = command.file !== file && (status === NICE_COMMAND_NOT_FOUND || status === NICE_COMMAND_NOT_EXECUTABLE);
             const out = stdout || '';
@@ -71,6 +121,79 @@ const runCodexHelpCommand: QaapCodexHelpCommandRunner = (file, args, env) => new
         resolve('');
     }
 });
+
+/** How an owner-less agent CLI run may happen; `undefined`: it must not run as a process of this backend. */
+export type QaapOwnerlessAgentRunAs = { readonly env: NodeJS.ProcessEnv; readonly identity?: AgentPromptOwner } | undefined;
+
+/**
+ * Who runs an owner-less agent CLI (boot probes such as `codex --help`, backend-level model listings and sign-in
+ * checks), given how this backend spawns agents. The release gate blocks any named agent CLI under the backend
+ * uid (`LEAK:agent-uid:codex`, deploy of 90c063d). `undefined` means "do not run it here at all" and the caller
+ * answers its safe or curated value:
+ * - container isolation: agents run inside tenant workers, never as a process of this backend;
+ * - the agent identity cannot be resolved (a misconfigured hosted drop fails closed).
+ * When agents run as another uid it runs as that uid, with the agent HOME overlay; otherwise (desktop, local,
+ * non-root backend) it runs as this process with `env` unchanged.
+ */
+export function resolveQaapOwnerlessAgentRunAs(options: {
+    readonly env: NodeJS.ProcessEnv;
+    readonly containerIsolation: boolean;
+    readonly resolveIdentity: () => { uid?: number; gid?: number };
+    readonly homeOverlay: () => NodeJS.ProcessEnv;
+    readonly currentUid: number | undefined;
+}): QaapOwnerlessAgentRunAs {
+    if (options.containerIsolation) {
+        return undefined;
+    }
+    let identity: { uid?: number; gid?: number };
+    try {
+        identity = options.resolveIdentity();
+    } catch {
+        return undefined;
+    }
+    if (identity.uid === undefined || identity.uid === options.currentUid) {
+        return { env: options.env };
+    }
+    let overlay: NodeJS.ProcessEnv = {};
+    try {
+        overlay = options.homeOverlay();
+    } catch {
+        // Without the agent HOME it still runs as the agent uid.
+    }
+    return { env: { ...options.env, ...overlay }, identity: { uid: identity.uid, gid: identity.gid ?? identity.uid } };
+}
+
+/**
+ * argv of an owner-less agent CLI run under {@link QaapOwnerlessAgentRunAs}: unchanged as this process; with an
+ * identity `setpriv` (absolute, root-owned) drops to the agent uid/gid and coreutils `timeout`, running as the
+ * agent, enforces `deadlineMs` (the backend cannot signal that uid). The dropped process starts in `/`.
+ * `undefined` (do not run) when it must not run here, or when no trusted `setpriv` exists to drop with.
+ */
+export function buildQaapOwnerlessAgentInvocation(
+    file: string,
+    args: readonly string[],
+    runAs: QaapOwnerlessAgentRunAs,
+    deadlineMs: number,
+    resolveSetpriv: () => string | undefined = () => resolveTrustedSystemExecutable('setpriv'),
+): { readonly file: string; readonly args: string[]; readonly cwd?: string } | undefined {
+    if (!runAs) {
+        return undefined;
+    }
+    if (!runAs.identity) {
+        return { file, args: [...args] };
+    }
+    const setpriv = resolveSetpriv();
+    if (!setpriv) {
+        return undefined;
+    }
+    const deadline = withSelfEnforcedDeadline(file, args, deadlineMs);
+    const { uid, gid } = runAs.identity;
+    return {
+        file: setpriv,
+        args: ['--reuid', String(uid), '--regid', String(gid ?? uid), '--clear-groups', '--', deadline.file, ...deadline.args],
+        cwd: '/',
+    };
+}
 
 /**
  * Top-level and `exec` help text of the trusted codex, read without blocking the event loop and kept per
@@ -95,7 +218,7 @@ export class QaapCodexHelpProbe {
     }
 
     /** Probes the current codex once per binary; concurrent calls share the same run. */
-    probe(env: NodeJS.ProcessEnv = process.env): Promise<string> {
+    probe(env: NodeJS.ProcessEnv = process.env, identity?: AgentPromptOwner): Promise<string> {
         const binary = this.resolveBinary(env);
         if (!binary) {
             return Promise.resolve('');
@@ -108,7 +231,7 @@ export class QaapCodexHelpProbe {
         if (running) {
             return running;
         }
-        const run = this.readHelp(binary.path, env)
+        const run = this.readHelp(binary.path, env, identity)
             .catch(() => '')
             .then(help => {
                 this.results.set(binary.key, help);
@@ -119,12 +242,12 @@ export class QaapCodexHelpProbe {
         return run;
     }
 
-    protected async readHelp(codex: string, env: NodeJS.ProcessEnv): Promise<string> {
-        const topLevelHelp = await this.runCommand(codex, ['--help'], env);
+    protected async readHelp(codex: string, env: NodeJS.ProcessEnv, identity?: AgentPromptOwner): Promise<string> {
+        const topLevelHelp = await this.runCommand(codex, ['--help'], env, identity);
         if (!/\bcodex\s+exec\b|^\s+exec\b/m.test(topLevelHelp)) {
             return topLevelHelp;
         }
-        return `${topLevelHelp}\n${await this.runCommand(codex, ['exec', '--help'], env)}`;
+        return `${topLevelHelp}\n${await this.runCommand(codex, ['exec', '--help'], env, identity)}`;
     }
 
     /** Only a codex the backend uid trusts may run here (never a tenant-installed one as root). */

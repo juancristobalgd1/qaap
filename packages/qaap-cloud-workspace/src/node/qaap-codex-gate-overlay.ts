@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { quoteShellArg } from './qaap-agent-task-runner-utils';
+import { withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { QAAP_AGENT_DELEGATION_ENV_PREFIX, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { QAAP_AGENT_MCP_TOOLSETS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { resolveQaapCloudWorkspaceResource } from './qaap-cloud-workspace-resource';
@@ -267,7 +268,7 @@ export class QaapCodexGateOverlayBuilder {
     }
 
     protected async verifyOnce(codexHome: string, cwd: string, env: NodeJS.ProcessEnv, identity?: { uid: number; gid?: number }, codexBin?: string): Promise<void> {
-        const version = await QaapCodexGateOverlayBuilder.codexVersion(env, codexBin);
+        const version = await QaapCodexGateOverlayBuilder.codexVersion(env, codexBin, identity);
         if (this.verifiedVersions.has(version)) {
             return;
         }
@@ -997,17 +998,43 @@ export class QaapCodexGateOverlayBuilder {
         }
     }
 
-    protected static codexVersion(env: NodeJS.ProcessEnv, codexBin: string = 'codex'): Promise<string> {
+    /**
+     * `codex --version`, as the agent uid when the task drops privileges: the release gate blocks any named agent
+     * CLI under the backend uid. That uid cannot be signalled by the backend, so `timeout` (as the agent) enforces
+     * the deadline. Specs assert the uid/gid through {@link codexVersionInvocation}, since they cannot switch uid.
+     */
+    protected static codexVersion(env: NodeJS.ProcessEnv, codexBin: string = 'codex', identity?: { uid: number; gid?: number }): Promise<string> {
+        const invocation = QaapCodexGateOverlayBuilder.codexVersionInvocation(codexBin, identity);
         return new Promise(resolve => {
-            execFile(codexBin, ['--version'], { env, timeout: 5000 }, (error, stdout) => {
-                if (error) {
-                    console.warn(`[qaap-codex-gate] codex --version probe failed: ${error.message}`);
-                    resolve('unknown');
-                    return;
-                }
-                resolve(stdout.trim());
-            });
+            const fail = (error: Error): void => {
+                console.warn(`[qaap-codex-gate] codex --version probe failed: ${error.message}`);
+                resolve('unknown');
+            };
+            try {
+                execFile(invocation.file, invocation.args, { env, ...invocation.options }, (error, stdout) => {
+                    if (error) {
+                        fail(error);
+                        return;
+                    }
+                    resolve(stdout.trim());
+                });
+            } catch (error) {
+                // A uid/gid the process may not switch to throws synchronously (EPERM): unknown, never a rejection.
+                fail(error instanceof Error ? error : new Error(String(error)));
+            }
         });
+    }
+
+    /** argv and options of {@link codexVersion}: unchanged without a drop, else run as the agent uid/gid from `/`. */
+    static codexVersionInvocation(codexBin: string, identity?: { uid: number; gid?: number }): {
+        file: string; args: string[]; options: { timeout: number; cwd?: string; uid?: number; gid?: number };
+    } {
+        const current = typeof process.getuid === 'function' ? process.getuid() : undefined;
+        if (!identity || identity.uid === current || process.platform === 'win32') {
+            return { file: codexBin, args: ['--version'], options: { timeout: 5000 } };
+        }
+        const deadline = withSelfEnforcedDeadline(codexBin, ['--version'], 5000);
+        return { file: deadline.file, args: deadline.args, options: { timeout: 8000, cwd: '/', uid: identity.uid, gid: identity.gid ?? identity.uid } };
     }
 
     /** Asks a real `codex app-server` (`hooks/list`) whether it trusts the hook in this overlay. */

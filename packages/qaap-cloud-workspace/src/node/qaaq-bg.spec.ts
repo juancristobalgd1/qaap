@@ -94,14 +94,15 @@ describe('qaaq-bg agent background-job CLI', () => {
         expect(() => mod.parseBgCliArgs(['nope'])).to.throw('Unknown command');
     });
 
-    it('posts to the backend with the task token and prints the job id and log path', async () => {
+    it('posts to the backend with the task token and prints the job id, never a log path', async () => {
         const seen: Array<{ url: string; header?: string; body?: string }> = [];
         const env = { [QAAP_AGENT_BG_URL_ENV]: 'http://127.0.0.1:4873/', [QAAP_AGENT_BG_TOKEN_FILE_ENV]: tokenFile };
         const job = { id: 'bg-1', command: 'npm install', startedAt: 1, state: 'running', logPath: '/tmp/qaap-agent-bg/c/bg-1.log' };
         const res = await mod.runBgCli(['run', '--', 'npm', 'install'], { env, fetch: stubFetch(200, { ok: true, job }, seen) });
         expect(res.exitCode).to.equal(0);
         expect(res.stdout).to.contain('Started background job bg-1: npm install');
-        expect(res.stdout).to.contain('/tmp/qaap-agent-bg/c/bg-1.log');
+        expect(res.stdout).not.to.contain('/tmp/qaap-agent-bg/c/bg-1.log');
+        expect(res.stdout).to.contain('qaaq-bg logs bg-1').and.contain('End your turn now').and.contain('do not wait, sleep or poll');
         expect(seen[0]).to.deep.equal({
             url: 'http://127.0.0.1:4873/qaap/api/agent-bg/run',
             header: 'task-bg-secret',

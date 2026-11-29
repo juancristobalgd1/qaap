@@ -10,8 +10,14 @@
  * what still runs and the agent is resumed with the result. DOM-free and IO-free.
  */
 
-/** Life cycle of a background job. `lost`: the backend restarted while it ran, so its outcome is unknown. */
-export type QaapAgentBackgroundJobState = 'running' | 'succeeded' | 'failed' | 'stopped' | 'timed-out' | 'lost';
+/**
+ * Life cycle of a background job. `stopping`: a stop was asked and the process group is being signalled (it still
+ * counts as active). `lost`: the backend restarted while it ran, so its outcome is unknown.
+ */
+export type QaapAgentBackgroundJobState = 'running' | 'stopping' | 'succeeded' | 'failed' | 'stopped' | 'timed-out' | 'lost';
+
+/** Who asked a job to stop: the user (transcript Stop button) or the agent (`qaaq-bg stop`). */
+export type QaapAgentBackgroundJobStopper = 'user' | 'agent';
 
 /** One background job, persisted on the conversation (`conv.backgroundJobs`). */
 export interface QaapAgentBackgroundJob {
@@ -23,8 +29,23 @@ export interface QaapAgentBackgroundJob {
     readonly state: QaapAgentBackgroundJobState;
     readonly exitCode?: number;
     readonly endedAt?: number;
-    /** Absolute path of the job's combined stdout/stderr log (readable by the agent). */
+    /** Set once a stop is asked (state `stopping`, then `stopped`). */
+    readonly stoppedBy?: QaapAgentBackgroundJobStopper;
+    /**
+     * Absolute path of the job's combined stdout/stderr log. Backend-owned: the agent reads it through
+     * `qaaq-bg logs <id>`, never by path (the worktree guard keeps it outside the agent's reach).
+     */
     readonly logPath: string;
+}
+
+/** True while the job's process may still run (`running` or `stopping`). */
+export function isBackgroundJobActive(job: Pick<QaapAgentBackgroundJob, 'state'>): boolean {
+    return job.state === 'running' || job.state === 'stopping';
+}
+
+/** True when some job of the list is still active. */
+export function hasActiveBackgroundJob(jobs: readonly Pick<QaapAgentBackgroundJob, 'state'>[] | undefined): boolean {
+    return !!jobs?.some(isBackgroundJobActive);
 }
 
 /** Jobs a conversation keeps (newest last); older finished jobs are dropped. */
@@ -40,12 +61,36 @@ export function truncateBackgroundJobCommand(command: string): string {
         : oneLine;
 }
 
-/** The running jobs, which is what the conversation summary carries to the UI (undefined when none). */
+/** The active (running or stopping) jobs (undefined when none). */
 export function summarizeRunningBackgroundJobs(
     jobs: readonly QaapAgentBackgroundJob[] | undefined,
 ): readonly QaapAgentBackgroundJob[] | undefined {
-    const running = (jobs ?? []).filter(job => job.state === 'running');
+    const running = (jobs ?? []).filter(isBackgroundJobActive);
     return running.length > 0 ? running : undefined;
+}
+
+/**
+ * What the conversation summary carries to the transcript row (undefined when nothing): every active job, plus
+ * the jobs stopped since the last user message (`sinceMs`), which the row shows as a "stopped" trace until the
+ * user writes again. Finished jobs are not listed: their end resumes the agent with its own transcript event.
+ */
+export function summarizeDisplayedBackgroundJobs(
+    jobs: readonly QaapAgentBackgroundJob[] | undefined,
+    sinceMs: number | undefined,
+): readonly QaapAgentBackgroundJob[] | undefined {
+    const shown = (jobs ?? []).filter(job => isBackgroundJobActive(job)
+        || (job.state === 'stopped' && (sinceMs === undefined || (job.endedAt ?? 0) >= sinceMs)));
+    return shown.length > 0 ? shown : undefined;
+}
+
+/** `createdAt` of the newest user message, the cut-off for {@link summarizeDisplayedBackgroundJobs}. */
+export function lastUserMessageAt(messages: readonly { readonly role: string; readonly createdAt: number }[]): number | undefined {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        if (messages[index].role === 'user') {
+            return messages[index].createdAt;
+        }
+    }
+    return undefined;
 }
 
 /** Keeps every running job plus the newest finished ones, at most {@link QAAP_AGENT_BACKGROUND_JOB_MAX_RETAINED} in all. */
@@ -55,10 +100,99 @@ export function retainBackgroundJobs(jobs: readonly QaapAgentBackgroundJob[]): r
     }
     let toDrop = jobs.length - QAAP_AGENT_BACKGROUND_JOB_MAX_RETAINED;
     return jobs.filter(job => {
-        if (toDrop > 0 && job.state !== 'running') {
+        if (toDrop > 0 && !isBackgroundJobActive(job)) {
             toDrop--;
             return false;
         }
         return true;
     });
+}
+
+/** First line of every resume prompt; also how resumes are counted and recognized in the transcript. */
+export const QAAP_AGENT_BG_RESUME_MARKER = '[QAAP background job finished]';
+
+/** One finished job as the resume prompt reports it (and the transcript event shows it). */
+export interface QaapAgentBackgroundJobResumeEntry {
+    readonly id: string;
+    readonly command: string;
+    /** Short outcome: `exit 0`, `timed out (60 min limit)`, `ended (lost)`. */
+    readonly outcome: string;
+    /** `less than a minute`, `3 min`. */
+    readonly duration: string;
+    /** Last lines of the log ('' when none). */
+    readonly logTail: string;
+}
+
+const RESUME_JOB_LINE = /^Job (bg-\d+) · (.+) · after (.+)$/;
+const RESUME_COMMAND_LINE = /^Command: (.*)$/;
+
+/** Short outcome label of a finished job for the resume prompt. */
+export function describeBackgroundJobOutcome(job: Pick<QaapAgentBackgroundJob, 'state' | 'exitCode'>, maxLifetimeMinutes: number): string {
+    if (job.state === 'timed-out') {
+        return `timed out (${maxLifetimeMinutes} min limit)`;
+    }
+    return job.exitCode !== undefined ? `exit ${job.exitCode}` : `ended (${job.state})`;
+}
+
+/**
+ * The prompt that resumes the agent after its background jobs end. Model-facing (not localized); the transcript
+ * renders it as a compact system event through {@link parseBackgroundJobResumePrompt}. It never names the log
+ * path: the agent reads logs with `qaaq-bg logs <id>`.
+ */
+export function buildBackgroundJobResumePrompt(entries: readonly QaapAgentBackgroundJobResumeEntry[]): string {
+    const sections = entries.map(entry => [
+        `Job ${entry.id} · ${entry.outcome} · after ${entry.duration}`,
+        `Command: ${entry.command.replace(/\s+/g, ' ')}`,
+        `Last lines of its log (full log: \`qaaq-bg logs ${entry.id}\`):`,
+        '```',
+        // Never let log content close the fence early.
+        entry.logTail.replace(/```/g, '\'\'\'') || '(no output)',
+        '```',
+    ].join('\n'));
+    return [
+        QAAP_AGENT_BG_RESUME_MARKER,
+        ...sections,
+        entries.length === 1
+            ? 'Check the result and continue with your plan. Do not start it again unless it failed, and do not repeat your previous summary.'
+            : 'Check the results and continue with your plan. Do not start them again unless they failed, and do not repeat your previous summary.',
+    ].join('\n\n');
+}
+
+/** True when a user-role message is a background-job resume prompt rather than something the user wrote. */
+export function isBackgroundJobResumePrompt(content: string | undefined): boolean {
+    return !!content && content.startsWith(QAAP_AGENT_BG_RESUME_MARKER);
+}
+
+/** The jobs a resume prompt reports, or `undefined` when `content` is not one. */
+export function parseBackgroundJobResumePrompt(content: string | undefined): readonly QaapAgentBackgroundJobResumeEntry[] | undefined {
+    if (!isBackgroundJobResumePrompt(content)) {
+        return undefined;
+    }
+    const lines = content!.split('\n');
+    const entries: QaapAgentBackgroundJobResumeEntry[] = [];
+    for (let index = 0; index < lines.length; index++) {
+        const head = RESUME_JOB_LINE.exec(lines[index]);
+        if (!head) {
+            continue;
+        }
+        const commandMatch = RESUME_COMMAND_LINE.exec(lines[index + 1] ?? '');
+        let cursor = index + (commandMatch ? 2 : 1);
+        while (cursor < lines.length && lines[cursor] !== '```') {
+            cursor++;
+        }
+        const tail: string[] = [];
+        for (cursor++; cursor < lines.length && lines[cursor] !== '```'; cursor++) {
+            tail.push(lines[cursor]);
+        }
+        const logTail = tail.join('\n');
+        entries.push({
+            id: head[1],
+            outcome: head[2],
+            duration: head[3],
+            command: commandMatch?.[1] ?? '',
+            logTail: logTail === '(no output)' ? '' : logTail,
+        });
+        index = cursor;
+    }
+    return entries;
 }

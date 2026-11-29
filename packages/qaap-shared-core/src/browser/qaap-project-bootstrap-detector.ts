@@ -189,7 +189,7 @@ export class QaapProjectBootstrapDetector {
         const packageManager = enclosingWorkspaceRoot
             ? await this.detectPackageManager(enclosingWorkspaceRoot, await this.readPackageJson(enclosingWorkspaceRoot))
             : await this.detectPackageManager(rootUri, pkg);
-        const installCommand = buildBootstrapInstallCommand(packageManager);
+        const installCommand = buildBootstrapInstallCommand(packageManager, { npmLockfile: await this.hasNpmLockfile(enclosingWorkspaceRoot ?? rootUri) });
 
         const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
         const devScriptKey = this.pickRootDevScript(scripts);
@@ -840,7 +840,7 @@ export class QaapProjectBootstrapDetector {
         }
         const primary = apps[0];
         const packageManager = await this.detectPackageManager(primary.rootUri, await this.readPackageJson(primary.rootUri));
-        const installCommand = buildBootstrapInstallCommand(packageManager);
+        const installCommand = buildBootstrapInstallCommand(packageManager, { npmLockfile: await this.hasNpmLockfile(primary.rootUri) });
         const nodeModulesPresent = await this.resolveNodeModulesPresent(
             workspaceRoot,
             primary.kind,
@@ -1298,6 +1298,12 @@ export class QaapProjectBootstrapDetector {
             }
         }
         return 'npm';
+    }
+
+    /** Whether `npm ci` can install from a lockfile at `rootUri` (see buildBootstrapInstallCommand). */
+    protected async hasNpmLockfile(rootUri: URI): Promise<boolean> {
+        return await this.fileService.exists(rootUri.resolve('package-lock.json'))
+            || await this.fileService.exists(rootUri.resolve('npm-shrinkwrap.json'));
     }
 
     protected hasDeclaredDependencies(pkg: PackageJsonShape): boolean {

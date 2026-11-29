@@ -188,6 +188,25 @@ describe('QaapAgentDelegationService', function (): void {
         expect(response.pending.map(child => child.state)).to.deep.equal(['running']);
     });
 
+    it('wait with no children returns at once and lists running qaaq-bg jobs with an end-your-turn note', async () => {
+        const parent = store.conversations.get('parent')!;
+        store.conversations.set('parent', { ...parent, backgroundJobs: [
+            { id: 'bg-1', command: 'npm install', startedAt: 5, state: 'running', logPath: '/tmp/bg-1.log' },
+            { id: 'bg-2', command: 'npm test', startedAt: 6, state: 'succeeded', exitCode: 0, endedAt: 7, logPath: '/tmp/bg-2.log' },
+        ] });
+        const started = Date.now();
+        const response = await service.wait(CTX, { timeoutSec: 5 });
+        expect(Date.now() - started).to.be.lessThan(1000);
+        expect(response.finished).to.deep.equal([]);
+        expect(response.backgroundJobs).to.deep.equal([{ id: 'bg-1', command: 'npm install', state: 'running', startedAt: 5 }]);
+        expect(response.note).to.contain('bg-1').and.contain('End your turn now');
+        expect(JSON.stringify(response)).not.to.contain('/tmp/bg-1.log');
+        store.conversations.set('parent', { ...parent, backgroundJobs: undefined });
+        const none = await service.wait(CTX, { timeoutSec: 5 });
+        expect(none.backgroundJobs).to.equal(undefined);
+        expect(none.note).to.equal(undefined);
+    });
+
     it('wait with mode all returns once every watched child is terminal', async () => {
         const first = (await service.delegate(CTX, delegateRequest('a'))).child.childId;
         const second = (await service.delegate(CTX, delegateRequest('b'))).child.childId;

@@ -35,8 +35,9 @@ const USAGE = [
     '  logs <id> [--tail <n>]   Print the last <n> lines of a job\'s log (default 100)',
     '  stop <id>                Stop a running job (its whole process group)',
     '',
-    'After starting a job you may end your turn: Qaap resumes you with its exit code and log tail',
-    'when it finishes. Jobs are limited to 3 running per conversation and 60 minutes each.',
+    'End your turn right after `run`: Qaap resumes you automatically with the exit code and log tail',
+    'when the job finishes. Do not poll (no sleep loops, no qaaq_task_wait) and do not guess how long it',
+    'takes. Jobs are limited to 3 running per conversation and 60 minutes each.',
 ].join('\n');
 
 const JOB_ID = /^bg-[1-9][0-9]{0,8}$/;
@@ -143,9 +144,9 @@ function formatSuccess(operation, payload) {
         const job = payload.job;
         return [
             `Started background job ${job.id}: ${job.command}`,
-            `Log: ${job.logPath}`,
-            `Check it with: qaaq-bg status ${job.id}   |   qaaq-bg logs ${job.id}`,
-            'You may end your turn now: Qaap resumes you with the exit code and log tail when it finishes.',
+            `Read its output with: qaaq-bg logs ${job.id}   (status: qaaq-bg status ${job.id})`,
+            'End your turn now. Qaap resumes you automatically with the exit code and log tail when it finishes:',
+            'do not wait, sleep or poll for it, and do not estimate how long it will take.',
             '',
         ].join('\n');
     }

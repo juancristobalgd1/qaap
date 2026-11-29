@@ -550,6 +550,26 @@ describe('QaapAgentCliUpdateService hardening', () => {
         expect(existsSync(marker)).to.equal(false);
     });
 
+    posixIt('never runs an agent CLI as a root backend without an agent target; a non-root backend probes as before', async () => {
+        delete process.env.NODE_ENV;
+        // A codex the root backend would trust: the release gate still forbids running it as the backend uid.
+        const bin = join(sandbox, 'trusted-bin');
+        mkdirSync(bin, { recursive: true, mode: 0o755 });
+        writeFileSync(join(bin, 'codex'), '#!/bin/sh\necho codex-cli 9.9.9\n');
+        chmodSync(join(bin, 'codex'), 0o755);
+        process.env.PATH = [bin, process.env.PATH ?? ''].join(delimiter);
+
+        const rootService = new BackendUidProbe(0);
+        expect(await rootService.probe('codex')).to.deep.equal({ bin: 'codex' });
+        expect(rootService.processes).to.deep.equal([]);
+
+        // Desktop/local (non-root, no drop): unchanged, the CLI version is probed as the backend user.
+        const localService = new BackendUidProbe(process.getuid!());
+        expect(await localService.probe('codex')).to.deep.equal({ bin: 'codex', version: '9.9.9' });
+        expect(localService.processes).to.have.length(1);
+        expect(localService.processes[0].args).to.deep.equal(['--version']);
+    });
+
     posixIt('lets a local root backend without an agent identity install into its own home (not in production)', () => {
         delete process.env.NODE_ENV;
         delete process.env.QAAP_CLOUD_MODE;

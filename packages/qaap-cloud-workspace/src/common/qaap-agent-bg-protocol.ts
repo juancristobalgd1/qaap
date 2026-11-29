@@ -34,7 +34,7 @@ export const QAAP_AGENT_BG_MAX_RUNNING_PER_BACKEND = 10;
 /** A job is terminated after this long. */
 export const QAAP_AGENT_BG_MAX_LIFETIME_MS = 60 * 60 * 1000;
 /** Grace between SIGTERM and SIGKILL when a job is stopped or times out. */
-export const QAAP_AGENT_BG_KILL_GRACE_MS = 5000;
+export const QAAP_AGENT_BG_KILL_GRACE_MS = 3000;
 /** Bytes written to a job's log before further output is discarded. */
 export const QAAP_AGENT_BG_MAX_LOG_BYTES = 10 * 1024 * 1024;
 /** Default and maximum lines returned by `qaaq-bg logs`. */

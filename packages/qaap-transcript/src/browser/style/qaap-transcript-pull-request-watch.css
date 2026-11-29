@@ -161,3 +161,120 @@
     padding: 0 var(--q-space-4, 8px);
   }
 }
+
+.theia-mobile-transcript-bg-jobs-job-action:disabled {
+  cursor: default;
+  opacity: 0.7;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-transcript-bg-jobs-job-action[hidden] {
+  display: none;
+}
+
+.theia-mobile-transcript-bg-jobs-job-stopped {
+  opacity: 0.75;
+}
+
+/* Narrow viewport (same 767px breakpoint as MOBILE_NARROW_VIEWPORT_MEDIA_QUERY): the command shrinks, Stop never does. */
+@media (max-width: 767px) {
+  .theia-mobile-transcript-bg-jobs {
+    margin: var(--q-space-2, 4px) var(--q-space-4, 8px);
+    padding: var(--q-space-1, 2px) var(--q-space-3, 6px) var(--q-space-1, 2px) var(--q-space-4, 8px);
+  }
+
+  .theia-mobile-transcript-bg-jobs-job-action {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 var(--q-space-4, 8px);
+    white-space: nowrap;
+  }
+}
+
+/* "[QAAP background job finished]" resume prompt drawn as a compact system event (not a user bubble). */
+.theia-mobile-transcript-bg-job-event {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--q-space-1, 2px);
+  min-width: 0;
+  margin: var(--q-space-3, 6px) var(--q-space-6, 12px);
+  color: var(--theia-descriptionForeground);
+  font-size: var(--q-text-meta, 13px);
+  line-height: var(--q-leading-snug, 1.35);
+}
+
+.theia-mobile-transcript-bg-job-event-entry {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.theia-mobile-transcript-bg-job-event-summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--q-space-3, 6px);
+  min-width: 0;
+  padding: var(--q-space-1, 2px) var(--q-space-4, 8px);
+  border-radius: var(--q-radius-sm, 6px);
+  cursor: pointer;
+  list-style: none;
+}
+
+.theia-mobile-transcript-bg-job-event-summary::-webkit-details-marker {
+  display: none;
+}
+
+.theia-mobile-transcript-bg-job-event-summary:hover {
+  background: var(--theia-list-hoverBackground);
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-transcript-bg-job-event-summary:focus-visible {
+  outline: 2px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+.theia-mobile-transcript-bg-job-event-icon {
+  flex: 0 0 auto;
+}
+
+.theia-mobile-transcript-bg-job-event-entry[data-outcome='success'] .theia-mobile-transcript-bg-job-event-icon {
+  color: var(--theia-testing-iconPassed, var(--theia-descriptionForeground));
+}
+
+.theia-mobile-transcript-bg-job-event-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* No nested scroller (mobile touch-scroll rule): the tail is at most 40 lines, so it simply grows. */
+.theia-mobile-transcript-bg-job-event-log {
+  margin: var(--q-space-2, 4px) 0 0;
+  padding: var(--q-space-3, 6px) var(--q-space-4, 8px);
+  overflow: hidden;
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-sm, 6px);
+  background: var(--theia-editorWidget-background);
+  color: var(--theia-foreground);
+  font-family: var(--theia-code-font-family);
+  font-size: var(--q-text-meta, 12px);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 767px) {
+  .theia-mobile-transcript-bg-job-event {
+    margin: var(--q-space-3, 6px) var(--q-space-4, 8px);
+  }
+
+  .theia-mobile-transcript-bg-job-event-summary {
+    min-height: 44px;
+  }
+}

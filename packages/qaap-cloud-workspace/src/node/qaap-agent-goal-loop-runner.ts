@@ -6,6 +6,7 @@
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
+import { isAgentLimitFailureText } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import type { QaapPushNotifyRequest } from '../common/qaap-cloud-api-types';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
@@ -267,6 +268,12 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
             return;
         }
         if (settlement.outcome === 'failed') {
+            // A quota / usage / rate / credits limit lifts only at its reset or with the user's action:
+            // another iteration would just print the same limit notice again.
+            if (isAgentLimitFailureText(settlement.detail)) {
+                this.finish(conversationId, loop, 'blocked', settlement.detail?.trim() || 'The agent hit a usage limit.');
+                return;
+            }
             this.nextIteration(conversationId, loop, settlement.userMessageId, buildGoalLoopTurnFailedPrompt(loop, settlement.detail));
             return;
         }

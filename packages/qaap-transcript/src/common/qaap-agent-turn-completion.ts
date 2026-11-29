@@ -13,6 +13,7 @@ import {
 } from './qaap-agent-web-generation-quality-gate';
 import { resolveAgentMessageSegments } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { normalizeInteractionModeId } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-interaction-flags';
+import { isAgentLimitFailureText, isAgentLimitNoticeReply } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 
 // Each heuristic matches English and Spanish forms — Qaap's user base writes prompts (and the
 // agent, mirroring the user's language, writes outcomes) in both. English words keep the strict
@@ -81,7 +82,7 @@ export function isActionableAgentTaskMessage(text: string | undefined): boolean 
     return messageRequestsDevPreview(text) || ACTIONABLE_TASK_RE.test(text);
 }
 
-function collectAgentVisibleText(agentMessage: QaapAgentMessageDTO): string {
+function collectAgentVisibleText(agentMessage: Pick<QaapAgentMessageDTO, 'role' | 'content' | 'segments' | 'traceEvents'>): string {
     const parts: string[] = [];
     if (agentMessage.content?.trim()) {
         parts.push(agentMessage.content.trim());
@@ -207,6 +208,11 @@ export function isIncompleteAgentTurn(
     if (agentMessageReportsToolFailureLoop(agentMessage)) {
         return false;
     }
+    // A quota / plan usage limit / rate limit / exhausted credits ended the turn: a "keep going" prompt
+    // only prints the same notice again (Antigravity "Individual quota reached … Resets in …" looped forever).
+    if (agentMessageReportsLimitFailure(agentMessage)) {
+        return false;
+    }
     // Actionable message + role agent + did not deliver an outcome: any produced segments (whether a
     // tool was cut off mid-run or the agent stopped after search/read/planning) mean the turn is
     // incomplete. An empty/ellipsis-only content with no segments is incomplete too.
@@ -229,6 +235,78 @@ export function agentMessageReportsToolFailureLoop(agentMessage: QaapAgentMessag
     }
     return resolveAgentMessageSegments(agentMessage).some(segment =>
         segment.type === 'text' && TOOL_FAILURE_LOOP_STOP_RE.test(segment.content));
+}
+
+/**
+ * True when the turn ended on a quota, usage, rate or credits limit — read by the shared failure classifier
+ * from the persisted error or from a reply that is itself the CLI's limit notice.
+ */
+export function agentMessageReportsLimitFailure(agentMessage: QaapAgentMessageDTO): boolean {
+    if (isAgentLimitFailureText(agentMessage.error)) {
+        return true;
+    }
+    if (isAgentLimitNoticeReply(agentMessage.content)) {
+        return true;
+    }
+    return resolveAgentMessageSegments(agentMessage).some(segment =>
+        segment.type === 'text' && isAgentLimitNoticeReply(segment.content));
+}
+
+/**
+ * Most auto-continues in a row whose replies made no progress. Any failure the heuristics do not classify
+ * (a new CLI error wording, a provider outage printed as prose) then stops after this many re-prompts.
+ */
+export const QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES = 2;
+
+/** First words of every textual auto-continue prompt ({@link buildAgentAutoContinuePrompt}, web generation). */
+const AUTO_CONTINUE_PROMPT_PREFIX = 'Continue this task now.';
+
+/** The fields of a transcript message the no-progress cap reads. */
+export type QaapAutoContinueChainMessage = Pick<QaapAgentMessageDTO, 'role' | 'content' | 'segments' | 'traceEvents'> & {
+    readonly autoContinueRootMessageId?: string;
+};
+
+function isAutoContinuePromptMessage(message: QaapAutoContinueChainMessage): boolean {
+    return message.role === 'user'
+        && (!!message.autoContinueRootMessageId || message.content.trimStart().startsWith(AUTO_CONTINUE_PROMPT_PREFIX));
+}
+
+function normalizedReplyText(message: QaapAutoContinueChainMessage): string {
+    return collectAgentVisibleText(message).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function agentReplyMadeProgress(reply: QaapAutoContinueChainMessage, previousReply: QaapAutoContinueChainMessage | undefined): boolean {
+    const ranTools = resolveAgentMessageSegments(reply).some(segment => segment.type === 'tool');
+    if (!ranTools) {
+        return false;
+    }
+    // Tools ran, but the reply repeats the previous one word for word: the same stop replayed.
+    return !previousReply || normalizedReplyText(reply) !== normalizedReplyText(previousReply);
+}
+
+/**
+ * Counts the auto-continue prompts at the end of the transcript, newest first, whose agent reply made no
+ * progress (no tool call, or the same text as the reply before it). Auto-continue prompts are recognised by
+ * their persisted chain id OR by their text, so a prompt that lost its chain id (queued and drained as a
+ * plain message) still counts — the per-chain budget alone could not stop that loop.
+ */
+export function countTrailingNoProgressAutoContinues(messages: readonly QaapAutoContinueChainMessage[]): number {
+    let count = 0;
+    let index = messages.length - 1;
+    while (index >= 1) {
+        const reply = messages[index];
+        const prompt = messages[index - 1];
+        if (reply.role !== 'agent' || !isAutoContinuePromptMessage(prompt)) {
+            break;
+        }
+        const previousReply = messages.slice(0, index - 1).reverse().find(message => message.role === 'agent');
+        if (agentReplyMadeProgress(reply, previousReply)) {
+            break;
+        }
+        count++;
+        index -= 2;
+    }
+    return count;
 }
 
 export function buildAgentAutoContinuePrompt(userContent?: string): string {

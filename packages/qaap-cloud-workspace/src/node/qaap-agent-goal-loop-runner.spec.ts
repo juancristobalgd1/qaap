@@ -320,6 +320,14 @@ describe('QaapAgentGoalLoopRunner', () => {
         expect(store.posted[1].content).to.contain('529');
     });
 
+    it('ends blocked, without another iteration, when the turn failed on a usage limit', async () => {
+        runner.start(CONVERSATION_ID, { goal: 'Ship it' });
+        await settle('failed', undefined, 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h4m27s.');
+        expect(loop().phase).to.equal('blocked');
+        expect(loop().stopReason).to.contain('Resets in 108h4m27s');
+        expect(store.posted).to.have.length(1);
+    });
+
     it('ends blocked when the agent asks the user a question', async () => {
         runner.start(CONVERSATION_ID, { goal: 'Ship it' });
         await settle('blocked', undefined, 'Which OAuth provider?');

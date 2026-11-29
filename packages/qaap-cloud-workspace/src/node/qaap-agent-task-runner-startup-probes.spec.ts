@@ -10,7 +10,7 @@ import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-contex
 import type { AgentCandidate } from './qaap-agent-task-runner-types';
 import { detectAntigravityAgentExtracted, detectCodexAgentExtracted, resolveAntigravityBinExtracted } from './qaap-agent-task-runner-render2';
 import { probeAgentBinOnce } from './qaap-agent-task-runner-utils3';
-import { QaapCodexHelpProbe } from './qaap-agent-task-runner-utils';
+import { buildQaapCodexHelpProbeInvocation, QaapCodexHelpProbe, resolveQaapOwnerlessAgentRunAs } from './qaap-agent-task-runner-utils';
 
 /** Minimal runner context: only the members the detectors read. */
 function fakeContext(overrides: Partial<Record<string, unknown>>): { ctx: QaapAgentTaskRunnerContext; detected: Map<string, AgentCandidate> } {
@@ -186,6 +186,81 @@ describe('Codex help probe off the event loop', () => {
     });
 });
 
+describe('Codex help probe never runs codex as the backend uid where agents drop privileges', () => {
+    const posix = process.platform !== 'win32';
+
+    it('passes the agent identity to every help command it runs', async () => {
+        const calls: { args: string[]; identity?: { uid: number; gid?: number } }[] = [];
+        class FixedBinaryProbe extends QaapCodexHelpProbe {
+            protected override resolveBinary(): { readonly path: string; readonly key: string } {
+                return { path: '/usr/local/bin/codex', key: 'codex-agent-uid' };
+            }
+        }
+        const probe = new FixedBinaryProbe(async (_file, args, _env, identity) => {
+            calls.push({ args: [...args], identity });
+            return args[0] === 'exec' ? 'exec help' : 'Usage: codex\nCommands:\n  exec  Run\n';
+        });
+        await probe.probe({}, { uid: 1001, gid: 1001 });
+        expect(calls).to.deep.equal([
+            { args: ['--help'], identity: { uid: 1001, gid: 1001 } },
+            { args: ['exec', '--help'], identity: { uid: 1001, gid: 1001 } },
+        ]);
+    });
+
+    it('spawns the nice wrapper as the agent uid/gid from /, with the deadline enforced as that uid', function (): void {
+        if (!posix) {
+            this.skip();
+        }
+        const invocation = buildQaapCodexHelpProbeInvocation('/usr/local/bin/codex', ['--help'], { uid: 1001, gid: 1002 });
+        expect(invocation.options).to.include({ uid: 1001, gid: 1002, cwd: '/' });
+        // codex is the last exec of the chain (nice → timeout → codex): uid/gid of the spawned wrapper carry over.
+        expect([invocation.file, ...invocation.args].slice(-2)).to.deep.equal(['/usr/local/bin/codex', '--help']);
+        expect(invocation.options.timeout).to.be.greaterThan(5_000);
+    });
+
+    it('defaults the gid to the uid', function (): void {
+        if (!posix) {
+            this.skip();
+        }
+        expect(buildQaapCodexHelpProbeInvocation('/usr/local/bin/codex', ['--help'], { uid: 1001 }).options).to.include({ uid: 1001, gid: 1001 });
+    });
+
+    it('keeps the unchanged invocation (no uid/gid, no cwd) without a privilege drop', () => {
+        const invocation = buildQaapCodexHelpProbeInvocation('/usr/local/bin/codex', ['--help']);
+        expect(invocation.options).to.deep.equal({ timeout: 5_000 });
+        expect(invocation.options).to.not.have.property('uid');
+        expect([invocation.file, ...invocation.args].slice(-2)).to.deep.equal(['/usr/local/bin/codex', '--help']);
+    });
+
+    const base = {
+        env: { PATH: '/usr/bin' },
+        containerIsolation: false,
+        homeOverlay: (): NodeJS.ProcessEnv => ({ HOME: '/tmp/qaap-agent-home' }),
+        currentUid: 0,
+    };
+
+    it('runs as the dropped agent uid with the agent HOME when the backend drops privileges', () => {
+        const runAs = resolveQaapOwnerlessAgentRunAs({ ...base, resolveIdentity: () => ({ uid: 1001, gid: 1001 }) });
+        expect(runAs?.identity).to.deep.equal({ uid: 1001, gid: 1001 });
+        expect(runAs?.env).to.deep.equal({ PATH: '/usr/bin', HOME: '/tmp/qaap-agent-home' });
+    });
+
+    it('runs as this process with the env unchanged when no drop applies (desktop/local)', () => {
+        const runAs = resolveQaapOwnerlessAgentRunAs({ ...base, currentUid: 501, resolveIdentity: () => ({}) });
+        expect(runAs).to.deep.equal({ env: { PATH: '/usr/bin' } });
+        const sameUid = resolveQaapOwnerlessAgentRunAs({ ...base, currentUid: 1001, resolveIdentity: () => ({ uid: 1001 }) });
+        expect(sameUid).to.deep.equal({ env: { PATH: '/usr/bin' } });
+    });
+
+    it('does not run codex at all under container isolation or when the agent identity fails closed', () => {
+        expect(resolveQaapOwnerlessAgentRunAs({ ...base, containerIsolation: true, resolveIdentity: () => ({ uid: 1001 }) })).to.equal(undefined);
+        expect(resolveQaapOwnerlessAgentRunAs({
+            ...base,
+            resolveIdentity: () => { throw new Error('Refusing to spawn a tenant agent without a configured non-root QAAP_AGENT_UID.'); },
+        })).to.equal(undefined);
+    });
+});
+
 describe('boot-time --version probe', () => {
 
     it('never blocks: answers at once, probes once in the background and logs one warn line on failure', async () => {
@@ -219,6 +294,17 @@ describe('gate version probes fall back to a safe default', () => {
         expect(version).to.equal('unknown');
         expect(warnings).to.have.length(1);
         expect(warnings[0]).to.contain('codex --version probe failed');
+    });
+
+    it('runs the codex --version gate probe as the agent uid/gid when the task drops privileges', function (): void {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const dropped = QaapCodexGateOverlayBuilder.codexVersionInvocation('/usr/local/bin/codex', { uid: 1001 });
+        expect(dropped.options).to.include({ uid: 1001, gid: 1001, cwd: '/' });
+        expect([dropped.file, ...dropped.args].slice(-2)).to.deep.equal(['/usr/local/bin/codex', '--version']);
+        const unchanged = QaapCodexGateOverlayBuilder.codexVersionInvocation('/usr/local/bin/codex');
+        expect(unchanged).to.deep.equal({ file: '/usr/local/bin/codex', args: ['--version'], options: { timeout: 5000 } });
     });
 
     it('fails the opencode version probe closed with a verdict and a warn line', async () => {
