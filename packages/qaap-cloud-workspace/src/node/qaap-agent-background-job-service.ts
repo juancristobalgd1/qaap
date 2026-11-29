@@ -53,6 +53,8 @@ const RESUME_LOG_LINES = 40;
 const RESUME_LOG_MAX_CHARS = 2048;
 /** Bytes read from the end of a log to build a tail. */
 const LOG_TAIL_READ_BYTES = 256 * 1024;
+/** Log descriptors kept open to pin their inodes; past this the oldest logs fall back to the dev:ino:birthtime check. */
+const MAX_LOG_INODE_HOLDS = 256;
 /** After SIGKILL, a job whose process never reports its exit is settled anyway after this long. */
 export const QAAP_AGENT_BG_FORCE_SETTLE_MS = 3_000;
 const LOG_TRUNCATED_NOTICE = '\n[qaaq-bg: log limit reached; further output is discarded]\n';
@@ -156,6 +158,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     /** dev:ino of every log this process created, so a later read can prove it opens that very file. */
     protected readonly logInodes = new Map<string, string>();
 
+    /** Read-only descriptors pinning each log's inode, oldest first (see holdLogInode). */
+    protected readonly logInodeHolds = new Map<string, number>();
+
     /** Running jobs by `${conversationId}\0${jobId}`. */
     protected readonly live = new Map<string, LiveJob>();
     /** Jobs that ended while their conversation was idle and the agent has not been told about yet. */
@@ -178,6 +183,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         // Jobs belong to this backend process: never leave orphans that a restart would report as lost while they run.
         for (const job of this.live.values()) {
             this.signalGroup(job, 'SIGKILL');
+        }
+        for (const logPath of [...this.logInodeHolds.keys()]) {
+            this.releaseLogInode(logPath);
         }
     }
 
@@ -692,15 +700,41 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         const fd = fs.openSync(logPath, 'wx', 0o640);
         const stat = fs.fstatSync(fd);
         this.logInodes.set(logPath, this.logIdentity(stat));
+        this.holdLogInode(logPath);
         this.shareWithAgentGroup(logPath, cwd, 0o640);
         return fd;
     }
 
     /**
-     * Identity of the log file this backend created. The inode number alone is not enough: Linux reuses a freed
-     * inode at once, so a file planted after the log is deleted can come back with the same `dev:ino`; the birth
-     * time tells them apart.
+     * Keeps a read-only descriptor of the log open so its inode stays allocated: Linux reuses a freed inode at once,
+     * so a file planted after the log was deleted could otherwise come back with the same `dev:ino` (birth time does
+     * not tell them apart on every filesystem). The oldest holds are released past {@link MAX_LOG_INODE_HOLDS}.
      */
+    protected holdLogInode(logPath: string): void {
+        this.releaseLogInode(logPath);
+        try {
+            this.logInodeHolds.set(logPath, fs.openSync(logPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)));
+        } catch {
+            return;
+        }
+        while (this.logInodeHolds.size > MAX_LOG_INODE_HOLDS) {
+            const oldest = this.logInodeHolds.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.releaseLogInode(oldest);
+        }
+    }
+
+    protected releaseLogInode(logPath: string): void {
+        const held = this.logInodeHolds.get(logPath);
+        if (held !== undefined) {
+            this.logInodeHolds.delete(logPath);
+            this.closeFd(held);
+        }
+    }
+
+    /** Identity of the log file this backend created (see {@link holdLogInode} for why the inode cannot be reused). */
     protected logIdentity(stat: fs.Stats): string {
         return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
     }
