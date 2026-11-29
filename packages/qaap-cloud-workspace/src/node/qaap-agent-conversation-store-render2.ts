@@ -251,6 +251,7 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
             request.approvalPolicyId,
             request.toolApprovalRules,
             request.latencyMarks,
+            request.interactiveQuestions ? { interactiveQuestions: true } : undefined,
         );
         // The planning turn's user message: the plan belongs to it (see buildTaskCreateRequestExtracted).
         const started = ctx.conversations.get(id);
@@ -587,7 +588,8 @@ export function dispatchQueuedMessageExtracted(ctx: QaapAgentConversationStoreCo
         undefined,
         undefined,
         undefined,
-        pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : undefined,
+        // Only the user dispatches a queued message explicitly, so they are there to answer questions.
+        { interactiveQuestions: true, ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}) },
         deliveryMode,
     );
 }
@@ -825,8 +827,9 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         const spawnGate = internal?.prepareWorkspace
             ? capturePreTurnCheckpointThenPrepare(ctx, id, next.cwd, userMessage, internal.prepareWorkspace)
             : capturePreTurnCheckpointGate(ctx, id, next.cwd, userMessage);
+        const createRequest = ctx.buildTaskCreateRequest(next, turnAgentId, latencyMarks, userMessage.id);
         task = ctx.taskRunner.create(
-            ctx.buildTaskCreateRequest(next, turnAgentId, latencyMarks, userMessage.id),
+            internal?.interactiveQuestions ? { ...createRequest, interactiveQuestions: true } : createRequest,
             next.ownerLogin,
             { spawnGate },
         );

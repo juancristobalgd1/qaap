@@ -203,6 +203,8 @@ export interface QaapAgentDefaultWorkflowOptions {
     readonly gitAvailable?: boolean;
     /** Latest clean user request, used to attach narrow task-specific contracts. */
     readonly userQuery?: string;
+    /** The user can answer `AskUserQuestion` mid-turn (attended Claude Code turn behind the stdio gate). */
+    readonly agentQuestions?: boolean;
 }
 
 /**
@@ -505,7 +507,7 @@ export function appendAgentDefaultWorkflowToPrompt(
         blocks.push(buildAgentWebGenerationQualityPromptBlock());
     }
     if (!prompt.includes(SUBAGENT_POLICY_MARKER)) {
-        blocks.push(buildAgentDirectExecutionPromptBlock());
+        blocks.push(buildAgentDirectExecutionPromptBlock({ agentQuestions: options.agentQuestions === true }));
     }
     // The instruction blocks above are English; without an explicit pin the model tends to drift
     // into a mix of languages when the request is Spanish.

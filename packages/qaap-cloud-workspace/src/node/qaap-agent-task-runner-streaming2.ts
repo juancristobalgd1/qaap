@@ -239,6 +239,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             autoApprove,
             ...(request.readOnlyWorkspace || planMode ? { readOnlyWorkspace: true } : {}),
             ...(request.externalReview ? { externalReview: true } : {}),
+            ...(request.interactiveQuestions ? { interactiveQuestions: true } : {}),
             ...(request.effort ? { effort: request.effort } : {}),
             ...(ownerLogin ? { ownerLogin: ownerLogin.trim() } : {}),
             ...((request.userQuery?.trim() || prompt)
@@ -297,6 +298,7 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
             }
             : {
@@ -310,6 +312,7 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
             };
         return ctx.create(request, task.ownerLogin ?? ownerLogin);
@@ -344,6 +347,7 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
                 resumedFromTaskId: id,
             }
@@ -358,6 +362,7 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
                 resumedFromTaskId: id,
             };
@@ -387,19 +392,29 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         userQuery?: string,
         readOnlyWorkspace?: boolean,
         ownerLogin?: string,
-        effort?: QaapAgentEffortLevel,): QaapAgentCommandBuildResult {
+        effort?: QaapAgentEffortLevel,
+        interactiveQuestions?: boolean,): QaapAgentCommandBuildResult {
         const id = ctx.resolveAgentId(prompt, agentId, ownerLogin);
         const runnerPrompt = withPiPlanModeInstruction(ctx.stripLeadingAgentMention(prompt), id, interactionModeId);
         if (id === SHELL_AGENT_ID) {
             return { command: runnerPrompt, agentId: id };
         }
         const gitAvailable = cwd ? isInsideGitCheckout(cwd) : true;
+        // Questions reach the user only through Claude Code's stdio permission channel on an attended
+        // turn; everywhere else the prompt keeps forbidding them and the gate denies the call.
+        const agentQuestions = interactiveQuestions === true
+            && id === 'claude'
+            && !readOnlyWorkspace
+            && !!ctx.detectedAgents.get(id)
+            && resolveQaapHarnessCapabilities(id).gate === 'native-stdio'
+            && approvalPolicyId !== 'full-access';
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
             runnerPrompt,
             id,
             {
                 gitAvailable,
                 userQuery,
+                ...(agentQuestions ? { agentQuestions: true } : {}),
             },
         );
         // Inject important project context for every agent: cross-project context from the request
@@ -498,6 +513,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 stdinPromptMode: 'qaiq-stdio',
                 agentId: id,
                 promptTempDir,
+                ...(agentQuestions ? { agentQuestions: true } : {}),
             };
         }
         if (promptTransport.kind === 'plain-stdin') {

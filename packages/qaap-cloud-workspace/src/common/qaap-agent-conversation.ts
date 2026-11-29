@@ -500,6 +500,8 @@ export interface QaapCreateAgentConversationRequest {
     readonly title?: string;
     /** Optional first user message; when present, the agent turn fires right after creation. */
     readonly message?: string;
+    /** Server-set only (the create endpoint): the first turn may ask the user questions mid-turn. */
+    readonly interactiveQuestions?: boolean;
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     /** @deprecated Use {@link agentModel}. */
     readonly qaiqModel?: QaapCreateAgentTaskQaiqModel;

@@ -94,6 +94,12 @@ export interface QaapAgentTask {
      * by the runner and once by the workflow's judge node — at double the latency and cost.
      */
     readonly externalReview?: boolean;
+    /**
+     * A person started this turn from the composer and can answer the agent's multiple-choice
+     * questions (`AskUserQuestion`) mid-turn. Set only by the authenticated send/create endpoints,
+     * never by unattended callers (goal loop, routines, plan fan-out, external intake, auto-continue).
+     */
+    readonly interactiveQuestions?: boolean;
     /** Model the user picked in the mobile agent sheet (provider + vendor + modelId). */
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     /** Reasoning effort the task was created with; retries and resumes reuse it. */
@@ -343,6 +349,12 @@ export interface QaapCreateAgentTaskRequest {
      * {@link agentModel} still wins over this hint.
      */
     readonly taskKind?: QaapAgentTaskKind;
+    /**
+     * A person started this turn from the composer and can answer the agent's multiple-choice
+     * questions (`AskUserQuestion`) mid-turn. Set only by the authenticated send/create endpoints,
+     * never by unattended callers (goal loop, routines, plan fan-out, external intake, auto-continue).
+     */
+    readonly interactiveQuestions?: boolean;
 }
 
 /** A coding agent the runner knows how to invoke. */

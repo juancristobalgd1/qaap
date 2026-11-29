@@ -6,11 +6,13 @@
 import { usesInteractiveAgentApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
 import type { QaapAgentConversation, QaapAgentMessageSegment } from './qaap-agent-conversation';
 import type { QaapQaiqPendingControlRequest } from './qaap-qaiq-stdio-approvals';
+import { QAAP_AGENT_QUESTION_TOOL_NAME, parseAgentQuestionInput, type QaapAgentQuestion, type QaapAgentQuestionAnswer } from './qaap-agent-question';
 
 /** HTTP base path for pending VPS tool / permission approvals. */
 export const QAAP_AGENT_APPROVAL_API_PATH = '/qaap/api/agent-approvals';
 
-export type QaapAgentApprovalKind = 'tool' | 'prompt';
+/** `question`: the agent asked the user multiple-choice questions (answered, never approved). */
+export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question';
 
 export interface QaapAgentApprovalRequest {
     readonly id: string;
@@ -26,7 +28,14 @@ export interface QaapAgentApprovalRequest {
     readonly summary: string;
     /** Optional monospace detail (tool args or log excerpt). */
     readonly detail?: string;
+    /** `kind: 'question'` only: what the agent asks, display-sanitized; render as plain text. */
+    readonly questions?: readonly QaapAgentQuestion[];
     readonly createdAt: number;
+}
+
+/** Body of `POST {QAAP_AGENT_APPROVAL_API_PATH}/:id/answer`: one answer per question, in order. */
+export interface QaapAgentQuestionAnswerRequest {
+    readonly answers: readonly QaapAgentQuestionAnswer[];
 }
 
 export interface QaapAgentApprovalListResponse {
@@ -91,6 +100,25 @@ export function buildControlRequestApproval(
 ): QaapAgentApprovalRequest {
     const toolUseId = request.toolUseId ?? request.requestId;
     const toolName = request.toolName ?? 'Tool';
+    if (toolName === QAAP_AGENT_QUESTION_TOOL_NAME) {
+        const parsed = parseAgentQuestionInput(request.toolInput);
+        if (parsed.ok) {
+            return {
+                id: buildToolApprovalId(conv.id, toolUseId),
+                conversationId: conv.id,
+                taskId,
+                cwd: conv.cwd,
+                agentId: conv.agentId,
+                conversationTitle: conv.title,
+                kind: 'question',
+                toolName,
+                toolUseId,
+                summary: parsed.questions[0].header ?? parsed.questions[0].question,
+                questions: parsed.questions,
+                createdAt: Date.now(),
+            };
+        }
+    }
     const args = request.toolInput ? JSON.stringify(request.toolInput) : '';
     const { summary, detail } = summarizeToolApproval(toolName, args);
     return {

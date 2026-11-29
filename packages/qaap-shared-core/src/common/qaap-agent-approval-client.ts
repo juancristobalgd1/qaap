@@ -8,7 +8,27 @@ import { dedupeInFlight } from './qaap-in-flight-dedupe';
 
 export const QAAP_AGENT_APPROVAL_API_PATH = '/qaap/api/agent-approvals';
 
-export type QaapAgentApprovalKind = 'tool' | 'prompt';
+/** `question`: the agent asked multiple-choice questions; answered with {@link answerAgentQuestion}, never approved. */
+export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question';
+
+export interface QaapAgentQuestionOptionDTO {
+    readonly label: string;
+    readonly description?: string;
+}
+
+/** One question of a `question` card. Agent-written text: render it as plain text only. */
+export interface QaapAgentQuestionDTO {
+    readonly header?: string;
+    readonly question: string;
+    readonly multiSelect: boolean;
+    readonly options: readonly QaapAgentQuestionOptionDTO[];
+}
+
+/** The user's answer to one question: chosen option labels and/or a written answer. */
+export interface QaapAgentQuestionAnswerDTO {
+    readonly selected: readonly string[];
+    readonly other?: string;
+}
 
 export interface QaapAgentApprovalRequestDTO {
     readonly id: string;
@@ -22,6 +42,8 @@ export interface QaapAgentApprovalRequestDTO {
     readonly toolUseId?: string;
     readonly summary: string;
     readonly detail?: string;
+    /** `kind: 'question'` only. */
+    readonly questions?: readonly QaapAgentQuestionDTO[];
     readonly createdAt: number;
 }
 
@@ -67,6 +89,21 @@ export async function rejectAgentRequest(id: string): Promise<QaapAgentApprovalA
     const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}/reject`, {
         method: 'POST',
         credentials: 'include',
+    });
+    const body = await response.json() as QaapAgentApprovalActionResponseDTO;
+    if (!response.ok && !body.error) {
+        throw new Error(response.statusText);
+    }
+    return body;
+}
+
+/** Answer a `question` card: one answer per question, in order. `expired` means the turn moved on. */
+export async function answerAgentQuestion(id: string, answers: readonly QaapAgentQuestionAnswerDTO[]): Promise<QaapAgentApprovalActionResponseDTO> {
+    const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}/answer`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers }),
     });
     const body = await response.json() as QaapAgentApprovalActionResponseDTO;
     if (!response.ok && !body.error) {

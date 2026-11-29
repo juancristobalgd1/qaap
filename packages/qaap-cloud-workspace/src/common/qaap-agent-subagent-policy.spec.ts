@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import {
+    buildAgentDirectExecutionPromptBlock,
     buildSubagentDeniedMessage,
     extractRequestedSkillName,
     extractRequestedSubagentType,
@@ -64,6 +65,15 @@ describe('qaap-agent-subagent-policy', () => {
     it('extractRequestedSkillName reads skill from tool input', () => {
         expect(extractRequestedSkillName({ skillName: 'react-doctor' })).to.equal('react-doctor');
         expect(isKnownUnavailableSkillName('claude-code-guide')).to.equal(true);
+    });
+
+    it('forbids AskUserQuestion unless the turn can show questions, and then sets its limits', () => {
+        const closed = buildAgentDirectExecutionPromptBlock();
+        expect(closed).to.include('Never call AskUserQuestion');
+        const open = buildAgentDirectExecutionPromptBlock({ agentQuestions: true });
+        expect(open).to.include('AskUserQuestion IS available in this turn');
+        expect(open).to.include('Never ask for secrets');
+        expect(open).not.to.include('Never call AskUserQuestion');
     });
 
 });

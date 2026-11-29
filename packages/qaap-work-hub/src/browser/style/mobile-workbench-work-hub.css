@@ -3128,6 +3128,174 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   background: color-mix(in srgb, var(--q-accent, #E58E40) 30%, transparent);
 }
 
+/* Agent question card (AskUserQuestion): same frame as the approval card, one page per question. */
+.theia-mobile-agent-question-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 55vh;
+}
+
+.theia-mobile-agent-question-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px 4px;
+}
+
+.theia-mobile-agent-question-chip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-agent-question-pager {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-agent-question-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 12px 10px;
+}
+
+.theia-mobile-agent-question-text {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--theia-foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theia-mobile-agent-question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-panel-border, rgba(128, 128, 128, 0.28)) 80%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-agent-question-option.theia-mod-checked {
+  border-color: color-mix(in srgb, var(--q-accent, #E58E40) 55%, transparent);
+  background: color-mix(in srgb, var(--q-accent, #E58E40) 12%, transparent);
+}
+
+.theia-mobile-agent-question-option:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+.theia-mobile-agent-question-mark {
+  flex: none;
+  margin-top: 1px;
+  font-size: 16px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-agent-question-option.theia-mod-checked .theia-mobile-agent-question-mark {
+  color: var(--q-accent, #E58E40);
+}
+
+.theia-mobile-agent-question-option-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.theia-mobile-agent-question-option-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-question-option-description {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-question-option-key {
+  flex: none;
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--theia-descriptionForeground);
+  background: color-mix(in srgb, var(--theia-foreground, #fff) 7%, transparent);
+}
+
+.theia-mobile-agent-question-other {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-panel-border, rgba(128, 128, 128, 0.28)) 80%, transparent);
+  border-radius: 8px;
+  background: var(--theia-input-background, transparent);
+  color: var(--theia-input-foreground, var(--theia-foreground));
+  /* 16px keeps iOS Safari from zooming the page when the field gets focus. */
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+
+.theia-mobile-agent-question-notice,
+.theia-mobile-agent-question-error {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-agent-question-error {
+  font-size: 12px;
+  color: var(--theia-errorForeground);
+}
+
+.theia-mobile-agent-question-card .theia-mobile-agent-approval-card-allow:disabled,
+.theia-mobile-agent-question-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (hover: none) {
+  .theia-mobile-agent-question-option-key {
+    display: none;
+  }
+}
+
 /* Tool UI rich content cards in transcript markdown + tool payloads. */
 .theia-mobile-agent-rich-card-sep {
   height: 1px;

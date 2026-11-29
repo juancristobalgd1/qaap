@@ -59,6 +59,8 @@ export interface QaapAgentCommandBuildResult {
     stdinPromptMode?: 'qaiq-stdio' | 'plain';
     agentId: string;
     promptTempDir?: string;
+    /** The prompt allows `AskUserQuestion` and the stdio gate will show it to the user (see QaapAgentTask.interactiveQuestions). */
+    agentQuestions?: boolean;
 }
 
 /** Options of {@link QaapAgentTaskRunnerContext.runGenericCommand}. */
@@ -215,6 +217,7 @@ export interface QaapAgentTaskRunnerContext {
         readOnlyWorkspace?: boolean,
         ownerLogin?: string,
         effort?: QaapAgentEffortLevel,
+        interactiveQuestions?: boolean,
     ): QaapAgentCommandBuildResult;
     readProjectInfo(cwd: string): string | undefined;
     loadProjectInfoFromDisk(cwd: string): string | undefined;

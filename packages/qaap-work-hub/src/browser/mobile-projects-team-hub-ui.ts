@@ -27,6 +27,8 @@ export interface WorkHubApprovalItem {
     readonly approvalId?: string;
     readonly summary?: string;
     readonly detail?: string;
+    /** The agent asked a question: only "Open" (answer it in the chat), no approve or YOLO actions. */
+    readonly question?: boolean;
 }
 
 export interface MobileProjectsTeamHubUiDeps {
@@ -297,7 +299,7 @@ export class MobileProjectsTeamHubUi {
             reject.textContent = nls.localize('qaap/mobileProjects/teamApprovalReject', 'Reject');
             reject.addEventListener('click', () => this.deps.onRejectRequest?.(item.approvalId!, member));
             actions.append(approve, reject);
-        } else if (this.deps.onEnableAutoApprove) {
+        } else if (!item.question && this.deps.onEnableAutoApprove) {
             const approve = document.createElement('button');
             approve.type = 'button';
             approve.className = 'theia-mobile-hub-team-approval-approve';

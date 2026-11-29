@@ -107,6 +107,16 @@ export class MobileProjectsHubTeamDataUi {
                 continue;
             }
             seenConversationIds.add(approval.conversationId);
+            if (approval.kind === 'question') {
+                // A question is answered in its conversation (the card above the composer), never approved from here.
+                items.push({
+                    member,
+                    question: true,
+                    summary: approval.summary,
+                    hint: nls.localize('qaap/mobileProjects/teamAgentQuestionHint', 'The agent asked you a question. Open the chat to answer it.'),
+                });
+                continue;
+            }
             items.push({
                 member,
                 approvalId: approval.id,

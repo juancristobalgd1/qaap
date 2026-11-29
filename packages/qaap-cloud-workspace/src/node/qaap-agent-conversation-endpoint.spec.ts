@@ -376,7 +376,8 @@ describe('QaapAgentConversationEndpoint message correlation', () => {
         }, response);
 
         expect(response.statusCode).to.equal(202);
-        expect(internal).to.deep.equal({ clientMessageId: 'pending-user-123' });
+        // The composer send is attended, so the turn may ask the user questions mid-turn.
+        expect(internal).to.deep.equal({ interactiveQuestions: true, clientMessageId: 'pending-user-123' });
     });
 
     it('warms the billing account of the authenticated sender, falling back to the conversation owner', async () => {

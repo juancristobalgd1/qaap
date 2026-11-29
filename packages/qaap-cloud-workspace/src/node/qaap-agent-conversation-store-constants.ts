@@ -136,6 +136,8 @@ export interface PostUserMessageInternalOptions {
     readonly clientMessageId?: string;
     /** Set by the client mirror of a queued follow-up: never starts a turn on a stopped conversation. */
     readonly queueOnly?: boolean;
+    /** The authenticated user sent this turn and can answer agent questions mid-turn. */
+    readonly interactiveQuestions?: boolean;
     /** Durable visual repair identity; all three fields are written before its task id is sealed. */
     readonly visualRepair?: {
         readonly rootUserMessageId: string;

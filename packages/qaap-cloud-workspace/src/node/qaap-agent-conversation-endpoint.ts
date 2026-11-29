@@ -759,6 +759,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 agent: body.agent,
                 title: body.title,
                 message: body.message,
+                // A person is sending this from the composer: the first turn may ask them questions.
+                interactiveQuestions: true,
                 agentModel: body.agentModel ?? body.qaiqModel,
                 qaiqModel: body.agentModel ?? body.qaiqModel,
                 autoApprove: body.autoApprove,
@@ -938,9 +940,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 approvalPolicyId,
                 toolApprovalRules,
                 sanitizeLatencyMarks(body.latencyMarks),
-                clientMessageId || queueOnly
-                    ? { ...(clientMessageId ? { clientMessageId } : {}), ...(queueOnly ? { queueOnly: true } : {}) }
-                    : undefined,
+                // A person sent this from the composer, so the turn may ask them questions mid-turn.
+                {
+                    interactiveQuestions: true,
+                    ...(clientMessageId ? { clientMessageId } : {}),
+                    ...(queueOnly ? { queueOnly: true } : {}),
+                },
                 deliveryMode,
                 QaapAgentEffort.parse(body.effort),
             );
