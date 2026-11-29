@@ -547,7 +547,10 @@ describe('QaapAgentBackgroundJobService', () => {
         });
     });
 
-    it('never reads a log replaced by a link or another file', async () => {
+    it('never reads a log replaced by a link or another file', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip(); // creating symlinks needs elevated rights on Windows runners
+        }
         const h = make();
         const job = await h.service.start(caller(), 'echo hi');
         h.service.children[0].out('hi\n');

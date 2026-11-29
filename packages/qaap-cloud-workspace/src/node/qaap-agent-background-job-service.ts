@@ -681,7 +681,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     protected assertBackendOwnedDir(dir: string, forbiddenModeBits: number): void {
         const stat = fs.lstatSync(dir);
         const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-        if (!stat.isDirectory() || (currentUid !== undefined && stat.uid !== currentUid) || (stat.mode & forbiddenModeBits) !== 0) {
+        // Windows has no POSIX mode bits (directories always report group/other write): only ACLs apply there.
+        const modeBits = process.platform === 'win32' ? 0 : stat.mode & forbiddenModeBits;
+        if (!stat.isDirectory() || (currentUid !== undefined && stat.uid !== currentUid) || modeBits !== 0) {
             throw new QaapAgentBackgroundJobError(500, `Refusing the background job log directory ${dir}: it is not a directory only the backend can write.`);
         }
     }
@@ -692,6 +694,8 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     }
 
     protected openLog(logPath: string, cwd: string): number {
+        // Windows keeps a deleted file's name while any handle (our inode hold) is open: release it first.
+        this.releaseLogInode(logPath);
         try {
             fs.rmSync(logPath, { force: true });
         } catch {
