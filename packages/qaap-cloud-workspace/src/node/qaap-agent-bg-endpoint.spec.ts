@@ -97,6 +97,17 @@ describe('QaapAgentBgEndpoint', () => {
         await h.endpoint.call('run', makeReq(h.bgToken, { command: 'npm install', conversationId: 'conv-b', cwd: '/etc' }), out.res);
         expect(out.statusCode).to.equal(200);
         expect(h.started).to.deep.equal([{ caller: { conversationId: 'conv-a', taskId: 't1', cwd: '/repo' }, command: 'npm install' }]);
+        expect(JSON.stringify(out.body)).not.to.contain('logPath');
+    });
+
+    it('never hands the agent a log path (status, logs and stop read through the CLI instead)', async () => {
+        const h = createHarness();
+        for (const [route, body] of [['status', {}], ['status', { id: 'bg-1' }], ['logs', { id: 'bg-1' }], ['stop', { id: 'bg-1' }]] as const) {
+            const out = makeRes();
+            await h.endpoint.call(route, makeReq(h.bgToken, body), out.res);
+            expect(out.statusCode, route).to.equal(200);
+            expect(JSON.stringify(out.body), route).not.to.contain('/tmp/a/bg-1.log');
+        }
     });
 
     it('lists only the caller conversation\'s jobs', async () => {

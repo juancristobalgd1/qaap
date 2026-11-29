@@ -32,7 +32,8 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 import {
-    summarizeRunningBackgroundJobs,
+    lastUserMessageAt,
+    summarizeDisplayedBackgroundJobs,
     type QaapAgentBackgroundJob,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import type { QaapAgentMessageWireDelta } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-wire-delta';
@@ -916,7 +917,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
         ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
-        ...backgroundJobsSummaryField(conv.backgroundJobs),
+        ...backgroundJobsSummaryField(conv.backgroundJobs, conv.messages),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
         ...(conv.delegation ? { delegation: summarizeDelegation(conv.delegation) } : {}),
@@ -973,7 +974,8 @@ function excerpt(text: string): string {
 
 function backgroundJobsSummaryField(
     jobs: readonly QaapAgentBackgroundJob[] | undefined,
+    messages: readonly QaapAgentMessage[],
 ): { readonly backgroundJobs?: readonly QaapAgentBackgroundJob[] } {
-    const running = summarizeRunningBackgroundJobs(jobs);
-    return running ? { backgroundJobs: running } : {};
+    const shown = summarizeDisplayedBackgroundJobs(jobs, lastUserMessageAt(messages));
+    return shown ? { backgroundJobs: shown } : {};
 }

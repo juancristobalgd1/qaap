@@ -296,7 +296,8 @@ export function buildAgentBackgroundJobsPromptBlock(): string {
     return [
         BACKGROUND_JOBS_MARKER,
         'For commands that may exceed your command timeout (dependency installs, builds, test suites), run them with `qaaq-bg run -- <command>` instead of `&`, `nohup` or `setsid`: processes you background yourself are killed when your turn ends.',
-        'After starting a job you may end your turn; Qaap will resume you with its exit code and log tail when it finishes. Check progress with `qaaq-bg status` / `qaaq-bg logs <id>`.',
+        'End your turn right after `qaaq-bg run`: Qaap resumes you automatically with the exit code and log tail when the job finishes. Do not poll for it (no `sleep` loops, no `qaaq_task_wait`, which only covers delegated subagents) and do not estimate how long it will take. Read output with `qaaq-bg logs <id>`, never by file path.',
+        'When resumed after a job, continue from its result without repeating your previous summary.',
         'Never start a long-lived dev server with qaaq-bg; jobs are limited to 3 at a time and 60 minutes each.',
     ].join('\n');
 }

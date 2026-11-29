@@ -36,6 +36,8 @@ import {
 } from './qaap-transcript-harness-switch-row';
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { withoutSideChatPreamble } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
+import { isBackgroundJobResumePrompt } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import { createTranscriptBackgroundJobEventRow } from './qaap-transcript-background-job-event-row';
 
 export function resolveTranscriptMessageHostExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, host: HTMLElement): HTMLElement {
     if (!host.classList.contains('theia-mobile-agent-transcript-real-chat')) {
@@ -211,6 +213,9 @@ export function createTranscriptMessageRowAtIndexExtracted(ctx: MobileProjectsTr
         row = document.createElement('div');
         row.className = 'theia-mobile-visual-repair-instruction';
         row.hidden = true;
+    } else if (msg.role === 'user' && isBackgroundJobResumePrompt(msg.content)) {
+        // Qaap's own "background job finished" resume: a compact system event, not the user's bubble.
+        row = createTranscriptBackgroundJobEventRow(msg.content)!;
     } else if (msg.role === 'user') {
         row = ctx.userUi.createTranscriptUserMessageRow(withoutSideChatPreamble(msg), normalized, { deferHeavyContent });
     } else if (agentSegments && agentSegments.length > 0) {

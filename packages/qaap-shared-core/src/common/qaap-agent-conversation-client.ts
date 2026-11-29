@@ -13,7 +13,7 @@ import {
     type QaapPullRequestWatchSummary,
     type QaapStartPullRequestWatchBody,
 } from './qaap-pull-request-watch';
-import { summarizeRunningBackgroundJobs, type QaapAgentBackgroundJob } from './qaap-agent-background-job';
+import { lastUserMessageAt, summarizeDisplayedBackgroundJobs, type QaapAgentBackgroundJob } from './qaap-agent-background-job';
 import type { QaapAgentEffortLevel } from './qaap-agent-effort';
 import type { QaapTaskPlan, QaapTaskPlanEditRequest } from './qaap-task-plan';
 import { fetchQaapGetWithTransientRetry } from '@theia/qaap-adapters/lib/common/qaap-transient-get';
@@ -676,7 +676,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
         ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
-        ...(summarizeRunningBackgroundJobs(conv.backgroundJobs) ? { backgroundJobs: summarizeRunningBackgroundJobs(conv.backgroundJobs) } : {}),
+        ...backgroundJobsSummaryField(conv.backgroundJobs, conv.messages),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
         ...(conv.origin ? { origin: conv.origin } : {}),
@@ -1639,4 +1639,12 @@ export async function recordConversationGitAction(
         throw await QaapUserFacingErrors.fromResponse(response);
     }
     return await response.json() as QaapAgentConversationDTO;
+}
+
+function backgroundJobsSummaryField(
+    jobs: readonly QaapAgentBackgroundJob[] | undefined,
+    messages: readonly QaapAgentMessageDTO[],
+): { readonly backgroundJobs?: readonly QaapAgentBackgroundJob[] } {
+    const shown = summarizeDisplayedBackgroundJobs(jobs, lastUserMessageAt(messages));
+    return shown ? { backgroundJobs: shown } : {};
 }

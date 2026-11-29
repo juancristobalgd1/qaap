@@ -219,6 +219,11 @@ export function logDetectedAgentsExtracted(
         if (!ctx.detectedAgents.has(QAIQ_AGENT_ID)) {
             return;
         }
+        // Where agents drop privileges no agent CLI runs as the backend uid (release gate), and this line is only a
+        // diagnostic for qaiq, which is no longer a Qaaq agent: skip it there.
+        if (ctx.mayRunOwnerlessAgentCliAsBackend?.() === false) {
+            return;
+        }
         // Log the version only of a qaiq the backend uid trusts; a tenant-installed one never runs here.
         const qaiq = resolveQaiq();
         if (!qaiq) {

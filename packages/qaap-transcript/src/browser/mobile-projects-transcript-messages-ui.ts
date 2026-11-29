@@ -31,6 +31,7 @@ import { withoutSideChatPreamble } from '@theia/qaap-shared-core/lib/common/qaap
 import { WORKING_DETAIL_TRANSCRIPT_CLASS } from './qaap-sticky-composer-working-detail-transcript';
 import type { MobileProjectsTranscriptHeaderUi } from './mobile-projects-transcript-header-ui';
 import type { MobileProjectsTranscriptLiveUi } from './mobile-projects-transcript-live-ui';
+import { syncOpenTranscriptBackgroundJobsRow } from './qaap-transcript-background-jobs-row';
 import type { TranscriptExecutionSurfaceTabsApi, TranscriptProjectLabelsApi, TranscriptStickyComposerApi, TranscriptTurnResultApi } from './qaap-transcript-host-contracts';
 import type { WorkHubTranscriptBridge } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
 
@@ -175,6 +176,11 @@ export class MobileProjectsTranscriptMessagesUi {
 
     renderTranscriptMessages(host: HTMLElement, conv: QaapAgentConversationDTO): void {
         this.renderUi.renderTranscriptMessages(host, conv);
+        // The background-jobs row is a sibling of the list: re-mount it after every render, since an idle
+        // conversation sends no summary event that would bring it back (sibling DOM only, no list repaint).
+        if (conv.id === (this.host.transcriptOpenSummary?.id ?? this.host.transcriptLastConv?.id)) {
+            syncOpenTranscriptBackgroundJobsRow(this.host, host);
+        }
     }
 
     createTranscriptToolApprovalActions(

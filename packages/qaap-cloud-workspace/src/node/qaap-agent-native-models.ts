@@ -294,6 +294,27 @@ export interface NativeModelDiscoverySpawn {
 /** Wraps a model-listing command so it runs where the agent does; undefined when it cannot run there yet. */
 export type NativeModelDiscoverySpawner = (bin: string, args: readonly string[]) => NativeModelDiscoverySpawn | undefined;
 
+/**
+ * Spawner for a listing started without one (the owner-less cold-cache refresh), decided by the task runner:
+ * `undefined` runs it as this process (desktop/local, no privilege drop); a spawner runs it where agents run,
+ * and its `undefined` answer skips the CLI (the curated catalog answers).
+ */
+export type OwnerlessNativeModelDiscoveryPolicy = () => NativeModelDiscoverySpawner | undefined;
+
+let ownerlessDiscoveryPolicy: OwnerlessNativeModelDiscoveryPolicy | undefined;
+
+/**
+ * Installs the owner-less discovery policy (the task runner does at startup) so a listing without a spawner never
+ * runs a named agent CLI as the backend uid where agents drop privileges. Returns a function restoring the previous one.
+ */
+export function setOwnerlessNativeModelDiscoveryPolicy(policy: OwnerlessNativeModelDiscoveryPolicy | undefined): () => void {
+    const previous = ownerlessDiscoveryPolicy;
+    ownerlessDiscoveryPolicy = policy;
+    return () => {
+        ownerlessDiscoveryPolicy = previous;
+    };
+}
+
 export interface NativeModelDiscoveryOptions {
     readonly ownerLogin?: string;
     readonly spawner?: NativeModelDiscoverySpawner;
@@ -581,7 +602,9 @@ function openCodeListingEnv(agentHome?: string): { readonly env: NodeJS.ProcessE
 /** Pi's switches for a non-interactive run that must not wait on the network for anything but the providers. */
 const PI_QUIET_ENV: NodeJS.ProcessEnv = { PI_SKIP_VERSION_CHECK: '1', PI_TELEMETRY: '0' };
 
-async function discoverNativeAgentModels(agentId: string, spawner?: NativeModelDiscoverySpawner): Promise<QaapQaiqModelOption[]> {
+async function discoverNativeAgentModels(agentId: string, ownerSpawner?: NativeModelDiscoverySpawner): Promise<QaapQaiqModelOption[]> {
+    // Without a caller spawner the runner's policy decides who runs the CLI (see OwnerlessNativeModelDiscoveryPolicy).
+    const spawner = ownerSpawner ?? ownerlessDiscoveryPolicy?.();
     switch (agentId) {
         case 'opencode': {
             // Run as the agent uid (tenant backend), OpenCode cannot write a temp dir the backend created (0700,
@@ -603,7 +626,8 @@ async function discoverNativeAgentModels(agentId: string, spawner?: NativeModelD
             // The CLI's own cache of the account's models (same JSON as `codex debug models`), read as the
             // agent identity; with a spawner the live listing runs in the owner's HOME when the cache is empty.
             const cached = await discoverCodexAccountModels();
-            if (cached.length > 0 || !spawner) {
+            // Only a caller's (owner) spawner runs the live listing; the owner-less refresh reads the cache alone.
+            if (cached.length > 0 || !ownerSpawner) {
                 return cached;
             }
             return discoverFromCommand('codex', ['debug', 'models'], agentId, spawner);

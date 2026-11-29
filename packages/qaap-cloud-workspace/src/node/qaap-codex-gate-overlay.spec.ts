@@ -679,15 +679,42 @@ describe('QaapCodexGateOverlayBuilder', () => {
         }
     });
 
+    /** Pins `codex --version` (CI runners have no codex, which answers 'unknown'). */
+    async function withCodexVersion(version: string, body: () => Promise<void>): Promise<void> {
+        const statics = QaapCodexGateOverlayBuilder as unknown as { codexVersion: () => Promise<string> };
+        const original = statics.codexVersion;
+        statics.codexVersion = async () => version;
+        try {
+            await body();
+        } finally {
+            statics.codexVersion = original;
+        }
+    }
+
     it('probes Codex once per version, not once per task', async () => {
         let probes = 0;
         const builder = new QaapCodexGateOverlayBuilder(async () => {
             probes++;
             return 'trusted';
         });
-        (await builder.create(options({ taskId: 'a' }))).dispose();
-        (await builder.create(options({ taskId: 'b' }))).dispose();
+        await withCodexVersion('codex-cli 0.150.0', async () => {
+            (await builder.create(options({ taskId: 'a' }))).dispose();
+            (await builder.create(options({ taskId: 'b' }))).dispose();
+        });
         expect(probes).to.equal(1);
+    });
+
+    it('probes again while the Codex version is unknown (its probe failed)', async () => {
+        let probes = 0;
+        const builder = new QaapCodexGateOverlayBuilder(async () => {
+            probes++;
+            return 'trusted';
+        });
+        await withCodexVersion('unknown', async () => {
+            (await builder.create(options({ taskId: 'a' }))).dispose();
+            (await builder.create(options({ taskId: 'b' }))).dispose();
+        });
+        expect(probes).to.equal(2);
     });
 
     it('sweeps overlays left by a crashed backend', async () => {

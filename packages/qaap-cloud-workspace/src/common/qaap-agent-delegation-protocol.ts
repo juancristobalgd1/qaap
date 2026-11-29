@@ -317,6 +317,21 @@ export interface QaapTaskWaitResponse {
     /** True when the call returned because the wait elapsed, not because the condition was met. */
     readonly timedOut: boolean;
     readonly totals: QaapDelegationTotals;
+    /**
+     * `qaaq-bg` background jobs of the caller's conversation that still run. They are not children: the wait never
+     * blocks on them, and their end resumes the agent automatically (see {@link QaapTaskWaitResponse.note}).
+     */
+    readonly backgroundJobs?: readonly QaapTaskWaitBackgroundJob[];
+    /** Guidance for the agent when background jobs run (end the turn instead of waiting or polling). */
+    readonly note?: string;
+}
+
+/** A running `qaaq-bg` job as `qaaq_task_wait` reports it. */
+export interface QaapTaskWaitBackgroundJob {
+    readonly id: string;
+    readonly command: string;
+    readonly state: 'running' | 'stopping';
+    readonly startedAt: number;
 }
 
 /** `qaaq_task_status`: one child, or all children of this parent when `childId` is absent. Never blocks. */

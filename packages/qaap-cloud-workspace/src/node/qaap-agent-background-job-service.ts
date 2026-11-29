@@ -9,10 +9,21 @@ import * as path from 'path';
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import {
+    buildBackgroundJobResumePrompt,
+    describeBackgroundJobOutcome,
+    hasActiveBackgroundJob,
+    isBackgroundJobActive,
+    QAAP_AGENT_BG_RESUME_MARKER,
     truncateBackgroundJobCommand,
     type QaapAgentBackgroundJob,
     type QaapAgentBackgroundJobState,
+    type QaapAgentBackgroundJobStopper,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import {
+    formatQaapInstallBusyMessage,
+    guardQaapInstallCommand,
+    isQaapDependencyInstallCommand,
+} from '@theia/qaap-shared-core/lib/common/qaap-project-install-lock';
 import { autoContinueAllowedForInteraction } from '@theia/qaap-transcript/lib/common/qaap-agent-turn-completion';
 import type { QaapAgentConversation, QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
 import {
@@ -30,19 +41,22 @@ import { rememberAgentProcessIdentity, signalAgentProcess, type AgentProcessIden
 import { childProcessEnv } from './qaap-child-process-env';
 import { QaapTaskSandboxService, type QaapTaskSandbox } from './qaap-task-sandbox';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapProjectInstallLockReader } from './qaap-project-install-lock-reader';
 
 /** Background resumes Qaap posts per human-authored root turn. */
 export const QAAP_AGENT_BG_MAX_RESUMES_PER_ROOT = 3;
 /** First line of every resume prompt; also how resumes are counted (persisted, so restarts cannot reset it). */
-export const QAAP_AGENT_BG_RESUME_MARKER = '[QAAP background job finished]';
+export { QAAP_AGENT_BG_RESUME_MARKER };
 /** Delay between the last job ending and the resume, so near-simultaneous job ends coalesce into one prompt. */
 export const QAAP_AGENT_BG_RESUME_DELAY_MS = 1500;
 const RESUME_LOG_LINES = 40;
 const RESUME_LOG_MAX_CHARS = 2048;
 /** Bytes read from the end of a log to build a tail. */
 const LOG_TAIL_READ_BYTES = 256 * 1024;
+/** Log descriptors kept open to pin their inodes; past this the oldest logs fall back to the dev:ino:birthtime check. */
+const MAX_LOG_INODE_HOLDS = 256;
 /** After SIGKILL, a job whose process never reports its exit is settled anyway after this long. */
-const FORCE_SETTLE_MS = 10_000;
+export const QAAP_AGENT_BG_FORCE_SETTLE_MS = 3_000;
 const LOG_TRUNCATED_NOTICE = '\n[qaaq-bg: log limit reached; further output is discarded]\n';
 
 /** Route-level error carrying an HTTP status code. */
@@ -94,6 +108,7 @@ interface LiveJob {
     logBytes: number;
     logTruncated: boolean;
     stopReason?: 'stopped' | 'timed-out';
+    stoppedBy?: QaapAgentBackgroundJobStopper;
     lifetimeTimer?: { cancel(): void };
     killTimer?: { cancel(): void };
     forceSettleTimer?: { cancel(): void };
@@ -138,8 +153,13 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     @inject(QaapTaskSandboxService) @optional()
     protected readonly taskSandboxes: QaapTaskSandboxService | undefined;
 
+    protected readonly installLocks = new QaapProjectInstallLockReader();
+
     /** dev:ino of every log this process created, so a later read can prove it opens that very file. */
     protected readonly logInodes = new Map<string, string>();
+
+    /** Read-only descriptors pinning each log's inode, oldest first (see holdLogInode). */
+    protected readonly logInodeHolds = new Map<string, number>();
 
     /** Running jobs by `${conversationId}\0${jobId}`. */
     protected readonly live = new Map<string, LiveJob>();
@@ -164,6 +184,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         for (const job of this.live.values()) {
             this.signalGroup(job, 'SIGKILL');
         }
+        for (const logPath of [...this.logInodeHolds.keys()]) {
+            this.releaseLogInode(logPath);
+        }
     }
 
     /** Marks every job persisted as `running` as `lost`: this process did not start it, so its outcome is unknown. */
@@ -174,10 +197,10 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.started = true;
         const now = this.now();
         for (const conv of [...this.store.conversations.values()]) {
-            if (!conv.backgroundJobs?.some(job => job.state === 'running' && !this.live.has(this.key(conv.id, job.id)))) {
+            if (!conv.backgroundJobs?.some(job => isBackgroundJobActive(job) && !this.live.has(this.key(conv.id, job.id)))) {
                 continue;
             }
-            this.store.recordBackgroundJobs(conv.id, jobs => jobs.map(job => job.state === 'running' && !this.live.has(this.key(conv.id, job.id))
+            this.store.recordBackgroundJobs(conv.id, jobs => jobs.map(job => isBackgroundJobActive(job) && !this.live.has(this.key(conv.id, job.id))
                 ? { ...job, state: 'lost' as const, endedAt: now }
                 : job));
         }
@@ -190,6 +213,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             throw new QaapAgentBackgroundJobError(404, 'Conversation not found.');
         }
         const sandbox = this.assertSpawnSupported(caller.cwd);
+        const spawnCommand = this.guardDependencyInstall(command, caller.cwd);
         const runningHere = [...this.live.values()].filter(entry => entry.conversationId === caller.conversationId).length;
         if (runningHere >= QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION) {
             throw new QaapAgentBackgroundJobError(429,
@@ -210,7 +234,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
         let spawned: QaapAgentBackgroundJobSpawned;
         try {
-            spawned = await this.spawnJob({ command, cwd: caller.cwd, jobId: id, conversationId: caller.conversationId, ...(sandbox ? { sandbox } : {}) });
+            spawned = await this.spawnJob({ command: spawnCommand, cwd: caller.cwd, jobId: id, conversationId: caller.conversationId, ...(sandbox ? { sandbox } : {}) });
         } catch (error) {
             this.closeFd(logFd);
             if (sandboxHolder) {
@@ -280,15 +304,24 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         return this.readLogTail(job.logPath, lines);
     }
 
-    /** Stops a running job of the conversation (SIGTERM to its group, SIGKILL after a grace period). */
-    stop(conversationId: string, jobId: string): QaapAgentBackgroundJob {
+    /**
+     * Stops a running job of the conversation: SIGTERM to its group, SIGKILL after a short grace. Returns at once
+     * with the job in state `stopping` (the UI shows "Stopping…"); it becomes `stopped` when the process exits.
+     */
+    stop(conversationId: string, jobId: string, by: QaapAgentBackgroundJobStopper = 'user'): QaapAgentBackgroundJob {
         const persisted = this.find(conversationId, jobId);
         if (!persisted) {
             throw new QaapAgentBackgroundJobError(404, `No background job ${jobId} in this conversation.`);
         }
         const job = this.live.get(this.key(conversationId, jobId));
-        if (!job) {
+        if (!job || job.settled) {
             return persisted;
+        }
+        if (!job.stopReason) {
+            job.stoppedBy = by;
+            this.store.recordBackgroundJobs(conversationId, jobs => jobs.map(entry => entry.id === jobId && entry.state === 'running'
+                ? { ...entry, state: 'stopping' as const, stoppedBy: by }
+                : entry));
         }
         this.terminate(job, 'stopped');
         return this.find(conversationId, jobId) ?? persisted;
@@ -326,6 +359,11 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         job.stopReason ??= reason;
         if (reason === 'timed-out') {
             this.writeLog(job, `\n[qaaq-bg: timed out after ${Math.round(this.maxLifetimeMs() / 60_000)} min]\n`);
+        } else if (job.killTimer) {
+            // A repeated stop must not push the SIGKILL deadline back.
+            return;
+        } else {
+            this.writeLog(job, `\n[qaaq-bg: stopped by the ${job.stoppedBy ?? 'user'}]\n`);
         }
         this.signalGroup(job, 'SIGTERM');
         job.killTimer?.cancel();
@@ -341,7 +379,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
                     this.writeLog(job, '\n[qaaq-bg: the job did not report its exit after SIGKILL]\n');
                     this.settle(job, null, 'SIGKILL');
                 }
-            }, FORCE_SETTLE_MS);
+            }, QAAP_AGENT_BG_FORCE_SETTLE_MS);
         }, QAAP_AGENT_BG_KILL_GRACE_MS);
     }
 
@@ -370,7 +408,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         job.logFd = undefined;
         const endedAt = this.now();
         const conv = this.store.recordBackgroundJobs(job.conversationId, jobs => jobs.map(entry => entry.id === job.id
-            ? { ...entry, state, ...(exitCode !== undefined ? { exitCode } : {}), endedAt }
+            ? { ...entry, state, ...(exitCode !== undefined ? { exitCode } : {}), ...(job.stoppedBy ? { stoppedBy: job.stoppedBy } : {}), endedAt }
             : entry));
         if (!conv) {
             return;
@@ -430,7 +468,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         if (this.store.getActiveTaskIdsForConversation(conversationId).length > 0) {
             return false;
         }
-        if (conv.backgroundJobs?.some(job => job.state === 'running')) {
+        if (hasActiveBackgroundJob(conv.backgroundJobs)) {
             return false;
         }
         const root = this.store.resolveLoopBudgetKey(conv, lastUser.id);
@@ -457,29 +495,19 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
     }
 
-    /** The prompt that resumes the agent: per job its outcome, duration and the tail of its log. */
+    /** The prompt that resumes the agent: per job its outcome, duration and the tail of its log (never its path). */
     buildResumePrompt(jobs: readonly QaapAgentBackgroundJob[]): string {
-        const sections = jobs.map(job => {
+        const maxMinutes = Math.round(this.maxLifetimeMs() / 60_000);
+        return buildBackgroundJobResumePrompt(jobs.map(job => {
             const minutes = Math.max(0, Math.round(((job.endedAt ?? this.now()) - job.startedAt) / 60_000));
-            const duration = minutes < 1 ? 'less than a minute' : `${minutes} min`;
-            const outcome = job.state === 'timed-out'
-                ? `was stopped after reaching the ${Math.round(this.maxLifetimeMs() / 60_000)}-minute limit`
-                : job.exitCode !== undefined ? `finished with exit code ${job.exitCode}` : `ended (${job.state})`;
-            const tail = this.resumeLogTail(job.logPath);
-            return [
-                `The background command \`${job.command}\` (job ${job.id}) ${outcome} after ${duration}. Last lines of its log (${job.logPath}):`,
-                '```',
-                tail || '(no output)',
-                '```',
-            ].join('\n');
-        });
-        return [
-            QAAP_AGENT_BG_RESUME_MARKER,
-            ...sections,
-            jobs.length === 1
-                ? 'Check the result and continue with your plan. Do not start it again unless it failed.'
-                : 'Check the results and continue with your plan. Do not start them again unless they failed.',
-        ].join('\n\n');
+            return {
+                id: job.id,
+                command: job.command,
+                outcome: describeBackgroundJobOutcome(job, maxMinutes),
+                duration: minutes < 1 ? 'less than a minute' : `${minutes} min`,
+                logTail: this.resumeLogTail(job.logPath),
+            };
+        }));
     }
 
     protected resumeLogTail(logPath: string): string {
@@ -487,8 +515,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         if (tail.length > RESUME_LOG_MAX_CHARS) {
             tail = `…${tail.slice(tail.length - RESUME_LOG_MAX_CHARS + 1)}`;
         }
-        // Never let log content close the fence early.
-        return tail.replace(/```/g, '\'\'\'');
+        return tail;
     }
 
     protected readLogTail(logPath: string, lines: number): string {
@@ -545,6 +572,23 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             throw new QaapAgentBackgroundJobError(501, 'Background jobs need a task sandbox that shares a directory with the backend.');
         }
         return sandbox;
+    }
+
+    /**
+     * One dependency install at a time per project: refuses an install while the preview bootstrap or another
+     * job installs there (409, message for the agent), and otherwise runs it holding the project install lock
+     * so the bootstrap waits for it; the lock's `mkdir` also closes the race between this check and the spawn.
+     * Other commands are returned unchanged.
+     */
+    protected guardDependencyInstall(command: string, cwd: string): string {
+        if (!isQaapDependencyInstallCommand(command)) {
+            return command;
+        }
+        const active = this.installLocks.activeLock(cwd);
+        if (active) {
+            throw new QaapAgentBackgroundJobError(409, formatQaapInstallBusyMessage(active.holder));
+        }
+        return guardQaapInstallCommand(command, 'refuse', 'qaaq-bg');
     }
 
     /** Registers `holderId` on the live sandbox owning `cwd` (see `QaapTaskSandboxService.hold`). */
@@ -637,7 +681,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     protected assertBackendOwnedDir(dir: string, forbiddenModeBits: number): void {
         const stat = fs.lstatSync(dir);
         const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-        if (!stat.isDirectory() || (currentUid !== undefined && stat.uid !== currentUid) || (stat.mode & forbiddenModeBits) !== 0) {
+        // Windows has no POSIX mode bits (directories always report group/other write): only ACLs apply there.
+        const modeBits = process.platform === 'win32' ? 0 : stat.mode & forbiddenModeBits;
+        if (!stat.isDirectory() || (currentUid !== undefined && stat.uid !== currentUid) || modeBits !== 0) {
             throw new QaapAgentBackgroundJobError(500, `Refusing the background job log directory ${dir}: it is not a directory only the backend can write.`);
         }
     }
@@ -648,6 +694,8 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     }
 
     protected openLog(logPath: string, cwd: string): number {
+        // Windows keeps a deleted file's name while any handle (our inode hold) is open: release it first.
+        this.releaseLogInode(logPath);
         try {
             fs.rmSync(logPath, { force: true });
         } catch {
@@ -656,15 +704,41 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         const fd = fs.openSync(logPath, 'wx', 0o640);
         const stat = fs.fstatSync(fd);
         this.logInodes.set(logPath, this.logIdentity(stat));
+        this.holdLogInode(logPath);
         this.shareWithAgentGroup(logPath, cwd, 0o640);
         return fd;
     }
 
     /**
-     * Identity of the log file this backend created. The inode number alone is not enough: Linux reuses a freed
-     * inode at once, so a file planted after the log is deleted can come back with the same `dev:ino`; the birth
-     * time tells them apart.
+     * Keeps a read-only descriptor of the log open so its inode stays allocated: Linux reuses a freed inode at once,
+     * so a file planted after the log was deleted could otherwise come back with the same `dev:ino` (birth time does
+     * not tell them apart on every filesystem). The oldest holds are released past {@link MAX_LOG_INODE_HOLDS}.
      */
+    protected holdLogInode(logPath: string): void {
+        this.releaseLogInode(logPath);
+        try {
+            this.logInodeHolds.set(logPath, fs.openSync(logPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)));
+        } catch {
+            return;
+        }
+        while (this.logInodeHolds.size > MAX_LOG_INODE_HOLDS) {
+            const oldest = this.logInodeHolds.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.releaseLogInode(oldest);
+        }
+    }
+
+    protected releaseLogInode(logPath: string): void {
+        const held = this.logInodeHolds.get(logPath);
+        if (held !== undefined) {
+            this.logInodeHolds.delete(logPath);
+            this.closeFd(held);
+        }
+    }
+
+    /** Identity of the log file this backend created (see {@link holdLogInode} for why the inode cannot be reused). */
     protected logIdentity(stat: fs.Stats): string {
         return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`;
     }

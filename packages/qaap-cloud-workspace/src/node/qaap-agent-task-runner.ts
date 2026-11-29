@@ -68,7 +68,11 @@ type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | '
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { QaapProjectFolderTrustStore, resolveProjectFolderTrustRoot } from './qaap-project-folder-trust-store';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
-import { antigravityBinFor, clearNativeAgentModelCache, expireNativeAgentModels, invalidateNativeAgentModels, prepareNativeAgentModels, type NativeModelDiscoverySpawner } from './qaap-agent-native-models';
+import { resolveTrustedSystemExecutable } from './qaap-trusted-executable';
+import {
+    antigravityBinFor, clearNativeAgentModelCache, expireNativeAgentModels, invalidateNativeAgentModels, prepareNativeAgentModels,
+    setOwnerlessNativeModelDiscoveryPolicy, type NativeModelDiscoverySpawner,
+} from './qaap-agent-native-models';
 import { fireStopAgentHook } from './qaap-agent-task-runner-hooks';
 import { type QaapAgentReadOnlyEnforcement, } from '../common/qaap-agent-readonly-workspace';
 import { type QaapQaiqPendingControlRequest } from '../common/qaap-qaiq-stdio-approvals';
@@ -87,6 +91,9 @@ import { QaapAgentSessionAttestationStore } from './qaap-agent-session-attestati
 import { QaapAgentProbeQueue } from './qaap-agent-probe-queue';
 import {
     QaapCodexHelpProbe,
+    resolveQaapOwnerlessAgentRunAs,
+    buildQaapOwnerlessAgentInvocation,
+    type QaapOwnerlessAgentRunAs,
     isQaiqRunner as isQaiqRunnerHelper,
     isOnPath as isOnPathHelper,
     applyTemplateVars as applyTemplateVarsHelper,
@@ -443,6 +450,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     @postConstruct()
     protected init(): void {
+        // Owner-less model listings (cold picker cache) run as the agent, or not at all, where agents drop privileges.
+        setOwnerlessNativeModelDiscoveryPolicy(() => this.ownerlessNativeModelDiscoverySpawner());
         initExtracted(this);
     }
 
@@ -535,12 +544,56 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public cachedCodexHelp(): string | undefined {
-        return this.codexHelpProbe.cached(this.agentDetectionEnv());
+        // Where codex must not run as a process of this backend the help is known to stay unknown: '' (no probe).
+        return this.ownerlessAgentRunAs() ? this.codexHelpProbe.cached(this.agentDetectionEnv()) : '';
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public probeCodexHelp(): Promise<string> {
-        return this.codexHelpProbe.probe(this.agentDetectionEnv());
+        const runAs = this.ownerlessAgentRunAs();
+        return runAs ? this.codexHelpProbe.probe(runAs.env, runAs.identity) : Promise.resolve('');
+    }
+
+    /**
+     * Env and identity of an owner-less agent CLI run (boot probes, backend-level listings and sign-in checks): the
+     * agent uid whenever agents run as another uid, so no named agent CLI ever runs as the backend uid (the release
+     * gate blocks it); undefined where it must not run here. See resolveQaapOwnerlessAgentRunAs.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    public ownerlessAgentRunAs(env: NodeJS.ProcessEnv = this.agentDetectionEnv()): QaapOwnerlessAgentRunAs {
+        if (!this.tenantSpawn) {
+            // Bare test harnesses only: production always injects the tenant spawn service.
+            return { env };
+        }
+        const reposRoot = resolveQaapReposRoot();
+        return resolveQaapOwnerlessAgentRunAs({
+            env,
+            containerIsolation: this.tenantSpawn.isContainerIsolationEnabled(),
+            resolveIdentity: () => this.resolveAgentSpawnIdentity(reposRoot),
+            homeOverlay: () => ({ ...this.tenantSpawn.tenantHomeEnvOverlay(reposRoot) }),
+            currentUid: typeof process.getuid === 'function' ? process.getuid() : undefined,
+        });
+    }
+
+    /** Absolute, root-owned `setpriv` an owner-less run drops with; overridable for specs, which cannot switch uid. */
+    protected ownerlessSetpriv(): string | undefined {
+        return resolveTrustedSystemExecutable('setpriv');
+    }
+
+    /** Whether an owner-less agent CLI may run as this very process (desktop/local: no privilege drop applies). */
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public mayRunOwnerlessAgentCliAsBackend(): boolean {
+        const runAs = this.ownerlessAgentRunAs();
+        return !!runAs && !runAs.identity;
+    }
+
+    /**
+     * Spawner for an owner-less listing that would otherwise run as this backend: undefined where no drop applies
+     * (desktop/local keep running it as themselves), else {@link nativeModelDiscoverySpawner} without an owner,
+     * which runs it as the agent or not at all.
+     */
+    protected ownerlessNativeModelDiscoverySpawner(): NativeModelDiscoverySpawner | undefined {
+        return this.mayRunOwnerlessAgentCliAsBackend() ? undefined : this.nativeModelDiscoverySpawner();
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -1253,10 +1306,29 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         const owner = ownerLogin?.trim();
         if (!owner) {
-            const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv(), agentId);
+            const runAs = this.ownerlessAgentRunAs();
+            if (runAs && !runAs.identity) {
+                // Desktop/local: no privilege drop applies, the probe runs as this process as before.
+                const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv(), agentId);
+                launch?.apply(env);
+                return probeAgentConnectionStateHelper(agentId, probe.file, {
+                    args: probe.args,
+                    env,
+                    timeoutMs: resolveAgentConnectionProbeTimeoutMs(agentId),
+                });
+            }
+            // Agents drop privileges: the sign-in check runs as the agent uid in the agent HOME, or not at all.
+            const dropped = buildQaapOwnerlessAgentInvocation(probe.file, probe.args, runAs, resolveAgentConnectionProbeTimeoutMs(agentId),
+                () => this.ownerlessSetpriv());
+            if (!runAs || !dropped) {
+                return 'unknown';
+            }
+            const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv(runAs.env), agentId);
             launch?.apply(env);
-            return probeAgentConnectionStateHelper(agentId, probe.file, {
-                args: probe.args,
+            return probeAgentConnectionStateHelper(agentId, bin, {
+                file: dropped.file,
+                args: dropped.args,
+                cwd: dropped.cwd,
                 env,
                 timeoutMs: resolveAgentConnectionProbeTimeoutMs(agentId),
             });
@@ -1306,7 +1378,13 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return (bin, args) => {
             // Always an explicit stripped env: a child that gets no env inherits every backend secret.
             if (!owner) {
-                return { file: bin, args, env: childProcessEnv() };
+                const runAs = this.ownerlessAgentRunAs();
+                if (runAs && !runAs.identity) {
+                    return { file: bin, args, env: childProcessEnv() };
+                }
+                // Agents drop privileges: the listing runs as the agent uid in the agent HOME, or not at all (curated list).
+                const dropped = buildQaapOwnerlessAgentInvocation(bin, args, runAs, NATIVE_MODEL_DISCOVERY_DEADLINE_MS, () => this.ownerlessSetpriv());
+                return runAs && dropped ? { file: dropped.file, args: dropped.args, cwd: dropped.cwd, env: childProcessEnv(runAs.env) } : undefined;
             }
             const tenantCwd = resolveUserReposRoot(resolveQaapReposRoot(), owner);
             if (process.env.QAAP_CLOUD_MODE === 'docker' && !fs.existsSync(tenantCwd)) {
@@ -1330,6 +1408,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public probeAgentBinOnce(agentId: string, resolveBin: () => string | undefined): boolean {
+        if (!this.mayRunOwnerlessAgentCliAsBackend()) {
+            // Diagnostic only (qaiq is no longer a Qaaq agent): never run it as the backend uid where agents drop.
+            return resolveBin() !== undefined;
+        }
         return probeAgentBinOnceHelper(agentId, resolveBin, this.probedAgentBins);
     }
 

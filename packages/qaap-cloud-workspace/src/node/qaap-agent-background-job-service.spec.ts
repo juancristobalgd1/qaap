@@ -13,6 +13,7 @@ import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/
 import { toConversationSummary, type QaapAgentConversation, type QaapAgentConversationEvent, type QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
 import {
+    QAAP_AGENT_BG_FORCE_SETTLE_MS,
     QAAP_AGENT_BG_RESUME_DELAY_MS,
     QAAP_AGENT_BG_RESUME_MARKER,
     QaapAgentBackgroundJobService,
@@ -219,7 +220,9 @@ describe('QaapAgentBackgroundJobService', () => {
         const h = make();
         const job = await h.service.start(caller(), 'npm install');
         expect(job).to.deep.include({ id: 'bg-1', command: 'npm install', state: 'running' });
-        expect(h.service.spawned[0]).to.deep.include({ command: 'npm install', cwd: '/repo', jobId: 'bg-1' });
+        expect(h.service.spawned[0]).to.deep.include({ cwd: '/repo', jobId: 'bg-1' });
+        // An install runs holding the project install lock (qaap-project-install-lock.spec.ts).
+        expect(h.service.spawned[0].command).to.contain('\nnpm install\n').and.contain('qaap-install.lock');
         expect(toConversationSummary(h.conversations.get('conv-a')!).backgroundJobs?.map(j => j.id)).to.deep.equal(['bg-1']);
 
         h.service.children[0].out('\u001b[32madded 1200 packages\u001b[0m\n');
@@ -237,9 +240,12 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.posted).to.have.length(1);
         expect(h.posted[0]).to.deep.include({ conversationId: 'conv-a', root: 'u1', agentId: 'claude' });
         expect(h.posted[0].content).to.contain(QAAP_AGENT_BG_RESUME_MARKER)
-            .and.contain('`npm install` (job bg-1) finished with exit code 0 after 6 min')
+            .and.contain('Job bg-1 · exit 0 · after 6 min')
+            .and.contain('Command: npm install')
+            .and.contain('qaaq-bg logs bg-1')
             .and.contain('added 1200 packages')
-            .and.contain('Do not start it again unless it failed.');
+            .and.contain('Do not start it again unless it failed');
+        expect(h.posted[0].content).not.to.contain(job.logPath);
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS * 2);
         expect(h.posted).to.have.length(1);
     });
@@ -254,7 +260,7 @@ describe('QaapAgentBackgroundJobService', () => {
         h.service.children[1].exit(0);
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
         expect(h.posted).to.have.length(1);
-        expect(h.posted[0].content).to.contain('job bg-1) finished with exit code 1').and.contain('job bg-2) finished with exit code 0');
+        expect(h.posted[0].content).to.contain('Job bg-1 · exit 1').and.contain('Job bg-2 · exit 0');
     });
 
     it('does not resume when the job ended during a streaming turn, for pending messages, non-autonomous modes or an exhausted budget', async () => {
@@ -352,7 +358,29 @@ describe('QaapAgentBackgroundJobService', () => {
         h.service.advance(QAAP_AGENT_BG_KILL_GRACE_MS);
         expect(h.service.signals.map(s => s.signal)).to.deep.equal(['SIGTERM', 'SIGKILL']);
         h.service.children[0].exit(null, 'SIGKILL');
-        expect(h.service.list('conv-a')[0].state).to.equal('stopped');
+        expect(h.service.list('conv-a')[0]).to.deep.include({ state: 'stopped', stoppedBy: 'user' });
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+    });
+
+    it('stop returns at once with the job stopping (still active), keeps the SIGKILL deadline on a repeat and leaves a stopped trace', async () => {
+        const h = make();
+        await h.service.start(caller(), 'sleep 120');
+        const returned = h.service.stop('conv-a', 'bg-1', 'agent');
+        expect(returned).to.deep.include({ state: 'stopping', stoppedBy: 'agent' });
+        const summary = toConversationSummary(h.conversations.get('conv-a')!);
+        expect(summary.backgroundJobs?.map(j => j.state)).to.deep.equal(['stopping']);
+        expect(QAAP_AGENT_BG_KILL_GRACE_MS).to.be.at.most(3000);
+        h.service.advance(QAAP_AGENT_BG_KILL_GRACE_MS - 1000);
+        h.service.stop('conv-a', 'bg-1');
+        h.service.advance(1000);
+        expect(h.service.signals.map(s => s.signal)).to.deep.equal(['SIGTERM', 'SIGKILL']);
+        h.service.children[0].exit(null, 'SIGKILL');
+        const settled = h.service.list('conv-a')[0];
+        expect(settled).to.deep.include({ state: 'stopped', stoppedBy: 'agent' });
+        // The stopped job stays on the summary as a trace until the user writes again.
+        expect(toConversationSummary(h.conversations.get('conv-a')!).backgroundJobs?.map(j => j.state)).to.deep.equal(['stopped']);
+        expect(h.service.readLog('conv-a', 'bg-1')).to.contain('stopped by the agent');
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
         expect(h.posted).to.have.length(0);
     });
@@ -376,7 +404,7 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.service.list('conv-a')[0].state).to.equal('timed-out');
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
         expect(h.posted).to.have.length(1);
-        expect(h.posted[0].content).to.contain('60-minute limit');
+        expect(h.posted[0].content).to.contain('timed out (60 min limit)');
     });
 
     it('marks jobs persisted as running as lost on startup', async () => {
@@ -430,7 +458,8 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(ids[9]).to.equal('bg-12');
     });
 
-    describe('in a task sandbox', () => {
+    // Task sandboxes are Linux/macOS only (they fail closed on win32) and these specs assert POSIX modes.
+    (process.platform === 'win32' ? describe.skip : describe)('in a task sandbox', () => {
         const sandboxFor = (): Partial<QaapTaskSandbox> => {
             const sharedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-bg-shared-'));
             fs.chmodSync(sharedRoot, 0o777);
@@ -456,7 +485,8 @@ describe('QaapAgentBackgroundJobService', () => {
                 expect(h.service.released).to.deep.equal(h.service.held);
                 expect(h.service.readLog('conv-a', 'bg-1')).to.contain('ERR! peer dep');
                 h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
-                expect(h.posted[0].content).to.contain('finished with exit code 3').and.contain(job.logPath);
+                expect(h.posted[0].content).to.contain('Job bg-1 · exit 3');
+                expect(h.posted[0].content).not.to.contain(job.logPath);
             } finally {
                 fs.rmSync(h.sandbox.sharedRoot!, { recursive: true, force: true });
             }
@@ -472,7 +502,7 @@ describe('QaapAgentBackgroundJobService', () => {
                 h.service.advance(QAAP_AGENT_BG_KILL_GRACE_MS);
                 expect(h.service.signals.map(entry => entry.signal)).to.deep.equal(['SIGTERM', 'SIGKILL']);
                 expect(h.service.released).to.deep.equal([]);
-                h.service.advance(10_000);
+                h.service.advance(QAAP_AGENT_BG_FORCE_SETTLE_MS);
                 expect(h.service.list('conv-a')[0].state).to.equal('stopped');
                 expect(h.service.released).to.deep.equal(h.service.held);
             } finally {
@@ -518,7 +548,10 @@ describe('QaapAgentBackgroundJobService', () => {
         });
     });
 
-    it('never reads a log replaced by a link or another file', async () => {
+    it('never reads a log replaced by a link or another file', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip(); // creating symlinks needs elevated rights on Windows runners
+        }
         const h = make();
         const job = await h.service.start(caller(), 'echo hi');
         h.service.children[0].out('hi\n');

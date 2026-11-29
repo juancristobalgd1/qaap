@@ -79,6 +79,10 @@ describe('appendAgentDefaultWorkflowToPrompt', () => {
         expect(withBg).to.include('[QAAP background jobs]');
         expect(withBg).to.include('qaaq-bg run -- <command>');
         expect(withBg).to.include('instead of `&`, `nohup` or `setsid`');
+        expect(withBg).to.include('End your turn right after `qaaq-bg run`');
+        expect(withBg).to.include('no `sleep` loops, no `qaaq_task_wait`');
+        expect(withBg).to.include('do not estimate how long it will take');
+        expect(withBg).to.include('without repeating your previous summary');
         expect(appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude')).to.not.include('[QAAP background jobs]');
     });
 

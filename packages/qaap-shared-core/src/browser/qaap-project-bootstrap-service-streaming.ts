@@ -37,6 +37,7 @@ import { DEV_PORT_RECOVERY_MAX_ATTEMPTS } from './qaap-project-bootstrap-service
 import { takePreviewStartupOutputListener } from './qaap-project-bootstrap-service-activity';
 import { clearQaapPreviewDismissedByUser } from './qaap-preview-user-dismissal';
 import { bootstrapPreviewDismissalDirectory } from './qaap-project-bootstrap-service-timeline';
+import { wrapBootstrapInstallWithLock } from './qaap-project-bootstrap-install';
 
 export async function runInstallExtracted(ctx: QaapProjectBootstrapServiceContext): Promise<void> {
         const descriptor = ctx._descriptor;
@@ -62,8 +63,9 @@ export async function runInstallExtracted(ctx: QaapProjectBootstrapServiceContex
             }
             const terminal = await ctx.spawnCommandWithRetry({
                 title: `Install (${descriptor.packageManager})`,
-                // NODE_ENV=production hosts would otherwise skip devDependencies (vite & friends).
-                command: wrapCommandForDevNodeEnv(installPlan.command),
+                // NODE_ENV=production hosts would otherwise skip devDependencies (vite & friends). The lock keeps an
+                // agent's `qaaq-bg` install and this one from running in the same tree at once.
+                command: wrapBootstrapInstallWithLock(wrapCommandForDevNodeEnv(installPlan.command)),
                 cwd: installPlan.cwd,
                 reveal: false,
             });

@@ -24,6 +24,7 @@ import {
 } from './qaap-agent-background-job-service';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
+import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 
 const BODY_LIMIT = '32kb';
 
@@ -70,7 +71,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
             throw new QaapAgentBackgroundJobError(400, parsed.message);
         }
         const job = await this.jobs.start(caller, parsed.value.command);
-        res.json({ ok: true, job });
+        res.json({ ok: true, job: this.forAgent(job) });
     }
 
     protected handleStatus(req: Request, res: Response): void {
@@ -81,10 +82,10 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
             if (!job) {
                 throw new QaapAgentBackgroundJobError(404, `No background job ${String(id)} in this conversation.`);
             }
-            res.json({ job });
+            res.json({ job: this.forAgent(job) });
             return;
         }
-        res.json({ jobs: this.jobs.list(caller.conversationId) });
+        res.json({ jobs: this.jobs.list(caller.conversationId).map(job => this.forAgent(job)) });
     }
 
     protected handleLogs(req: Request, res: Response): void {
@@ -94,14 +95,23 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
         const tail = typeof body.tail === 'number' && Number.isInteger(body.tail) && body.tail > 0 ? body.tail : QAAP_AGENT_BG_DEFAULT_LOG_LINES;
         const log = this.jobs.readLog(caller.conversationId, id, tail);
         const job = this.jobs.find(caller.conversationId, id);
-        res.json({ id, state: job?.state, logPath: job?.logPath, log });
+        res.json({ id, state: job?.state, log });
     }
 
     protected handleStop(req: Request, res: Response): void {
         const caller = this.requireAuth(req, true);
         const id = this.requireJobId((req.body as Record<string, unknown> | undefined)?.id);
-        const job = this.jobs.stop(caller.conversationId, id);
-        res.json({ ok: true, job });
+        const job = this.jobs.stop(caller.conversationId, id, 'agent');
+        res.json({ ok: true, job: this.forAgent(job) });
+    }
+
+    /**
+     * The job as the agent sees it: without its log path. The log lives outside the task worktree, where the
+     * worktree guard (rightly) refuses reads; the agent reads it with `qaaq-bg logs <id>` instead.
+     */
+    protected forAgent(job: QaapAgentBackgroundJob): Omit<QaapAgentBackgroundJob, 'logPath'> {
+        const { logPath: _logPath, ...rest } = job;
+        return rest;
     }
 
     protected requireJobId(value: unknown): string {

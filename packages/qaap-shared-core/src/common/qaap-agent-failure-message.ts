@@ -61,6 +61,8 @@ const USAGE_LIMIT_PATTERNS: readonly RegExp[] = [
     /\bhit\s+your\s+(?:weekly|daily|monthly|session|5-hour|opus|sonnet)?\s*limit\b/i,
     /\b(?:weekly|daily|monthly|session|5-hour|opus|sonnet)\s+limit\s+reached\b/i,
     /\bout\s+of\s+usage\s+credits\b/i,
+    // Antigravity on a Google plan: "⚠ Individual quota reached. Please upgrade your subscription … Resets in 108h4m27s."
+    /\bindividual\s+quota\s+reached\b/i,
 ];
 
 /** The reset time a usage-limit message names ("try again at Nov 19th, 2026 12:56 AM."). Never guessed. */
@@ -111,6 +113,69 @@ export function isAgentQuotaOrRateLimitText(text: string | undefined): boolean {
         return false;
     }
     return matchesAny(text, QUOTA_PATTERNS) || matchesAny(text, RATE_LIMIT_PATTERNS);
+}
+
+/** Failure kinds that only the passage of time (a reset) or the user (upgrade, top-up, another model) can lift. */
+const AGENT_LIMIT_FAILURE_KINDS: ReadonlySet<QaapAgentFailureKind> = new Set<QaapAgentFailureKind>([
+    'quota', 'rate_limit', 'credits_exhausted', 'provider_credits', 'provider_free_limit',
+]);
+
+/**
+ * A reply longer than this is an answer, not a CLI limit notice: a summary that mentions "rate limiting" it
+ * just implemented must not read as the agent being out of quota.
+ */
+const AGENT_LIMIT_REPLY_MAX_LENGTH = 600;
+
+/** A bare "rate limit" in prose is a topic; a limit notice says it was hit (or asks to wait). */
+const RATE_LIMIT_HIT_PHRASE = /\b(?:exceeded|reached|hit|try\s+again|retry\s+after|too\s+many\s+requests|429)\b/i;
+
+/**
+ * True when `text` (a persisted turn error or a CLI line) reports a quota, plan usage limit, rate limit or
+ * exhausted credits, as read by the shared classifier ({@link detectAgentFailureKind}). Re-prompting the
+ * agent after such a failure only prints the same notice again, so every auto-continue system checks it.
+ */
+export function isAgentLimitFailureText(text: string | undefined): boolean {
+    const kind = text?.trim() ? detectAgentFailureKind(text) : undefined;
+    return !!kind && AGENT_LIMIT_FAILURE_KINDS.has(kind);
+}
+
+/**
+ * True when the agent's visible reply is itself a limit notice (a CLI that prints "⚠ Individual quota
+ * reached … Resets in …" as its answer and exits 0, or a Claude Code "You've hit your weekly limit"
+ * assistant message). Only a short reply counts, and a bare rate-limit mention needs a "hit" phrase.
+ */
+export function isAgentLimitNoticeReply(reply: string | undefined): boolean {
+    const text = reply?.trim();
+    if (!text || text.length > AGENT_LIMIT_REPLY_MAX_LENGTH) {
+        return false;
+    }
+    const kind = detectAgentFailureKind(text);
+    if (!kind || !AGENT_LIMIT_FAILURE_KINDS.has(kind)) {
+        return false;
+    }
+    return kind !== 'rate_limit' || RATE_LIMIT_HIT_PHRASE.test(text);
+}
+
+/** A CLI limit notice is one short line; anything longer is a log or an answer. */
+const LIMIT_NOTICE_LINE_MAX_LENGTH = 300;
+/** The warning glyph and "Error:" prefix CLIs put before a limit notice. */
+const LIMIT_NOTICE_LEADING_NOISE = /^(?:[^\p{L}\p{N}]+|error:\s*)+/iu;
+
+/**
+ * The CLI's own limit line when it names a reset time, cleaned of its warning glyph / "Error:" prefix,
+ * so the stored failure keeps "Resets in …" instead of generic quota copy. `undefined` otherwise.
+ */
+function findAgentLimitNoticeWithReset(lines: readonly string[]): string | undefined {
+    for (let index = lines.length - 1; index >= 0; index--) {
+        const line = lines[index].trim();
+        if (!line || line.length > LIMIT_NOTICE_LINE_MAX_LENGTH || line.startsWith('{')) {
+            continue;
+        }
+        if (isAgentQuotaOrRateLimitText(line) && extractAgentUsageLimitResetText(line)) {
+            return line.replace(LIMIT_NOTICE_LEADING_NOISE, '').trim();
+        }
+    }
+    return undefined;
 }
 
 const MODEL_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
@@ -898,6 +963,23 @@ function piAssistantErrorText(value: unknown): string | undefined {
     return provider ? `${message.errorMessage.trim()} (provider: ${provider})` : message.errorMessage.trim();
 }
 
+/**
+ * The text of a Claude Code assistant message the CLI synthesized for an API error: it carries a typed
+ * `error` (`"rate_limit"`, `"billing_error"`, …) beside the message, e.g. "You've hit your weekly limit ·
+ * resets 3am (UTC)". Claude can exit without a `result` envelope after it, so this is the failure's text.
+ */
+function claudeAssistantErrorText(value: unknown): string | undefined {
+    if (!isJsonRecord(value) || value.type !== 'assistant' || typeof value.error !== 'string' || !value.error.trim()) {
+        return undefined;
+    }
+    const content = isJsonRecord(value.message) && Array.isArray(value.message.content) ? value.message.content : [];
+    const text = content
+        .map(part => isJsonRecord(part) && part.type === 'text' && typeof part.text === 'string' ? part.text.trim() : '')
+        .filter(Boolean)
+        .join('\n');
+    return text || undefined;
+}
+
 const PI_ASSISTANT_MESSAGE_END_LINE = /^\{"type":"message_end","message":\{"role":"assistant"/;
 
 /**
@@ -968,6 +1050,10 @@ function collectAgentFailureEvidence(log: string | undefined): AgentFailureEvide
                 const piAssistantError = piAssistantErrorText(parsed);
                 if (piAssistantError) {
                     errorRecords.unshift(piAssistantError);
+                }
+                const claudeAssistantError = claudeAssistantErrorText(parsed);
+                if (claudeAssistantError) {
+                    errorRecords.unshift(claudeAssistantError);
                 }
                 trailingRetryRecords = isProviderRetryRecord(parsed) ? [...trailingRetryRecords, line] : [];
                 continue;
@@ -1724,6 +1810,22 @@ export function localizeGeminiIneligibleTierMessage(): string {
     );
 }
 
+/** The agent's visible reply when it is a limit notice ({@link isAgentLimitNoticeReply}), cleaned of its glyph. */
+function resolveAgentLimitNoticeReply(agentMessage: QaapAgentTurnFailureOptions['agentMessage']): string | undefined {
+    if (!agentMessage) {
+        return undefined;
+    }
+    const texts = [agentMessage.content, ...resolveAgentMessageSegments(agentMessage)
+        .map(segment => segment.type === 'text' ? segment.content : undefined)];
+    for (const text of texts) {
+        const trimmed = text?.trim();
+        if (trimmed && isAgentLimitNoticeReply(trimmed)) {
+            return trimmed.replace(LIMIT_NOTICE_LEADING_NOISE, '').trim();
+        }
+    }
+    return undefined;
+}
+
 export function resolveAgentTurnFailureMessage(
     log: string | undefined,
     options?: QaapAgentTurnFailureOptions | string,
@@ -1771,6 +1873,12 @@ export function resolveAgentTurnFailureMessage(
         if (hint && detectAgentFailureKind(hint) === kind) {
             return hint.replace(/^Error:\s*/i, '').trim();
         }
+        // A plain notice such as "⚠ Individual quota reached … Resets in 108h4m27s." has no "Error:" prefix
+        // for the hint extractor: keep the CLI's line so the card shows when the limit lifts.
+        const limitNotice = findAgentLimitNoticeWithReset([...evidence.errorRecords, ...evidence.plainLines]);
+        if (limitNotice) {
+            return limitNotice;
+        }
         return localizeAgentFailureMessage(kind);
     }
     if (kind === 'model_unavailable') {
@@ -1790,6 +1898,12 @@ export function resolveAgentTurnFailureMessage(
     }
     if (kind) {
         return localizeAgentFailureMessage(kind);
+    }
+    // Nothing in the log explains the exit, but the agent's own reply is a limit notice (the CLI printed it
+    // as its answer, then died): report the limit, never "The agent stopped unexpectedly".
+    const limitReply = resolveAgentLimitNoticeReply(resolvedOptions.agentMessage);
+    if (limitReply) {
+        return limitReply;
     }
     const failedTool = extractLastFailedToolFromMessage(resolvedOptions.agentMessage);
     const logHint = extractAgentLogFailureHint(log);

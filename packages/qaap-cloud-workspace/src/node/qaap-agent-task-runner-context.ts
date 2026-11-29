@@ -187,6 +187,8 @@ export interface QaapAgentTaskRunnerContext {
     normalizeAgentId(token: string | undefined): string | undefined;
     normalizeMentionToken(token: string): string | undefined;
     probeAgentBinOnce(agentId: string, resolveBin: () => string | undefined): boolean;
+    /** Whether an owner-less agent CLI may run as the backend itself (no privilege drop applies); optional for partial test doubles. */
+    mayRunOwnerlessAgentCliAsBackend?(): boolean;
     resolveProjectName(cwd: string): string;
 
     // ─── Concurrency / queue ────────────────────────────────────────────────
