@@ -245,5 +245,31 @@ describe('qaap project install lock', () => {
                 .and.contain('dependencies are in place').and.not.contain('bootstrap-installed');
             expect(fs.existsSync(lockPath)).to.equal(false);
         });
+
+        it('installs without the lock instead of spinning when a stale lock cannot be removed', async function (): Promise<void> {
+            if (typeof process.getuid === 'function' && process.getuid() === 0) {
+                this.skip(); // root removes anything: the unremovable case cannot be built.
+            }
+            // A stale lock another uid left behind: simulated with a read-only subdirectory rm -rf cannot empty.
+            writeLock(lockPath, '1 other-host qaaq-bg\n', 10 * 60_000);
+            const sealed = path.join(lockPath, 'sealed');
+            fs.mkdirSync(sealed);
+            fs.writeFileSync(path.join(sealed, 'f'), '');
+            const at = new Date(Date.now() - 10 * 60_000);
+            fs.utimesSync(path.join(sealed, 'f'), at, at);
+            fs.utimesSync(sealed, at, at);
+            fs.chmodSync(sealed, 0o555);
+            fs.utimesSync(lockPath, at, at);
+            try {
+                const started = Date.now();
+                const result = await run(guardQaapInstallCommand('echo installed-anyway', 'refuse', 'qaaq-bg'), repo);
+                expect(result.code).to.equal(0);
+                expect(result.output).to.contain('could not remove the stale install lock').and.contain('installed-anyway');
+                expect(Date.now() - started).to.be.below(5_000);
+            } finally {
+                fs.chmodSync(sealed, 0o755);
+                fs.rmSync(lockPath, { recursive: true, force: true });
+            }
+        });
     });
 });

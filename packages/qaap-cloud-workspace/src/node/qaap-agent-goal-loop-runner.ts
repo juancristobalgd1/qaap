@@ -6,7 +6,7 @@
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
-import { isAgentLimitFailureText } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import { isAgentLimitFailureText, isAgentLimitNoticeReply } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import type { QaapPushNotifyRequest } from '../common/qaap-cloud-api-types';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
@@ -275,6 +275,13 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
                 return;
             }
             this.nextIteration(conversationId, loop, settlement.userMessageId, buildGoalLoopTurnFailedPrompt(loop, settlement.detail));
+            return;
+        }
+        // Some CLIs print their limit notice and exit 0 (Antigravity "Individual quota reached…"): the turn settles as
+        // completed, but verifying and iterating again would only print the same notice until the reset.
+        const limitReply = this.store.get(conversationId)?.messages.filter(message => message.role === 'agent').pop()?.content;
+        if (isAgentLimitNoticeReply(limitReply)) {
+            this.finish(conversationId, loop, 'blocked', limitReply!.trim());
             return;
         }
         loop = this.commit(conversationId, { ...loop, phase: 'verifying' });

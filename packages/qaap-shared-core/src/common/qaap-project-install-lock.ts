@@ -113,7 +113,10 @@ export function guardQaapInstallCommand(command: string, mode: 'wait' | 'refuse'
         + `__qaap_fresh="$(find "$__qaap_l" -maxdepth 1 -mmin -${QAAP_INSTALL_LOCK_STALE_MINUTES} 2>/dev/null | head -n 1)"`,
         // Stale: not refreshed lately, or its holder's pid is gone on this host (EPERM from another uid still counts as alive).
         'if [ -z "$__qaap_fresh" ] || { [ -n "$__qaap_pid" ] && [ "$__qaap_host" = "$__qaap_id" ] '
-        + '&& ! kill -0 "$__qaap_pid" 2>/dev/null && [ ! -d "/proc/$__qaap_pid" ]; }; then rm -rf "$__qaap_l"; continue; fi',
+        + '&& ! kill -0 "$__qaap_pid" 2>/dev/null && [ ! -d "/proc/$__qaap_pid" ]; }; then rm -rf "$__qaap_l" 2>/dev/null; '
+        // A stale lock another uid created may not be removable: never spin on it, install without the lock.
+        + 'if [ -d "$__qaap_l" ]; then echo "[qaap] could not remove the stale install lock $__qaap_l; installing without it" >&2; __qaap_l=; break; fi; '
+        + 'continue; fi',
         mode === 'refuse'
             ? `case "$__qaap_who" in ${busyCase} esac; exit ${QAAP_INSTALL_LOCK_BUSY_EXIT_CODE}`
             : '[ -n "$__qaap_waited" ] || echo "[qaap] Waiting for another dependency install in this project ($__qaap_who) to finish..."; '

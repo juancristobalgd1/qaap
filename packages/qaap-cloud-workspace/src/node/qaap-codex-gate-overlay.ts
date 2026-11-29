@@ -276,7 +276,10 @@ export class QaapCodexGateOverlayBuilder {
         if (status !== 'trusted') {
             throw new Error(`Codex does not trust the Qaap safety hook (${status}, codex ${version}); refusing to run Codex without the gate.`);
         }
-        this.verifiedVersions.add(version);
+        // An unknown version (the probe failed) must not stand for every future codex: verify again next time.
+        if (version !== 'unknown') {
+            this.verifiedVersions.add(version);
+        }
     }
 
     /**
