@@ -191,6 +191,10 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
             fingerprintWorktree: t => ctx.captureWorktreeFingerprint(t.cwd),
             runAgentVerificationFixTurn: (t, e, c, r, a, sa, sp) => ctx.runAgentVerificationFixTurn(t, e, c, r, a, sa, sp),
             summarizeVerificationFailure: (c, r) => ctx.summarizeVerificationFailure(c, r),
+            onFlakyVerification: (t, command) => ctx.appendAndFireOutput(
+                t.id,
+                `\n[qaap] ${command} failed, then passed on an identical rerun: treated as a flaky test, not as a failure of this task.\n`,
+            ),
             listWorktreeChanges: t => ctx.listWorktreeChanges(t.cwd),
             revertWorktreeChanges: (t, changes) => revertOutOfScopeChangesExtracted(ctx, t, changes),
             onVerificationPhase: (t, phase) => setTaskVerificationPhaseExtracted(ctx, t.id, phase),
