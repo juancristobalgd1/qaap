@@ -171,6 +171,13 @@ export interface PersistedEntry {
     readonly selectedAppPath?: string;
     /** Primary port observed on the most recent successful run, used to label the resume action. */
     readonly lastPort?: number;
+    /**
+     * Set while the dev preview runs. A backend restart kills the server, so the next load restarts it once.
+     * Cleared when the user stops or dismisses the preview, or when the app itself fails.
+     */
+    readonly resumeOnRestore?: boolean;
+    /** Epoch ms when the preview last entered `running`; a resume older than 24 h is not attempted. */
+    readonly runningSince?: number;
 }
 
 /**

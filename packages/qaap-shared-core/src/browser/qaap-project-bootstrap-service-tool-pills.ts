@@ -363,6 +363,8 @@ export function setPhaseExtracted(ctx: QaapProjectBootstrapServiceContext, phase
             ctx._previewWaitTimedOut = false;
         } else if (phase === 'run-failed') {
             ctx._previewReadiness = 'failed';
+            // The app failed on its own: restarting it after a reload would only fail again.
+            clearPreviewResumeExtracted(ctx);
         }
         if (phase === 'running') {
             // Several preview surfaces can report the same ready URL concurrently. Do not keep
@@ -450,14 +452,43 @@ export function persistPhaseExtracted(ctx: QaapProjectBootstrapServiceContext, p
             return;
         }
         const all = ctx.readAllPersisted();
+        const root = descriptor.rootUri.toString();
+        const previous = all[root];
+        // Entering `running` arms the one-time resume; ordinary transitions keep the armed flag, so
+        // the first `ready-to-run` after a restore does not disarm it. Only stop/dismiss/app failure clear it.
+        const resumeOnRestore = phase === 'running' || previous?.resumeOnRestore === true;
         const next: PersistedEntry = {
-            root: descriptor.rootUri.toString(),
+            root,
             phase,
             name: descriptor.name,
             selectedAppPath: (selectedApp ?? ctx._selectedApp)?.relativePath,
             lastPort: ctx._lastPort,
+            ...(resumeOnRestore
+                ? { resumeOnRestore: true, runningSince: phase === 'running' ? Date.now() : previous?.runningSince }
+                : {}),
         };
-        all[next.root] = next;
+        all[root] = next;
+        writeAllPersisted(all);
+}
+
+/** Disarms the restore-time resume (user stop/dismiss, or the app failed). The persisted phase is untouched. */
+export function clearPreviewResumeExtracted(ctx: QaapProjectBootstrapServiceContext): void {
+        const descriptor = ctx._descriptor;
+        if (!descriptor || typeof localStorage === 'undefined') {
+            return;
+        }
+        const all = readAllPersistedExtracted(ctx);
+        const root = descriptor.rootUri.toString();
+        const entry = all[root];
+        if (!entry?.resumeOnRestore) {
+            return;
+        }
+        const { resumeOnRestore: _armed, runningSince: _since, ...disarmed } = entry;
+        all[root] = disarmed;
+        writeAllPersisted(all);
+}
+
+function writeAllPersisted(all: Record<string, PersistedEntry>): void {
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
         } catch {
