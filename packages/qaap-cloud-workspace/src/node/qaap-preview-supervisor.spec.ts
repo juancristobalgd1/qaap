@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import { EventEmitter } from 'events';
 import * as sinon from 'sinon';
-import { buildQaapPreviewProcessEnv, buildQaapPreviewScriptCommand, QaapPreviewSupervisor } from './qaap-preview-supervisor';
+import { buildQaapPreviewProcessEnv, buildQaapPreviewScriptCommand, QaapPreviewSupervisor, redactQaapPreviewLogText } from './qaap-preview-supervisor';
 
 function errnoError(code: string): NodeJS.ErrnoException {
     return Object.assign(new Error(code), { code });
@@ -404,5 +404,47 @@ describe('QaapPreviewSupervisor start options (agent previews)', () => {
         expect(await supervisor.start('/wt', 4100, IDENTITY, LAUNCH)).to.equal('exited');
         expect(spawn.called).to.equal(false);
         expect(supervisor.logOf('p-agent')!.tail(5).map(line => line.text).join('\n')).to.include('sandbox-exec missing');
+    });
+    it('logs one process exited warning with the exit code and the last output line', async () => {
+        const warn = sinon.stub(console, 'warn');
+        try {
+            const child = new StreamingDevServer(61002);
+            const spawn = sinon.stub().resolves(child);
+            const supervisor = new OptionsSupervisor(spawn);
+            await supervisor.start('/repo', 4100, IDENTITY, LAUNCH, { detached: true });
+            child.stderr.emit('data', Buffer.from('\u001b[31mError: port busy token=abc123\n'));
+            child.emit('exit', 3, null);
+            child.emit('close', 3, null);
+            const calls = warn.getCalls().filter(call => call.args[0] === '[qaap-preview] process exited');
+            expect(calls).to.have.length(1);
+            const payload = calls[0].args[1];
+            expect(payload).to.include({ previewId: 'p-agent', pid: 61002, exitCode: 3, command: 'npm run start' });
+            expect(payload.signal).to.equal(undefined);
+            expect(payload.lastOutput).to.contain('Error: port busy token=<redacted>');
+            expect(payload.lastOutput).not.to.contain('abc123');
+            expect(payload.hint).to.equal(undefined);
+        } finally {
+            warn.restore();
+        }
+    });
+
+    it('adds the SIGKILL hint when a killed dev server printed nothing', async () => {
+        const warn = sinon.stub(console, 'warn');
+        try {
+            const child = new StreamingDevServer(61003);
+            const spawn = sinon.stub().resolves(child);
+            const supervisor = new OptionsSupervisor(spawn);
+            await supervisor.start('/repo', 4101, IDENTITY, LAUNCH);
+            child.emit('exit', null, 'SIGKILL');
+            const payload = warn.getCalls().find(call => call.args[0] === '[qaap-preview] process exited')!.args[1];
+            expect(payload.hint).to.equal('killed (SIGKILL): likely out of memory or killed by the supervisor');
+        } finally {
+            warn.restore();
+        }
+    });
+
+    it('redacts token, password and Authorization values from log text', () => {
+        expect(redactQaapPreviewLogText('GET /?token=abc&x=1 Authorization: Bearer abcdefghijk password=hunter2')).to.equal(
+            'GET /?token=<redacted>&x=1 Authorization: <redacted> password=<redacted>');
     });
 });
