@@ -25,7 +25,7 @@ import {
     terminalOutputNeedsInstall,
 } from './qaap-project-bootstrap-dev-errors';
 import { normalizePersistedBootstrapPhase } from '../common/qaap-project-bootstrap-phase';
-import { deferWorkspaceRefreshUntilDevRunRestsExtracted } from './qaap-project-bootstrap-service-tool-pills';
+import { clearPreviewResumeExtracted, deferWorkspaceRefreshUntilDevRunRestsExtracted } from './qaap-project-bootstrap-service-tool-pills';
 import {
     QAAP_PREVIEW_TERMINAL_KIND,
 } from './qaap-preview-terminal-lifecycle';
@@ -35,7 +35,8 @@ import {
 } from './qaap-project-bootstrap-helpers';
 import { DEV_PORT_RECOVERY_MAX_ATTEMPTS } from './qaap-project-bootstrap-service';
 import { takePreviewStartupOutputListener } from './qaap-project-bootstrap-service-activity';
-import { clearQaapPreviewDismissedByUser } from './qaap-preview-user-dismissal';
+import { clearQaapPreviewDismissedByUser, isQaapPreviewDismissedByUser } from './qaap-preview-user-dismissal';
+import type { PersistedEntry } from './qaap-project-bootstrap-service';
 import { bootstrapPreviewDismissalDirectory } from './qaap-project-bootstrap-service-timeline';
 import { wrapBootstrapInstallWithLock } from './qaap-project-bootstrap-install';
 
@@ -411,6 +412,7 @@ export function cancelActivePreviewLaunchExtracted(ctx: QaapProjectBootstrapServ
         ctx.devRunCancelledByUser = true;
         ctx.devRunGeneration++;
         ctx.installGeneration++;
+        clearPreviewResumeExtracted(ctx);
         ctx.releaseActivePreview('cancelActivePreviewLaunch');
         ctx.cancelDevPreviewFallbacks();
     ctx.cancelDevPreviewHealthMonitor();
@@ -436,6 +438,7 @@ export function skipExtracted(ctx: QaapProjectBootstrapServiceContext): void {
         if (ctx._descriptor) {
             ctx.persistPhase('dismissed');
         }
+        clearPreviewResumeExtracted(ctx);
         ctx.setPhase('dismissed');
 }
 
@@ -445,6 +448,7 @@ export function resetExtracted(ctx: QaapProjectBootstrapServiceContext): void {
         if (ctx._descriptor) {
             ctx.persistPhase(ctx._descriptor.nodeModulesPresent ? 'ready-to-run' : 'detected');
         }
+        clearPreviewResumeExtracted(ctx);
         void ctx.refreshFromCurrentWorkspace();
 }
 
@@ -561,6 +565,52 @@ function isSameRootWithLiveDevRunExtracted(ctx: QaapProjectBootstrapServiceConte
  * workspace refresh, or a settle relaunch and a poll kickoff) share one detection pass instead of
  * bumping `refreshGeneration` under each other and resolving with an unpopulated `_descriptor`.
  */
+/** A preview older than this is not resumed after a restart: it was probably left on purpose. */
+const PREVIEW_RESUME_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** Roots whose preview was already resumed in this page load, so a repeated restore never restarts it again. */
+const previewResumedRoots = new Set<string>();
+
+/**
+ * True when a preview that was running before a backend restart may be restarted now. Never installs:
+ * without `node_modules` the restore stays in `detected`. A live server found by the attach probe
+ * makes the restart unnecessary, which is checked after this gate.
+ */
+function canResumePreviewAfterRestoreExtracted(ctx: QaapProjectBootstrapServiceContext, persisted: PersistedEntry, descriptor: QaapProjectDescriptor): boolean {
+        if (persisted.resumeOnRestore !== true || !descriptor.nodeModulesPresent) {
+            return false;
+        }
+        if (persisted.runningSince === undefined || Date.now() - persisted.runningSince >= PREVIEW_RESUME_MAX_AGE_MS) {
+            return false;
+        }
+        if (persisted.selectedAppPath !== ctx._selectedApp?.relativePath) {
+            return false;
+        }
+        if (isQaapPreviewDismissedByUser(bootstrapPreviewDismissalDirectory(ctx))) {
+            return false;
+        }
+        return !previewResumedRoots.has(descriptor.rootUri.toString());
+}
+
+/** Restarts the preview once after a backend restart, unless a live server already answers on its port. */
+async function resumePreviewAfterRestoreExtracted(ctx: QaapProjectBootstrapServiceContext, descriptor: QaapProjectDescriptor, lastPort: number | undefined): Promise<void> {
+        const root = descriptor.rootUri.toString();
+        previewResumedRoots.add(root);
+        const plan = ctx.resolveDevPlan();
+        if (!plan) {
+            return;
+        }
+        const ports = lastPort !== undefined ? [lastPort] : ctx.collectProbePorts(plan);
+        if (await ctx.tryAttachToExistingServer(ports)) {
+            return;
+        }
+        // The user may have started or stopped the preview while the probe was in flight.
+        if (ctx._phase !== 'ready-to-run') {
+            return;
+        }
+        console.info('[qaap-bootstrap] resuming the preview after a restart', { root });
+        await ctx.startDevServer({ ...plan }, descriptor);
+}
+
 const inFlightRefreshByCtx = new WeakMap<QaapProjectBootstrapServiceContext, {
     readonly rootKey: string;
     readonly promise: Promise<void>;
@@ -658,6 +708,10 @@ export async function refreshFromRootExtracted(ctx: QaapProjectBootstrapServiceC
                 // (or `Install`) action instead of silently restoring a dead `running` state.
                 const restored = normalizePersistedBootstrapPhase(persisted.phase, descriptor.nodeModulesPresent);
                 ctx.setPhase(restored);
+                if (canResumePreviewAfterRestoreExtracted(ctx, persisted, descriptor)) {
+                    void resumePreviewAfterRestoreExtracted(ctx, descriptor, persisted.lastPort);
+                    return;
+                }
                 ctx.scheduleDevPreviewWarmup();
                 return;
             }
