@@ -113,6 +113,8 @@ import { QaapResearchEndpoint } from './qaap-research-endpoint';
 import { QaapResearchRunner } from './qaap-research-runner';
 import { QaapResearchStore } from './qaap-research-store';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapWorkspaceDirectoryAccessService } from './qaap-workspace-directory-access-service';
+import { QaapWorkspaceDirectoryAccess } from '@theia/qaap-shared-core/lib/node/qaap-workspace-directory-access';
 import { QaapTerminalSessionStore } from './qaap-terminal-session-store';
 import { QaapPreviewShareProxyContribution } from './qaap-preview-share-proxy';
 import { QaapWebPushService } from './qaap-web-push-service';
@@ -323,6 +325,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapTaskSandboxBrokerClient);
     bind(QaapTenantSpawnService).toSelf().inSingletonScope();
     bind(QaapTenantProcessExecutor).toService(QaapTenantSpawnService);
+    bind(QaapWorkspaceDirectoryAccessService).toSelf().inSingletonScope();
+    bind(QaapWorkspaceDirectoryAccess).toService(QaapWorkspaceDirectoryAccessService);
     bindRootContributionProvider(bind, QaapJobFunctionContribution);
     bind(QaapJobFunctionRegistry).toSelf().inSingletonScope();
     bind(QaapBuiltinJobFunctions).toSelf().inSingletonScope();

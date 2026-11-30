@@ -1492,3 +1492,82 @@ describe('QaapTenantSpawnService root launch resolution', () => {
         expect(svc.launchFile('qaap-planted-helper', env)).to.equal('qaap-planted-helper');
     });
 });
+
+describe('QaapTenantSpawnService.grantAgentWorkspaceDirectories (directories created after the sweep)', () => {
+    const envKeys = [
+        'QAAP_CLOUD_MODE', 'QAAP_TENANT_CONTAINER_ISOLATION', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_AGENT_UID', 'QAAP_AGENT_GID',
+        'QAAP_AGENT_UID_PER_USER', 'QAAP_REPOS_ROOT', 'QAAP_TENANT_AGENT_ACCESS',
+    ] as const;
+    const saved: Partial<Record<typeof envKeys[number], string | undefined>> = {};
+    let reposRoot: string;
+    let localDir: string;
+    let target: string;
+
+    beforeEach(() => {
+        for (const key of envKeys) {
+            saved[key] = process.env[key];
+        }
+        reposRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-tenant-dir-grant-'));
+        localDir = path.join(reposRoot, 'users', 'alice', 'local');
+        target = path.join(localDir, 'my-app');
+        fs.mkdirSync(target, { recursive: true });
+        process.env.QAAP_CLOUD_MODE = 'local';
+        process.env.QAAP_TENANT_CONTAINER_ISOLATION = '0';
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        process.env.QAAP_AGENT_UID = '1001';
+        process.env.QAAP_AGENT_GID = '1001';
+        process.env.QAAP_AGENT_UID_PER_USER = '0';
+        process.env.QAAP_REPOS_ROOT = reposRoot;
+        delete process.env.QAAP_TENANT_AGENT_ACCESS;
+    });
+
+    afterEach(() => {
+        for (const key of envKeys) {
+            const value = saved[key];
+            if (value === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = value;
+            }
+        }
+        fs.rmSync(reposRoot, { recursive: true, force: true });
+    });
+
+    it('ACL mode grants both directories in one setfacl with a default ACL for new children', () => {
+        const service = new TenantBackendAclTestService();
+        service.grantAgentWorkspaceDirectories(localDir, [localDir, target]);
+        expect(service.commands).to.deep.equal([
+            { file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx', localDir, target] },
+        ]);
+    });
+
+    it('group mode changes the group without following links, then sets g+rwxs on both directories', () => {
+        process.env.QAAP_TENANT_AGENT_ACCESS = 'group';
+        const service = new TenantBackendAclTestService();
+        service.grantAgentWorkspaceDirectories(localDir, [localDir, target]);
+        expect(service.commands).to.deep.equal([
+            { file: 'chgrp', args: ['-h', '1001', localDir, target] },
+            { file: 'chmod', args: ['g+rwxs', localDir, target] },
+        ]);
+    });
+
+    it('does nothing outside a root tenant backend (local development, not hosted)', () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '0';
+        const service = new TenantBackendAclTestService();
+        service.grantAgentWorkspaceDirectories(localDir, [localDir, target]);
+        expect(service.commands).to.deep.equal([]);
+        expect(service.isAgentWorkspaceDirectoryGrantApplicable()).to.equal(false);
+    });
+
+    it('throws with the concrete reason when the grant command fails', () => {
+        class FailingService extends TenantBackendAclTestService {
+            protected override runTenantAccessCommand(file: string, args: readonly string[]): QaapTenantAccessCommandResult {
+                this.commands.push({ file, args });
+                return { ok: false, reason: 'setfacl: Operation not supported' };
+            }
+        }
+        const service = new FailingService();
+        expect(() => service.grantAgentWorkspaceDirectories(localDir, [localDir, target]))
+            .to.throw(`Could not grant the non-root agent uid 1001 access to ${localDir}, ${target} (setfacl: Operation not supported).`);
+    });
+});
