@@ -363,9 +363,18 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
   }
 }
 
-/* The unfolded list: lives in the composer column, so it needs no transcript lift and keeps the row chrome. */
+/*
+ * The unfolded list: lives in the composer column, so it needs no transcript lift and keeps the row chrome.
+ * The floating composer is `pointer-events: none` and re-enables only its own children (pills, approval host,
+ * card), so the panel must opt back in and stack like the approval host — otherwise taps fall through to the
+ * transcript underneath and Stop cannot be clicked (prod QA, 30 Nov 2026).
+ */
 .theia-mobile-transcript-bg-jobs.theia-mod-composer-panel {
-  margin: 0 0 var(--q-space-3, 6px);
+  position: relative;
+  z-index: 12;
+  margin: 0 4px var(--q-space-3, 6px);
+  pointer-events: auto;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--theia-widget-shadow, #000) 42%, transparent);
 }
 
 .theia-mobile-transcript-bg-jobs.theia-mod-composer-panel[hidden] {
