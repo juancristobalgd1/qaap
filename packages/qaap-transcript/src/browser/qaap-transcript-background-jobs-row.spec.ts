@@ -252,6 +252,19 @@ describe('syncTranscriptBackgroundJobsRow', () => {
             expect(pillLabel(composer)).to.equal('Stopping…');
         });
 
+        it('a stopped job keeps its row ("bg-N · stopped") but loses its ⏹', () => {
+            host = createRealChatHost();
+            composer = createComposer(true);
+            syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-3', 'sleep 200', 2, 'stopped'), job('bg-4', 'sleep 300', 2)] },
+                { now: () => NOW, composerHost: composer });
+            const rows = Array.from(composer.querySelectorAll<HTMLElement>('.qaap-working-agents-popover-row'));
+            expect(rows.map(row => row.querySelector('.qaap-working-agents-popover-row-status')?.textContent)).to.deep.equal(['bg-3 · stopped', 'bg-4 · running']);
+            const stops = rows.map(row => row.querySelector<HTMLButtonElement>('.qaap-working-agents-popover-row-stop')!);
+            expect(stops.map(stop => stop.hidden)).to.deep.equal([true, false]);
+            expect(stops[0].getAttribute('aria-label')).to.equal('bg-3 · stopped');
+            expect(pillLabel(composer)).to.equal('sleep 300 · 2 min');
+        });
+
         it('creates a pills-only strip when there is no Changes row, and removes it with the last job', () => {
             host = createRealChatHost();
             composer = createComposer(false);

@@ -455,6 +455,11 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
   opacity: 1;
 }
 
+/* `.qaap-working-agents-popover-stop-one` sets display: inline-flex, which would override [hidden] on a stopped job. */
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel .qaap-working-agents-popover-row-stop[hidden] {
+  display: none;
+}
+
 .theia-mobile-transcript-bg-jobs.theia-mod-composer-panel .qaap-working-agents-popover-row-stop:disabled {
   cursor: default;
   opacity: 0.55;
