@@ -73,7 +73,7 @@ describe('QaapAgentConversationEndpoint create idempotency', () => {
                 create: async (cwd: string) => { await Promise.resolve(); return { worktreePath: `${cwd}/.wt`, branch: 'qaap/wt' }; },
             },
             auth: fakeAuth(),
-            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'alice-token' } }),
         });
         return {
             endpoint,
@@ -109,7 +109,7 @@ describe('QaapAgentConversationEndpoint create idempotency', () => {
         await call(h.endpoint, { ...base, clientRequestId: 'req-A' }, fakeRes());
         Object.assign(h.endpoint, {
             auth: fakeAuth({ kind: 'authenticated', userLogin: 'bob' }),
-            requireAuth: () => ({ kind: 'authenticated', userLogin: 'bob' }),
+            requireAuth: () => ({ kind: 'authenticated', userLogin: 'bob', session: { accessToken: 'bob-token' } }),
         });
         const res = fakeRes();
         await call(h.endpoint, { ...base, clientRequestId: 'req-A' }, res);
@@ -222,7 +222,7 @@ describe('QaapAgentConversationEndpoint create isolation', () => {
         /** Threads that already have a queued or running turn. */
         active?: Array<{ cwd: string; parallelBaseCwd?: string; ownerLogin?: string }>;
         notGit?: boolean;
-    } = {}): { endpoint: QaapAgentConversationEndpoint; worktreeCreates: string[] } {
+    } = {}): { endpoint: QaapAgentConversationEndpoint; worktreeCreates: string[]; worktreeBases: (string | undefined)[] } {
         const conversations = new Map<string, Record<string, unknown>>();
         const activeIds = new Set<string>();
         (options.active ?? []).forEach((conv, index) => {
@@ -232,6 +232,7 @@ describe('QaapAgentConversationEndpoint create isolation', () => {
         });
         conversations.set('idle', { id: 'idle', cwd: repo, ownerLogin: 'alice', status: 'settled' });
         const worktreeCreates: string[] = [];
+        const worktreeBases: (string | undefined)[] = [];
         let created = 0;
         const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
         Object.assign(endpoint, {
@@ -256,19 +257,20 @@ describe('QaapAgentConversationEndpoint create isolation', () => {
                 },
             },
             worktrees: {
-                create: async (cwd: string) => {
+                create: async (cwd: string, _login: string, base?: { ref?: string }) => {
                     await Promise.resolve();
                     if (options.notGit) {
                         throw new Error('Worktree tasks need the project to be a git repository.');
                     }
                     worktreeCreates.push(cwd);
+                    worktreeBases.push(base?.ref);
                     return { worktreePath: `${cwd}-wt-${worktreeCreates.length}`, branch: `qaap/worktree/${worktreeCreates.length}` };
                 },
             },
             auth: fakeAuth(),
-            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'alice-token' } }),
         });
-        return { endpoint, worktreeCreates };
+        return { endpoint, worktreeCreates, worktreeBases };
     }
 
     async function create(
@@ -320,6 +322,14 @@ describe('QaapAgentConversationEndpoint create isolation', () => {
     it('"worktree" always isolates', async () => {
         const h = build();
         expect(isolated((await create(h.endpoint, { isolation: 'worktree' })).conv)).to.equal(true);
+    });
+
+    it('creates a worktree from the selected base', async () => {
+        const h = build();
+        const { status, conv } = await create(h.endpoint, { baseRef: 'release/next' });
+        expect(status).to.equal(201);
+        expect(isolated(conv)).to.equal(true);
+        expect(h.worktreeBases).to.deep.equal(['release/next']);
     });
 
     it('maps the legacy worktree boolean when isolation is absent', async () => {
@@ -675,7 +685,7 @@ describe('QaapAgentConversationEndpoint live feed resume', () => {
                 ...fakeAuth(),
                 ownsWorkspacePath: (_ctx: unknown, cwd: string) => cwd.startsWith('/w/alice'),
             },
-            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'alice-token' } }),
         });
         return { endpoint, log, listeners, flushes, emit: event => { const entry = log.append(event); listeners.forEach(l => l(entry)); } };
     }
@@ -780,7 +790,7 @@ describe('QaapAgentConversationEndpoint project clone missing from disk', () => 
             cloneRecovery: {
                 resolveOwnedRepositoryCwd: async (_ctx: unknown, rawCwd: string) => { recoveredCwds.push(rawCwd); return recovered; },
             },
-            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'alice-token' } }),
         });
         return { endpoint, created, posted, recoveredCwds };
     }
@@ -868,7 +878,7 @@ describe('QaapAgentConversationEndpoint side chat parent authorization', () => {
             worktrees: { create: async (cwd: string) => ({ worktreePath: `${cwd}/.wt`, branch: 'qaap/wt' }) },
             // Ownership by workspace path, as the real guard does: alice owns only her repositories.
             auth: { ...fakeAuth(), ownsWorkspacePath: (_ctx: unknown, cwd: string) => cwd.startsWith('/workspace/repos/users/alice/') },
-            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+            requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'alice-token' } }),
         });
         return { endpoint, created };
     }

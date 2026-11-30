@@ -2120,6 +2120,31 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         });
     }
 
+    /** Imports the selected branch or current GitHub default into a task-specific ref without giving tenant git credentials. */
+    async fetchHostedTaskBase(
+        project: { owner: string; repo: string; objectsDirectory: string },
+        userLogin: string,
+        accessToken: string | undefined,
+        selectedRef: string | undefined,
+        destinationRef: string,
+    ): Promise<string> {
+        const repository = { owner: project.owner, name: project.repo };
+        const target = resolveRepositoryWorkspacePath(this.reposRoot, userLogin, project.owner, project.repo);
+        const options: QaapGitRunOptions = { deadline: Date.now() + 30_000 };
+        const haves = (await this.runGitOutput(['-C', target, 'for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes'],
+            target, options)).split('\n');
+        return this.withHostedBundle(repository, accessToken, target, { objectsDirectory: project.objectsDirectory, haves },
+            options, async (bundle, result) => {
+                const ref = selectedRef ?? (result.defaultBranch && `refs/heads/${result.defaultBranch}`);
+                if (!ref || !result.refs.includes(ref)) {
+                    throw new Error('Task base branch is unavailable on GitHub.');
+                }
+                await this.runGit(['-C', target, 'fetch', '--no-tags', '--no-write-fetch-head', `../${bundle}`, `+${ref}:${destinationRef}`],
+                    undefined, target, options);
+                return ref.slice('refs/heads/'.length);
+            });
+    }
+
     /**
      * Hosted first clone: the sealed backend-uid git writes the whole repository as a bundle, tenant
      * git clones that file into `staging` and points `origin` at GitHub. An empty GitHub repository
@@ -2154,14 +2179,14 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
      * owns the directories below the repositories root, so both the create and the remove walk them
      * from that root without following symlinks (R3-2).
      */
-    protected async withHostedBundle(
+    protected async withHostedBundle<T>(
         repository: Pick<QaapGithubRepositorySummary, 'owner' | 'name'>,
         accessToken: string | undefined,
         target: string,
         project: { objectsDirectory?: string; haves?: readonly string[] },
         options: QaapGitRunOptions,
-        use: (bundle: string, result: QaapHostedGitFetchResult) => Promise<void>,
-    ): Promise<void> {
+        use: (bundle: string, result: QaapHostedGitFetchResult) => Promise<T>,
+    ): Promise<T> {
         const parent = path.dirname(target);
         this.assertInsideReposRoot(parent);
         const bundle = `${this.cloneStagingPrefix(target)}${randomBytes(4).toString('hex')}.bundle`;
@@ -2178,7 +2203,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 timeoutMs: Math.max(1, this.resolveGitDeadline(options.deadline, options.operationTimeoutMs) - Date.now()),
                 onStderr: options.onStderr,
             });
-            await use(bundle, result);
+            return await use(bundle, result);
         } finally {
             await this.hostedFetch.removeBundle(this.reposRoot, bundleFile);
         }

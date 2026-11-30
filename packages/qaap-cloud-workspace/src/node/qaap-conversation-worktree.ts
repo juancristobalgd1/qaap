@@ -4,6 +4,10 @@
 // *****************************************************************************
 
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { nls } from '@theia/core/lib/common/nls';
+import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-endpoint';
+import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { randomUUID } from 'crypto';
@@ -14,6 +18,7 @@ import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import { QaapNeutralGit } from './qaap-neutral-git';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
+import type { QaapPreviewVersion } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import type { QaapApplyConversationWorktreeResponse } from '../common/qaap-agent-conversation';
 
 const execFileAsync = promisify(execFile);
@@ -23,7 +28,7 @@ const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 export interface QaapConversationWorktree {
     /** Absolute path of the new worktree — used as the conversation's cwd. */
     readonly worktreePath: string;
-    /** Branch backing the worktree (created off HEAD of the base repository). */
+    /** Branch backing the worktree, created at the resolved task base. */
     readonly branch: string;
 }
 
@@ -46,7 +51,7 @@ export type QaapConversationWorktreeApplyResult = QaapApplyConversationWorktreeR
  * Provisions isolated git worktrees for single conversations started from the composer's
  * "New Worktree" destination. Worktrees live under the OS
  * temp dir so they never pollute the repository's status, each on a fresh `qaap/worktree/*`
- * branch cut from HEAD.
+ * branch.
  */
 @injectable()
 export class QaapConversationWorktreeService {
@@ -58,7 +63,22 @@ export class QaapConversationWorktreeService {
     @inject(QaapHostedWorktreeRegistry) @optional()
     protected readonly worktreeRegistry: QaapHostedWorktreeRegistry | undefined;
 
-    async create(baseCwd: string, ownerLogin?: string): Promise<QaapConversationWorktree> {
+    @inject(QaapHostedProjectResolver) @optional()
+    protected readonly hostedProjects: QaapHostedProjectResolver | undefined;
+
+    @inject(QaapGithubOauthEndpoint) @optional()
+    protected readonly github: QaapGithubOauthEndpoint | undefined;
+
+    async previewVersion(cwd: string): Promise<QaapPreviewVersion | undefined> {
+        const revision = (await this.git(cwd, ['rev-parse', 'HEAD'], true).catch(() => '')).trim();
+        if (!revision) {
+            return undefined;
+        }
+        const branch = await this.currentBranch(cwd, true);
+        return { revision, branch, source: 'workspace' };
+    }
+
+    async create(baseCwd: string, ownerLogin?: string, base?: { ref?: string; token?: string }): Promise<QaapConversationWorktree> {
         const cwd = path.resolve(baseCwd ?? '');
         if (!path.isAbsolute(cwd) || !this.isDirectory(cwd)) {
             throw qaapMissingCwdError(baseCwd);
@@ -67,17 +87,69 @@ export class QaapConversationWorktreeService {
         const slug = randomUUID().slice(0, 8);
         const branch = `qaap/worktree/${slug}`;
         const worktreePath = this.tenantWorktreePath(ownerLogin, slug);
-        // SEC-1/C-3: run `git worktree add` (which checks out HEAD, applying tenant-controlled
+        // SEC-1/C-3: run `git worktree add` (which checks out the base, applying tenant-controlled
         // clean/smudge filters) UNDER THE TENANT UID, so any filter/hook runs as the tenant, not root,
         // and the new worktree is tenant-owned. Provision the worktree parent tenant-owned first so the
         // dropped git can create the slug dir. No-op in dev / when uid-per-user is off (plain git).
         await this.ensureTenantContainerReady(cwd);
         this.tenantSpawn.provisionTenantDir(cwd, path.dirname(worktreePath));
-        await this.mutatingGit(cwd, ['worktree', 'add', '-b', branch, worktreePath, 'HEAD']);
+        const fetchedRef = `refs/qaap/task-base/${slug}`;
+        try {
+            const start = base ? await this.resolveTaskBase(cwd, ownerLogin, base.ref, base.token, fetchedRef) : 'HEAD';
+            await this.mutatingGit(cwd, ['worktree', 'add', '-b', branch, worktreePath, start]);
+        } finally {
+            if (base) {
+                await this.mutatingGit(cwd, ['update-ref', '-d', fetchedRef]).catch(() => undefined);
+            }
+        }
         if (ownerLogin?.trim()) {
             this.worktreeRegistry?.register(ownerLogin.trim(), cwd, worktreePath);
         }
         return { worktreePath, branch };
+    }
+
+    protected async resolveTaskBase(cwd: string, login: string | undefined, selection: string | undefined,
+        token: string | undefined, fetchedRef: string): Promise<string> {
+        const selected = selection?.trim();
+        const resolve = async (ref: string): Promise<string> =>
+            (await this.git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
+        if (selected === 'HEAD' || selected?.startsWith('refs/heads/') || (selected && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(selected))) {
+            return resolve(selected).catch(() => {
+                throw new Error(nls.localize('qaap/taskBase/missingCommit', 'The selected task base does not exist in this checkout.'));
+            });
+        }
+        const remoteBranch = selected ? `refs/heads/${selected}` : undefined;
+        if (remoteBranch) {
+            await this.git(cwd, ['check-ref-format', remoteBranch]).catch(() => {
+                throw new Error(nls.localize('qaap/taskBase/invalidBranch', 'Enter a valid Git branch name for the task base.'));
+            });
+        }
+        try {
+            const project = isQaapHostedEnvironment()
+                ? await this.hostedProjects?.resolve(login, cwd, (dir, args) => this.git(dir, args))
+                : undefined;
+            if (project && login) {
+                if (!this.github) {
+                    throw new Error('Hosted Git fetch is unavailable.');
+                }
+                await this.github.fetchHostedTaskBase(project, login, token, remoteBranch, fetchedRef);
+            } else {
+                const remotes = (await this.git(cwd, ['remote'])).trim().split('\n').filter(Boolean);
+                const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined;
+                if (!remote) {
+                    if (remotes.length > 1) {
+                        throw new Error('No primary remote');
+                    }
+                    return await resolve(remoteBranch ?? 'HEAD');
+                }
+                await this.mutatingGit(cwd, ['fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '--', remote,
+                    `+${remoteBranch ?? 'HEAD'}:${fetchedRef}`], false, 30_000);
+            }
+            return await resolve(fetchedRef);
+        } catch {
+            throw new Error(nls.localize('qaap/taskBase/unavailable',
+                'Could not resolve the latest task base. Check the Git remote or choose an available local branch or commit.'));
+        }
     }
 
     /**
@@ -271,9 +343,9 @@ export class QaapConversationWorktreeService {
     }
 
     /** Run a MUTATING git over the tenant repo under the tenant uid (setpriv). See QaapTenantSpawnService. */
-    protected async mutatingGit(cwd: string, args: string[], neutral = false): Promise<string> {
+    protected async mutatingGit(cwd: string, args: string[], neutral = false, timeout?: number): Promise<string> {
         const { file, args: argv, env } = this.neutralInvocation(cwd, args, neutral);
-        const { stdout } = await execFileAsync(file, argv, { maxBuffer: GIT_MAX_BUFFER, ...(env ? { env } : {}) });
+        const { stdout } = await execFileAsync(file, argv, { maxBuffer: GIT_MAX_BUFFER, timeout, ...(env ? { env } : {}) });
         return stdout;
     }
 

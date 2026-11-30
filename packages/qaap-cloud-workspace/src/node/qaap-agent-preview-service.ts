@@ -25,6 +25,7 @@ import {
     type QaapPreviewSnapshotRequest,
     type QaapPreviewStartRequest,
     type QaapPreviewStatusRequest,
+    type QaapPreviewVersion,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import {
@@ -53,6 +54,7 @@ import {
     detectQaapPreviewPackageManager,
     type QaapPreviewSupervisorLaunch,
 } from './qaap-preview-supervisor';
+import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapTaskSandboxService } from './qaap-task-sandbox';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
@@ -106,6 +108,8 @@ interface QaapAgentPreviewEntry {
     readonly plan: QaapAgentPreviewPlan;
     readonly taskCwd: string;
     readonly ownership: 'agent' | 'user';
+    /** Git revision the preview runs, when the project is a repository. */
+    readonly version?: QaapPreviewVersion;
     port: number;
     status: QaapAgentPreviewStatus;
     startedAt: number;
@@ -194,6 +198,9 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
 
     @inject(QaapTaskSandboxService) @optional()
     protected readonly taskSandbox?: QaapTaskSandboxService;
+
+    @inject(QaapConversationWorktreeService) @optional()
+    protected readonly worktrees?: QaapConversationWorktreeService;
 
     @inject(QaapPreviewPageInspector)
     protected readonly inspector: QaapPreviewPageInspector;
@@ -489,6 +496,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         this.supervisor.stop(identity.previewId);
         this.registry.releasePreview(identity.previewId, caller.ownerLogin);
         const now = this.now();
+        const version = await this.worktrees?.previewVersion(plan.runDir);
         const entry: QaapAgentPreviewEntry = {
             key: this.keyOf(caller),
             ownerLogin: caller.ownerLogin,
@@ -497,6 +505,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             plan,
             taskCwd: caller.cwd,
             ownership: caller.ownership,
+            version,
             port: 0,
             status: 'starting',
             startedAt: now,
@@ -729,6 +738,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
                 ownerLogin: caller.ownerLogin,
                 conversationId: caller.conversationId,
                 identity: { ...record, previewId: record.previewId },
+                version: await this.worktrees?.previewVersion(record.root),
                 plan: { runDir: record.root, command: '', args: [], preferredPort: record.port, readyPath: '/', signature: `user:${record.previewId}` },
                 taskCwd: caller.cwd,
                 ownership: 'user',
@@ -861,6 +871,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
                 : entry.failure ? FAILURE_HINTS[entry.failure.kind] : undefined;
         return {
             status: entry.status,
+            ...(entry.version ? { version: entry.version } : {}),
             previewId: entry.identity.previewId,
             ...(entry.status === 'ready' || entry.status === 'starting' ? { previewPath } : {}),
             ...(url ? { url } : {}),
