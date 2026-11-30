@@ -15,6 +15,7 @@ import {
     syncOpenTranscriptBackgroundJobsRow,
     syncTranscriptBackgroundJobsRow,
     transferTranscriptBackgroundJobsPillToHost,
+    TRANSCRIPT_BG_JOBS_CONTROL_CLASS,
     TRANSCRIPT_BG_JOBS_PILL_CLASS,
     TRANSCRIPT_BG_JOBS_ROW_CLASS,
 } from './qaap-transcript-background-jobs-row';
@@ -197,38 +198,58 @@ describe('syncTranscriptBackgroundJobsRow', () => {
         }
 
         const pillOf = (root: HTMLElement): HTMLButtonElement | null => root.querySelector<HTMLButtonElement>(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
-        const panelOf = (root: HTMLElement): HTMLElement | null => root.querySelector<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_ROW_CLASS}`);
+        const controlOf = (root: HTMLElement): HTMLElement | null => root.querySelector<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_CONTROL_CLASS}`);
+        const pillLabel = (root: HTMLElement): string => pillOf(root)?.querySelector('.theia-mobile-transcript-bg-jobs-pill-label')?.textContent ?? '';
 
-        it('shows one pill before View Preview, folded, and no transcript row', () => {
+        it('shows one pill control before View Preview, collapsed, and no transcript row', () => {
             host = createRealChatHost();
             composer = createComposer(true);
             syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'npm run compile', 12)] }, { now: () => NOW, composerHost: composer });
-            const pill = pillOf(composer)!;
-            expect(pill.textContent).to.equal('npm run compile · 12 min');
-            expect(pill.nextElementSibling?.className).to.equal('theia-mobile-sticky-composer-next-actions');
-            expect(pill.getAttribute('aria-expanded')).to.equal('false');
-            expect(panelOf(composer)?.hidden).to.equal(true);
+            const control = controlOf(composer)!;
+            expect(pillLabel(composer)).to.equal('npm run compile · 12 min');
+            expect(control.nextElementSibling?.className).to.equal('theia-mobile-sticky-composer-next-actions');
+            expect(pillOf(composer)?.getAttribute('aria-expanded')).to.equal('false');
+            expect(control.classList.contains('theia-mod-expanded')).to.equal(false);
             expect(host.querySelector(`.${TRANSCRIPT_BG_JOBS_ROW_CLASS}`)).to.equal(null);
         });
 
-        it('unfolds the job list with Stop below the approval card when the pill is tapped', () => {
+        it('expands in place like the Working pill: header, one row per job with ⏹, minimize and outside tap collapse it', () => {
             host = createRealChatHost();
             composer = createComposer(true);
             syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'npm install', 3), job('bg-2', 'npm test', 1)] },
                 { now: () => NOW, composerHost: composer });
-            const pill = pillOf(composer)!;
-            expect(pill.textContent).to.equal('2 background jobs · 3 min');
-            pill.click();
-            const panel = panelOf(composer)!;
-            expect(panel.hidden).to.equal(false);
-            expect(pill.getAttribute('aria-expanded')).to.equal('true');
-            const column = composer.querySelector('.theia-mobile-projects-sticky-composer-column')!;
-            expect(Array.from(column.children).map(child => child.className.split(' ')[0])).to.deep.equal([
-                'theia-mobile-sticky-composer-pending-approval-host', TRANSCRIPT_BG_JOBS_ROW_CLASS, 'theia-mobile-projects-sticky-composer-inner',
-            ]);
-            expect(panel.querySelectorAll('.theia-mod-stop')).to.have.length(2);
-            pill.click();
-            expect(panel.hidden).to.equal(true);
+            expect(pillLabel(composer)).to.equal('2 background jobs · 3 min');
+            pillOf(composer)!.click();
+            const control = controlOf(composer)!;
+            expect(control.classList.contains('theia-mod-expanded')).to.equal(true);
+            expect(control.querySelector('.qaap-working-agents-expand-clip')?.classList.contains('theia-mod-open')).to.equal(true);
+            expect(control.querySelector('.qaap-working-agents-popover-title')?.textContent).to.equal('2 in the background');
+            const rows = Array.from(control.querySelectorAll<HTMLElement>('.qaap-working-agents-popover-row'));
+            expect(rows.map(row => row.querySelector('.qaap-working-agents-popover-row-title')?.textContent)).to.deep.equal(['npm install', 'npm test']);
+            expect(rows.map(row => row.querySelector('.qaap-working-agents-popover-row-elapsed')?.textContent)).to.deep.equal(['3 min', '1 min']);
+            expect(control.querySelectorAll('.qaap-working-agents-popover-row-stop.theia-mod-stop')).to.have.length(2);
+            control.querySelector<HTMLButtonElement>('.qaap-working-agents-popover-close')!.click();
+            expect(control.classList.contains('theia-mod-expanded')).to.equal(false);
+            pillOf(composer)!.click();
+            expect(control.classList.contains('theia-mod-expanded')).to.equal(true);
+            document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+            expect(control.classList.contains('theia-mod-expanded')).to.equal(false);
+        });
+
+        it('Stop on a panel row calls stopJob and marks the row Stopping…', () => {
+            host = createRealChatHost();
+            composer = createComposer(true);
+            const calls: string[] = [];
+            syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'sleep 240', 1)] }, {
+                now: () => NOW, composerHost: composer, stopJob: async (conversationId, jobId) => { calls.push(`${conversationId}:${jobId}`); return {} as never; },
+            });
+            pillOf(composer)!.click();
+            const stop = composer.querySelector<HTMLButtonElement>('.qaap-working-agents-popover-row-stop')!;
+            stop.click();
+            expect(calls).to.deep.equal(['c1:bg-1']);
+            expect(stop.disabled).to.equal(true);
+            expect(composer.querySelector('.qaap-working-agents-popover-row-status')?.textContent).to.equal('Stopping…');
+            expect(pillLabel(composer)).to.equal('Stopping…');
         });
 
         it('creates a pills-only strip when there is no Changes row, and removes it with the last job', () => {
@@ -236,30 +257,29 @@ describe('syncTranscriptBackgroundJobsRow', () => {
             composer = createComposer(false);
             syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'npm ci', 0)] }, { now: () => NOW, composerHost: composer });
             expect(composer.querySelector('.theia-mobile-sticky-composer-changes-pill-host.theia-mod-working-only')).to.not.equal(null);
-            expect(pillOf(composer)?.textContent).to.equal('npm ci · <1 min');
+            expect(pillLabel(composer)).to.equal('npm ci · <1 min');
             syncTranscriptBackgroundJobsRow(host, { id: 'c1' }, { now: () => NOW, composerHost: composer });
-            expect(pillOf(composer)).to.equal(null);
-            expect(panelOf(composer)).to.equal(null);
+            expect(controlOf(composer)).to.equal(null);
             expect(composer.querySelector('.theia-mobile-sticky-composer-changes-pill-host')).to.equal(null);
         });
 
-        it('keeps the pill when the composer replaces its pill host', () => {
+        it('keeps the control when the composer replaces its pill host', () => {
             host = createRealChatHost();
             composer = createComposer(true);
             syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'npm run build', 2)] }, { now: () => NOW, composerHost: composer });
             const oldHost = composer.querySelector<HTMLElement>('.theia-mobile-sticky-composer-changes-pill-host')!;
             const newHost = oldHost.cloneNode(true) as HTMLElement;
-            newHost.querySelector(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}`)?.remove();
+            newHost.querySelector(`.${TRANSCRIPT_BG_JOBS_CONTROL_CLASS}`)?.remove();
             transferTranscriptBackgroundJobsPillToHost(oldHost, newHost);
             oldHost.replaceWith(newHost);
-            expect(newHost.querySelector(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}`)?.textContent).to.equal('npm run build · 2 min');
+            expect(newHost.querySelector(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}-label`)?.textContent).to.equal('npm run build · 2 min');
         });
 
         it('says Stopping… on the pill while the only job stops', () => {
             host = createRealChatHost();
             composer = createComposer(true);
             syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'sleep 120', 1, 'stopping')] }, { now: () => NOW, composerHost: composer });
-            expect(pillOf(composer)?.textContent).to.equal('Stopping…');
+            expect(pillLabel(composer)).to.equal('Stopping…');
         });
     });
 

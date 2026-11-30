@@ -38,8 +38,14 @@ export const TRANSCRIPT_BG_JOBS_REFRESH_MS = 15_000;
 export const TRANSCRIPT_BG_JOBS_PILL_CLASS = 'theia-mobile-transcript-bg-jobs-pill';
 const PILL_LABEL_CLASS = `${TRANSCRIPT_BG_JOBS_PILL_CLASS}-label`;
 const PILL_ICON_CLASS = `${TRANSCRIPT_BG_JOBS_PILL_CLASS}-icon`;
-/** The job list unfolded from the pill, mounted in the composer column. */
+/**
+ * The pill's shell in the composer strip. Like the Working control it grows in place into the job list panel
+ * (`theia-mod-expanded`), reusing the Working popover's panel / row classes so both read as one family.
+ */
+export const TRANSCRIPT_BG_JOBS_CONTROL_CLASS = 'theia-mobile-transcript-bg-jobs-control';
+/** The list element (the jobs "row") while it lives inside the composer control's panel. */
 const COMPOSER_PANEL_MOD_CLASS = 'theia-mod-composer-panel';
+const POPOVER_ROW_CLASS = 'qaap-working-agents-popover-row';
 const REAL_CHAT_CLASS = 'theia-mobile-agent-transcript-real-chat';
 const JOB_LINE_CLASS = `${TRANSCRIPT_BG_JOBS_ROW_CLASS}-job`;
 const COMPOSER_COLUMN_SELECTOR = '.theia-mobile-projects-sticky-composer-column';
@@ -78,8 +84,12 @@ interface JobsRowState {
     refreshTimer?: number;
     /** The list is unfolded from the composer pill (per conversation; folded again when the conversation changes). */
     expanded: boolean;
-    /** The pill in the composer strip while the list lives in the composer column. */
+    /** The pill in the composer strip while the list lives in the composer control. */
     pill?: HTMLButtonElement;
+    /** Shell holding the pill and the expand clip with the list panel. */
+    control?: HTMLElement;
+    /** Removes the outside-click / Escape listeners of an expanded control. */
+    disposeDismiss?: () => void;
 }
 
 const rowStates = new WeakMap<HTMLElement, JobsRowState>();
@@ -116,7 +126,7 @@ export function syncTranscriptBackgroundJobsRow(
     if (!chatMountHost && !composer) {
         return;
     }
-    const existing = (composer ? findRow(composer.column) : undefined) ?? (chatMountHost ? findRow(chatMountHost) : undefined);
+    const existing = (composer ? findComposerRow(composer) : undefined) ?? (chatMountHost ? findRow(chatMountHost) : undefined);
     const running = displayedJobs(source);
     if (!source || running.length === 0) {
         if (existing) {
@@ -157,8 +167,13 @@ export function syncTranscriptBackgroundJobsRow(
     if (composer) {
         placeInComposer(row, state, composer);
     } else if (chatMountHost) {
-        removePill(state);
-        row.classList.remove(COMPOSER_PANEL_MOD_CLASS);
+        if (row.classList.contains(COMPOSER_PANEL_MOD_CLASS)) {
+            removeControl(state);
+            row.classList.remove(COMPOSER_PANEL_MOD_CLASS, 'qaap-working-agents-popover-list');
+            row.setAttribute('role', 'status');
+            row.replaceChildren();
+            renderJobs(row, state);
+        }
         row.hidden = false;
         if (row.parentElement !== chatMountHost) {
             chatMountHost.append(row);
@@ -183,20 +198,23 @@ function resolveComposerMount(composerHost: HTMLElement | undefined): ComposerMo
     return column && inner && card ? { column, inner, card } : undefined;
 }
 
-/** Pill in the composer strip (before View Preview / Run app), list right above the composer inner (below approvals). */
+/** Control (pill + expand panel holding the list) in the composer strip, before View Preview / Run app. */
 function placeInComposer(row: HTMLElement, state: JobsRowState, composer: ComposerMount): void {
-    row.classList.add(COMPOSER_PANEL_MOD_CLASS);
-    row.hidden = !state.expanded;
-    if (row.parentElement !== composer.column || row.nextElementSibling !== composer.inner) {
-        composer.column.insertBefore(row, composer.inner);
+    if (!row.classList.contains(COMPOSER_PANEL_MOD_CLASS)) {
+        // Lines were built for the transcript row: rebuild them in the popover-row shape.
+        row.replaceChildren();
+        row.classList.add(COMPOSER_PANEL_MOD_CLASS, 'qaap-working-agents-popover-list');
+        row.setAttribute('role', 'list');
+        renderJobs(row, state);
     }
+    row.hidden = false;
+    const control = state.control ?? createControl(row, state);
+    state.control = control;
+    renderPill(state.pill!, state);
+    applyExpanded(row, state);
     const pillRow = ensureComposerPillRow(composer);
-    const pill = state.pill ?? createPill(row);
-    state.pill = pill;
-    renderPill(pill, state);
-    if (pill.parentElement !== pillRow) {
-        const nextActions = pillRow.querySelector(':scope > .theia-mobile-sticky-composer-next-actions');
-        pillRow.insertBefore(pill, nextActions);
+    if (control.parentElement !== pillRow) {
+        pillRow.insertBefore(control, pillRow.querySelector(':scope > .theia-mobile-sticky-composer-next-actions'));
     }
 }
 
@@ -231,8 +249,12 @@ function ensureComposerPillRow(composer: ComposerMount): HTMLElement {
     return pillRow;
 }
 
-function createPill(row: HTMLElement): HTMLButtonElement {
+/** Shell > [pill, expand clip > inner > panel > (header: title + minimize, list)] — the Working control's anatomy. */
+function createControl(row: HTMLElement, state: JobsRowState): HTMLElement {
     const doc = row.ownerDocument;
+    const control = doc.createElement('div');
+    control.className = TRANSCRIPT_BG_JOBS_CONTROL_CLASS;
+
     const pill = doc.createElement('button');
     pill.type = 'button';
     pill.className = TRANSCRIPT_BG_JOBS_PILL_CLASS;
@@ -246,16 +268,92 @@ function createPill(row: HTMLElement): HTMLButtonElement {
     chevron.className = `codicon codicon-chevron-up ${TRANSCRIPT_BG_JOBS_PILL_CLASS}-chevron`;
     chevron.setAttribute('aria-hidden', 'true');
     pill.append(icon, label, chevron);
-    pill.addEventListener('click', () => {
-        const state = rowStates.get(row);
-        if (!state) {
-            return;
-        }
-        state.expanded = !state.expanded;
-        row.hidden = !state.expanded;
-        renderPill(pill, state);
+    pill.addEventListener('click', () => setExpanded(row, true));
+
+    const clip = doc.createElement('div');
+    clip.className = 'qaap-working-agents-expand-clip';
+    clip.setAttribute('role', 'dialog');
+    const inner = doc.createElement('div');
+    inner.className = 'qaap-working-agents-expand-inner';
+    const panel = doc.createElement('div');
+    panel.className = 'qaap-working-agents-popover-panel';
+    const header = doc.createElement('div');
+    header.className = 'qaap-working-agents-popover-header';
+    const title = doc.createElement('span');
+    title.className = `qaap-working-agents-popover-title ${TRANSCRIPT_BG_JOBS_CONTROL_CLASS}-title`;
+    const actions = doc.createElement('div');
+    actions.className = 'qaap-working-agents-popover-actions';
+    const minimize = doc.createElement('button');
+    minimize.type = 'button';
+    minimize.className = 'qaap-working-agents-popover-close';
+    minimize.title = nls.localize('qaap/workHubChrome/workingMinimize', 'Minimize');
+    minimize.setAttribute('aria-label', minimize.title);
+    minimize.innerHTML = '<span class="codicon codicon-chevron-down" aria-hidden="true"></span>';
+    minimize.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        setExpanded(row, false);
+        pill.focus();
     });
-    return pill;
+    actions.append(minimize);
+    header.append(title, actions);
+    panel.append(header, row);
+    inner.append(panel);
+    clip.append(inner);
+    control.append(pill, clip);
+    state.pill = pill;
+    return control;
+}
+
+function setExpanded(row: HTMLElement, expanded: boolean): void {
+    const state = rowStates.get(row);
+    if (!state || state.expanded === expanded) {
+        return;
+    }
+    state.expanded = expanded;
+    applyExpanded(row, state);
+    if (state.pill) {
+        renderPill(state.pill, state);
+    }
+}
+
+function applyExpanded(row: HTMLElement, state: JobsRowState): void {
+    const control = state.control;
+    if (!control) {
+        return;
+    }
+    control.classList.toggle('theia-mod-expanded', state.expanded);
+    control.querySelector('.qaap-working-agents-expand-clip')?.classList.toggle('theia-mod-open', state.expanded);
+    if (state.expanded && !state.disposeDismiss) {
+        state.disposeDismiss = wireDismiss(row, control);
+    } else if (!state.expanded && state.disposeDismiss) {
+        state.disposeDismiss();
+        state.disposeDismiss = undefined;
+    }
+}
+
+/** Like the Working panel: a tap outside the control or Escape minimizes it. */
+function wireDismiss(row: HTMLElement, control: HTMLElement): () => void {
+    const doc = control.ownerDocument;
+    const onPointerDown = (event: Event): void => {
+        const target = event.target;
+        if (control.isConnected && target instanceof Node && !control.contains(target)) {
+            setExpanded(row, false);
+        }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === 'Escape' && control.isConnected) {
+            event.preventDefault();
+            setExpanded(row, false);
+            rowStates.get(row)?.pill?.focus();
+        }
+    };
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('keydown', onKeyDown, true);
+    return () => {
+        doc.removeEventListener('pointerdown', onPointerDown, true);
+        doc.removeEventListener('keydown', onKeyDown, true);
+    };
 }
 
 /** `⟳ npm run compile · 12 min` for one job, `⟳ 2 background jobs · 12 min` for several (oldest elapsed). */
@@ -290,39 +388,50 @@ function renderPill(pill: HTMLButtonElement, state: JobsRowState): void {
         icon.className = iconClass;
     }
     pill.setAttribute('aria-expanded', state.expanded ? 'true' : 'false');
-    pill.classList.toggle('theia-mod-expanded', state.expanded);
-    const aria = state.expanded
-        ? nls.localize('qaap/backgroundJobs/pillHideAria', 'Hide background jobs: {0}', text)
-        : nls.localize('qaap/backgroundJobs/pillShowAria', 'Show background jobs: {0}', text);
+    const aria = nls.localize('qaap/backgroundJobs/pillShowAria', 'Show background jobs: {0}', text);
     pill.setAttribute('aria-label', aria);
     pill.title = active.length === 1 ? active[0].command : aria;
+    const title = state.control?.querySelector<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_CONTROL_CLASS}-title`);
+    const titleText = active.length === 0
+        ? nls.localize('qaap/backgroundJobs/panelTitleStopped', 'Background jobs')
+        : nls.localize('qaap/backgroundJobs/panelTitle', '{0} in the background', String(active.length));
+    if (title && title.textContent !== titleText) {
+        title.textContent = titleText;
+    }
+    state.control?.querySelector('.qaap-working-agents-expand-clip')?.setAttribute('aria-label', titleText);
 }
 
-function removePill(state: JobsRowState | undefined): void {
-    const pill = state?.pill;
-    if (!pill) {
+function removeControl(state: JobsRowState | undefined): void {
+    if (!state) {
         return;
     }
+    state.disposeDismiss?.();
+    state.disposeDismiss = undefined;
+    const control = state.control;
+    state.control = undefined;
     state.pill = undefined;
-    const host = pill.closest<HTMLElement>(`.${PILL_HOST_CLASS}.${PILLS_ONLY_HOST_CLASS}`);
-    pill.remove();
-    // A pills-only host this pill alone kept alive goes too (the composer prunes it the same way for Step / Goal).
+    if (!control) {
+        return;
+    }
+    const host = control.closest<HTMLElement>(`.${PILL_HOST_CLASS}.${PILLS_ONLY_HOST_CLASS}`);
+    control.remove();
+    // A pills-only host this control alone kept alive goes too (the composer prunes it the same way for Step / Goal).
     if (host && !host.querySelector(`.${PILL_ROW_CLASS} > *`)) {
         host.remove();
     }
 }
 
 /**
- * Moves the pill into a composer pill host that replaces `fromHost` (full Changes-row re-render), so the composer
- * strip never drops it between job syncs. Called by the composer next to its Step / Goal pill transfers.
+ * Moves the jobs control into a composer pill host that replaces `fromHost` (full Changes-row re-render), so the
+ * composer strip never drops it between job syncs. Called by the composer next to its Step / Goal pill transfers.
  */
 export function transferTranscriptBackgroundJobsPillToHost(fromHost: HTMLElement, toHost: HTMLElement): void {
-    const pill = fromHost.querySelector<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
+    const control = fromHost.querySelector<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_CONTROL_CLASS}`);
     const toRow = toHost.querySelector<HTMLElement>(`.${PILL_ROW_CLASS}`);
-    if (!pill || !toRow) {
+    if (!control || !toRow) {
         return;
     }
-    toRow.insertBefore(pill, toRow.querySelector(':scope > .theia-mobile-sticky-composer-next-actions'));
+    toRow.insertBefore(control, toRow.querySelector(':scope > .theia-mobile-sticky-composer-next-actions'));
 }
 
 /**
@@ -357,7 +466,7 @@ export function syncOpenTranscriptBackgroundJobsRow(host: TranscriptBackgroundJo
     const hasRunning = displayedJobs(source).length > 0;
     const composer = resolveComposerMount(host.transcriptComposerHost);
     if (composer) {
-        if (hasRunning || findRow(composer.column) || (mountHost && findRow(mountHost))) {
+        if (hasRunning || findComposerRow(composer) || (mountHost && findRow(mountHost))) {
             syncTranscriptBackgroundJobsRow(mountHost, source, { composerHost: host.transcriptComposerHost });
         }
         return;
@@ -391,14 +500,19 @@ function renderJobs(row: HTMLElement, state: JobsRowState): void {
     }
     for (const job of state.jobs) {
         let line = row.querySelector<HTMLElement>(`:scope > .${JOB_LINE_CLASS}[data-job-id="${job.id}"]`);
+        const popover = row.classList.contains(COMPOSER_PANEL_MOD_CLASS);
         if (!line) {
-            line = createJobLine(doc, job.id);
+            line = popover ? createPopoverJobLine(doc, job.id) : createJobLine(doc, job.id);
             row.append(line);
         }
         const phase = job.state === 'stopped'
             ? 'stopped'
             : job.state === 'stopping' || state.stopping.has(`${state.conversationId}:${job.id}`) ? 'stopping' : 'running';
-        renderJobLine(line, job, phase, now);
+        if (popover) {
+            renderPopoverJobLine(line, job, phase, now);
+        } else {
+            renderJobLine(line, job, phase, now);
+        }
     }
     if (state.pill) {
         renderPill(state.pill, state);
@@ -437,6 +551,81 @@ function renderJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: 'r
             ? nls.localize('qaap/backgroundJobs/stopAria', 'Stop background job {0}', job.id)
             : buttonText);
     }
+}
+
+/** A job inside the composer panel, in the Working popover's row shape: icon · command / status · elapsed · ⏹. */
+function renderPopoverJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: 'running' | 'stopping' | 'stopped', now: number): void {
+    line.dataset.phase = phase;
+    line.dataset.workingState = phase === 'stopped' ? 'done' : 'working';
+    const icon = line.querySelector<HTMLElement>(`.${JOB_LINE_CLASS}-icon`);
+    const iconClass = phase === 'stopped'
+        ? `codicon codicon-circle-slash ${JOB_LINE_CLASS}-icon qaap-working-agents-popover-row-icon`
+        : `codicon codicon-loading codicon-modifier-spin ${JOB_LINE_CLASS}-icon qaap-working-agents-popover-row-icon`;
+    if (icon && icon.className !== iconClass) {
+        icon.className = iconClass;
+    }
+    const title = line.querySelector<HTMLElement>(`.${JOB_LINE_CLASS}-label`);
+    if (title && title.textContent !== job.command) {
+        title.textContent = job.command;
+        title.title = job.command;
+    }
+    const status = line.querySelector<HTMLElement>('.qaap-working-agents-popover-row-status');
+    const statusText = phase === 'stopped'
+        ? nls.localize('qaap/backgroundJobs/rowStopped', '{0} · stopped', job.id)
+        : phase === 'stopping'
+            ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…')
+            : nls.localize('qaap/backgroundJobs/rowRunning', '{0} · running', job.id);
+    if (status && status.textContent !== statusText) {
+        status.textContent = statusText;
+    }
+    status?.classList.toggle('theia-mod-shimmer', phase !== 'stopped');
+    const elapsed = line.querySelector<HTMLElement>('.qaap-working-agents-popover-row-elapsed');
+    const elapsedText = phase === 'stopped' ? '' : formatBackgroundJobElapsed(now - job.startedAt);
+    if (elapsed && elapsed.textContent !== elapsedText) {
+        elapsed.textContent = elapsedText;
+    }
+    const button = line.querySelector<HTMLButtonElement>('.theia-mod-stop');
+    if (button) {
+        button.hidden = phase === 'stopped';
+        button.disabled = phase !== 'running';
+        button.setAttribute('aria-busy', phase === 'stopping' ? 'true' : 'false');
+        const aria = phase === 'running'
+            ? nls.localize('qaap/backgroundJobs/stopAria', 'Stop background job {0}', job.id)
+            : nls.localize('qaap/backgroundJobs/stopping', 'Stopping…');
+        button.setAttribute('aria-label', aria);
+        button.title = aria;
+    }
+}
+
+function createPopoverJobLine(doc: Document, jobId: string): HTMLElement {
+    const line = doc.createElement('div');
+    line.className = `${JOB_LINE_CLASS} ${POPOVER_ROW_CLASS}`;
+    line.setAttribute('role', 'listitem');
+    line.dataset.jobId = jobId;
+
+    const main = doc.createElement('div');
+    main.className = `qaap-working-agents-popover-row-main ${JOB_LINE_CLASS}-main`;
+    const icon = doc.createElement('span');
+    icon.className = `codicon codicon-loading codicon-modifier-spin ${JOB_LINE_CLASS}-icon qaap-working-agents-popover-row-icon`;
+    icon.setAttribute('aria-hidden', 'true');
+    const text = doc.createElement('span');
+    text.className = 'qaap-working-agents-popover-row-text';
+    const title = doc.createElement('span');
+    title.className = `qaap-working-agents-popover-row-title ${JOB_LINE_CLASS}-label`;
+    const status = doc.createElement('span');
+    status.className = 'qaap-working-agents-popover-row-status';
+    text.append(title, status);
+    const elapsed = doc.createElement('span');
+    elapsed.className = 'qaap-working-agents-popover-row-elapsed';
+    main.append(icon, text, elapsed);
+
+    const stop = doc.createElement('button');
+    stop.type = 'button';
+    stop.className = 'qaap-working-agents-popover-stop-one qaap-working-agents-popover-row-stop theia-mod-stop';
+    stop.innerHTML = '<span class="codicon codicon-debug-stop" aria-hidden="true"></span>';
+
+    line.append(main, stop);
+    return line;
 }
 
 function createRow(doc: Document): HTMLElement {
@@ -529,9 +718,14 @@ function removeRow(row: HTMLElement): void {
         row.ownerDocument.defaultView?.clearInterval(state.refreshTimer);
         state.refreshTimer = undefined;
     }
-    removePill(state);
+    removeControl(state);
     rowStates.delete(row);
     row.remove();
+}
+
+/** The job list inside the composer control (it lives in the control's expand panel, not under the column). */
+function findComposerRow(composer: ComposerMount): HTMLElement | undefined {
+    return composer.column.querySelector<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_CONTROL_CLASS} .${TRANSCRIPT_BG_JOBS_ROW_CLASS}`) ?? undefined;
 }
 
 function findRow(mountHost: HTMLElement): HTMLElement | undefined {

@@ -316,8 +316,7 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
   touch-action: manipulation;
 }
 
-.theia-mobile-transcript-bg-jobs-pill:hover,
-.theia-mobile-transcript-bg-jobs-pill.theia-mod-expanded {
+.theia-mobile-transcript-bg-jobs-pill:hover {
   background: color-mix(in srgb, var(--theia-foreground) 10%, var(--theia-editor-background));
 }
 
@@ -339,14 +338,6 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
   font-variant-numeric: tabular-nums;
 }
 
-.theia-mobile-transcript-bg-jobs-pill-chevron {
-  transition: transform 120ms ease;
-}
-
-.theia-mobile-transcript-bg-jobs-pill.theia-mod-expanded .theia-mobile-transcript-bg-jobs-pill-chevron {
-  transform: rotate(180deg);
-}
-
 @media (max-width: 767px) {
   .theia-mobile-transcript-bg-jobs-pill {
     max-width: 62vw;
@@ -357,17 +348,121 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
   .theia-mobile-transcript-bg-jobs-pill .codicon-modifier-spin {
     animation: none;
   }
+}
 
-  .theia-mobile-transcript-bg-jobs-pill-chevron {
+/*
+ * Composer control (pill + in-place expand), the Working control's mechanics: collapsed it is the pill; expanded the
+ * shell becomes the panel surface across the strip, the pill face folds away and the other pills hide. The panel
+ * itself reuses the Working popover classes (header, rows, ⏹), styled in mobile-workbench-work-hub.css.
+ */
+.theia-mobile-transcript-bg-jobs-control {
+  --qaap-working-expand-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --qaap-working-expand-duration: 280ms;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 999px;
+  box-sizing: border-box;
+  transition:
+    border-radius var(--qaap-working-expand-duration) var(--qaap-working-expand-ease),
+    background-color 200ms var(--qaap-working-expand-ease),
+    border-color 200ms var(--qaap-working-expand-ease),
+    box-shadow 220ms var(--qaap-working-expand-ease);
+}
+
+.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded {
+  flex: 1 0 100%;
+  align-self: stretch;
+  width: 100%;
+  min-width: 100%;
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 16%, transparent);
+  background: color-mix(in srgb, var(--theia-editor-background, #1e1e1e) 96%, #000);
+  box-shadow: 0 8px 28px color-mix(in srgb, #000 42%, transparent);
+  overflow: hidden;
+}
+
+.theia-mobile-transcript-bg-jobs-control > .theia-mobile-transcript-bg-jobs-pill {
+  transition:
+    opacity 160ms var(--qaap-working-expand-ease),
+    max-height var(--qaap-working-expand-duration) var(--qaap-working-expand-ease),
+    min-height var(--qaap-working-expand-duration) var(--qaap-working-expand-ease),
+    padding var(--qaap-working-expand-duration) var(--qaap-working-expand-ease);
+  max-height: 40px;
+}
+
+.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded > .theia-mobile-transcript-bg-jobs-pill {
+  opacity: 0;
+  max-height: 0;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  margin: 0;
+  border-color: transparent;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.theia-mobile-sticky-composer-activity-section:has(.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded),
+.theia-mobile-sticky-composer-changes-pill-host:has(.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded) {
+  flex: 1 1 100%;
+  align-self: stretch;
+  width: 100%;
+  min-width: 100%;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.theia-mobile-sticky-composer-changes-pill-row:has(.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded) {
+  flex-wrap: wrap;
+  min-width: 100%;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: visible;
+  align-items: stretch;
+}
+
+/* Jobs panel open: hide the rest of the strip (View Preview, Changes, Step…), like the Working panel does. */
+.theia-mobile-sticky-composer-changes-pill-row:has(.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded) > :not(.theia-mobile-transcript-bg-jobs-control) {
+  display: none;
+}
+
+.theia-mobile-sticky-composer-changes-pill-row:has(.theia-mobile-transcript-bg-jobs-control.theia-mod-expanded)::after {
+  content: none;
+}
+
+/* The job list inside the panel drops the transcript row chrome: the expanded shell is the surface. */
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel {
+  margin: 0;
+  padding: 0 4px 6px;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel .qaap-working-agents-popover-row-main {
+  cursor: default;
+}
+
+/* A job's Stop stays visible (unlike the hover-only agent Stop): it is the panel's main action. */
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel .qaap-working-agents-popover-row-stop {
+  opacity: 1;
+}
+
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel .qaap-working-agents-popover-row-stop:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theia-mobile-transcript-bg-jobs-control,
+  .theia-mobile-transcript-bg-jobs-control > .theia-mobile-transcript-bg-jobs-pill {
     transition: none;
   }
-}
-
-/* The unfolded list: lives in the composer column, so it needs no transcript lift and keeps the row chrome. */
-.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel {
-  margin: 0 0 var(--q-space-3, 6px);
-}
-
-.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel[hidden] {
-  display: none;
 }
