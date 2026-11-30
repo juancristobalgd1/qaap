@@ -28,7 +28,7 @@ import {
     transferWorkingControlToHost,
 } from './qaap-sticky-composer-working-agents-popover';
 import { ensureStickyComposerPillRow, transferGoalLoopPillToHost, transferStepPillToHost } from './qaap-sticky-composer-step-pill';
-import { TRANSCRIPT_BG_JOBS_PILL_CLASS, transferTranscriptBackgroundJobsPillToHost } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
+import { TRANSCRIPT_BG_JOBS_CONTROL_CLASS, transferTranscriptBackgroundJobsPillToHost } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 
 export function appendRunningGitActionToTranscriptExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
@@ -211,7 +211,7 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
     if (!changesPill) {
         if (existingActivityPill instanceof HTMLElement) {
             parkWorkingControlFromAncestor(existingActivityPill);
-            const backgroundJobsPill = existingActivityPill.querySelector(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
+            const backgroundJobsPill = existingActivityPill.querySelector(`.${TRANSCRIPT_BG_JOBS_CONTROL_CLASS}`);
             existingActivityPill.remove();
             if (backgroundJobsPill) {
                 // The jobs pill outlives the Changes row: move it to the pills-only strip.
