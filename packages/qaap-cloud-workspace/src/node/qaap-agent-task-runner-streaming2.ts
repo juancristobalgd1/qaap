@@ -60,6 +60,7 @@ import {
 } from '../common/qaap-agent-auto-approve';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { QAAP_PROJECT_TRUST_FLAGS_TEMPLATE_VAR, resolveAgentProjectTrustFlags } from '@theia/qaap-shared-core/lib/common/qaap-project-folder-trust';
+import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import {
     bindingFromQaiqModelSelection,
     formatQaiqProviderFlags,
@@ -248,6 +249,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             autoApprove,
             ...(request.readOnlyWorkspace || planMode ? { readOnlyWorkspace: true } : {}),
             ...(request.externalReview ? { externalReview: true } : {}),
+            ...(request.interactiveQuestions ? { interactiveQuestions: true } : {}),
             ...(request.effort ? { effort: request.effort } : {}),
             ...(ownerLogin ? { ownerLogin: ownerLogin.trim() } : {}),
             ...((request.userQuery?.trim() || prompt)
@@ -307,6 +309,7 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
             }
             : {
@@ -320,6 +323,7 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
             };
         return ctx.create(request, task.ownerLogin ?? ownerLogin);
@@ -354,6 +358,7 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
                 resumedFromTaskId: id,
             }
@@ -368,6 +373,7 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
+                interactiveQuestions: task.interactiveQuestions,
                 effort: task.effort,
                 resumedFromTaskId: id,
             };
@@ -397,7 +403,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         userQuery?: string,
         readOnlyWorkspace?: boolean,
         ownerLogin?: string,
-        effort?: QaapAgentEffortLevel,): QaapAgentCommandBuildResult {
+        effort?: QaapAgentEffortLevel,
+        interactiveQuestions?: boolean,): QaapAgentCommandBuildResult {
         const id = ctx.resolveAgentId(prompt, agentId, ownerLogin);
         const turnPrompt = ctx.stripLeadingAgentMention(prompt);
         // Fail the turn rather than send a blank message: workflow and repo context added below
@@ -415,6 +422,14 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             return { command: runnerPrompt, agentId: id };
         }
         const gitAvailable = cwd ? isInsideGitCheckout(cwd) : true;
+        // Questions reach the user only through Claude Code's stdio permission channel on an attended
+        // turn; everywhere else the prompt keeps forbidding them and the gate denies the call.
+        const agentQuestions = interactiveQuestions === true
+            && id === 'claude'
+            && !readOnlyWorkspace
+            && !!ctx.detectedAgents.get(id)
+            && resolveQaapHarnessCapabilities(id).gate === 'native-stdio'
+            && approvalPolicyId !== 'full-access';
         const previewTransport = ctx.agentPreviewToolsTransport?.(id)
             ?? (ctx.agentPreviewToolsAvailable?.(id) ? 'mcp' : 'none');
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
@@ -423,6 +438,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             {
                 gitAvailable,
                 userQuery,
+                ...(agentQuestions ? { agentQuestions: true } : {}),
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
                 ...(ctx.agentGitCliAvailable?.() ? { gitCli: true } : {}),
                 ...(ctx.agentBgCliAvailable?.(cwd) ? { bgCli: true } : {}),
@@ -536,6 +552,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 stdinPromptMode: 'qaiq-stdio',
                 agentId: id,
                 promptTempDir,
+                ...(agentQuestions ? { agentQuestions: true } : {}),
             };
         }
         if (promptTransport.kind === 'plain-stdin') {

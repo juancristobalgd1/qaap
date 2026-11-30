@@ -538,6 +538,10 @@ const BYPASS_PATHS = [
     /\\/auth(?:\\/|$)/,
     /\\/qaap(?:\\/|$)/,
     /\\/qaap-(?:github-)?oauth(?:\\/|$)/,
+    // Live previews of the user's own app (identity and legacy port routes). Their bytes change on
+    // every edit while URLs such as style.css?v=4 stay the same, so caching them here served stale
+    // images and kept another app's responses in Qaap's own cache.
+    /\\/qaap-(?:preview|dev)(?:\\/|$)/,
     /\\.hot-update\\./,
     /\\.map$/
 ];

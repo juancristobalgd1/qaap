@@ -4,12 +4,14 @@ import type { MobileProjectsTranscriptLiveUiContext } from './mobile-projects-tr
 import { nextTranscriptPreviewPollMisses } from '../common/qaap-transcript-preview-poll-backoff';
 import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import { Event as TheiaEvent } from '@theia/core/lib/common/event';
+import { nls } from '@theia/core/lib/common/nls';
 import {
     type QaapAgentConversationDTO,
     type QaapAgentMessageSegmentDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { conversationUsesInteractiveApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
 import {
+    answerAgentQuestion,
     fetchAgentApprovals,
     markAgentApprovalOptimisticallyResolved,
     unmarkAgentApprovalOptimisticallyResolved,
@@ -283,6 +285,21 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
             {
                 onApprove: () => submitDecision('approve'),
                 onReject: () => submitDecision('reject'),
+                onAnswer: async answers => {
+                    if (!pending) {
+                        return undefined;
+                    }
+                    try {
+                        const result = await answerAgentQuestion(pending.id, answers);
+                        if (result.ok || result.expired) {
+                            onSettled();
+                            return undefined;
+                        }
+                        return result.error ?? nls.localize('qaap/mobileProjects/agentQuestionSendFailed', 'Could not send your answer. Try again.');
+                    } catch {
+                        return nls.localize('qaap/mobileProjects/agentQuestionSendFailed', 'Could not send your answer. Try again.');
+                    }
+                },
             },
         );
         if (pending) {

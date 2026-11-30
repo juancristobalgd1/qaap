@@ -141,6 +141,9 @@ describe('QaapPreviewSupervisor lifecycle', () => {
         pendingCount(): number {
             return this.pendingStarts.size;
         }
+        shortenShutdownTimeouts(): void {
+            Object.assign(this, { retireTimeoutMs: 20, killTimeoutMs: 20 });
+        }
     }
 
     const LAUNCH = { command: 'node', args: ['-e', '0'] };
@@ -212,6 +215,97 @@ describe('QaapPreviewSupervisor lifecycle', () => {
         expect(await second).to.equal('starting');
         expect(spawn.calledOnce).to.equal(true);
         expect(supervisor.pendingCount()).to.equal(0);
+    });
+
+    it('start after stop waits for the stopping child to exit and spawns a fresh one', async () => {
+        const first = new FakeDevServer(52005);
+        const second = new FakeDevServer(52006);
+        const spawn = sinon.stub();
+        spawn.onFirstCall().resolves(first);
+        spawn.onSecondCall().resolves(second);
+        const supervisor = new LifecycleSupervisor(spawn);
+        await supervisor.start('/repo', 5173, IDENTITY, LAUNCH);
+        processKill.returns(true);
+        expect(supervisor.stop('p-live')).to.equal(true);
+
+        let settled = false;
+        const restarted = supervisor.start('/repo', 5173, IDENTITY, LAUNCH).then(status => {
+            settled = true;
+            return status;
+        });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(settled).to.equal(false);
+        expect(spawn.calledOnce).to.equal(true);
+
+        first.emit('exit', null, 'SIGTERM');
+
+        expect(await restarted).to.equal('starting');
+        expect(spawn.calledTwice).to.equal(true);
+        expect((supervisor.recordOf('p-live') as { child?: unknown }).child).to.equal(second);
+    });
+
+    it('start after stop kills a child that ignores SIGTERM, then spawns', async () => {
+        const first = new FakeDevServer(52007);
+        const second = new FakeDevServer(52008);
+        const spawn = sinon.stub();
+        spawn.onFirstCall().resolves(first);
+        spawn.onSecondCall().resolves(second);
+        const supervisor = new LifecycleSupervisor(spawn);
+        supervisor.shortenShutdownTimeouts();
+        await supervisor.start('/repo', 5173, IDENTITY, LAUNCH);
+        // SIGTERM is ignored; SIGKILL ends the child the way the kernel would.
+        processKill.callsFake((_pid: number, signal?: string | number): boolean => {
+            if (signal === 'SIGKILL') {
+                Object.assign(first, { signalCode: 'SIGKILL' });
+                first.emit('exit', null, 'SIGKILL');
+            }
+            return true;
+        });
+        expect(supervisor.stop('p-live')).to.equal(true);
+
+        expect(await supervisor.start('/repo', 5173, IDENTITY, LAUNCH)).to.equal('starting');
+
+        expect(processKill.calledWith(-52007, 'SIGKILL')).to.equal(true);
+        expect(spawn.calledTwice).to.equal(true);
+    });
+
+    it('refuses the restart while a child that ignores SIGKILL is still alive', async () => {
+        const first = new FakeDevServer(52009);
+        const spawn = sinon.stub().resolves(first);
+        const supervisor = new LifecycleSupervisor(spawn);
+        supervisor.shortenShutdownTimeouts();
+        await supervisor.start('/repo', 5173, IDENTITY, LAUNCH);
+        processKill.returns(true);
+        expect(supervisor.stop('p-live')).to.equal(true);
+
+        let message = '';
+        try {
+            await supervisor.start('/repo', 5173, IDENTITY, LAUNCH);
+        } catch (error) {
+            message = error instanceof Error ? error.message : String(error);
+        }
+
+        expect(message).to.equal('Preview p-live is still shutting down.');
+        expect(spawn.calledOnce).to.equal(true);
+    });
+
+    it('does not auto-restart a deliberately stopped preview, even when it dies from the stop signal', async () => {
+        const child = new FakeDevServer(52010);
+        const spawn = sinon.stub().resolves(child);
+        const supervisor = new LifecycleSupervisor(spawn);
+        await supervisor.start('/repo', 5173, IDENTITY, LAUNCH);
+        processKill.returns(true);
+        const clock = sinon.useFakeTimers();
+        try {
+            expect(supervisor.stop('p-live')).to.equal(true);
+            child.emit('exit', null, 'SIGTERM');
+            await clock.tickAsync(5000);
+
+            expect(spawn.calledOnce).to.equal(true);
+            expect(supervisor.recordOf('p-live')).to.equal(undefined);
+        } finally {
+            clock.restore();
+        }
     });
 });
 

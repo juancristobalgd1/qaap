@@ -72,6 +72,17 @@ import {
     type QaapQaiqPendingControlRequest,
 } from '../common/qaap-qaiq-stdio-approvals';
 import { findQaiqDevServerGuardDenial } from '../common/qaap-agent-dev-server-guard';
+import {
+    QAAP_AGENT_QUESTION_DISMISSED_MESSAGE,
+    QAAP_AGENT_QUESTION_MAX_PER_TURN,
+    QAAP_AGENT_QUESTION_TOOL_NAME,
+    QAAP_AGENT_QUESTION_TTL_MS,
+    QAAP_AGENT_QUESTION_UNAVAILABLE_MESSAGE,
+    agentQuestionTimeoutMessage,
+    buildAgentQuestionUpdatedInput,
+    parseAgentQuestionInput,
+    type QaapAgentQuestionAnswer,
+} from '../common/qaap-agent-question';
 import { probeReservedDevPreviewStatus } from './qaap-dev-preview-status-probe';
 import { buildLivePreviewPortHint } from '../common/qaap-agent-live-preview-port';
 import {
@@ -289,8 +300,18 @@ export function respondToApprovalPromptExtracted(ctx: QaapAgentTaskRunnerContext
             if (!entry) {
                 return false;
             }
+            const isQuestion = entry.toolName === QAAP_AGENT_QUESTION_TOOL_NAME;
+            if (isQuestion && action === 'approve') {
+                // A question is answered with its answers (respondToAgentQuestion); a bare Allow would run
+                // the tool with none and the agent would carry on as if the user had said nothing.
+                return false;
+            }
             try {
-                child.stdin.write(buildQaiqControlResponseLine(entry, action));
+                child.stdin.write(buildQaiqControlResponseLine(
+                    entry,
+                    action,
+                    isQuestion ? { denyMessage: QAAP_AGENT_QUESTION_DISMISSED_MESSAGE } : {},
+                ));
             } catch {
                 return false;
             }
@@ -381,6 +402,125 @@ export function clearQueuedApprovalTimerExtracted(ctx: QaapAgentTaskRunnerContex
                 ctx.queuedApprovalTimers.delete(taskId);
             }
         }
+}
+
+/**
+ * Decide an `AskUserQuestion` permission request: queue it for the user's answer (returns true) or
+ * deny it at once with the reason (returns false). Only an attended turn whose task carries
+ * {@link QaapAgentTask.interactiveQuestions} may ask, one open question at a time, a few per turn.
+ */
+export function queueAgentQuestionRequest(ctx: QaapAgentTaskRunnerContext, taskId: string,
+        request: QaapQaiqPendingControlRequest,
+        askedThisTurn: number,
+        logStream: Pick<fs.WriteStream, 'write'>,): boolean {
+        const task = ctx.tasks.get(taskId);
+        const parsed = parseAgentQuestionInput(request.toolInput);
+        const pending = ctx.pendingQaiqControlRequests.get(taskId) ?? [];
+        let denial: string | undefined;
+        if (task?.interactiveQuestions !== true) {
+            denial = QAAP_AGENT_QUESTION_UNAVAILABLE_MESSAGE;
+        } else if (!parsed.ok) {
+            denial = `${parsed.reason} Fix the call, or proceed with your best judgment and state the assumption.`;
+        } else if (pending.some(entry => entry.toolName === QAAP_AGENT_QUESTION_TOOL_NAME)) {
+            denial = 'Another question is already waiting for the user. Do not ask a second one; wait for that answer.';
+        } else if (askedThisTurn >= QAAP_AGENT_QUESTION_MAX_PER_TURN) {
+            denial = `You already asked the user ${QAAP_AGENT_QUESTION_MAX_PER_TURN} questions this turn. `
+                + 'Proceed with your best judgment and state the assumptions you made.';
+        }
+        ctx.observability?.recordAgentToolCommand({
+            taskId,
+            tenantLogin: task?.ownerLogin,
+            agentId: task?.agentId,
+            requestId: request.requestId,
+            toolUseId: request.toolUseId,
+            toolName: request.toolName,
+            decision: denial ? 'reject' : 'queue',
+        });
+        if (denial) {
+            logStream.write(`\n[qaap] agent question not shown: ${denial}\n`);
+            try {
+                ctx.processes.get(taskId)?.stdin?.write(buildQaiqControlResponseLine(request, 'reject', { denyMessage: denial }));
+            } catch {
+                // stdin already closed — the turn is over anyway.
+            }
+            return false;
+        }
+        pending.push(request);
+        ctx.pendingQaiqControlRequests.set(taskId, pending);
+        logStream.write('\n[qaap] the agent asked the user a question; waiting for an answer.\n');
+        scheduleAgentQuestionTimeout(ctx, taskId, request, logStream);
+        return true;
+}
+
+/** Deny an unanswered question after its TTL, with a message the model treats as "nobody answered". */
+function scheduleAgentQuestionTimeout(ctx: QaapAgentTaskRunnerContext, taskId: string,
+        request: QaapQaiqPendingControlRequest,
+        logStream: Pick<fs.WriteStream, 'write'>,): void {
+        const timers = ctx.queuedApprovalTimers.get(taskId) ?? new Map<string, NodeJS.Timeout>();
+        ctx.queuedApprovalTimers.set(taskId, timers);
+        const timer = setTimeout(() => {
+            timers.delete(request.requestId);
+            const pending = ctx.pendingQaiqControlRequests.get(taskId);
+            const index = pending?.findIndex(entry => entry.requestId === request.requestId) ?? -1;
+            if (!pending || index < 0) {
+                return;
+            }
+            pending.splice(index, 1);
+            logStream.write(`\n[qaap] the agent's question got no answer within ${Math.round(QAAP_AGENT_QUESTION_TTL_MS / 60000)} min.\n`);
+            try {
+                ctx.processes.get(taskId)?.stdin?.write(buildQaiqControlResponseLine(
+                    request,
+                    'reject',
+                    { denyMessage: agentQuestionTimeoutMessage() },
+                ));
+            } catch {
+                // stdin already closed — the turn is over anyway.
+            }
+        }, QAAP_AGENT_QUESTION_TTL_MS);
+        timer.unref?.();
+        timers.set(request.requestId, timer);
+}
+
+export type QaapAgentQuestionResponseResult =
+    | { readonly ok: true }
+    | { readonly ok: false; readonly expired?: boolean; readonly error: string };
+
+/**
+ * Send the user's answers to a pending `AskUserQuestion`. The answers are checked against the tool
+ * input the harness sent (never against anything the browser supplies), and the entry leaves the
+ * pending list before stdin is written so a second answer finds nothing to answer.
+ */
+export function respondToAgentQuestionExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string,
+        toolUseId: string | undefined,
+        answers: readonly QaapAgentQuestionAnswer[] | undefined,): QaapAgentQuestionResponseResult {
+        const child = ctx.processes.get(taskId);
+        const pending = ctx.pendingQaiqControlRequests.get(taskId);
+        const entry = pending?.length ? ctx.findPendingControlRequestEntry(pending, toolUseId) : undefined;
+        if (!child?.stdin || !pending || !entry || entry.toolName !== QAAP_AGENT_QUESTION_TOOL_NAME) {
+            return { ok: false, expired: true, error: 'This question is no longer waiting for an answer.' };
+        }
+        const built = buildAgentQuestionUpdatedInput(entry.toolInput, answers);
+        if (!built.ok) {
+            return { ok: false, error: built.reason };
+        }
+        pending.splice(pending.indexOf(entry), 1);
+        ctx.clearQueuedApprovalTimer(taskId, entry.requestId);
+        try {
+            child.stdin.write(buildQaiqControlResponseLine(entry, 'approve', { updatedInput: built.updatedInput }));
+        } catch {
+            return { ok: false, expired: true, error: 'The agent stopped before the answer could be delivered.' };
+        }
+        const task = ctx.tasks.get(taskId);
+        ctx.observability?.recordAgentToolCommand({
+            taskId,
+            tenantLogin: task?.ownerLogin,
+            agentId: task?.agentId,
+            requestId: entry.requestId,
+            toolUseId: entry.toolUseId,
+            toolName: entry.toolName,
+            decision: 'approve',
+        });
+        return { ok: true };
 }
 
 export function clearQueuedApprovalTimersExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string): void {
@@ -519,7 +659,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 const agentModel = ctx.resolveAgentModelForRequest(request, prompt, task.ownerLogin);
                 // Every agent CLI gets its own preview port in the preamble (not the one in .qaap/preview.json).
                 const livePreviewPortHint = buildLivePreviewPortHint(ctx.reservedDevPreviewPort?.(task));
-                const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir } = ctx.buildAgentCommand(
+                const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
                     prompt,
                     request.agent,
                     autoApprove,
@@ -533,6 +673,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                     task.readOnlyWorkspace,
                     task.ownerLogin,
                     request.effort,
+                    task.interactiveQuestions === true,
                 );
                 ctx.recordTaskLatencyMark(task.id, 'build_agent_command_end');
                 if (stdinPrompt) {
@@ -556,6 +697,9 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                         ? { readOnlyEnforcement: ctx.noteReadOnlyEnforcement(task.id, agentId) }
                         : {}),
                     ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
+                    // From here on the flag means "the gate will show this turn's questions": an
+                    // attended turn on a harness or policy without the stdio channel loses it.
+                    interactiveQuestions: agentQuestions === true ? true : undefined,
                 };
                 ctx.tasks.set(task.id, next);
                 void ctx.persist();
@@ -951,6 +1095,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         };
         bumpIdleTimer();
         let stdioLineBuffer = '';
+        // AskUserQuestion calls shown to the user in this turn (QAAP_AGENT_QUESTION_MAX_PER_TURN caps them).
+        let agentQuestionsAsked = 0;
         // PreToolUse hooks hold a control request while they run; "no decision" re-feeds the line.
         const preToolUseHookGate = createQaiqPreToolUseHookGate(ctx, task, logStream, line => {
             stdioLineBuffer = `${line}\n${stdioLineBuffer}`;
@@ -989,6 +1135,14 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 }
                 if (event.type === 'control-request') {
                     if (preToolUseHookGate.screen(event.request, line)) {
+                        continue;
+                    }
+                    if (event.request.toolName === QAAP_AGENT_QUESTION_TOOL_NAME) {
+                        // Never through the generic gate: an Allow there would run the tool with no answers.
+                        const queued = queueAgentQuestionRequest(ctx, task.id, event.request, agentQuestionsAsked, logStream);
+                        if (queued) {
+                            agentQuestionsAsked++;
+                        }
                         continue;
                     }
                     const previewToolsMode = delegation?.toolsets?.includes('preview')

@@ -29,6 +29,7 @@ import {
     findOutOfScopeChanges,
     isDocsOnlyVerificationScope,
     isPerFileVerificationScript,
+    isRerunnableVerificationScript,
     resolveAgentTaskChangedFilesLimit,
     type QaapWorktreeChange,
 } from '../common/qaap-verification-scope';
@@ -838,6 +839,8 @@ export interface VerifySuccessfulAgentTaskDeps {
     fingerprintWorktree?(task: QaapAgentTask): string | undefined;
     runAgentVerificationFixTurn(task: QaapAgentTask, env: NodeJS.ProcessEnv, failedCommand: string, failure: QaapGenericCommandResult, attempt: number, startedAt: number, scopePaths: readonly string[]): Promise<QaapGenericCommandResult | undefined>;
     summarizeVerificationFailure(command: string, result: QaapGenericCommandResult): string;
+    /** A test script failed and then passed on an identical rerun: reported, never attributed to the task. */
+    onFlakyVerification?(task: QaapAgentTask, command: string): void;
     /** Dirty paths in the task's checkout; `undefined` when git cannot report them (scope rules then stay off). */
     listWorktreeChanges(task: QaapAgentTask): readonly QaapWorktreeChange[] | undefined;
     /**
@@ -907,13 +910,43 @@ export async function verifySuccessfulAgentTask(
     // A script that already passed on the exact same worktree state is not run again: a fix turn
     // that changed nothing cannot have turned it red, and a full build or typecheck is costly.
     const passedOnFingerprint = new Map<string, string>();
+    // Test scripts already given their one flakiness rerun in this verification.
+    const rerunScripts = new Set<string>();
     while (deps.isTaskStillRunning(task.id) && Date.now() - startedAt < QAAP_AGENT_VERIFY_WALL_CLOCK_MS) {
         const fingerprint = deps.fingerprintWorktree?.(task);
         const pendingScripts = fingerprint === undefined
             ? scripts
             : scripts.filter(script => passedOnFingerprint.get(script) !== fingerprint);
         // CI=1: test runners (jest, react-scripts, vitest) otherwise may start in watch mode and only stop at the wall clock.
-        const failed = await deps.runVerificationScripts(task, { ...env, CI: env.CI || '1' }, pendingScripts, startedAt);
+        const verifyEnv: NodeJS.ProcessEnv = { ...env, CI: env.CI || '1' };
+        let failed = await deps.runVerificationScripts(task, verifyEnv, pendingScripts, startedAt);
+        // A red test suite gets one identical rerun before it is blamed on the task: a timing-bound
+        // test sitting at its timeout fails one run in two, and handing that to a fix turn made the
+        // agent burn its attempts (or "fix" it by pinning dependencies) on code it never touched.
+        const failedTestScript = failed && !failed.result.timedOut && failed.command.startsWith(VERIFY_NPM_RUN_PREFIX)
+            && isRerunnableVerificationScript(failed.command)
+            ? failed.command.slice(VERIFY_NPM_RUN_PREFIX.length)
+            : undefined;
+        const flakyIndex = failedTestScript ? pendingScripts.indexOf(failedTestScript) : -1;
+        if (failed && failedTestScript && flakyIndex >= 0 && !rerunScripts.has(failedTestScript)) {
+            rerunScripts.add(failedTestScript);
+            const rerun = await deps.runVerificationScripts(task, verifyEnv, [failedTestScript], startedAt);
+            if (!rerun) {
+                deps.onFlakyVerification?.(task, failed.command);
+                if (flakyIndex === pendingScripts.length - 1) {
+                    return { status: 'passed', command: failed.command, attempts };
+                }
+                if (fingerprint !== undefined) {
+                    // Everything up to and including the flaky script passed; the next pass runs
+                    // only the scripts after it, which never got their turn.
+                    for (const script of pendingScripts.slice(0, flakyIndex + 1)) {
+                        passedOnFingerprint.set(script, fingerprint);
+                    }
+                }
+                continue;
+            }
+            failed = rerun;
+        }
         if (fingerprint !== undefined) {
             // Scripts run in order and stop at the first failure: everything before it passed.
             const failedScript = failed?.command.startsWith(VERIFY_NPM_RUN_PREFIX)
