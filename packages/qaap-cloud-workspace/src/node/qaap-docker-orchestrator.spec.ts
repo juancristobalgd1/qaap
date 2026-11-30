@@ -45,6 +45,7 @@ interface QaapDockerOrchestratorTestAccess {
     tenantBackendAgentDropEnv(): string[];
     getTenantImage(): string;
     getTenantMemoryLimit(): number;
+    getTenantMemoryLimitFor(ownerLogin: string | undefined): number;
     getTenantCpuLimit(): number;
     getTenantPidsLimit(): number;
     getTenantTmpfsOptions(): string;
@@ -346,6 +347,7 @@ const ENV_KEYS = [
     'QAAP_TENANT_CPU_LIMIT',
     'QAAP_TENANT_PIDS_LIMIT',
     'QAAP_TENANT_MEMORY_LIMIT_OVERRIDES',
+    'QAAP_TENANT_PLATFORM_MEMORY_RESERVE',
     'QAAP_TENANT_CPU_LIMIT_OVERRIDES',
     'QAAP_TENANT_MEMORY_LIMIT_MAX',
     'QAAP_TENANT_CPU_LIMIT_MAX',
@@ -763,7 +765,7 @@ describe('QaapDockerOrchestrator', () => {
                     },
                 },
                 HostConfig: {
-                    Memory: orchestrator.getTenantMemoryLimit(),
+                    Memory: orchestrator.getTenantMemoryLimitFor(undefined),
                     NanoCpus: orchestrator.getTenantCpuLimit(),
                     PidsLimit: orchestrator.getTenantPidsLimit(),
                     SecurityOpt: ['no-new-privileges:true'],
@@ -825,7 +827,7 @@ describe('QaapDockerOrchestrator', () => {
 
         it('rejects a container with a higher memory limit than configured', () => {
             const orchestrator = access(new QaapDockerOrchestrator());
-            const inspect = withPatchedHostConfig(buildMatchingInspect(orchestrator), { Memory: orchestrator.getTenantMemoryLimit() + 1 });
+            const inspect = withPatchedHostConfig(buildMatchingInspect(orchestrator), { Memory: orchestrator.getTenantMemoryLimitFor(undefined) + 1 });
 
             expect(orchestrator.tenantContainerMatches(inspect, mounts, networkMode)).to.equal(false);
         });
@@ -1896,7 +1898,7 @@ describe('QaapDockerOrchestrator', () => {
             const inspect = {
                 Config: { User: orchestrator.getTenantContainerUser(), Image: orchestrator.getTenantImage(), Labels: {} },
                 HostConfig: {
-                    Memory: orchestrator.getTenantMemoryLimit(),
+                    Memory: orchestrator.getTenantMemoryLimitFor(undefined),
                     NanoCpus: orchestrator.getTenantCpuLimit(),
                     PidsLimit: orchestrator.getTenantPidsLimit(),
                     SecurityOpt: ['no-new-privileges:true'],

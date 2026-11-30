@@ -14,6 +14,13 @@
  * (default 8) and `QAAP_TENANT_PIDS_LIMIT_MAX` (default 4096), and never lower the global default:
  * the tmpfs size is validated against the default, so a smaller container could be OOM-killed by a
  * full `/tmp`.
+ *
+ * Platform reserve (product rule): the memory a plan advertises (e.g. 2 GB) is for the user's own
+ * apps. Qaap's processes inside the tenant container (the tenant backend, agent CLIs, language
+ * servers) must not eat into it, so the container gets the plan memory plus
+ * `QAAP_TENANT_PLATFORM_MEMORY_RESERVE` (`<n>[k|m|g]`, default 1g, `0` disables; see
+ * `withPlatformMemoryReserve`). An explicit `QAAP_TENANT_MEMORY_LIMIT` pin is the total container
+ * size and gets no reserve.
  */
 export const QAAP_TENANT_MEMORY_LIMIT_OVERRIDES_ENV = 'QAAP_TENANT_MEMORY_LIMIT_OVERRIDES';
 export const QAAP_TENANT_CPU_LIMIT_OVERRIDES_ENV = 'QAAP_TENANT_CPU_LIMIT_OVERRIDES';
@@ -21,6 +28,8 @@ export const QAAP_TENANT_MEMORY_LIMIT_MAX_ENV = 'QAAP_TENANT_MEMORY_LIMIT_MAX';
 export const QAAP_TENANT_CPU_LIMIT_MAX_ENV = 'QAAP_TENANT_CPU_LIMIT_MAX';
 export const QAAP_TENANT_PIDS_LIMIT_OVERRIDES_ENV = 'QAAP_TENANT_PIDS_LIMIT_OVERRIDES';
 export const QAAP_TENANT_PIDS_LIMIT_MAX_ENV = 'QAAP_TENANT_PIDS_LIMIT_MAX';
+export const QAAP_TENANT_PLATFORM_MEMORY_RESERVE_ENV = 'QAAP_TENANT_PLATFORM_MEMORY_RESERVE';
+const DEFAULT_PLATFORM_MEMORY_RESERVE = 1024 ** 3;
 const DEFAULT_MEMORY_LIMIT_MAX = 16 * 1024 ** 3;
 const DEFAULT_CPU_LIMIT_MAX = 8;
 const DEFAULT_PIDS_LIMIT_MAX = 4096;
@@ -35,6 +44,21 @@ export namespace QaapTenantResourceOverrides {
         }
         const max = parseBytes(env[QAAP_TENANT_MEMORY_LIMIT_MAX_ENV] ?? '') ?? DEFAULT_MEMORY_LIMIT_MAX;
         return Math.max(defaultBytes, Math.min(requested, max));
+    }
+
+    /**
+     * Total container memory in bytes: `userBytes` (the plan or a per-login override, for the user's
+     * apps) plus the Qaap platform reserve from `QAAP_TENANT_PLATFORM_MEMORY_RESERVE` (`<n>[k|m|g]`,
+     * default 1g). `0` disables the reserve; a malformed value falls back to the default. Product rule:
+     * Qaap's own processes in the tenant container must not consume the memory the plan advertises.
+     * Not applied to an explicit `QAAP_TENANT_MEMORY_LIMIT` pin, which is already the total size.
+     */
+    export function withPlatformMemoryReserve(userBytes: number, env: NodeJS.ProcessEnv = process.env): number {
+        const raw = env[QAAP_TENANT_PLATFORM_MEMORY_RESERVE_ENV]?.trim() ?? '';
+        if (/^0+[kmg]?$/i.test(raw)) {
+            return userBytes;
+        }
+        return userBytes + (parseBytes(raw) ?? DEFAULT_PLATFORM_MEMORY_RESERVE);
     }
 
     /** Container CPU in Docker NanoCpus for `login`, given the global default. */
