@@ -287,3 +287,87 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
     min-height: 44px;
   }
 }
+
+/*
+ * Background jobs as a composer pill (next to View Preview, same 30px pill look) that unfolds the job list above the
+ * composer (below any pending approval card, which stays on top). Requested 30 Nov 2026: the full-width row looked heavy.
+ */
+.theia-mobile-transcript-bg-jobs-pill {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.theia-mobile-transcript-bg-jobs-pill:hover,
+.theia-mobile-transcript-bg-jobs-pill.theia-mod-expanded {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, var(--theia-editor-background));
+}
+
+.theia-mobile-transcript-bg-jobs-pill:focus-visible {
+  outline: 2px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+.theia-mobile-transcript-bg-jobs-pill .codicon {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-transcript-bg-jobs-pill-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.theia-mobile-transcript-bg-jobs-pill-chevron {
+  transition: transform 120ms ease;
+}
+
+.theia-mobile-transcript-bg-jobs-pill.theia-mod-expanded .theia-mobile-transcript-bg-jobs-pill-chevron {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 767px) {
+  .theia-mobile-transcript-bg-jobs-pill {
+    max-width: 62vw;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theia-mobile-transcript-bg-jobs-pill .codicon-modifier-spin {
+    animation: none;
+  }
+
+  .theia-mobile-transcript-bg-jobs-pill-chevron {
+    transition: none;
+  }
+}
+
+/* The unfolded list: lives in the composer column, so it needs no transcript lift and keeps the row chrome. */
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel {
+  margin: 0 0 var(--q-space-3, 6px);
+}
+
+.theia-mobile-transcript-bg-jobs.theia-mod-composer-panel[hidden] {
+  display: none;
+}

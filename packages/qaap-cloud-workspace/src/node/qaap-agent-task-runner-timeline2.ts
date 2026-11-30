@@ -276,6 +276,24 @@ export function killAgentProcessTreeExtracted(ctx: QaapAgentTaskRunnerContext, c
         return escalation;
 }
 
+/**
+ * Whether a task answers permission prompts as `y`/`n` lines on its stdin (the `stdin` approval channel).
+ * Only a run that asks for approvals does; Pi and Codex ask through their gate instead. A plain stdin prompt
+ * (`opencode run`, `codex exec -`) closes stdin right after the prompt, so it can answer nothing: marking it
+ * interactive turned every running Bash into a phantom "Agent waiting — allow Bash?" card (prod, 30 Nov 2026).
+ */
+export function offersStdinApprovals(
+    autoApprove: boolean | undefined,
+    gateWiring: string | undefined,
+    stdinPromptMode: string | undefined,
+): boolean {
+    return autoApprove === false
+        && gateWiring !== 'pi-extension'
+        // Codex asks over its PreToolUse hook too; a piped stdin would make `codex exec` wait for EOF.
+        && gateWiring !== 'codex-hook'
+        && stdinPromptMode !== 'plain';
+}
+
 export function getApprovalChannelExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string): 'qaiq-stdio' | 'stdin' | 'none' {
         if (!ctx.processes.get(taskId)?.stdin) {
             return 'none';
@@ -744,10 +762,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         // What the harness is and how it reaches the gate is decided by its adapter, not by comparing ids here.
         const harnessAdapter = QAAP_HARNESS_ADAPTER_REGISTRY.get(ctx.resolveTaskAgentId(task));
         const requestedAdapter = QAAP_HARNESS_ADAPTER_REGISTRY.get(task.agentId);
-        const stdinInteractive = (task.autoApprove === false && harnessAdapter.gateWiring !== 'pi-extension'
-            // Codex asks over its PreToolUse hook too; a piped stdin would make `codex exec` wait for EOF.
-            && harnessAdapter.gateWiring !== 'codex-hook')
-            || stdinPrompt !== undefined;
+        const stdinApprovals = offersStdinApprovals(task.autoApprove, harnessAdapter.gateWiring, stdinPrompt?.mode);
+        // A stdin prompt needs piped stdio too, but piping the prompt does not make the CLI answer y/n prompts.
+        const stdinInteractive = stdinApprovals || stdinPrompt !== undefined;
         const agentModel = resolveTaskAgentModel(task);
         // A shared Theia backend must never rewrite one global CLI settings file while another
         // tenant is spawning. Hosted workers own their HOME; until the worker itself applies a
@@ -1038,7 +1055,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             return;
         }
         ctx.processes.set(task.id, child);
-        if (stdinInteractive) {
+        if (stdinApprovals) {
             ctx.stdinInteractiveTasks.add(task.id);
         }
         if (stdinPrompt !== undefined) {

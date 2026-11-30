@@ -15,6 +15,7 @@ import { applyTemplate, quoteShellArg } from './qaap-agent-task-runner-utils';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { buildTemplateVarsExtracted } from './qaap-agent-task-runner-streaming2';
+import { offersStdinApprovals } from './qaap-agent-task-runner-timeline2';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 
 const templateVarsFor = (agentId: string, trusted: boolean): Record<string, string> => buildTemplateVarsExtracted({
@@ -159,7 +160,8 @@ describe('Pi tool gate adapter', () => {
         expect(usesToolGateExtension(undefined)).to.equal(false);
         const source = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'node', 'qaap-agent-task-runner-timeline2.ts'), 'utf8');
         expect(source).to.match(/stdio: stdinInteractive \? \['pipe', 'pipe', 'pipe'\] : \['ignore', 'pipe', 'pipe'\]/);
-        expect(source).to.contain("task.autoApprove === false && harnessAdapter.gateWiring !== 'pi-extension'");
+        expect(source).to.contain('offersStdinApprovals(task.autoApprove, harnessAdapter.gateWiring, stdinPrompt?.mode)');
+        expect(offersStdinApprovals(false, 'pi-extension', undefined)).to.equal(false);
     });
 
     it('keeps plain-text Pi logs readable', () => {
