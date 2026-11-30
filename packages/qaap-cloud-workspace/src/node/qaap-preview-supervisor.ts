@@ -50,6 +50,11 @@ interface QaapPreviewProcessRecord {
     stopRequested?: boolean;
 }
 
+/** True once the child has an exit code or a signal (both stay null/undefined while it runs). */
+function isChildExited(child: ChildProcess): boolean {
+    return typeof child.exitCode === 'number' || typeof child.signalCode === 'string';
+}
+
 export interface QaapPreviewSupervisorLaunch {
     readonly command: string;
     readonly args: readonly string[];
@@ -163,10 +168,16 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
     /** Starts still spawning, per preview key: a concurrent start reuses the promise instead of a second dev server. */
     protected readonly pendingStarts = new Map<string, Promise<QaapPreviewProcessStatus>>();
     protected cleanupRegistered = false;
+    /** How long a stopping child may take to exit after SIGTERM before a restart escalates to SIGKILL. */
+    protected readonly retireTimeoutMs: number = 5000;
+    /** How long a SIGKILLed child may take to report its exit before the restart is refused. */
+    protected readonly killTimeoutMs: number = 2000;
 
     /**
      * Starts (or restarts) a dev server for `cwd` on `port`. If a supervised child is already
-     * live on that port it is returned as-is. Returns the resulting status.
+     * live on that port it is returned as-is. A child that was stopped but has not exited yet is
+     * waited for (then SIGKILLed if it ignores SIGTERM) before the fresh server is spawned, so two
+     * servers never race for the same port. Returns the resulting status.
      */
     async start(
         cwd: string,
@@ -181,7 +192,7 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
             return pending;
         }
         const existing = this.records.get(key);
-        if (existing && existing.status !== 'exited' && existing.child && existing.child.exitCode === null) {
+        if (existing && existing.status !== 'exited' && existing.child && existing.child.exitCode === null && !existing.stopRequested) {
             return existing.status;
         }
         const collision = [...this.records.values()].find(record => record.key !== key
@@ -189,10 +200,63 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
         if (collision) {
             throw new Error(`Preview port ${port} is already reserved by ${collision.identity?.previewId ?? collision.key}.`);
         }
-        const starting = this.spawnDevServer(cwd, port, existing?.autoRestartAt ?? [], identity, launch, options)
+        // A record stopped on purpose but still alive is retired first; only then is a fresh child spawned.
+        const retiring = existing?.stopRequested && existing.child ? existing : undefined;
+        const starting = this.spawnAfterRetired(key, retiring, cwd, port, existing?.autoRestartAt ?? [], identity, launch, options)
             .finally(() => this.pendingStarts.delete(key));
         this.pendingStarts.set(key, starting);
         return starting;
+    }
+
+    /**
+     * Spawns the dev server for `key` once the stopped record `retiring` (if any) has really exited. A child
+     * that ignores SIGTERM is SIGKILLed after {@link retireTimeoutMs}; if it still does not exit, the start is
+     * refused, so the new server never races the old one for its port.
+     */
+    protected async spawnAfterRetired(
+        key: string,
+        retiring: QaapPreviewProcessRecord | undefined,
+        cwd: string,
+        port: number,
+        autoRestartAt: number[],
+        identity?: QaapPreviewProcessIdentity,
+        launch?: QaapPreviewSupervisorLaunch,
+        options: QaapPreviewSupervisorStartOptions = {},
+    ): Promise<QaapPreviewProcessStatus> {
+        if (retiring?.child) {
+            const child = retiring.child;
+            if (!await this.waitForChildExit(child, this.retireTimeoutMs)) {
+                signalAgentProcessTree(child, 'SIGKILL');
+                if (!await this.waitForChildExit(child, this.killTimeoutMs)) {
+                    throw new Error(`Preview ${key} is still shutting down.`);
+                }
+            }
+            if (this.records.get(key) === retiring) {
+                this.records.delete(key);
+            }
+        }
+        return this.spawnDevServer(cwd, port, autoRestartAt, identity, launch, options);
+    }
+
+    /**
+     * Resolves true once `child` has exited, or false when it is still alive after `timeoutMs`.
+     * A child that has already exited resolves true at once.
+     */
+    protected waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+        if (isChildExited(child)) {
+            return Promise.resolve(true);
+        }
+        return new Promise<boolean>(resolve => {
+            const onExit = (): void => {
+                clearTimeout(timer);
+                resolve(true);
+            };
+            const timer = setTimeout(() => {
+                child.off('exit', onExit);
+                resolve(isChildExited(child));
+            }, timeoutMs);
+            child.once('exit', onExit);
+        });
     }
 
     /**
@@ -253,6 +317,7 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
             stderrTail: record.stderr.snapshot(),
             autoRestartAt: [...record.autoRestartAt],
             processId: record.child?.pid,
+            ...(record.stopRequested ? { stopRequested: true } : {}),
             ...(record.plan ? { launch: { command: record.plan.command, args: [...record.plan.args] } } : {}),
         };
     }
@@ -414,6 +479,10 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
     }
 
     protected maybeAutoRestart(record: QaapPreviewProcessRecord): void {
+        // Stopped on purpose (even when it died from the stop signal): never resurrect it.
+        if (record.stopRequested) {
+            return;
+        }
         // Clean exit (code 0, no signal): the user stopped it — do not resurrect.
         if (record.exitCode === 0 && !record.signal) {
             return;
@@ -430,7 +499,7 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
         record.autoRestartAt = [...history, now];
         // Small delay so a crash-on-boot app cannot busy-loop between spawns.
         setTimeout(() => {
-            if (this.records.get(record.key) === record && record.status === 'exited') {
+            if (this.records.get(record.key) === record && record.status === 'exited' && !record.stopRequested) {
                 void this.spawnDevServer(record.cwd, record.port, record.autoRestartAt, record.identity, record.launch, record.options);
             }
         }, 1500).unref?.();

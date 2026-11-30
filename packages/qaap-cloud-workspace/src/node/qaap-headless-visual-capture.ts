@@ -1083,7 +1083,7 @@ export class QaapHeadlessVisualCaptureService {
             ownerLogin: preview.ownerLogin,
         }, launch);
         const waited = await waitForQaapPreviewServer({
-            answers: () => this.probePort(port),
+            answers: () => this.isStartedServerLive(startedPreviewId, port),
             exited: () => this.supervisor.describe(startedPreviewId)?.status === 'exited',
             timeoutMs: SERVER_READY_TIMEOUT_MS,
             intervalMs: SERVER_PROBE_INTERVAL_MS,
@@ -1099,6 +1099,18 @@ export class QaapHeadlessVisualCaptureService {
         }
         this.supervisor.stop(startedPreviewId);
         return { ok: false, reason: `nothing answered on port ${port} within ${SERVER_READY_TIMEOUT_MS / 1000}s` };
+    }
+
+    /**
+     * Whether the server started for `previewId` answers on `port` while its supervised child is neither
+     * exited nor being stopped. A port that still answers during a shutdown is not a server to capture.
+     */
+    protected async isStartedServerLive(previewId: string, port: number): Promise<boolean> {
+        const snapshot = this.supervisor.describe(previewId);
+        if (snapshot?.status === 'exited' || snapshot?.stopRequested === true) {
+            return false;
+        }
+        return this.probePort(port);
     }
 
     protected probePort(port: number): Promise<boolean> {
