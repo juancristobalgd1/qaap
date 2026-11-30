@@ -591,7 +591,9 @@ function renderPopoverJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, ph
         button.setAttribute('aria-busy', phase === 'stopping' ? 'true' : 'false');
         const aria = phase === 'running'
             ? nls.localize('qaap/backgroundJobs/stopAria', 'Stop background job {0}', job.id)
-            : nls.localize('qaap/backgroundJobs/stopping', 'Stopping…');
+            : phase === 'stopping'
+                ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…')
+                : nls.localize('qaap/backgroundJobs/rowStopped', '{0} · stopped', job.id);
         button.setAttribute('aria-label', aria);
         button.title = aria;
     }
