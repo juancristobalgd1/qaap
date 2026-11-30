@@ -100,6 +100,7 @@ import {
 } from './qaap-github-workspace-jobs';
 import { qaapGitReadEnv } from './qaap-child-process-env';
 import { localProjectOwnerLogin, resolveLocalProjectWorkspacePath } from './qaap-local-project-path';
+import { QaapWorkspaceDirectoryAccess } from './qaap-workspace-directory-access';
 import { QaapAsyncRoute } from './qaap-async-route';
 import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-device-flow';
 import { readQaapGithubDeviceFlowConfig } from './qaap-github-oauth-config';
@@ -219,6 +220,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
 
     @inject(QaapHostedWorktreeRegistry) @optional()
     protected readonly worktreeRegistry: QaapHostedWorktreeRegistry | undefined;
+
+    /** Grants the agent uid access to directories created after the tenant sweep (new local projects). */
+    @inject(QaapWorkspaceDirectoryAccess) @optional()
+    protected readonly workspaceDirectoryAccess: QaapWorkspaceDirectoryAccess | undefined;
 
     /** Task worktrees live in `{worktreesRoot}/{tenant}/{slug}`; their `.git` file points into the clone. */
     protected readonly worktreesRoot = resolveQaapWorktreesRoot();
@@ -1592,6 +1597,17 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
             const detail = err instanceof Error ? err.message : String(err);
             res.status(500).json({ error: `Could not create the local project: ${detail}` });
+            return;
+        }
+        // The tenant agent sweep ran before this folder existed: grant the agent its parent and the project itself.
+        // Without the grant the agent cannot open the project (EACCES), so fail the request instead of leaving it behind.
+        try {
+            await this.workspaceDirectoryAccess?.grantAgentAccess(login, [path.dirname(target), target]);
+        } catch (err) {
+            await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
+            const detail = err instanceof Error ? err.message : String(err);
+            console.warn(`[qaap-oauth] could not grant the agent access to local project ${target}: ${detail}`);
+            res.status(500).json({ error: `Could not give the agent access to the local project: ${detail}` });
             return;
         }
         res.json({ name, workspaceUri: FileUri.create(target).toString() });

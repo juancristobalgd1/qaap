@@ -613,6 +613,34 @@ export class QaapTenantSpawnService {
         }
     }
 
+    /**
+     * Whether a hosted root tenant backend grants its agent uid access to directories created after the startup sweep
+     * (see {@link grantAgentWorkspaceDirectories}). Mirrors the sweep's own conditions, so local development is unchanged.
+     */
+    isAgentWorkspaceDirectoryGrantApplicable(): boolean {
+        return this.isBackendRoot() && this.isTenantBackendMode() && !this.isContainerIsolationEnabled();
+    }
+
+    /**
+     * Grants the agent uid access to `directories` that the startup sweep could not have covered (a folder created by
+     * a later request). Same entries as the sweep uses for a directory: an ACL with a default ACL for new children, or
+     * the shared agent group with `g+rwxs` under gVisor. One command grants all of them, in the order given. Throws
+     * when the grant fails. A no-op unless {@link isAgentWorkspaceDirectoryGrantApplicable}.
+     */
+    grantAgentWorkspaceDirectories(cwd: string, directories: readonly string[]): void {
+        if (!this.isAgentWorkspaceDirectoryGrantApplicable() || directories.length === 0) {
+            return;
+        }
+        const uid = this.resolveSpawnIdentity(cwd).uid;
+        if (uid === undefined) {
+            throw new Error('Refusing to grant workspace directory access without a non-root agent uid.');
+        }
+        const result = this.grantAgentAccess(uid, 'directory', directories);
+        if (!result.ok) {
+            throw new Error(`Could not grant the non-root agent uid ${uid} access to ${directories.join(', ')} (${result.reason}).`);
+        }
+    }
+
     /** The tenant root `cwd` lives in on a root tenant backend, `undefined` when no agent grant applies. */
     protected tenantBackendAgentRoot(cwd: string): string | undefined {
         if (!this.isBackendRoot()) {

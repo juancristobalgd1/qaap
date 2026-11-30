@@ -1114,3 +1114,102 @@ describe('QaapGithubOauthEndpoint.handleSearchGithubPullRequests 401 handling', 
     });
 });
 
+describe('QaapGithubOauthEndpoint.handleCreateLocalProject agent access', () => {
+    let reposRoot: string;
+    const login = 'alice';
+
+    const makeRes = (): { statusCode?: number; body?: Record<string, unknown>; status: (code: number) => { json: (b: Record<string, unknown>) => void }; json: (b: Record<string, unknown>) => void } => {
+        const res: {
+            statusCode?: number;
+            body?: Record<string, unknown>;
+            status: (code: number) => { json: (b: Record<string, unknown>) => void };
+            json: (b: Record<string, unknown>) => void;
+        } = {
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: Record<string, unknown>) => { res.body = b; } };
+            },
+            json(b: Record<string, unknown>) {
+                res.statusCode = 200;
+                res.body = b;
+            },
+        };
+        return res;
+    };
+
+    const createEndpoint = (grant?: (owner: string, dirs: readonly string[]) => Promise<void>): {
+        endpoint: QaapGithubOauthEndpoint;
+        grants: Array<{ owner: string; dirs: readonly string[] }>;
+    } => {
+        const grants: Array<{ owner: string; dirs: readonly string[] }> = [];
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            reposRoot,
+            auth: {
+                authenticate: () => ({ kind: 'authenticated', userLogin: login }),
+                resolveUserLogin: () => login,
+                logSecurityEvent: () => undefined,
+            },
+            workspaceDirectoryAccess: grant === undefined ? undefined : {
+                grantAgentAccess: (owner: string, dirs: readonly string[]) => {
+                    grants.push({ owner, dirs });
+                    return grant(owner, dirs);
+                },
+            },
+        });
+        return { endpoint, grants };
+    };
+
+    const callCreate = async (endpoint: QaapGithubOauthEndpoint, name: string, res: ReturnType<typeof makeRes>): Promise<void> => {
+        await (endpoint as unknown as { handleCreateLocalProject(req: object, res: object): Promise<void> })
+            .handleCreateLocalProject({ body: { name } }, res);
+    };
+
+    beforeEach(() => {
+        reposRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-local-project-grant-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(reposRoot, { recursive: true, force: true });
+    });
+
+    it('grants the agent uid the local folder and the new project, parent first', async () => {
+        const { endpoint, grants } = createEndpoint(async () => undefined);
+        const res = makeRes();
+        await callCreate(endpoint, 'my-app', res);
+        const localDir = path.join(reposRoot, 'users', login, 'local');
+        const target = path.join(localDir, 'my-app');
+        expect(res.statusCode).to.equal(200);
+        expect(grants).to.deep.equal([{ owner: login, dirs: [localDir, target] }]);
+        expect(fs.statSync(target).isDirectory()).to.equal(true);
+    });
+
+    it('keeps the project folder owner-only (0700) when it grants access', async () => {
+        const { endpoint } = createEndpoint(async () => undefined);
+        await callCreate(endpoint, 'private-app', makeRes());
+        const mode = fs.statSync(path.join(reposRoot, 'users', login, 'local', 'private-app')).mode & 0o777;
+        expect(mode & 0o077).to.equal(0);
+    });
+
+    it('fails the request and removes the new folder when the agent grant throws', async () => {
+        const { endpoint } = createEndpoint(async () => {
+            throw new Error('setfacl: Operation not permitted');
+        });
+        const res = makeRes();
+        await callCreate(endpoint, 'blocked-app', res);
+        const target = path.join(reposRoot, 'users', login, 'local', 'blocked-app');
+        expect(res.statusCode).to.equal(500);
+        expect(String(res.body?.error)).to.include('Could not give the agent access to the local project');
+        expect(String(res.body?.error)).to.include('setfacl: Operation not permitted');
+        expect(fs.existsSync(target)).to.equal(false);
+    });
+
+    it('still creates the project when no grant is bound (local and desktop runs)', async () => {
+        const { endpoint, grants } = createEndpoint();
+        const res = makeRes();
+        await callCreate(endpoint, 'plain-app', res);
+        expect(res.statusCode).to.equal(200);
+        expect(grants).to.deep.equal([]);
+        expect(fs.existsSync(path.join(reposRoot, 'users', login, 'local', 'plain-app', '.git'))).to.equal(true);
+    });
+});
