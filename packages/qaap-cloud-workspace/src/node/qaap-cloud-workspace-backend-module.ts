@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { EnvironmentUtils } from '@theia/core/lib/node/environment-utils';
 import { ConnectionContainerModule } from '@theia/core/lib/node/messaging/connection-container-module';
@@ -34,6 +35,14 @@ import { QaapToolGateService } from './qaap-tool-gate-service';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { QaapToolGateEndpoint } from './qaap-tool-gate-endpoint';
+import { QaapAgentDelegationEndpoint } from './qaap-agent-delegation-endpoint';
+import { QaapAgentPreviewEndpoint } from './qaap-agent-preview-endpoint';
+import { QaapAgentGitEndpoint } from './qaap-agent-git-endpoint';
+import { QaapAgentBgEndpoint } from './qaap-agent-bg-endpoint';
+import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
+import { QaapAgentPreviewService } from './qaap-agent-preview-service';
+import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
+import { QaapAgentDelegationService } from './qaap-agent-delegation-service';
 import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
 import { QaapAgentHookEndpoint } from './qaap-agent-hook-endpoint';
 import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endpoint';
@@ -47,9 +56,11 @@ import { QaapAgentConversationEndpoint } from './qaap-agent-conversation-endpoin
 import { QaapConversationReadMarkEndpoint } from './qaap-conversation-read-mark-endpoint';
 import { QaapConversationReadMarkStore } from './qaap-conversation-read-mark-store';
 import { QaapAgentLastTurnStore } from './qaap-agent-last-turn-store';
+import { QaapAgentSessionAttestationStore } from './qaap-agent-session-attestation-store';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentGoalLoopRunner } from './qaap-agent-goal-loop-runner';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
+import { QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
 import { QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consent-store';
 import { QaapExternalTaskEndpoint } from './qaap-external-task-endpoint';
@@ -66,6 +77,8 @@ import { QaapBillingEndpoint } from './qaap-billing-endpoint';
 import { QaapUsageEndpoint } from './usage/qaap-usage-endpoint';
 import { QaapUsageLimitsService } from './usage/qaap-usage-limits';
 import { QaapUsageScanner } from './usage/qaap-usage-scanner';
+import { QaapUsageScannerRegistry } from './usage/qaap-usage-scanner-registry';
+import { QaapUsageScanTargetResolver } from './usage/qaap-usage-scan-target';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QaapBillingQuotaService } from './qaap-billing-quota-service';
 import { QaapProjectResourcesEndpoint } from './qaap-project-resources-endpoint';
@@ -74,6 +87,7 @@ import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
 import { QaapBillingQuota } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
 import { QaapAgentCliUpdateService } from './qaap-agent-cli-update-service';
+import { QaapHarnessSignOutService } from './qaap-harness-sign-out-service';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentStorageHealthCheck } from './qaap-agent-storage-health-check';
 import { QaapConversationStorageHealthCheck } from './qaap-conversation-storage-health-check';
@@ -167,6 +181,7 @@ import {
     resolveQaapTenantUserRoot,
 } from './qaap-tenant-config-scope';
 import { filterQaapFrontendEnvironment, isQaapSensitiveEnvKey } from './qaap-env-variables';
+import { hangUpAgentTerminal } from './qaap-agent-process-signal';
 
 export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsync, onActivation) => {
     // Placeholder resolution for the OpenAI-compatible manager (see qaap-openai-manager-binding.ts).
@@ -350,12 +365,14 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapCloudWorkspaceEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapCloudWorkspaceEndpoint);
     bind(BackendApplicationContribution).toService(QaapPreviewShareProxyContribution);
+    bind(QaapHarnessEnvSecretStore).toSelf().inSingletonScope();
     bind(QaapAgentTaskRunner).toSelf().inSingletonScope();
     bind(QaapAgentStorageHealthCheck).toSelf().inSingletonScope();
     bind(QaapHealthCheckContribution).toService(QaapAgentStorageHealthCheck);
     bind(QaapConversationStorageHealthCheck).toSelf().inSingletonScope();
     bind(QaapHealthCheckContribution).toService(QaapConversationStorageHealthCheck);
     bind(QaapAgentCliUpdateService).toSelf().inSingletonScope();
+    bind(QaapHarnessSignOutService).toSelf().inSingletonScope();
     bind(QaapWorktreeGcContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapWorktreeGcContribution);
     bind(QaapStandaloneTaskModelFallback).toSelf().inSingletonScope();
@@ -374,6 +391,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapProjectResourcesEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapProjectResourcesEndpoint);
     bind(QaapUsageScanner).toSelf().inSingletonScope();
+    bind(QaapUsageScanTargetResolver).toSelf().inSingletonScope();
+    bind(QaapUsageScannerRegistry).toSelf().inSingletonScope();
     bind(QaapUsageLimitsService).toSelf().inSingletonScope();
     bind(QaapUsageEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUsageEndpoint);
@@ -397,6 +416,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapTaskPullRequestConsentStore).toSelf().inSingletonScope();
     bind(QaapTaskPullRequestService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTaskPullRequestService);
+    bind(QaapPullRequestWatchService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapPullRequestWatchService);
     bind(QaapTaskPlanFanOutService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTaskPlanFanOutService);
     // Tasks started from GitHub issues (doc/qaap-external-task-inputs.md), behind QAAP_EXTERNAL_TASKS_GITHUB.
@@ -414,6 +435,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     // Per-user read marks behind the Work Hub unread dot (shared by every device of the user).
     bind(QaapConversationReadMarkStore).toSelf().inSingletonScope();
     bind(QaapAgentLastTurnStore).toSelf().inSingletonScope();
+    bind(QaapAgentSessionAttestationStore).toSelf().inSingletonScope();
     bind(QaapConversationReadMarkEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapConversationReadMarkEndpoint);
     bind(QaapAgentApprovalStore).toSelf().inSingletonScope();
@@ -422,6 +444,24 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapToolGateAskBroker).toSelf().inSingletonScope();
     bind(QaapToolGateEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapToolGateEndpoint);
+    // Agent delegation (qaaq_* MCP tools): routes answer 404 unless QAAP_AGENT_DELEGATION is on.
+    bind(QaapAgentDelegationService).toSelf().inSingletonScope();
+    bind(QaapAgentDelegationEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentDelegationEndpoint);
+    // Agent preview tools (doc/qaap-agent-preview-tools-design.md): routes answer 404 unless QAAP_PREVIEW_SERVICE /
+    // QAAP_AGENT_PREVIEW_TOOLS is on; the service only arms its idle reaper when enabled.
+    bind(QaapPreviewPageInspector).toSelf().inSingletonScope();
+    bind(QaapAgentPreviewService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentPreviewService);
+    bind(QaapAgentPreviewEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentPreviewEndpoint);
+    // Sealed agent git CLI (`qaaq-git push` / `qaaq-git pr create`): GitHub tokens stay on the backend.
+    bind(QaapAgentGitEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentGitEndpoint);
+    bind(QaapAgentBackgroundJobService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentBackgroundJobService);
+    bind(QaapAgentBgEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentBgEndpoint);
     bind(QaapAgentApprovalEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentApprovalEndpoint);
     // Qaap-level agent lifecycle hooks + workspace trust review (doc/qaap-agent-hooks.md).
@@ -512,6 +552,19 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
         const originalGetEnvVarCollectionDescriptions = shellServer.getEnvVarCollectionDescriptionsByExtension.bind(shellServer);
         shellServer.getEnvVarCollectionDescriptionsByExtension = (...args) =>
             withTenantCollections(() => originalGetEnvVarCollectionDescriptions(...args));
+        // The uid each terminal's shell runs as, so closing it can hang it up as that uid (see hangUpAgentTerminal).
+        const terminalIdentities = new Map<number, { uid?: number; gid?: number }>();
+        const processManager = (server as unknown as { processManager?: { get(id: number): { pid?: number } | undefined } }).processManager;
+        const originalClose = server.close.bind(server);
+        server.close = async (id: number) => {
+            const pid = processManager?.get(id)?.pid;
+            const identity = terminalIdentities.get(id);
+            terminalIdentities.delete(id);
+            await originalClose(id);
+            if (identity?.uid !== undefined) {
+                hangUpAgentTerminal(pid, { uid: identity.uid, gid: identity.gid });
+            }
+        };
         const originalCreate = server.create.bind(server);
         server.create = async (options: IShellTerminalServerOptions) => {
             // S2: the rootURI comes from the browser and decides which tenant the shell runs as
@@ -582,7 +635,12 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
             if (Object.keys(homeOverlay).length > 0) {
                 options.env = { ...(options.env ?? {}), ...homeOverlay };
             }
-            return originalCreate(options);
+            const terminalId = await originalCreate(options);
+            const identity = tenantSpawn.resolveSpawnIdentity(cwd);
+            if (terminalId >= 0 && identity.uid !== undefined) {
+                terminalIdentities.set(terminalId, identity);
+            }
+            return terminalId;
         };
         return server;
     });

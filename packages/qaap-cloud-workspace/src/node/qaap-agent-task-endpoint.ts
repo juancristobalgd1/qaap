@@ -32,7 +32,15 @@ import { isQaapProductionRuntime } from './qaap-agent-spawn-identity';
 import type { QaapAgentCliUpdateResult } from '@theia/qaap-agents-ui/lib/common/qaap-agent-cli-update';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QaapStandaloneTaskModelFallback } from './qaap-standalone-task-model-fallback';
-import { antigravityBinFor, listNativeAgentModels, prepareNativeAgentModels } from './qaap-agent-native-models';
+import {
+    antigravityBinFor,
+    expireNativeAgentModels,
+    hasNativeAgentModelsEntry,
+    listNativeAgentModels,
+    onDidChangeNativeAgentModels,
+    prepareNativeAgentModels,
+} from './qaap-agent-native-models';
+import { annotateModelsForAgent } from './qaap-agent-task-runner-render2';
 import {
     QaapGithubAuthGuard,
     type QaapGithubAuthContext,
@@ -41,11 +49,27 @@ import {
     QAAP_REPOSITORY_CLONE_UNAVAILABLE_CODE,
     QaapMissingCloneRecovery,
 } from '@theia/qaap-shared-core/lib/node/qaap-missing-clone-recovery';
-import { resolveQaapBuiltinAgentMentionId } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
+import { QAAP_BUILTIN_AGENT_IDS, resolveQaapBuiltinAgentMentionId } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
+import {
+    checkQaapHarnessEnvName,
+    isQaapHarnessSettingsId,
+    QAAP_HARNESS_ENV_VALUE_MAX_LENGTH,
+    QAAP_HARNESS_SETTINGS_PREF,
+    readQaapHarnessSettingsFor,
+    resolveQaapHarnessBaseId,
+} from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
+import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import { checkQaapHarnessBinaryPath, checkQaapHarnessHomeDir, isQaapHarnessLaunchOverrideRuntime } from './qaap-harness-launch-overrides';
 import type { QaapAgentTask, QaapAgentTaskCwdGroup } from '../common/qaap-agent-task';
 import { QAAP_CONTAINER_CWD_ERROR } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+import {
+    isQaapSessionAttestationAgent,
+    QAAP_AGENT_SESSION_ATTEST_ROUTE,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-session-attestation';
+import { QAAP_HARNESS_SIGN_OUT_ROUTE } from '@theia/qaap-shared-core/lib/common/qaap-harness-sign-out';
+import { QaapHarnessSignOutService } from './qaap-harness-sign-out-service';
 
 /** Keep SSE connections warm through proxies that idle-kill silent sockets. */
 const SSE_HEARTBEAT_MS = 25_000;
@@ -54,6 +78,19 @@ const WS_PING_MS = 25_000;
 const WS_PATH = `${QAAP_AGENT_TASK_API_PATH}/ws`;
 /** How long the picker's model request waits for a cold native CLI model discovery. */
 const QAAP_NATIVE_MODEL_DISCOVERY_BUDGET_MS = 1_200;
+/**
+ * `fresh=1` (right after a sign-in or a provider was connected): wait for the CLI's own listing instead of
+ * answering with the previous catalog. `pi --list-models` takes 1-2 s on an idle tenant, so the regular
+ * budget answered with the old list, the browser cached it and the new provider's models only showed
+ * after a reload.
+ */
+const QAAP_NATIVE_MODEL_FRESH_DISCOVERY_BUDGET_MS = 12_000;
+/**
+ * `fresh=1` itself waits longer: after a connect the listing runs on a tenant still busy with the sign-in, and
+ * past 12 s it answered with the old catalog, which the browser then cached (staging, 24 Nov 2026: Groq listed by
+ * the backend, picker still on NVIDIA only). A cold first request keeps the shorter budget above.
+ */
+const QAAP_NATIVE_MODEL_AFTER_CONNECT_DISCOVERY_BUDGET_MS = 25_000;
 /** How long the picker's model request waits for the billing account before answering without it. */
 const QAAP_AGENT_MODELS_BILLING_BUDGET_MS = 800;
 
@@ -120,6 +157,27 @@ export function describeImprovePromptFailure(error: unknown, agentId: string): Q
     };
 }
 
+/**
+ * Owner-scoping gate for pushing a `models-changed` event over an agent-tasks WebSocket.
+ * An owner-scoped discovery only reaches sockets authenticated as that exact owner (case-insensitive);
+ * an owner-less discovery only reaches single-user `skip` sockets and never leaks across authenticated users.
+ */
+export function nativeModelChangeMatchesSocketOwner(
+    eventOwnerLogin: string | undefined,
+    socketCtx: QaapGithubAuthContext,
+    socketOwnerLogin: string | undefined,
+): boolean {
+    if (socketCtx.kind === 'unauthorized') {
+        return false;
+    }
+    const eventOwner = eventOwnerLogin?.trim().toLowerCase() || undefined;
+    const socketOwner = socketOwnerLogin?.trim().toLowerCase() || undefined;
+    if (eventOwner !== undefined) {
+        return socketOwner !== undefined && socketOwner === eventOwner;
+    }
+    return socketCtx.kind === 'skip';
+}
+
 @injectable()
 export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
 
@@ -140,8 +198,15 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
     protected readonly cloneRecovery: QaapMissingCloneRecovery | undefined;
 
     /** Re-runs a failed standalone task on the agent's next fallback model; absent, tasks never fall back. */
+    /** Values of the Settings → Harness environment variables (desktop app routes only). */
+    @inject(QaapHarnessEnvSecretStore) @optional()
+    protected readonly harnessEnvSecrets: QaapHarnessEnvSecretStore | undefined;
+
     @inject(QaapStandaloneTaskModelFallback) @optional()
     protected readonly modelFallback: QaapStandaloneTaskModelFallback | undefined;
+
+    @inject(QaapHarnessSignOutService) @optional()
+    protected readonly harnessSignOut: QaapHarnessSignOutService | undefined;
 
     configure(app: Application): void {
         app.get(`${QAAP_AGENT_TASK_API_PATH}/storage-health`, (req, res) => {
@@ -152,6 +217,12 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_AGENT_TASK_API_PATH}/harness-status`, (req, res) => {
             this.handleListHarnessStatuses(req, res);
         });
+        app.post(`${QAAP_AGENT_TASK_API_PATH}/harness-settings/check`, (req, res) => {
+            this.handleCheckHarnessLaunchSettings(req, res);
+        });
+        app.get(`${QAAP_AGENT_TASK_API_PATH}/harness-settings/env`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleListHarnessEnv(req, res)));
+        app.post(`${QAAP_AGENT_TASK_API_PATH}/harness-settings/env`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleSetHarnessEnv(req, res)));
+        app.post(`${QAAP_AGENT_TASK_API_PATH}/harness-settings/env/delete`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleDeleteHarnessEnv(req, res)));
         // Static `/cli-updates` segments must register before `/:id` below.
         app.get(`${QAAP_AGENT_TASK_API_PATH}/cli-updates`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleListCliUpdates(req, res)));
         app.post(`${QAAP_AGENT_TASK_API_PATH}/cli-updates/:agentId`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleInstallCliUpdate(req, res)));
@@ -226,6 +297,8 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
             }
         });
+        app.post(`${QAAP_AGENT_TASK_API_PATH}/${QAAP_AGENT_SESSION_ATTEST_ROUTE}`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleAttestAgentSession(req, res)));
+        app.post(`${QAAP_AGENT_TASK_API_PATH}/${QAAP_HARNESS_SIGN_OUT_ROUTE}`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleHarnessSignOut(req, res)));
         app.post(`${QAAP_AGENT_TASK_API_PATH}/improve-prompt`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleImprovePrompt(req, res)));
         app.post(QAAP_AGENT_TASK_API_PATH, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleCreate(req, res)));
         app.get(`${QAAP_AGENT_TASK_API_PATH}/:id`, QaapAsyncRoute.wrap('qaap-agent-task', (req, res) => this.handleDetail(req, res)));
@@ -384,13 +457,14 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 client.close(4401, 'Not signed in');
                 return;
             }
+            const socketOwnerLogin = this.auth.resolveUserLogin(ctx);
             const snapshot = {
                 type: 'snapshot',
                 groups: this.filterTaskGroups(ctx, this.runner.listAllGroupedByCwd()).map(trimTaskGroupCommandsForWire),
                 agentConfigured: this.runner.isAgentConfigured(),
                 qaiqInstalled: this.runner.isQaiqInstalled(),
-                agents: this.runner.listAgents(this.auth.resolveUserLogin(ctx)),
-                defaultAgent: this.runner.defaultAgent(this.auth.resolveUserLogin(ctx)),
+                agents: this.runner.listAgents(socketOwnerLogin),
+                defaultAgent: this.runner.defaultAgent(socketOwnerLogin),
             };
             client.send(JSON.stringify(snapshot));
 
@@ -405,6 +479,16 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                     ? { type: event.type, task: event.task, chunk: event.chunk }
                     : { type: event.type, task: event.task };
                 client.send(JSON.stringify(msg));
+            });
+
+            const modelsSubscription = onDidChangeNativeAgentModels(event => {
+                if (client.readyState !== WsClient.OPEN) {
+                    return;
+                }
+                if (!nativeModelChangeMatchesSocketOwner(event.ownerLogin, ctx, socketOwnerLogin)) {
+                    return;
+                }
+                client.send(JSON.stringify({ type: 'models-changed', agentId: event.agentId }));
             });
 
             const ping = setInterval(() => {
@@ -426,6 +510,7 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 clearInterval(ping);
                 clearInterval(heartbeat);
                 subscription.dispose();
+                modelsSubscription.dispose();
             };
             client.on('close', cleanup);
             client.on('error', cleanup);
@@ -446,8 +531,16 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         // The native catalogs are keyed by canonical ids (`codex`, `claude`, ...), while a
         // client may send `@codex` or a builtin alias when it drills into the same picker.
         const normalizedAgent = requestedAgent.replace(/^@/, '').trim().toLowerCase();
-        const agent = resolveQaapBuiltinAgentMentionId(normalizedAgent) ?? normalizedAgent;
+        // A harness instance (`codex#2`) offers its base harness's catalog; its own switch decides.
+        const baseAgent = resolveQaapHarnessBaseId(normalizedAgent);
+        const agent = resolveQaapBuiltinAgentMentionId(baseAgent) ?? baseAgent;
         const login = this.auth.resolveUserLogin(ctx);
+        // A harness the owner turned off in Settings offers no models, not even its Free ones.
+        if (!this.runner.isAgentEnabled(normalizedAgent === baseAgent ? agent : normalizedAgent, login)) {
+            res.setHeader('Cache-Control', 'no-store');
+            res.json({ agent: requestedAgent, models: [] });
+            return;
+        }
         const startedAt = Date.now();
         let billingStartedAt = startedAt;
         let billingMs = 0;
@@ -471,18 +564,36 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         const discoveryStartedAt = Date.now();
         // The Antigravity catalog follows the CLI this host resolved (gemini ids or agy's live list).
         const antigravityBin = antigravityBinFor(this.runner, agent);
-        await this.withinBudget(prepareNativeAgentModels(agent, {
+        // An instance has its own catalog (discovered with its binary and folder); the base answers for itself.
+        const isInstance = normalizedAgent !== baseAgent;
+        const catalogAgent = isInstance ? normalizedAgent : agent;
+        const spawner = isInstance
+            ? await this.runner.instanceNativeModelSpawner(normalizedAgent, login)
+            : this.runner.nativeModelDiscoverySpawner(login);
+        const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
+        if (fresh) {
+            // Right after a sign-in or a newly connected provider: a still-fresh cached list predates it. Expired, not
+            // forgotten, so a listing that fails or overruns keeps serving the last good catalog.
+            expireNativeAgentModels(catalogAgent, login, antigravityBin);
+        }
+        // On a cold cache (first request after a restart) the answer waits the fresh budget too, or the picker caches
+        // the curated fallback for a minute while `pi --list-models` is still running. A harness whose listing
+        // already failed has a fallback entry and answers at once.
+        const awaitLiveDiscovery = fresh || !hasNativeAgentModelsEntry(catalogAgent, login, antigravityBin);
+        await this.withinBudget(prepareNativeAgentModels(catalogAgent, {
             ownerLogin: login,
-            spawner: this.runner.nativeModelDiscoverySpawner(login),
+            spawner,
             antigravityBin,
-        }), QAAP_NATIVE_MODEL_DISCOVERY_BUDGET_MS);
+        }), fresh
+            ? QAAP_NATIVE_MODEL_AFTER_CONNECT_DISCOVERY_BUDGET_MS
+            : awaitLiveDiscovery ? QAAP_NATIVE_MODEL_FRESH_DISCOVERY_BUDGET_MS : QAAP_NATIVE_MODEL_DISCOVERY_BUDGET_MS);
         const discoveryMs = Date.now() - discoveryStartedAt;
         if (res.headersSent || res.writableEnded) {
             return;
         }
-        const runnerModels = this.runner.listModelsForAgent(agent, login);
-        const nativeModels = listNativeAgentModels(agent, login, antigravityBin);
-        const models = runnerModels.length > 0 ? runnerModels : nativeModels;
+        const runnerModels = isInstance ? [] : this.runner.listModelsForAgent(agent, login);
+        const nativeModels = listNativeAgentModels(catalogAgent, login, antigravityBin);
+        const models = runnerModels.length > 0 ? runnerModels : annotateModelsForAgent(this.runner, agent, login, nativeModels);
         res.setHeader('Server-Timing', `billing;dur=${billingMs}, discovery;dur=${discoveryMs}, total;dur=${Date.now() - startedAt}`);
         res.setHeader('Cache-Control', 'no-store');
         res.json({ agent: requestedAgent, models });
@@ -505,13 +616,15 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             return;
         }
         const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
-        if (refresh) {
-            this.runner.refreshAgentCatalog();
-        }
         // `groups` intentionally omitted: the only HTTP consumer reads agents/models and the
         // full task history (with whole prompts in `command`) multiplies into tens of MB per call. Live
         // task groups arrive over the WebSocket snapshot instead.
         const ownerLogin = this.auth.resolveUserLogin(ctx);
+        if (refresh) {
+            // `agent`: the Connect dialog confirming one harness's sign-in re-probes only that harness.
+            const agent = typeof req.query.agent === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(req.query.agent) ? req.query.agent : undefined;
+            this.runner.refreshAgentCatalog(ownerLogin, agent);
+        }
         // An explicit refresh (the Connect dialog confirming a sign-in) needs the probe's real
         // answer; the regular picker load answers within the short default budget.
         const agents = await (refresh
@@ -542,8 +655,116 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             harnesses: this.runner.listHarnessStatuses(
                 ownerLogin,
                 agentId => this.cliUpdates.isAgentInstallSupported(agentId, installTarget),
-            ).map(harness => ({ ...harness, installPackageAvailable: this.cliUpdates.hasInstallablePackage(harness.id) })),
+            ).map(harness => ({ ...harness, installPackageAvailable: this.cliUpdates.hasInstallablePackage(resolveQaapHarnessBaseId(harness.id)) })),
+            launchOverridesSupported: isQaapHarnessLaunchOverrideRuntime(),
         } satisfies QaapAgentHarnessStatusResponse);
+    }
+
+    /**
+     * Checks a binary path / configuration folder typed in Settings → Harness. Desktop app only: anywhere
+     * else the fields are ignored by the runner and this route answers 404, so it never probes the server's
+     * file system for a web user.
+     */
+    /**
+     * Shared gate of the harness-variable routes: authenticated, desktop app only (404 elsewhere, like
+     * `/harness-settings/check`), a store bound and a known harness or instance id.
+     */
+    protected requireHarnessEnvRoute(req: Request, res: Response, rawHarnessId: unknown): { harnessId: string; ownerLogin: string | undefined } | undefined {
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return undefined;
+        }
+        if (!isQaapHarnessLaunchOverrideRuntime() || !this.harnessEnvSecrets) {
+            res.status(404).json({ error: 'Harness variables are only available in the desktop app.' });
+            return undefined;
+        }
+        const harnessId = typeof rawHarnessId === 'string' ? rawHarnessId.trim().toLowerCase() : '';
+        if (!harnessId || !isQaapHarnessSettingsId(harnessId, QAAP_BUILTIN_AGENT_IDS)) {
+            res.status(400).json({ error: 'Unknown harness.' });
+            return undefined;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        return { harnessId, ownerLogin: this.auth.resolveUserLogin(ctx) };
+    }
+
+    /** Names and whether a value is stored; never a value. */
+    protected async handleListHarnessEnv(req: Request, res: Response): Promise<void> {
+        const route = this.requireHarnessEnvRoute(req, res, req.query.harnessId);
+        if (!route || !this.harnessEnvSecrets) {
+            return;
+        }
+        const readPref = this.runner.preferenceReaderForOwner(route.ownerLogin);
+        const names = readQaapHarnessSettingsFor(readPref(QAAP_HARNESS_SETTINGS_PREF), route.harnessId).envNames ?? [];
+        const variables: { name: string; hasValue: boolean }[] = [];
+        for (const name of names) {
+            variables.push({ name, hasValue: await this.harnessEnvSecrets.has(route.harnessId, name) });
+        }
+        res.json({ variables });
+    }
+
+    protected async handleSetHarnessEnv(req: Request, res: Response): Promise<void> {
+        const body = (req.body ?? {}) as { harnessId?: unknown; name?: unknown; value?: unknown };
+        const route = this.requireHarnessEnvRoute(req, res, body.harnessId);
+        if (!route || !this.harnessEnvSecrets) {
+            return;
+        }
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        const issue = checkQaapHarnessEnvName(name);
+        if (issue) {
+            res.status(400).json({ error: issue === 'denied' ? 'This variable is managed by Qaap and cannot be set.' : 'Invalid variable name.', issue });
+            return;
+        }
+        const value = body.value;
+        if (typeof value !== 'string' || value.length === 0 || value.length > QAAP_HARNESS_ENV_VALUE_MAX_LENGTH || value.includes('\0')) {
+            res.status(400).json({ error: 'Invalid variable value.' });
+            return;
+        }
+        try {
+            await this.harnessEnvSecrets.set(route.harnessId, name, value);
+        } catch {
+            res.status(500).json({ error: 'The harness variable could not be saved.' });
+            return;
+        }
+        res.json({ ok: true, name, hasValue: true });
+    }
+
+    /** Deletes one value (`name`) or every value of the harness (no `name`: Restore defaults, Delete harness). */
+    protected async handleDeleteHarnessEnv(req: Request, res: Response): Promise<void> {
+        const body = (req.body ?? {}) as { harnessId?: unknown; name?: unknown };
+        const route = this.requireHarnessEnvRoute(req, res, body.harnessId);
+        if (!route || !this.harnessEnvSecrets) {
+            return;
+        }
+        try {
+            if (typeof body.name === 'string' && body.name.trim()) {
+                await this.harnessEnvSecrets.delete(route.harnessId, body.name.trim());
+            } else {
+                await this.harnessEnvSecrets.deleteAll(route.harnessId);
+            }
+        } catch {
+            res.status(500).json({ error: 'The harness variable could not be deleted.' });
+            return;
+        }
+        res.json({ ok: true });
+    }
+
+    protected handleCheckHarnessLaunchSettings(req: Request, res: Response): void {
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        if (!isQaapHarnessLaunchOverrideRuntime()) {
+            res.status(404).json({ error: 'Harness binary and configuration folder overrides are only available in the desktop app.' });
+            return;
+        }
+        const body = (req.body ?? {}) as { binaryPath?: unknown; homeDir?: unknown };
+        const binaryPath = typeof body.binaryPath === 'string' ? body.binaryPath.trim() : '';
+        const homeDir = typeof body.homeDir === 'string' ? body.homeDir.trim() : '';
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+            ...(binaryPath ? { binaryPathIssue: checkQaapHarnessBinaryPath(binaryPath) ?? undefined } : {}),
+            ...(homeDir ? { homeDirIssue: checkQaapHarnessHomeDir(homeDir) ?? undefined } : {}),
+        });
     }
 
     protected async handleListCliUpdates(req: Request, res: Response): Promise<void> {
@@ -606,7 +827,7 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             const installTarget = this.runner.resolveAgentCliInstallTarget(ownerLogin);
             const result = await this.cliUpdates.installUpdate(agentId, installTarget, { userKey: ownerLogin?.toLowerCase() });
             if (result.ok) {
-                this.runner.refreshAgentCatalog();
+                this.runner.refreshAgentCatalog(ownerLogin);
             }
             res.status(this.cliInstallStatusCode(result)).json(result);
         } catch (error) {
@@ -616,6 +837,104 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 message: error instanceof Error ? error.message : String(error),
             });
         }
+    }
+
+    /**
+     * The sign-in dialog saw the CLI's own success line for a harness without an auth probe (Copilot,
+     * Grok): remember it for the session owner so the picker unlocks its Pro models. The owner comes
+     * only from the authenticated session; the body names the agent and nothing else. See
+     * QaapAgentSessionAttestationStore for the threat model and how a false attestation is revoked.
+     */
+    protected async handleAttestAgentSession(req: Request, res: Response): Promise<void> {
+        // Same guard as the other cookie-authenticated mutations (qaap-tenant-update-endpoint.ts): browsers
+        // always send Sec-Fetch-Site; a request without it must be JSON, which a cross-site form cannot send.
+        const fetchSite = req.headers['sec-fetch-site'];
+        if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+            res.status(403).json({ error: 'Cross-site request refused.' });
+            return;
+        }
+        if (fetchSite === undefined && !/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+            res.status(415).json({ error: 'Send the request as application/json.' });
+            return;
+        }
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        const ownerLogin = this.auth.resolveUserLogin(ctx)?.trim();
+        if (!ownerLogin && isQaapProductionRuntime(process.env)) {
+            res.status(401).json({ error: 'Not signed in' });
+            return;
+        }
+        const body = (req.body ?? {}) as { agentId?: unknown };
+        const agentId = typeof body.agentId === 'string' ? body.agentId.trim().toLowerCase() : '';
+        if (!agentId || !isQaapSessionAttestationAgent(agentId)) {
+            res.status(400).json({ error: 'Only harnesses without a sign-in status check accept an attestation.' });
+            return;
+        }
+        if (!this.runner.attestAgentSession(agentId, ownerLogin)) {
+            res.status(400).json({ error: 'The sign-in could not be recorded.' });
+            return;
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, agentId });
+    }
+
+    /**
+     * Signs the authenticated owner out of one built-in harness using only the declared strategy in
+     * `QAAP_BUILTIN_AGENT_DEFINITIONS`. The owner comes strictly from the session cookie/token.
+     */
+    protected async handleHarnessSignOut(req: Request, res: Response): Promise<void> {
+        const fetchSite = req.headers['sec-fetch-site'];
+        if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+            res.status(403).json({ error: 'Cross-site request refused.' });
+            return;
+        }
+        if (fetchSite === undefined && !/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+            res.status(415).json({ error: 'Send the request as application/json.' });
+            return;
+        }
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        const ownerLogin = this.auth.resolveUserLogin(ctx)?.trim();
+        if (!ownerLogin && isQaapProductionRuntime(process.env)) {
+            res.status(401).json({ error: 'Not signed in' });
+            return;
+        }
+        const body = (req.body ?? {}) as { harnessId?: unknown };
+        const harnessId = typeof body.harnessId === 'string' ? body.harnessId.trim().toLowerCase() : '';
+        if (!harnessId || !isQaapHarnessSettingsId(harnessId, QAAP_BUILTIN_AGENT_IDS)) {
+            res.status(400).json({
+                ok: false,
+                harnessId,
+                connectionState: 'unknown',
+                reason: 'unsupported',
+                error: 'Unknown harness.',
+            });
+            return;
+        }
+        if (!this.harnessSignOut) {
+            res.status(503).json({
+                ok: false,
+                harnessId,
+                connectionState: 'unknown',
+                reason: 'unavailable',
+                error: 'Harness sign out is unavailable.',
+            });
+            return;
+        }
+        const result = await this.harnessSignOut.signOut(harnessId, ownerLogin);
+        res.setHeader('Cache-Control', 'no-store');
+        const status = result.ok
+            ? 200
+            : result.reason === 'unsupported'
+                ? 400
+                : result.reason === 'unavailable'
+                    ? 503
+                    : 502;
+        res.status(status).json(result);
     }
 
     protected async handleImprovePrompt(req: Request, res: Response): Promise<void> {
@@ -817,6 +1136,9 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 // Server-only: decided from the conversation's worktree (buildTaskCreateRequest). A client
                 // must never claim its own worktree to skip the shared-working-tree queue, so it is never read here.
                 ownWorkingTree: undefined,
+                // Server-only: decided from the conversation (buildTaskCreateRequest). A client claiming `parent`
+                // would ask for the delegation tools; one claiming `child` would skip the shared-tree queue.
+                delegationRole: undefined,
             };
             // A failed write blocks every new task until something persists again. Retry once here
             // so a transient failure (for example a temp-file collision) clears on the next user
@@ -907,11 +1229,23 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
     }
 
     protected filterTaskGroups(ctx: QaapGithubAuthContext, groups: QaapAgentTaskCwdGroup[]): QaapAgentTaskCwdGroup[] {
+        // Each ownership check resolves real paths synchronously, and the tasks of a group almost always share its
+        // cwd: 1.2-2 s of event loop per snapshot on a cold tenant (CPU profile, 24 Nov 2026). Each distinct cwd is
+        // checked once per call; nothing is remembered across requests, so a later symlink swap is still caught.
+        const owned = new Map<string, boolean>();
+        const owns = (cwd: string): boolean => {
+            let answer = owned.get(cwd);
+            if (answer === undefined) {
+                answer = this.auth.ownsWorkspacePath(ctx, cwd);
+                owned.set(cwd, answer);
+            }
+            return answer;
+        };
         return groups
-            .filter(group => this.auth.ownsWorkspacePath(ctx, group.cwd))
+            .filter(group => owns(group.cwd))
             .map(group => ({
                 ...group,
-                tasks: group.tasks.filter(task => this.auth.ownsWorkspacePath(ctx, task.cwd)),
+                tasks: group.tasks.filter(task => owns(task.cwd)),
             }))
             .filter(group => group.tasks.length > 0);
     }

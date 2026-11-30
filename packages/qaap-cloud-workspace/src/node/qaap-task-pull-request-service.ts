@@ -31,12 +31,13 @@ import { QaapGithubOwnerTokenCache } from '@theia/qaap-shared-core/lib/node/qaap
 import { QAAP_TENANT_BACKEND_MODE_ENV } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QAAP_SKIP_AUTH_USER_LOGIN, resolveQaapReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
-import type {
-    QaapAgentConversation,
-    QaapAgentConversationEvent,
-    QaapAgentMessage,
-    QaapAgentTurnVerdict,
-    QaapConversationCheckpoint,
+import {
+    latestConversationTurnHasError,
+    type QaapAgentConversation,
+    type QaapAgentConversationEvent,
+    type QaapAgentMessage,
+    type QaapAgentTurnVerdict,
+    type QaapConversationCheckpoint,
 } from '../common/qaap-agent-conversation';
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
 import { deriveConversationTitle } from '../common/qaap-conversation-title';
@@ -95,6 +96,11 @@ const DEFAULT_GITHUB: QaapTaskPullRequestGithub = {
     setDraft: (token, nodeId, draft) => setGithubPullRequestDraft(token, nodeId, draft),
     isPrivate: async (token, owner, repo) => (await fetchGithubRepository(token, owner, repo)).private,
 };
+
+/** Qaap's own per-project files (preview config, evidence, local state) under `.qaap/`: never a PR-worthy change. */
+export function isQaapOwnProjectFile(file: string): boolean {
+    return file === '.qaap' || file.startsWith('.qaap/');
+}
 
 /** One user turn with the checkpoints that bracket it. */
 interface QaapTaskTurn {
@@ -331,9 +337,14 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             return;
         }
         if (!current.headSha && !this.isConsentGiven(conv, destination)) {
+            if (!this.latestTurnSucceeded(conv, wantsRed)) {
+                // A failed, blocked or red turn is not a finished change to propose: the consent question waits for a
+                // turn that succeeded (the failure itself is already on the transcript).
+                return;
+            }
             const repository = `${destination.owner}/${destination.repo}`;
             this.recordBlocked(conversationId, state, { ...current, state: 'awaiting-consent', lastError: undefined },
-                nls.localize('qaap/taskPullRequest/traceConsent', 'PR ready: allow Qaap to open PRs on {0}?', repository));
+                nls.localize('qaap/taskPullRequest/traceConsent', 'PR ready: allow Qaap to open PRs on {0}?', repository), true);
             return;
         }
         const token = this.resolveToken(conv);
@@ -474,11 +485,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /** Records a state that blocks the push (consent, sign-in) once; the same state again writes nothing. */
-    protected recordBlocked(conversationId: string, previous: QaapTaskPullRequest | undefined, next: Omit<QaapTaskPullRequest, 'updatedAt'>, traceNote: string): void {
+    protected recordBlocked(
+        conversationId: string, previous: QaapTaskPullRequest | undefined, next: Omit<QaapTaskPullRequest, 'updatedAt'>, traceNote: string, traceNotice = false,
+    ): void {
         if (previous?.state === next.state && previous.lastError === next.lastError) {
             return;
         }
-        this.record(conversationId, { ...next, updatedAt: Date.now() }, { traceNote });
+        this.record(conversationId, { ...next, updatedAt: Date.now() }, { traceNote, ...(traceNotice ? { traceNotice } : {}) });
     }
 
     protected isConsentGiven(conv: QaapAgentConversation, destination: QaapTaskPullRequestDestination): boolean {
@@ -486,13 +499,38 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /** True when at least one turn changed the tree (the work is "ready" for a PR). */
+    /**
+     * Whether any turn changed the project itself. Qaap's own `.qaap/` files (`.qaap/preview.json` written by the
+     * preview, evidence, local state) are not a change worth a pull request: a turn that only touched them, e.g. a
+     * failed turn that started the preview, must not open one nor ask to.
+     */
     protected async hasChange(cwd: string, turns: readonly QaapTaskTurn[]): Promise<boolean> {
         for (const turn of turns) {
-            if (!(await this.sameTree(cwd, turn.pre.commit, turn.post.commit))) {
+            if (await this.sameTree(cwd, turn.pre.commit, turn.post.commit)) {
+                continue;
+            }
+            const changed = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-commit-id', '-z', turn.pre.commit, turn.post.commit]);
+            if (changed.status !== 0) {
+                // Unknown: the trees differ, so keep the previous behaviour.
+                return true;
+            }
+            if (changed.stdout.split('\0').some(file => !!file && !isQaapOwnProjectFile(file))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * The newest turn finished cleanly: no error on the transcript, a `completed` verdict when one was recorded, and
+     * nothing that would make the pull request red (failed checks or review, blocked).
+     */
+    protected latestTurnSucceeded(conv: QaapAgentConversation, red: boolean): boolean {
+        if (red || latestConversationTurnHasError(conv.messages)) {
+            return false;
+        }
+        const verdict = this.latestVerdict(conv);
+        return !verdict || verdict.taskState === 'completed';
     }
 
     /** `qaap/task/<id>` → `qaap/task/<id>-2` → `-3`… */
@@ -665,10 +703,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     conflict = this.conflictSummary(merged.stdout);
                     break;
                 }
-                const tree = merged.stdout.split('\n')[0]?.trim();
-                if (merged.status !== 0 || !/^[0-9a-f]{40,64}$/.test(tree ?? '')) {
+                const mergedTree = merged.stdout.split('\n')[0]?.trim();
+                if (merged.status !== 0 || !/^[0-9a-f]{40,64}$/.test(mergedTree ?? '')) {
                     throw new Error(`git merge-tree failed: ${(merged.stderr || merged.stdout).trim().slice(0, 300)}`);
                 }
+                // Qaap's own `.qaap/` files (`.qaap/preview.json`…) never reach the pull request: the branch keeps its own.
+                const tree = await this.withQaapOwnFilesOf(cwd, tip, mergedTree);
                 if (!(await this.sameTree(cwd, tip, tree))) {
                     const changed = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-commit-id', tip, tree]);
                     const paths = changed.status === 0 ? changed.stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
@@ -702,6 +742,33 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             }
         }
         throw new Error(nls.localize('qaap/taskPullRequest/noBase', 'the checkout has no origin default branch to open the pull request against'));
+    }
+
+    /**
+     * `tree` with its top-level `.qaap` entry replaced by the one of `tip` (or dropped when `tip` has none), so a turn's
+     * changes to Qaap's own files never reach the branch. Only the root tree is rewritten (`git mktree`); `tree` itself
+     * is returned when the two `.qaap` entries already match.
+     */
+    protected async withQaapOwnFilesOf(cwd: string, tip: string, tree: string): Promise<string> {
+        const entries = await this.git(cwd, ['ls-tree', '-z', tree]);
+        const tipEntry = await this.git(cwd, ['ls-tree', '-z', tip, '--', '.qaap']);
+        if (entries.status !== 0 || tipEntry.status !== 0) {
+            throw new Error(`git ls-tree failed: ${(entries.stderr || tipEntry.stderr).trim().slice(0, 300)}`);
+        }
+        const isQaapEntry = (entry: string): boolean => entry.slice(entry.indexOf('\t') + 1) === '.qaap';
+        const list = entries.stdout.split('\0').filter(entry => !!entry);
+        const current = list.find(isQaapEntry);
+        const kept = tipEntry.stdout.split('\0').find(entry => !!entry && isQaapEntry(entry));
+        if (current === kept) {
+            return tree;
+        }
+        const rewritten = [...list.filter(entry => !isQaapEntry(entry)), ...(kept ? [kept] : [])];
+        const made = await this.store.mutatingGit(cwd, ['mktree', '-z'], undefined, undefined, rewritten.map(entry => `${entry}\0`).join(''));
+        const sha = made.stdout.trim();
+        if (made.status !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) {
+            throw new Error(`git mktree failed: ${made.stderr.trim().slice(0, 300)}`);
+        }
+        return sha;
     }
 
     protected async sameTree(cwd: string, left: string, right: string): Promise<boolean> {
@@ -1010,6 +1077,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const message = error instanceof Error ? `${error.message} ${String((error as { cause?: unknown }).cause ?? '')}` : String(error);
         return /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|timed out|Could not resolve host|Failed to connect|unable to access|The requested URL returned error: 5\d\d|HTTP 5\d\d|RPC failed|early EOF|remote end hung up/i
             .test(message);
+    }
+
+    /** Resolves `{ owner, repo }` for `conv`'s GitHub repository, reusing the same hosted/local resolver. */
+    async resolveRepository(conv: QaapAgentConversation): Promise<{ readonly owner: string; readonly repo: string } | undefined> {
+        const destination = await this.resolveDestination(conv);
+        return destination ? { owner: destination.owner, repo: destination.repo } : undefined;
     }
 
     /**

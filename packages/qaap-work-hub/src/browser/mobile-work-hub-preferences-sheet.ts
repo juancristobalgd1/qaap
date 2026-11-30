@@ -17,16 +17,21 @@ import { Widget as LuminoWidget } from '@lumino/widgets';
 import { PreferencesWidget } from '@theia/preferences/lib/browser/views/preference-widget';
 import { PreferencesSearchbarWidget } from '@theia/preferences/lib/browser/views/preference-searchbar-widget';
 import {
+    type QaapAuthUser,
     qaapAuthUserInitials,
     readQaapAuthUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import {
     createQaapBillingCheckout,
     fetchQaapBilling,
+    readQaapDesktopGithubCredential,
+    refreshQaapDesktopGithubCredential,
     type QaapBillingApiResponse,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import type { QaapAuthSessionGithubCredential } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
-import { listAllConversationGroups } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { listAllConversationGroups, QAAP_AGENT_CONVERSATION_API_PATH, type QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { fetchQaapAgentToolUsage, type QaapAgentToolUsageRow } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-usage';
 import { isWorkHubTheiaDialogOpen } from '../common/qaap-work-hub-dialog-utils';
 import {
     hasPreferencesContent,
@@ -44,8 +49,24 @@ import type {
     MobileWorkHubSettingsSidebarOptions,
 } from './mobile-work-hub-sessions-sidebar';
 import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
+import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
+import { resolveWorkHubAuxPanelForSettingsToggle } from './mobile-projects-execution-surface-tabs-ui';
+import type { QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
 import { MobileWorkHubActivityCalendar } from './mobile-work-hub-activity-calendar';
+import { MobileWorkHubProfileOverview } from './mobile-work-hub-profile-overview';
+import { UsageClient } from './usage-client';
+import { computeQaapProfileInsights } from '../common/qaap-profile-insights';
 import { collectQaapActivityTimestamps } from '../common/qaap-activity-calendar';
+import {
+    isWorkHubSettingsSectionVisible,
+    parseWorkHubSettingsSectionQuery,
+    resolveWorkHubSettingsSectionId,
+} from '../common/qaap-work-hub-surface-redirects';
+import { environment } from '@theia/core/lib/common';
+
+/** How often, and how many times, the Profile asks again while the usage scan is still running. */
+const PROFILE_TOKENS_RETRY_MS = 2000;
+const PROFILE_TOKENS_MAX_ATTEMPTS = 30;
 
 /** Work Hub AI Features sheet scopes Settings to this search term. */
 export const WORK_HUB_AI_FEATURES_PREFERENCES_QUERY = 'ai-features';
@@ -114,6 +135,53 @@ function createWorkHubSettingsGroupLabel(label: string): HTMLElement {
     return heading;
 }
 
+/** What the Profile card shows for the signed-in account, the desktop GitHub credential, or nobody. */
+export interface WorkHubProfileIdentity {
+    readonly name: string;
+    readonly detail: string;
+    readonly avatarUrl?: string;
+    readonly initials: string;
+    readonly provider: 'github' | 'gitlab';
+    /** The contribution graph only makes sense with an identity to attribute it to. */
+    readonly showActivity: boolean;
+}
+
+export function resolveWorkHubProfileIdentity(
+    user: QaapAuthUser | undefined,
+    credential: QaapAuthSessionGithubCredential | undefined,
+): WorkHubProfileIdentity {
+    if (user) {
+        return {
+            name: user.name || user.login,
+            detail: user.login ? `@${user.login}` : '',
+            avatarUrl: user.avatarUrl,
+            initials: qaapAuthUserInitials(user),
+            provider: user.provider === 'gitlab' ? 'gitlab' : 'github',
+            showActivity: true,
+        };
+    }
+    if (credential) {
+        const login = credential.user.login;
+        return {
+            name: credential.user.name || login,
+            detail: credential.source === 'gh-cli'
+                ? nls.localize('qaap/workHubSettings/profile/connectedViaGh', 'Connected through the GitHub CLI as {0}', login)
+                : nls.localize('qaap/workHubSettings/profile/connectedViaCredential', 'Connected with your GitHub credential as {0}', login),
+            avatarUrl: credential.user.avatarUrl,
+            initials: qaapAuthUserInitials({ ...credential.user, provider: 'github' } as QaapAuthUser),
+            provider: 'github',
+            showActivity: true,
+        };
+    }
+    return {
+        name: nls.localize('qaap/workHubSettings/profile/notSignedIn', 'Not signed in'),
+        detail: nls.localize('qaap/workHubSettings/profile/connectAccount', 'Connect a GitHub account to sync your profile.'),
+        initials: '?',
+        provider: 'github',
+        showActivity: false,
+    };
+}
+
 export function isWorkHubAiFeaturesPreferencesQuery(query?: string): boolean {
     return typeof query === 'string' && query.trim().toLowerCase() === WORK_HUB_AI_FEATURES_PREFERENCES_QUERY;
 }
@@ -131,6 +199,10 @@ export class MobileWorkHubPreferencesSheet {
     protected readonly customContentHost: HTMLElement;
     protected readonly titleEl: HTMLElement;
     protected readonly restoreDefaultsButton: HTMLButtonElement;
+    /** Right end of the content header: toggles the desktop right panel, as the chat header chevron does. */
+    protected readonly auxPanelToggleButton: HTMLButtonElement;
+    protected auxPanel: QaapWorkHubAuxPanel | undefined;
+    protected auxPanelSubscription: Disposable = Disposable.NULL;
     protected readonly notificationSettings = new QaapWorkHubNotificationSettings();
     protected previewCompletionSound: QaapCompletionSound | undefined;
     protected keybindingsRender: Disposable | undefined;
@@ -324,7 +396,7 @@ export class MobileWorkHubPreferencesSheet {
         settingsNav.setAttribute('aria-label', nls.localize('qaap/workHubSettings/navigationLabel', 'Work Hub settings sections'));
         this.settingsNav = settingsNav;
         settingsSectionLabel.hidden = true;
-        for (const section of WORK_HUB_SETTINGS_SECTIONS) {
+        for (const section of this.getVisibleSettingsSections()) {
             if (section.group) {
                 settingsNav.append(createWorkHubSettingsGroupLabel(section.group));
             }
@@ -390,7 +462,18 @@ export class MobileWorkHubPreferencesSheet {
         openSidebarButton.addEventListener('click', () => this.setSettingsSidebarCollapsed(false));
         this.settingsSidebarOpenButton = openSidebarButton;
 
-        header.append(openSidebarButton, crumb, crumbSeparator, title, this.restoreDefaultsButton);
+        const auxPanelToggleButton = document.createElement('button');
+        auxPanelToggleButton.type = 'button';
+        auxPanelToggleButton.className = 'theia-mobile-work-hub-settings-aux-toggle';
+        auxPanelToggleButton.hidden = true;
+        auxPanelToggleButton.append(createQaapWorkHubRightPanelGlyph());
+        auxPanelToggleButton.addEventListener('click', () => {
+            resolveWorkHubAuxPanelForSettingsToggle()?.toggle();
+            this.refreshAuxPanelToggle();
+        });
+        this.auxPanelToggleButton = auxPanelToggleButton;
+
+        header.append(openSidebarButton, crumb, crumbSeparator, title, this.restoreDefaultsButton, auxPanelToggleButton);
 
         this.widgetHost = document.createElement('div');
         this.widgetHost.className = 'theia-mobile-work-hub-preferences-widget-host';
@@ -443,6 +526,7 @@ export class MobileWorkHubPreferencesSheet {
         this.node.classList.add('theia-mod-visible');
         this.node.setAttribute('aria-hidden', 'false');
         this.visible = true;
+        this.refreshAuxPanelToggle();
         this.settingsSidebarController?.showSettings(this.createSettingsSidebarOptions());
         const renderedSidebarWidth = this.settingsSidebar.getBoundingClientRect().width;
         if (renderedSidebarWidth > 0) {
@@ -504,10 +588,37 @@ export class MobileWorkHubPreferencesSheet {
 
     dispose(): void {
         this.unobserveWidgetHostResize();
+        this.auxPanelSubscription.dispose();
         this.mcpServerSummary?.dispose();
         this.mcpServerSummary = undefined;
         this.hide();
         this.node.remove();
+    }
+
+    /**
+     * Finds the desktop right panel and follows its open state. The toggle is shown only where a right
+     * panel applies (desktop layout); the panel's own change event keeps its `aria-expanded` live.
+     */
+    protected refreshAuxPanelToggle(): void {
+        const panel = resolveWorkHubAuxPanelForSettingsToggle();
+        if (panel !== this.auxPanel) {
+            this.auxPanelSubscription.dispose();
+            this.auxPanel = panel;
+            this.auxPanelSubscription = panel?.onDidChangeOpenState(() => this.updateAuxPanelToggle()) ?? Disposable.NULL;
+        }
+        this.updateAuxPanelToggle();
+    }
+
+    protected updateAuxPanelToggle(): void {
+        const panel = this.auxPanel;
+        this.auxPanelToggleButton.hidden = !panel;
+        if (!panel) {
+            return;
+        }
+        const label = nls.localize('qaap/workHubAuxPanel/toggle', 'Toggle views panel');
+        this.auxPanelToggleButton.title = label;
+        this.auxPanelToggleButton.setAttribute('aria-label', label);
+        this.auxPanelToggleButton.setAttribute('aria-expanded', String(panel.isOpen));
     }
 
     protected getMcpServerSummary(): MobileWorkHubMcpServerSummary | undefined {
@@ -550,8 +661,19 @@ export class MobileWorkHubPreferencesSheet {
         widget.update();
     }
 
+    /** Desktop (Electron) is the only runtime that hides sections, see `isWorkHubSettingsSectionVisible`. */
+    protected isDesktopSettingsRuntime(): boolean {
+        return environment.electron.is();
+    }
+
+    protected getVisibleSettingsSections(): readonly WorkHubSettingsSection[] {
+        const desktop = this.isDesktopSettingsRuntime();
+        return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop));
+    }
+
     protected getSettingsSection(id: string): WorkHubSettingsSection {
-        return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === id)
+        const sectionId = resolveWorkHubSettingsSectionId(id, this.isDesktopSettingsRuntime());
+        return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === sectionId)
             ?? WORK_HUB_SETTINGS_SECTIONS[0];
     }
 
@@ -609,7 +731,7 @@ export class MobileWorkHubPreferencesSheet {
 
     protected createSettingsSidebarOptions(): MobileWorkHubSettingsSidebarOptions {
         return {
-            sections: WORK_HUB_SETTINGS_SECTIONS,
+            sections: this.getVisibleSettingsSections(),
             activeSectionId: () => this.activeSettingsSectionId,
             searchValue: () => this.settingsSearchInput.value,
             searchReadOnly: () => this.settingsSearchInput.readOnly,
@@ -650,6 +772,10 @@ export class MobileWorkHubPreferencesSheet {
     protected resolveSettingsSection(query?: string): WorkHubSettingsSection {
         if (isWorkHubAiFeaturesPreferencesQuery(query)) {
             return this.getSettingsSection('agents');
+        }
+        const sectionId = parseWorkHubSettingsSectionQuery(query);
+        if (sectionId) {
+            return this.getSettingsSection(sectionId);
         }
         if (typeof query === 'string' && query.trim()) {
             return {
@@ -834,11 +960,13 @@ export class MobileWorkHubPreferencesSheet {
         const notificationsCard = this.createSettingsCard();
         const blockedNote = document.createElement('p');
         blockedNote.className = 'theia-mobile-work-hub-settings-note';
+        // The switch is Qaap's own choice; the browser permission can still block delivery. Say what to do about it,
+        // rather than a bare "blocked" next to a switch that reads On.
         blockedNote.textContent = nls.localize(
-            'qaap/workHubSettings/general/notificationsBlocked',
-            'Notifications are blocked by the browser for this site.',
+            'qaap/workHubSettings/general/notificationsBlockedAction',
+            "This browser blocks notifications for this site, so none will appear. Allow them in the site's settings.",
         );
-        blockedNote.hidden = !this.isNotificationPermissionDenied();
+        blockedNote.hidden = !(this.notificationSettings.systemNotifications && this.isNotificationPermissionDenied());
         const systemNotificationsRow = this.createSettingsRow(
             nls.localize('qaap/workHubSettings/general/systemNotifications', 'System Notifications'),
             nls.localize(
@@ -850,7 +978,7 @@ export class MobileWorkHubPreferencesSheet {
                 'System notifications',
             ), checked => {
                 void this.setSystemNotificationsEnabled(checked).then(() => {
-                    blockedNote.hidden = !this.isNotificationPermissionDenied();
+                    blockedNote.hidden = !(checked && this.isNotificationPermissionDenied());
                 });
             }),
         );
@@ -934,70 +1062,114 @@ export class MobileWorkHubPreferencesSheet {
 
     protected renderProfileSection(): void {
         const panel = this.createCustomPanel();
-        const user = readQaapAuthUser();
-        const card = this.createSettingsCard('theia-mobile-work-hub-settings-profile-card');
-        const identity = document.createElement('div');
-        identity.className = 'theia-mobile-work-hub-settings-profile-identity';
-
-        const avatar = document.createElement('div');
-        avatar.className = 'theia-mobile-work-hub-settings-profile-avatar';
-        if (user?.avatarUrl) {
-            const image = document.createElement('img');
-            image.src = user.avatarUrl;
-            image.alt = '';
-            image.draggable = false;
-            image.referrerPolicy = 'no-referrer';
-            image.decoding = 'async';
-            avatar.append(image);
-        } else {
-            avatar.textContent = user ? qaapAuthUserInitials(user) : '?';
+        const desktopCredential = environment.electron.is() ? readQaapDesktopGithubCredential() : undefined;
+        const authUser = readQaapAuthUser();
+        // Desktop runs in local mode with a placeholder (non-GitHub) user: the GitHub credential describes the account.
+        const identityInfo = resolveWorkHubProfileIdentity(
+            desktopCredential && authUser?.provider !== 'github' ? undefined : authUser,
+            desktopCredential,
+        );
+        const overview = new MobileWorkHubProfileOverview({
+            name: identityInfo.name,
+            detail: identityInfo.detail,
+            avatarUrl: identityInfo.avatarUrl,
+            initials: identityInfo.initials,
+            providerLabel: identityInfo.provider === 'gitlab'
+                ? 'GitLab'
+                : nls.localize('qaap/workHubSettings/profile/github', 'GitHub'),
+        }, identityInfo.showActivity);
+        panel.append(overview.node);
+        if (identityInfo.showActivity) {
+            this.renderProfileActivity(overview);
         }
-
-        const details = document.createElement('div');
-        details.className = 'theia-mobile-work-hub-settings-profile-details';
-        const name = document.createElement('strong');
-        name.textContent = user?.name || user?.login || nls.localize(
-            'qaap/workHubSettings/profile/notSignedIn',
-            'Not signed in',
-        );
-        const login = document.createElement('span');
-        login.textContent = user?.login ? `@${user.login}` : nls.localize(
-            'qaap/workHubSettings/profile/connectAccount',
-            'Connect a GitHub account to sync your profile.',
-        );
-        details.append(name, login);
-        identity.append(avatar, details);
-
-        const provider = document.createElement('span');
-        provider.className = 'theia-mobile-work-hub-settings-profile-provider';
-        provider.textContent = user?.provider === 'gitlab'
-            ? 'GitLab'
-            : nls.localize('qaap/workHubSettings/profile/github', 'GitHub');
-        card.append(identity, provider);
-        panel.append(card);
-        this.renderProfileActivity(panel);
         this.customContentHost.append(panel);
+        if (environment.electron.is()) {
+            this.refreshDesktopProfileCredential(desktopCredential?.user.login);
+        }
     }
 
-    protected renderProfileActivity(panel: HTMLElement): void {
+    /**
+     * Desktop: asks the backend for the GitHub account behind `gh` (local mode never syncs it at startup) and paints the
+     * Profile again when it differs from the one shown, so a signed-in `gh` never reads "Not signed in".
+     */
+    protected refreshDesktopProfileCredential(shownLogin: string | undefined): void {
+        void refreshQaapDesktopGithubCredential().then(credential => {
+            if (credential?.user.login === shownLogin) {
+                return;
+            }
+            if (this.visible && this.activeSettingsSectionId === 'profile') {
+                this.renderCustomSettingsSection('profile');
+            }
+        });
+    }
+
+    protected renderProfileActivity(overview: MobileWorkHubProfileOverview): void {
         const token = ++this.profileActivityRenderToken;
         const calendar = new MobileWorkHubActivityCalendar();
         const heading = this.createCustomHeading(nls.localize('qaap/workHubSettings/activity/title', 'Activity'));
-        panel.append(heading, calendar.node);
+        overview.calendarSlot.append(heading, calendar.node);
         calendar.showLoading();
-        this.loadProfileActivity(calendar, token);
+        this.loadProfileActivity(calendar, overview, token);
+        this.loadProfileTokens(overview, token);
+        this.loadProfileToolUsage(overview, token);
     }
 
-    protected async loadProfileActivity(calendar: MobileWorkHubActivityCalendar, token: number): Promise<void> {
+    /** Most used skills, MCP servers and tools across the owner's tasks; hidden when the backend cannot answer. */
+    protected async loadProfileToolUsage(overview: MobileWorkHubProfileOverview, token: number): Promise<void> {
+        let rows: readonly QaapAgentToolUsageRow[] | undefined;
+        try {
+            rows = await fetchQaapAgentToolUsage(QAAP_AGENT_CONVERSATION_API_PATH);
+        } catch {
+            rows = undefined;
+        }
+        if (this.isCurrentProfileRender(token)) {
+            overview.setToolUsage(rows);
+        }
+    }
+
+    protected isCurrentProfileRender(token: number): boolean {
+        return this.visible && token === this.profileActivityRenderToken && this.activeSettingsSectionId === 'profile';
+    }
+
+    /** Tokens over the last 90 days from the local usage scan; left empty when usage data is unavailable. */
+    protected async loadProfileTokens(overview: MobileWorkHubProfileOverview, token: number): Promise<void> {
+        const client = new UsageClient();
+        // The first scan answers partial totals (`scanning`, often 0): keep "—" and ask again until it finishes.
+        for (let attempt = 0; attempt < PROFILE_TOKENS_MAX_ATTEMPTS && this.isCurrentProfileRender(token); attempt++) {
+            let summary: Awaited<ReturnType<UsageClient['fetchSummary']>> | undefined;
+            try {
+                summary = await client.fetchSummary('90d', [], client.browserTimezone());
+            } catch {
+                summary = undefined;
+            }
+            if (!this.isCurrentProfileRender(token)) {
+                return;
+            }
+            if (!summary || !summary.scanning) {
+                overview.setTokens(summary?.totals.tokens);
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, PROFILE_TOKENS_RETRY_MS));
+        }
+    }
+
+    protected async loadProfileActivity(calendar: MobileWorkHubActivityCalendar, overview: MobileWorkHubProfileOverview, token: number): Promise<void> {
         let timestamps: number[] | undefined;
+        let conversations: QaapAgentConversationSummaryDTO[] | undefined;
         try {
             const groups = await listAllConversationGroups();
-            timestamps = collectQaapActivityTimestamps(groups.flatMap(group => group.conversations));
+            conversations = groups.flatMap(group => group.conversations);
+            timestamps = collectQaapActivityTimestamps(conversations);
         } catch {
             timestamps = undefined;
         }
-        if (!this.visible || token !== this.profileActivityRenderToken || this.activeSettingsSectionId !== 'profile') {
+        if (!this.isCurrentProfileRender(token)) {
             return;
+        }
+        if (conversations) {
+            overview.setInsights(computeQaapProfileInsights(conversations, new Date()));
+        } else {
+            overview.showHistoryError();
         }
         if (timestamps) {
             calendar.setActivity(timestamps, new Date());

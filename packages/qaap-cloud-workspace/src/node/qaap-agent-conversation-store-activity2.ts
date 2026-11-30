@@ -12,6 +12,7 @@ import { detectAgentFailureKind, isQaiqProviderKeyMissingFailure, localizeAgentF
 import { sharedQaapAgentModelUnavailableRegistry } from './qaap-agent-model-unavailable-registry';
 
 import { resolveAgentLogDisplayText } from '@theia/qaap-shared-core/lib/common/qaap-cli-transcript-stream';
+import { resolveFailedTurnBody } from './qaap-failed-turn-body';
 
 import { resolveChatTurnOutcome } from '../common/qaap-chat-turn-workflow';
 
@@ -149,7 +150,10 @@ export async function captureTurnGitState(ctx: QaapAgentConversationStoreContext
                 }
             }
             const gitStats = await ctx.computeGitDiffStats(cwd, startSha);
-            const checkpoint = await ctx.captureCheckpoint(cwd, conversationId, userMessageId, label, gitStats);
+            // Without a pre-turn snapshot, `gitStats` reflects whole-workspace dirt rather than this turn's diff.
+            // Still capture the rewind checkpoint, but omit approximate workspace counts so the transcript never
+            // displays unrelated workspace changes as "Changes this turn".
+            const checkpoint = await ctx.captureCheckpoint(cwd, conversationId, userMessageId, label, undefined);
             return { gitStats, checkpoint, baselineApproximate: cwdIsGitRepository(cwd) || undefined };
         });
     } catch {
@@ -338,7 +342,7 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
         if (rejectedModelId) {
             sharedQaapAgentModelUnavailableRegistry.record(withUsageBaseline.ownerLogin, turnAgentId, rejectedModelId);
         }
-        const failureBody = log ? resolveAgentLogDisplayText(turnAgentId, log) : '';
+        const failureBody = resolveFailedTurnBody(turnAgentId, log, agentMessageForFailure);
         const failed = ctx.markTurnFailed(convForFailure, {
             userMessageId,
             agentMessageId,
@@ -390,6 +394,23 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
                 const agentReply = resolveAgentLogDisplayText(turnAgentId, log).trim();
                 if (agentReply) {
                     settled = { ...settled, content: agentReply };
+                }
+            }
+            if (log && !usesStructuredAgentTranscript(turnAgentId)
+                && (settled.segments?.length ?? 0) === 0) {
+                const formatted = ctx.parseStructuredLog(turnAgentId, log);
+                const formattedSegments = formatted?.segments ?? [];
+                const formattedContent = formatted?.content?.trim() ?? '';
+                if (formatted && (formattedSegments.length > 0
+                    || (formattedContent && formattedContent !== settled.content.trim()))) {
+                    settled = materializeAgentMessageForApi({
+                        ...settled,
+                        content: formattedContent || settled.content,
+                        ...(formattedSegments.length > 0 ? {
+                            segments: formattedSegments,
+                            traceEvents: ctx.resolveStructuredParsedTraceEvents(settled, formatted),
+                        } : {}),
+                    });
                 }
             }
             if (log && usesAgUiCliTranscriptStream(turnAgentId)
@@ -503,7 +524,8 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
     if (closingReport && shouldSurfaceAgentClosingReport(closingReport)) {
         withReply = ctx.appendClosingReportTrace(withReply, agentMessageId, closingReport);
     }
-    withReply = recordTurnVerdict(withReply, userMessageId, task, blockedNeed, Date.now(), closingReport);
+    // The runner keeps the turn's usage on the task; a fresh detail wins over the task snapshot taken at spawn.
+    withReply = recordTurnVerdict(withReply, userMessageId, { ...task, usage: detail?.usage ?? task.usage }, blockedNeed, Date.now(), closingReport);
     const finalizedAgentMessageId = settledAgentMessage?.id ?? agentMessageId;
     withReply = ctx.clearRunActive(withReply, finalizedAgentMessageId);
     ctx.conversations.set(conversationId, withReply);
@@ -560,7 +582,7 @@ export async function maybeRetryTurnWithFallbackExtracted(ctx: QaapAgentConversa
     startSha?: string, ): Promise<boolean> {
     // Refused before spawn for a missing provider key: every fallback model of the same agent would
     // be refused the same way, each one a new task record, transcript churn and failure push.
-    if (task.preflightFailure === 'provider_key_missing') {
+    if (task.preflightFailure === 'provider_key_missing' || task.preflightFailure === 'sign_in_required') {
         return false;
     }
     if (ctx.isTurnGraphEnabled() && ctx.workflowRuns) {
@@ -581,7 +603,7 @@ export async function maybeRetryTurnWithFallbackExtracted(ctx: QaapAgentConversa
 export function recordTurnVerdict(
     conv: QaapAgentConversation,
     userMessageId: string,
-    task: Pick<QaapAgentTask, 'state' | 'verification' | 'review' | 'readOnlyWorkspace'>,
+    task: Pick<QaapAgentTask, 'state' | 'verification' | 'review' | 'readOnlyWorkspace' | 'usage'>,
     blockedNeed: string | undefined,
     now: number = Date.now(),
     closingReport?: QaapAgentClosingReport,
@@ -593,6 +615,7 @@ export function recordTurnVerdict(
         ...(blockedNeed !== undefined ? { blockedNeed } : {}),
         ...(task.readOnlyWorkspace ? { readOnly: true } : {}),
         ...(closingReport ? { closingReport } : {}),
+        ...(task.usage ? { usage: task.usage } : {}),
         settledAt: now,
     };
     return {

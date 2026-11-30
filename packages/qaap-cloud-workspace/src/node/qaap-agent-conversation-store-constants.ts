@@ -130,6 +130,11 @@ export const MAX_VISUAL_REPAIR_ATTEMPTS = 2;
 // ─── Internal types ──────────────────────────────────────────────────────────
 
 export interface PostUserMessageInternalOptions {
+    /**
+     * The text was written by a model (a delegated child's prompt, a follow-up carrying child reports): its
+     * `@agent` mentions are neutralized and never pick the turn's agent.
+     */
+    readonly noMentionRouting?: boolean;
     /** Keeps every backend-generated continuation charged to the original human turn. */
     readonly autoContinueRootMessageId?: string;
     /** Correlates a browser optimistic row with the persisted user message. */
@@ -154,6 +159,11 @@ export interface PostUserMessageInternalOptions {
     readonly goalLoopIteration?: number;
     /** Set by Retry: which attempt of the same request this turn is (2 = first retry). */
     readonly retryAttempt?: number;
+    /**
+     * Side chat background for this user message (see {@link QaapAgentMessage.contextPreamble}). Set by the create of
+     * a side chat, and copied by Retry so the retried turn reads the same background.
+     */
+    readonly contextPreamble?: string;
     /**
      * Writes into the worktree after the pre-turn checkpoint is recorded and before the agent spawns,
      * inside the same serialized git section (so the snapshot excludes and the post checkpoint includes
@@ -189,6 +199,11 @@ export interface QaapConversationTaskRef {
     readonly turnAgentId: string;
     agentMessageId?: string;
     readonly startSha?: string;
+    /**
+     * Set while the task log streams a post-agent phase (verification command, independent reviewer): its output is
+     * not the turn's reply, so the live transcript skips it the way {@link agentVisibleLog} does at settle.
+     */
+    inPostAgentPhase?: boolean;
 }
 
 // ─── Git helpers ─────────────────────────────────────────────────────────────

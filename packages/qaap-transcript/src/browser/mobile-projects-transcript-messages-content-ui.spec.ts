@@ -314,6 +314,16 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
         expect(linked).to.not.contain('[`http://localhost:5173`](http://localhost:5173)](');
     });
 
+    it('stops preview URL linkification and normalization before JSON quote delimiters', () => {
+        const ui = new MobileProjectsTranscriptMessagesContentUi({} as never);
+        const linked = ui.linkifyTranscriptPreviewUrls('{"url":"http://127.0.0.1:3001/","httpStatus":200}');
+        expect(linked).to.equal('{"url":"[http://127.0.0.1:3001/](http://127.0.0.1:3001/)","httpStatus":200}');
+        expect(normalizeTranscriptPreviewHref('http://127.0.0.1:3001/","httpStatus":200', 'http://localhost:63966'))
+            .to.equal('http://localhost:63966/qaap-dev/3001/');
+        expect(normalizeTranscriptPreviewHref('http://localhost:63966/qaap-dev/3001/%22,%22httpStatus%22:200', 'http://localhost:63966'))
+            .to.equal('http://localhost:63966/qaap-dev/3001/');
+    });
+
     it('validates an isolated-origin link by host label although the probe reports the canonical id', async () => {
         const hostLabel = '0123456789abcdef0123456789abcdef';
         const isolated = `https://${hostLabel}.previews.qaap.example/`;
@@ -397,6 +407,83 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
             expect(host.transcriptOpenProject).to.deep.include({ previewUrl: verifiedUrl });
             expect(host.transcriptPreviewRequestPending).to.equal(false);
             expect(host.transcriptPreviewRequestRunning).to.equal(false);
+        } finally {
+            snackbar.show = originalShow;
+        }
+    });
+
+    it('opens the project preview widget before selecting the Browser tab', async () => {
+        const previewId = 'project-conversation-run-a1b2c3';
+        const verifiedUrl = 'https://0123456789abcdef0123456789abcdef.previews.qaap.example/';
+        const order: string[] = [];
+        const project = { id: 'project', name: 'Project' };
+        const summary = { id: 'conversation' };
+        const host = {
+            transcriptComposerSummary: summary,
+            transcriptOpenSummary: summary,
+            transcriptOpenProject: project,
+            projects: [project],
+            projectBootstrap: {
+                openPreview: async (url: string): Promise<void> => {
+                    order.push(`open:${url}`);
+                },
+            },
+            projectsService: {
+                recordProjectPreviewUrl: async (): Promise<void> => undefined,
+            },
+            executionSurfaceTabsUi: {
+                selectTranscriptTab: (tab: string): void => {
+                    order.push(`tab:${tab}`);
+                },
+            },
+            transcriptPreviewRequestPending: true,
+            transcriptPreviewRequestRunning: true,
+        };
+        const ui = new MobileProjectsTranscriptMessagesContentUi(host as never);
+        const testUi = ui as unknown as {
+            previewPublicOrigin: () => string;
+            probePreviewIdentity: (id: string) => Promise<{ ready: boolean; previewUrl: string; previewId: string }>;
+        };
+        testUi.previewPublicOrigin = () => 'https://app.qaap.example';
+        testUi.probePreviewIdentity = async id => ({ ready: true, previewUrl: verifiedUrl, previewId: id });
+        const snackbar = MobileSnackbar as typeof MobileSnackbar & { show: typeof MobileSnackbar.show };
+        const originalShow = snackbar.show;
+        snackbar.show = () => { /* no DOM timer in this unit test */ };
+        try {
+            expect(await ui.openTranscriptPreviewUrlFromLink(`/qaap-preview/${previewId}/`)).to.equal(true);
+            expect(order).to.deep.equal([`open:${verifiedUrl}`, 'tab:preview']);
+        } finally {
+            snackbar.show = originalShow;
+        }
+    });
+
+    it('starts the project preview through the Run app launcher when the linked preview is down', async () => {
+        const previewId = 'project-conversation-run-a1b2c3';
+        const started: string[] = [];
+        const project = { id: 'project', name: 'Project' };
+        const summary = { id: 'conversation' };
+        const host = {
+            transcriptComposerSummary: summary,
+            transcriptOpenSummary: summary,
+            transcriptOpenProject: project,
+            projects: [project],
+            requestTranscriptPreview: async (_project: unknown, _summary: unknown, options: unknown): Promise<void> => {
+                started.push(JSON.stringify(options));
+            },
+        };
+        const ui = new MobileProjectsTranscriptMessagesContentUi(host as never);
+        const testUi = ui as unknown as {
+            previewPublicOrigin: () => string;
+            probePreviewIdentity: (id: string) => Promise<{ ready: boolean; previewUrl: string; previewId: string }>;
+        };
+        testUi.previewPublicOrigin = () => 'https://app.qaap.example';
+        testUi.probePreviewIdentity = async id => ({ ready: false, previewUrl: '', previewId: id });
+        const snackbar = MobileSnackbar as typeof MobileSnackbar & { show: typeof MobileSnackbar.show };
+        const originalShow = snackbar.show;
+        snackbar.show = () => { /* no DOM timer in this unit test */ };
+        try {
+            expect(await ui.openTranscriptPreviewUrlFromLink(`/qaap-preview/${previewId}/`)).to.equal(true);
+            expect(started).to.deep.equal([JSON.stringify({ revealPreviewTab: true, allowAgentFallback: false })]);
         } finally {
             snackbar.show = originalShow;
         }

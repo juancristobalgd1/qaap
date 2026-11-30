@@ -121,6 +121,9 @@ export type QaapAgentLoginFlowState =
     | { readonly phase: 'waiting'; readonly startedAt: number }
     | { readonly phase: 'challenge'; readonly challenge: QaapAgentAuthLoginChallenge }
     | { readonly phase: 'code-submitted'; readonly challenge: QaapAgentAuthLoginChallenge; readonly submittedAt: number }
+    /** The CLI asks for a secret (Pi's `Enter Groq API key`): the dialog shows a masked field. `label` is what it asks for. */
+    | { readonly phase: 'secret-input'; readonly label: string }
+    | { readonly phase: 'secret-submitted'; readonly label: string; readonly submittedAt: number }
     | { readonly phase: 'connected' }
     | {
         readonly phase: 'failed';
@@ -132,8 +135,14 @@ export type QaapAgentLoginFlowState =
         readonly prompt?: string;
         /** The link deadline that elapsed (`timeout`), when it is not the default one. */
         readonly timeoutMs?: number;
+        /** The deadline that ran out was the one after a pasted key was sent (the CLI never confirmed it). */
+        readonly afterSecret?: boolean;
         /** What the host saw from the sign-in terminal before a `timeout` (set via `setDiagnostics`). */
         readonly diagnostics?: string;
+        /** `exited` with a native crash: the first meaningful line of the crash report (frames are dropped from `tail`). */
+        readonly crash?: string;
+        /** `timeout` where the CLI printed nothing: `tail` is the terminal's own output (the typed command's echo). */
+        readonly terminalEchoOnly?: boolean;
     };
 
 export interface QaapAgentLoginFlowOptions {
@@ -144,6 +153,61 @@ export interface QaapAgentLoginFlowOptions {
      * (Pi) needs longer: the CLI starts first, then the dialog types its way to the link.
      */
     readonly challengeTimeoutMs?: number;
+    /**
+     * The host's input driver answers the CLI's first-run picker itself (agy's "Select login method"),
+     * so seeing that question is not a stall: the blocking-prompt check is off and the link deadline decides.
+     */
+    readonly answersPrompts?: boolean;
+    /**
+     * The CLI always wants the code the browser shows after approval, but prints no prompt that says
+     * so (agy): every challenge with a link is published with the paste-back field.
+     */
+    readonly alwaysAcceptsCode?: boolean;
+    /**
+     * Regex source of the CLI's prompt for a secret (Pi: `Enter <provider> API key`); group 1 names it.
+     * Seeing it switches the dialog to the masked secret field instead of waiting for a link.
+     */
+    readonly secretPromptPattern?: string;
+    /** Harness-specific regex sources (case-insensitive) confirming sign-in completion. */
+    readonly extraSuccessPatterns?: readonly string[];
+    /** Harness-specific regex sources (case-insensitive) indicating sign-in failure (checked before success). */
+    readonly extraFailurePatterns?: readonly string[];
+}
+
+/**
+ * A line of a native crash report rather than a message: Node/V8 frames (` 1: 0xb7a2a0 node::Abort() [node]`,
+ * `#  0: …`), libc frames (`__libc_start_main`), the frame-section headers and bare addresses.
+ */
+const NATIVE_FRAME_PATTERNS: readonly RegExp[] = [
+    /^\s*#?\s*\d+\s*:\s+(?:0x[0-9a-f]+|\[)/i,
+    /^\s*(?:at\s+)?0x[0-9a-f]{4,}\b/i,
+    /\b(?:node::|v8::|__libc_start_main|libc\.so|uv_run|Builtins_)/,
+    /^\s*-{3,}\s*(?:native|js|javascript)?\s*stack trace\s*-{3,}\s*$/i,
+];
+/** Lines that name what crashed, preferred as the crash summary. */
+const CRASH_HEADLINE_PATTERN = /FATAL ERROR|Fatal (?:error|process)|Check failed|Assertion failed|Segmentation fault|Illegal instruction|Bus error|Aborted|terminated by signal|out of memory|\bError\b/i;
+/** Copilot's npm loader prints this after its native binary died by a signal; it misleads as a summary. */
+const MISLEADING_AFTER_CRASH_PATTERN = /no platform package found/i;
+
+function isNativeFrameLine(line: string): boolean {
+    return NATIVE_FRAME_PATTERNS.some(pattern => pattern.test(line));
+}
+
+/**
+ * Splits a CLI's output into its readable lines and a crash summary when it ended with a native crash
+ * report (two or more native frames): the user gets the first meaningful line, not a raw stack.
+ */
+export function summarizeAgentLoginCrashOutput(lines: readonly string[]): { readonly crash?: string; readonly lines: readonly string[] } {
+    const frames = lines.filter(isNativeFrameLine).length;
+    if (frames < 2) {
+        return { lines };
+    }
+    const readable = lines.filter(line => !isNativeFrameLine(line) && line.trim().length > 0);
+    const candidates = readable.filter(line => !MISLEADING_AFTER_CRASH_PATTERN.test(line));
+    const headline = candidates.find(line => CRASH_HEADLINE_PATTERN.test(line)) ?? candidates[0] ?? readable[0];
+    const crash = headline?.trim().replace(/^[#\s]+/, '').slice(0, 300)
+        || 'The CLI crashed natively (no message before the stack trace).';
+    return { crash, lines: readable };
 }
 
 /** Last meaningful terminal lines, without the wrapper command echo or the exit marker. */
@@ -153,6 +217,22 @@ export function resolveAgentLoginOutputTail(output: string, limit = TAIL_LINES):
         .map(line => line.trimEnd())
         .filter(line => line.trim().length > 0)
         .slice(-limit);
+}
+
+/**
+ * Terminal lines that end at the CLI's own failure report. A TUI that rejects the sign-in (Pi:
+ * `Error: Failed to login to OpenRouter: Login cancelled`) redraws its editor right after the error, so
+ * the plain tail is only the prompt and rule lines; the failure line is the one the user needs.
+ * Falls back to the plain tail when no line matches.
+ */
+export function resolveAgentLoginFailureTail(output: string, isFailureLine: (line: string) => boolean, limit = TAIL_LINES): string[] {
+    const lines = resolveAgentLoginOutputTail(output, Number.MAX_SAFE_INTEGER);
+    for (let index = lines.length - 1; index >= 0; index--) {
+        if (isFailureLine(lines[index])) {
+            return lines.slice(Math.max(0, index + 1 - limit), index + 1);
+        }
+    }
+    return lines.slice(-limit);
 }
 
 /**
@@ -170,6 +250,8 @@ export class QaapAgentLoginFlow {
     protected challengeSince: number | undefined;
     /** Host-provided description of the terminal (started, bytes seen); attached to a `timeout` failure. */
     protected diagnostics: string | undefined;
+    /** Secrets typed into the CLI: removed from everything kept, since the TUI echoes them. */
+    protected redactions: string[] = [];
 
     constructor(protected readonly options: QaapAgentLoginFlowOptions) { }
 
@@ -247,7 +329,7 @@ export class QaapAgentLoginFlow {
         if (!this.isRunning()) {
             return;
         }
-        const combined = `${this.rawTail}${raw}`;
+        const combined = this.redact(`${this.rawTail}${raw}`);
         this.rawTail = combined.slice(-RAW_HYPERLINK_WINDOW);
         for (const target of extractAgentLoginHyperlinkTargets(combined)) {
             if (!this.hyperlinkTargets.includes(target)) {
@@ -261,22 +343,33 @@ export class QaapAgentLoginFlow {
         if (!this.isRunning()) {
             return;
         }
-        this.output = `${this.output}${chunk}`.slice(-OUTPUT_LIMIT);
+        this.output = this.redact(`${this.output}${chunk}`).slice(-OUTPUT_LIMIT);
         const exitCode = parseAgentLoginExitMarker(this.output);
         if (exitCode !== undefined) {
             this.exited(exitCode);
             return;
         }
         const visible = stripAgentLoginShellEcho(this.output);
-        if (isAgentLoginSuccessOutput(visible)) {
+        if (this.isFailureOutput(visible)) {
+            this.set({ phase: 'failed', reason: 'rejected', tail: resolveAgentLoginFailureTail(this.output, line => this.isFailureOutput(line)) });
+            return;
+        }
+        if (this.isSuccessOutput(visible)) {
             this.connected();
             return;
         }
-        if (isAgentLoginFailureOutput(visible)) {
-            this.set({ phase: 'failed', reason: 'rejected', tail: resolveAgentLoginOutputTail(this.output) });
+        if (this.current.phase === 'code-submitted' || this.current.phase === 'secret-submitted') {
             return;
         }
-        if (this.current.phase === 'code-submitted') {
+        const secretLabel = this.findSecretPrompt(visible);
+        if (secretLabel) {
+            if (this.current.phase !== 'secret-input') {
+                this.challengeSince = now;
+                this.set({ phase: 'secret-input', label: secretLabel });
+            }
+            return;
+        }
+        if (this.current.phase === 'secret-input') {
             return;
         }
         // Whole hyperlink targets first: a wrapped plain-text copy of the same URL is truncated.
@@ -284,7 +377,7 @@ export class QaapAgentLoginFlow {
         const challenge = extractAgentAuthLoginChallenge(sample, { preferMode: 'session', agentId: this.options.agentId });
         // A bare mode (e.g. the echoed `--device-auth` flag) is not something the user can act on.
         if (!challenge || (!challenge.url && !challenge.userCode)) {
-            if (this.current.phase === 'waiting') {
+            if (this.current.phase === 'waiting' && !this.options.answersPrompts) {
                 const prompt = findAgentLoginBlockingPrompt(visible);
                 if (prompt && prompt !== this.blockingPrompt?.line) {
                     this.blockingPrompt = { line: prompt, since: now };
@@ -292,25 +385,32 @@ export class QaapAgentLoginFlow {
             }
             return;
         }
-        if (this.current.phase === 'challenge' && sameChallenge(this.current.challenge, challenge)) {
+        const shown = this.options.alwaysAcceptsCode && challenge.url ? { ...challenge, codeEntry: true } : challenge;
+        if (this.current.phase === 'challenge' && sameChallenge(this.current.challenge, shown)) {
             return;
         }
         if (this.challengeSince === undefined) {
             this.challengeSince = now;
         }
-        this.set({ phase: 'challenge', challenge });
+        this.set({ phase: 'challenge', challenge: shown });
     }
 
-    /** The login command ended (exit marker). 0 is success; anything else shows the CLI output. */
+    /** The login command ended (exit marker). 0 is success unless the CLI reported rejection; anything else shows the CLI output. */
     exited(code: number): void {
         if (!this.isRunning()) {
             return;
         }
         if (code === 0) {
+            const visible = stripAgentLoginShellEcho(this.output);
+            if (this.isFailureOutput(visible)) {
+                this.set({ phase: 'failed', reason: 'rejected', tail: resolveAgentLoginFailureTail(this.output, line => this.isFailureOutput(line)) });
+                return;
+            }
             this.connected();
             return;
         }
-        this.set({ phase: 'failed', reason: 'exited', exitCode: code, tail: resolveAgentLoginOutputTail(this.output) });
+        const { crash, lines } = summarizeAgentLoginCrashOutput(resolveAgentLoginOutputTail(this.output, Number.MAX_SAFE_INTEGER));
+        this.set({ phase: 'failed', reason: 'exited', exitCode: code, tail: lines.slice(-TAIL_LINES), ...(crash ? { crash } : {}) });
     }
 
     /** The user pasted the authorization code back into the CLI. */
@@ -319,6 +419,22 @@ export class QaapAgentLoginFlow {
             return;
         }
         this.set({ phase: 'code-submitted', challenge: this.current.challenge, submittedAt: now });
+    }
+
+    /**
+     * The user's secret was typed into the CLI. It is removed from the kept output right away (and from
+     * everything appended later), so no failure tail or diagnostic can show it.
+     */
+    secretSubmitted(secret: string, now: number): void {
+        if (this.current.phase !== 'secret-input') {
+            return;
+        }
+        if (secret && !this.redactions.includes(secret)) {
+            this.redactions = [...this.redactions, secret];
+        }
+        this.output = this.redact(this.output);
+        this.rawTail = this.redact(this.rawTail);
+        this.set({ phase: 'secret-submitted', label: this.current.label, submittedAt: now });
     }
 
     tick(now: number): void {
@@ -340,19 +456,26 @@ export class QaapAgentLoginFlow {
             this.installFailed();
             return;
         }
-        if (state.phase === 'challenge' && this.challengeSince !== undefined && now - this.challengeSince >= QAAP_AGENT_LOGIN_SIGN_IN_TIMEOUT_MS) {
+        if ((state.phase === 'challenge' || state.phase === 'secret-input') && this.challengeSince !== undefined
+            && now - this.challengeSince >= QAAP_AGENT_LOGIN_SIGN_IN_TIMEOUT_MS) {
             this.set({ phase: 'failed', reason: 'sign-in-expired', tail: resolveAgentLoginOutputTail(this.output) });
             return;
         }
         const challengeTimeoutMs = this.options.challengeTimeoutMs ?? QAAP_AGENT_LOGIN_CHALLENGE_TIMEOUT_MS;
         const timedOut = (state.phase === 'waiting' && now - state.startedAt >= challengeTimeoutMs)
-            || (state.phase === 'code-submitted' && now - state.submittedAt >= QAAP_AGENT_LOGIN_CODE_TIMEOUT_MS);
+            || ((state.phase === 'code-submitted' || state.phase === 'secret-submitted') && now - state.submittedAt >= QAAP_AGENT_LOGIN_CODE_TIMEOUT_MS);
         if (timedOut) {
+            const tail = resolveAgentLoginOutputTail(this.output);
+            // Nothing from the CLI itself: show what the terminal did print (the typed command's echo, the
+            // prompt) instead of an empty box, so "the command ran and stayed silent" is visible.
+            const terminalTail = tail.length ? [] : this.output.split('\n').map(line => line.trimEnd()).filter(line => line.trim().length > 0).slice(-TAIL_LINES);
             this.set({
                 phase: 'failed',
                 reason: 'timeout',
-                tail: resolveAgentLoginOutputTail(this.output),
+                tail: tail.length ? tail : terminalTail,
+                ...(!tail.length && terminalTail.length ? { terminalEchoOnly: true } : {}),
                 ...(state.phase === 'waiting' && this.options.challengeTimeoutMs !== undefined ? { timeoutMs: challengeTimeoutMs } : {}),
+                ...(state.phase === 'secret-submitted' ? { afterSecret: true, timeoutMs: QAAP_AGENT_LOGIN_CODE_TIMEOUT_MS } : {}),
                 ...(this.diagnostics ? { diagnostics: this.diagnostics } : {}),
             });
         }
@@ -362,6 +485,36 @@ export class QaapAgentLoginFlow {
         if (this.current.phase !== 'connected') {
             this.set({ phase: 'connected' });
         }
+    }
+
+    protected isFailureOutput(visible: string): boolean {
+        return isAgentLoginFailureOutput(visible) || matchesAnyPatternSource(visible, this.options.extraFailurePatterns);
+    }
+
+    protected isSuccessOutput(visible: string): boolean {
+        return isAgentLoginSuccessOutput(visible) || matchesAnyPatternSource(visible, this.options.extraSuccessPatterns);
+    }
+
+    protected findSecretPrompt(visible: string): string | undefined {
+        const source = this.options.secretPromptPattern;
+        if (!source) {
+            return undefined;
+        }
+        try {
+            // Only the CLI's latest screen: an earlier, answered prompt must not reopen the field.
+            const recent = resolveAgentLoginOutputTail(visible, 12).join('\n');
+            return new RegExp(source, 'i').exec(recent)?.[1]?.trim() || undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    protected redact(text: string): string {
+        let result = text;
+        for (const secret of this.redactions) {
+            result = result.split(secret).join('••••');
+        }
+        return result;
     }
 
     protected resetOutput(): void {
@@ -374,13 +527,27 @@ export class QaapAgentLoginFlow {
 
     protected isRunning(): boolean {
         const phase = this.current.phase;
-        return phase === 'waiting' || phase === 'challenge' || phase === 'code-submitted';
+        return phase === 'waiting' || phase === 'challenge' || phase === 'code-submitted'
+            || phase === 'secret-input' || phase === 'secret-submitted';
     }
 
     protected set(state: QaapAgentLoginFlowState): void {
         this.current = state;
         this.options.onDidChange(state);
     }
+}
+
+function matchesAnyPatternSource(text: string, patterns: readonly string[] | undefined): boolean {
+    if (!patterns?.length || !text) {
+        return false;
+    }
+    return patterns.some(source => {
+        try {
+            return new RegExp(source, 'i').test(text);
+        } catch {
+            return false;
+        }
+    });
 }
 
 function sameChallenge(left: QaapAgentAuthLoginChallenge, right: QaapAgentAuthLoginChallenge): boolean {

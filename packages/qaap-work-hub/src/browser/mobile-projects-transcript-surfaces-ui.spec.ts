@@ -27,8 +27,17 @@ import type { QaapMonorepoAppCandidate } from '@theia/qaap-shared-core/lib/brows
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import * as sinon from 'sinon';
-import { fallBackFromSupersededTranscriptPreviewExtracted, handleUnavailableTranscriptPreviewExtracted } from './mobile-projects-transcript-surfaces-ui-timeline';
-import { USER_NAVIGATED_PREVIEW_CLASS } from './mobile-projects-transcript-surfaces-ui-tool-pills';
+import {
+    fallBackFromSupersededTranscriptPreviewExtracted,
+    handleUnavailableTranscriptPreviewExtracted,
+    retireSupersededConversationPortHint,
+    transcriptPreviewTabProbeModeExtracted,
+} from './mobile-projects-transcript-surfaces-ui-timeline';
+import {
+    findTranscriptPreviewPortHint,
+    resetTranscriptPreviewHintStateForTests,
+} from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
+import { resetTranscriptPreviewToEmptyExtracted, USER_NAVIGATED_PREVIEW_CLASS } from './mobile-projects-transcript-surfaces-ui-tool-pills';
 import { TRANSCRIPT_PREVIEW_TAB_PROBE_MAX_MS, TRANSCRIPT_PREVIEW_TAB_PROBE_MS } from './mobile-projects-transcript-surfaces-ui-activity';
 import { firstInPriorityOrder } from './mobile-projects-transcript-surfaces-ui-thought-brief';
 import { TRANSCRIPT_PREVIEW_IDENTITY_WATCH_MAX_MS } from './mobile-projects-transcript-surfaces-ui-timeline';
@@ -450,6 +459,59 @@ describe('MobileProjectsTranscriptSurfacesUi — Preview tab probe after the tur
         ui.scheduleTranscriptPreviewTabProbe(project, otherSummary);
         expect(delays[delays.length - 1]).to.equal(TRANSCRIPT_PREVIEW_TAB_PROBE_MS);
     });
+
+    /** The QA task: the agent checked its own server on :3002; the claimed preview runs elsewhere. */
+    function conversationNaming3002(status: QaapAgentConversationDTO['status']): QaapAgentConversationDTO {
+        return {
+            ...sampleSummary(),
+            status,
+            messages: [
+                { id: 'u1', role: 'user', content: 'Change the main title to red', createdAt: 1 },
+                { id: 'a1', role: 'agent', content: 'Todo app running on http://localhost:3002', createdAt: 2 },
+            ],
+        } as unknown as QaapAgentConversationDTO;
+    }
+
+    it('backs off instead of sweeping every 900 ms while a mounted page already shows the preview', () => {
+        const host = buildIdlePreviewHost();
+        const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
+        const project = sampleProject();
+        const summary = sampleSummary();
+        const root = document.createElement('div');
+        host.transcriptPreviewHost!.append(root);
+        host.transcriptEmbeddedPreview = { root } as unknown as MobileProjectsTranscriptSurfacesHost['transcriptEmbeddedPreview'];
+        const streaming = conversationNaming3002('streaming');
+        host.transcriptLastConv = streaming;
+
+        // Nothing mounted for the section yet: the turn may be bringing the server up.
+        expect(transcriptPreviewTabProbeModeExtracted(ui, project, summary, streaming)).to.equal('fast');
+        ui.setMountedPreviewUrl(ui.previewScopeId(summary), 'http://a414701d.localhost:3000/');
+        expect(transcriptPreviewTabProbeModeExtracted(ui, project, summary, streaming)).to.equal('idle');
+        // Turn over, page showing: nothing left to discover.
+        expect(transcriptPreviewTabProbeModeExtracted(ui, project, summary, conversationNaming3002('idle'))).to.equal(undefined);
+        // An explicit start still probes fast.
+        host.transcriptPreviewRequestPending = true;
+        expect(transcriptPreviewTabProbeModeExtracted(ui, project, summary, streaming)).to.equal('fast');
+    });
+
+    it('retires the conversation\'s stale named port once the live claim was adopted, ending the idle probe', () => {
+        resetTranscriptPreviewHintStateForTests();
+        const host = buildIdlePreviewHost();
+        const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
+        const conv = conversationNaming3002('idle');
+        host.transcriptLastConv = conv;
+        host.projects = [sampleProject()];
+        expect(ui.shouldKeepTranscriptPreviewTabProbe(sampleProject(), sampleSummary(), conv)).to.equal(true);
+
+        // A stale URL on another port leaves the hint alone.
+        retireSupersededConversationPortHint(ui, 'http://localhost/qaap-dev/5173/');
+        expect(findTranscriptPreviewPortHint(conv)).to.equal(3002);
+
+        retireSupersededConversationPortHint(ui, 'http://localhost/qaap-dev/3002/');
+        expect(findTranscriptPreviewPortHint(conv)).to.equal(undefined);
+        expect(ui.shouldKeepTranscriptPreviewTabProbe(sampleProject(), sampleSummary(), conv)).to.equal(false);
+        resetTranscriptPreviewHintStateForTests();
+    });
 });
 
 class FallbackTrackingTranscriptSurfacesUi extends MobileProjectsTranscriptSurfacesUi {
@@ -508,6 +570,41 @@ describe('MobileProjectsTranscriptSurfacesUi — superseded preview fallback', (
         expect(snackbar.calledOnce).to.equal(true);
         expect(snackbar.firstCall.args[1]).to.include({ kind: 'warning' });
         expect(ui.rediscoveries).to.equal(1);
+    });
+
+    it('releases its parked and visible previews with the panel, so no hidden frame keeps running the app', () => {
+        const host = buildIdlePreviewHost();
+        const ui = new FallbackTrackingTranscriptSurfacesUi(host, historyUiStub);
+        const disposed: string[] = [];
+        const chrome = (name: string) => ({ root: document.createElement('div'), dispose: () => { disposed.push(name); } }) as never;
+        const offscreen = ui.getOrCreateOffscreenPreviewHost();
+        offscreen.append(document.createElement('iframe'));
+        ui.embeddedPreviewByConversationScopeId.set('conv-1', chrome('parked'));
+        host.transcriptEmbeddedPreview = chrome('visible');
+
+        ui.disposeEmbeddedPreviews();
+
+        expect(disposed.sort()).to.deep.equal(['parked', 'visible']);
+        expect(ui.embeddedPreviewByConversationScopeId.size).to.equal(0);
+        expect(offscreen.isConnected).to.equal(false);
+        expect(ui.getOrCreateOffscreenPreviewHost()).to.not.equal(offscreen);
+    });
+
+    it('stops rediscovering a stale candidate in a tight loop and hands over to the backed-off tab probe', () => {
+        const host = buildIdlePreviewHost();
+        const ui = new FallbackTrackingTranscriptSurfacesUi(host, historyUiStub);
+        ui.transcriptPreviewProjectId = sampleProject().id;
+        const probes: string[] = [];
+        ui.scheduleTranscriptPreviewTabProbe = project => { probes.push(project.id); };
+        const previewHost = host.transcriptPreviewHost!;
+
+        // The agent's stale :3099 mention is rediscovered, fails the match and falls back again.
+        for (let i = 0; i < 50; i++) {
+            fallBackFromSupersededTranscriptPreviewExtracted(ui, previewHost, host.projects[0], sampleSummary(), 'http://localhost/qaap-dev/3099/');
+        }
+
+        expect(ui.rediscoveries).to.equal(3);
+        expect(probes).to.have.length(47);
     });
 
     it('offers a Retry action that mounts the project\'s current preview', async () => {
@@ -1102,5 +1199,118 @@ describe('MobileProjectsTranscriptSurfacesUi — app picker dismissed without a 
 
         expect(host.transcriptPreviewRequestPending).to.equal(false);
         expect(frameSlot.querySelector('.theia-mobile-transcript-preview-launch-title')?.textContent).to.equal('Choose an app to preview');
+    });
+});
+
+describe('MobileProjectsTranscriptSurfacesUi — execution host resolution with docked sidebar', () => {
+
+    useSuiteJSDOM();
+
+    afterEach(() => {
+        document.body.replaceChildren();
+    });
+
+    it('prefers the connected docked sidebar preview host even when transcriptPreviewHost is unset or stale', () => {
+        const dockedHost = document.createElement('div');
+        dockedHost.className = 'theia-mobile-transcript-preview';
+        document.body.append(dockedHost);
+        const staleInlineHost = document.createElement('div');
+        const { host } = buildSyncHeaderPreviewHost({ activeTab: 'preview' });
+        host.agentsHubShellActive = true;
+        host.transcriptPreviewHost = undefined;
+        (host as unknown as { executionSurfaceSidebar?: { activeTab?: string; activeHost?: HTMLElement } }).executionSurfaceSidebar = {
+            activeTab: 'preview',
+            activeHost: dockedHost,
+        };
+        const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
+
+        expect(ui.executionPreviewHost()).to.equal(dockedHost);
+
+        host.transcriptPreviewHost = staleInlineHost;
+        expect(ui.executionPreviewHost()).to.equal(dockedHost);
+    });
+
+    it('prefers the connected docked sidebar terminal host when terminal sidebar is open', () => {
+        const dockedHost = document.createElement('div');
+        dockedHost.className = 'theia-mobile-transcript-terminal-host';
+        document.body.append(dockedHost);
+        const { host } = buildSyncHeaderPreviewHost({ activeTab: 'terminal' });
+        host.agentsHubShellActive = true;
+        host.transcriptTerminalHost = undefined;
+        (host as unknown as { executionSurfaceSidebar?: { activeTab?: string; activeHost?: HTMLElement } }).executionSurfaceSidebar = {
+            activeTab: 'terminal',
+            activeHost: dockedHost,
+        };
+        const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
+
+        expect(ui.executionTerminalHost()).to.equal(dockedHost);
+    });
+});
+
+describe('MobileProjectsTranscriptSurfacesUi — browser input persistence across re-renders', () => {
+
+    useSuiteJSDOM();
+
+    afterEach(() => {
+        document.body.replaceChildren();
+    });
+
+    it('keeps an uncommitted URL draft even after blur and never tears down the empty toolbar DOM', () => {
+        const host = buildIdlePreviewHost();
+        const ui = new FallbackTrackingTranscriptSurfacesUi(host, historyUiStub);
+        const previewHost = host.transcriptPreviewHost!;
+        const root = document.createElement('div');
+        root.className = 'qaap-agent-preview-embedded theia-mod-empty-preview';
+        const urlField = document.createElement('div');
+        urlField.className = 'theia-mini-browser-url-field';
+        const input = document.createElement('input');
+        input.value = 'http://localhost:5173/login';
+        urlField.append(input);
+        const frame = document.createElement('iframe');
+        root.append(urlField, frame);
+        previewHost.append(root);
+        let dirty = true;
+        host.transcriptEmbeddedPreview = {
+            root,
+            frame,
+            hasUnsavedUrlDraft: () => dirty,
+            dispose: () => root.remove(),
+        } as unknown as MobileProjectsTranscriptSurfacesHost['transcriptEmbeddedPreview'];
+
+        // Even unfocused (document.activeElement === document.body), uncommitted draft blocks reset.
+        expect(ui.isTranscriptPreviewUrlFieldActive()).to.equal(true);
+        expect(resetTranscriptPreviewToEmptyExtracted(ui, previewHost, host.projects[0], sampleSummary())).to.equal(false);
+        expect(previewHost.contains(input)).to.equal(true);
+        expect(input.value).to.equal('http://localhost:5173/login');
+
+        // Even when draft is cleared and empty, resetting an already-empty preview updates in place
+        // instead of destroying and recreating the <input> node.
+        dirty = false;
+        input.value = '';
+        expect(resetTranscriptPreviewToEmptyExtracted(ui, previewHost, host.projects[0], sampleSummary())).to.equal(true);
+        expect(previewHost.contains(input)).to.equal(true);
+    });
+
+    it('refuses to reset the preview while the user is typing inside the iframe', () => {
+        const host = buildIdlePreviewHost();
+        const ui = new FallbackTrackingTranscriptSurfacesUi(host, historyUiStub);
+        const previewHost = host.transcriptPreviewHost!;
+        const root = document.createElement('div');
+        root.className = 'qaap-agent-preview-embedded';
+        const frame = document.createElement('iframe');
+        frame.tabIndex = 0;
+        root.append(frame);
+        previewHost.append(root);
+        host.transcriptEmbeddedPreview = {
+            root,
+            frame,
+            hasUnsavedUrlDraft: () => false,
+            dispose: () => root.remove(),
+        } as unknown as MobileProjectsTranscriptSurfacesHost['transcriptEmbeddedPreview'];
+
+        frame.focus();
+        expect(ui.isTranscriptPreviewFrameActive()).to.equal(true);
+        expect(resetTranscriptPreviewToEmptyExtracted(ui, previewHost, host.projects[0], sampleSummary())).to.equal(false);
+        expect(previewHost.contains(frame)).to.equal(true);
     });
 });

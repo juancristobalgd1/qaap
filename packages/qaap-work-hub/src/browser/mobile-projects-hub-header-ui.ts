@@ -28,6 +28,7 @@ export interface MobileProjectsHubHeaderHost {
     headerOverflowMenuBtn: HTMLButtonElement;
     headerBackBtn: HTMLButtonElement;
     titleBlock: HTMLElement;
+    titleRow: HTMLElement;
     titleEl: HTMLHeadingElement;
     titleAttentionEl: HTMLSpanElement;
     accountBtn: HTMLButtonElement;
@@ -75,6 +76,8 @@ export interface MobileProjectsHubHeaderHost {
     openPullRequestChat?(): void;
     togglePullRequestMerge?(): void;
     closePullRequestDetail?(): void;
+    /** The open pull request's navigation row, owned and kept current by the detail surface. */
+    pullRequestDetailTopbar?(): HTMLElement | undefined;
 }
 
 export class MobileProjectsHubHeaderUi {
@@ -206,6 +209,16 @@ export class MobileProjectsHubHeaderUi {
             leading.append(openSidebar);
         }
 
+        // An open pull request's own navigation row (back · owner/repo #N ↗ · merge) takes the surface title's
+        // place: one header row instead of a "Pull requests" title above a second row.
+        const topbar = pullRequest ? this.host.pullRequestDetailTopbar?.() : undefined;
+        if (topbar) {
+            leading.classList.add('theia-mod-pull-request-open');
+            leading.append(topbar);
+            header.append(leading);
+            return;
+        }
+
         const status = document.createElement('span');
         status.className = 'theia-mobile-work-hub-pull-request-header-status codicon codicon-git-pull-request';
         status.setAttribute('aria-hidden', 'true');
@@ -215,8 +228,7 @@ export class MobileProjectsHubHeaderUi {
         }
         leading.append(status);
 
-        // The open pull request carries its own header (repo · #, title, author, branches, Summary / Timeline /
-        // Code and its actions): the hub header only names the surface, as when no pull request is open.
+        // No pull request open (or a host without its row): the hub header only names the surface.
         const title = document.createElement('strong');
         title.textContent = nls.localize('qaap/pullRequests/headerTitle', 'Pull requests');
         leading.append(title);
@@ -348,9 +360,14 @@ export class MobileProjectsHubHeaderUi {
     }
 
     resolveHeaderProject(): MobileProjectEntry | undefined {
-        // Any open task (inline or sheet, any status including idle) owns the header project,
-        // ahead of the shell / sticky composer / pinned fallbacks.
-        if (this.host.transcriptOpenProject) {
+        // Any open live task owns the header project. While in the idle shell (no live transcript),
+        // the active shell project owns the header project ahead of any leftover transcriptOpenProject.
+        const openSummary = this.host.transcriptOpenSummary;
+        const hasLiveTranscript = this.host.agentsHubInlineActive
+            && this.host.transcriptOpenProject
+            && openSummary
+            && !isAgentsHubIdleConversationSummary(openSummary);
+        if (hasLiveTranscript) {
             return this.host.transcriptOpenProject;
         }
         if (this.host.agentsHubShellActive) {
@@ -358,6 +375,9 @@ export class MobileProjectsHubHeaderUi {
             if (shellProject) {
                 return shellProject;
             }
+        }
+        if (this.host.transcriptOpenProject) {
+            return this.host.transcriptOpenProject;
         }
         return this.host.composerHeaderUi.resolveStickyComposerProject(this.host.projects)
             ?? this.host.resolveHomePinnedProject();

@@ -10,6 +10,7 @@ import {
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { createComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
+import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import { resolveTranscriptComposerQuickActionsMode, resolveTranscriptEffectiveStatus } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { applyTranscriptComposerQuickActionsMode } from '@theia/qaap-transcript/lib/browser/qaap-transcript-composer-quick-actions';
 import {
@@ -31,6 +32,8 @@ import {
 import { fetchQaapCurrentDevPreview, probeQaapDevPreviewPort, probeQaapIdentityPreview } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import { extractTranscriptPreviewId } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-content-ui';
 import { extractDevPreviewPortFromUrl } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
+import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
+import { transcriptPreviewProbeBelongsToScope } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import {
     composerPreviewProbeBackoffMs,
     isComposerPreviewStartupActive,
@@ -209,8 +212,19 @@ export function syncComposerPreviewAvailabilityExtracted(ctx: MobileProjectsTran
             const currentProject = ctx.host.transcriptComposerProject;
             const stillCurrent = currentProject?.id === project.id
                 && resolveComposerPreviewCandidate(ctx.resolveComposerPreviewRuntime(currentProject));
+            const summary = ctx.host.transcriptComposerSummary;
+            const projectCwd = ctx.host.projectsService?.getProjectCwd?.(project) ?? summary?.cwd;
+            const threadRoot = resolveThreadPreviewRoot(summary, projectCwd);
+            // A bare-port probe (e.g. from "port 8080" in agent text) can answer ready for another
+            // project or worktree on the same port. Verify the claim belongs to this scope so we
+            // never adopt a foreign preview or poll it every 5 s.
+            const probeReady = probe.ready
+                && (port === undefined || transcriptPreviewProbeBelongsToScope(probe, {
+                    conversationId: summary?.id,
+                    root: threadRoot,
+                }));
             let adopted = false;
-            if (!probe.ready && stillCurrent) {
+            if (!probeReady && stillCurrent) {
                 // The candidate claim may have been superseded by a newer run (retry, second
                 // tab, backend restart) — its identity probe then 403s although the project has
                 // a live preview. Adopting the successor refreshes `bootstrap.previewUrl`, so
@@ -226,7 +240,7 @@ export function syncComposerPreviewAvailabilityExtracted(ctx: MobileProjectsTran
                     }, 0);
                 }
             }
-            const next = probe.ready && stillCurrent
+            const next = probeReady && stillCurrent
                 ? { projectId: project.id, url: probe.previewUrl, candidate, verifiedAt: Date.now() }
                 : undefined;
             const turnSince = ctx.composerPreviewFreshAfter ?? ctx.composerAgentWorkingSince;
@@ -235,16 +249,19 @@ export function syncComposerPreviewAvailabilityExtracted(ctx: MobileProjectsTran
             const becameFreshForTurn = !!next && turnSince !== undefined
                 && next.verifiedAt >= turnSince
                 && (ctx.verifiedComposerPreview?.verifiedAt ?? 0) < turnSince;
-            const changed = ctx.verifiedComposerPreview?.projectId !== next?.projectId
+            const shouldWriteVerified = stillCurrent || ctx.verifiedComposerPreview?.projectId === project.id;
+            const changed = shouldWriteVerified && (ctx.verifiedComposerPreview?.projectId !== next?.projectId
                 || ctx.verifiedComposerPreview?.url !== next?.url
-                || becameFreshForTurn;
-            ctx.verifiedComposerPreview = next;
+                || becameFreshForTurn);
+            if (shouldWriteVerified) {
+                ctx.verifiedComposerPreview = next;
+            }
             if (ctx.composerPreviewProbeCandidate === candidate) {
-                if (probe.ready || adopted) {
+                if (probeReady || adopted) {
                     // An adopted successor claim is re-verified immediately by the refresh above.
                     ctx.composerPreviewProbeFailures = 0;
                     ctx.composerPreviewNextProbeAt = 0;
-                } else {
+                } else if (stillCurrent) {
                     ctx.composerPreviewProbeFailures += 1;
                     ctx.composerPreviewNextProbeAt = Date.now() + composerPreviewProbeBackoffMs(ctx.composerPreviewProbeFailures);
                 }
@@ -257,7 +274,7 @@ export function syncComposerPreviewAvailabilityExtracted(ctx: MobileProjectsTran
                     agentWorking: ctx.isTranscriptStickyComposerAgentWorking(),
                 },
             );
-            if (stillCurrent && probe.ready) {
+            if (stillCurrent && probeReady) {
                 ctx.scheduleComposerPreviewHealthCheck(project.id);
             } else if (stillCurrent && startupActive) {
                 // A preview is coming up: keep checking, backing off 2 s → 30 s while it is not ready.
@@ -272,6 +289,15 @@ export function syncComposerPreviewAvailabilityExtracted(ctx: MobileProjectsTran
             }
         }).finally(() => {
             ctx.composerPreviewProbeInFlight = undefined;
+            // If the user switched tasks or projects while this probe was in flight, verify the
+            // newly mounted project right away instead of leaving it stuck on "Starting preview…".
+            const activeProject = ctx.host.transcriptComposerProject;
+            if (activeProject && (activeProject.id !== project.id || !ctx.verifiedComposerPreview)) {
+                const activeCandidate = resolveComposerPreviewCandidate(ctx.resolveComposerPreviewRuntime(activeProject));
+                if (activeCandidate && activeCandidate !== candidate) {
+                    ctx.syncComposerPreviewAvailability(activeProject, activeCandidate);
+                }
+            }
         });
 }
 
@@ -409,8 +435,7 @@ export function resolveTranscriptTheiaChatModelExtracted(ctx: MobileProjectsTran
 
 export function enqueueTranscriptFollowUpExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string,
         entry: TranscriptFollowUpEntry,): boolean {
-        const wasEmpty = ctx.host.transcriptFollowUpQueue.size(conversationId) === 0;
-        const ok = ctx.host.transcriptFollowUpQueue.enqueue(conversationId, entry);
+        const ok =ctx.host.transcriptFollowUpQueue.enqueue(conversationId, entry);
         if (!ok) {
             MobileSnackbar.show(
                 nls.localize(
@@ -422,28 +447,7 @@ export function enqueueTranscriptFollowUpExtracted(ctx: MobileProjectsTranscript
             );
             return false;
         }
-        // A persisted collapsed state is useful for an existing queue, but a newly queued
-        // follow-up must be discoverable while the current agent turn is still running.
-        if (wasEmpty && ctx.isTranscriptStickyComposerAgentWorking?.()) {
-            ctx.host.transcriptComposerQueueExpanded = true;
-        }
-        const count = ctx.host.transcriptFollowUpQueue.size(conversationId);
-        const conv = ctx.host.transcriptLastConv?.id === conversationId ? ctx.host.transcriptLastConv : undefined;
-        const paused = conv?.pendingUserMessagesPaused === true;
-        MobileSnackbar.show(
-            paused
-                ? nls.localize(
-                    'qaap/mobileProjects/transcriptFollowUpQueuedPaused',
-                    '{0} message(s) queued — paused, send or discard',
-                    String(count),
-                )
-                : nls.localize(
-                    'qaap/mobileProjects/transcriptFollowUpQueued',
-                    '{0} message(s) queued — will send when the agent finishes',
-                    String(count),
-                ),
-            { kind: 'success', duration: 1600 },
-        );
+        // A queued message is shown in the transcript only: no snackbar above the composer.
         return true;
 }
 
@@ -452,6 +456,8 @@ export function resolveComposerActivityFilesForStackExtracted(ctx: MobileProject
         conv: QaapAgentConversationDTO | undefined,): {
         readonly files: StickyComposerChangedFileView[];
         readonly stats?: { readonly added: number; readonly removed: number };
+        readonly statsScope?: 'turn' | 'task';
+        readonly statsBaselineCommit?: string;
     } {
         const activityFiles = ctx.host.transcriptMessagesUi.resolveComposerActivityFiles(conv, summary);
         if (!ctx.hasComposerFileActivity(conv)) {
@@ -480,9 +486,15 @@ export function resolveComposerActivityFilesForStackExtracted(ctx: MobileProject
             return { files: [] };
         }
         if (selection.files) {
+            // Stats summed from the files are the task total when the list is measured against the baseline;
+            // otherwise they describe the whole worktree and carry no turn or task label.
+            const fromFiles = selection.files.length > 0;
+            const taskTotal = fromFiles && !!summary.baselineCommit;
             return {
                 files: selection.files,
                 stats: ctx.resolveChangedFilesStats(selection.files, activityFiles.stats),
+                statsScope: fromFiles ? (taskTotal ? 'task' : undefined) : activityFiles.statsScope,
+                statsBaselineCommit: taskTotal ? summary.baselineCommit : activityFiles.statsBaselineCommit,
             };
         }
         return activityFiles;
@@ -546,13 +558,43 @@ export async function fetchWorkspaceChangedFilesExtracted(ctx: MobileProjectsTra
         if (!cwd) {
             return [];
         }
-        const response = await fetch(
-            `${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}`,
+        const fetchChanges = (base: string | undefined) => fetch(
+            `${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}${base ? `&baseCommit=${encodeURIComponent(base)}` : ''}`,
             { credentials: 'include' },
         );
-        if (!response.ok) {
-            throw new Error(`git changes request failed (${response.status})`);
+        // Always check the real HEAD-relative working tree first so already-committed changes
+        // (clean working tree after Approve & Commit) never keep the Changes or Commit pills alive,
+        // and staged flags remain accurate after Accept.
+        const workingResponse = await fetchChanges(undefined);
+        if (!workingResponse.ok) {
+            throw new Error(`git changes request failed (${workingResponse.status})`);
         }
-        const body = await response.json() as { files?: QaapGitChangedFile[] };
-        return (body.files ?? []).map(file => ctx.mapGitChangedFileToComposerView(file));
+        const workingBody = await workingResponse.json() as { files?: QaapGitChangedFile[] };
+        const workingFiles = workingBody.files ?? [];
+        if (workingFiles.length === 0) {
+            return [];
+        }
+        const baseCommit = summary.baselineCommit;
+        if (!baseCommit) {
+            return workingFiles.map(file => ctx.mapGitChangedFileToComposerView(file));
+        }
+        // When a task baseline exists and uncommitted changes are present, scope to files this task
+        // touched (excluding pre-task dirt), keep live task totals in sync, and preserve each file's
+        // real working-tree `staged` flag.
+        const baselineResponse = await fetchChanges(baseCommit);
+        if (!baselineResponse.ok) {
+            return workingFiles.map(file => ctx.mapGitChangedFileToComposerView(file));
+        }
+        const baselineBody = await baselineResponse.json() as { files?: QaapGitChangedFile[] };
+        const taskFiles = baselineBody.files ?? [];
+        QaapLiveTaskDiff.publish(baseCommit, QaapLiveTaskDiff.sum(taskFiles));
+        const workingByPath = new Map(workingFiles.map(file => [file.path, file]));
+        const pendingTaskFiles: QaapGitChangedFile[] = [];
+        for (const file of taskFiles) {
+            const working = workingByPath.get(file.path);
+            if (working) {
+                pendingTaskFiles.push({ ...file, staged: working.staged });
+            }
+        }
+        return pendingTaskFiles.map(file => ctx.mapGitChangedFileToComposerView(file));
 }

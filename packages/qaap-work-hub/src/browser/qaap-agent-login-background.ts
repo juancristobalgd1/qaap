@@ -10,16 +10,30 @@ import {
     localizeAgentConnectionUnsupportedMessage,
     localizeAgentTenantTerminalLoginMessage,
     QAAP_AI_FEATURES_SETTINGS_QUERY,
+    resolveAgentLoginChallengeTimeoutMs,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-auth-login';
 import { localizeHostedLocalhostOAuthAgentMessage } from '@theia/qaap-shared-core/lib/common/qaap-hosted-agent-auth-policy';
 import { buildAgentLoginShellCommand, splitAgentLoginShellInput } from '@theia/qaap-shared-core/lib/common/qaap-agent-connect-plan';
-import { QAAP_AGENT_TASK_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import {
+    fetchAgentModelsForAgent,
+    attestAgentSessionSignIn,
+    invalidateAgentModelsCache,
+    invalidateAgentTaskListAllCache,
+    QAAP_AGENT_TASK_API_PATH,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { isQaapSessionAttestationAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-session-attestation';
 import {
     resolveAgentConnectionFlow,
     type QaapAgentConnectionFlow,
     type QaapAgentLoginInputStep,
+    QAAP_AGY_TUI_LOGIN_COMMAND,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tui-command';
-import { QAAP_PI_LOGIN_PROVIDERS } from '@theia/qaap-shared-core/lib/common/qaap-pi-login-providers';
+import {
+    resolveQaapHarnessAuthProfile,
+    type QaapHarnessLoginPhase,
+} from '@theia/qaap-shared-core/lib/common/qaap-harness-auth-profile';
+import { QAAP_PI_API_KEY_SAVED_PATTERN, QAAP_PI_LOGIN_PROVIDERS, QAAP_PI_SECRET_PROMPT_PATTERN } from '@theia/qaap-shared-core/lib/common/qaap-pi-login-providers';
+import { resolvePiProviderMarkSvg } from '@theia/qaap-shared-core/lib/common/qaap-pi-provider-marks';
 import {
     QAAP_DISABLED_HARNESSES_PREF,
     isQaapHarnessEnabled,
@@ -30,7 +44,11 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { requestAgentCliUpdate } from '@theia/qaap-agents-ui/lib/common/qaap-agent-cli-update';
 import { QaapAgentLoginFlow, stripAgentLoginTerminalControlSequences } from '@theia/qaap-agents-ui/lib/common/qaap-agent-login-flow';
+import { QAAP_AGENT_MODELS_CHANGED_EVENT, type QaapAgentModelsChangedDetail } from '@theia/qaap-shared-core/lib/common/qaap-harness-sign-out';
+import { QAAP_AGENT_SIGNED_IN_EVENT, type QaapAgentSignedInDetail } from './qaap-agent-signed-in-event';
+import { presentAgyLoginFailure, QAAP_AGY_LOGIN_CHALLENGE_TIMEOUT_MS } from '@theia/qaap-agents-ui/lib/common/qaap-agy-login-presentation';
 import { QaapAgentLoginInputDriver } from '@theia/qaap-agents-ui/lib/common/qaap-agent-login-input-driver';
+import { QaapAgentLoginPromptResponderDriver } from '@theia/qaap-agents-ui/lib/common/qaap-agent-login-prompt-responder';
 import { createTranscriptTerminalStagingHost, createTranscriptTerminalSurface } from '@theia/qaap-transcript/lib/browser/qaap-transcript-terminal-view';
 import { createQaapAgentLoginDialog } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-login-dialog';
 import { resolveAgentLoginCwd } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-login-cwd';
@@ -38,7 +56,73 @@ import { agentLoginUtf8ByteLength, QaapAgentLoginBufferTap } from './qaap-agent-
 
 const HARNESS_STATUS_TIMEOUT_MS = 5000;
 const CONNECTED_CLOSE_DELAY_MS = 1800;
-/** A driven TUI login starts the CLI first, then types its way to the link. */
+/** After a connect, the catalog is asked again at these delays (ms) in case the CLI listing outran the fresh request. */
+const AGENT_MODELS_AFTER_CONNECT_FOLLOW_UPS_MS: readonly number[] = [8_000, 20_000, 45_000];
+
+/**
+ * Fallback after a connect: asks for the agent's catalog again a few times in case the realtime
+ * WebSocket is disconnected when the CLI listing finishes. Stops immediately once either a push
+ * ({@link QAAP_AGENT_MODELS_CHANGED_EVENT}) arrives for this agent or the model ids change.
+ */
+function followAgentModelsAfterConnect(agentId: string, listed: readonly { readonly modelId: string }[] | undefined): void {
+    const expected = agentId.trim().toLowerCase();
+    let known = (listed ?? []).map(model => model.modelId).sort().join('\n');
+    let index = 0;
+    let timer: number | undefined;
+    let stopped = false;
+    const stop = (): void => {
+        if (stopped) {
+            return;
+        }
+        stopped = true;
+        if (timer !== undefined) {
+            window.clearTimeout(timer);
+            timer = undefined;
+        }
+        window.removeEventListener(QAAP_AGENT_MODELS_CHANGED_EVENT, onPushed);
+    };
+    const onPushed = (event: Event): void => {
+        const pushed = (event as CustomEvent<QaapAgentModelsChangedDetail | undefined>).detail?.agentId?.trim().toLowerCase();
+        if (pushed === expected) {
+            stop();
+        }
+    };
+    window.addEventListener(QAAP_AGENT_MODELS_CHANGED_EVENT, onPushed);
+    const next = (): void => {
+        if (stopped) {
+            return;
+        }
+        const delay = AGENT_MODELS_AFTER_CONNECT_FOLLOW_UPS_MS[index++];
+        if (delay === undefined) {
+            stop();
+            return;
+        }
+        timer = window.setTimeout(() => {
+            timer = undefined;
+            if (stopped) {
+                return;
+            }
+            invalidateAgentModelsCache(agentId);
+            void fetchAgentModelsForAgent(agentId).then(models => {
+                if (stopped) {
+                    return;
+                }
+                const ids = models.map(model => model.modelId).sort().join('\n');
+                if (models.length > 0 && ids !== known) {
+                    known = ids;
+                    stop();
+                    window.dispatchEvent(new window.CustomEvent<QaapAgentModelsChangedDetail>(QAAP_AGENT_MODELS_CHANGED_EVENT, { detail: { agentId } }));
+                    window.dispatchEvent(new window.CustomEvent<QaapAgentSignedInDetail>(QAAP_AGENT_SIGNED_IN_EVENT, { detail: { agentId } }));
+                    return;
+                }
+                next();
+            }, () => next());
+        }, delay);
+    };
+    next();
+}
+
+/** A driven TUI login starts the CLI first, then types its way to the link (a harness auth profile may set its own). */
 const TUI_LOGIN_CHALLENGE_TIMEOUT_MS = 30_000;
 const INPUT_DRIVER_TICK_MS = 150;
 /** Output the live stream missed is read back from the terminal screen this often. */
@@ -53,6 +137,12 @@ interface AgentLoginHarnessStatus {
     readonly cliBinDirectory?: string;
     /** The Antigravity CLI the server resolved (`gemini`, `agy`, `antigravity`); decides whether Connect runs a hidden login. */
     readonly cliBin?: string;
+    /** Server-validated binary override for Connect on desktop (e.g. an instance's custom binary). */
+    readonly loginBinaryPath?: string;
+    /** Server-validated configuration folder env (`CODEX_HOME` / `CLAUDE_CONFIG_DIR`) for Connect on desktop. */
+    readonly loginEnv?: Readonly<Record<string, string>>;
+    /** Validation failure message when the harness's configured binary/folder override is invalid. */
+    readonly loginOverrideError?: string;
 }
 
 function wait(milliseconds: number): Promise<void> {
@@ -158,10 +248,40 @@ interface AgentLoginHiddenCommand {
 
 function resolveHiddenLogin(connectionFlow: QaapAgentConnectionFlow): AgentLoginHiddenCommand | undefined {
     return connectionFlow.kind === 'cli-login'
-        ? { command: connectionFlow.command }
+        ? { command: connectionFlow.command, env: connectionFlow.env }
         : connectionFlow.kind === 'tui-login'
             ? { command: connectionFlow.command, input: connectionFlow.input, env: connectionFlow.env }
             : undefined;
+}
+
+/** Antigravity sign-in dialogs that are open: one per harness, so a second tap never starts a second `agy`. */
+const openAntigravityLoginDialogs = new Set<string>();
+
+function isAntigravityLoginAgent(agentId: string): boolean {
+    const normalized = agentId.trim().toLowerCase();
+    return normalized === 'antigravity' || normalized === 'gemini';
+}
+
+/**
+ * The connection probe of a caller that passed none (the side chat's Sign in): the same refresh every Connect
+ * flow ends in (`refreshAfterAgentSignIn`): drop the cached agent list and models, re-read the harness state
+ * from the backend and redraw the composer. True once the harness reads as connected.
+ */
+function createDefaultConnectionProbe(ctx: any, project: MobileProjectEntry | undefined, agentId: string): (() => Promise<boolean>) | undefined {
+    if (!project) {
+        return undefined;
+    }
+    return async () => {
+        invalidateAgentTaskListAllCache();
+        // No model cache is dropped here: this runs every 2.5 s while the dialog waits, and dropping every
+        // harness's catalog made each open picker refetch and repaint. The connected path loads this harness's
+        // fresh catalog (fetchAgentModelsForAgent with `fresh`) before the composer refreshes.
+        // Only this harness is re-probed: this runs every 2.5 s while the dialog waits for the sign-in.
+        const refreshed = await ctx.stickyComposerAgentsUi?.refreshStickyComposerAgents?.(project, { forceRefresh: true, refreshAgent: agentId });
+        await ctx.transcriptComposerUi?.refreshTranscriptComposerAgents?.(project);
+        ctx.stickyComposerRenderUi?.renderStickyComposer?.();
+        return refreshed === true && ctx.stickyComposerAgentsUi?.isAgentConnected?.(agentId) === true;
+    };
 }
 
 export async function openAgentLoginDialogInBackground(
@@ -169,12 +289,21 @@ export async function openAgentLoginDialogInBackground(
     project: MobileProjectEntry | undefined,
     summary: QaapAgentConversationSummaryDTO | undefined,
     agentId: string,
-    onConnected?: () => boolean | void | Promise<boolean | void>,
+    callerOnConnected?: () => boolean | void | Promise<boolean | void>,
 ): Promise<void> {
+    const onConnected = callerOnConnected ?? createDefaultConnectionProbe(ctx, project, agentId);
     const agentLabel = resolveAgentDisplayLabel(agentId);
+    const singleFlightKey = isAntigravityLoginAgent(agentId) ? 'antigravity' : undefined;
+    if (singleFlightKey && openAntigravityLoginDialogs.has(singleFlightKey)) {
+        return;
+    }
+    if (singleFlightKey) {
+        openAntigravityLoginDialogs.add(singleFlightKey);
+    }
     // Pi's provider can be switched in the dialog: the flow and its keystrokes follow the choice.
     let connectionFlow = resolveAgentConnectionFlow(agentId);
     let hiddenLogin = resolveHiddenLogin(connectionFlow);
+    let authProfile = resolveQaapHarnessAuthProfile(agentId);
 
     let staging: HTMLElement | undefined;
     let surface: any;
@@ -182,6 +311,7 @@ export async function openAgentLoginDialogInBackground(
     let watchdogHandle: number | undefined;
     let inputDriver: QaapAgentLoginInputDriver | undefined;
     let inputDriverHandle: number | undefined;
+    let promptResponderDriver: QaapAgentLoginPromptResponderDriver | undefined;
     let bufferTap: QaapAgentLoginBufferTap | undefined;
     let bufferTapHandle: number | undefined;
     /** UTF-8 bytes the live `onOutput` stream delivered in the current attempt (diagnostics only). */
@@ -198,6 +328,8 @@ export async function openAgentLoginDialogInBackground(
     let connectionPollInFlight = false;
     let closed = false;
     let attempt = 0;
+    /** The resolved CLI is `agy`: its Google OAuth picker is driven and its failures get their own copy. */
+    let agyLogin = false;
 
     const stopPolling = (): void => {
         if (connectionPollHandle !== undefined) {
@@ -217,6 +349,11 @@ export async function openAgentLoginDialogInBackground(
         }
     };
 
+    const stopPromptResponderDriver = (): void => {
+        promptResponderDriver?.stop();
+        promptResponderDriver = undefined;
+    };
+
     /**
      * Closes the hidden sign-in terminal. Disposing the surface closes its PTY on the backend
      * (`closeOnDispose`), which ends the shell and the CLI with it: an interactive CLI such as
@@ -234,6 +371,7 @@ export async function openAgentLoginDialogInBackground(
     const disposeTerminal = (): void => {
         stopPolling();
         stopInputDriver();
+        stopPromptResponderDriver();
         stopBufferTap();
         outputListener?.dispose();
         outputListener = undefined;
@@ -254,6 +392,9 @@ export async function openAgentLoginDialogInBackground(
             return;
         }
         closed = true;
+        if (singleFlightKey) {
+            openAntigravityLoginDialogs.delete(singleFlightKey);
+        }
         window.removeEventListener('beforeunload', closeBeforeUnload);
         if (watchdogHandle !== undefined) {
             window.clearInterval(watchdogHandle);
@@ -282,23 +423,76 @@ export async function openAgentLoginDialogInBackground(
 
     const describeTerminalDiagnostics = (facts: ReturnType<typeof terminalDiagnostics>): string => nls.localize(
         'qaap/agentLogin/diagnosticsDetail',
-        'Terminal started: {0}. Output received: {1} bytes from the live stream, {2} bytes from the terminal screen.',
+        'Terminal started: {0}. Output received: {1} bytes from the live stream, {2} more bytes recovered from the terminal screen.',
         facts.opened ? nls.localize('qaap/agentLogin/diagnosticsYes', 'yes') : nls.localize('qaap/agentLogin/diagnosticsNo', 'no'),
         String(facts.onOutputBytes),
         String(facts.bufferBytes),
     );
 
+    /**
+     * Undetectable-session harnesses (Copilot) have no probe that distinguishes signed-out from
+     * unconfigured: attest the CLI's success line on the server first, then drop the cached agent
+     * list and models so every listener (composer, side chat, Settings → Harness) reads the fresh state.
+     */
+    const attestSignInIfUnprobed = async (): Promise<void> => {
+        if (!agyLogin && isQaapSessionAttestationAgent(agentId)) {
+            if (!await attestAgentSessionSignIn(agentId)) {
+                console.warn('[qaap] Agent sign-in attestation was refused', { agentId });
+            }
+        }
+        invalidateAgentTaskListAllCache();
+        invalidateAgentModelsCache(agentId);
+    };
+
+    /** Driven TUI logins type their way to the link; some CLIs do slow first-run work before printing it. */
+    function resolveLoginChallengeTimeout(): { challengeTimeoutMs?: number } {
+        const challengeTimeoutMs = agyLogin
+            ? QAAP_AGY_LOGIN_CHALLENGE_TIMEOUT_MS
+            : authProfile?.login.challengeTimeoutMs
+                ?? (connectionFlow.kind === 'tui-login'
+                    ? TUI_LOGIN_CHALLENGE_TIMEOUT_MS
+                    : resolveAgentLoginChallengeTimeoutMs(agentId));
+        return challengeTimeoutMs !== undefined ? { challengeTimeoutMs } : {};
+    }
+
     const flow = new QaapAgentLoginFlow({
         agentId,
-        ...(connectionFlow.kind === 'tui-login' ? { challengeTimeoutMs: TUI_LOGIN_CHALLENGE_TIMEOUT_MS } : {}),
+        // Read at each tick: the resolved CLI (and with it agy's deadline) is only known after the status check.
+        get challengeTimeoutMs(): number | undefined {
+            return resolveLoginChallengeTimeout().challengeTimeoutMs;
+        },
+        get answersPrompts(): boolean {
+            return agyLogin || authProfile?.login.answersPrompts === true;
+        },
+        get alwaysAcceptsCode(): boolean {
+            return agyLogin || authProfile?.login.alwaysAcceptsCode === true;
+        },
+        get extraSuccessPatterns(): readonly string[] | undefined {
+            const profile = authProfile?.login.extraSuccessPatterns;
+            // Pi stores a pasted API key at once and says so; no browser step follows.
+            return agentId === 'pi' ? [...(profile ?? []), QAAP_PI_API_KEY_SAVED_PATTERN] : profile;
+        },
+        get secretPromptPattern(): string | undefined {
+            return agentId === 'pi' ? QAAP_PI_SECRET_PROMPT_PATTERN : undefined;
+        },
+        get extraFailurePatterns(): readonly string[] | undefined {
+            return authProfile?.login.extraFailurePatterns;
+        },
         onDidChange: state => {
             if (closed) {
                 return;
             }
-            dialog.render(state);
+            dialog.render(agyLogin && state.phase === 'failed' ? presentAgyLoginFailure(state, agentLabel) : state);
             if (state.phase === 'connected') {
                 disposeTerminal();
-                void Promise.resolve(onConnected?.()).catch(error => {
+                void attestSignInIfUnprobed().then(async () => {
+                    // The new sign-in or provider brings new models (Pi + NVIDIA): load the CLI's own listing now, so
+                    // the composer and the picker show them without a reload.
+                    const listed = await fetchAgentModelsForAgent(agentId, { fresh: true }).catch(() => undefined);
+                    window.dispatchEvent(new window.CustomEvent<QaapAgentSignedInDetail>(QAAP_AGENT_SIGNED_IN_EVENT, { detail: { agentId } }));
+                    followAgentModelsAfterConnect(agentId, listed);
+                    return onConnected?.();
+                }).catch(error => {
                     console.warn('[qaap] Agent login UI refresh failed:', error);
                 });
                 successCloseHandle ??= window.setTimeout(close, CONNECTED_CLOSE_DELAY_MS);
@@ -456,11 +650,31 @@ export async function openAgentLoginDialogInBackground(
             staging = attemptStaging;
             surface = attemptSurface;
             const liveTerminal = surface.terminal;
+            const activeLoginPhase = (): QaapHarnessLoginPhase | undefined => {
+                const phase = flow.state.phase;
+                return phase === 'waiting' || phase === 'challenge' || phase === 'code-submitted' ? phase : undefined;
+            };
+            const responders = authProfile?.login.postChallengeResponders;
+            if (responders?.length) {
+                promptResponderDriver = new QaapAgentLoginPromptResponderDriver({
+                    responders,
+                    send: text => {
+                        if (!closed && currentAttempt === attempt && !liveTerminal.isDisposed) {
+                            liveTerminal.sendText(text);
+                        }
+                    },
+                });
+            }
             outputListener = liveTerminal.onOutput((chunk: string) => {
                 onOutputBytes += agentLoginUtf8ByteLength(chunk);
                 bufferTap?.noteOutput();
-                inputDriver?.feed(stripAgentLoginTerminalControlSequences(chunk), Date.now());
+                const stripped = stripAgentLoginTerminalControlSequences(chunk);
+                inputDriver?.feed(stripped, Date.now());
                 flow.appendRawOutput(chunk);
+                const phase = activeLoginPhase();
+                if (phase) {
+                    promptResponderDriver?.feed(stripped, phase);
+                }
             });
             await wait(120);
             if (closed || currentAttempt !== attempt || liveTerminal.isDisposed || flow.state.phase !== 'preparing') {
@@ -472,18 +686,26 @@ export async function openAgentLoginDialogInBackground(
                 feed: text => {
                     inputDriver?.feed(text, Date.now());
                     flow.appendRawOutput(text);
+                    const phase = activeLoginPhase();
+                    if (phase) {
+                        promptResponderDriver?.feed(text, phase);
+                    }
                 },
                 columns: () => (liveTerminal as unknown as { term?: { cols?: number } }).term?.cols,
             });
             tap.noteOutput();
             bufferTap = tap;
             flow.commandStarted(Date.now());
+            const loginEnv: Record<string, string> | undefined = hiddenLogin?.env || status?.loginEnv
+                ? { ...(hiddenLogin?.env ?? {}), ...(status?.loginEnv ?? {}) }
+                : undefined;
             await typeAgentLoginCommand(
                 liveTerminal,
                 `${buildAgentLoginShellCommand(command, {
                     cliBinDirectory: status?.cliBinDirectory,
+                    binaryPath: status?.loginBinaryPath,
                     platform: runtimePlatform(),
-                    env: hiddenLogin?.env,
+                    env: loginEnv,
                 })}\r`,
                 () => onOutputBytes > 0 || hasBufferText(liveTerminal),
                 () => !closed && currentAttempt === attempt,
@@ -511,10 +733,26 @@ export async function openAgentLoginDialogInBackground(
         }
     };
 
-    const startCliLogin = async (command: string, input?: readonly QaapAgentLoginInputStep[]): Promise<void> => {
+    /** The harness status of the last start: a provider switch reuses it (same CLI, same install). */
+    let lastHarnessStatus: AgentLoginHarnessStatus | undefined;
+    /** Bumped by every start, so an older start still waiting on its status never runs after a newer one. */
+    let loginGeneration = 0;
+    const startCliLogin = async (
+        command: string,
+        input?: readonly QaapAgentLoginInputStep[],
+        options?: { readonly reuseStatus?: boolean },
+    ): Promise<void> => {
+        const generation = ++loginGeneration;
         flow.restart(Date.now());
-        const status = await fetchAgentLoginHarnessStatus(agentId);
-        if (closed || flow.state.phase !== 'preparing') {
+        // `harness-status` probes every harness and can take seconds on a busy backend: switching Pi's
+        // provider does not change the CLI, so it reuses the status instead of waiting on it again.
+        const status = options?.reuseStatus && lastHarnessStatus ? lastHarnessStatus : await fetchAgentLoginHarnessStatus(agentId);
+        if (closed || generation !== loginGeneration || flow.state.phase !== 'preparing') {
+            return;
+        }
+        lastHarnessStatus = status ?? lastHarnessStatus;
+        if (status?.loginOverrideError) {
+            flow.showManualInstructions(status.loginOverrideError);
             return;
         }
         if (status && status.installed === false) {
@@ -522,9 +760,18 @@ export async function openAgentLoginDialogInBackground(
             flow.requireInstall(canInstall, canInstall ? undefined : localizeInstallBlockedMessage(agentLabel, status));
             return;
         }
-        // The resolved Antigravity CLI decides the sign-in: `agy` has no login command, so no hidden
-        // Gemini login runs and the user gets the terminal instructions instead.
+        authProfile = resolveQaapHarnessAuthProfile(agentId, { cliBin: status?.cliBin }) ?? authProfile;
+        // The resolved Antigravity CLI decides the sign-in. `agy` has no login command: its Google OAuth picker
+        // is driven in the hidden terminal and the authorization URL it prints is opened by the user (the
+        // callback is hosted by Google, so any browser works). Other CLIs without a login get instructions.
         const resolvedFlow = resolveAgentConnectionFlow(agentId, { cliBin: status?.cliBin });
+        if (resolvedFlow.kind === 'tui-login' && resolvedFlow.command === QAAP_AGY_TUI_LOGIN_COMMAND && isAntigravityLoginAgent(agentId)) {
+            agyLogin = true;
+            connectionFlow = resolvedFlow;
+            hiddenLogin = resolveHiddenLogin(resolvedFlow);
+            await runLogin(resolvedFlow.command, status, resolvedFlow.input);
+            return;
+        }
         if (resolvedFlow.kind === 'tenant-terminal') {
             flow.showManualInstructions(localizeAgentTenantTerminalLoginMessage(agentLabel, resolvedFlow.command, resolvedFlow.followUp));
             return;
@@ -598,7 +845,7 @@ export async function openAgentLoginDialogInBackground(
         }
         connectionFlow = next;
         hiddenLogin = resolveHiddenLogin(next);
-        void startCliLogin(next.command, next.input);
+        void startCliLogin(next.command, next.input, { reuseStatus: true });
     };
 
     /** Manual route: the visible terminal's command (the Pi fallback is the same for every provider). */
@@ -612,9 +859,16 @@ export async function openAgentLoginDialogInBackground(
         agentId,
         agentLabel,
         onClose: close,
-        ...(connectionFlow.kind === 'tui-login' ? {
+        ...(connectionFlow.kind === 'tui-login' && connectionFlow.provider !== undefined ? {
             loginProviders: {
-                options: QAAP_PI_LOGIN_PROVIDERS.map(provider => ({ id: provider.id, label: provider.name })),
+                options: QAAP_PI_LOGIN_PROVIDERS.map(provider => ({
+                    id: provider.id,
+                    label: provider.name,
+                    ...(provider.shortName ? { shortLabel: provider.shortName } : {}),
+                    method: provider.method,
+                    ...(provider.brand ? { brand: provider.brand } : {}),
+                    ...(resolvePiProviderMarkSvg(provider.id) ? { logoSvg: resolvePiProviderMarkSvg(provider.id) } : {}),
+                })),
                 selectedId: connectionFlow.provider,
                 onSelect: selectLoginProvider,
             },
@@ -625,6 +879,14 @@ export async function openAgentLoginDialogInBackground(
             }
             surface.terminal.sendText(`${code}\r`);
             flow.codeSubmitted(Date.now());
+        },
+        onSubmitSecret: secret => {
+            if (!surface || surface.terminal.isDisposed) {
+                return;
+            }
+            // Redacted from the kept output first: the TUI echoes what it is typed.
+            flow.secretSubmitted(secret, Date.now());
+            surface.terminal.sendText(`${secret}\r`);
         },
         onRetry: () => {
             if (hiddenLogin) {

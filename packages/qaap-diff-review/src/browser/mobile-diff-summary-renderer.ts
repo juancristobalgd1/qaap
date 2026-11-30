@@ -14,6 +14,8 @@ import { getFileIconClass } from '@theia/qaap-shared-core/lib/common/qaap-file-i
 
 export interface MobileDiffFileEntry {
     name: string;
+    /** Repo-relative path; with {@link MobileDiffSummaryOptions.onOpenFile} the row opens it in Changes. */
+    path?: string;
     type?: string;
     /** Lines added in this file, when known. */
     added?: number;
@@ -62,6 +64,12 @@ export function resolveMobileDiffFileLanguageBadge(fileName: string): string | u
     }
 }
 
+/** Optional behaviour of the files-changed card. */
+export interface MobileDiffSummaryOptions {
+    /** Opens one file's change in the Changes (review) view. */
+    readonly onOpenFile?: (path: string) => void;
+}
+
 export function createMobileDiffSummaryElement(
     fileCount: number,
     _added: number,
@@ -69,6 +77,7 @@ export function createMobileDiffSummaryElement(
     _deleted: number,
     files?: MobileDiffFileEntry[],
     onReview?: () => void,
+    options: MobileDiffSummaryOptions = {},
 ): HTMLElement {
     const summary = document.createElement('div');
     summary.className = 'theia-mobile-diff-summary theia-mod-files';
@@ -154,6 +163,24 @@ export function createMobileDiffSummaryElement(
             if (tail.childElementCount > 0) {
                 row.append(tail);
             }
+            const filePath = file.path ?? file.name;
+            if (options.onOpenFile) {
+                row.classList.add('theia-mod-clickable');
+                row.setAttribute('role', 'button');
+                row.tabIndex = 0;
+                row.title = nls.localize('qaap/mobileProjects/transcriptOpenFileInChanges', 'Open {0} in Changes', filePath);
+                const open = (event: Event): void => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    options.onOpenFile?.(filePath);
+                };
+                row.addEventListener('click', open);
+                row.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        open(event);
+                    }
+                });
+            }
             fileList.append(row);
         }
         if (files.length > 6) {
@@ -195,7 +222,8 @@ export function createMobileLineDiffSummaryElement(
 
     const title = document.createElement('span');
     title.className = 'theia-mobile-diff-summary-title';
-    title.textContent = nls.localize('qaap/mobileProjects/transcriptDiffSummary', 'Change summary');
+    // Only ever built from one turn's own stats: the label says so, so it is never read as the task total.
+    title.textContent = nls.localize('qaap/mobileProjects/turnDiffSummary', 'Changes this turn');
 
     header.append(icon, title);
 

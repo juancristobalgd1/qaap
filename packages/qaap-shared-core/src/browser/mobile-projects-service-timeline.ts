@@ -292,12 +292,44 @@ export function applySessionToEntryExtracted(ctx: MobileProjectsServiceContext, 
         };
 }
 
+/**
+ * Without a GitHub session the repository list answers "sign in required" on every project load. Background
+ * callers then skip the request until this backoff elapses, and that answer is logged once per episode.
+ * A successful load or a local sign-out clears the state.
+ */
+const GITHUB_SIGN_IN_REQUIRED_RETRY_MS = 60_000;
+let githubSignInRequiredSince: number | undefined;
+
+/** Clears the sign-in backoff; for specs that exercise {@link loadGithubProjectsExtracted} in isolation. */
+export function resetGithubSignInRequiredBackoffForTests(): void {
+        githubSignInRequiredSince = undefined;
+}
+
+function isGithubSignInRequiredError(err: unknown): boolean {
+        return err instanceof QaapApiRequestError && err.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE;
+}
+
+/**
+ * The stored GitHub token expired or was revoked (401 `session_expired`). Retrying cannot fix it: only a new
+ * sign-in can. Without the backoff every project refresh asked again, about twice a second on staging,
+ * each answer a 401 plus a 502 storm on the related endpoints.
+ */
+function isGithubSessionExpiredError(err: unknown): boolean {
+        return !!err && typeof err === 'object' && (err as { code?: unknown }).code === 'session_expired';
+}
+
 export async function loadGithubProjectsExtracted(ctx: MobileProjectsServiceContext, sessionMap: Map<string, QaapProjectSessionSummary>, includeUnopened: boolean, surfaceSignInRequired = false): Promise<MobileProjectEntry[]> {
         if (!readQaapSignedIn()) {
+            githubSignInRequiredSince = undefined;
+            return [];
+        }
+        if (!surfaceSignInRequired && githubSignInRequiredSince !== undefined
+            && Date.now() - githubSignInRequiredSince < GITHUB_SIGN_IN_REQUIRED_RETRY_MS) {
             return [];
         }
         try {
-            const response = await fetchQaapGithubRepositories();
+            const response = await fetchQaapGithubRepositories({ softAuth: true, bypassBackoff: surfaceSignInRequired });
+            githubSignInRequiredSince = undefined;
             const pinnedIds = ctx.readPinnedProjectIds();
             const currentFullName = ctx.currentGithubRepositoryFullName();
             const openedRepoKeys = new Set([...sessionMap.keys()].map(key => key.toLowerCase()));
@@ -311,8 +343,26 @@ export async function loadGithubProjectsExtracted(ctx: MobileProjectsServiceCont
                 ));
         } catch (err) {
             // The import dialog asks for the sign-in code itself; every other caller keeps the empty list.
-            if (surfaceSignInRequired && err instanceof QaapApiRequestError && err.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE) {
+            if (surfaceSignInRequired && isGithubSignInRequiredError(err)) {
                 throw err;
+            }
+            if (isGithubSignInRequiredError(err)) {
+                if (githubSignInRequiredSince === undefined) {
+                    console.info('[qaap] GitHub repositories need a GitHub sign-in; not retrying until the session changes or a minute passes.');
+                }
+                githubSignInRequiredSince = Date.now();
+                return [];
+            }
+            if (isGithubSessionExpiredError(err)) {
+                // The import dialog offers to sign in to GitHub again; an empty list would read as "not signed in".
+                if (surfaceSignInRequired) {
+                    throw err;
+                }
+                if (githubSignInRequiredSince === undefined) {
+                    console.info('[qaap] The GitHub session expired; not retrying the repository list until the session changes or a minute passes.');
+                }
+                githubSignInRequiredSince = Date.now();
+                return [];
             }
             console.warn('[qaap] Failed to load GitHub repositories:', err);
             return [];

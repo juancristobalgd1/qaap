@@ -32,6 +32,7 @@ import {
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-controller';
 import { type QaapAgentConversationDTO, type QaapAgentMessageDTO, type QaapAgentMessageSegmentDTO, type QaapPendingUserMessageDTO, cancelQueuedConversationMessage, dispatchQueuedConversationMessage, conversationToSummary } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsTranscriptMessagesArtifactsUi } from './mobile-projects-transcript-messages-artifacts-ui';
+import type { QaapQueuedMessageAction } from './mobile-projects-transcript-messages-render-ui-context';
 import type { MobileProjectsTranscriptMessagesContentUi } from './mobile-projects-transcript-messages-content-ui';
 import type { MobileProjectsTranscriptMessagesHost } from './mobile-projects-transcript-messages-ui';
 import type { MobileProjectsTranscriptMessagesToolUi } from './mobile-projects-transcript-messages-tool-ui';
@@ -40,6 +41,7 @@ import type { WorkHubTranscriptBridge } from '@theia/qaap-transcript-overlay/lib
 import { buildTranscriptAgentFailureDialogOptionsExtracted, clearTranscriptEmptyQuickActionsExtracted, createTranscriptAgentFailureRowExtracted, createTranscriptMessageRowExtracted, ensureLiveStatusBeforeRemovingActivityRowExtracted, syncTranscriptActivityRowExtracted, tryPatchStreamingAgentTextContentExtracted } from './mobile-projects-transcript-messages-render-ui-activity';
 import { applyTranscriptScrollAfterMutationExtracted, buildTranscriptVirtualFooterExtracted, createTranscriptContextCompactionRowExtracted, createTranscriptMessageRowAtIndexExtracted, findAppendedUserMessageIndexExtracted, findLastUserMessageIndexExtracted, normalizeConversationFailuresCachedExtracted, positionTranscriptVirtualListAtUserTurnExtracted, resolveTranscriptAgentSegmentsExtracted, resolveTranscriptMessageHostExtracted, restoreTranscriptOpeningPositionVirtualExtracted, restoreTranscriptScrollAnchorExtracted, scheduleTranscriptScrollAfterMutationExtracted, scrollTranscriptTurnStartIntoReadingPositionExtracted, scrollTranscriptVirtualListToIndexExtracted, setTranscriptAgentSegmentsCacheEntryExtracted, shouldFollowTranscriptTailExtracted, syncTranscriptAgentSegmentsCacheExtracted, transcriptAgentSegmentsCacheKeyExtracted, transcriptContextCompactionBoundaryIndexExtracted, transcriptRowRenderKeyExtracted, transcriptSegmentsSignatureExtracted, transcriptTextSignatureExtracted, withDerivedTranscriptSegmentsExtracted } from './mobile-projects-transcript-messages-render-ui-render';
 import { createTranscriptEmptyWelcomeExtracted, prepareTranscriptReadingAnchorWindowExtracted, renderTranscriptMessagesExtracted, renderTranscriptMessagesVirtualExtracted, restoreTranscriptOpeningPositionExtracted, scrollTranscriptToLastUserTurnExtracted } from './mobile-projects-transcript-messages-render-ui-streaming';
+import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from './qaap-transcript-harness-switch-row';
 import { attachTranscriptScrollChromeExtracted, markTranscriptMessageRowExtracted, settleVisuallySettledAgentTranscriptExtracted, tryPatchStreamingTranscriptMessagesExtracted, tryPatchStreamingTranscriptVirtualExtracted } from './mobile-projects-transcript-messages-render-ui-timeline';
 
 /** Options accepted by {@link MobileProjectsTranscriptMessagesToolUi.createTranscriptAgentFailureDialog}. */
@@ -155,17 +157,54 @@ export class MobileProjectsTranscriptMessagesRenderUi {
         return buildTranscriptVirtualFooterExtracted(this, conv, options);
     }
 
-    /** Cancel a queued message — removes it from the server-side pending queue. */
+    /**
+     * Composer-side owner of the queue, set by the sticky composer. It decides how Send now / Edit /
+     * Remove land on the local queue and the durable server queue.
+     */
+    public queuedMessageActionHandler: ((
+        conversationId: string,
+        pending: QaapPendingUserMessageDTO,
+        action: QaapQueuedMessageAction,
+    ) => void | Promise<void>) | undefined;
+
+    /** Runs the action picked on a queued transcript row. */
+    async queuedMessageAction(conversationId: string, pending: QaapPendingUserMessageDTO, action: QaapQueuedMessageAction): Promise<void> {
+        await this.queuedMessageActionHandler?.(conversationId, pending, action);
+    }
+
+    /** Cancel a queued message — removes it optimistically from the transcript, then from the server queue. */
     async cancelQueuedMessage(conversationId: string, queuedMessageId: string): Promise<void> {
+        const previousConv = this.host.transcriptLastConv?.id === conversationId
+            ? this.host.transcriptLastConv
+            : undefined;
+        const chatHost = this.host.transcriptChatHost;
+        if (previousConv) {
+            const nextPending = (previousConv.pendingUserMessages ?? []).filter(item => item.id !== queuedMessageId);
+            const optimistic: QaapAgentConversationDTO = {
+                ...previousConv,
+                pendingUserMessages: nextPending.length > 0 ? nextPending : undefined,
+            };
+            this.host.conversations?.recordSnapshot(conversationToSummary(optimistic));
+            this.host.transcriptLastConv = optimistic;
+            if (chatHost) {
+                this.renderTranscriptMessages(chatHost, optimistic);
+            }
+        }
         try {
             const updated = await cancelQueuedConversationMessage(conversationId, queuedMessageId);
             this.host.conversations?.recordSnapshot(conversationToSummary(updated));
             this.host.transcriptLastConv = updated;
-            const chatHost = this.host.transcriptChatHost;
             if (chatHost) {
                 this.renderTranscriptMessages(chatHost, updated);
             }
         } catch (error) {
+            if (previousConv) {
+                this.host.conversations?.recordSnapshot(conversationToSummary(previousConv));
+                this.host.transcriptLastConv = previousConv;
+                if (chatHost) {
+                    this.renderTranscriptMessages(chatHost, previousConv);
+                }
+            }
             const detail = error instanceof Error ? error.message : String(error);
             this.host.messageService?.error(
                 nls.localize('qaap/mobileProjects/cancelQueuedFailed', 'Could not cancel queued message: {0}', detail),
@@ -173,21 +212,53 @@ export class MobileProjectsTranscriptMessagesRenderUi {
         }
     }
 
-    /** Dispatch a queued message immediately with the given delivery mode. */
+    /** Dispatch a queued message immediately with the given delivery mode (optimistic UI with rollback). */
     async dispatchQueuedMessage(
         conversationId: string,
         pending: QaapPendingUserMessageDTO,
         deliveryMode: 'queue' | 'parallel' | 'interrupt',
     ): Promise<void> {
+        const previousConv = this.host.transcriptLastConv?.id === conversationId
+            ? this.host.transcriptLastConv
+            : undefined;
+        const chatHost = this.host.transcriptChatHost;
+        if (previousConv) {
+            const nextPending = (previousConv.pendingUserMessages ?? []).filter(item => item.id !== pending.id);
+            const optimistic: QaapAgentConversationDTO = {
+                ...previousConv,
+                status: 'streaming',
+                pendingUserMessages: nextPending.length > 0 ? nextPending : undefined,
+                messages: [
+                    ...previousConv.messages,
+                    {
+                        id: pending.clientMessageId ?? pending.id,
+                        role: 'user',
+                        content: pending.content,
+                        createdAt: Date.now(),
+                    },
+                ],
+            };
+            this.host.conversations?.recordSnapshot(conversationToSummary(optimistic));
+            this.host.transcriptLastConv = optimistic;
+            if (chatHost) {
+                this.renderTranscriptMessages(chatHost, optimistic);
+            }
+        }
         try {
             const updated = await dispatchQueuedConversationMessage(conversationId, pending.id, deliveryMode);
             this.host.conversations?.recordSnapshot(conversationToSummary(updated));
             this.host.transcriptLastConv = updated;
-            const chatHost = this.host.transcriptChatHost;
             if (chatHost) {
                 this.renderTranscriptMessages(chatHost, updated);
             }
         } catch (error) {
+            if (previousConv) {
+                this.host.conversations?.recordSnapshot(conversationToSummary(previousConv));
+                this.host.transcriptLastConv = previousConv;
+                if (chatHost) {
+                    this.renderTranscriptMessages(chatHost, previousConv);
+                }
+            }
             const detail = error instanceof Error ? error.message : String(error);
             this.host.messageService?.error(
                 nls.localize('qaap/mobileProjects/dispatchQueuedFailed', 'Could not send queued message: {0}', detail),
@@ -311,6 +382,12 @@ export class MobileProjectsTranscriptMessagesRenderUi {
 
     renderTranscriptMessages(host: HTMLElement, conv: QaapAgentConversationDTO): void {
         renderTranscriptMessagesExtracted(this, host, conv);
+        this.syncTranscriptPendingHarnessSwitch(host, conv);
+    }
+
+    /** Keeps the "Handoff pending" marker at the transcript tail in step with the composer harness selection. */
+    syncTranscriptPendingHarnessSwitch(host: HTMLElement, conv: QaapAgentConversationDTO): void {
+        syncTranscriptPendingHarnessSwitchRow(host, conv, resolveTranscriptComposerHarnessSelection(this.host, conv.id));
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
@@ -319,7 +396,11 @@ export class MobileProjectsTranscriptMessagesRenderUi {
     }
 
     tryPatchStreamingTranscriptMessages(host: HTMLElement, conv: QaapAgentConversationDTO): boolean {
-        return tryPatchStreamingTranscriptMessagesExtracted(this, host, conv);
+        const patched = tryPatchStreamingTranscriptMessagesExtracted(this, host, conv);
+        if (patched) {
+            this.syncTranscriptPendingHarnessSwitch(host, conv);
+        }
+        return patched;
     }
 
     settleVisuallySettledAgentTranscript(messageHost: HTMLElement, conv: QaapAgentConversationDTO): void {

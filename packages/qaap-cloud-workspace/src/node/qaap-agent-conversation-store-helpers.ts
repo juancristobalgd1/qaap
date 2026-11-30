@@ -36,15 +36,9 @@ import {
     resolveAgentTurnFailureMessage,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import { extractAgentTurnError } from '@theia/qaap-shared-core/lib/common/qaap-research-agent-log';
-import {
-    parseAgentLogForTranscript,
-    createAgentStreamAccumulator,
-    type QaapAgentStreamAccumulator,
-} from '@theia/qaap-shared-core/lib/common/qaap-cli-transcript-stream';
-import {
-    createAgUiCliStreamEmitter,
-    type QaapCliAgUiStreamEmitter,
-} from '@theia/qaap-shared-core/lib/common/qaap-cli-ag-ui-stream';
+import type { QaapAgentStreamAccumulator } from '@theia/qaap-shared-core/lib/common/qaap-cli-transcript-stream';
+import type { QaapCliAgUiStreamEmitter } from '@theia/qaap-shared-core/lib/common/qaap-cli-ag-ui-stream';
+import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 import {
     DEFAULT_QAAP_CONTEXT_WINDOW,
     estimateConversationTokensFromMessages,
@@ -74,7 +68,9 @@ import {
     autoContinueAllowedForInteraction,
     buildAgentAutoContinuePrompt,
     buildDevPreviewAutoContinueExhaustedReason,
+    countTrailingNoProgressAutoContinues,
     isIncompleteAgentTurn,
+    QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES,
 } from '@theia/qaap-transcript/lib/common/qaap-agent-turn-completion';
 import { messageRequestsDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { QAAP_AGENT_AUTO_CONTINUE_ENABLED } from './qaap-agent-conversation-store-constants';
@@ -97,6 +93,7 @@ import {
     type QaapTurnWatchdogLimits,
 } from '../common/qaap-agent-turn-watchdog';
 import { collectSubtasksForLeader } from '../common/qaap-team-mailbox';
+import { hasActiveBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 
 export function clearRunActive(
     conv: QaapAgentConversation,
@@ -248,6 +245,15 @@ export function appendAgentReply(
 const POST_AGENT_PHASE_LOG_HEADER = /^\[qaap\] (?:Verifying:|Goal loop verifying:|High-risk change|Skipping reviewer |Skipping self-verification)/;
 /** A self-verification fix attempt is the agent speaking again: its output is the reply, not a phase. */
 const AGENT_OUTPUT_RESUMES_LOG_HEADER = /^\[qaap\] (?:Verification failed\. Starting |Starting attempt )/;
+/** An OpenCode stderr line for a side request (session title, summary): never the turn's outcome. */
+const SIDE_REQUEST_LOG_LINE = /\bsmall=true\b/;
+/**
+ * Lines the CLI printed as provider errors on a clean exit. The prefix and the quota phrase ignore case;
+ * the ERROR log level is case-sensitive, so prose such as "error handling" never matches it.
+ */
+const CLEAN_EXIT_ERROR_PREFIX = /^(?:error:|api\s+error\b|unexpected\s+status\b|http\/?[\d.]*\s+\d{3}\b|status(?:\s+code)?:?\s*\d{3}\b)/i;
+const CLEAN_EXIT_ERROR_LOG_LEVEL = /^ERROR\b|\blevel=ERROR\b/;
+const CLEAN_EXIT_QUOTA_PHRASE = /\bIndividual\s+quota\s+reached\b|\binsufficient[_\s-]?quota\b/i;
 
 /**
  * The agent's own output of a settled turn. Post-agent phases (the verification command, the
@@ -271,6 +277,32 @@ export function agentVisibleLog(log: string): string {
         }
     }
     return kept.join('\n');
+}
+
+/**
+ * The live counterpart of {@link agentVisibleLog} for one streamed chunk: drops the lines of a post-agent phase
+ * (the reviewer's tool calls and verdict text, the verification command) so they never land in the turn's
+ * segments or trace. `inPostAgentPhase` carries the state across chunks; phase headers start their own line.
+ */
+export function filterPostAgentPhaseChunk(chunk: string, inPostAgentPhase: boolean): { text: string; inPostAgentPhase: boolean } {
+    if (!inPostAgentPhase && !chunk.includes('[qaap] ')) {
+        return { text: chunk, inPostAgentPhase };
+    }
+    const kept: string[] = [];
+    let state = inPostAgentPhase;
+    for (const line of chunk.split('\n')) {
+        if (POST_AGENT_PHASE_LOG_HEADER.test(line)) {
+            state = true;
+            continue;
+        }
+        if (AGENT_OUTPUT_RESUMES_LOG_HEADER.test(line)) {
+            state = false;
+        }
+        if (!state) {
+            kept.push(line);
+        }
+    }
+    return { text: kept.join('\n'), inPostAgentPhase: state };
 }
 
 /**
@@ -322,21 +354,28 @@ export function resolveCompletedTurnAuthFailureReason(log: string | undefined, a
         return localizeAgentAuthFailureMessage({ mode: 'session' });
     }
     // Plain-text quota / rate-limit on a clean exit (e.g. Antigravity "Individual quota
-    // reached…") — a short provider-style line, not a long successful transcript that
-    // merely mentions "quota" in tool output.
-    const kind = detectAgentFailureKind(trimmed);
+    // reached…"). Only lines the CLI printed as errors may declare it: a successful reply that
+    // mentions a quota, or a side request's stderr line (OpenCode's `small=true` session-title call,
+    // which fails on the free tier while the turn itself succeeds), is not the turn's outcome.
+    const providerErrorText = trimmed
+        .split('\n')
+        .filter(line => isCleanExitProviderErrorLine(line))
+        .join('\n');
+    const kind = providerErrorText ? detectAgentFailureKind(providerErrorText) : undefined;
     if (kind === 'quota' || kind === 'rate_limit') {
-        const looksLikeProviderError = !!turnError
-            || trimmed.length < 2_000
-            || /^(?:Error|error):/m.test(trimmed)
-            || /\bIndividual\s+quota\s+reached\b/i.test(trimmed)
-            || /\binsufficient[_\s-]?quota\b/i.test(trimmed)
-            || /\brate[_\s-]?limit(?:ed|ing)?\b/i.test(trimmed);
-        if (looksLikeProviderError) {
-            return resolveAgentTurnFailureMessage(trimmed, { state: 'failed', agentId });
-        }
+        return resolveAgentTurnFailureMessage(providerErrorText, { state: 'failed', agentId });
     }
     return undefined;
+}
+
+function isCleanExitProviderErrorLine(line: string): boolean {
+    const trimmedLine = line.trim();
+    if (SIDE_REQUEST_LOG_LINE.test(trimmedLine)) {
+        return false;
+    }
+    return CLEAN_EXIT_ERROR_PREFIX.test(trimmedLine)
+        || CLEAN_EXIT_ERROR_LOG_LEVEL.test(trimmedLine)
+        || CLEAN_EXIT_QUOTA_PHRASE.test(trimmedLine);
 }
 
 export function parseStructuredLog(
@@ -347,7 +386,7 @@ export function parseStructuredLog(
     segments: QaapAgentMessage['segments'];
     traceEvents: QaapAgentMessage['traceEvents'];
 } | undefined {
-    const parsed = parseAgentLogForTranscript(agentId, log);
+    const parsed = QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).parseLogForTranscript(agentId, log);
     if (!parsed.segments?.length && !parsed.traceEvents?.length && !parsed.content?.trim()) {
         return undefined;
     }
@@ -448,7 +487,7 @@ export function ensureAgentStream(
 ): QaapAgentStreamAccumulator | undefined {
     let stream = agentStreamByTaskId.get(taskId);
     if (!stream) {
-        stream = createAgentStreamAccumulator(agentId);
+        stream = QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).createStreamAccumulator(agentId);
         if (stream) {
             agentStreamByTaskId.set(taskId, stream);
         }
@@ -463,7 +502,7 @@ export function ensureAgUiStream(
 ): QaapCliAgUiStreamEmitter {
     let emitter = agUiStreamByTaskId.get(taskId);
     if (!emitter) {
-        const created = createAgUiCliStreamEmitter(agentId);
+        const created = QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).createAgUiEmitter(agentId);
         if (!created) {
             throw new Error(`No AG-UI CLI stream emitter for agent: ${agentId}`);
         }
@@ -547,6 +586,11 @@ export function maybeAutoContinueIncompleteTurn(
     if ((conv.pendingUserMessages?.length ?? 0) > 0) {
         return;
     }
+    // A `qaaq-bg` job still runs: the agent ended its turn to wait for it, and the job's end resumes the
+    // agent with its result (QaapAgentBackgroundJobService). A textual "keep going" now would race it.
+    if (hasActiveBackgroundJob(conv.backgroundJobs)) {
+        return;
+    }
     // A greeting or thanks is complete by definition: never re-prompt it as an unfinished task.
     if (isConversationalTurn(userMessage.content)) {
         return;
@@ -559,6 +603,12 @@ export function maybeAutoContinueIncompleteTurn(
         return;
     }
     if (!isIncompleteAgentTurn(userMessage.content, agentMessage)) {
+        return;
+    }
+    // Hard stop for any failure the heuristics do not classify: the agent already answered this many
+    // "keep going" prompts in a row without running a tool (or with the same text). Counted from the
+    // transcript itself, so it holds even when a prompt lost its chain id and the per-chain budget reset.
+    if (countTrailingNoProgressAutoContinues(conv.messages) >= QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES) {
         return;
     }
     const rootUserMessageId = deps.resolveLoopBudgetKey(conv, userMessageId);
@@ -776,7 +826,8 @@ export function forceStopZombieTurn(
         reason,
     });
     const resolvedAgentMessageId = failed.agentMessageId ?? agentMessageId;
-    const next: QaapAgentConversation = { ...failed.conv, updatedAt: Date.now() };
+    // A watchdog pause is maintenance, not activity: keep the last real `updatedAt`.
+    const next: QaapAgentConversation = { ...failed.conv, updatedAt: latest.updatedAt };
     deps.conversations.set(conversationId, next);
     deps.publishFinalizedAgentMessage(conversationId, next, resolvedAgentMessageId);
     deps.fire({ type: 'updated', conversation: toConversationSummary(next) });

@@ -1,7 +1,7 @@
 import type { MobileProjectsExecutionSurfaceTabsUiContext } from './mobile-projects-execution-surface-tabs-ui-context';
 // Extracted from mobile-projects-execution-surface-tabs-ui.ts
 
-import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
+import { matchesMobileNarrowViewport, matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import type { ExecutionSurfaceTabId as TranscriptTab } from '@theia/qaap-shared-core/lib/common/qaap-execution-surface-tabs';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
@@ -24,6 +24,8 @@ import { clearQaapPreviewDismissedByUser, markQaapPreviewDismissedByUser } from 
 import { executionSurfacePreviewDirectory } from './mobile-projects-execution-surface-tabs-ui-render';
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
 import { QAAP_WORK_HUB_AUX_PANEL_TOGGLE_CLASS, type QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
+import { QAAP_WORK_HUB_RIGHT_PANEL_GLYPH_PATH } from './qaap-work-hub-right-panel-glyph';
+import { MOBILE_WORK_HUB_AUX_SHEET_TABS } from './mobile-work-hub-aux-sheet';
 
 export function applyExecutionSurfaceIconSelectDisplayExtracted(ctx: MobileProjectsExecutionSurfaceTabsUiContext, strip: HTMLElement, activeTab: TranscriptTab): void {
     const selectBtn = queryExecutionSurfaceViewSelect(strip);
@@ -60,7 +62,6 @@ export function applyExecutionSurfaceIconSelectDisplayExtracted(ctx: MobileProje
 
 /** Stroke paths in the trigger's 16px glyph: the views-menu chevrons and the desktop right-panel toggle. */
 const VIEW_MENU_GLYPH_PATH = 'M3 4.5 8 9.5l5-5 M3 8 8 13l5-5';
-const RIGHT_PANEL_GLYPH_PATH = 'M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4a1.5 1.5 0 0 1 1.5-1.5Z M10 2.5v11';
 
 /** On the desktop Work Hub the view chevron is the right panel's toggle, not a menu button. */
 function applyWorkHubAuxPanelTriggerChrome(ctx: MobileProjectsExecutionSurfaceTabsUiContext, trigger: HTMLElement): QaapWorkHubAuxPanel | undefined {
@@ -198,19 +199,21 @@ export function createTerminalAgentTuiSelectExtracted(ctx: MobileProjectsExecuti
                 item.setAttribute('role', 'menuitem');
                 item.title = agent.label;
                 item.setAttribute('aria-label', agent.label);
-                item.toggleAttribute('disabled', agent.available === false);
+                // The TUI is the way to sign in, so only an agent without any session answer is unusable here.
+                const tuiUnavailable = agent.available === false && agent.session === undefined;
+                item.toggleAttribute('disabled', tuiUnavailable);
                 item.classList.toggle('theia-mod-active', agent.id === activeAgentId);
                 appendAgentBrandIcon(item, agent.id, 'sm');
                 const itemLabel = document.createElement('span');
                 itemLabel.className = 'theia-mobile-transcript-tab-icon-select-option-label';
                 itemLabel.textContent = resolveAgentDisplayLabel(agent.id, agent.label);
                 item.append(itemLabel);
-                if (agent.available === false) {
+                if (tuiUnavailable) {
                     item.classList.add('theia-mod-unavailable');
                 }
                 item.addEventListener('click', event => {
                     event.stopPropagation();
-                    if (agent.available === false) {
+                    if (tuiUnavailable) {
                         return;
                     }
                     // Pin the terminal's own mode; the composer's agent selection stays untouched.
@@ -375,7 +378,7 @@ export function createExecutionSurfaceIconSelectExtracted(ctx: MobileProjectsExe
     chevronPath.setAttribute('d', VIEW_MENU_GLYPH_PATH);
     const panelPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     panelPath.setAttribute('class', 'qaap-glyph-right-panel');
-    panelPath.setAttribute('d', RIGHT_PANEL_GLYPH_PATH);
+    panelPath.setAttribute('d', QAAP_WORK_HUB_RIGHT_PANEL_GLYPH_PATH);
     chevronIcon.append(chevronPath, panelPath);
     chevron.append(chevronIcon);
     trigger.append(triggerLabel, chevron);
@@ -393,6 +396,7 @@ export function createExecutionSurfaceIconSelectExtracted(ctx: MobileProjectsExe
             ctx.closeExecutionTabOverflowMenu();
             return;
         }
+        syncMobileAuxSheetMenuOptions(ctx, menu, trigger);
         ctx.openExecutionTabOverflowMenu(trigger, menu);
     });
 
@@ -420,6 +424,7 @@ export function createExecutionSurfaceIconSelectExtracted(ctx: MobileProjectsExe
         });
         menu.append(item);
     }
+    syncMobileAuxSheetMenuOptions(ctx, menu, trigger);
 
     wrap.append(trigger, menu);
     const auxPanel = applyWorkHubAuxPanelTriggerChrome(ctx, trigger);
@@ -434,6 +439,55 @@ export function createExecutionSurfaceIconSelectExtracted(ctx: MobileProjectsExe
         });
     }
     return wrap;
+}
+
+/**
+ * Keeps the mobile "Side chat" and "Pull request" entries in sync inside the header views dropdown.
+ * Shown on the narrow viewport only (desktop uses the docked right panel); disabled while no real
+ * conversation is open.
+ */
+function syncMobileAuxSheetMenuOptions(
+    ctx: MobileProjectsExecutionSurfaceTabsUiContext,
+    menu: HTMLElement,
+    trigger: HTMLButtonElement,
+): void {
+    for (const existing of Array.from(menu.querySelectorAll<HTMLElement>('.theia-mobile-transcript-tab-icon-select-option[data-aux-tab]'))) {
+        existing.remove();
+    }
+    if (!matchesMobileNarrowViewport() || peekPreferDesktopIde() || ctx.resolveWorkHubAuxPanel()) {
+        return;
+    }
+    const conversationOpen = ctx.hasOpenConversationForMobileAuxSheet();
+    for (const spec of MOBILE_WORK_HUB_AUX_SHEET_TABS) {
+        const item = document.createElement('button');
+        const label = spec.label();
+        item.type = 'button';
+        item.className = 'theia-mobile-transcript-tab-icon-select-option';
+        item.dataset.auxTab = spec.id;
+        item.setAttribute('role', 'menuitem');
+        item.title = label;
+        item.setAttribute('aria-label', label);
+        item.disabled = !conversationOpen;
+        if (!conversationOpen) {
+            item.setAttribute('aria-disabled', 'true');
+        }
+        appendExecutionSurfaceTabIcon(item, spec.icon, '');
+        const itemLabel = document.createElement('span');
+        itemLabel.className = 'theia-mobile-transcript-tab-icon-select-option-label';
+        itemLabel.textContent = label;
+        item.append(itemLabel);
+        item.addEventListener('click', event => {
+            event.stopPropagation();
+            if (item.disabled || !ctx.hasOpenConversationForMobileAuxSheet()) {
+                return;
+            }
+            ctx.closeExecutionTabOverflowMenu();
+            // Taps do not focus buttons everywhere (iOS Safari): focus the views trigger first so closing the sheet returns focus here.
+            trigger.focus({ preventScroll: true });
+            ctx.openMobileAuxSheet(spec.id);
+        });
+        menu.append(item);
+    }
 }
 
 export function resolveExecutionTabOverflowMenuPortalExtracted(ctx: MobileProjectsExecutionSurfaceTabsUiContext, anchor: HTMLElement): HTMLElement {

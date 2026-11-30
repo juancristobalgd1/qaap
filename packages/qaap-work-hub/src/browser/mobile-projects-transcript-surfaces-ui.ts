@@ -387,6 +387,24 @@ export class MobileProjectsTranscriptSurfacesUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
+    /**
+     * Releases every embedded preview this UI owns, parked or visible, and its offscreen host. Each
+     * IDE ↔ Agents switch builds a new Work Hub panel; without this the old one's parked preview
+     * kept running the app in a hidden frame, one more per round trip.
+     */
+    disposeEmbeddedPreviews(): void {
+        this.stopTranscriptPreviewIdentityWatch();
+        for (const chrome of this.embeddedPreviewByConversationScopeId.values()) {
+            chrome.dispose();
+        }
+        this.embeddedPreviewByConversationScopeId.clear();
+        this.host.transcriptEmbeddedPreview?.dispose();
+        this.host.transcriptEmbeddedPreview = undefined;
+        this.transcriptPreviewConversationScopeId = undefined;
+        this.offscreenPreviewHostElement?.remove();
+        this.offscreenPreviewHostElement = undefined;
+    }
+
     public getOrCreateOffscreenPreviewHost(): HTMLElement {
         return getOrCreateOffscreenPreviewHostExtracted(this);
     }
@@ -601,11 +619,40 @@ export class MobileProjectsTranscriptSurfacesUi {
         ensureTranscriptPreviewServingExtracted(this, project, summary, previewUrl, options);
     }
 
-    /** True while the user is typing in the mounted preview's URL field. */
+    /**
+     * True while the user is typing in or has an uncommitted draft in the mounted preview's URL
+     * field (survives transient blur so background polls never wipe what they typed).
+     */
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
     public isTranscriptPreviewUrlFieldActive(): boolean {
-        const input = this.host.transcriptEmbeddedPreview?.root.querySelector('.theia-mini-browser-url-field input');
-        return !!input && input === document.activeElement;
+        const chrome = this.host.transcriptEmbeddedPreview;
+        if (!chrome) {
+            return false;
+        }
+        if (chrome.hasUnsavedUrlDraft?.()) {
+            return true;
+        }
+        const input = chrome.root.querySelector<HTMLInputElement>('.theia-mini-browser-url-field input');
+        if (input && input === document.activeElement) {
+            return true;
+        }
+        if (chrome.root.classList.contains('theia-mod-empty-preview') && input && input.value.trim().length > 0) {
+            return true;
+        }
+        return false;
+    }
+
+    /** True while the user is focused/typing inside the previewed page (iframe or Electron WebContentsView). */
+    /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
+    public isTranscriptPreviewFrameActive(): boolean {
+        const chrome = this.host.transcriptEmbeddedPreview;
+        if (!chrome) {
+            return false;
+        }
+        if (chrome.isFrameFocused?.()) {
+            return true;
+        }
+        return !!chrome.frame && chrome.frame.isConnected && document.activeElement === chrome.frame;
     }
 
     mountTranscriptEmptyPreview(host: HTMLElement, project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO,): void {
@@ -783,7 +830,7 @@ export class MobileProjectsTranscriptSurfacesUi {
         return resolveTranscriptPreviewUrlExtracted(this, project, conv);
     }
 
-    async requestTranscriptPreview(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, options?: { readonly revealPreviewTab?: boolean; readonly allowAgentFallback?: boolean; },): Promise<void> {
+    async requestTranscriptPreview(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, options?: { readonly revealPreviewTab?: boolean; readonly allowAgentFallback?: boolean; readonly automatic?: boolean; },): Promise<void> {
         return requestTranscriptPreviewExtracted(this, project, summary, options);
     }
 

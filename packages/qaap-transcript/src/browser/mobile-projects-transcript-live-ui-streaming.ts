@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptLiveUiContext } from './mobile-projects-transcript-live-ui-context';
 // Extracted from mobile-projects-transcript-live-ui.ts
 
+import { TRANSCRIPT_PREVIEW_POLL_BASE_MS } from './mobile-projects-transcript-live-ui';
 import {
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
@@ -38,6 +39,8 @@ import { scheduleTranscriptIdleWork } from '../common/qaap-transcript-idle-sched
 import { isTranscriptAgentExecutionBusy, resolveTranscriptEffectiveStatus, isConversationTurnVisuallySettled, resolveQaapSettledPreviewRequestAction } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { fetchQaapPreviewConfig, isQaapAgentDrivenPreviewCached } from '@theia/qaap-shared-core/lib/browser/qaap-agent-preview-client';
+import { findLatestReadyPreviewToolUrl } from './mobile-preview-tool-card';
 import { TRANSCRIPT_COMPOSER_ACTIVITY_DEBOUNCE_MS } from './mobile-projects-transcript-live-ui';
 
 export function applyTranscriptSseRenderExtracted(ctx: MobileProjectsTranscriptLiveUiContext, incoming: QaapAgentConversationDTO,
@@ -230,9 +233,18 @@ export function ensureBootstrapPreviewListenerExtracted(ctx: MobileProjectsTrans
 const kickoffInFlightConversationIds = new Set<string>();
 
 export function kickoffTranscriptDevPreviewBootstrapExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO | undefined): void {
+    void fetchQaapPreviewConfig();
+    if (isQaapAgentDrivenPreviewCached()) {
+        // Phase 3: the model owns starting the preview via preview_start; never kick off from regex.
+        return;
+    }
     const bootstrap = ctx.host.projectBootstrap;
     if (!bootstrap || !conv || !conversationRequestsDevPreview(conv)
         || !conversationShouldKickoffDevPreviewBootstrap(conv)) {
+        return;
+    }
+    if (ctx.host.transcriptPreviewRequestRunning) {
+        // An explicit preview launch (`requestTranscriptPreview`) already owns the bootstrap flow.
         return;
     }
     if (kickoffInFlightConversationIds.has(conv.id)) {
@@ -334,12 +346,12 @@ export async function openReadyTranscriptPreviewUrlExtracted(ctx: MobileProjects
  * left alone; after a failed/cancelled turn or a user Stop the request is cleared instead, unless a
  * bootstrap is actively starting the app. See {@link resolveQaapSettledPreviewRequestAction}.
  */
-export function relaunchPendingTranscriptPreviewAfterSettleExtracted(ctx: MobileProjectsTranscriptLiveUiContext): void {
+export function relaunchPendingTranscriptPreviewAfterSettleExtracted(ctx: MobileProjectsTranscriptLiveUiContext): 'none' | 'keep' | 'clear' | 'relaunch' {
     const project = ctx.host.transcriptOpenProject;
     const summary = ctx.host.transcriptOpenSummary;
     const conv = ctx.host.transcriptLastConv;
     if (!project || !summary || !conv || summary.id !== conv.id) {
-        return;
+        return 'none';
     }
     const action = resolveQaapSettledPreviewRequestAction({
         requestPending: ctx.host.transcriptPreviewRequestPending,
@@ -352,14 +364,16 @@ export function relaunchPendingTranscriptPreviewAfterSettleExtracted(ctx: Mobile
         canRelaunch: !!ctx.host.requestTranscriptPreview,
     });
     if (action === 'relaunch' && ctx.host.requestTranscriptPreview) {
-        void ctx.host.requestTranscriptPreview(project, summary, { allowAgentFallback: false });
-        return;
+        // Not a user click: bounded by the bootstrap's automatic-restart limit.
+        void ctx.host.requestTranscriptPreview(project, summary, { allowAgentFallback: false, automatic: true });
+        return action;
     }
     if (action === 'clear') {
         // The turn ended (failed, cancelled, or no launcher) and nothing will resolve the request:
         // without this the "Starting preview…" chip spins forever (QA: >4 min after the turn).
         clearTranscriptPreviewRequestExtracted(ctx);
     }
+    return action;
 }
 
 /**
@@ -389,13 +403,30 @@ export function onTranscriptPreviewStartStalledExtracted(ctx: MobileProjectsTran
 }
 
 export async function finalizeTranscriptDevPreviewAfterSettleExtracted(ctx: MobileProjectsTranscriptLiveUiContext): Promise<void> {
-    relaunchPendingTranscriptPreviewAfterSettleExtracted(ctx);
     const conv = ctx.host.transcriptLastConv;
+    if (conv) {
+        const readyToolPreview = findLatestReadyPreviewToolUrl(conv);
+        if (readyToolPreview && ctx.host.transcriptOpenSummaryId === conv.id) {
+            await ctx.openReadyTranscriptPreviewUrl(normalizePreviewUrlForSameOrigin(readyToolPreview.url), conv);
+            if (isQaapAgentDrivenPreviewCached()) {
+                return;
+            }
+        }
+    }
+    if (isQaapAgentDrivenPreviewCached()) {
+        return;
+    }
+    const relaunchAction = relaunchPendingTranscriptPreviewAfterSettleExtracted(ctx);
     if (!conv || !conversationShouldWatchDevPreview(conv, window.location.origin)) {
         return;
     }
     ctx.transcriptPreviewSettlePollUntil = Date.now() + 45_000;
-    ctx.kickoffTranscriptDevPreviewBootstrap(conv);
+    // A settled turn is an event: probe right away at the base rate, then back off again.
+    ctx.transcriptPreviewPollMisses = 0;
+    ctx.transcriptPreviewPollIntervalMs = TRANSCRIPT_PREVIEW_POLL_BASE_MS;
+    if (relaunchAction !== 'relaunch') {
+        ctx.kickoffTranscriptDevPreviewBootstrap(conv);
+    }
     await ctx.refreshTranscriptPreviewOffer(conv);
 }
 
@@ -408,8 +439,21 @@ export function maybeActivateTranscriptDevPreviewExtracted(ctx: MobileProjectsTr
 
 export function ensureTranscriptDevPreviewWatchExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO,
     options?: { readonly restartPreviewPoll?: boolean },): void {
-    // Every conversation refresh is progress for a pending chat preview request.
-    ctx.previewStartingWatchdog.progress();
+    void fetchQaapPreviewConfig();
+    // Only live streaming progress keeps the stall watchdog alive; a settled turn must not reset it.
+    if (conv.status === 'streaming') {
+        ctx.previewStartingWatchdog.progress();
+    }
+    const readyToolPreview = findLatestReadyPreviewToolUrl(conv);
+    if (readyToolPreview && ctx.host.transcriptOpenSummaryId === conv.id) {
+        const normalizedUrl = normalizePreviewUrlForSameOrigin(readyToolPreview.url);
+        if (ctx.transcriptPreviewOfferAnnouncedUrl !== normalizedUrl) {
+            void ctx.openReadyTranscriptPreviewUrl(normalizedUrl, conv);
+        }
+    }
+    if (isQaapAgentDrivenPreviewCached()) {
+        return;
+    }
     if (conversationRequestsDevPreview(conv) || conversationAwaitingDevPreview(conv)) {
         ctx.kickoffTranscriptDevPreviewBootstrap(conv);
     }
@@ -428,7 +472,8 @@ export function onTranscriptUserMessageSubmittedExtracted(ctx: MobileProjectsTra
     ctx.transcriptPreviewPollMisses = 0;
     const project = ctx.host.transcriptOpenProject;
     const summary = ctx.host.transcriptOpenSummary;
-    if (messageRequestsDevPreview(content) && project && summary && !ctx.host.transcriptPreviewSuppressedByUser) {
+    if (!isQaapAgentDrivenPreviewCached()
+        && messageRequestsDevPreview(content) && project && summary && !ctx.host.transcriptPreviewSuppressedByUser) {
         ctx.host.transcriptPreviewRequestPending = true;
         ctx.host.beginTranscriptDevPreviewRequest(project, summary);
         // A chat request only waits on the agent turn; no Qaap launch runs it. `Running` would mark

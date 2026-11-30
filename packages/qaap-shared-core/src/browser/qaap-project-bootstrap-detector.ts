@@ -64,6 +64,7 @@ interface PackageJsonShape {
     packageManager?: unknown;
     dependencies?: Record<string, unknown>;
     devDependencies?: Record<string, unknown>;
+    optionalDependencies?: Record<string, unknown>;
     workspaces?: unknown;
     theia?: unknown;
 }
@@ -188,7 +189,7 @@ export class QaapProjectBootstrapDetector {
         const packageManager = enclosingWorkspaceRoot
             ? await this.detectPackageManager(enclosingWorkspaceRoot, await this.readPackageJson(enclosingWorkspaceRoot))
             : await this.detectPackageManager(rootUri, pkg);
-        const installCommand = buildBootstrapInstallCommand(packageManager);
+        const installCommand = buildBootstrapInstallCommand(packageManager, { npmLockfile: await this.hasNpmLockfile(enclosingWorkspaceRoot ?? rootUri) });
 
         const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
         const devScriptKey = this.pickRootDevScript(scripts);
@@ -226,9 +227,14 @@ export class QaapProjectBootstrapDetector {
             devCommand = `${this.buildRunCommand(packageManager, rootBuild.buildScript)} && ${devCommand}`;
             devCommandLabel = devCommand;
         }
-        const nodeModulesPresent = await this.resolveNodeModulesPresent(
-            rootUri, kind, packageManager, apps, workspaceRootUri, !!devCommand, rootBinary,
-        );
+        // A standalone Node project with zero declared dependencies (e.g. `node server.js`) never
+        // produces a `node_modules/` folder even after `npm install`, so dependencies are already satisfied.
+        const nodeModulesPresent = (apps.length === 0 && !enclosingWorkspaceRoot && !rootBinary
+            && kind === 'node-generic' && !this.hasDeclaredDependencies(pkg))
+            ? true
+            : await this.resolveNodeModulesPresent(
+                rootUri, kind, packageManager, apps, workspaceRootUri, !!devCommand, rootBinary,
+            );
 
         // A package.json without any dev/start script and no runnable monorepo apps cannot serve a
         // preview — but a plain index.html next to it can (hand-written sites whose package.json
@@ -834,7 +840,7 @@ export class QaapProjectBootstrapDetector {
         }
         const primary = apps[0];
         const packageManager = await this.detectPackageManager(primary.rootUri, await this.readPackageJson(primary.rootUri));
-        const installCommand = buildBootstrapInstallCommand(packageManager);
+        const installCommand = buildBootstrapInstallCommand(packageManager, { npmLockfile: await this.hasNpmLockfile(primary.rootUri) });
         const nodeModulesPresent = await this.resolveNodeModulesPresent(
             workspaceRoot,
             primary.kind,
@@ -1292,6 +1298,17 @@ export class QaapProjectBootstrapDetector {
             }
         }
         return 'npm';
+    }
+
+    /** Whether `npm ci` can install from a lockfile at `rootUri` (see buildBootstrapInstallCommand). */
+    protected async hasNpmLockfile(rootUri: URI): Promise<boolean> {
+        return await this.fileService.exists(rootUri.resolve('package-lock.json'))
+            || await this.fileService.exists(rootUri.resolve('npm-shrinkwrap.json'));
+    }
+
+    protected hasDeclaredDependencies(pkg: PackageJsonShape): boolean {
+        const groups = [pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies];
+        return groups.some(group => !!group && typeof group === 'object' && Object.keys(group).length > 0);
     }
 
     protected async resolveNodeModulesPresent(

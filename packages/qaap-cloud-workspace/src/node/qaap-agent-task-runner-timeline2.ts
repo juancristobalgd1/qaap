@@ -1,21 +1,54 @@
+import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
+import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
-import { usesToolGateExtension } from './qaap-tool-gate-pi-adapter';
+import { lazyPreferenceReader } from './qaap-agent-task-runner-utils2';
+import { createAgySignInWaitWatcher } from './qaap-agy-sign-in-wait-watcher';
+import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
+import {
+    buildQaapAcpDelegationMcpServers,
+    qaapAcpFlavorPrintsStreamJson,
+    resolveQaapAcpFlavor,
+    resolveQaapAcpSpawnCommand,
+} from './harness/acp/qaap-acp-bridge-launch';
 import { QAAP_OPENCODE_GATE_PROBE } from './qaap-tool-gate-opencode-probe';
 import {
     opencodeGatePluginSeeded,
     resolveOpencodeArmTimeoutMs,
     resolveQaapToolGateOpencodePluginPath,
     startOpencodeArmWatch,
-    usesOpencodeGatePlugin,
 } from './qaap-tool-gate-opencode-adapter';
 import {
-    assertCodexGateTokenIssued, DEFAULT_QAAP_CODEX_GATE_OVERLAY_BUILDER, resolveCodexGateOverlayRoot, usesCodexToolGateHook, type QaapCodexGateOverlay,
+    assertCodexGateTokenIssued, DEFAULT_QAAP_CODEX_GATE_OVERLAY_BUILDER, resolveCodexGateOverlayRoot, type QaapCodexGateOverlay,
 } from './qaap-codex-gate-overlay';
 import { resolveCodexAgentHome } from './qaap-agent-native-models';
 import { IDLE_TASK_TIMEOUT_MS, QAAP_AGENT_VERIFY_ENABLED, QUEUED_APPROVAL_GRACE_TIMEOUT_MS, USER_REQUEST_MAX_CHARS } from './qaap-agent-task-runner-constants';
 import { QaapQaiqProviderKeyMissingError } from './qaap-qaiq-provider-preflight';
+import { QaapAgentSignInRequiredError } from './qaap-agent-sign-in-preflight';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { awaitQaapAgentTaskSpawnGate } from './qaap-agent-task-spawn-gate';
+import {
+    appendQaapDelegationLaunchArgs,
+    applyQaapAgyPreviewMcp,
+    applyQaapCopilotPreviewMcp,
+    applyQaapCursorPreviewMcp,
+    applyQaapGeminiPreviewMcp,
+    applyQaapGrokPreviewMcp,
+    applyQaapBgCli,
+    applyQaapGitCli,
+    applyQaapOpencodeDelegation,
+    applyQaapPiDelegation,
+    applyQaapPreviewCli,
+    buildQaapDelegationMcpConfig,
+    currentQaapDelegationMcpConfigOptions,
+    buildQaapAgentMcpGuidance,
+    releaseQaapDelegationMcpConfigFile,
+    resolveQaapDelegationPlacement,
+    writeQaapDelegationMcpConfigFile,
+    writeQaapDelegationTokenFile,
+    type QaapDelegationPlacement,
+    type QaapDelegationWiring,
+} from './qaap-agent-delegation-launch';
+import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
 import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
@@ -32,7 +65,6 @@ import {
     type QaapCreateAgentTaskRequest,
 } from '../common/qaap-agent-task';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
-import { isPiAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import {
     buildQaiqControlResponseLine,
     buildQaiqStdioPromptLine,
@@ -75,11 +107,20 @@ const CHANGE_SCOPE_WATCH_INTERVAL_MS = 10_000;
 import {
     findPendingControlRequestEntry as findPendingControlRequestEntryHelper,
     removeAgentPromptTempDir as removeAgentPromptTempDirHelper,
+    quoteShellArg,
 } from './qaap-agent-task-runner-utils';
 import { applyPreTurnAgentHooks, createQaiqPreToolUseHookGate } from './qaap-agent-task-runner-hooks';
 import { canProbeProviderKey, runProviderKeyPreflight } from './qaap-provider-key-preflight';
+import { isPiProviderSignInRefusal } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import { applyQaapHarnessBinaryOverride, applyQaapHarnessUserEnv, resolveQaapHarnessLaunchPlan } from './qaap-harness-launch-overrides';
 import { isConversationalTurn, isConversationalTurnTask } from '../common/qaap-agent-conversational-turn';
-import { emitsStreamJsonFinalResult, QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS, QaapAgentFinalResultWatcher, type QaapAgentFinalResult } from './qaap-agent-final-result-watcher';
+import {
+    QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS,
+    QAAP_OPENCODE_EXIT_AFTER_STOP_GRACE_MS,
+    QaapAgentFinalResultWatcher,
+    QaapOpencodeFinalStepWatcher,
+    type QaapAgentFinalResult,
+} from './qaap-agent-final-result-watcher';
 
 export function enforceAgentTaskChangeScopeLimitExtracted(
     ctx: QaapAgentTaskRunnerContext,
@@ -605,6 +646,12 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 task = { ...task, conversationalTurn: true };
                 ctx.tasks.set(task.id, task);
             }
+            // A Pro model needs a confirmed sign-in: give a pending probe its budget before the guard decides.
+            progress.stage = 'sign-in-check';
+            const signInAgentId = ctx.normalizeAgentId(request.agent);
+            if (signInAgentId) {
+                await ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin);
+            }
             progress.stage = 'agent-command';
             try {
                 ctx.recordTaskLatencyMark(task.id, 'build_agent_command_start');
@@ -662,6 +709,13 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 const message = error instanceof Error ? error.message : String(error);
                 fs.mkdirSync(path.dirname(ctx.logPath(task.id)), { recursive: true });
                 fs.writeFileSync(ctx.logPath(task.id), `${message}\n`, 'utf8');
+                if (error instanceof QaapAgentSignInRequiredError) {
+                    // Refused before spawn for a sign-in: another model of the same agent cannot fix it either.
+                    const current = ctx.tasks.get(task.id);
+                    if (current) {
+                        ctx.tasks.set(task.id, { ...current, preflightFailure: 'sign_in_required' });
+                    }
+                }
                 if (error instanceof QaapQaiqProviderKeyMissingError) {
                     // Refused before spawn for a missing key: no other model of this agent can fix it.
                     const current = ctx.tasks.get(task.id);
@@ -687,9 +741,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             : stdinPromptEntry;
         // Harnesses gated through an HTTP extension (Pi) ask over the gate, not over stdin: a piped stdin
         // makes Pi block waiting for input, so they keep a closed stdin even under request-approval.
-        const stdinInteractive = (task.autoApprove === false && !usesToolGateExtension(ctx.resolveTaskAgentId(task))
+        // What the harness is and how it reaches the gate is decided by its adapter, not by comparing ids here.
+        const harnessAdapter = QAAP_HARNESS_ADAPTER_REGISTRY.get(ctx.resolveTaskAgentId(task));
+        const requestedAdapter = QAAP_HARNESS_ADAPTER_REGISTRY.get(task.agentId);
+        const stdinInteractive = (task.autoApprove === false && harnessAdapter.gateWiring !== 'pi-extension'
             // Codex asks over its PreToolUse hook too; a piped stdin would make `codex exec` wait for EOF.
-            && !usesCodexToolGateHook(ctx.resolveTaskAgentId(task)))
+            && harnessAdapter.gateWiring !== 'codex-hook')
             || stdinPrompt !== undefined;
         const agentModel = resolveTaskAgentModel(task);
         // A shared Theia backend must never rewrite one global CLI settings file while another
@@ -706,6 +763,13 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         let child: ChildProcess;
         let childEnv: NodeJS.ProcessEnv | undefined;
         let codexGateOverlay: QaapCodexGateOverlay | undefined;
+        let spawnCommand = task.command;
+        let delegation: QaapDelegationWiring | undefined;
+        let previewCliStaged = false;
+        // ACP delegation (`acp-stdio`): the 0600 file the bridge reads its session/new MCP servers from.
+        let acpMcpServersFile: string | undefined;
+        // ACP mode of this harness (per-harness flag): the turn runs through the ACP bridge, which prints Claude stream-json.
+        const acpFlavor = resolveQaapAcpFlavor(ctx.resolveTaskAgentId(task));
         try {
             ctx.enforceAgentIsolationPolicy();
             await ctx.ensureAgentCwdOwnershipAsync(task.cwd);
@@ -717,7 +781,30 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ctx.recordTaskLatencyMark(task.id, 'spawn_start');
             ctx.observability?.recordAgentCommandStarted(task, 'agent-cli');
             childEnv = ctx.buildChildEnv(task);
-            if (usesOpencodeGatePlugin(ctx.resolveTaskAgentId(task))) {
+            // Settings → Harness binary path / configuration folder (desktop app only; empty elsewhere).
+            // Applied before the Codex gate overlay, which copies the sign-in from CODEX_HOME.
+            const launchPlan = resolveQaapHarnessLaunchPlan(
+                task.harnessInstanceId ?? ctx.resolveTaskAgentId(task),
+                lazyPreferenceReader(() => ctx.preferenceReaderForOwner(task.ownerLogin)),
+            );
+            if (launchPlan.envNames?.length && ctx.harnessEnvSecrets) {
+                // Values stay in the spawn env only: never in the command line, a log or the task record.
+                const harnessKey = task.harnessInstanceId ?? ctx.resolveTaskAgentId(task);
+                applyQaapHarnessUserEnv(childEnv, await ctx.harnessEnvSecrets.resolve(harnessKey, launchPlan.envNames));
+            }
+            if (launchPlan.homeEnvVar && launchPlan.homeDir) {
+                childEnv[launchPlan.homeEnvVar] = launchPlan.homeDir;
+            }
+            if (launchPlan.binaryPath) {
+                const harnessId = ctx.resolveTaskAgentId(task);
+                spawnCommand = applyQaapHarnessBinaryOverride(
+                    task.command,
+                    ctx.detectedAgents.get(harnessId)?.bin ?? harnessId,
+                    launchPlan.binaryPath,
+                    quoteShellArg,
+                );
+            }
+            if (harnessAdapter.gateWiring === 'opencode-plugin') {
                 // Prove once per OpenCode version that the gate plugin loads and sees tool calls. Without the
                 // proof the plugin is not wired and OpenCode's own `ask` rules keep refusing gated tools.
                 const probe = await QAAP_OPENCODE_GATE_PROBE.ensure(resolveQaapToolGateOpencodePluginPath(), childEnv, 'opencode', ctx.resolveAgentSpawnIdentity(task.cwd));
@@ -726,28 +813,179 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 }
             }
             // Only the harness process gets gate credentials: issuing a token revokes the previous one.
-            ctx.applyToolGateEnv(childEnv, task);
+            ctx.applyToolGateEnv(childEnv, task, { acpBridge: acpFlavor !== undefined });
+            // Delegation / preview MCP (flag-gated): a separate token and a per-task server name.
+            delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
+            let delegationPlacement: QaapDelegationPlacement | undefined;
+            if (delegation) {
+                // A re-spawn of the same task (retry, resume) starts from clean delegation directories.
+                releaseQaapDelegationMcpConfigFile(task.id);
+                const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                try {
+                    // In a task sandbox the shim and the credential file go below its shared root (same path inside).
+                    delegationPlacement = resolveQaapDelegationPlacement(task.id, ctx.agentSandboxFor?.(task.cwd), owner);
+                } catch (error) {
+                    console.warn(`[qaap-delegation] the turn runs without delegation: ${error instanceof Error ? error.message : String(error)}`);
+                    delegation = undefined;
+                    delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
+                    delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
+                    releaseQaapDelegationMcpConfigFile(task.id);
+                }
+                if (delegation?.transport === 'claude-mcp-config' && delegationPlacement) {
+                    // The config (with the token) goes to a private 0600 file; only its path is on the command line.
+                    const file = writeQaapDelegationMcpConfigFile(task.id, buildQaapDelegationMcpConfig(delegationPlacement.options, delegation), owner, 'mcp.json', delegationPlacement.baseDir);
+                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets));
+                } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
+                    if (opencodeGatePluginSeeded(childEnv)) {
+                        // Only next to the armed gate plugin: without it OpenCode's own rules refuse the tools anyway.
+                        // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
+                        if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
+                            delegation = undefined;
+                        }
+                    } else {
+                        delegation = undefined;
+                    }
+                } else if (delegation?.transport === 'acp-stdio' && delegationPlacement) {
+                    // ACP harness through the bridge: the shim goes in session/new; the token in its own 0600 file, and the
+                    // server list (paths only) in another, whose path is the bridge's --mcp-servers argument.
+                    try {
+                        const tokenFile = writeQaapDelegationTokenFile(task.id, delegation.token, owner, delegationPlacement.baseDir);
+                        acpMcpServersFile = writeQaapDelegationMcpConfigFile(
+                            task.id, buildQaapAcpDelegationMcpServers(delegationPlacement.options, delegation, tokenFile), owner, 'acp-mcp.json', delegationPlacement.baseDir,
+                        );
+                    } catch (error) {
+                        console.warn(`[qaap-delegation] the turn runs without delegation: ${error instanceof Error ? error.message : String(error)}`);
+                        delegation = undefined;
+                        acpMcpServersFile = undefined;
+                    }
+                } else if (delegation?.transport === 'pi-extension' && delegationPlacement) {
+                    // Only with Pi's gate extension in the command: a Pi turn without it runs ungated and gets no delegation.
+                    // In a task sandbox the config and the extension go below its shared root, like the shim.
+                    const piCommand = harnessAdapter.gateWiring === 'pi-extension' && spawnCommand.includes(' -e ') && childEnv.QAAP_GATE_TOKEN
+                        ? applyQaapPiDelegation(childEnv, spawnCommand, task.id, delegation, owner, quoteShellArg, writeQaapDelegationMcpConfigFile, delegationPlacement)
+                        : undefined;
+                    if (piCommand) {
+                        spawnCommand = piCommand;
+                    } else {
+                        delegation = undefined;
+                    }
+                } else if (delegation?.transport === 'copilot-mcp-config' && delegationPlacement) {
+                    const copilotCommand = applyQaapCopilotPreviewMcp(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
+                    if (copilotCommand) {
+                        spawnCommand = copilotCommand;
+                    } else {
+                        delegation = undefined;
+                    }
+                } else if (delegation?.transport === 'grok-config' && delegationPlacement) {
+                    if (!applyQaapGrokPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement)) {
+                        delegation = undefined;
+                    }
+                } else if (delegation?.transport === 'cursor-plugin-dir' && delegationPlacement) {
+                    const cursorCommand = applyQaapCursorPreviewMcp(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
+                    if (cursorCommand) {
+                        spawnCommand = cursorCommand;
+                    } else {
+                        delegation = undefined;
+                    }
+                } else if (delegation?.transport === 'antigravity-mcp-config' && delegationPlacement) {
+                    const isGeminiBin = /\bgemini\b/.test(spawnCommand) && !/\bagy\b/.test(spawnCommand);
+                    const wired = isGeminiBin
+                        ? applyQaapGeminiPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement)
+                        : (!isQaapHostedEnvironment() && applyQaapAgyPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement));
+                    if (!wired) {
+                        delegation = undefined;
+                    }
+                }
+            }
+            if (!delegation) {
+                const previewCli = ctx.applyAgentPreviewCliEnv?.(childEnv, task, { fallback: true });
+                if (previewCli) {
+                    releaseQaapDelegationMcpConfigFile(task.id);
+                    const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                    const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                    previewCliStaged = applyQaapPreviewCli(childEnv, task.id, previewCli, owner, ctx.agentSandboxFor?.(task.cwd)) !== undefined;
+                }
+            }
+            // Stage the sealed `qaaq-git` CLI after delegation/preview placement so cleanup tracks all dirs under task.id.
+            const gitCli = ctx.applyAgentGitCliEnv?.(childEnv, task);
+            if (gitCli) {
+                const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                applyQaapGitCli(childEnv, task.id, gitCli, owner, ctx.agentSandboxFor?.(task.cwd));
+            }
+            // Stage the `qaaq-bg` background-job CLI (host or sandbox sharedRoot; tracked under task.id for cleanup like qaaq-git).
+            const bgCli = ctx.applyAgentBgCliEnv?.(childEnv, task);
+            if (bgCli) {
+                const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                applyQaapBgCli(childEnv, task.id, bgCli, owner, ctx.agentSandboxFor?.(task.cwd));
+            }
             // Fails closed before any Codex process: no token while the gate is wired means no gate for its tool calls.
             assertCodexGateTokenIssued({
                 agentId: ctx.resolveTaskAgentId(task),
                 gateWired: ctx.toolGateWired(),
                 gateToken: childEnv.QAAP_GATE_TOKEN,
             });
-            if (childEnv.QAAP_GATE_TOKEN && usesCodexToolGateHook(ctx.resolveTaskAgentId(task))) {
+            if (childEnv.QAAP_GATE_TOKEN && harnessAdapter.gateWiring === 'codex-hook') {
                 // Fails closed: if the overlay cannot be built or Codex does not trust its hook, nothing runs.
                 codexGateOverlay = await DEFAULT_QAAP_CODEX_GATE_OVERLAY_BUILDER.create({
                     taskId: task.id,
                     cwd: task.cwd,
                     folderTrusted: ctx.isProjectFolderTrusted(task.ownerLogin, task.cwd),
                     sourceCodexHome: resolveCodexAgentHome(childEnv),
+                    // A harness instance's trust check runs its own Codex binary (undefined keeps the PATH `codex`).
+                    codexBin: launchPlan.binaryPath,
                     askTtlSec: Number(childEnv.QAAP_GATE_ASK_TTL_SEC) || 0,
                     agentIdentity: ctx.resolveAgentSpawnIdentity(task.cwd),
                     // In a task sandbox Codex has its own /tmp: the overlay must sit where it sees the same path.
                     overlayRoot: resolveCodexGateOverlayRoot(ctx.agentSandboxFor?.(task.cwd)),
+                    // Seatbelt cannot nest: under the desktop task sandbox Codex's own sandbox-exec would fail every shell call.
+                    ownSandboxOff: ctx.runsInTaskSandbox?.() === true || QaapDesktopTaskSandbox.shared.appliesTo(task.cwd),
+                    ...(delegation?.transport === 'codex-config'
+                        ? {
+                            delegationMcp: {
+                                ...(delegationPlacement?.options ?? currentQaapDelegationMcpConfigOptions()),
+                                serverName: delegation.mcpServerName,
+                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets),
+                                ...(delegation.toolsets ? { toolsets: delegation.toolsets } : {}),
+                            },
+                        }
+                        : {}),
                 }, childEnv);
                 childEnv.CODEX_HOME = codexGateOverlay.codexHome;
+                if (codexGateOverlay.delegationSkipped) {
+                    // The owner's shell policy could not be merged safely: no delegation this turn, and the token
+                    // must not sit in Codex's environment (its shell tool would inherit it).
+                    delegation = undefined;
+                    delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
+                    delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
+                }
+                if (ctx.runsInTaskSandbox?.() === true) {
+                    console.info('[qaap-codex] task sandbox container: Codex own sandbox off (container isolates)');
+                }
             }
-            if (task.agentId?.trim().toLowerCase() === 'opencode') {
+            if (acpFlavor) {
+                // After the gate and delegation env: the bridge passes them to the agent as its flavor needs.
+                // Staged after the delegation placement, which releases the task's sandbox directories first.
+                const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                spawnCommand = resolveQaapAcpSpawnCommand({
+                    flavor: acpFlavor,
+                    taskId: task.id,
+                    command: task.command,
+                    autoApprove: task.autoApprove,
+                    readOnlyWorkspace: task.readOnlyWorkspace,
+                    sandbox: ctx.agentSandboxFor?.(task.cwd),
+                    ...(typeof identity?.uid === 'number' ? { owner: { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } } : {}),
+                    ...(launchPlan.binaryPath ? { agentBin: launchPlan.binaryPath } : {}),
+                    env: childEnv,
+                    quoteShellArg,
+                    // Design 3.8: no ACP agent outside a task sandbox in a hosted deployment.
+                    requireSandbox: isQaapHostedEnvironment(),
+                    ...(acpMcpServersFile ? { mcpServersFile: acpMcpServersFile } : {}),
+                });
+            }
+            if (requestedAdapter.spawnQuirks.removesStaleSnapshotLocks) {
                 // A run killed mid-snapshot leaves index.lock in the tenant's persistent data dir,
                 // and every later OpenCode run then fails to create its snapshot lock.
                 await removeStaleOpencodeSnapshotLocks(childEnv.XDG_DATA_HOME);
@@ -757,8 +995,17 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             if (ctx.tasks.get(task.id)?.state !== 'running') {
                 throw new QaapAgentSpawnSkippedError();
             }
+            if (QaapDesktopTaskSandbox.shared.appliesTo(task.cwd)) {
+                // macOS desktop, own worktree: the harness and everything it runs may only write inside the worktree.
+                // Fails closed: when sandbox-exec is missing or rejects the profile, the task fails before any spawn.
+                spawnCommand = await QaapDesktopTaskSandbox.shared.wrapCommand(spawnCommand, task.cwd, childEnv, quoteShellArg);
+                logStream.write(`[qaap] Task sandbox on: writes outside ${task.cwd} fail with "Operation not permitted" (QAAP_DESKTOP_TASK_SANDBOX).\n`);
+                if (ctx.tasks.get(task.id)?.state !== 'running') {
+                    throw new QaapAgentSpawnSkippedError();
+                }
+            }
             // Pipes stay attached (no unref()), so logging and stdio approvals are unaffected.
-            child = ctx.spawnAgentCommand(task.command, {
+            child = ctx.spawnAgentCommand(spawnCommand, {
                 cwd: task.cwd,
                 env: childEnv,
                 stdio: stdinInteractive ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
@@ -773,6 +1020,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             codexGateOverlay?.dispose();
             ctx.stdinPrompts.delete(task.id);
             removeAgentPromptTempDirHelper(ctx.promptTempDirs.get(task.id));
+            releaseQaapDelegationMcpConfigFile(task.id);
             ctx.promptTempDirs.delete(task.id);
             // A step that failed after Stop settled the task (e.g. the sandbox start aborted) is a
             // skipped spawn too: finishing it as `failed` would overwrite `cancelled`.
@@ -873,6 +1121,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             }
             return autoApproveReadOnlyShell;
         };
+        // A task in its own git worktree may not write outside it (see QaapTaskWorktreeContainment).
+        const containWorkspace = QaapTaskWorktreeContainment.shared.isIsolatedWorktree(task.cwd) ? task.cwd : undefined;
         const scanStdioApprovalChunk = (chunk: unknown): void => {
             stdioLineBuffer += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
             let newline: number;
@@ -895,19 +1145,25 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         }
                         continue;
                     }
+                    const previewToolsMode = delegation?.toolsets?.includes('preview')
+                        ? 'mcp' as const
+                        : (previewCliStaged ? 'cli' as const : undefined);
                     const gateOutcome = (ctx.toolGate ?? DEFAULT_QAAP_TOOL_GATE_SERVICE).evaluateQaiqControlRequest({
                         command: task.command,
                         autoApprove: task.autoApprove,
                         request: event.request,
                         cwd: task.cwd,
+                        ...(previewToolsMode ? { previewTools: previewToolsMode } : {}),
                         options: {
                             autoApproveReadOnlyShell: readAutoApproveReadOnlyShell(),
-                            allowSubagentTools: ctx.resolveTaskAgentId(task) === 'claude',
+                            allowSubagentTools: harnessAdapter.spawnQuirks.allowsSubagentTools,
+                            ...(delegation ? { delegationServer: delegation.mcpServerName } : {}),
                             cwd: task.cwd,
                             checkGitExecConfig: () => ctx.checkGitExecConfig(task.cwd),
                             checkPathsInsideCwd: paths => ctx.checkShellPathsInsideCwd(task.cwd, paths),
                         },
                         reservedPort: () => ctx.reservedDevPreviewPort?.(task),
+                        ...(containWorkspace ? { containWorkspace } : {}),
                     });
                     const autoAction = gateOutcome.action;
                     if (gateOutcome.readOnlyBlockedReason) {
@@ -956,7 +1212,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         if (devServerDenial && reservedPort !== undefined) {
                             // The denial states the live preview's measured health, so it is answered once the probe settles.
                             void probeReservedDevPreviewStatus(reservedPort).then(previewStatus => {
-                                writeControlResponse(findQaiqDevServerGuardDenial(event.request, { reservedPort, previewStatus }) ?? devServerDenial);
+                                writeControlResponse(findQaiqDevServerGuardDenial(event.request, {
+                                    reservedPort, previewStatus, ...(previewToolsMode ? { previewTools: previewToolsMode } : {}),
+                                }) ?? devServerDenial);
                             });
                             continue;
                         }
@@ -990,15 +1248,35 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             }
         };
         // Pi exits 0 after a provider error; its JSON stream is the only place the failure shows.
-        const piProviderErrorWatcher = isPiAgent(task.agentId) ? createPiProviderErrorWatcher() : undefined;
+        const piProviderErrorWatcher = requestedAdapter.spawnQuirks.watchesProviderErrors ? createPiProviderErrorWatcher() : undefined;
         // Claude Code may take long to exit after its final `result` (telemetry / update checks behind
         // the egress allowlist) while the answer is already complete: end it after a short grace.
-        const finalResultWatcher = emitsStreamJsonFinalResult(task.agentId) ? new QaapAgentFinalResultWatcher() : undefined;
+        // The ACP bridge ends its stream with a Claude `result` line too (and exits right after it).
+        const finalResultWatcher = requestedAdapter.spawnQuirks.emitsStreamJsonFinalResult || qaapAcpFlavorPrintsStreamJson(acpFlavor)
+            ? new QaapAgentFinalResultWatcher()
+            : undefined;
+        // OpenCode (`opencode run --format json`) emits `step_finish` with `reason: "stop"` when done,
+        // but can linger with open LSP/MCP handles. End it after a quiet grace unless another step starts.
+        const opencodeFinalStepWatcher = !finalResultWatcher && requestedAdapter.spawnQuirks.watchesFatalStderr && !acpFlavor
+            ? new QaapOpencodeFinalStepWatcher()
+            : undefined;
         let exitAfterResultTimer: ReturnType<typeof setTimeout> | undefined;
         let endedAfterResult: QaapAgentFinalResult | undefined;
+        // agy without a usable session waits 60 s for a pasted code: stop it on its first sign-in wait line.
+        const agySignInWatcher = harnessAdapter.spawnQuirks.watchesSignInWait ? createAgySignInWaitWatcher() : undefined;
+        const stopOnAgySignInWait = (chunk: unknown): void => {
+            if (!agySignInWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk))
+                || ctx.tasks.get(task.id)?.state !== 'running') {
+                return;
+            }
+            logStream.write('\n[qaap] Antigravity is waiting for a sign-in; stopping the run. Sign in to Antigravity and retry.\n');
+            clearIdleTimer();
+            ctx.killAgentProcessTree(child);
+        };
         child.stdout?.on('data', chunk => {
+            const chunkText = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
             if (finalResultWatcher && !exitAfterResultTimer) {
-                const finalResult = finalResultWatcher.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+                const finalResult = finalResultWatcher.push(chunkText);
                 if (finalResult) {
                     exitAfterResultTimer = setTimeout(() => {
                         if (ctx.processes.get(task.id) !== child || child.exitCode !== null || child.signalCode !== null) {
@@ -1008,6 +1286,23 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         endedAfterResult = finalResult;
                         ctx.killAgentProcessTree(child);
                     }, QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS);
+                    exitAfterResultTimer.unref?.();
+                }
+            } else if (opencodeFinalStepWatcher) {
+                const stepEvent = opencodeFinalStepWatcher.push(chunkText);
+                if (stepEvent?.kind === 'activity') {
+                    clearTimeout(exitAfterResultTimer);
+                    exitAfterResultTimer = undefined;
+                } else if (stepEvent?.kind === 'final') {
+                    clearTimeout(exitAfterResultTimer);
+                    exitAfterResultTimer = setTimeout(() => {
+                        if (ctx.processes.get(task.id) !== child || child.exitCode !== null || child.signalCode !== null) {
+                            return;
+                        }
+                        console.warn(`[qaap-agent-tasks] ${task.id}: ${task.agentId} still running ${QAAP_OPENCODE_EXIT_AFTER_STOP_GRACE_MS}ms after step_finish(stop); ending it`);
+                        endedAfterResult = stepEvent.result;
+                        ctx.killAgentProcessTree(child);
+                    }, QAAP_OPENCODE_EXIT_AFTER_STOP_GRACE_MS);
                     exitAfterResultTimer.unref?.();
                 }
             }
@@ -1021,10 +1316,11 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             if (ctx.qaiqStdioTasks.has(task.id)) {
                 scanStdioApprovalChunk(chunk);
             }
+            stopOnAgySignInWait(chunk);
         });
         // OpenCode keeps running after a quota error and prints nothing on stdout: stop the run here
         // so the task settles `failed` with the provider reason in its log, not after the idle timeout.
-        const opencodeFatalWatcher = task.agentId?.trim().toLowerCase() === 'opencode'
+        const opencodeFatalWatcher = requestedAdapter.spawnQuirks.watchesFatalStderr
             ? createOpencodeFatalStderrWatcher()
             : undefined;
         child.stderr?.on('data', chunk => {
@@ -1032,6 +1328,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ctx.recordTaskLatencyMark(task.id, 'first_stdout_chunk');
             logStream.write(chunk);
             ctx.fireOutput(task.id, chunk);
+            stopOnAgySignInWait(chunk);
             const fatalError = opencodeFatalWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             if (fatalError !== undefined && ctx.tasks.get(task.id)?.state === 'running') {
                 logStream.write(`\n[qaap] OpenCode reported: ${fatalError}\n`);
@@ -1071,6 +1368,16 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         });
         child.on('close', exitCode => {
             clearTimeout(exitAfterResultTimer);
+            // The turn's usage from its final result line, kept on the task: the conversation settle copies it to the turn verdict.
+            // Only with delegation on (its cost totals read it): with the flag off the persisted task is unchanged.
+            const turnUsage = isQaapAgentDelegationEnabled(process.env)
+                ? (finalResultWatcher?.result?.usage ?? opencodeFinalStepWatcher?.result?.usage)
+                : undefined;
+            const usageTask = ctx.tasks.get(task.id);
+            if (turnUsage && usageTask?.state === 'running') {
+                ctx.tasks.set(task.id, { ...usageTask, usage: turnUsage });
+                void ctx.persist();
+            }
             // Ended by Qaap after a complete result: settle on the result, not on the kill signal.
             const code = exitCode === null && endedAfterResult ? (endedAfterResult.isError ? 1 : 0) : exitCode;
             clearChangeScopeWatch();
@@ -1099,6 +1406,14 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             const piProviderError = piProviderErrorWatcher?.finalError();
             const turnFailed = code !== 0 || piProviderError !== undefined;
             const settledExitCode = code === 0 && turnFailed ? 1 : code ?? undefined;
+            if (isPiProviderSignInRefusal(piProviderError)) {
+                // The provider refused Pi's own sign-in (or key): every model of Pi runs on it, so no
+                // fallback model is tried, and the settle locks Pi until the owner signs in again.
+                const refused = ctx.tasks.get(task.id);
+                if (refused?.state === 'running') {
+                    ctx.tasks.set(task.id, { ...refused, providerKeyVerdict: 'key_rejected' });
+                }
+            }
             if (!turnFailed && QAAP_AGENT_VERIFY_ENABLED && !isConversationalTurnTask(ctx.tasks.get(task.id) ?? task)) {
                 void ctx.finishSuccessfulTaskAfterVerification(task, code ?? undefined);
                 return;

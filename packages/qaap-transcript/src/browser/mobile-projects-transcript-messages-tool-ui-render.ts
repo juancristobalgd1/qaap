@@ -4,17 +4,23 @@ import type { MobileProjectsTranscriptMessagesToolUiContext } from './mobile-pro
 import { nls } from '@theia/core/lib/common/nls';
 import {
     extractAgentAuthLoginChallenge,
+    matchQaapSignInGuardRefusal,
     type QaapAgentAuthLoginChallenge,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-auth-login';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import {
     detectAgentFailureKind,
+    detectAgentFailureProviderLabel,
+    extractAgentBillingFailure,
     formatStoredAgentFailureMessage,
+    isAgentBillingFailureKind,
     isAgentUsageLimitText,
+    isPiSignInRejectedFailure,
     isProviderKeyFailureKind,
     isQaiqProviderKeyMissingFailure,
     localizeAgentFailureShortReason,
     localizeGenericAgentFailureMessage,
+    localizePiSignInRejectedMessage,
     resolveAgentTurnFailureMessage,
     summarizeCollapsedAgentFailure,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
@@ -26,6 +32,12 @@ import {
     resolveTranscriptWebSearchPayload,
 } from '../common/qaap-transcript-web-search-core';
 import { createTranscriptWebSearchCard } from './qaap-transcript-web-search-ui';
+import {
+    createTranscriptDelegationToolCard,
+    listTranscriptDelegationCalls,
+    openTranscriptDelegationChild,
+} from './qaap-transcript-delegation-ui';
+import { resolveTranscriptDelegationToolKind } from '../common/qaap-transcript-delegation-core';
 
 export function renderTranscriptRichContentExtracted(ctx: MobileProjectsTranscriptMessagesToolUiContext, host: HTMLElement,
         content: string,
@@ -56,6 +68,21 @@ export function renderTranscriptRichContentExtracted(ctx: MobileProjectsTranscri
         ctx.contentUi.renderTranscriptMarkdown(host, clean, { defer: options?.defer });
 }
 
+/** A failed turn this recent opens the sign-in by itself; older failures (a reopened conversation) only show the card. */
+const AUTO_SIGN_IN_FRESH_TURN_MS = 2 * 60_000;
+
+/** Turns whose sign-in already opened by itself: re-renders of the same card never open it again. */
+const autoSignInOpenedTurns = new Set<string>();
+
+function autoOpenSignInForFreshTurn(turn: { readonly key: string; readonly at: number }, open: () => void | Promise<void>): void {
+    if (autoSignInOpenedTurns.has(turn.key) || Date.now() - turn.at > AUTO_SIGN_IN_FRESH_TURN_MS) {
+        return;
+    }
+    autoSignInOpenedTurns.add(turn.key);
+    // After the card is painted: the dialog opens over the transcript, not in the middle of its render.
+    setTimeout(() => { void open(); }, 0);
+}
+
 export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsTranscriptMessagesToolUiContext, error: string,
         technicalContent?: string,
         options?: {
@@ -73,34 +100,59 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
             /** Opens the composer's model picker; backs "Change model" on usage-limit and model-unavailable failures. */
             readonly onChangeModel?: () => void;
             readonly agentMessage?: Pick<QaapAgentMessageDTO, 'role' | 'content' | 'error' | 'segments' | 'traceEvents'>;
+            /**
+             * The failed turn this card stands for. A turn that just failed for a missing sign-in opens the harness
+             * sign-in dialog by itself, once per turn (the same dialog the composer opens); an older one only shows the card.
+             */
+            readonly autoSignInTurn?: { readonly key: string; readonly at: number };
         },): HTMLElement {
         const persisted = formatStoredAgentFailureMessage(error);
         const resolved = resolveAgentTurnFailureMessage(technicalContent, {
             state: 'failed',
             agentMessage: options?.agentMessage,
+            agentId: options?.agentId,
         });
         const generic = localizeGenericAgentFailureMessage('failed');
         const authSample = [error, technicalContent].filter(Boolean).join('\n');
         const planLimit = QaapPlanLimit.parse(authSample);
-        const formatted = planLimit
-            ? QaapPlanLimit.describe(planLimit)
-            : resolved && resolved !== generic
-                ? resolved
-                : (persisted || resolved || generic);
+        // The pre-spawn sign-in guard names the harness and the model ("Sign in to Codex to use gpt-5.5."): show that
+        // concrete line instead of the generic sign-in copy. The Sign in card below stays the action.
+        const guardRefusal = planLimit ? undefined : matchQaapSignInGuardRefusal(authSample);
         const failureKind = detectAgentFailureKind(authSample);
+        // Pi signs in to its providers itself (`/login`, kept in `~/.pi/agent/auth.json`): a rejected provider key
+        // means Pi's own sign-in expired or was revoked, so show the Sign-in card instead of "Settings → Harness".
+        const isPiSignInRejected = !planLimit && !guardRefusal && isPiSignInRejectedFailure(options?.agentId, failureKind);
+        const formatted = guardRefusal
+            ? guardRefusal.message
+            : planLimit
+                ? QaapPlanLimit.describe(planLimit)
+                : isPiSignInRejected
+                    ? localizePiSignInRejectedMessage(detectAgentFailureProviderLabel(authSample))
+                    : resolved && resolved !== generic
+                        ? resolved
+                        : (persisted || resolved || generic);
         // Legacy QAIQ turn refused before running (no provider key). Fixed by connecting a harness, not a key.
         const isQaiqKeyMissing = isQaiqProviderKeyMissingFailure(authSample);
         // A provider key was refused by a legacy turn: the fix is to connect a harness in Settings.
-        const isProviderKeyFailure = !planLimit && !isQaiqKeyMissing && isProviderKeyFailureKind(failureKind);
-        const extractedChallenge = isProviderKeyFailure || isQaiqKeyMissing
+        const isProviderKeyFailure = !planLimit && !isQaiqKeyMissing && !isPiSignInRejected && isProviderKeyFailureKind(failureKind);
+        // The harness's provider account is signed in but has no credits or has the model switched off: never a
+        // Sign-in card. The provider's own top-up / model-access page (exact host only) backs the primary button.
+        const billingFailure = !planLimit && !guardRefusal && isAgentBillingFailureKind(failureKind)
+            ? (extractAgentBillingFailure(authSample) ?? { kind: failureKind })
+            : undefined;
+        const noSignIn = isProviderKeyFailure || isQaiqKeyMissing || !!billingFailure;
+        const extractedChallenge = noSignIn
             ? undefined
             : extractAgentAuthLoginChallenge(authSample, { agentId: options?.agentId });
-        const sessionChallenge = isProviderKeyFailure || isQaiqKeyMissing ? undefined : extractedChallenge
-            ?? (failureKind === 'auth' ? { mode: 'session' as const } : undefined)
+        const sessionChallenge = noSignIn ? undefined : extractedChallenge
+            ?? (guardRefusal || failureKind === 'auth' || isPiSignInRejected ? { mode: 'session' as const } : undefined)
             ?? (/needs you to sign in|sign in required|open the sign-in/i.test(formatted)
                 ? { mode: 'session' as const }
                 : undefined);
         const authChallenge = isQaiqKeyMissing ? { mode: 'api_key' as const } : sessionChallenge;
+        if (sessionChallenge && !isQaiqKeyMissing && options?.onOpenAgentSignIn && options.autoSignInTurn) {
+            autoOpenSignInForFreshTurn(options.autoSignInTurn, options.onOpenAgentSignIn);
+        }
         const isQuotaFailure = !authChallenge && !planLimit && !isProviderKeyFailure && (failureKind === 'quota' || failureKind === 'rate_limit');
         const isCliMissing = !authChallenge && failureKind === 'cli_missing';
         // The provider refused this request (its own error): not the key, not sign-in, not the model's name.
@@ -122,13 +174,16 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
         if (isProviderKeyFailure) {
             details.classList.add('theia-mod-provider-key');
         }
+        if (billingFailure) {
+            details.classList.add('theia-mod-quota-limit', 'theia-mod-provider-billing');
+        }
         if (planLimit) {
             details.classList.add('theia-mod-quota-limit', 'theia-mod-plan-limit');
         }
         // Keep ordinary failures compact so a noisy backend error does not
         // dominate the transcript. Authentication, quota, and missing-CLI
         // failures expose their next-step guidance immediately.
-        details.open = !!authChallenge || isQuotaFailure || isCliMissing || isProviderKeyFailure || isProviderRejected || !!planLimit;
+        details.open = !!authChallenge || isQuotaFailure || isCliMissing || isProviderKeyFailure || isProviderRejected || !!planLimit || !!billingFailure;
 
         const summary = document.createElement('summary');
         summary.className = 'theia-mobile-agent-shell-head';
@@ -139,7 +194,7 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
         const iconWrap = document.createElement('span');
         iconWrap.className = 'theia-mobile-agent-shell-icon-wrap';
         const icon = document.createElement('span');
-        icon.className = `theia-mobile-agent-shell-icon codicon ${authChallenge || isProviderKeyFailure ? 'codicon-key' : isCliMissing ? 'codicon-desktop-download' : 'codicon-warning'}`;
+        icon.className = `theia-mobile-agent-shell-icon codicon ${authChallenge || isProviderKeyFailure ? 'codicon-key' : billingFailure ? 'codicon-credit-card' : isCliMissing ? 'codicon-desktop-download' : 'codicon-warning'}`;
         icon.setAttribute('aria-hidden', 'true');
         iconWrap.append(icon);
         const titleWrap = document.createElement('span');
@@ -153,6 +208,8 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
             ? authTitle
             : isProviderKeyFailure
               ? (localizeAgentFailureShortReason(formatted) ?? nls.localize('qaap/agentFailure/reasonProviderKey', 'Provider key rejected'))
+              : billingFailure
+                ? (localizeAgentFailureShortReason(formatted) ?? nls.localize('qaap/agentFailure/reasonCreditsExhausted', 'No credits left'))
               : isProviderRejected
                 ? nls.localize('qaap/mobileProjects/transcriptProviderRejected', 'The model\'s provider rejected the request')
               : planLimit
@@ -172,7 +229,7 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
             titleWrap.append(toolLine);
         }
         // The hint in the body already says what happened; the collapsed line would repeat the raw body.
-        if (!authChallenge && !isQuotaFailure && !isCliMissing && !isProviderKeyFailure && !isProviderRejected && !planLimit) {
+        if (!authChallenge && !isQuotaFailure && !isCliMissing && !isProviderKeyFailure && !isProviderRejected && !planLimit && !billingFailure) {
             const reason = summarizeCollapsedAgentFailure({
                 formatted,
                 generic,
@@ -236,17 +293,75 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
             }
         } else if (authChallenge) {
             body.append(ctx.createTranscriptAgentAuthLoginCard(authChallenge, options));
-        } else if (isProviderKeyFailure && options?.onOpenAiFeaturesSettings) {
-            const settingsBtn = document.createElement('button');
-            settingsBtn.type = 'button';
-            settingsBtn.className = 'theia-mobile-agent-auth-login-action theia-mod-primary codicon codicon-settings-gear';
-            settingsBtn.textContent = nls.localize('qaap/mobileProjects/openHarnessSettings', 'Open Harness settings');
-            settingsBtn.addEventListener('click', event => {
+            // "Couldn't confirm your sign-in" is a failed probe, so the task can simply be retried.
+            if (guardRefusal?.retryable && options?.onRetry) {
+                const retryBtn = document.createElement('button');
+                retryBtn.type = 'button';
+                retryBtn.className = 'theia-mobile-agent-turn-failure-retry codicon codicon-refresh';
+                retryBtn.textContent = nls.localize('qaap/mobileProjects/retryTask', 'Retry task');
+                retryBtn.setAttribute('aria-label', retryBtn.textContent);
+                retryBtn.addEventListener('click', event => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    void Promise.resolve(options.onRetry!());
+                });
+                body.append(retryBtn);
+            }
+        } else if (isProviderKeyFailure && (options?.onOpenAiFeaturesSettings || options?.onOpenAgentSignIn)) {
+            const actions = document.createElement('div');
+            actions.className = 'theia-mobile-agent-auth-login-actions';
+            if (options?.onOpenAiFeaturesSettings) {
+                const settingsBtn = document.createElement('button');
+                settingsBtn.type = 'button';
+                settingsBtn.className = 'theia-mobile-agent-auth-login-action theia-mod-primary codicon codicon-settings-gear';
+                settingsBtn.textContent = nls.localize('qaap/mobileProjects/openHarnessSettings', 'Open Harness settings');
+                settingsBtn.addEventListener('click', event => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    void Promise.resolve(options.onOpenAiFeaturesSettings!());
+                });
+                actions.append(settingsBtn);
+            }
+            const normalizedAgentId = options?.agentId?.trim().toLowerCase();
+            if (options?.onOpenAgentSignIn && normalizedAgentId && normalizedAgentId !== 'qaiq') {
+                const signInBtn = document.createElement('button');
+                signInBtn.type = 'button';
+                signInBtn.className = 'theia-mobile-agent-auth-login-action codicon codicon-terminal';
+                signInBtn.textContent = options.agentLabel
+                    ? nls.localize(
+                        'qaap/mobileProjects/authLoginOpenTerminalNamed',
+                        'Sign in with {0} via terminal',
+                        options.agentLabel,
+                    )
+                    : nls.localize('qaap/mobileProjects/authLoginOpenTerminal', 'Sign in via terminal');
+                signInBtn.addEventListener('click', event => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    void Promise.resolve(options.onOpenAgentSignIn!());
+                });
+                actions.append(signInBtn);
+            }
+            if (actions.childElementCount > 0) {
+                body.append(actions);
+            }
+        } else if (billingFailure?.url) {
+            const billingUrl = billingFailure.url;
+            const billingBtn = document.createElement('button');
+            billingBtn.type = 'button';
+            billingBtn.className = 'theia-mobile-agent-auth-login-action theia-mod-primary codicon codicon-link-external';
+            billingBtn.textContent = billingFailure.kind === 'model_access_disabled'
+                ? nls.localize('qaap/mobileProjects/openProviderModelAccess', 'Manage model access')
+                : nls.localize('qaap/mobileProjects/openProviderBilling', 'Top up credits');
+            billingBtn.addEventListener('click', event => {
                 event.stopPropagation();
                 event.preventDefault();
-                void Promise.resolve(options.onOpenAiFeaturesSettings!());
+                if (options?.onOpenAuthUrl) {
+                    options.onOpenAuthUrl(billingUrl);
+                    return;
+                }
+                window.open(billingUrl, '_blank', 'noopener,noreferrer');
             });
-            body.append(settingsBtn);
+            body.append(billingBtn);
         } else if (isQuotaFailure) {
             const hint = document.createElement('p');
             hint.className = 'theia-mobile-agent-auth-login-hint';
@@ -258,7 +373,7 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
         }
 
         // A usage limit or a retired/unavailable model is cured by another model, not by retrying this one.
-        const canChangeModel = !authChallenge && (isAgentUsageLimitText(authSample) || failureKind === 'model_unavailable');
+        const canChangeModel = !authChallenge && (isAgentUsageLimitText(authSample) || failureKind === 'model_unavailable' || !!billingFailure);
         if (canChangeModel && options?.onChangeModel) {
             const changeModelBtn = document.createElement('button');
             changeModelBtn.type = 'button';
@@ -286,10 +401,21 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
                         || /^code:\s*/i.test(trimmed);
                 });
             if (!hideTechnical) {
-                body.append(ctx.createTranscriptClampedPre(
+                const output = ctx.createTranscriptClampedPre(
                     cleanedTechnical,
                     'theia-mobile-agent-shell-output',
-                ));
+                );
+                if (billingFailure) {
+                    // The card already says what to do; the provider's raw log is for whoever wants it, folded.
+                    const technicalDetails = document.createElement('details');
+                    technicalDetails.className = 'theia-mobile-agent-turn-failure-technical';
+                    const technicalSummary = document.createElement('summary');
+                    technicalSummary.textContent = nls.localize('qaap/mobileProjects/failureTechnicalDetails', 'Technical details');
+                    technicalDetails.append(technicalSummary, output);
+                    body.append(technicalDetails);
+                } else {
+                    body.append(output);
+                }
             }
         }
         details.append(summary, body);
@@ -507,6 +633,18 @@ export function createTranscriptSegmentDetailsExtracted(ctx: MobileProjectsTrans
                 return createTranscriptWebSearchCard(payload, {
                     open: !segment.finished || payload.sites.length > 0,
                 });
+            }
+            if (resolveTranscriptDelegationToolKind(segment.name) === 'delegate') {
+                const conversation = ctx.host.transcriptLastConv;
+                const threadStore = ctx.host.conversations?.threadStore;
+                const delegationCard = createTranscriptDelegationToolCard(document, segment, {
+                    calls: listTranscriptDelegationCalls(conversation?.messages),
+                    liveStatus: childId => threadStore?.getSummary(childId)?.status,
+                    openChild: childId => { void openTranscriptDelegationChild(ctx.host, childId).catch(() => undefined); },
+                });
+                if (delegationCard) {
+                    return delegationCard;
+                }
             }
             return ctx.createTranscriptToolWindow(segment, options);
         }

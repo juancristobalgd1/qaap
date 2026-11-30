@@ -93,6 +93,159 @@ describe('qaap-composer-model-picker', () => {
         expect(selected).to.deep.equal([]);
     });
 
+    it('labels rows with the backend tier and opens the sign-in when a signed-out Pro row is picked', () => {
+        const selected: string[] = [];
+        const signedIn: string[] = [];
+        const tiered = state({
+            models: [
+                { agentId: 'claude', modelId: 'beam', label: 'Beam', available: true, tier: 'free' },
+                { agentId: 'claude', modelId: 'opus-pro', label: 'Opus Pro', available: false, unavailableReason: 'Sign in to use this model', tier: 'pro', signInRequired: true },
+            ],
+        });
+        renderQaapComposerModelPicker(host, props({
+            state: tiered,
+            onSelectModel: (_agent, model) => selected.push(model),
+            onSignIn: (agentId, modelId) => signedIn.push(`${agentId}:${modelId}`),
+        }));
+        const [free, pro] = rows(host);
+        expect(free.querySelector('.qaap-model-picker-row-paid')?.textContent).to.equal('Free');
+        expect(pro.querySelector('.qaap-model-picker-row-paid')?.textContent).to.equal('Pro');
+        expect(pro.textContent, 'no Sign in label on the row').to.not.contain('Sign in');
+        expect(pro.disabled).to.equal(false);
+        pro.click();
+        expect(signedIn).to.deep.equal(['claude:opus-pro']);
+        expect(selected).to.deep.equal([]);
+    });
+
+    it('shows a sign-in row like any other, never selects it, and opens the sign-in on click or shortcut', () => {
+        const selected: string[] = [];
+        const signedIn: string[] = [];
+        const locked = state({
+            models: [
+                { agentId: 'claude', modelId: 'opus-pro', label: 'Opus Pro', available: false, unavailableReason: 'Sign in to use this model', tier: 'pro', signInRequired: true },
+                { agentId: 'claude', modelId: 'beam', label: 'Beam', available: true, tier: 'free' },
+            ],
+        });
+        renderQaapComposerModelPicker(host, props({
+            state: locked,
+            onSelectModel: (_agent, model) => selected.push(model),
+            onSignIn: (agentId, modelId) => signedIn.push(`${agentId}:${modelId}`),
+        }));
+        const pro = rows(host)[0];
+        expect(pro.dataset.modelId).to.equal('opus-pro');
+        expect(pro.getAttribute('aria-disabled')).to.equal('false');
+        expect(pro.classList.contains('theia-mod-disabled')).to.equal(false);
+
+        pro.click();
+        expect(signedIn).to.deep.equal(['claude:opus-pro']);
+        expect(selected).to.deep.equal([]);
+
+        host.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true, bubbles: true, cancelable: true }));
+        expect(selected).to.deep.equal([]);
+        expect(signedIn).to.deep.equal(['claude:opus-pro', 'claude:opus-pro']);
+    });
+
+    it('shows the connect-another action only when given one, and runs it on click', () => {
+        let connected = 0;
+        renderQaapComposerModelPicker(host, props({ state: state({ railSelection: 'pi' }) }));
+        expect(host.querySelector('.qaap-model-picker-connect-another')).to.equal(null);
+
+        renderQaapComposerModelPicker(host, props({
+            state: state({ railSelection: 'pi' }),
+            connectAnother: { label: 'Connect another provider', onAction: () => connected++ },
+        }));
+        const action = host.querySelector<HTMLButtonElement>('.qaap-model-picker-connect-another');
+        expect(action?.textContent).to.equal('Connect another provider');
+        action?.click();
+        expect(connected).to.equal(1);
+    });
+
+    it('Enter in the search field acts on the first row, opening the sign-in when that model needs it', () => {
+        const selected: string[] = [];
+        const signedIn: string[] = [];
+        const locked = state({
+            models: [
+                { agentId: 'claude', modelId: 'opus-pro', label: 'Opus Pro', available: false, unavailableReason: 'Sign in to use this model', tier: 'pro', signInRequired: true },
+                { agentId: 'claude', modelId: 'beam', label: 'Beam', available: true, tier: 'free' },
+            ],
+        });
+        renderQaapComposerModelPicker(host, props({
+            state: locked,
+            onSelectModel: (_agent, model) => selected.push(model),
+            onSignIn: (agentId, modelId) => signedIn.push(`${agentId}:${modelId}`),
+        }));
+        expect(rows(host)[0].dataset.modelId).to.equal('opus-pro');
+        const input = host.querySelector<HTMLInputElement>('.qaap-model-picker-search input')!;
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        expect(selected).to.deep.equal([]);
+        expect(signedIn).to.deep.equal(['claude:opus-pro']);
+    });
+
+    it('leaves a row locked by its plan inert: natively disabled, aria-disabled, and no sign-in on click', () => {
+        const signedIn: string[] = [];
+        const selected: string[] = [];
+        renderQaapComposerModelPicker(host, props({
+            onSelectModel: (_agent, model) => selected.push(model),
+            onSignIn: (agentId, modelId) => signedIn.push(`${agentId}:${modelId}`),
+        }));
+        const haiku = rows(host)[2];
+        expect(haiku.getAttribute('aria-disabled')).to.equal('true');
+        expect(haiku.classList.contains('theia-mod-disabled')).to.equal(true);
+        haiku.click();
+        expect(signedIn).to.deep.equal([]);
+        expect(selected).to.deep.equal([]);
+    });
+
+    describe('Pi provider labels', () => {
+        const piModels = (): QaapPickerState['models'] => [
+            { agentId: 'pi', modelId: 'groq/llama-3.1-8b-instant', label: 'llama-3.1-8b-instant', available: true, vendor: 'groq', providerLabel: 'Groq' },
+            { agentId: 'pi', modelId: 'nvidia/llama-3.1-70b', label: 'llama-3.1-70b', available: true, vendor: 'nvidia', providerLabel: 'NVIDIA' },
+        ];
+        const piState = (overrides: Partial<QaapPickerState> = {}): QaapPickerState => state({
+            harnesses: [{ id: 'pi', label: 'Pi' }],
+            models: piModels(),
+            railSelection: 'pi',
+            currentAgentId: 'pi',
+            currentModelId: undefined,
+            ...overrides,
+        });
+        const providerTexts = (): string[] => Array.from(host.querySelectorAll('.qaap-model-picker-row-provider'))
+            .map(element => element.textContent ?? '');
+
+        it('names the provider on each Pi row when the Pi models come from more than one provider', () => {
+            renderQaapComposerModelPicker(host, props({ state: piState() }));
+            expect(rows(host).map(row => row.querySelector('.qaap-model-picker-row-label')?.textContent)).to.deep.equal([
+                'llama-3.1-8b-instant',
+                'llama-3.1-70b',
+            ]);
+            expect(providerTexts()).to.deep.equal(['Groq', 'NVIDIA']);
+        });
+
+        it('names no provider when every Pi model comes from one provider', () => {
+            const oneProvider = piModels().slice(0, 1);
+            renderQaapComposerModelPicker(host, props({ state: piState({ models: oneProvider }) }));
+            expect(providerTexts()).to.deep.equal([]);
+        });
+
+        it('never names a provider on the rows of another harness', () => {
+            renderQaapComposerModelPicker(host, props({
+                state: state({
+                    models: [
+                        ...piModels(),
+                        { agentId: 'claude', modelId: 'opus-4-6', label: 'Opus 4.6', available: true, providerLabel: 'Groq' },
+                    ],
+                    railSelection: 'claude',
+                }),
+            }));
+            expect(providerTexts()).to.deep.equal([]);
+        });
+
+        it('keeps search working on the provider name: "groq" matches the Groq rows', () => {
+            renderQaapComposerModelPicker(host, props({ state: piState({ query: 'groq' }) }));
+            expect(rows(host).map(row => row.dataset.modelId)).to.deep.equal(['groq/llama-3.1-8b-instant']);
+        });
+    });
+
     it('shows the favorites rail with only starred models', () => {
         const favorites = [QaapComposerModelPickerModel.favoriteKey('claude', 'sonnet-4-6')];
         renderQaapComposerModelPicker(host, props({ state: state({ railSelection: 'favorites', favorites }) }));
@@ -216,5 +369,66 @@ describe('qaap-composer-model-picker', () => {
         expect(document.activeElement).to.equal(host.querySelector('.qaap-model-picker-search input'));
         expect(host.querySelector<HTMLInputElement>('.qaap-model-picker-search input')!.value).to.equal('opu');
         expect(rows(host).map(row => row.dataset.modelId)).to.deep.equal(['opus-4-6']);
+    });
+
+    it('sends a character typed on a focused row to the search field', () => {
+        let query = '';
+        const paint = (): void => {
+            renderQaapComposerModelPicker(host, props({
+                state: state({ query }),
+                onQuery: value => { query = value; paint(); },
+            }));
+        };
+        paint();
+        const first = rows(host)[0];
+        first.focus();
+        first.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'o', bubbles: true, cancelable: true }));
+        expect(query).to.equal('o');
+        expect(document.activeElement).to.equal(host.querySelector('.qaap-model-picker-search input'));
+    });
+
+    it('sends a character typed outside the picker to the search field on desktop', () => {
+        let query = '';
+        const paint = (): void => {
+            renderQaapComposerModelPicker(host, props({
+                state: state({ query }),
+                onQuery: value => { query = value; paint(); },
+            }));
+        };
+        paint();
+        // Simulate outside button having focus when user types
+        const outsideButton = document.createElement('button');
+        document.body.append(outsideButton);
+        outsideButton.focus();
+        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'c', bubbles: true, cancelable: true }));
+        expect(query).to.equal('c');
+        expect(document.activeElement).to.equal(host.querySelector('.qaap-model-picker-search input'));
+        outsideButton.remove();
+    });
+
+    it('shows a loading line, not "No models match.", while the selected harness list is still loading', () => {
+        renderQaapComposerModelPicker(host, props({ state: state({ models: [], loading: true }) }));
+        const empty = host.querySelector<HTMLElement>('.qaap-model-picker-empty');
+        expect(empty?.textContent).to.equal('Loading models…');
+        expect(empty?.getAttribute('role')).to.equal('status');
+        expect(host.querySelector('.qaap-model-picker-rows')?.getAttribute('aria-busy')).to.equal('true');
+        expect(host.textContent).to.not.contain('No models match.');
+    });
+
+    it('shows "No models match." once the list has loaded and the filter leaves nothing', () => {
+        renderQaapComposerModelPicker(host, props({ state: state({ models: [], loading: false }) }));
+        expect(host.querySelector('.qaap-model-picker-empty')?.textContent).to.equal('No models match.');
+        expect(host.querySelector('.qaap-model-picker-rows')?.hasAttribute('aria-busy')).to.be.false;
+    });
+
+    it('keeps "No models match." when a loaded list is filtered down to nothing', () => {
+        renderQaapComposerModelPicker(host, props({ state: state({ query: 'zzz', loading: false }) }));
+        expect(host.querySelector('.qaap-model-picker-empty')?.textContent).to.equal('No models match.');
+    });
+
+    it('shows the rows, not the loading line, when models are already listed', () => {
+        renderQaapComposerModelPicker(host, props({ state: state({ loading: true }) }));
+        expect(host.querySelector('.qaap-model-picker-empty')).to.be.null;
+        expect(rows(host).length).to.be.greaterThan(0);
     });
 });

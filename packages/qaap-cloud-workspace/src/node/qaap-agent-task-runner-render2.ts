@@ -20,7 +20,6 @@ import {
     type QaapAgentTaskDetail,
     type QaapCreateAgentTaskRequest,
     type QaapAgentWarmResult,
-    type QaapAgentAccessState,
 } from '../common/qaap-agent-task';
 import { rememberQaapHostedRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { QaapSecretCipher } from '@theia/qaap-persistence/lib/node/qaap-secret-cipher';
@@ -33,7 +32,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
 import { OPENCLAUDE_AGENT_ID, resolveQaapAgentMentionToken } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { normalizeAntigravityCliBin, resolveAntigravityCliBin, resolveAntigravityCliTemplate } from '@theia/qaap-shared-core/lib/common/qaap-antigravity-cli';
-import { isOpenCodeFreeModelId } from '@theia/qaap-shared-core/lib/common/qaap-opencode-model-catalog';
+import { QaapHarnessModelAvailability } from '@theia/qaap-shared-core/lib/common/qaap-harness-model-availability';
 import { agentUsesSettingsModelCatalog } from '../common/qaap-agent-native-model-catalog';
 import { antigravityBinFor, listNativeAgentModels } from './qaap-agent-native-models';
 import { resolveAgentAccess } from './qaap-agent-access';
@@ -220,6 +219,11 @@ export function logDetectedAgentsExtracted(
         if (!ctx.detectedAgents.has(QAIQ_AGENT_ID)) {
             return;
         }
+        // Where agents drop privileges no agent CLI runs as the backend uid (release gate), and this line is only a
+        // diagnostic for qaiq, which is no longer a Qaaq agent: skip it there.
+        if (ctx.mayRunOwnerlessAgentCliAsBackend?.() === false) {
+            return;
+        }
         // Log the version only of a qaiq the backend uid trusts; a tenant-installed one never runs here.
         const qaiq = resolveQaiq();
         if (!qaiq) {
@@ -307,16 +311,36 @@ export function detectQaiqAgentExtracted(ctx: QaapAgentTaskRunnerContext): void 
         });
 }
 
-export function detectCodexAgentExtracted(ctx: QaapAgentTaskRunnerContext): void {
+/**
+ * Registers Codex at once and never runs codex on the event loop. Until the help probe of the current binary
+ * has answered, Codex uses the defaults of an unknown CLI (the modern `codex exec` form without
+ * `--approve-for-me`), the same as when the probe fails; the answer then refines the entry. Returns the
+ * pending refinement, if any, so callers and specs can wait for it.
+ */
+export function detectCodexAgentExtracted(ctx: QaapAgentTaskRunnerContext): Promise<void> | undefined {
         if (!ctx.isOnPath('codex')) {
-            return;
+            return undefined;
         }
-        const help = ctx.readCodexHelp();
-        // An empty help (the probe timed out or failed) must not assume a flag the CLI may lack: prod
-        // codex 0.144.5 has no `--approve-for-me`, so an unknown flag would break every Codex task. The
-        // template still defaults to the modern `codex exec` form (resolveQaapCodexTemplate).
-        const probeFailed = help.trim() === '';
-        if (probeFailed) {
+        const cached = ctx.cachedCodexHelp();
+        if (cached !== undefined) {
+            registerCodexAgent(ctx, cached, true);
+            return undefined;
+        }
+        registerCodexAgent(ctx, '', false);
+        return ctx.probeCodexHelp().then(help => {
+            // A later detection may have found codex gone; never bring it back from a stale probe.
+            if (ctx.detectedAgents.has('codex')) {
+                registerCodexAgent(ctx, help, true);
+            }
+        }, () => undefined);
+}
+
+function registerCodexAgent(ctx: QaapAgentTaskRunnerContext, help: string, probeSettled: boolean): void {
+        // An empty help (the probe timed out, failed or has not answered yet) must not assume a flag the CLI may
+        // lack: prod codex 0.144.5 has no `--approve-for-me`, so an unknown flag would break every Codex task.
+        // The template still defaults to the modern `codex exec` form (resolveQaapCodexTemplate).
+        const helpUnknown = help.trim() === '';
+        if (helpUnknown && probeSettled) {
             console.warn('[qaap-agent-tasks] codex --help probe returned no output; assuming no --approve-for-me');
         }
         ctx.detectedAgents.set('codex', {
@@ -324,7 +348,7 @@ export function detectCodexAgentExtracted(ctx: QaapAgentTaskRunnerContext): void
             label: 'Codex',
             bin: 'codex',
             template: resolveQaapCodexTemplate(help),
-            codexSupportsApproveForMe: !probeFailed && /\B--approve-for-me\b/.test(help),
+            codexSupportsApproveForMe: !helpUnknown && /\B--approve-for-me\b/.test(help),
         });
 }
 
@@ -497,6 +521,43 @@ export function repoAtConcurrencyCapExtracted(ctx: QaapAgentTaskRunnerContext, c
         return ctx.runningTaskCountForRepo(cwd) >= cap;
 }
 
+/**
+ * Whether a task must wait for the per-user / per-repo caps. A delegated child's turn (`delegationRole: 'child'`,
+ * set only on the turn the delegation service starts) gets a bounded headroom of one parent's worth of children
+ * (`QAAP_DELEGATE_MAX_CONCURRENT`, default 3) above those caps: a parent holds a per-user slot while it waits for
+ * its children, so counting them strictly would deadlock a user whose parents fill the cap. The overshoot is
+ * bounded by that headroom for the whole user (the plan's limit plus at most one parent's children), never per
+ * parent, and the global cap still applies.
+ */
+export function overOwnerOrRepoCapExtracted(ctx: QaapAgentTaskRunnerContext, task: { readonly ownerLogin?: string; readonly cwd: string; readonly delegationRole?: 'parent' | 'child' }): boolean {
+        const ownerFull = ctx.ownerAtConcurrencyCap(task.ownerLogin);
+        const repoFull = ctx.repoAtConcurrencyCap(task.cwd);
+        if (!ownerFull && !repoFull) {
+            return false;
+        }
+        if (task.delegationRole !== 'child') {
+            return true;
+        }
+        const headroom = delegatedChildHeadroom();
+        const owner = task.ownerLogin?.trim();
+        if (ownerFull && owner) {
+            const cap = ctx.billingStore?.maxConcurrentAgentsForOwner?.(owner) ?? ctx.maxConcurrentAgentsPerUser();
+            if (ctx.runningTaskCountForOwner(owner) >= cap + headroom) {
+                return true;
+            }
+        }
+        if (repoFull && ctx.runningTaskCountForRepo(task.cwd) >= ctx.maxConcurrentAgentsPerRepo() + headroom) {
+            return true;
+        }
+        return false;
+}
+
+/** One parent's worth of delegated children: the same `QAAP_DELEGATE_MAX_CONCURRENT` the delegation service uses. */
+function delegatedChildHeadroom(): number {
+        const configured = Number.parseInt(process.env.QAAP_DELEGATE_MAX_CONCURRENT?.trim() ?? '', 10);
+        return Number.isInteger(configured) && configured >= 1 ? configured : 3;
+}
+
 function queueOwnerKey(ownerLogin: string | undefined): string {
         return ownerLogin?.trim().toLowerCase() ?? '';
 }
@@ -606,8 +667,8 @@ export function drainQueuedTasksExtracted(ctx: QaapAgentTaskRunnerContext): void
             // A shared-working-tree task also waits while its owner has another one running in that cwd.
             const next = [...ctx.tasks.values()]
                 .filter(task => task.state === 'queued'
-                    && !ctx.ownerAtConcurrencyCap(task.ownerLogin)
-                    && !ctx.repoAtConcurrencyCap(task.cwd)
+                    // Delegated children get a bounded headroom above the per-user / per-repo caps.
+                    && !overOwnerOrRepoCapExtracted(ctx, task)
                     && !(task.sharedWorkingTree === true && sharedWorkingTreeBusyExtracted(ctx, task.ownerLogin, task.cwd, task.id)))
                 .sort(compareQueuedTasks)[0];
             if (!next) {
@@ -689,23 +750,6 @@ export function listQaiqModelsExtracted(ctx: QaapAgentTaskRunnerContext, ownerLo
 }
 
 /**
- * OpenCode free models stay usable without a sign-in. Paid models stay visible but locked until the
- * owner is connected; an unknown (still probing) state shows no lock.
- */
-function applyOpenCodePaidModelAccess(model: QaapQaiqModelOption, access: QaapAgentAccessState): QaapQaiqModelOption {
-    if (isOpenCodeFreeModelId(model.modelId)) {
-        return model;
-    }
-    if (access === 'session') {
-        return { ...model, available: true };
-    }
-    if (access === 'unknown') {
-        return model;
-    }
-    return { ...model, available: false, unavailableReason: 'not-connected' as const };
-}
-
-/**
  * A model the provider rejected for this owner within the registry's TTL is shown locked, like the
  * other unavailable rows. A row that is already locked keeps its more specific reason.
  */
@@ -716,54 +760,66 @@ function markRecentlyUnavailableModel(agentId: string, ownerLogin: string | unde
     return { ...model, available: false, unavailableReason: 'unknown' as const };
 }
 
-export function listModelsForAgentExtracted(
-        ctx: QaapAgentTaskRunnerContext,
-        agentId: string | undefined,
-        ownerLogin?: string,
+/**
+ * Applies the one availability rule (`QaapHarnessModelAvailability`) to a harness's model list: every
+ * model gets its tier and whether this owner can select it. The same path serves every harness and
+ * every owner (no owner means the runner's unscoped probe state), so no harness is left unlocked.
+ */
+export function annotateModelsForAgent(
+    ctx: QaapAgentTaskRunnerContext,
+    agentId: string,
+    ownerLogin: string | undefined,
+    models: readonly QaapQaiqModelOption[],
 ): QaapQaiqModelOption[] {
-        // Model catalogs are requested after the agent list has already been rendered. Do not
-        // make this read-only endpoint depend on the runner's detected-agent cache being an
-        // exact match for the browser's canonical id: a cold hosted workspace can expose the
-        // harness while that cache is still warming, which used to make the VPS return [] for
-        // Codex even though its native catalog was available.
-        const normalized = agentId?.trim().toLowerCase();
-        if (!normalized || agentUsesSettingsModelCatalog(normalized)) {
-            return [];
-        }
-        // Antigravity lists the catalog of the CLI this host resolved (gemini ids or agy labels).
-        const antigravityBin = antigravityBinFor(ctx, normalized);
-        const models = listNativeAgentModels(normalized, ownerLogin, antigravityBin);
-        const owner = ownerLogin?.trim();
-        if (!owner) {
-            return models.map(model => markRecentlyUnavailableModel(normalized, owner, model));
-        }
-        // Same access answer as the picker row (resolveAgentAccess), so the row and its models agree.
-        // Keep the native catalog visible when the owner cannot use it yet; the picker explains the lock
-        // instead of opening an empty submenu.
-        const snapshot = ctx.agentConnectionSnapshot(normalized, owner);
-        const access = resolveAgentAccess({
-            agentId: normalized,
-            connectionState: snapshot.connectionState,
-            probeSettled: snapshot.probeSettled,
+    const normalized = agentId.trim().toLowerCase();
+    const owner = ownerLogin?.trim() || undefined;
+    // Same access answer as the picker row (resolveAgentAccess), so the row and its models agree.
+    const snapshot = ctx.agentConnectionSnapshot(normalized, owner);
+    const accessState = resolveAgentAccess({
+        agentId: normalized,
+        connectionState: snapshot.connectionState,
+        probeSettled: snapshot.probeSettled,
+    });
+    const session = QaapHarnessModelAvailability.session({
+        connectionState: snapshot.connectionState,
+        accessState,
+        probeSettled: snapshot.probeSettled,
+    });
+    return models.map(model => {
+        const tier = QaapHarnessModelAvailability.tier(normalized, model);
+        const availability = QaapHarnessModelAvailability.availability({ harnessEnabled: true, session, tier });
+        const unavailableReason = QaapHarnessModelAvailability.toLegacyUnavailableReason(availability.reason);
+        return markRecentlyUnavailableModel(normalized, owner, {
+            ...model,
+            tier,
+            available: availability.selectable,
+            unavailableReason,
         });
-        return models.map(model => {
-            if (normalized === 'opencode') {
-                return applyOpenCodePaidModelAccess(model, access);
-            }
-            if (normalized !== 'codex') {
-                return model;
-            }
-            // Codex runs on the owner's own sign-in. Only a settled sign-out is locked, and it is an
-            // actionable sign-in rather than a plan restriction.
-            if (access === 'session') {
-                return { ...model, available: true };
-            }
-            // While the probe is still pending there is no answer yet: show the model without a lock.
-            if (access === 'unknown') {
-                return model;
-            }
-            return { ...model, available: false, unavailableReason: 'not-connected' as const };
-        }).map(model => markRecentlyUnavailableModel(normalized, owner, model));
+    });
+}
+
+export function listModelsForAgentExtracted(
+    ctx: QaapAgentTaskRunnerContext,
+    agentId: string | undefined,
+    ownerLogin?: string,
+): QaapQaiqModelOption[] {
+    // Model catalogs are requested after the agent list has already been rendered. Do not
+    // make this read-only endpoint depend on the runner's detected-agent cache being an
+    // exact match for the browser's canonical id: a cold hosted workspace can expose the
+    // harness while that cache is still warming, which used to make the VPS return [] for
+    // Codex even though its native catalog was available.
+    const normalized = agentId?.trim().toLowerCase();
+    if (!normalized || agentUsesSettingsModelCatalog(normalized)) {
+        return [];
+    }
+    // A harness the owner turned off offers no models, not even its Free ones.
+    if (!ctx.isAgentEnabled(normalized, ownerLogin)) {
+        return [];
+    }
+    // Antigravity lists the catalog of the CLI this host resolved (gemini ids or agy labels).
+    const antigravityBin = antigravityBinFor(ctx, normalized);
+    const models = listNativeAgentModels(normalized, ownerLogin, antigravityBin);
+    return annotateModelsForAgent(ctx, normalized, ownerLogin, models);
 }
 
 const loggedDefaultAgentOverrides = new Set<string>();
@@ -817,8 +873,9 @@ export function defaultAgentExtracted(
                 return id;
             }
         }
-        // `isAgentEnabled` already drops a known-disconnected harness, so what is left here is one
-        // whose connection state is still `unknown`: keep the pre-keyless default for it. Only when
+        // The `isAgentEnabled` argument checks enablement only. The first loop's `isAgentUsable` already drops a
+        // known-disconnected harness, so what is left here is one whose connection state is still `unknown`:
+        // keep the pre-keyless default for it. Only when
         // that state can still resolve (`hasAuthSignal`: an auth probe or Settings credentials exist);
         // a harness with neither stays `unknown` forever and would win whether or not it is signed in.
         for (const id of DEFAULT_AGENT_PREFERENCE) {

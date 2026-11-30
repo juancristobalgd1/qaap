@@ -1,4 +1,5 @@
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
+import { transcriptPreviewRediscoveryGuardFor } from './transcript-preview-rediscovery-guard';
 import { resetTranscriptPreviewToEmptyExtracted } from './mobile-projects-transcript-surfaces-ui-tool-pills';
 import { openThreadWorktreeUriExtracted } from './mobile-projects-transcript-surfaces-ui-thought-brief';
 // Extracted from mobile-projects-transcript-surfaces-ui.ts
@@ -13,6 +14,8 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
     conversationShouldWatchDevPreview,
+    findTranscriptPreviewPortHint,
+    retireTranscriptPreviewPortHint,
 } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { fetchQaapCurrentDevPreview, probeQaapDevPreviewPort, probeQaapIdentityPreview } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import { pickScopedPreviewClaim } from '@theia/qaap-shared-core/lib/browser/qaap-preview-claim-scope';
@@ -32,6 +35,7 @@ import {
     type TranscriptPreviewLivenessVerdict,
 } from './transcript-preview-liveness';
 import type { QaapDevPreviewClaimState } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
+import { clearTranscriptPreviewReadyOverlayExtracted, verifyTranscriptPreviewReadyOverlayExtracted } from './mobile-projects-transcript-surfaces-ui-activity';
 
 export async function tryMountVerifiedTranscriptPreviewExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, host: HTMLElement,
         project: MobileProjectEntry,
@@ -72,6 +76,9 @@ export async function tryMountVerifiedTranscriptPreviewExtracted(ctx: MobileProj
         const readyUrl = normalizePreviewUrlForSameOrigin(probe.previewUrl);
         if (!await ctx.previewUrlMatchesProject(readyUrl, latestProject)) {
             const reconciled = await ctx.reconcileSupersededProjectPreviewUrl(latestProject, readyUrl);
+            if (reconciled) {
+                retireSupersededConversationPortHint(ctx, candidateUrl);
+            }
             if (reconciled && ctx.transcriptPreviewProjectId === project.id && host.isConnected) {
                 const adopted = ctx.adoptReconciledProjectPreviewUrl(latestProject, reconciled);
                 void ctx.tryMountProjectScopedPreview(host, project, summary, adopted, reconciled);
@@ -165,12 +172,21 @@ export function transcriptPreviewTabProbeModeExtracted(ctx: MobileProjectsTransc
             return undefined;
         }
         const previewTabActive = ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) === 'preview';
+        const streamingWatch = conv.status === 'streaming'
+            && (conversationShouldWatchDevPreview(conv, window.location.origin)
+                || ctx.host.transcriptPreviewRequestPending);
+        if (transcriptPreviewShowsMountedPage(ctx, summary)
+            && !ctx.host.transcriptPreviewRequestPending
+            && !ctx.host.transcriptPreviewRequestRunning) {
+            // A page is already mounted for this section (its health monitor / identity watch own
+            // liveness): sweeping every 900 ms for the rest of the turn only re-finds it. Back off
+            // while the turn may still move the dev server; stop once it ended.
+            return streamingWatch ? 'idle' : undefined;
+        }
         if (previewTabActive && ctx.isTranscriptPreviewWaiting(conv, project)) {
             return 'fast';
         }
-        if (conv.status === 'streaming'
-            && (conversationShouldWatchDevPreview(conv, window.location.origin)
-                || ctx.host.transcriptPreviewRequestPending)) {
+        if (streamingWatch) {
             return 'fast';
         }
         return previewTabActive
@@ -185,6 +201,28 @@ export function shouldKeepTranscriptPreviewTabProbeExtracted(ctx: MobileProjects
         summary: QaapAgentConversationSummaryDTO,
         conv: QaapAgentConversationDTO,): boolean {
         return transcriptPreviewTabProbeModeExtracted(ctx, project, summary, conv) !== undefined;
+}
+
+/**
+ * The project's live claim serves elsewhere, so a port-proxy URL that did not match it is stale. When
+ * that port is what the open conversation named (an agent's ad-hoc test server, a quoted failure log),
+ * stop treating it as the conversation's preview hint: otherwise it outranks the adopted claim and is
+ * probed, fetched and reconciled again on every tab-probe tick.
+ */
+export function retireSupersededConversationPortHint(ctx: MobileProjectsTranscriptSurfacesUiContext, staleUrl: string): void {
+        const conv = ctx.host.transcriptLastConv;
+        const port = extractDevPreviewPortFromUrl(staleUrl);
+        if (conv && port !== undefined && findTranscriptPreviewPortHint(conv) === port) {
+            retireTranscriptPreviewPortHint(conv, port);
+        }
+}
+
+/** The embedded Preview shows a page this section mounted (not the empty state). */
+function transcriptPreviewShowsMountedPage(ctx: MobileProjectsTranscriptSurfacesUiContext, summary: QaapAgentConversationSummaryDTO): boolean {
+        const root = ctx.host.transcriptEmbeddedPreview?.root;
+        return !!root?.isConnected
+            && !root.classList.contains('theia-mod-empty-preview')
+            && !!ctx.mountedPreviewUrl(ctx.previewScopeId(summary));
 }
 
 /** Nothing is mounted yet: the live chrome is the empty state (not a page, not a user-typed URL). */
@@ -539,6 +577,12 @@ export function fallBackFromSupersededTranscriptPreviewExtracted(ctx: MobileProj
                 },
             });
         }
+        if (!transcriptPreviewRediscoveryGuardFor(ctx.host).allow(cleared.id, Date.now())) {
+            // The same stale candidate keeps coming back: let the backed-off tab probe watch for a
+            // real server instead of rediscovering in a tight loop.
+            ctx.scheduleTranscriptPreviewTabProbe(cleared, summary);
+            return;
+        }
         void ctx.discoverAndMountTranscriptPreviewIfReady(cleared, summary);
 }
 
@@ -758,6 +802,7 @@ export async function tryMountProjectScopedPreviewExtracted(ctx: MobileProjectsT
                 return;
             }
             if (reconciled) {
+                retireSupersededConversationPortHint(ctx, candidateUrl);
                 const adopted = ctx.adoptReconciledProjectPreviewUrl(latestProject, reconciled);
                 void ctx.tryMountProjectScopedPreview(host, project, summary, adopted, reconciled);
                 return;
@@ -769,6 +814,7 @@ export async function tryMountProjectScopedPreviewExtracted(ctx: MobileProjectsT
         const previewTabActive = ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) === 'preview';
         if (identityPath || extractDevPreviewPortFromUrl(candidateUrl) === undefined) {
             if (ctx.matchesActivePreviewSummary(summary) || previewTabActive) {
+                transcriptPreviewRediscoveryGuardFor(ctx.host).reset(project.id);
                 ctx.mountTranscriptEmbeddedPreview(host, candidateUrl, latestProject, summary);
             }
             return;
@@ -845,7 +891,10 @@ export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesU
             ctx.updateTranscriptPreviewRunButtonState(conv);
             const probeReadyUrl = ctx.probeReadyPreviewUrl(conversationScopeId);
             if (probeReadyUrl) {
-                ctx.updateTranscriptPreviewReadyOverlay(probeReadyUrl);
+                // Never from the cached URL alone: offer "Open preview" only once a fresh probe says it answers.
+                void verifyTranscriptPreviewReadyOverlayExtracted(ctx, probeReadyUrl);
+            } else {
+                clearTranscriptPreviewReadyOverlayExtracted(ctx);
             }
             ctx.scheduleTranscriptPreviewTabProbe(project, summary);
             return;

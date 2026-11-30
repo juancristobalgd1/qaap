@@ -21,13 +21,16 @@ export const QAAP_WORK_HUB_NEW_AGENT_COMMAND = 'qaap.workHub.newAgent';
 /** Opens the Work Hub search quick-pick. */
 export const QAAP_WORK_HUB_SEARCH_COMMAND = 'qaap.workHub.search';
 
+/** Opens the Work Hub search dialog with the Commands tab active (the Work Hub command palette). */
+export const QAAP_WORK_HUB_OPEN_COMMAND_SEARCH_COMMAND = 'qaap.workHub.openCommandSearch';
+
 /** Opens the Work Hub add/open repository dialog. */
 export const QAAP_WORK_HUB_OPEN_REPOSITORY_COMMAND = 'qaap.workHub.openRepository';
 
 /**
  * Shared (non-`qaap.*`) command ids that remain useful on the Work Hub surface.
  * Handlers for AI Features / Preferences are remapped to sheets
- * while the user is on Work Hub; Color Theme works as a quick-pick overlay.
+ * while the user is on Work Hub (see `qaap-work-hub-surface-redirects.ts`); Color Theme opens Settings > Appearance.
  */
 export const WORK_HUB_COMMAND_PALETTE_SHARED_IDS: ReadonlySet<string> = new Set([
     QAAP_WORK_HUB_COLOR_THEME_COMMAND,

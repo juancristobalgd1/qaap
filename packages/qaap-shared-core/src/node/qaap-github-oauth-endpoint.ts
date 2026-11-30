@@ -56,6 +56,7 @@ import {
     createGithubRepository,
     exchangeGithubCode,
     fetchGithubPullRequestDetail,
+    fetchGithubPullRequestNumberForBranch,
     fetchGithubPullRequests,
     fetchGithubRepositories,
     fetchGithubRepository,
@@ -73,6 +74,7 @@ import {
 import { readQaapGithubOAuthConfig } from './qaap-github-oauth-config';
 import { readBackendDefaultAgentId } from './qaap-default-agent-id';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from './qaap-github-auth-guard';
+import { QaapGithubDesktopCredentialSession } from './qaap-github-desktop-credential-session';
 import { QaapApiTokenStore } from './qaap-api-token-store';
 import { QaapGithubSessionStore } from './qaap-github-session-store';
 import { QaapProjectSessionStore } from './qaap-project-session-store';
@@ -97,7 +99,7 @@ import {
     type QaapGithubWorkspaceJobContext,
 } from './qaap-github-workspace-jobs';
 import { qaapGitReadEnv } from './qaap-child-process-env';
-import { resolveLocalProjectWorkspacePath } from './qaap-local-project-path';
+import { localProjectOwnerLogin, resolveLocalProjectWorkspacePath } from './qaap-local-project-path';
 import { QaapAsyncRoute } from './qaap-async-route';
 import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-device-flow';
 import { readQaapGithubDeviceFlowConfig } from './qaap-github-oauth-config';
@@ -105,6 +107,8 @@ import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-deskt
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_OAUTH_SCOPE = 'read:user repo';
+/** Branch names accepted by the pull request lookup: plain refs only, bounded length. */
+const GITHUB_BRANCH_NAME_PATTERN = /^[A-Za-z0-9._/-]{1,255}$/;
 const THEIA_EMPTY_WINDOW_HASH = '!empty';
 const GIT_OPERATION_TIMEOUT_MS = 120_000;
 /**
@@ -142,6 +146,9 @@ interface QaapWorkspacePrepareOptions {
 const GIT_MAX_OUTPUT = 16 * 1024 * 1024;
 
 /** Placeholder user returned by `/auth/session` when `QAAP_SKIP_AUTH` is enabled. */
+/** Session id of a context built from the desktop credential; never stored, never sent to the client. */
+const QAAP_DESKTOP_CREDENTIAL_SESSION_ID = 'desktop-credential';
+
 const SKIP_AUTH_DEV_USER = {
     provider: 'gitlab' as const,
     login: 'dev',
@@ -199,6 +206,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     @inject(QaapGithubWorkspaceJobRegistry) @optional()
     protected readonly workspaceJobs: QaapGithubWorkspaceJobRegistry | undefined;
 
+    /** Desktop only: the user's own GitHub credential (gh, GH_TOKEN) when Qaap has no GitHub session. */
+    @inject(QaapGithubDesktopCredentialSession) @optional()
+    protected readonly desktopCredential: QaapGithubDesktopCredentialSession | undefined;
+
     /** Higher layers forget their state of a removed clone (terminals, conversations, recent workspaces). */
     @inject(ContributionProvider) @named(QaapRepositoryRemovalContribution) @optional()
     protected readonly removalContributions: ContributionProvider<QaapRepositoryRemovalContribution> | undefined;
@@ -242,6 +253,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequests(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/search`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubPullRequests(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestDetail(req, res)));
+        app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/by-branch`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestByBranch(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/merge`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleMergeGithubPullRequest(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/project-sessions`, (req, res) => this.handleProjectSessions(req, res));
         app.post(`${QAAP_GITHUB_API_PATH}/project-sessions`, (req, res) => this.handleUpsertProjectSession(req, res));
@@ -763,6 +775,41 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         });
     }
 
+    /**
+     * `auth`, or, for a skip-auth request on the desktop app, an authenticated context over the user's own
+     * GitHub credential (see {@link QaapGithubDesktopCredentialSession}). The login stays the skip-auth one,
+     * so workspace paths do not move; only the GitHub token and user change. Any other backend gets `auth`.
+     */
+    protected async withDesktopGithubCredential(auth: QaapGithubAuthContext): Promise<QaapGithubAuthContext> {
+        if (auth.kind !== 'skip' || !this.desktopCredential) {
+            return auth;
+        }
+        const session = await this.desktopCredential.resolve(auth);
+        if (!session) {
+            return auth;
+        }
+        return {
+            kind: 'authenticated',
+            session: { accessToken: session.accessToken, user: session.user },
+            sessionId: QAAP_DESKTOP_CREDENTIAL_SESSION_ID,
+            userLogin: auth.userLogin,
+        };
+    }
+
+    /** {@link QaapGithubAuthGuard.authenticate} plus {@link withDesktopGithubCredential}. */
+    protected async authenticateGithub(req: Request): Promise<QaapGithubAuthContext> {
+        return this.withDesktopGithubCredential(this.auth.authenticate(req));
+    }
+
+    /** GitHub answered 401 for a desktop credential: forget it so the next request reads the current one. */
+    protected reportDesktopCredentialRejected(auth: QaapGithubAuthContext): boolean {
+        if (auth.kind !== 'authenticated' || auth.sessionId !== QAAP_DESKTOP_CREDENTIAL_SESSION_ID) {
+            return false;
+        }
+        this.desktopCredential?.reportRejected(auth.session.accessToken);
+        return true;
+    }
+
     protected handleAuthSession(req: Request, res: Response): void {
         // Use the same authentication boundary as every protected endpoint. In a tenant
         // backend this also validates the short-lived control-plane assertion; consulting only
@@ -779,6 +826,18 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         if (auth.kind === 'skip') {
+            if (this.desktopCredential?.isEnabled()) {
+                // The user stays the skip-auth one (client state is keyed by it); the credential says GitHub is connected.
+                this.desktopCredential.describe(auth)
+                    .catch(() => undefined)
+                    .then(githubCredential => res.json({
+                        signedIn: true,
+                        user: SKIP_AUTH_DEV_USER,
+                        ...(githubCredential ? { githubCredential } : {}),
+                        ...qaapMobileEntryProbeFields(),
+                    }));
+                return;
+            }
             res.json({ signedIn: true, user: SKIP_AUTH_DEV_USER, ...qaapMobileEntryProbeFields() });
             return;
         }
@@ -801,15 +860,30 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
     }
 
+    /**
+     * Background Work Hub probes pass `?softAuth=1` so an expired or missing upstream GitHub token
+     * answers HTTP 200 with `signedIn: false` (plus the structured `code`), keeping the browser
+     * console free of noisy red 401 entries while preserving strict 401 responses for direct API callers.
+     */
+    protected isSoftAuthQuery(req: Request): boolean {
+        return req.query?.softAuth === '1';
+    }
+
     protected async handleGithubRepositories(req: Request, res: Response): Promise<void> {
-        const auth = this.auth.authenticate(req);
+        const auth = await this.authenticateGithub(req);
         if (auth.kind === 'unauthorized') {
             res.status(401).json({ error: 'Not signed in' });
             return;
         }
+        const softAuth = this.isSoftAuthQuery(req);
         if (auth.kind === 'skip') {
             if (isQaapDesktopRuntime()) {
-                res.status(401).json({ code: 'github_sign_in_required', error: 'GitHub sign-in required' });
+                res.status(softAuth ? 200 : 401).json({
+                    repositories: [],
+                    signedIn: false,
+                    code: 'github_sign_in_required',
+                    error: 'GitHub sign-in required',
+                });
                 return;
             }
             res.json({ repositories: [] });
@@ -820,11 +894,26 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             const repositories = await fetchGithubRepositories(stored.accessToken);
             res.json({ repositories });
         } catch (err) {
-            // A GitHub 401 means the stored token was revoked/expired. Return 401 (not a generic 502)
-            // so the client clears its stale session and re-authenticates, instead of getting stuck
-            // on "could not load repositories" with a still-signed-in UI. (ONB-5)
+            // A GitHub 401 means the stored token was revoked/expired. Return 401 (or 200 signedIn:false
+            // when the client opted into softAuth) instead of a generic 502 so the client backs off and
+            // offers GitHub sign-in instead of getting stuck on "could not load repositories". (ONB-5)
             if ((err as { status?: number }).status === 401) {
-                res.status(401).json({ error: 'GitHub session expired', signedIn: false });
+                if (this.reportDesktopCredentialRejected(auth)) {
+                    // The user's own credential expired (gh auth logout, revoked token): offer the sign-in.
+                    res.status(softAuth ? 200 : 401).json({
+                        repositories: [],
+                        signedIn: false,
+                        code: 'github_sign_in_required',
+                        error: 'GitHub sign-in required',
+                    });
+                    return;
+                }
+                res.status(softAuth ? 200 : 401).json({
+                    repositories: [],
+                    signedIn: false,
+                    code: 'session_expired',
+                    error: 'GitHub session expired',
+                });
                 return;
             }
             const message = err instanceof Error ? err.message : 'Failed to load repositories';
@@ -833,7 +922,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     }
 
     protected async handleGithubPullRequests(req: Request, res: Response): Promise<void> {
-        const auth = this.auth.authenticate(req);
+        const auth = await this.authenticateGithub(req);
         if (auth.kind === 'unauthorized') {
             res.status(401).json({ error: 'Not signed in', signedIn: false, pullRequests: [] });
             return;
@@ -842,6 +931,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.json({ pullRequests: [], signedIn: false });
             return;
         }
+        const softAuth = this.isSoftAuthQuery(req);
         const stored = auth.session;
         try {
             const hubRepositories = await this.filterAccessibleRepositories(
@@ -859,6 +949,13 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 : [];
             res.json({ pullRequests, currentRepository: repository, signedIn: true });
         } catch (err) {
+            // A GitHub 401 means the stored token expired or was revoked: answer 401 (or 200 signedIn:false
+            // for softAuth) so the client backs off instead of retrying a "502".
+            if ((err as { status?: number }).status === 401) {
+                const code = this.reportDesktopCredentialRejected(auth) ? 'github_sign_in_required' : 'session_expired';
+                res.status(softAuth ? 200 : 401).json({ error: 'GitHub session expired', code, signedIn: false, pullRequests: [] });
+                return;
+            }
             const message = err instanceof Error ? err.message : 'Failed to load pull requests';
             res.status(502).json({ error: message, signedIn: true, pullRequests: [] });
         }
@@ -871,7 +968,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
      * repositories to the all view, and `force=1` skips the fresh cache.
      */
     protected async handleSearchGithubPullRequests(req: Request, res: Response): Promise<void> {
-        const auth = this.auth.authenticate(req);
+        const auth = await this.authenticateGithub(req);
         if (auth.kind === 'unauthorized') {
             res.status(401).json({ error: 'Not signed in', signedIn: false, pullRequests: [], page: 1, hasMore: false });
             return;
@@ -881,6 +978,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.json({ pullRequests: [], page: 1, hasMore: false, signedIn: true });
             return;
         }
+        const softAuth = this.isSoftAuthQuery(req);
         const stored = auth.session;
         const page = Number.parseInt(typeof req.query.page === 'string' ? req.query.page : '1', 10);
         try {
@@ -899,6 +997,18 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             }
             res.json(response);
         } catch (err) {
+            if ((err as { status?: number }).status === 401) {
+                const code = this.reportDesktopCredentialRejected(auth) ? 'github_sign_in_required' : 'session_expired';
+                res.status(softAuth ? 200 : 401).json({
+                    error: 'GitHub session expired',
+                    code,
+                    signedIn: false,
+                    pullRequests: [],
+                    page: 1,
+                    hasMore: false,
+                });
+                return;
+            }
             const message = err instanceof Error ? err.message : 'Failed to search pull requests';
             res.status(502).json({ error: message, signedIn: true, pullRequests: [], page: 1, hasMore: false });
         }
@@ -906,7 +1016,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
 
     /** Full detail (branches, stats, files) for a pull request surfaced by the search listing. */
     protected async handleGithubPullRequestDetail(req: Request, res: Response): Promise<void> {
-        const auth = this.auth.authenticate(req);
+        const auth = await this.authenticateGithub(req);
         if (auth.kind === 'unauthorized') {
             res.status(401).json({ error: 'Not signed in' });
             return;
@@ -934,6 +1044,55 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.json({ pullRequest });
         } catch (err) {
             const status = (err as { status?: number }).status;
+            if (status === 401) {
+                this.reportDesktopCredentialRejected(auth);
+                res.status(401).json({ error: 'GitHub session expired', signedIn: false });
+                return;
+            }
+            res.status(status === 404 ? 404 : 502).json({ error: err instanceof Error ? err.message : 'Failed to load pull request' });
+        }
+    }
+
+    /** The detail of the pull request whose head is `branch` (404 when the branch has none). */
+    protected async handleGithubPullRequestByBranch(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ error: 'Not signed in' });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.status(503).json({ error: 'GitHub sign-in required' });
+            return;
+        }
+        const segment = (value: unknown): string | undefined => {
+            try {
+                return this.cleanGithubPathSegment(typeof value === 'string' ? value : undefined);
+            } catch {
+                return undefined;
+            }
+        };
+        const owner = segment(req.query.owner);
+        const repo = segment(req.query.repo);
+        const branch = typeof req.query.branch === 'string' ? req.query.branch : '';
+        if (!owner || !repo || !GITHUB_BRANCH_NAME_PATTERN.test(branch)) {
+            res.status(400).json({ error: 'Invalid branch' });
+            return;
+        }
+        try {
+            const number = await fetchGithubPullRequestNumberForBranch(auth.session.accessToken, owner, repo, branch);
+            if (number === undefined) {
+                res.status(404).json({ error: 'No pull request for this branch' });
+                return;
+            }
+            const pullRequest = await fetchGithubPullRequestDetail(auth.session.accessToken, owner, repo, number);
+            res.json({ pullRequest });
+        } catch (err) {
+            const status = (err as { status?: number }).status;
+            if (status === 401) {
+                this.reportDesktopCredentialRejected(auth);
+                res.status(401).json({ error: 'GitHub session expired', signedIn: false });
+                return;
+            }
             res.status(status === 404 ? 404 : 502).json({ error: err instanceof Error ? err.message : 'Failed to load pull request' });
         }
     }
@@ -973,7 +1132,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     }
 
     protected async handleMergeGithubPullRequest(req: Request, res: Response): Promise<void> {
-        const auth = this.auth.authenticate(req);
+        const auth = await this.authenticateGithub(req);
         if (auth.kind === 'unauthorized') {
             res.status(401).json({ error: 'Not signed in' });
             return;
@@ -1023,6 +1182,12 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         if (auth.kind === 'skip') {
+            if (isQaapDesktopRuntime()) {
+                // Desktop without a Qaap GitHub session: the project is the user's own checkout on their
+                // own machine, so it opens like a folder; a clone uses the user's local git credentials.
+                await this.openDesktopRepositoryWithLocalGit(req, res, auth.userLogin, signal);
+                return;
+            }
             res.status(503).json({ error: 'GitHub sign-in required' });
             return;
         }
@@ -1065,6 +1230,78 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             const message = err instanceof Error ? err.message : 'Failed to prepare repository workspace';
             res.status(502).json({ error: message });
         }
+    }
+
+    /**
+     * Desktop-only open of `owner/repo` when there is no Qaap GitHub session (the skip-auth guard).
+     * An existing checkout at the caller's canonical path opens without any network call. A missing one
+     * is cloned with the backend's own git, which runs as the desktop user and so reaches their git
+     * credential helpers (`gh auth setup-git`, the keychain) exactly like git in a terminal; Qaap itself
+     * never sees a token here. Web/VPS never reach this (doc/qaap-github-token-boundary.md).
+     */
+    protected async openDesktopRepositoryWithLocalGit(req: Request, res: Response, userLogin: string, signal: AbortSignal): Promise<void> {
+        const owner = this.cleanGithubPathSegment(req.params.owner);
+        const repoName = this.cleanGithubPathSegment(req.params.repo);
+        if (!owner || !repoName) {
+            res.status(400).json({ error: 'Invalid repository path' });
+            return;
+        }
+        const explicit = (req.body as { explicit?: unknown } | undefined)?.explicit === true;
+        if (!explicit && this.projectSessions.isRepositoryRemoved(userLogin, `github:${owner}/${repoName}`)) {
+            res.status(410).json({ error: 'This project was removed. Import the repository again to restore it.', code: 'repository_removed' });
+            return;
+        }
+        const target = resolveRepositoryWorkspacePath(this.reposRoot, userLogin, owner, repoName);
+        if (!isPathUnderUserWorkspace(target, this.reposRoot, userLogin)) {
+            res.status(403).json({ error: 'Forbidden' });
+            return;
+        }
+        try {
+            let repository: QaapGithubRepositorySummary;
+            let workspacePath: string;
+            if (await this.isGitRepository(target)) {
+                repository = this.localCheckoutRepositorySummary(owner, repoName, await this.localCheckoutBranch(target));
+                workspacePath = target;
+            } else {
+                // Public metadata when GitHub answers anonymously; a private repository still clones
+                // through the user's own credential helper.
+                repository = await this.fetchRepositoryForClone(undefined, owner, repoName)
+                    .catch(() => this.localCheckoutRepositorySummary(owner, repoName, undefined));
+                workspacePath = await this.ensureRepositoryWorkspace(repository, undefined, userLogin, signal);
+            }
+            this.rememberGithubCloneSession(userLogin, repository);
+            res.json({ repository, workspaceUri: FileUri.create(workspacePath).toString() });
+        } catch (err) {
+            if (this.respondBillingQuotaError(err, res)) {
+                return;
+            }
+            const detail = err instanceof Error ? err.message : String(err);
+            res.status(502).json({
+                error: `${detail}. Qaap uses your local git credentials for this clone; run \`gh auth login\` (or sign in with GitHub in Qaap) and try again.`,
+            });
+        }
+    }
+
+    /** The checked-out branch of a local checkout, when it is on one. */
+    protected async localCheckoutBranch(target: string): Promise<string | undefined> {
+        const branch = await this.runGitOutput(['-C', target, 'symbolic-ref', '--quiet', '--short', 'HEAD'], target).catch(() => '');
+        return branch.trim() || undefined;
+    }
+
+    /** Summary of `owner/name` built without GitHub: what the hub needs to show and re-open the project. */
+    protected localCheckoutRepositorySummary(owner: string, name: string, branch: string | undefined): QaapGithubRepositorySummary {
+        return {
+            id: 0,
+            fullName: `${owner}/${name}`,
+            owner,
+            name,
+            cloneUrl: `https://github.com/${owner}/${name}.git`,
+            htmlUrl: `https://github.com/${owner}/${name}`,
+            defaultBranch: branch ?? 'main',
+            // Unknown without GitHub; private is the conservative answer.
+            private: true,
+            updatedAt: new Date().toISOString(),
+        };
     }
 
     /**
@@ -1326,13 +1563,15 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(401).json({ error: 'Not signed in' });
             return;
         }
-        if (auth.kind === 'skip') {
+        // Skip-auth is honoured only on the desktop runtime (see localProjectOwnerLogin); elsewhere it stays a 503.
+        const login = localProjectOwnerLogin(auth, isQaapDesktopRuntime());
+        if (!login) {
             res.status(503).json({ error: 'Sign-in required' });
             return;
         }
         const body = (req.body ?? {}) as { name?: unknown };
         const name = typeof body.name === 'string' ? body.name.trim() : '';
-        const target = resolveLocalProjectWorkspacePath(this.reposRoot, auth.userLogin, name);
+        const target = resolveLocalProjectWorkspacePath(this.reposRoot, login, name);
         if (!target) {
             res.status(400).json({ error: 'Use letters, numbers, dashes, underscores, or dots for the project name.' });
             return;
@@ -1472,6 +1711,21 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         const auth = this.auth.authenticate(req);
+        if (auth.kind === 'skip' && this.desktopCredential?.isEnabled()) {
+            // Desktop without a Qaap GitHub session: the user's own credential (gh, GH_TOKEN) lists and opens their repositories.
+            this.withDesktopGithubCredential(auth)
+                .then(resolved => this.startWorkspaceJob(req, res, registry, resolved))
+                .catch(err => {
+                    if (!res.headersSent) {
+                        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to start the repository import' });
+                    }
+                });
+            return;
+        }
+        this.startWorkspaceJob(req, res, registry, auth);
+    }
+
+    protected startWorkspaceJob(req: Request, res: Response, registry: QaapGithubWorkspaceJobRegistry, auth: QaapGithubAuthContext): void {
         const body = (req.body ?? {}) as Partial<Record<'kind' | 'repository' | 'owner' | 'name', unknown>>;
         const kind = body.kind === 'open' || body.kind === 'clone' ? body.kind : undefined;
         let target: { owner: string; name: string } | undefined;

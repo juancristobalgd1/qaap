@@ -5,8 +5,9 @@
 
 import * as http from 'http';
 import type { Duplex } from 'stream';
-import { injectable, inject } from '@theia/core/shared/inversify';
+import { injectable, inject, optional } from '@theia/core/shared/inversify';
 import { WsRequestValidator } from '@theia/core/lib/node/ws-request-validators';
+import { BrowserConnectionToken, BROWSER_TOKEN_COOKIE_NAME } from '@theia/core/lib/node/hosting/browser-connection-token';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response, NextFunction } from '@theia/core/shared/express';
 import { QAAP_AUTH_API_PATH, QAAP_GITHUB_API_PATH, QAAP_HEALTH_API_PATH, QAAP_GITHUB_OAUTH_CALLBACK_PATH, QAAP_GITHUB_OAUTH_START_PATH } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
@@ -17,6 +18,7 @@ import {
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { filterQaapReservedSetCookies, QAAP_PREVIEW_ACCESS_COOKIE_NAME, stripQaapReservedCookies } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers';
 import { QAAP_DEV_PREVIEW_PREFIX, QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
+import { QAAP_CLIENT_ERROR_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-client-error-report';
 import { QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
@@ -41,6 +43,15 @@ const HOP_BY_HOP_HEADERS = new Set([
 
 /** Floor for the response wait when the tenant cold start consumed (almost) the whole budget. */
 const TENANT_PROXY_MIN_RESPONSE_WAIT_MS = 5_000;
+
+/**
+ * HTTP server keep-alive timeout (ms): strictly above Caddy's `transport http { keepalive 30s }`
+ * so the reverse proxy always closes idle connections first instead of writing a POST onto a
+ * socket Node just closed (which produces TCP RST -> HTTP 502 "read: connection reset by peer").
+ */
+export const QAAP_HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS = 65_000;
+/** Must exceed {@link QAAP_HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS} per Node's http.Server contract. */
+export const QAAP_HTTP_SERVER_HEADERS_TIMEOUT_MS = 70_000;
 
 /** How long a per-tenant "control plane may serve the static frontend" decision is reused by assets. */
 const STATIC_SERVING_DECISION_TTL_MS = 30_000;
@@ -84,6 +95,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
     @inject(QaapFrontendStaticManifest)
     protected readonly staticManifest: QaapFrontendStaticManifest;
 
+    @inject(BrowserConnectionToken) @optional()
+    protected readonly browserConnectionToken: BrowserConnectionToken | undefined;
+
     /** Per-tenant "same build as the control plane" decisions (see {@link staticServingAllowed}). */
     protected readonly staticServingDecisions = new Map<string, { readonly allowed: boolean; readonly at: number }>();
     protected readonly staticServingDecisionsInFlight = new Map<string, Promise<boolean>>();
@@ -99,12 +113,27 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
     }
 
     onStart(server: http.Server): void {
+        this.configureServerKeepAlive(server);
         // Theia and preview contributions register upgrade listeners during startup. Install after
         // those listeners are present, then dispatch non-tenant upgrades back to the original set.
         setImmediate(() => {
             this.installUpgradeRouter(server);
             this.installRequestRouter(server);
         });
+    }
+
+    /**
+     * Raises Node's default 5s `keepAliveTimeout` above Caddy's 30s upstream keepalive (and keeps
+     * `headersTimeout` strictly greater than `keepAliveTimeout`) on both the control plane and
+     * every tenant backend, preventing stale-socket TCP RST -> 502 races on POST requests.
+     */
+    protected configureServerKeepAlive(server: http.Server): void {
+        if (typeof server.keepAliveTimeout === 'number' && server.keepAliveTimeout < QAAP_HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS) {
+            server.keepAliveTimeout = QAAP_HTTP_SERVER_KEEP_ALIVE_TIMEOUT_MS;
+        }
+        if (typeof server.headersTimeout === 'number' && server.headersTimeout <= server.keepAliveTimeout) {
+            server.headersTimeout = Math.max(QAAP_HTTP_SERVER_HEADERS_TIMEOUT_MS, server.keepAliveTimeout + 5_000);
+        }
     }
 
     /**
@@ -313,7 +342,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             this.forwardHttp(request as Request, response as Response, target, assertion, userLogin,
                 this.remainingTenantProxyBudgetMs(deadline), socketIoHeaders, undefined, retryOnConnectFailure);
         } catch (error) {
-            this.writeProxyError(response as Response, error);
+            this.writeProxyError(response as Response, error, request, userLogin);
         }
     }
 
@@ -356,7 +385,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             this.forwardHttp(request as Request, response as Response, target, undefined, tenantLogin,
                 this.remainingTenantProxyBudgetMs(deadline), undefined, route);
         } catch (error) {
-            this.writeProxyError(response as Response, error);
+            this.writeProxyError(response as Response, error, request, tenantLogin);
         }
     }
 
@@ -396,7 +425,8 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             return stripQaapReservedCookies(raw);
         }
         const capability = this.cookiePairs(raw).filter(pair => pair.startsWith(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=`));
-        const app = this.cookiePairs(stripQaapReservedCookies(raw));
+        // Isolated preview host: the app's own `theia-connection-token` is not Qaap's and must reach it.
+        const app = this.cookiePairs(stripQaapReservedCookies(raw, { isolatedHost: true }));
         const kept = [...capability, ...app];
         return kept.length > 0 ? kept.join('; ') : undefined;
     }
@@ -406,7 +436,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         const entries = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
         const kept = route.kind === 'preview'
             ? entries.filter(entry => entry.startsWith(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=`)
-                || (filterQaapReservedSetCookies(entry) ?? []).length > 0)
+                || (filterQaapReservedSetCookies(entry, { isolatedHost: true }) ?? []).length > 0)
             : filterQaapReservedSetCookies(entries) ?? [];
         return kept.length > 0 ? kept : undefined;
     }
@@ -509,7 +539,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             this.forwardHttp(req, res, target, assertion, context.userLogin,
                 this.remainingTenantProxyBudgetMs(deadline), undefined, undefined, retryOnConnectFailure);
         } catch (error) {
-            this.writeProxyError(res, error);
+            this.writeProxyError(res, error, req, context.userLogin);
         }
     }
 
@@ -572,7 +602,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
     ): Promise<void> {
         QaapControlPlaneRpcGuard.markRoutedToTenantBackend(request);
         if (this.wsRequestValidator && !await this.wsRequestValidator.allowWsUpgrade(request)) {
-            socket.destroy();
+            this.rejectUpgrade(socket, 403, 'Forbidden');
             return;
         }
         await this.proxyWebSocket(request, socket, head, userLogin, session, originalListeners, server);
@@ -783,12 +813,17 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         if (body) {
             headers['content-length'] = String(body.length);
         }
+        const replayableRead = req.method === 'GET' || req.method === 'HEAD';
+        // Open a fresh loopback connection per request through the per-tenant TCP ingress relay
+        // (`agent: false`) so an idle keep-alive close race on the tenant hop can never produce
+        // a spurious ECONNRESET / 502 or evict a healthy tenant target from the cache.
         const upstream = http.request({
             host: target.host,
             port: target.port,
             method: req.method,
             path: req.originalUrl || req.url,
             headers,
+            agent: false,
         }, response => {
             // Headers arrived: streaming / long-lived bodies must not be cut by the wait deadline.
             responseStarted = true;
@@ -815,6 +850,15 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 : previewTraffic ? filterQaapReservedSetCookies(response.headers['set-cookie']) : undefined;
             if (appSetCookies) {
                 responseHeaders['set-cookie'] = appSetCookies;
+            } else if (!publicRoute && !previewTraffic) {
+                // Early tenant routing bypasses Express (where BrowserConnectionTokenBackendContribution runs),
+                // and tenant Set-Cookie headers are stripped above. Issue or refresh the control plane's own
+                // connection token cookie here so stale post-deploy tabs or tenants on an older build still
+                // receive a valid cookie for subsequent WebSocket upgrades.
+                const controlPlaneTokenCookie = this.buildControlPlaneConnectionTokenSetCookie(req);
+                if (controlPlaneTokenCookie) {
+                    responseHeaders['set-cookie'] = [controlPlaneTokenCookie];
+                }
             }
             res.writeHead(response.statusCode ?? 502, responseHeaders);
             response.pipe(res);
@@ -841,13 +885,17 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         });
         upstream.once('error', error => {
             clearTimeout(responseTimer);
+            if (clientAborted) {
+                // Browser/Caddy already closed the request (navigation, AbortController, tab close);
+                // we destroyed upstream ourselves — do not log a spurious proxy error or write 502.
+                return;
+            }
             const connected = isConnected();
             const hangUp = this.isTenantBackendHangUp(error, responseStarted, clientAborted);
             if (this.shouldEvictTenantBackendTarget(error, timedOut, connected, responseStarted, clientAborted)) {
                 // Drop the cached target so the next request re-ensures (restarts) the backend.
                 this.docker.invalidateTenantBackendTarget(tenantLogin, target);
             }
-            const replayableRead = req.method === 'GET' || req.method === 'HEAD';
             // Either a connect failure before any TCP connection, or a hang-up before any response
             // (a relay that outlives its stopped backend). One replay only: it is built without a retry.
             if (retryOnConnectFailure && replayableRead && !timedOut
@@ -855,14 +903,15 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 // The target cache can outlive a crashed/restarted tenant. A safe read can recover
                 // in the same request after invalidation rather than surfacing a transient 502 to
                 // the signed-in client.
-                void retryOnConnectFailure().catch(retryError => this.writeProxyError(res, retryError));
+                void retryOnConnectFailure().catch(retryError => this.writeProxyError(res, retryError, req, tenantLogin));
                 return;
             }
             if (timedOut && !res.headersSent) {
+                this.drainUnreadRequestBody(req);
                 this.writeJson(res, 504, { error: 'Tenant backend timed out', detail: error.message.slice(0, 240) });
                 return;
             }
-            this.writeProxyError(res, error);
+            this.writeProxyError(res, error, req, tenantLogin);
         });
         if (body) {
             upstream.end(body);
@@ -921,6 +970,43 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         return headers;
     }
 
+    /**
+     * Returns a `Set-Cookie` header for the control plane's `theia-connection-token` when the
+     * incoming browser request is missing it or carries a stale value (e.g. after a deploy).
+     */
+    protected buildControlPlaneConnectionTokenSetCookie(req: http.IncomingMessage): string | undefined {
+        const expected = this.browserConnectionToken?.value;
+        if (!expected) {
+            return undefined;
+        }
+        const existing = this.readCookieValue(req.headers.cookie, BROWSER_TOKEN_COOKIE_NAME);
+        if (existing === expected) {
+            return undefined;
+        }
+        return `${BROWSER_TOKEN_COOKIE_NAME}=${encodeURIComponent(expected)}; Path=/; HttpOnly; SameSite=Strict`;
+    }
+
+    protected readCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
+        if (!cookieHeader) {
+            return undefined;
+        }
+        for (const segment of cookieHeader.split(';')) {
+            const eq = segment.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            if (segment.slice(0, eq).trim() === name) {
+                const raw = segment.slice(eq + 1).trim();
+                try {
+                    return decodeURIComponent(raw);
+                } catch {
+                    return raw;
+                }
+            }
+        }
+        return undefined;
+    }
+
     protected isControlPlanePath(url: string | undefined): boolean {
         const pathname = (url ?? '/').split('?', 1)[0];
         return pathname === QAAP_HEALTH_API_PATH
@@ -930,6 +1016,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             || pathname === QAAP_TENANT_RUNTIME_API_PATH
             || pathname.startsWith(`${QAAP_TENANT_RUNTIME_API_PATH}/`)
             || pathname === QAAP_TENANT_UPDATE_API_PATH
+            // Client failure breadcrumbs always land in the control-plane log, even while a tenant
+            // backend is cold-starting, restarting, or returning errors.
+            || pathname === QAAP_CLIENT_ERROR_API_PATH
             // Web Push: subscriptions and VAPID keys live only on the control plane (per owner session).
             || pathname === QAAP_PUSH_VAPID_PATH
             || pathname === QAAP_PUSH_SUBSCRIBE_PATH
@@ -1005,13 +1094,27 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         return code === 'ECONNREFUSED' || code === 'EHOSTUNREACH' || code === 'ENOTFOUND' || code === 'ETIMEDOUT';
     }
 
-    protected writeProxyError(res: Response, error: unknown): void {
+    protected writeProxyError(res: Response, error: unknown, req?: http.IncomingMessage, tenantLogin?: string): void {
+        const message = error instanceof Error ? error.message : String(error);
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        const pathname = (req?.url ?? '/').split('?', 1)[0];
+        console.warn(`[qaap-tenant-proxy] ${req?.method ?? 'HTTP'} ${pathname} tenant=${tenantLogin ?? '-'} failed: ${code ? `${code} ` : ''}${message.slice(0, 200)}`);
+        this.drainUnreadRequestBody(req);
         if (res.headersSent) {
             res.end();
             return;
         }
-        const message = error instanceof Error ? error.message : String(error);
         this.writeJson(res, 502, { error: 'Tenant backend unavailable', detail: message.slice(0, 240) });
+    }
+
+    /**
+     * Drain any buffered request body bytes before ending an error response so Node does not reset
+     * the incoming TCP socket (which turns a structured 502/504 JSON body into a Caddy RST).
+     */
+    protected drainUnreadRequestBody(req: http.IncomingMessage | undefined): void {
+        if (req && !req.complete && !req.destroyed && typeof req.resume === 'function') {
+            req.resume();
+        }
     }
 
     /** Works for Express and raw `http.ServerResponse`s (the early request router has no Express). */

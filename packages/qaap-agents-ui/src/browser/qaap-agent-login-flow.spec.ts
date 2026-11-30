@@ -17,6 +17,7 @@ import {
     QAAP_AGENT_LOGIN_SIGN_IN_TIMEOUT_MS,
     extractAgentLoginHyperlinkTargets,
     QaapAgentLoginFlow,
+    summarizeAgentLoginCrashOutput,
     stripAgentLoginTerminalControlSequences,
     type QaapAgentLoginFlowState,
 } from '../common/qaap-agent-login-flow';
@@ -132,6 +133,25 @@ describe('QaapAgentLoginFlow', () => {
         }
     });
 
+    it('keeps the Pi failure line in the tail although the TUI redraws its editor right after it', () => {
+        const { flow } = createFlow('pi');
+        flow.restart(0);
+        flow.commandStarted(0);
+        flow.appendRawOutput(piRawLoginOutput());
+        // Pi 1.4.0 in a tenant PTY (25 Nov 2026): the error, then the editor box, cwd and footer in the same chunk.
+        const rule = '─'.repeat(80);
+        flow.appendRawOutput(`\r Error: Failed to login to OpenRouter: This operation was aborted\r\r\n\r\r\n${rule}\r\r\n \r\r\n${rule}\r\r\n`
+            + '~\r\r\n0.0%/0 (auto)                                                            unknown\r\r\n' + '\r\r\n'.repeat(10)
+            // Later repaints of the box (the Connect dialog screenshot showed only rule rows below the prompt).
+            + `${rule}\r\r\n`.repeat(8));
+        const state = flow.state;
+        expect(state.phase).to.equal('failed');
+        if (state.phase === 'failed') {
+            expect(state.reason).to.equal('rejected');
+            expect(state.tail[state.tail.length - 1]).to.contain('Failed to login to OpenRouter: This operation was aborted');
+        }
+    });
+
     it('gives a driven TUI login its own link deadline and reports it', () => {
         const states: QaapAgentLoginFlowState[] = [];
         const flow = new QaapAgentLoginFlow({ agentId: 'pi', challengeTimeoutMs: 30_000, onDidChange: state => states.push(state) });
@@ -216,6 +236,68 @@ describe('QaapAgentLoginFlow', () => {
         flow.setDiagnostics(undefined);
         flow.tick(QAAP_AGENT_LOGIN_CHALLENGE_TIMEOUT_MS);
         expect(flow.state).to.deep.equal({ phase: 'failed', reason: 'timeout', tail: [] });
+    });
+
+    it('shows the terminal echo when the stream only carried the typed command (236 bytes, empty tail)', () => {
+        const { flow } = createFlow('copilot');
+        flow.restart(0);
+        flow.commandStarted(0);
+        flow.setDiagnostics('Terminal started: yes. Output received: 236 bytes from the live stream, 0 more bytes recovered from the terminal screen.');
+        flow.appendOutput('theia@tenant:~/repo$ stty cols 500 rows 50 2>/dev/null; copilot login --device-code; echo "QAAP_LOGIN_EXIT:$?"\n');
+        flow.tick(QAAP_AGENT_LOGIN_CHALLENGE_TIMEOUT_MS);
+        const state = flow.state;
+        expect(state.phase === 'failed' && state.reason).to.equal('timeout');
+        expect(state.phase === 'failed' && state.terminalEchoOnly).to.equal(true);
+        expect(state.phase === 'failed' && state.tail).to.deep.equal([
+            'theia@tenant:~/repo$ stty cols 500 rows 50 2>/dev/null; copilot login --device-code; echo "QAAP_LOGIN_EXIT:$?"',
+        ]);
+    });
+
+    it('uses a per-harness link deadline when one is given (Copilot first run)', () => {
+        const states: QaapAgentLoginFlowState[] = [];
+        const flow = new QaapAgentLoginFlow({ agentId: 'copilot', challengeTimeoutMs: 60_000, onDidChange: state => states.push(state) });
+        flow.restart(0);
+        flow.commandStarted(0);
+        flow.tick(QAAP_AGENT_LOGIN_CHALLENGE_TIMEOUT_MS);
+        expect(flow.state.phase).to.equal('waiting');
+        flow.tick(60_000);
+        expect(flow.state.phase === 'failed' && flow.state.timeoutMs).to.equal(60_000);
+    });
+
+    it('summarizes a native crash by its first meaningful line and drops the frames', () => {
+        const { flow } = createFlow('copilot');
+        flow.restart(0);
+        flow.commandStarted(0);
+        flow.appendOutput([
+            'FATAL ERROR: Zone Allocation failed - process out of memory',
+            '----- Native stack trace -----',
+            ' 1: 0xb8d0a3 node::OOMErrorHandler(char const*, v8::OOMDetails const&) [/home/theia/.qaap/.qaap-agent-storage/data/qaap-cli/lib/node_modules/@github/copilot/node_modules/@github/copilot-linux-x64/copilot]',
+            ' 2: 0xf06b40 v8::Utils::ReportOOMFailure(v8::internal::Isolate*, char const*, v8::OOMDetails const&) [copilot]',
+            ' 3: 0xb0c2e1 node::Start(int, char**) [copilot]',
+            ' 4: 0x7f1c2a429d90  [/lib/x86_64-linux-gnu/libc.so.6]',
+            ' 5: 0x7f1c2a429e40 __libc_start_main [/lib/x86_64-linux-gnu/libc.so.6]',
+            'GitHub Copilot native binary at /x/copilot was terminated by signal SIGABRT.',
+            'GitHub Copilot CLI: no platform package found. Reinstall with `npm install -g @github/copilot` to fetch the package for your platform.',
+            'QAAP_LOGIN_EXIT:1',
+        ].join('\n'));
+        const state = flow.state;
+        expect(state.phase === 'failed' && state.reason).to.equal('exited');
+        expect(state.phase === 'failed' && state.crash).to.equal('FATAL ERROR: Zone Allocation failed - process out of memory');
+        expect(state.phase === 'failed' && state.tail.some(line => /node::|__libc_start_main|0x[0-9a-f]{6}/.test(line))).to.equal(false);
+    });
+
+    it('keeps a plain exit free of a crash summary', () => {
+        expect(summarizeAgentLoginCrashOutput(['Login failed: Error: request failed']).crash).to.equal(undefined);
+        // Frames only: still a crash, with a generic summary.
+        expect(summarizeAgentLoginCrashOutput([' 1: 0xb8d0a3 node::Abort() [node]', ' 2: 0xb0c2e1 node::Start(int, char**) [node]']).crash)
+            .to.contain('crashed natively');
+        // Copilot's loader line is not used as the summary when the signal line is there.
+        expect(summarizeAgentLoginCrashOutput([
+            ' 1: 0xb0c2e1 node::Start(int, char**) [copilot]',
+            ' 2: 0x7f1c2a429e40 __libc_start_main [libc.so.6]',
+            'GitHub Copilot native binary at /x/copilot was terminated by signal SIGSEGV.',
+            'GitHub Copilot CLI: no platform package found.',
+        ]).crash).to.equal('GitHub Copilot native binary at /x/copilot was terminated by signal SIGSEGV.');
     });
 
     it('does not attach diagnostics to a timeout that has output to show', () => {
@@ -448,6 +530,21 @@ describe('createQaapAgentLoginDialog', () => {
         expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-output')).to.equal(null);
     });
 
+    it('says the CLI printed nothing and shows the terminal output when only the command echo arrived', () => {
+        const controller = open();
+        controller.render({ phase: 'failed', reason: 'timeout', tail: ['$ copilot login --device-code'], terminalEchoOnly: true, timeoutMs: 60_000, diagnostics: 'Terminal started: yes.' });
+        const status = controller.root.querySelector('.theia-mobile-agent-login-dialog-status')?.textContent ?? '';
+        expect(status).to.equal('Claude Code printed nothing within 60 seconds. The sign-in terminal output is below. Terminal started: yes.');
+        expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-output')?.textContent).to.equal('$ copilot login --device-code');
+    });
+
+    it('names a native crash by its first line instead of a raw stack', () => {
+        const controller = open();
+        controller.render({ phase: 'failed', reason: 'exited', exitCode: 1, tail: [], crash: 'FATAL ERROR: process out of memory' });
+        const status = controller.root.querySelector('.theia-mobile-agent-login-dialog-status')?.textContent ?? '';
+        expect(status).to.equal('The Claude Code CLI crashed before it connected (exit code 1): FATAL ERROR: process out of memory');
+    });
+
     it('says the sign-in did not complete and offers Retry or a Settings API key', () => {
         const controller = open();
         controller.render({ phase: 'failed', reason: 'sign-in-expired', tail: [] });
@@ -484,46 +581,68 @@ describe('createQaapAgentLoginDialog', () => {
 
     describe('Pi sign-in provider picker', () => {
         const providers = [
-            { id: 'openrouter', label: 'OpenRouter' },
-            { id: 'anthropic', label: 'Anthropic (Claude Pro/Max)' },
-            { id: 'github-copilot', label: 'GitHub Copilot' },
+            { id: 'openrouter', label: 'OpenRouter', method: 'account' as const, brand: 'openrouter' },
+            { id: 'anthropic', label: 'Anthropic (Claude Pro/Max)', method: 'account' as const, brand: 'anthropic' },
+            { id: 'github-copilot', label: 'GitHub Copilot', method: 'account' as const, brand: 'copilot' },
+            { id: 'groq', label: 'Groq', method: 'api_key' as const },
         ];
-        const openWithProviders = (onSelect: (id: string) => void = () => undefined) => {
+        const openWithProviders = (onSelect: (id: string) => void = () => undefined, onSubmitSecret?: (secret: string) => void) => {
             dialog = createQaapAgentLoginDialog({
                 agentId: 'pi',
                 agentLabel: 'Pi',
                 onClose: () => undefined,
                 loginProviders: { options: providers, selectedId: 'openrouter', onSelect },
+                ...(onSubmitSecret ? { onSubmitSecret } : {}),
             });
             return dialog;
         };
-        const providerSelect = (root: HTMLElement): HTMLSelectElement => root.querySelector<HTMLSelectElement>('.theia-mobile-agent-login-dialog-provider-select')!;
+        const chips = (root: HTMLElement): HTMLElement[] =>
+            Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-agent-login-dialog-provider-chip'));
+        const chip = (root: HTMLElement, id: string): HTMLElement => chips(root).find(element => element.dataset.providerId === id)!;
         const subtitle = (root: HTMLElement): string => root.querySelector('.theia-mobile-agent-login-dialog-subtitle')?.textContent ?? '';
 
-        it('lists the providers with OpenRouter selected and the subtitle naming it', () => {
+        it('shows every provider as a logo chip in a radio group, OpenRouter checked, the subtitle naming it', () => {
             const controller = openWithProviders();
-            const select = providerSelect(controller.root);
-            expect(Array.from(select.options).map(option => option.value)).to.deep.equal(['openrouter', 'anthropic', 'github-copilot']);
-            expect(select.value).to.equal('openrouter');
+            const strip = controller.root.querySelector('.theia-mobile-agent-login-dialog-provider-strip');
+            expect(strip?.getAttribute('role')).to.equal('radiogroup');
+            expect(chips(controller.root).map(element => element.dataset.providerId)).to.deep.equal(['openrouter', 'anthropic', 'github-copilot', 'groq']);
+            expect(chip(controller.root, 'openrouter').getAttribute('aria-checked')).to.equal('true');
+            expect(chip(controller.root, 'anthropic').getAttribute('aria-checked')).to.equal('false');
+            expect(chip(controller.root, 'openrouter').querySelector('.theia-qaap-agent-brand-icon')).to.not.equal(null);
+            expect(chip(controller.root, 'groq').textContent).to.contain('API key');
             expect(subtitle(controller.root)).to.contain('Sign in to Pi with your OpenRouter account');
         });
 
-        it('calls back with the picked provider and follows its name in the subtitle', () => {
+        it('calls back with the picked provider and follows its name and method in the subtitle', () => {
             const picked: string[] = [];
             const controller = openWithProviders(id => picked.push(id));
-            const select = providerSelect(controller.root);
-            select.value = 'anthropic';
-            select.dispatchEvent(new window.Event('change'));
+            chip(controller.root, 'anthropic').click();
             expect(picked).to.deep.equal(['anthropic']);
+            expect(chip(controller.root, 'anthropic').getAttribute('aria-checked')).to.equal('true');
             expect(subtitle(controller.root)).to.contain('Sign in to Pi with your Anthropic (Claude Pro/Max) account');
+            chip(controller.root, 'groq').click();
+            expect(subtitle(controller.root)).to.contain('Connect Pi to Groq with your API key');
+            chip(controller.root, 'groq').click();
+            expect(picked).to.deep.equal(['anthropic', 'groq']);
+        });
+
+        it('moves the choice with the arrow keys, Home and End', () => {
+            const picked: string[] = [];
+            const controller = openWithProviders(id => picked.push(id));
+            const strip = controller.root.querySelector<HTMLElement>('.theia-mobile-agent-login-dialog-provider-strip')!;
+            strip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+            strip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+            strip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+            strip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+            expect(picked).to.deep.equal(['anthropic', 'groq', 'openrouter']);
         });
 
         it('keeps the picker outside the challenge body, so a restart re-renders the steps only', () => {
             const controller = openWithProviders();
             controller.render({ phase: 'waiting', startedAt: 0 });
             controller.render({ phase: 'challenge', challenge: { mode: 'session', url: 'https://github.com/login/device', userCode: 'ABCD-1234' } });
-            expect(providerSelect(controller.root)).to.not.equal(null);
-            expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-challenge .theia-mobile-agent-login-dialog-provider-select')).to.equal(null);
+            expect(chips(controller.root).length).to.equal(4);
+            expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-challenge .theia-mobile-agent-login-dialog-provider-chip')).to.equal(null);
         });
 
         it('shows a device code read-only with a copy button, without a paste field when none is asked', () => {
@@ -534,9 +653,25 @@ describe('createQaapAgentLoginDialog', () => {
             expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-code-input')).to.equal(null);
         });
 
+        it('asks for the API key in a masked field and sends it once, then locks the field', () => {
+            const sent: string[] = [];
+            const controller = openWithProviders(undefined, secret => sent.push(secret));
+            controller.render({ phase: 'secret-input', label: 'Groq API key' });
+            const input = controller.root.querySelector<HTMLInputElement>('.theia-mobile-agent-login-dialog-secret-form input')!;
+            expect(input.type).to.equal('password');
+            expect(input.getAttribute('aria-label')).to.equal('Groq API key');
+            input.value = '  gsk-secret  ';
+            input.dispatchEvent(new window.Event('input'));
+            input.form!.dispatchEvent(new window.Event('submit', { cancelable: true }));
+            expect(sent).to.deep.equal(['gsk-secret']);
+            expect(input.value).to.equal('');
+            controller.render({ phase: 'secret-submitted', label: 'Groq API key', submittedAt: 1 });
+            expect(controller.root.querySelector<HTMLInputElement>('.theia-mobile-agent-login-dialog-secret-form input')!.disabled).to.equal(true);
+        });
+
         it('renders no provider picker for other harnesses', () => {
             const controller = open();
-            expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-provider-select')).to.equal(null);
+            expect(controller.root.querySelector('.theia-mobile-agent-login-dialog-provider-strip')).to.equal(null);
         });
     });
 });

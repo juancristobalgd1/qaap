@@ -43,11 +43,13 @@ import {
 import {
     didExecutionToolSegmentsChange as didExecutionToolSegmentsChangeHelper,
     collectMobileClosingNarrativeTextsBefore as collectMobileClosingNarrativeTextsBeforeHelper,
+    isAgentMessageFailed,
 } from './mobile-projects-transcript-messages-artifacts-helpers';
 import { resolveTranscriptDiscardCheckpointId, resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
 import { createMobileStoppedTurnLineElement } from './mobile-stopped-turn-line';
-import { createMobileTurnClosingReportElement } from './mobile-turn-closing-report';
+import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
+import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments } from './mobile-preview-tool-card';
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 
 export function removeTranscriptLiveStatusWithOrbExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, root: ParentNode): void {
@@ -190,11 +192,21 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
                 },
             ));
         }
-        // The turn's closing report (blocked / warnings / done) as a quiet closing row. A failure
-        // already has its own dialog above.
-        // The turn-result footer already carries the verdict on a successful turn with changes: no second row.
+        const previewToolResult = findLatestPreviewToolResultInSegments(segments);
+        if (previewToolResult) {
+            body.append(createMobilePreviewToolCardElement(previewToolResult.state, {
+                onOpenPreview: url => {
+                    void ctx.contentUi.openTranscriptPreviewUrlFromLink(url);
+                },
+            }));
+        }
+        // The turn's closing report (blocked / warnings) as a quiet closing row. Clean "done" turns
+        // stay quiet; failures have their own dialog above; turns with changes already carry warning
+        // verdicts inside the Files Changed card.
         const closingReport = !streaming && !error ? findQaapClosingReport(options?.message) : undefined;
-        if (closingReport && !body.querySelector(`.${MOBILE_TURN_RESULT_CLASS}-verdict`)) {
+        if (closingReport
+            && parseMobileTurnClosingReport(closingReport).tone !== 'done'
+            && !body.querySelector(`.${MOBILE_TURN_RESULT_CLASS}-verdict`)) {
             body.append(createMobileTurnClosingReportElement(closingReport));
         }
         row.append(body);
@@ -231,13 +243,13 @@ export function renderMobileExecutionEventTimelineExtracted(ctx: MobileProjectsT
         const eventTimeline = createMobileExecutionEventTimeline(segments);
         // Wrap the timeline in a process accordion (Codex-style "Processed in").
         const { isWorking, elapsedMs, turnStartMs } = resolveAgentMessageTiming(conv, message ?? ctx.resolveLastAgentMessage(conv));
-        const isError = ctx.isConversationError(conv);
-        // Cancellation must be derived from THIS message, not merely the
-        // conversation's last agent message -- each agent message renders its
-        // own accordion, and in a multi-turn conversation a historical
-        // (already-settled) turn's accordion would otherwise be mislabeled
-        // whenever a later turn happened to end up cancelled.
+        // Failure and cancellation are derived from THIS message, not the whole
+        // conversation -- each agent message renders its own accordion, and in a
+        // multi-turn conversation an earlier failed turn (or a later cancelled one)
+        // must not relabel a successful turn "Failed after …" / "Stopped after …".
+        // Same rule as the streaming sync (syncRowProcessAccordion).
         const effectiveMessage = message ?? ctx.resolveLastAgentMessage(conv);
+        const isError = !!error || isAgentMessageFailed(conv, effectiveMessage);
         const isCancelled = ctx.isAgentMessageCancelled(effectiveMessage);
         const activityVerb = isWorking ? resolveMobileActivityVerb(buildMobileExecutionEvents(segments).events) : undefined;
         const provenance = ctx.resolveTurnProvenance(conv, effectiveMessage);

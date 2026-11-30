@@ -46,7 +46,8 @@ import { applyBackendInteractionModeToPrompt } from '@theia/qaap-shared-core/lib
 import { QaapDirtyWorkspaceDialog, retryAfterDirtyWorkspace, type QaapDirtyWorkspaceChoice } from './mobile-projects-workspace-dirty-dialog';
 import { reconcileAgentApprovalPolicyId, type QaapAgentApprovalPolicyId } from '@theia/qaap-shared-core/lib/common/qaap-sticky-composer-approval-policy';
 import { reconcileAgentToolApprovalRules } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
-import { confirmPaidModelSend, resolveSendAgentModel, sendModelBelongsToAgent, warnChooseSendModel } from '@theia/qaap-composer/lib/browser/qaap-paid-model-send-confirm';
+import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
+import { confirmPaidModelSend, resolveSendAgentModel, sendModelBelongsToAgent, warnBlockedSend, warnChooseSendModel } from '@theia/qaap-composer/lib/browser/qaap-paid-model-send-confirm';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
@@ -253,6 +254,8 @@ export class MobileProjectsBackgroundTaskUi {
             agentModelAgentId?: string;
             /** Opens the composer's agent/model picker when the send is held for a model choice. */
             openModelPicker?: () => void;
+            /** Opens the harness sign-in when the send is held because the chosen model needs it. */
+            openSignIn?: () => void;
             imagePreviews?: readonly QaapTranscriptUserImagePreview[];
             /** Create without a message, then start an "Until done" goal loop with the draft. */
             untilDone?: boolean;
@@ -288,7 +291,9 @@ export class MobileProjectsBackgroundTaskUi {
             try {
                 resolvedAgentId = await this.routeSubmitAgent(cwd, draft, options.selectedAgentId);
             } catch (error) {
-                // Routing failed: abort rather than gate and send with different agents. The draft is restored by the caller.
+                // Routing failed: abort rather than gate and send with different agents. Roll back the
+                // optimistic paint so "Starting the agent…" does not linger; the draft is restored by the caller.
+                this.host.rollbackTranscriptOptimisticSubmit?.();
                 const reason = error instanceof Error ? error.message : String(error);
                 MobileSnackbar.show(
                     nls.localize('qaap/mobileProjects/routingFailed', 'Could not choose an agent for this task: {0}', reason),
@@ -306,10 +311,15 @@ export class MobileProjectsBackgroundTaskUi {
             const modelResolution = await resolveSendAgentModel(resolvedAgentId, cwd, options.agentModel);
             if (!modelResolution.ok) {
                 // Fail closed: a picker agent with no chosen model is not sent on the CLI default.
-                warnChooseSendModel(resolvedAgentId, options.openModelPicker);
+                this.host.rollbackTranscriptOptimisticSubmit?.();
+                warnBlockedSend(modelResolution, resolveAgentDisplayLabel(resolvedAgentId), {
+                    openSignIn: options.openSignIn,
+                    openModelPicker: options.openModelPicker,
+                });
                 return undefined;
             }
             if (!await this.confirmPaidSend(cwd, modelResolution.model)) {
+                this.host.rollbackTranscriptOptimisticSubmit?.();
                 return undefined;
             }
             return await this.submitBackgroundAgentTaskInner(project, draft, {
@@ -416,7 +426,6 @@ export class MobileProjectsBackgroundTaskUi {
                 const full: QaapAgentConversationDTO = await getConversation(summary.id);
                 this.host.transcriptLiveUi.onTranscriptUserMessageSubmitted(draft, full);
                 this.host.transcriptLiveUi.ensureTranscriptConversationRefresh();
-                void this.host.projectBootstrap?.refreshFromCurrentWorkspace();
             }
             this.applyTaskStartedToProject(cwd, draft, summary.id);
             MobileSnackbar.show(
@@ -464,9 +473,13 @@ export class MobileProjectsBackgroundTaskUi {
                     if (startup?.stopRequested) {
                         return undefined;
                     }
+                    // Reset the 90s first-output watchdog after the user confirms the modal so time spent
+                    // reading the dirty-workspace prompt does not trigger a premature stream timeout.
+                    this.host.transcriptLiveUi?.seedTranscriptSemanticProgressClock?.();
                     return this.createProjectChatSession(project, cwd, draft, { ...options, ...retryOptions });
                 },
                 (files, total) => this.askDirtyWorkspaceChoice(files, total),
+                cwd,
             );
             if (!retried) {
                 // The server refused the create and the user cancelled (or stopped): the pre-create optimistic paint goes.
@@ -684,7 +697,7 @@ export class MobileProjectsBackgroundTaskUi {
             isLegacyTheiaChat: options.isLegacyTheiaChat,
         });
     }
-    async loadBackendAgentSnapshot(options?: { readonly forceRefresh?: boolean }): Promise<QaapAgentTaskListSnapshot> {
+    async loadBackendAgentSnapshot(options?: { readonly forceRefresh?: boolean; readonly refreshAgent?: string }): Promise<QaapAgentTaskListSnapshot> {
         this.host.activeTasks?.start();
         try {
             const snapshot = await fetchAgentTaskListAll(options);

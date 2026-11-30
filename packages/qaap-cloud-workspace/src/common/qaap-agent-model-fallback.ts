@@ -36,6 +36,9 @@ export const AGENT_ACCOUNT_LEVEL_FAILURE_KINDS: ReadonlySet<QaapAgentFailureKind
     'provider_key_rejected',
     'provider_credits',
     'provider_free_limit',
+    // The harness's provider account has no credits / the model switched off: the user picks another model.
+    'credits_exhausted',
+    'model_access_disabled',
     'cli_missing',
 ]);
 
@@ -301,7 +304,7 @@ export function agentTurnMayFallBackToAnotherModel(
     if (!agentSupportsModelPicker(turnAgentId)) {
         return false;
     }
-    if (task.preflightFailure === 'provider_key_missing') {
+    if (task.preflightFailure === 'provider_key_missing' || task.preflightFailure === 'sign_in_required') {
         return false;
     }
     return task.providerKeyVerdict !== 'key_rejected' && task.providerKeyVerdict !== 'no_credits';

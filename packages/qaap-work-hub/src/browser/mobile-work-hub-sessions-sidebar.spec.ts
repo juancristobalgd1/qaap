@@ -190,7 +190,9 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             });
             expect(chip).to.not.equal(null);
             expect(chip?.tagName).to.equal('BUTTON');
-            expect(chip?.textContent).to.equal('Update now');
+            expect(chip?.textContent).to.equal('');
+            expect(chip?.querySelector('.theia-mobile-work-hub-sessions-sidebar-update-icon.codicon-sync')).to.not.equal(null);
+            expect(chip?.querySelector<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-update-badge.codicon-check')?.hidden).to.equal(false);
             expect(chip?.getAttribute('aria-label')).to.equal('Update Qaap now');
             expect(chip?.hidden).to.equal(false);
             expect(chip?.title).to.contain('Update ready — applies when your running tasks finish');
@@ -226,12 +228,13 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             await (sidebar as unknown as { loadBackendUpdateStatus(): Promise<void> }).loadBackendUpdateStatus();
             chip?.click();
             await flushAsync();
-            expect(chip?.textContent).to.equal('Updating…');
+            expect(chip?.getAttribute('aria-label')).to.equal('Updating Qaap');
             expect(chip?.disabled).to.equal(true);
             expect(chip?.getAttribute('aria-busy')).to.equal('true');
+            expect(chip?.querySelector('.theia-mobile-work-hub-sessions-sidebar-update-icon.theia-mod-spin')).to.not.equal(null);
             finish('applied');
             await flushAsync();
-            expect(chip?.textContent).to.equal('Updating…');
+            expect(chip?.getAttribute('aria-label')).to.equal('Updating Qaap');
             expect(chip?.disabled).to.equal(true);
         });
 
@@ -242,9 +245,10 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             await (sidebar as unknown as { loadBackendUpdateStatus(): Promise<void> }).loadBackendUpdateStatus();
             chip?.click();
             await flushAsync();
-            expect(chip?.textContent).to.equal('Update now');
+            expect(chip?.getAttribute('aria-label')).to.equal('Update Qaap now');
             expect(chip?.disabled).to.equal(false);
             expect(chip?.getAttribute('aria-busy')).to.equal('false');
+            expect(chip?.querySelector('.theia-mod-spin')).to.equal(null);
             expect(document.body.textContent).to.contain('Could not update Qaap. Check your connection and try again.');
         });
 
@@ -255,7 +259,7 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             await (sidebar as unknown as { loadBackendUpdateStatus(): Promise<void> }).loadBackendUpdateStatus();
             chip?.click();
             await flushAsync();
-            expect(chip?.textContent).to.equal('Update now');
+            expect(chip?.getAttribute('aria-label')).to.equal('Update Qaap now');
             expect(chip?.disabled).to.equal(false);
         });
 
@@ -266,7 +270,31 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             chip?.click();
             await flushAsync();
             expect(stub.readCount()).to.equal(1);
-            expect(chip?.textContent).to.equal('Update now');
+            expect(chip?.getAttribute('aria-label')).to.equal('Update Qaap now');
+        });
+
+        it('dev preview: shows a fake update from localStorage and never applies it', async () => {
+            const globals = global as { localStorage?: unknown };
+            const originalStorage = globals.localStorage;
+            globals.localStorage = { getItem: (key: string) => (key === 'qaap.devPreviewBackendUpdate' ? '1' : undefined) };
+            try {
+                const { sidebar, chip } = await openSidebarWithUpdate({ updatePending: false, runningTasks: 0 });
+                expect(chip?.hidden).to.equal(false);
+                expect(chip?.title).to.contain('abc1234');
+                const stub = stubUpdateService(sidebar, { update: { updatePending: false, runningTasks: 0 } });
+                const originalInfo = console.info;
+                console.info = () => undefined;
+                try {
+                    chip?.click();
+                    await flushAsync();
+                } finally {
+                    console.info = originalInfo;
+                }
+                expect(stub.asked).to.deep.equal([]);
+                expect(chip?.disabled).to.equal(false);
+            } finally {
+                globals.localStorage = originalStorage;
+            }
         });
     });
 
@@ -868,6 +896,46 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         expect(patchCalls).to.equal(2);
     });
 
+    it('does not collapse the docked desktop sidebar on Escape but closes the narrow sheet', () => {
+        const setViewport = (desktop: boolean): void => {
+            (global as { window?: Window }).window = {
+                ...(global as { window?: Window }).window,
+                matchMedia: (query: string) => ({
+                    matches: desktop && query === QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY,
+                    media: query,
+                    onchange: null,
+                    addListener: () => undefined,
+                    removeListener: () => undefined,
+                    addEventListener: () => undefined,
+                    removeEventListener: () => undefined,
+                    dispatchEvent: () => false,
+                }),
+                setTimeout: (callback: (...args: unknown[]) => void, delayMs?: number) =>
+                    setTimeout(callback, delayMs ?? 0) as unknown as number,
+                clearTimeout: (id: number) => clearTimeout(id),
+            } as unknown as Window;
+        };
+        const escape = (): void => {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        };
+        setViewport(true);
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: host => { host.append(document.createElement('div')); },
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+        sidebar.show();
+        escape();
+        expect(sidebar.isVisible()).to.equal(true);
+        sidebar.hide();
+
+        setViewport(false);
+        sidebar.show();
+        escape();
+        expect(sidebar.isVisible()).to.equal(false);
+    });
+
     it('keeps the sidebar open when navigation happens on desktop layout', () => {
         const matchMedia = (query: string): MediaQueryList => ({
             matches: query === QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY
@@ -1060,6 +1128,36 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         expect(head!.querySelector('.theia-qaap-segmented-bar')).to.equal(null);
         expect(head!.querySelector('.theia-mobile-work-hub-sessions-sidebar-brand')).to.not.equal(null);
         expect(head!.querySelector('.theia-mobile-work-hub-sessions-sidebar-close')).to.not.equal(null);
+    });
+
+    it('keeps the embedded mobile sidebar open when opened from the mobile menu button', () => {
+        (global as { window?: Window }).window = {
+            ...(global as { window?: Window }).window,
+            setTimeout: (callback: (...args: unknown[]) => void, delayMs?: number) =>
+                setTimeout(callback, delayMs ?? 0) as unknown as number,
+            clearTimeout: (id: number) => clearTimeout(id),
+        } as unknown as Window;
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+            isEmbedded: () => true,
+        });
+        const menuBtn = document.createElement('button');
+        menuBtn.type = 'button';
+        menuBtn.className = 'theia-mobile-projects-sessions-menu';
+        menuBtn.addEventListener('click', () => {
+            sidebar.show();
+        });
+        document.body.append(menuBtn, sidebar.node);
+
+        // Even without stopPropagation or with a matching click timestamp, opening from the menu
+        // button must not immediately dismiss the embedded drawer via document onOutsideClick.
+        menuBtn.click();
+        expect(sidebar.isVisible()).to.equal(true);
+        expect(sidebar.node.hidden).to.equal(false);
+        expect(sidebar.node.classList.contains('theia-mod-visible')).to.equal(true);
+        sidebar.hide();
     });
 });
 

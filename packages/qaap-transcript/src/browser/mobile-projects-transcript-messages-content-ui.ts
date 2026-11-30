@@ -33,7 +33,15 @@ import {
     type TranscriptDeferredMarkdownHydrate,
 } from './qaap-transcript-row-defer';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsTranscriptMessagesHost } from './mobile-projects-transcript-messages-ui';
+import type { WorkHubTranscriptBridge, WorkHubTranscriptPullRequestRef } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
+import {
+    decorateTranscriptPullRequestChips,
+    readTranscriptPullRequestChip,
+    type TranscriptPullRequestRepo,
+} from './qaap-transcript-pull-request-chips';
 import { enhanceTranscriptMarkdownRichContent } from './qaap-transcript-rich-content-ui';
 import { patchTranscriptStreamingTailHtml } from './qaap-transcript-streaming-tail-patch';
 import { enhanceTranscriptCaptureDirectives } from './qaap-transcript-capture-pending-ui';
@@ -92,9 +100,20 @@ export function extractTranscriptPreviewId(href: string, publicOrigin: string): 
     }
 }
 
+/**
+ * Truncates raw or percent-encoded quote/JSON delimiters (`"`, `'`, `%22`, `}`, `>`, `<`) that
+ * auto-linkifiers can accidentally swallow when a harness prints JSON tool output containing a URL
+ * (for example `{"url":"http://127.0.0.1:3001/","httpStatus":200}`).
+ */
+function stripTrailingUrlDelimiterJunk(href: string): string {
+    const cut = href.search(/(?:["'<>\\{}]|%(?:22|27|3[cCeE]|7[bBdD]))/);
+    const clean = cut >= 0 ? href.slice(0, cut) : href;
+    return clean.replace(/[,.;:]+$/, '');
+}
+
 /** Returns only URLs that Qaap can safely route into the conversation's integrated preview. */
 export function normalizeTranscriptPreviewHref(href: string, publicOrigin: string): string | undefined {
-    const trimmed = href.trim();
+    const trimmed = stripTrailingUrlDelimiterJunk(href.trim());
     if (!trimmed) {
         return undefined;
     }
@@ -194,7 +213,24 @@ function transcriptDeferredMarkdownExcerpt(clean: string): string {
 }
 
 export class MobileProjectsTranscriptMessagesContentUi {
-    constructor(protected readonly host: MobileProjectsTranscriptMessagesHost) { }
+    constructor(
+        protected readonly host: MobileProjectsTranscriptMessagesHost,
+        protected readonly workHub?: Pick<WorkHubTranscriptBridge, 'openPullRequestInPanel' | 'resolveShellProject'>,
+    ) { }
+
+    /** The GitHub repository of the conversation shown, for bare `#n` pull request references. */
+    protected resolveTranscriptGithubRepo(): TranscriptPullRequestRepo | undefined {
+        const github = (this.host.transcriptOpenProject ?? this.workHub?.resolveShellProject())?.github;
+        return github ? { owner: github.owner, name: github.name } : undefined;
+    }
+
+    /** Opens a pull request chip: the Work Hub view for that exact PR, else its GitHub page. */
+    protected openTranscriptPullRequestChip(ref: WorkHubTranscriptPullRequestRef): void {
+        if (this.workHub?.openPullRequestInPanel?.(ref) === true) {
+            return;
+        }
+        window.open(ref.url, '_blank', 'noopener');
+    }
 
     protected previewPublicOrigin(): string {
         return window.location.origin;
@@ -225,6 +261,28 @@ export class MobileProjectsTranscriptMessagesContentUi {
             return undefined;
         }
         return probe.previewUrl || claimUrl;
+    }
+
+    /** Opens a verified preview URL in the project's keyed preview widget, the same call Run app makes. */
+    protected async openProjectPreviewWidget(url: string): Promise<void> {
+        const bootstrap = this.host.projectBootstrap;
+        if (!bootstrap) {
+            return;
+        }
+        try {
+            await bootstrap.openPreview(url, true);
+        } catch (error) {
+            console.warn('[qaap-preview] transcript link could not open the project preview', error);
+        }
+    }
+
+    /** A link to a preview that is down starts it through the Run app launcher instead of dead-ending. */
+    protected async startTranscriptPreviewFromLink(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<boolean> {
+        if (typeof this.host.requestTranscriptPreview !== 'function') {
+            return false;
+        }
+        await this.host.requestTranscriptPreview(project, summary, { revealPreviewTab: true, allowAgentFallback: false });
+        return true;
     }
 
     async openTranscriptPreviewUrlFromLink(href: string): Promise<boolean> {
@@ -270,7 +328,7 @@ export class MobileProjectsTranscriptMessagesContentUi {
                 // target — resolve through it before giving up.
                 const claimUrl = await this.resolveClaimPreviewUrlFallback();
                 if (!claimUrl) {
-                    return false;
+                    return this.startTranscriptPreviewFromLink(project, summary);
                 }
                 verifiedUrl = claimUrl;
             }
@@ -281,13 +339,14 @@ export class MobileProjectsTranscriptMessagesContentUi {
             if (!probe.ready || !sameIdentity) {
                 const claimUrl = await this.resolveClaimPreviewUrlFallback();
                 if (!claimUrl) {
-                    return false;
+                    return this.startTranscriptPreviewFromLink(project, summary);
                 }
                 verifiedUrl = claimUrl;
             } else {
                 verifiedUrl = probe.previewUrl;
             }
         }
+        this.host.transcriptPreviewSuppressedByUser = false;
         this.host.transcriptPreviewRequestPending = false;
         this.host.transcriptPreviewRequestRunning = false;
         const latestProject = { ...project, previewUrl: verifiedUrl };
@@ -297,6 +356,8 @@ export class MobileProjectsTranscriptMessagesContentUi {
             : candidate);
         await this.host.projectsService.recordProjectPreviewUrl(latestProject, verifiedUrl).catch(() => undefined);
 
+        // The Browser tab must show the project's own preview widget (what Run app opens), not the empty tab.
+        await this.openProjectPreviewWidget(verifiedUrl);
         this.host.executionSurfaceTabsUi.selectTranscriptTab('preview', latestProject, summary);
         MobileSnackbar.show(nls.localize('qaap/mobileProjects/previewLinkOpened', 'Preview opened'), { kind: 'success', duration: 1400 });
         return true;
@@ -358,6 +419,11 @@ export class MobileProjectsTranscriptMessagesContentUi {
         host.dataset.transcriptStreamParsedLen = String(cleanLength);
         host.dataset.transcriptStreamParsedAt = String(Date.now());
         enhanceTranscriptMarkdownRichContent(host);
+        // Settled block only (the streaming patch path never gets here): one cheap string check
+        // gates the DOM walk.
+        if (html.includes('#') || html.includes('github.com/')) {
+            decorateTranscriptPullRequestChips(host, this.resolveTranscriptGithubRepo());
+        }
         this.attachTranscriptMarkdownLinkHandler(host);
     }
 
@@ -644,6 +710,13 @@ export class MobileProjectsTranscriptMessagesContentUi {
             if (!href) {
                 return;
             }
+            const pullRequest = readTranscriptPullRequestChip(target);
+            if (pullRequest) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.openTranscriptPullRequestChip(pullRequest);
+                return;
+            }
             event.preventDefault();
             event.stopPropagation();
             void this.openTranscriptPreviewUrlFromLink(href).then(handled => {
@@ -670,14 +743,18 @@ export class MobileProjectsTranscriptMessagesContentUi {
 
     linkifyTranscriptPreviewUrls(content: string | undefined | null): string {
         // Agents often quote the preview as an inline code span (`http://localhost:5173`). The bare-URL
-        // pattern below needs whitespace or "(" before the URL, so the code span is linked first.
+        // pattern below needs whitespace, "(" or a quote before the URL, so the code span is linked first.
         const text = (content ?? '').replace(
-            /`((?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?):\d{2,5}(?:\/[^\s\x60<)]*)?)`/gi,
-            (_match, url: string) => '[`' + url + '`](' + url + ')',
+            /`((?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?):\d{2,5}(?:\/[^\s\x60"'<>)\]}]*)?)`/gi,
+            (_match, rawUrl: string) => {
+                const url = rawUrl.replace(/[,.;:]+$/, '');
+                const tail = rawUrl.slice(url.length);
+                return '[`' + url + '`](' + url + ')' + tail;
+            },
         );
         return text.replace(
-            /(^|[\s(])((?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?):\d{2,5}(?:\/[^\s\x60<)]*)?|\/qaap-dev\/\d{2,5}(?:\/[^\s\x60<)]*)?|\/qaap-preview\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\/[^\s\x60<)]*)?|https?:\/\/[0-9a-f]{32}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){2,}(?::\d{2,5})?(?:\/[^\s\x60<)]*)?)/gi,
-            (match, prefix: string, url: string, offset: number) => {
+            /(^|[\s("'])((?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[?::1\]?):\d{2,5}(?:\/[^\s\x60"'<>)\]}]*)?|\/qaap-dev\/\d{2,5}(?:\/[^\s\x60"'<>)\]}]*)?|\/qaap-preview\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\/[^\s\x60"'<>)\]}]*)?|https?:\/\/[0-9a-f]{32}(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){2,}(?::\d{2,5})?(?:\/[^\s\x60"'<>)\]}]*)?)/gi,
+            (match, prefix: string, rawUrl: string, offset: number) => {
                 // Avoid slicing the entire accumulated stream for every URL.
                 // lastIndexOf preserves the markdown-context checks while
                 // keeping a URL-heavy stream linear instead of quadratic.
@@ -688,7 +765,9 @@ export class MobileProjectsTranscriptMessagesContentUi {
                 if (lastOpenBracket > lastCloseBracket || lastLinkStart > lastLinkEnd) {
                     return match;
                 }
-                return prefix + '[' + url + '](' + url + ')';
+                const url = rawUrl.replace(/[,.;:]+$/, '');
+                const tail = rawUrl.slice(url.length);
+                return prefix + '[' + url + '](' + url + ')' + tail;
             },
         );
     }

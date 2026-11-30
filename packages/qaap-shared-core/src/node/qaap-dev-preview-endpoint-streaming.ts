@@ -1,6 +1,7 @@
 // Extracted from qaap-dev-preview-endpoint.ts
 
 import type { Request, Response } from '@theia/core/shared/express';
+import { FileUri } from '@theia/core/lib/node';
 import * as http from 'http';
 import * as net from 'net';
 import {
@@ -15,12 +16,13 @@ import {
     isQaapPreviewId,
     isQaapProcessPreviewIdentity,
     normalizeQaapPreviewConversationId,
+    normalizeQaapPreviewProjectId,
     QAAP_DEFAULT_PREVIEW_CONVERSATION_ID,
     qaapPreviewProjectIdMatches,
 } from '../common/qaap-preview-identity';
 import type { QaapDevPreviewRecord } from './qaap-dev-preview-port-registry';
 import { buildQaapPreviewUpstreamHeaders, sanitizeQaapPreviewResponseHeaders } from './qaap-dev-preview-forward-headers';
-import { PREVIEW_RESERVATION_START_GRACE_MS } from './qaap-dev-preview-endpoint';
+import { PREVIEW_RESERVATION_START_GRACE_MS, canonicalizeQaapPreviewRoot } from './qaap-dev-preview-endpoint';
 import { classifyQaapPreviewProbeState, probeQaapPreviewPidLiveness, releaseStoppedPreviewExtracted } from './qaap-dev-preview-process-liveness';
 import { PREVIEW_REAPER_INTERVAL_MS } from './qaap-dev-preview-endpoint';
 import type { QaapDevPreviewEndpointContext } from './qaap-dev-preview-endpoint-context';
@@ -190,8 +192,44 @@ export function installPreviewUpgradeGateExtracted(ctx: QaapDevPreviewEndpointCo
                     return true;
                 }
             }
+            if (event === 'request') {
+                const [req, res] = args as [http.IncomingMessage, http.ServerResponse];
+                if (forwardPreviewOriginSocketIoRequestExtracted(ctx, req, res)) {
+                    return true;
+                }
+            }
             return emit.call(this, event, ...args);
         } as typeof server.emit;
+}
+
+/**
+ * `/socket.io/` HTTP requests (Socket.IO's long-polling transport) on an isolated preview host with a
+ * local record belong to the previewed app. engine.io answers every `/socket.io/` request on the
+ * server's `request` event before Express runs, whatever the host, so when the previewed app is
+ * itself a Theia/Qaap app its polling handshake reached THIS backend's Socket.IO and got
+ * `403 {"code":4,"message":"Forbidden"}`: the nested app never connected and showed "The
+ * application took too long to start" (VPS, 28 Nov 2026). Forward them to the preview like the
+ * isolated-host middleware does for every other path. Returns whether the request was taken.
+ */
+export function forwardPreviewOriginSocketIoRequestExtracted(
+    ctx: QaapDevPreviewEndpointContext,
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+): boolean {
+        const rawUrl = req.url ?? '/';
+        const queryIndex = rawUrl.indexOf('?');
+        const pathname = queryIndex < 0 ? rawUrl : rawUrl.slice(0, queryIndex);
+        if (pathname !== '/socket.io' && !pathname.startsWith('/socket.io/')) {
+            return false;
+        }
+        const hostLabel = ctx.previewHostLabel(req);
+        const record = hostLabel ? ctx.portRegistry.getByHostLabel(hostLabel) : undefined;
+        if (!record || ctx.isIdeListenPort(record.port)) {
+            return false;
+        }
+        ctx.portRegistry.touchPreview(record.previewId, record.ownerLogin);
+        void ctx.forwardHttp(req as Request, res as Response, record.port, rawUrl, '');
+        return true;
 }
 
 export function onStartExtracted(ctx: QaapDevPreviewEndpointContext, server: http.Server): void {
@@ -308,6 +346,31 @@ export async function handleProbeExtracted(ctx: QaapDevPreviewEndpointContext, r
         res.json(body);
 }
 
+/**
+ * A process claim's projectId is the realpath of its root (see `handleProcessClaimExtracted`), while
+ * the frontend asks with the path it holds: a task worktree under `/var/folders/…` (a symlink on
+ * macOS) or any symlinked checkout. Add each `file:` candidate's canonical form so both match.
+ */
+export function withCanonicalFileProjectIds(projectCandidates: readonly string[]): string[] {
+    const candidates = [...projectCandidates];
+    for (const candidate of projectCandidates) {
+        const normalized = normalizeQaapPreviewProjectId(candidate);
+        if (!/^file:\/\//i.test(normalized)) {
+            continue;
+        }
+        let canonical: string;
+        try {
+            canonical = FileUri.create(canonicalizeQaapPreviewRoot(FileUri.fsPath(normalized))).toString();
+        } catch {
+            continue;
+        }
+        if (!candidates.includes(canonical)) {
+            candidates.push(canonical);
+        }
+    }
+    return candidates;
+}
+
 export async function handleCurrentProjectPreviewExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): Promise<void> {
         const raw = req.query.projectId;
         const projectCandidates = (Array.isArray(raw) ? raw : [raw])
@@ -324,11 +387,12 @@ export async function handleCurrentProjectPreviewExtracted(ctx: QaapDevPreviewEn
         const conversationFilter = typeof req.query.conversationId === 'string'
             ? normalizeQaapPreviewConversationId(req.query.conversationId)
             : undefined;
+        const matchCandidates = withCanonicalFileProjectIds(projectCandidates);
         const projectRecords = ctx.portRegistry.records()
             .filter(candidate => candidate.ownerLogin === login
                 && isQaapProcessPreviewIdentity(candidate)
                 && !ctx.isIdeListenPort(candidate.port)
-                && qaapPreviewProjectIdMatches(candidate.projectId, ...projectCandidates))
+                && qaapPreviewProjectIdMatches(candidate.projectId, ...matchCandidates))
             .sort((left, right) => right.touchedAt - left.touchedAt || right.claimedAt - left.claimedAt);
         // The project's one shared dev server may be claimed by a sibling conversation: when this
         // conversation has no record of its own, fall back to the newest live record of the project.
@@ -534,7 +598,8 @@ export async function proxyWebSocketExtracted(ctx: QaapDevPreviewEndpointContext
             return;
         }
         // `localhost` keeps dev-server host checks happy regardless of loopback family.
-        const headers = buildQaapPreviewUpstreamHeaders(req.headers, `localhost:${port}`);
+        const cookieScope = { isolatedHost: !!ctx.previewHostLabel?.(req) };
+        const headers = buildQaapPreviewUpstreamHeaders(req.headers, `localhost:${port}`, cookieScope);
         const proxyReq = http.request({
             hostname: targetHost,
             port,
@@ -567,7 +632,7 @@ export async function proxyWebSocketExtracted(ctx: QaapDevPreviewEndpointContext
                 return;
             }
             const upgradeHeaders = { ...proxyRes.headers };
-            sanitizeQaapPreviewResponseHeaders(upgradeHeaders);
+            sanitizeQaapPreviewResponseHeaders(upgradeHeaders, cookieScope);
             const headerLines = Object.entries(upgradeHeaders)
                 .filter(([, value]) => value !== undefined)
                 .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`);

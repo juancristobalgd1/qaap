@@ -1,10 +1,12 @@
-import { buildPiGateTemplateVars } from './qaap-tool-gate-pi-adapter';
+import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
+import { lazyPreferenceReader } from './qaap-agent-task-runner-utils2';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
-import { buildPiDefaultModelFlagShell } from '@theia/qaap-shared-core/lib/common/qaap-pi-default-model';
 import { AGENT_STOP_GRACE_TIMEOUT_MS, AGENT_STOP_SLOT_RELEASE_TIMEOUT_MS, SHELL_AGENT_ID, QAIQ_AGENT_ID, REPO_MAP_CACHE_TTL_MS, REPO_MAP_MAX_CHARS, USER_REQUEST_MAX_CHARS } from './qaap-agent-task-runner-constants';
 import type { QaapAgentCommandBuildResult, QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { QaapAgentQueuePolicy } from './qaap-agent-queue-policy';
-import { sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
+import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
+import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
+import { overOwnerOrRepoCapExtracted, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
@@ -28,7 +30,7 @@ import {
     resolveQaapBuiltinAgentMentionId,
 } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
 import { isQaiqAgent, resolveQaapAgentMentionToken } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
-import { localizeMissingCodingAgentMessage, localizeQaiqProviderKeyMissingMessage, type QaapAgentTurnTimeoutCause } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import { localizeMissingCodingAgentMessage, localizeProviderKeyUnreadableMessage, localizeQaiqProviderKeyMissingMessage, type QaapAgentTurnTimeoutCause } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import { mustWithholdOperatorProviderCredentials } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import {
     checkQaiqProviderCredential,
@@ -44,10 +46,10 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-interaction-flags';
 import type { QaapAgentApprovalPolicyId } from '@theia/qaap-shared-core/lib/common/qaap-sticky-composer-approval-policy';
 import { agentUsesSettingsModelCatalog } from '../common/qaap-agent-native-model-catalog';
-import { canEnforceReadOnlyWorkspace, withPiPlanModeInstruction } from '../common/qaap-agent-readonly-workspace';
+import { findQaiqByokProvider, listByokVendorCredentialEnv } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
+import { canEnforceReadOnlyWorkspace } from '../common/qaap-agent-readonly-workspace';
 import { antigravityBinFor, listNativeAgentModels } from './qaap-agent-native-models';
 import {
-    applyAgentApprovalPolicyToCommand,
     shouldUseQaiqStdioApprovals,
 } from '../common/qaap-agent-approval-flags';
 import {
@@ -56,11 +58,9 @@ import {
 import {
     resolveTaskAutoApproveFromPolicy,
 } from '../common/qaap-agent-auto-approve';
-import { formatModelFlagsForAgent } from '../common/qaap-agent-model-flags';
-import { formatEffortFlagsForAgent } from '../common/qaap-agent-effort-flags';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
-import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { QAAP_PROJECT_TRUST_FLAGS_TEMPLATE_VAR, resolveAgentProjectTrustFlags } from '@theia/qaap-shared-core/lib/common/qaap-project-folder-trust';
+import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import {
     bindingFromQaiqModelSelection,
     formatQaiqProviderFlags,
@@ -79,10 +79,12 @@ import { appendAgentDefaultWorkflowToPrompt } from '../common/qaap-agent-default
 import { isConversationalTurn } from '../common/qaap-agent-conversational-turn';
 import { prependAgentTaskContextToPrompt, type QaapAgentRepoContext } from '../common/qaap-agent-task-context';
 import { buildQaapAgentRepoProfile } from './qaap-agent-repo-profile';
+import { resolveQaapHarnessInstanceRoute } from './qaap-harness-launch-overrides';
 import {
     applyTemplateForPromptTransport as applyTemplateForPromptTransportHelper,
     resolveAgentPromptTransport as resolveAgentPromptTransportHelper,
     writeAgentPromptFile as writeAgentPromptFileHelper,
+    planArgvPrompt as planArgvPromptHelper,
     quoteShellArg as quoteShellArgHelper,
     resolveQaiqEnvFallbackModel as resolveQaiqEnvFallbackModelHelper,
 } from './qaap-agent-task-runner-utils';
@@ -205,12 +207,16 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
         if (ctx.tenantStorageQuota?.peekOverStorageLimit(ownerLogin)) {
             throw new Error(QaapPlanLimit.tagged('storage_limit', QaapPlanLimit.describe('storage_limit')));
         }
-        const sharedWorkingTree = request.ownWorkingTree !== true;
+        // A read-only delegated child shares its parent's tree on purpose and never writes it. Queuing it behind
+        // the parent (which holds the shared tree while it waits for the child) would deadlock the pair.
+        const readOnlyDelegatedChild = request.delegationRole === 'child' && (request.readOnlyWorkspace === true || planMode);
+        const sharedWorkingTree = request.ownWorkingTree !== true && !readOnlyDelegatedChild;
         const sharedWorkingTreeQueued = sharedWorkingTree && sharedWorkingTreeBusyExtracted(ctx, ownerLogin, cwd);
         const atCapacity = ctx.isDrainingForDeploy?.() === true
             || ctx.countRunningTasks() >= ctx.maxConcurrentAgents()
-            || ctx.ownerAtConcurrencyCap(ownerLogin)
-            || ctx.repoAtConcurrencyCap(cwd)
+            // A delegated child gets a bounded headroom above the per-user / per-repo caps (its parent holds a slot
+            // while it waits for it); see overOwnerOrRepoCapExtracted. The global cap still applies.
+            || overOwnerOrRepoCapExtracted(ctx, { ownerLogin, cwd, ...(request.delegationRole ? { delegationRole: request.delegationRole } : {}) })
             || sharedWorkingTreeQueued;
         if (atCapacity) {
             new QaapAgentQueuePolicy().assertCapacity(ctx.tasks.values(), ownerLogin);
@@ -225,9 +231,13 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             void ctx.billingStore.getOrCreateAccount(ownerLogin).catch(() => undefined);
         }
         const createdAt = Date.now();
+        const harnessInstanceId = prompt && resolvedAgentId !== SHELL_AGENT_ID
+            ? resolveQaapHarnessInstanceRoute(request.agent, lazyPreferenceReader(() => ctx.preferenceReaderForOwner(ownerLogin)))?.instanceId
+            : undefined;
         const task: QaapAgentTask = {
             id,
             agentId: resolvedAgentId,
+            ...(harnessInstanceId ? { harnessInstanceId } : {}),
             title: (request.title ?? '').trim() || prompt || rawCommand,
             command: rawCommand || prompt,
             cwd,
@@ -247,6 +257,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
                 : {}),
             ...(clientRequestId ? { clientRequestId } : {}),
             sharedWorkingTree,
+            ...(request.delegationRole ? { delegationRole: request.delegationRole } : {}),
             ...(request.resumedFromTaskId ? { resumedFromTaskId: request.resumedFromTaskId } : {}),
             ...(request.fallbackFromTaskId ? { fallbackFromTaskId: request.fallbackFromTaskId } : {}),
             ...(request.latencyMarks ? { latencyMarks: request.latencyMarks } : {}),
@@ -304,7 +315,7 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
             : {
                 title: task.title,
                 prompt: task.command,
-                agent: agentId,
+                agent: task.harnessInstanceId ?? agentId,
                 cwd: task.cwd,
                 agentModel: resolveTaskAgentModel(task),
                 qaiqModel: resolveTaskAgentModel(task),
@@ -354,7 +365,7 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
             : {
                 title: task.title,
                 prompt: task.command,
-                agent: agentId,
+                agent: task.harnessInstanceId ?? agentId,
                 cwd: task.cwd,
                 agentModel: resolveTaskAgentModel(task),
                 qaiqModel: resolveTaskAgentModel(task),
@@ -395,7 +406,18 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         effort?: QaapAgentEffortLevel,
         interactiveQuestions?: boolean,): QaapAgentCommandBuildResult {
         const id = ctx.resolveAgentId(prompt, agentId, ownerLogin);
-        const runnerPrompt = withPiPlanModeInstruction(ctx.stripLeadingAgentMention(prompt), id, interactionModeId);
+        const turnPrompt = ctx.stripLeadingAgentMention(prompt);
+        // Fail the turn rather than send a blank message: workflow and repo context added below
+        // would otherwise wrap it into a non-empty prompt with no user request in it.
+        if (!turnPrompt.trim()) {
+            throw new Error(nls.localize(
+                'theia/qaap/agentTask/emptyTurnPrompt',
+                'The message for this turn is empty, so nothing was sent to {0}. Write the request again and resend it.',
+                id,
+            ));
+        }
+        const adapter = QAAP_HARNESS_ADAPTER_REGISTRY.get(id);
+        const runnerPrompt = adapter.preparePrompt(id, turnPrompt, interactionModeId);
         if (id === SHELL_AGENT_ID) {
             return { command: runnerPrompt, agentId: id };
         }
@@ -408,6 +430,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             && !!ctx.detectedAgents.get(id)
             && resolveQaapHarnessCapabilities(id).gate === 'native-stdio'
             && approvalPolicyId !== 'full-access';
+        const previewTransport = ctx.agentPreviewToolsTransport?.(id)
+            ?? (ctx.agentPreviewToolsAvailable?.(id) ? 'mcp' : 'none');
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
             runnerPrompt,
             id,
@@ -415,6 +439,9 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 gitAvailable,
                 userQuery,
                 ...(agentQuestions ? { agentQuestions: true } : {}),
+                ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
+                ...(ctx.agentGitCliAvailable?.() ? { gitCli: true } : {}),
+                ...(ctx.agentBgCliAvailable?.(cwd) ? { bgCli: true } : {}),
             },
         );
         // Inject important project context for every agent: cross-project context from the request
@@ -431,6 +458,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 gitStatus: ctx.readGitStatusSnapshot(resolvedCwd),
                 repoMemory: ctx.readRepoMemory(resolvedCwd),
                 researchLedger: ctx.readResearchLedger(resolvedCwd),
+                isolatedWorktree: QaapTaskWorktreeContainment.shared.isIsolatedWorktree(resolvedCwd),
+                writeSandboxed: QaapDesktopTaskSandbox.shared.appliesTo(resolvedCwd),
             }
             : undefined;
         const promptWithTaskContext = prependAgentTaskContextToPrompt(
@@ -444,9 +473,10 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             ? `[Qaap interaction-mode system instruction]\n${modeInstruction}\n\n---\n\n${promptWithTaskContext}`
             : promptWithTaskContext;
         ctx.assertQaiqConfigured(id, ownerLogin, agentModel);
+        ctx.assertAgentModelAccess(id, ownerLogin, agentModel);
         const detected = ctx.detectedAgents.get(id);
         let command: string;
-        const effortFlags = formatEffortFlagsForAgent(id, agentModel?.modelId, effort);
+        const effortFlags = adapter.formatEffortFlags(id, agentModel?.modelId, effort);
         const interaction: QaapQaiqInteractionFlagOptions = {
             interactionModeId,
             approvalPolicyId: approvalPolicyId === 'approve-for-me'
@@ -462,6 +492,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             toolApprovalRules,
             readOnlyWorkspace,
             codexSupportsApproveForMe: detected?.codexSupportsApproveForMe,
+            // Seatbelt cannot nest: under the desktop task sandbox Codex runs without its own sandbox-exec.
+            codexOwnSandboxOff: ctx.runsInTaskSandbox?.() === true || QaapDesktopTaskSandbox.shared.appliesTo(resolvedCwd),
         };
         // A read-only turn is never routed through the interactive stdio approval flow: that flow
         // exists so a human can say yes to a write, and on a read-only turn there is no write to say
@@ -471,41 +503,48 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         const usesQaiqProtocol = !!detected
             ? id === QAIQ_AGENT_ID || detected.bin === 'qaiq' || detected.bin === 'openclaude'
             : !!envTemplate && ctx.isQaiqRunner(id, envTemplate);
-        // Claude Code speaks the same control protocol (QAIQ is a fork of it); the capability registry says which
+        // Claude Code speaks the same control protocol (QAIQ is a fork of it); the adapter says which
         // harnesses take the stdio gate, so the flag set and the answer loop are shared with QAIQ.
-        const usesNativeStdioGate = !!detected && resolveQaapHarnessCapabilities(id).gate === 'native-stdio';
+        const usesNativeStdioGate = !!detected && adapter.gateWiring === 'stdio-control';
         const useStdioApprovals = (usesQaiqProtocol || usesNativeStdioGate)
             && !readOnlyWorkspace
             && shouldUseQaiqStdioApprovals(approvalOptions);
         const promptTransport = resolveAgentPromptTransportHelper(id, detected ?? (envTemplate
             ? { id, template: envTemplate }
             : undefined));
-        const usesOffArgvPrompt = promptTransport.kind !== 'argv';
+        const usesOffArgvPrompt = promptTransport.kind === 'plain-stdin' || promptTransport.kind === 'prompt-file';
+        // argv-prompt harnesses (agy) carry the prompt in argv: over the size limit it moves to a private file.
+        let argvPromptPlan: ReturnType<typeof planArgvPromptHelper> | undefined;
+        if (promptTransport.kind === 'argv-prompt') {
+            const spawnIdentity = ctx.resolveAgentSpawnIdentity(resolvedCwd ?? process.cwd());
+            argvPromptPlan = planArgvPromptHelper(agentPrompt, spawnIdentity.uid === undefined ? undefined : { uid: spawnIdentity.uid, gid: spawnIdentity.gid });
+        }
+        const argvPrompt = argvPromptPlan?.prompt ?? agentPrompt;
         if (detected) {
             const vars = withEffortFlags(ctx.buildTemplateVars(id, agentModel, interaction, ownerLogin, resolvedCwd), effortFlags);
             command = useStdioApprovals
                 ? ctx.applyTemplateWithoutPrompt(detected.template, vars)
                 : usesOffArgvPrompt
                     ? applyTemplateForPromptTransportHelper(detected.template, promptTransport, vars)
-                    : ctx.applyTemplate(detected.template, agentPrompt, vars);
+                    : ctx.applyTemplate(detected.template, argvPrompt, vars);
         } else if (envTemplate) {
             const vars = withEffortFlags(ctx.buildTemplateVars(id, agentModel, interaction, ownerLogin, resolvedCwd), effortFlags);
             command = useStdioApprovals || usesOffArgvPrompt
                 ? applyTemplateForPromptTransportHelper(envTemplate, useStdioApprovals
                     ? { kind: 'plain-stdin', placeholder: 'omit' }
                     : promptTransport, vars)
-                : ctx.applyTemplate(envTemplate, agentPrompt, vars);
+                : ctx.applyTemplate(envTemplate, argvPrompt, vars);
         } else {
             command = agentPrompt;
         }
-        let promptTempDir: string | undefined;
+        let promptTempDir: string | undefined = argvPromptPlan?.promptTempDir;
         if (promptTransport.kind === 'prompt-file' && !useStdioApprovals) {
             const spawnIdentity = ctx.resolveAgentSpawnIdentity(resolvedCwd ?? process.cwd());
             const written = writeAgentPromptFileHelper(agentPrompt, spawnIdentity.uid === undefined ? undefined : { uid: spawnIdentity.uid, gid: spawnIdentity.gid });
             promptTempDir = written.dir;
             command = `${command} ${promptTransport.flag} ${quoteShellArgHelper(written.file)}`;
         }
-        command = applyAgentApprovalPolicyToCommand(command, useStdioApprovals ? { ...approvalOptions, stdioGated: true } : approvalOptions);
+        command = adapter.applyApprovalPolicy(command, useStdioApprovals ? { ...approvalOptions, stdioGated: true } : approvalOptions);
         if (useStdioApprovals) {
             return {
                 command: `${command} ${QAIQ_STDIO_APPROVAL_FLAGS}`,
@@ -610,6 +649,19 @@ export function resolveAgentIdExtracted(ctx: QaapAgentTaskRunnerContext, prompt:
         if (requested === QAIQ_AGENT_ID) {
             return useDefaultHarness();
         }
+        // A harness instance from Settings → Harness ("Add harness", e.g. `codex#2`) runs as its base
+        // harness; its own switch decides, the base harness may be switched off.
+        const instanceRoute = resolveQaapHarnessInstanceRoute(agentId, lazyPreferenceReader(() => ctx.preferenceReaderForOwner(ownerLogin)));
+        if (instanceRoute) {
+            assertAgentAllowedOnHostedRuntime(instanceRoute.baseId);
+            if (!instanceRoute.configured || !ctx.detectedAgents.has(instanceRoute.baseId)) {
+                throw new Error(`Agent "${instanceRoute.instanceId}" is not available on this server.`);
+            }
+            if (!instanceRoute.enabled) {
+                throw new Error(`Agent "${instanceRoute.instanceId}" is disabled in Harness configuration.`);
+            }
+            return instanceRoute.baseId;
+        }
         const explicit = ctx.normalizeAgentId(agentId);
         if (explicit) {
             return ensureEnabled(explicit);
@@ -684,13 +736,7 @@ export function buildTemplateVarsExtracted(ctx: QaapAgentTaskRunnerContext, agen
         ownerLogin?: string,
         cwd?: string,): Record<string, string> {
         const vars = buildBaseTemplateVars(ctx, agentId, agentModel, interaction, ownerLogin, cwd);
-        if (agentId.trim().toLowerCase() !== 'pi') {
-            return vars;
-        }
-        // No model chosen: Pi would pick its own (often a down free model). The product default is resolved by
-        // the shell inside the Pi child, so it sees that child's HOME and pins (see buildPiDefaultModelFlagShell).
-        const modelFlags = vars.model_flags || buildPiDefaultModelFlagShell();
-        return { ...vars, model_flags: modelFlags, ...buildPiGateTemplateVars() };
+        return QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).extendTemplateVars(agentId, vars);
 }
 
 function buildBaseTemplateVars(ctx: QaapAgentTaskRunnerContext, agentId: string,
@@ -715,7 +761,7 @@ function buildBaseTemplateVars(ctx: QaapAgentTaskRunnerContext, agentId: string,
         if (agentModel?.provider && agentModel.modelId?.trim()
             && agentModelFitsAgent(agentId, agentModel, () => listNativeAgentModels(agentId, ownerLogin, antigravityBinFor(ctx, agentId)))) {
             const binding = ctx.normalizeAgentBinding(bindingFromQaiqModelSelection(agentModel), ownerLogin);
-            const flags = formatModelFlagsForAgent(agentId, binding, antigravityBinFor(ctx, agentId));
+            const flags = QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).formatModelFlags(agentId, binding, antigravityBinFor(ctx, agentId));
             if (isQaiqAgent(agentId)) {
                 return { qaiq_flags: joinQaiqFlags(qaiqInteractionFlags, flags), model_flags: '', [QAAP_PROJECT_TRUST_FLAGS_TEMPLATE_VAR]: trustFlags };
             }
@@ -776,6 +822,7 @@ export function previewProviderEnvExtracted(ctx: QaapAgentTaskRunnerContext, own
 
 export function assertQaiqConfiguredExtracted(ctx: QaapAgentTaskRunnerContext, agentId: string, ownerLogin?: string,
         agentModel?: QaapCreateAgentTaskQaiqModel): void {
+        assertProviderKeyReadableExtracted(ctx, agentId, ownerLogin, agentModel);
         // OpenClaude has its own model/auth configuration. The shared stream protocol does not
         // make QAIQ's Settings catalog a prerequisite for running it.
         if (!agentUsesSettingsModelCatalog(agentId)) {
@@ -789,6 +836,34 @@ export function assertQaiqConfiguredExtracted(ctx: QaapAgentTaskRunnerContext, a
         // "issue with the selected model" 404. The thrown copy becomes the failed turn's reason.
         logQaiqProviderOperatorHintOnce(failure, mustWithholdOperatorProviderCredentials(ownerLogin));
         throw new QaapQaiqProviderKeyMissingError(localizeQaiqProviderKeyMissingMessage(failure.providerLabel), failure);
+}
+
+/**
+ * Refuses a QAIQ turn whose provider key is saved but cannot be opened on this backend (no or another
+ * `QAAP_SECRETS_KEYS`). Without it the key is dropped silently, the provider answers 401 and every
+ * fallback model fails the same way.
+ */
+export function assertProviderKeyReadableExtracted(ctx: QaapAgentTaskRunnerContext, agentId: string, ownerLogin?: string,
+        agentModel?: QaapCreateAgentTaskQaiqModel): void {
+        // Product rule: only QAIQ runs on a Settings key. Sign-in harnesses (Pi included: its own `/login`
+        // wins over any key) never need it, and their refused sign-in leads to the composer's sign-in instead.
+        if (!agentUsesSettingsModelCatalog(agentId)) {
+            return;
+        }
+        const vendor = agentModel?.vendor ?? ctx.resolveQaapQaiqBinding(ownerLogin)?.vendor;
+        const descriptor = findQaiqByokProvider(vendor);
+        if (!descriptor || !ctx.listUnreadableSealedSettings?.(ownerLogin).includes(descriptor.credentialPref)) {
+            return;
+        }
+        const credentialEnv = listByokVendorCredentialEnv(descriptor)[0];
+        if (credentialEnv && ctx.previewProviderEnv(ownerLogin)[credentialEnv]?.trim()) {
+            return;
+        }
+        console.warn(`[qaap-agent-tasks] turn refused before spawn: the saved ${descriptor.label} key (${descriptor.credentialPref}) cannot be opened `
+            + 'on this backend. Check that QAAP_SECRETS_KEYS holds the key it was sealed with (doc/qaap-secrets-at-rest.md), or ask the user to enter it again.');
+        throw new QaapQaiqProviderKeyMissingError(localizeProviderKeyUnreadableMessage(descriptor.label), {
+            vendor, providerLabel: descriptor.label, credentialEnv, credentialPref: descriptor.credentialPref,
+        });
 }
 
 /**

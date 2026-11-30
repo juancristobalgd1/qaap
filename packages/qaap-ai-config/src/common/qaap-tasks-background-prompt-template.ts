@@ -20,7 +20,7 @@ import { QAAP_TASKS_BACKGROUND_CONTEXT_PROMPT_ID } from '@theia/qaap-shared-core
  */
 const QAAP_TASKS_BACKGROUND_CONTEXT_TEMPLATE = `# Qaap environment context
 
-You are running inside a **Qaap cloud workspace** — an ephemeral, per-project sandbox that holds this repository. Paths are relative to the workspace root; do not assume any path from another project or machine.
+You are running inside a **Qaap workspace** — the per-project working directory that holds this repository (a cloud sandbox in hosted Qaap, a folder on the user's own machine in Qaap desktop). Paths are relative to the workspace root; do not assume any path from another project or machine, and do not change files outside the workspace.
 
 Qaap auto-detects web projects and can start an in-IDE preview (static \`index.html\` on port 8080, or Node dev scripts on their usual ports).
 
@@ -33,6 +33,8 @@ This is cross-project context. Project-specific details (stack, build/test comma
 **Incremental edits.** On follow-up turns, change only what the user asked for. Do not regenerate or delete unrelated files. Preserve layout and styling unless asked to refactor.
 
 **Preview.** When the user asks to run, launch, open, or show a preview: after writing files, stop. Qaap bootstrap installs (if needed) and starts the dev server. Static sites need no npm. State the expected port in your final message (8080 static, 5173 Vite, 3000 Next). Avoid leaving a long-lived \`npm run dev\` shell running when Qaap can bootstrap the preview.
+
+**Qaap owns the preview server.** Qaap runs this project's preview dev server on its own port and restarts it after your turn when you changed server code, then reloads the preview. Do not start your own copy of the app or a test server on another port (for example \`PORT=3099 node server.js &\`) to check your work: background servers may be blocked by the sandbox. Verify with bounded checks instead (\`node --check\`, the project's tests) and report only what you actually verified.
 
 **Error recovery.** If the user reports broken HTML/CSS, wrong port, or failed install: read the error, apply a minimal fix, explain what changed, and retry once. Do not rebuild the project from scratch.`;
 

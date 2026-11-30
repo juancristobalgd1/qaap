@@ -24,13 +24,19 @@ import {
 export interface QaapComposerModelPickerProps {
     readonly state: QaapPickerState;
     readonly effort: { readonly support?: QaapAgentEffortSupport; readonly current?: QaapAgentEffortLevel };
-    readonly approval: {
+    /** Access block of the footer. Omitted where no approval policy applies (a side chat): no access menu is drawn. */
+    readonly approval?: {
         readonly current: QaapAgentApprovalPolicyId;
         readonly options?: readonly QaapAgentApprovalPolicyOption[];
     };
     /** Narrow viewport: the number shortcuts are desktop-only. */
     readonly isMobile?: boolean;
     readonly onSelectModel: (agentId: string, modelId: string) => void;
+    /**
+     * Picking a model whose only blocker is the missing harness session: opens the sign-in dialog, which selects the
+     * model once the sign-in is confirmed. Such a row looks like any other; there is no separate Sign in button.
+     */
+    readonly onSignIn?: (agentId: string, modelId: string) => void;
     readonly onSelectEffort: (level: QaapAgentEffortLevel) => void;
     readonly onSelectApproval: (policyId: QaapAgentApprovalPolicyId) => void;
     readonly onToggleFavorite: (key: string) => void;
@@ -39,6 +45,8 @@ export interface QaapComposerModelPickerProps {
     readonly onClose: () => void;
     /** Connection strip above the list when the selected harness needs a sign-in or an API key. */
     readonly connect?: { readonly message: string; readonly actionLabel: string; readonly onAction: () => void };
+    /** Secondary action under the list: adds another provider to a harness that is already connected. */
+    readonly connectAnother?: { readonly label: string; readonly onAction: () => void };
 }
 
 interface PickerHostState {
@@ -51,6 +59,11 @@ interface PickerHostState {
     disposeRowFades?: () => void;
     /** Rail selection last scrolled into view, so searches and effort changes do not fight the user's scroll. */
     revealedRailSelection?: string;
+    /**
+     * Document listener that picks a model by Cmd/Ctrl+1..9 while the picker is open, wherever focus is (the picker
+     * opens from a pill click, so focus is often on the page). Installed on open, removed by the dispose.
+     */
+    disposeDocumentKeys?: () => void;
 }
 
 /** Latest props per picker root, so one keydown listener serves every re-render. */
@@ -79,11 +92,13 @@ export function renderQaapComposerModelPicker(host: HTMLElement, props: QaapComp
     const railSelection = props.state.railSelection;
     const reveal = previous?.revealedRailSelection !== railSelection;
     const rail = renderRail(props);
+    const opening = !previous?.disposeDocumentKeys;
     hostStates.set(host, {
         props,
         openMenu,
         disposeRail: attachRailScroll(rail.frame, rail.nav),
         revealedRailSelection: railSelection,
+        disposeDocumentKeys: previous?.disposeDocumentKeys ?? attachDocumentShortcutKeys(host),
     });
 
     const root = document.createElement('div');
@@ -101,9 +116,14 @@ export function renderQaapComposerModelPicker(host: HTMLElement, props: QaapComp
     if (kept && props.state.query && !hadFocus) {
         kept.value = props.state.query;
     }
+    const focusInPicker = document.activeElement instanceof Node && host.contains(document.activeElement);
     if (kept && hadFocus) {
         kept.focus({ preventScroll: true });
         kept.setSelectionRange(selection[0], selection[1]);
+    } else if (kept && !props.isMobile && (!focusInPicker || opening)) {
+        // Desktop: the picker takes focus when it opens (search field), so typing filters and its keys reach it.
+        // Mobile keeps focus where it is so the on-screen keyboard does not pop up.
+        kept.focus({ preventScroll: true });
     }
     if (reveal) {
         rail.nav.querySelector<HTMLElement>('.qaap-model-picker-rail-item.theia-mod-selected')
@@ -123,10 +143,37 @@ export function disposeQaapComposerModelPicker(host: HTMLElement): void {
     const state = hostStates.get(host);
     state?.disposeRail?.();
     state?.disposeRowFades?.();
+    state?.disposeDocumentKeys?.();
     if (state) {
         state.disposeRail = undefined;
         state.disposeRowFades = undefined;
+        state.disposeDocumentKeys = undefined;
     }
+}
+
+/**
+ * Cmd/Ctrl+1..9 picks the Nth listed model while the picker is open, even when focus is outside it. Keys typed
+ * inside the picker are left to its own keydown handler, so nothing is handled twice.
+ */
+function attachDocumentShortcutKeys(host: HTMLElement): () => void {
+    const doc = host.ownerDocument;
+    const listener = (event: KeyboardEvent): void => {
+        if (event.defaultPrevented || !host.isConnected || (event.target instanceof Node && host.contains(event.target))) {
+            return;
+        }
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+            handlePickerKeydown(host, event);
+            return;
+        }
+        // Focus fell outside the picker (button that opened it, page, etc.): typing still filters on desktop.
+        const isExternalInput = event.target instanceof HTMLElement
+            && (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA' || event.target.isContentEditable);
+        if (!isExternalInput && !hostStates.get(host)?.props.isMobile) {
+            typeIntoSearch(host, event);
+        }
+    };
+    doc.addEventListener('keydown', listener);
+    return () => doc.removeEventListener('keydown', listener);
 }
 
 function renderRail(props: QaapComposerModelPickerProps): { frame: HTMLElement; nav: HTMLElement } {
@@ -292,7 +339,8 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
     input.addEventListener('keydown', ev => {
         if (ev.key === 'Enter') {
             ev.preventDefault();
-            const first = visibleRows(host).find(row => !row.disabled);
+            // Enter picks the first row that is not locked; a sign-in row counts (it opens the sign-in).
+            const first = visibleRows(host).find(row => !row.disabled && row.getAttribute('aria-disabled') !== 'true');
             first?.click();
         } else if (ev.key === 'ArrowDown') {
             ev.preventDefault();
@@ -330,6 +378,9 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
     const models = QaapComposerModelPickerModel.visibleModels(props.state);
     const favorites = new Set(props.state.favorites);
     const compact = !props.isMobile;
+    // Pi lists the models of every provider connected in Pi: the provider is named on each row only when they mix.
+    const piVendors = new Set(props.state.models.filter(model => model.agentId === 'pi' && model.vendor).map(model => model.vendor));
+    const showPiProvider = piVendors.size > 1;
     models.forEach((model, index) => {
         const key = QaapComposerModelPickerModel.favoriteKey(model.agentId, model.modelId);
         const isCurrent = model.agentId === props.state.currentAgentId && model.modelId === props.state.currentModelId;
@@ -340,12 +391,24 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
         row.setAttribute('aria-selected', String(isCurrent));
         row.dataset.agentId = model.agentId;
         row.dataset.modelId = model.modelId;
-        row.disabled = !model.available;
+        // A sign-in-locked row is not selectable, but stays clickable (not natively disabled) so the click can
+        // open the harness sign-in. Any other locked row is natively disabled and does nothing.
+        // A row locked only by the missing session is shown and picked like any other: picking it opens the
+        // sign-in, the same for every harness whether or not it can report its session. Any other lock disables it.
+        const signInLocked = !model.available && model.signInRequired === true && !!props.onSignIn;
+        const locked = !model.available && !signInLocked;
+        row.disabled = locked;
+        row.setAttribute('aria-disabled', String(locked));
+        row.classList.toggle('theia-mod-disabled', locked);
         row.classList.toggle('theia-mod-current', isCurrent);
         // The row shows the name only; the full model id is the tooltip.
-        row.title = model.available ? model.modelId : (model.unavailableReason ?? model.modelId);
+        row.title = locked ? (model.unavailableReason ?? model.modelId) : model.modelId;
         row.addEventListener('click', ev => {
             ev.preventDefault();
+            if (signInLocked) {
+                props.onSignIn?.(model.agentId, model.modelId);
+                return;
+            }
             if (!model.available) {
                 return;
             }
@@ -357,7 +420,20 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
         label.className = 'qaap-model-picker-row-label';
         label.textContent = model.label;
         row.append(label);
-        if (model.paid) {
+        if (showPiProvider && model.agentId === 'pi' && model.providerLabel) {
+            const provider = document.createElement('span');
+            provider.className = 'qaap-model-picker-row-provider';
+            provider.textContent = model.providerLabel;
+            row.append(provider);
+        }
+        if (model.tier) {
+            const tier = document.createElement('span');
+            tier.className = 'qaap-model-picker-row-paid';
+            tier.textContent = model.tier === 'free'
+                ? nls.localize('qaap/composer/picker/free', 'Free')
+                : nls.localize('qaap/composer/picker/pro', 'Pro');
+            row.append(tier);
+        } else if (model.paid) {
             const paid = document.createElement('span');
             paid.className = 'qaap-model-picker-row-paid';
             paid.textContent = nls.localize('qaap/composer/picker/paid', 'Paid');
@@ -393,10 +469,28 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
     if (models.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'qaap-model-picker-empty';
-        empty.textContent = nls.localize('qaap/composer/picker/noModels', 'No models match.');
+        if (props.state.loading) {
+            // Still loading: say so, and keep "No models match." for a list that has actually answered.
+            rows.setAttribute('aria-busy', 'true');
+            empty.setAttribute('role', 'status');
+            empty.textContent = nls.localize('qaap/composer/picker/loadingModels', 'Loading models…');
+        } else {
+            empty.textContent = nls.localize('qaap/composer/picker/noModels', 'No models match.');
+        }
         rows.append(empty);
     }
     section.append(search, rows);
+    if (props.connectAnother) {
+        const another = document.createElement('button');
+        another.type = 'button';
+        another.className = 'qaap-model-picker-connect-another';
+        another.textContent = props.connectAnother.label;
+        another.addEventListener('click', ev => {
+            ev.preventDefault();
+            props.connectAnother?.onAction();
+        });
+        section.append(another);
+    }
     return section;
 }
 
@@ -486,8 +580,7 @@ function createFooterMenu(
 function renderFooter(host: HTMLElement, props: QaapComposerModelPickerProps): HTMLElement {
     const footer = document.createElement('footer');
     footer.className = 'qaap-model-picker-footer';
-    const options = props.approval.options ?? QAAP_AGENT_APPROVAL_POLICIES;
-    const current = options.find(option => option.id === props.approval.current) ?? options[0];
+    const approval = props.approval;
 
     const left = document.createElement('div');
     left.className = 'qaap-model-picker-footer-left';
@@ -507,18 +600,24 @@ function renderFooter(host: HTMLElement, props: QaapComposerModelPickerProps): H
 
     const right = document.createElement('div');
     right.className = 'qaap-model-picker-footer-right';
-    right.append(createFooterMenu(host, 'access', {
-        iconClass: current.toolbarIconClass,
-        label: current.label,
-        title: nls.localize('qaap/composer/picker/accessTitle', 'Access: {0}', current.label),
-    }, options.map(option => ({
-        label: option.label,
-        iconClass: option.sheetIconClass,
-        checked: option.id === props.approval.current,
-        onSelect: () => props.onSelectApproval(option.id),
-    }))));
+    if (approval) {
+        const options = approval.options ?? QAAP_AGENT_APPROVAL_POLICIES;
+        const current = options.find(option => option.id === approval.current) ?? options[0];
+        right.append(createFooterMenu(host, 'access', {
+            iconClass: current.toolbarIconClass,
+            label: current.label,
+            title: nls.localize('qaap/composer/picker/accessTitle', 'Access: {0}', current.label),
+        }, options.map(option => ({
+            label: option.label,
+            iconClass: option.sheetIconClass,
+            checked: option.id === approval.current,
+            onSelect: () => props.onSelectApproval(option.id),
+        }))));
+    }
 
     footer.append(left, right);
+    // Nothing to show (no effort, no access): no footer at all.
+    footer.hidden = left.childElementCount === 0 && right.childElementCount === 0;
     return footer;
 }
 
@@ -544,7 +643,32 @@ function visibleRows(host: HTMLElement): HTMLButtonElement[] {
     return Array.from(host.querySelectorAll<HTMLButtonElement>('.qaap-model-picker-row'));
 }
 
+/**
+ * Typing while focus is on a row, a rail button or nowhere keeps filtering: the keystroke goes to the search field,
+ * as in a combobox. Returns whether the key was taken.
+ */
+function typeIntoSearch(host: HTMLElement, event: KeyboardEvent): boolean {
+    const typed = event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (!typed && event.key !== 'Backspace') {
+        return false;
+    }
+    const input = host.querySelector<HTMLInputElement>('.qaap-model-picker-search input');
+    if (!input || event.target === input) {
+        return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    input.focus();
+    input.value = typed ? input.value + event.key : input.value.slice(0, -1);
+    const view = input.ownerDocument.defaultView ?? window;
+    input.dispatchEvent(new view.Event('input', { bubbles: true }));
+    return true;
+}
+
 function moveRowFocus(host: HTMLElement, event: KeyboardEvent): void {
+    if (typeIntoSearch(host, event)) {
+        return;
+    }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
         return;
     }
@@ -563,6 +687,9 @@ function moveRowFocus(host: HTMLElement, event: KeyboardEvent): void {
 function handlePickerKeydown(host: HTMLElement, event: KeyboardEvent): void {
     const state = hostStates.get(host);
     if (!state) {
+        return;
+    }
+    if (event.target instanceof Element && event.target.closest('.qaap-model-picker-rail') && typeIntoSearch(host, event)) {
         return;
     }
     if (event.key === 'Escape') {
@@ -585,6 +712,8 @@ function handlePickerKeydown(host: HTMLElement, event: KeyboardEvent): void {
         event.preventDefault();
         if (model.available) {
             state.props.onSelectModel(model.agentId, model.modelId);
+        } else if (model.signInRequired === true && state.props.onSignIn) {
+            state.props.onSignIn(model.agentId, model.modelId);
         }
     }
 }

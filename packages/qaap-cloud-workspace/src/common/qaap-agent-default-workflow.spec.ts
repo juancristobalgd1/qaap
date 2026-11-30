@@ -74,6 +74,18 @@ describe('appendAgentDefaultWorkflowToPrompt conversational turns', () => {
 });
 
 describe('appendAgentDefaultWorkflowToPrompt', () => {
+    it('adds the qaaq-bg guidance only when the turn has the background-job CLI', () => {
+        const withBg = appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude', { bgCli: true });
+        expect(withBg).to.include('[QAAP background jobs]');
+        expect(withBg).to.include('qaaq-bg run -- <command>');
+        expect(withBg).to.include('instead of `&`, `nohup` or `setsid`');
+        expect(withBg).to.include('End your turn right after `qaaq-bg run`');
+        expect(withBg).to.include('no `sleep` loops, no `qaaq_task_wait`');
+        expect(withBg).to.include('do not estimate how long it will take');
+        expect(withBg).to.include('without repeating your previous summary');
+        expect(appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude')).to.not.include('[QAAP background jobs]');
+    });
+
     it('prepends the default workflow for agent prompts', () => {
         const result = appendAgentDefaultWorkflowToPrompt('Fix the bug', 'qaiq');
         expect(result).to.include('[QAAP default agent workflow]');

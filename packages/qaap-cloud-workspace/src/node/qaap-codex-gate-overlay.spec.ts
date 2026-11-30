@@ -11,6 +11,7 @@ import {
     assertCodexGateTokenIssued, DEFAULT_QAAP_CODEX_GATE_OVERLAY_BUILDER, QAAP_CODEX_GATE_SANDBOX_DIRNAME, QaapCodexGateOverlayBuilder, resolveCodexGateOverlayRoot,
     usesCodexToolGateHook,
 } from './qaap-codex-gate-overlay';
+import { resolveCodexAgentHome } from './qaap-agent-native-models';
 
 describe('QaapCodexGateOverlayBuilder', () => {
 
@@ -60,6 +61,28 @@ describe('QaapCodexGateOverlayBuilder', () => {
 
     const trusted = new QaapCodexGateOverlayBuilder(async () => 'trusted');
 
+    it('asks the trust probe with a harness instance binary when one is given', async () => {
+        const seen: Array<string | undefined> = [];
+        const builder = new QaapCodexGateOverlayBuilder(async (_home, _cwd, _env, _identity, codexBin) => {
+            seen.push(codexBin);
+            return 'trusted';
+        });
+        const overlay = await builder.create(options({ codexBin: '/opt/codex-work/codex' }));
+        overlay.dispose();
+        expect(seen).to.deep.equal(['/opt/codex-work/codex']);
+    });
+
+    it('keeps the PATH codex for the base harness (no binary given)', async () => {
+        const seen: Array<string | undefined> = [];
+        const builder = new QaapCodexGateOverlayBuilder(async (_home, _cwd, _env, _identity, codexBin) => {
+            seen.push(codexBin);
+            return 'trusted';
+        });
+        const overlay = await builder.create(options());
+        overlay.dispose();
+        expect(seen).to.deep.equal([undefined]);
+    });
+
     it('writes auth.json (0600), hooks.json with the gate hook and a config with the trusted hash', async () => {
         const overlay = await trusted.create(options());
         // Canonical path: Codex keys hook trust by it (macOS tmp is a symlink).
@@ -81,6 +104,16 @@ describe('QaapCodexGateOverlayBuilder', () => {
         overlay.dispose();
     });
 
+    it('on the desktop app copies the login from the user\'s ~/.codex (a missing login made every turn a 401 Missing bearer)', async () => {
+        const home = path.join(tmp, 'mac-home');
+        fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+        fs.writeFileSync(path.join(home, '.codex', 'auth.json'), '{"tokens":{"access_token":"a1","refresh_token":"r1"}}');
+        const desktopEnv = { QAAP_DESKTOP: '1', HOME: home };
+        const overlay = await trusted.create(options({ sourceCodexHome: resolveCodexAgentHome(desktopEnv) }));
+        expect(fs.readFileSync(path.join(overlay.codexHome, 'auth.json'), 'utf8')).to.contain('"access_token":"a1"');
+        overlay.dispose();
+    });
+
     it('computes the hash Codex 0.165 computes (sha256 of the key-sorted identity)', () => {
         // Value read from `hooks/list` of a real codex-cli 0.165 for this exact hook.
         const hash = QaapCodexGateOverlayBuilder.hookHash('/private/tmp/claude-501/spike/hook.sh', 300);
@@ -93,6 +126,22 @@ describe('QaapCodexGateOverlayBuilder', () => {
         expect(config).to.contain('[projects."/work/app"]\ntrust_level = "untrusted"');
         expect(config).to.not.contain('trust_level = "trusted"');
         overlay.dispose();
+    });
+
+    it('turns Codex own sandbox off inside the per-task container, keeping the hook and approval_policy', async () => {
+        const inside = await trusted.create(options({ ownSandboxOff: true }));
+        const config = fs.readFileSync(path.join(inside.codexHome, 'config.toml'), 'utf8');
+        expect(config).to.match(/^sandbox_mode = "danger-full-access"$/m);
+        expect(config).to.not.contain('workspace-write');
+        expect(config).to.match(/^approval_policy = "never"$/m);
+        expect(config).to.contain('[hooks.state.');
+        const hooks = fs.readFileSync(path.join(inside.codexHome, 'hooks.json'), 'utf8');
+        inside.dispose();
+        const outside = await trusted.create(options());
+        const outsideConfig = fs.readFileSync(path.join(outside.codexHome, 'config.toml'), 'utf8');
+        expect(outsideConfig).to.match(/^sandbox_mode = "workspace-write"$/m);
+        expect(fs.readFileSync(path.join(outside.codexHome, 'hooks.json'), 'utf8')).to.equal(hooks);
+        outside.dispose();
     });
 
     it('writes no [projects] entry for a trusted folder', async () => {
@@ -377,6 +426,39 @@ describe('QaapCodexGateOverlayBuilder', () => {
             expect(fs.readFileSync(sourceAuth, 'utf8')).to.equal('{"tokens":{"refresh_token":"r9"}}');
         });
 
+        it('the agent-side script keeps the Codex session rollouts in the owner home before emptying the task dir', () => {
+            class Real extends QaapCodexGateOverlayBuilder {
+                run(input: object): boolean {
+                    return this.runAsOwner({ uid: process.getuid!(), gid: process.getgid!() }, input);
+                }
+            }
+            const taskDir = path.join(tmp, 'agent-task-sessions');
+            const codexHome = path.join(taskDir, 'codex-home');
+            const day = path.join(codexHome, 'sessions', '2026', '11', '17');
+            fs.mkdirSync(day, { recursive: true });
+            fs.writeFileSync(path.join(day, 'rollout-2026-11-17T10-00-00-abc.jsonl'), '{"type":"session_meta"}\n');
+            fs.writeFileSync(path.join(day, 'notes.txt'), 'not a rollout');
+            const sourceSessions = path.join(sourceHome, 'sessions');
+            expect(new Real(async () => 'trusted').run({ taskDir, initial: null, codexHome, sourceSessions })).to.equal(true);
+            expect(fs.readFileSync(path.join(sourceSessions, '2026', '11', '17', 'rollout-2026-11-17T10-00-00-abc.jsonl'), 'utf8')).to.equal('{"type":"session_meta"}\n');
+            expect(fs.existsSync(path.join(sourceSessions, '2026', '11', '17', 'notes.txt'))).to.equal(false);
+            expect(fs.readdirSync(taskDir)).to.deep.equal([]);
+        });
+
+        it('keeps the Codex session rollouts without a drop, never following links', () => {
+            const codexHome = path.join(tmp, 'plain-overlay', 'codex-home');
+            const day = path.join(codexHome, 'sessions', '2026', '11', '17');
+            fs.mkdirSync(day, { recursive: true });
+            fs.writeFileSync(path.join(day, 'rollout-a.jsonl'), 'a\n');
+            const outside = path.join(tmp, 'outside-secret.jsonl');
+            fs.writeFileSync(outside, 'secret');
+            fs.symlinkSync(outside, path.join(day, 'rollout-link.jsonl'));
+            const sourceSessions = path.join(sourceHome, 'sessions');
+            QaapCodexGateOverlayBuilder.harvestSessions(codexHome, sourceSessions);
+            expect(fs.readFileSync(path.join(sourceSessions, '2026', '11', '17', 'rollout-a.jsonl'), 'utf8')).to.equal('a\n');
+            expect(fs.existsSync(path.join(sourceSessions, '2026', '11', '17', 'rollout-link.jsonl'))).to.equal(false);
+        });
+
         it('refuses a base that is a symlink planted by the agent and chowns nothing', async () => {
             const secretDir = path.join(tmp, 'backend-private');
             fs.mkdirSync(secretDir);
@@ -597,15 +679,42 @@ describe('QaapCodexGateOverlayBuilder', () => {
         }
     });
 
+    /** Pins `codex --version` (CI runners have no codex, which answers 'unknown'). */
+    async function withCodexVersion(version: string, body: () => Promise<void>): Promise<void> {
+        const statics = QaapCodexGateOverlayBuilder as unknown as { codexVersion: () => Promise<string> };
+        const original = statics.codexVersion;
+        statics.codexVersion = async () => version;
+        try {
+            await body();
+        } finally {
+            statics.codexVersion = original;
+        }
+    }
+
     it('probes Codex once per version, not once per task', async () => {
         let probes = 0;
         const builder = new QaapCodexGateOverlayBuilder(async () => {
             probes++;
             return 'trusted';
         });
-        (await builder.create(options({ taskId: 'a' }))).dispose();
-        (await builder.create(options({ taskId: 'b' }))).dispose();
+        await withCodexVersion('codex-cli 0.150.0', async () => {
+            (await builder.create(options({ taskId: 'a' }))).dispose();
+            (await builder.create(options({ taskId: 'b' }))).dispose();
+        });
         expect(probes).to.equal(1);
+    });
+
+    it('probes again while the Codex version is unknown (its probe failed)', async () => {
+        let probes = 0;
+        const builder = new QaapCodexGateOverlayBuilder(async () => {
+            probes++;
+            return 'trusted';
+        });
+        await withCodexVersion('unknown', async () => {
+            (await builder.create(options({ taskId: 'a' }))).dispose();
+            (await builder.create(options({ taskId: 'b' }))).dispose();
+        });
+        expect(probes).to.equal(2);
     });
 
     it('sweeps overlays left by a crashed backend', async () => {

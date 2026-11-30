@@ -33,6 +33,8 @@ export interface QaapAccountMenuEntry {
 export interface QaapAccountMenuViewToggleOptions {
     readonly activeId: MobileViewToggleId;
     readonly onSelect: (id: MobileViewToggleId) => void;
+    /** Optional handler when the already-active surface segment is clicked again (e.g. return to Agents home). */
+    readonly onReselect?: (id: MobileViewToggleId) => void;
 }
 
 /** Shared IDE/Agents selector used by desktop navigation surfaces. */
@@ -55,6 +57,7 @@ export function createQaapViewModeSwitch(
         value: options.activeId,
         iconOnly: true,
         onChange: options.onSelect,
+        onReselect: options.onReselect,
     });
     field.root.classList.add('theia-mod-header-surface');
     return field;
@@ -88,6 +91,18 @@ export interface QaapAccountMenuEntriesOptions {
     readonly workHub?: boolean;
     /** Work Hub: open the Billing sheet. */
     readonly openBilling?: () => void | Promise<void>;
+    /**
+     * Work Hub: open the Work Hub Settings sheet (App + Account, including Usage). Without it the hub menu has no
+     * Settings row: the IDE preferences command would open behind the hub.
+     */
+    readonly openSettings?: () => void | Promise<void>;
+    /** Work Hub: open the Usage dialog (cost, tokens, providers), otherwise only the sidebar's chart icon. */
+    readonly openUsage?: () => void | Promise<void>;
+    /**
+     * Work Hub: open the Work Hub search dialog on its Commands tab. When set, the Command Palette entry
+     * runs this instead of the IDE quick-command palette (which is not the product palette on the hub).
+     */
+    readonly openCommandSearch?: () => void | Promise<void>;
     /** Active billing plan id (`starter` / `pro`) for the Billing menu label. */
     readonly currentPlanId?: string;
 }
@@ -152,7 +167,24 @@ export function buildQaapAccountMenuEntries(
             commandId: WORKBENCH_OPEN_KEYBINDINGS,
         },
     ];
-    const settings: QaapAccountMenuEntry[] = workHub ? [] : [settingsMenuEntry()];
+    const settings: QaapAccountMenuEntry[] = !workHub
+        ? [settingsMenuEntry()]
+        : options?.openSettings
+            ? [{
+                kind: 'action',
+                label: nls.localize('qaap/accountMenu/settings', 'Settings'),
+                iconClass: 'codicon-settings-gear',
+                run: () => options.openSettings?.(),
+            }]
+            : [];
+    const usage: QaapAccountMenuEntry[] = workHub && options?.openUsage
+        ? [{
+            kind: 'action',
+            label: nls.localizeByDefault('Usage'),
+            iconClass: 'codicon-graph',
+            run: () => options.openUsage?.(),
+        }]
+        : [];
     if (!signedIn) {
         return [
             {
@@ -171,10 +203,13 @@ export function buildQaapAccountMenuEntries(
             kind: 'action',
             label: nls.localize('qaap/accountMenu/commandPalette', 'Command Palette…'),
             iconClass: 'codicon-terminal-cmd',
-            commandId: WORKBENCH_SHOW_COMMANDS,
+            ...(options?.openCommandSearch
+                ? { run: () => options.openCommandSearch?.() }
+                : { commandId: WORKBENCH_SHOW_COMMANDS }),
         },
         { kind: 'separator' },
         ...settings,
+        ...usage,
         ...(billing ? [billing] : []),
         ...ideWorkbenchLinks,
         { kind: 'separator' },

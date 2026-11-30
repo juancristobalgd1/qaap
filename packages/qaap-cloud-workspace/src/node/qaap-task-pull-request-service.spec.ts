@@ -19,6 +19,7 @@ import { runGitAsync } from './qaap-agent-conversation-store-git';
 import { recordTurnVerdict } from './qaap-agent-conversation-store-activity2';
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import {
+    isQaapOwnProjectFile,
     QaapTaskPullRequestService,
     type QaapTaskPullRequestDestination,
     type QaapTaskPullRequestGithub,
@@ -136,7 +137,8 @@ class SpecTaskPullRequestService extends QaapTaskPullRequestService {
                 getActiveTaskIdsForConversation: () => [],
                 taskRunner: { list: () => fake.tasks },
                 runSerializedGit: <T>(_cwd: string, job: () => Promise<T>) => job(),
-                mutatingGit: (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => runGitAsync('git', args, { cwd, env: { ...GIT_ENV, ...env }, timeoutMs: 30_000 }),
+                mutatingGit: (cwd: string, args: string[], env?: NodeJS.ProcessEnv, _timeoutMs?: number, input?: string | Buffer) =>
+                    runGitAsync('git', args, { cwd, env: { ...GIT_ENV, ...env }, timeoutMs: 30_000, ...(input !== undefined ? { input } : {}) }),
                 recordTaskPullRequest: (id: string, pr: QaapTaskPullRequest, options?: QaapTaskPullRequestRecordOptions) => {
                     fake.records.push({ pr, options });
                     fake.conv = { ...fake.conv, taskPullRequest: pr };
@@ -394,12 +396,109 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.records).to.have.length(1);
         expect(fake.records[0].pr.state).to.equal('awaiting-consent');
         expect(fake.records[0].options?.traceNote).to.equal('PR ready: allow Qaap to open PRs on acme/demo?');
+        expect(fake.records[0].options?.traceNotice).to.equal(true);
 
         await service.respondToConsent('c1', true);
         await service.sync('c1');
         expect(service.fakeConsents.isAllowed('octo', 'acme', 'demo')).to.equal(true);
         expect(github.methods()).to.deep.equal(['createPull']);
         expect(fake.records.at(-1)!.pr).to.include({ state: 'open', number: 7 });
+    });
+
+    it('never asks for consent (nor opens a PR) after a turn that only touched Qaap\'s own .qaap/ files', async () => {
+        service.fakeConsents.allowed.clear();
+        turn('u1', 't1', () => {
+            fs.mkdirSync(path.join(repo, '.qaap'), { recursive: true });
+            fs.writeFileSync(path.join(repo, '.qaap', 'preview.json'), '{"command":"npm run dev"}\n');
+        });
+        fake.tasks = [task('t1')];
+        const outcomes: string[] = [];
+        service.onDidSync(outcome => outcomes.push(outcome.outcome));
+
+        await service.sync('c1');
+        expect(fake.records).to.deep.equal([]);
+        expect(outcomes).to.deep.equal(['no-changes']);
+
+        // Consent already given: still nothing to push.
+        service.fakeConsents.allow('octo', 'acme', 'demo');
+        await service.sync('c1');
+        expect(fake.records).to.deep.equal([]);
+        expect(github.calls).to.deep.equal([]);
+        expect(git(remote, ['for-each-ref', 'refs/heads/qaap'])).to.equal('');
+    });
+
+    it('does not ask "PR ready" after a failed turn, even when it left real changes; a later successful turn asks', async () => {
+        service.fakeConsents.allowed.clear();
+        turn('u1', 't1', () => {
+            fs.mkdirSync(path.join(repo, '.qaap'), { recursive: true });
+            fs.writeFileSync(path.join(repo, '.qaap', 'preview.json'), '{}\n');
+            fs.writeFileSync(path.join(repo, 'half.ts'), 'export const half = 1;\n');
+        });
+        fake.tasks = [task('t1', { state: 'failed' })];
+        await service.sync('c1');
+        expect(fake.records).to.deep.equal([]);
+
+        // An error on the transcript is a failed turn too, whatever the task says.
+        fake.tasks = [task('t1')];
+        fake.conv = {
+            ...fake.conv,
+            messages: fake.conv.messages.map(message => message.id === 'u1-reply' ? { ...message, error: 'agent exited with code 1' } : message),
+        };
+        await service.sync('c1');
+        expect(fake.records).to.deep.equal([]);
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+        expect(fake.records).to.have.length(1);
+        expect(fake.records[0].pr.state).to.equal('awaiting-consent');
+        expect(fake.records[0].options?.traceNote).to.equal('PR ready: allow Qaap to open PRs on acme/demo?');
+        expect(github.calls).to.deep.equal([]);
+    });
+
+    it('keeps Qaap\'s own .qaap/ files out of the pull request branch, while the real change goes in', async () => {
+        turn('u1', 't1', () => {
+            fs.mkdirSync(path.join(repo, '.qaap'), { recursive: true });
+            fs.writeFileSync(path.join(repo, '.qaap', 'preview.json'), '{"port":5173}\n');
+            fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n');
+        });
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts']);
+
+        // A later turn that only touches .qaap/ adds no commit to the branch.
+        const head = headCommit();
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, '.qaap', 'preview.json'), '{"port":3000}\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+        expect(headCommit()).to.equal(head);
+        expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts']);
+    });
+
+    it('leaves a .qaap/ folder the base branch already tracks as it is on the branch', async () => {
+        const seed = path.join(work, 'seed');
+        fs.mkdirSync(path.join(seed, '.qaap'), { recursive: true });
+        fs.writeFileSync(path.join(seed, '.qaap', 'preview.json'), '{"tracked":true}\n');
+        git(seed, ['add', '-A']);
+        git(seed, ['commit', '-qm', 'track preview config']);
+        git(seed, ['push', '-q', remote, 'main']);
+        git(repo, ['pull', '-q', 'origin', 'main']);
+        turn('u1', 't1', () => {
+            fs.writeFileSync(path.join(repo, '.qaap', 'preview.json'), '{"tracked":false}\n');
+            fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n');
+        });
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        expect(branchFiles()).to.deep.equal(['.qaap/preview.json', 'README.md', 'feature.ts']);
+        expect(git(remote, ['show', 'refs/heads/qaap/task/c1:.qaap/preview.json'])).to.equal('{"tracked":true}\n');
+    });
+
+    it('treats only the .qaap folder itself as Qaap\'s own files', () => {
+        expect(isQaapOwnProjectFile('.qaap/preview.json')).to.equal(true);
+        expect(isQaapOwnProjectFile('.qaap')).to.equal(true);
+        expect(isQaapOwnProjectFile('.qaapx/file')).to.equal(false);
+        expect(isQaapOwnProjectFile('src/.qaap/x')).to.equal(false);
+        expect(isQaapOwnProjectFile('README.md')).to.equal(false);
     });
 
     it('"Not now" turns "Create PR when done" off for the conversation', async () => {

@@ -8,6 +8,7 @@ import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qa
 import type { QaapAgentReadOnlyEnforcement } from './qaap-agent-readonly-workspace';
 import type { QaapAgentFailureKind } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import type { QaapAgentClosingReport } from './qaap-agent-closing-report';
+import type { QaapTurnUsage } from './qaap-turn-usage';
 
 /** HTTP base path for the background agent-task endpoints. */
 export const QAAP_AGENT_TASK_API_PATH = '/qaap/api/agent-tasks';
@@ -50,6 +51,11 @@ export interface QaapAgentTask {
      * {@code resolveTaskAgentId} in the runner to infer it from {@link command} for those.
      */
     readonly agentId?: string;
+    /**
+     * Harness instance from Settings → Harness ("Add harness", e.g. `codex#2`) this task runs as. The
+     * task runs the base harness {@link agentId} with that instance's binary path and configuration folder.
+     */
+    readonly harnessInstanceId?: string;
     readonly state: QaapAgentTaskState;
     readonly exitCode?: number;
     /** Epoch milliseconds. */
@@ -87,7 +93,7 @@ export interface QaapAgentTask {
      * routes to has no API key for the owner. Nothing a retry on another model of the same agent
      * could fix: model fallback must not re-spawn it.
      */
-    readonly preflightFailure?: 'provider_key_missing';
+    readonly preflightFailure?: 'provider_key_missing' | 'sign_in_required';
     /**
      * Set when an orchestrator (a workflow run) owns the adversarial review for this turn, so the
      * runner must not also run its own. Without it a workflow-driven turn is reviewed twice — once
@@ -120,6 +126,8 @@ export interface QaapAgentTask {
      * tasks of the same owner in the same cwd would edit the same files, so the later one queues until the first ends.
      */
     readonly sharedWorkingTree?: boolean;
+    /** Server-only, see {@link QaapCreateAgentTaskRequest.delegationRole}. */
+    readonly delegationRole?: QaapAgentTaskDelegationRole;
     /** Id of the interrupted task this execution is continuing, when applicable. */
     readonly resumedFromTaskId?: string;
     /**
@@ -132,6 +140,8 @@ export interface QaapAgentTask {
      * retry. Clients follow it to the task whose outcome counts; the chain ends at a task without it.
      */
     readonly modelFallbackTaskId?: string;
+    /** What the finished run consumed, when the harness reported it; copied to the turn verdict at settle. */
+    readonly usage?: QaapTurnUsage;
     /** Opt-in latency marks for submit → first output diagnostics. */
     readonly latencyMarks?: Partial<Record<QaapTurnLatencyMark, number>>;
     /**
@@ -150,6 +160,11 @@ export interface QaapAgentTask {
     readonly worktreeBaselineStatus?: string;
     /** Repo-relative dirty paths that already existed before this task started. */
     readonly worktreeBaselinePaths?: readonly string[];
+    /**
+     * `HEAD` commit when the task started, so paths the agent committed during the turn (`git commit`,
+     * `qaaq-git push`) still count as the task's own changes after `git status` turns clean.
+     */
+    readonly worktreeBaselineHead?: string;
     /** Task-owned paths over the default cap that caused the runner to stop and request review. */
     readonly scopeLimitExceededFiles?: readonly string[];
     /**
@@ -265,11 +280,20 @@ export namespace QaapAgentTaskKind {
     }
 }
 
+/** See {@link QaapCreateAgentTaskRequest.delegationRole}. */
+export type QaapAgentTaskDelegationRole = 'parent' | 'child';
+
 export interface QaapCreateAgentTaskRequest {
     /** Reused by a client retry so a slow POST cannot start the same task twice. */
     readonly clientRequestId?: string;
     /** True when the task runs in its own git worktree. Omitted or false means the shared working tree of `cwd`. */
     readonly ownWorkingTree?: boolean;
+    /**
+     * Server-only (the HTTP endpoint drops it): the task's place in agent delegation
+     * (`qaap-agent-delegation-protocol.ts`). `parent`: a top-level conversation turn, which may receive the
+     * delegation tools. `child`: a turn of a delegated child, which never does. Absent: neither.
+     */
+    readonly delegationRole?: QaapAgentTaskDelegationRole;
     /** Internal durable marker used to make Continue idempotent across backend restarts. */
     readonly resumedFromTaskId?: string;
     /**
@@ -396,12 +420,23 @@ export interface QaapAgentHarnessStatus {
      * Antigravity harness. The TUI menu, Connect and the status probe all use this one binary.
      */
     readonly cliBin?: string;
+    /** Server-validated binary path override for Connect on desktop (never trusted from the browser). */
+    readonly loginBinaryPath?: string;
+    /** Server-validated configuration folder env (`CODEX_HOME` / `CLAUDE_CONFIG_DIR`) for Connect on desktop. */
+    readonly loginEnv?: Readonly<Record<string, string>>;
+    /** Validation failure message when the harness's desktop binary or folder override cannot be used. */
+    readonly loginOverrideError?: string;
     /** The user's last finished turn with this agent, when there is one. */
     readonly lastTurn?: QaapAgentLastTurn;
 }
 
 export interface QaapAgentHarnessStatusResponse {
     readonly harnesses: readonly QaapAgentHarnessStatus[];
+    /**
+     * True only on the desktop app: the binary path and configuration folder of Settings → Harness are
+     * honoured. Elsewhere the settings panel hides those fields and the runner ignores them.
+     */
+    readonly launchOverridesSupported?: boolean;
 }
 
 export interface QaapAgentDescriptor {
@@ -418,6 +453,11 @@ export interface QaapAgentDescriptor {
      * or not yet known (`unknown`).
      */
     readonly accessState?: QaapAgentAccessState;
+    /**
+     * Sign-in state for the owner (`QaapHarnessModelAvailability.session`). `available` keeps meaning "can run
+     * now": an enabled harness that is signed out stays listed, and only its Free models are usable.
+     */
+    readonly session?: 'signed-in' | 'signed-out' | 'checking' | 'undetectable' | 'unknown';
     /** The Antigravity CLI the host resolved; only set for the Antigravity harness (see {@link QaapAgentHarnessStatus.cliBin}). */
     readonly cliBin?: string;
 }
@@ -434,7 +474,9 @@ export interface QaapQaiqModelOption {
     /** Present for native catalogs when a model is visible but gated by the account plan. */
     readonly available?: boolean;
     /** Why a visible model cannot currently be selected, when it is unavailable. */
-    readonly unavailableReason?: 'plan' | 'not-connected' | 'unknown';
+    readonly unavailableReason?: 'plan' | 'not-connected' | 'unknown' | 'checking';
+    /** Free works without the harness session; Pro needs it (`QaapHarnessModelAvailability.tier`). */
+    readonly tier?: 'free' | 'pro';
 }
 
 /** QAIQ model binding selected by the user in the agent picker submenu. */

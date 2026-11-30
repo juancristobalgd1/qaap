@@ -1,0 +1,67 @@
+/*
+ * Mobile "Side chat" / "Pull request": the narrow-viewport twin of the desktop Work Hub right panel. It opens in the
+ * SAME drawer as Browser, Changes, Files and Terminal (`.theia-mobile-execution-surface-sidebar*`, styled in
+ * mobile-workbench-work-hub.css), so this file only fits the two views inside it and keeps the composer above the
+ * keyboard. The views reuse the desktop stylesheets (qaap-work-hub-aux-side-chat.css, qaap-work-hub-aux-pull-request.css).
+ * Breakpoint: 767px, as MOBILE_NARROW_VIEWPORT_MEDIA_QUERY. Colours come from the Theia theme only.
+ */
+
+@media (max-width: 767px) {
+  /* The wrapper adds no box: the backdrop and the drawer position themselves like the other views'. */
+  .theia-mobile-work-hub-aux-sheet {
+    display: contents;
+  }
+
+  .theia-mobile-work-hub-aux-sheet[hidden] {
+    display: none;
+  }
+
+  /* With the on-screen keyboard up the drawer follows the visible band, so the side chat composer stays above it. */
+  .theia-mobile-work-hub-aux-sheet.theia-mod-keyboard-open .theia-mobile-work-hub-aux-sheet-panel {
+    top: var(--theia-mobile-aux-sheet-vv-top, 0px);
+    bottom: auto;
+    height: var(--theia-mobile-aux-sheet-vv-height, 100dvh);
+  }
+
+  /* The views fill the body and scroll natively inside it (min-height: 0 down the flex chain). */
+  .theia-mobile-work-hub-aux-sheet-body {
+    flex-direction: column;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .theia-mobile-work-hub-aux-sheet.theia-mod-keyboard-open .theia-mobile-work-hub-aux-sheet-body {
+    padding-bottom: 0;
+  }
+
+  .theia-mobile-work-hub-aux-sheet-body > .qaap-work-hub-aux-side-chat,
+  .theia-mobile-work-hub-aux-sheet-body > .qaap-work-hub-aux-pr {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .theia-mobile-work-hub-aux-sheet-body .qaap-work-hub-aux-side-chat {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  /*
+   * Inside the drawer its header already names the view and its own ✕ closes it, so the view's title and its close
+   * button are hidden here only. Bring back and delete stay right-aligned in one compact row.
+   */
+  .theia-mobile-work-hub-aux-sheet-body .qaap-work-hub-aux-side-chat-header {
+    justify-content: flex-end;
+  }
+
+  .theia-mobile-work-hub-aux-sheet-body .qaap-work-hub-aux-side-chat-header .qaap-work-hub-aux-side-chat-title,
+  .theia-mobile-work-hub-aux-sheet-body .qaap-work-hub-aux-side-chat-actions .qaap-work-hub-aux-side-chat-close {
+    display: none;
+  }
+
+  .theia-mobile-work-hub-aux-sheet-body .qaap-work-hub-aux-pr-scroll,
+  .theia-mobile-work-hub-aux-sheet-body .qaap-work-hub-aux-side-chat-transcript {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}

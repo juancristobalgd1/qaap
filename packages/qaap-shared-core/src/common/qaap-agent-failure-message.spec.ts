@@ -14,7 +14,13 @@ import {
     formatProviderPreflightNote,
     extractLastFailedToolFromMessage,
     formatStoredAgentFailureMessage,
+    isQaiqProviderKeyMissingFailure as isStoredProviderKeyMissingFailure,
+    localizeProviderKeyUnreadableMessage,
+    isPiSignInRejectedFailure,
+    isPiProviderSignInRefusal,
     isGeminiIneligibleTierText,
+    isAgentLimitFailureText,
+    isAgentLimitNoticeReply,
     localizeAgentFailureMessage,
     localizeAgentFailureShortReason,
     localizeGenericAgentFailureMessage,
@@ -121,6 +127,28 @@ describe('qaap-agent-failure-message', () => {
         )).to.equal('quota');
         expect(detectAgentFailureKind('[qaap] OpenCode reported: AI_APICallError: Free usage limit reached.'))
             .to.equal('quota');
+    });
+
+    it('does not classify prose that merely mentions a quota or billing as quota', () => {
+        // Successful replies and tool output from this repo: the bare words are not a provider limit.
+        expect(detectAgentFailureKind('Hola. Te explico cómo funciona el quota del plan de facturación (billing) en Airwallex.'))
+            .to.equal(undefined);
+        expect(detectAgentFailureKind('expect(quota).to.equal(3); billing total = 42')).to.equal(undefined);
+        expect(detectAgentFailureKind('Free credits are included in the starter plan.')).to.equal(undefined);
+        expect(detectAgentFailureKind('Added a billing page and a quota badge to the settings.')).to.equal(undefined);
+    });
+
+    it('still classifies real provider quota messages as quota', () => {
+        expect(detectAgentFailureKind('Individual quota reached. Please upgrade your subscription. Resets in 54h16m14s.'))
+            .to.equal('quota');
+        expect(detectAgentFailureKind('Quota exceeded for quota metric generate requests')).to.equal('quota');
+        expect(detectAgentFailureKind('You exceeded your current quota, please check your plan and billing details.'))
+            .to.equal('quota');
+        expect(detectAgentFailureKind('This model has reached its quota. Switch model or effort in the composer.'))
+            .to.equal('quota');
+        expect(detectAgentFailureKind('Error: 429 insufficient_quota')).to.equal('quota');
+        expect(detectAgentFailureKind('Your billing hard limit has been reached.')).to.equal('quota');
+        expect(detectAgentFailureKind('Free credits for Kimi K2.6 are exhausted.')).to.equal('quota');
     });
 
     it('detectAgentFailureKind recognizes auth, timeout, and network failures', () => {
@@ -685,5 +713,130 @@ describe('Antigravity CLI (agy) without a session', () => {
 
     it('does not turn an ordinary "authentication" mention into an auth failure', () => {
         expect(detectAgentFailureKind('Refactored the authentication module and added tests.')).to.not.equal('auth');
+    });
+});
+
+describe('auxiliary-model log lines and persisted limit copies', () => {
+
+    it('keeps a real provider insufficient_quota as quota', () => {
+        expect(detectAgentFailureKind(
+            '{"error":{"type":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}',
+        )).to.equal('quota');
+    });
+
+    it('keeps a persisted quota copy reading as quota, so the stored limit keeps its label', () => {
+        expect(detectAgentFailureKind(localizeAgentFailureMessage('quota'))).to.equal('quota');
+    });
+
+    const titleLine = '2026-11-11T13:10:18.406Z ERROR run=7f3f3ab2 message="stream error" providerID=opencode modelID=gpt-5.4-nano small=true agent=title mode=primary error.error="AI_APICallError: You exceeded your current quota, please check your plan and billing details."';
+
+    it('ignores a title-agent quota error in a turn that completed (exit 0)', () => {
+        const log = [
+            '2026-11-11T13:10:17.000Z INFO run=7f3f3ab2 message="prompt" providerID=opencode modelID=beam-free mode=primary',
+            titleLine,
+            '{"type":"step_finish","reason":"stop"}',
+        ].join('\n');
+        expect(detectAgentFailureKind(log)).to.be.undefined;
+    });
+
+    it('still classifies the same quota line when the main agent produced it', () => {
+        expect(detectAgentFailureKind(titleLine.replace('small=true agent=title mode=primary', 'agent=build mode=primary'))).to.equal('quota');
+    });
+});
+
+describe('unreadable saved provider key copy', () => {
+    it('is kept verbatim as the failed turn reason, from the log and once persisted', () => {
+        const copy = localizeProviderKeyUnreadableMessage('OpenRouter');
+        expect(copy).to.equal('Your saved OpenRouter key cannot be read on this server. Enter it again in Settings → Harness, then retry.');
+        expect(resolveAgentTurnFailureMessage(`${copy}\n`)).to.equal(copy);
+        expect(formatStoredAgentFailureMessage(copy)).to.equal(copy);
+        expect(isStoredProviderKeyMissingFailure(copy)).to.equal(true);
+    });
+});
+
+describe('Pi sign-in refused by its provider', () => {
+    const PI_LOG = [
+        '{"type":"agent_start"}',
+        '{"type":"message_end","message":{"role":"assistant","content":[],"provider":"openrouter","stopReason":"error",'
+            + '"errorMessage":"401: {\\"message\\":\\"User not found.\\",\\"code\\":401}"}}',
+    ].join('\n');
+
+    it('asks Pi users to sign in again from the composer instead of connecting a harness in Settings', () => {
+        const message = resolveAgentTurnFailureMessage(PI_LOG, { state: 'failed', agentId: 'pi' });
+        expect(message).to.match(/^Pi needs you to sign in again: /);
+        expect(message).not.to.contain('Settings');
+    });
+
+    it('applies to Pi only', () => {
+        expect(isPiSignInRejectedFailure('pi', 'provider_key_rejected')).to.equal(true);
+        expect(isPiSignInRejectedFailure('Pi', 'auth')).to.equal(true);
+        expect(isPiSignInRejectedFailure('qaiq', 'provider_key_rejected')).to.equal(false);
+        expect(isPiSignInRejectedFailure('pi', 'quota')).to.equal(false);
+        expect(resolveAgentTurnFailureMessage(PI_LOG, { state: 'failed', agentId: 'qaiq' })).not.to.match(/^Pi needs/);
+    });
+});
+
+describe('isPiProviderSignInRefusal', () => {
+    it('reads a 401/403 or a refused key from Pi\'s final provider error only', () => {
+        expect(isPiProviderSignInRefusal('401: {"message":"User not found.","code":401}')).to.equal(true);
+        expect(isPiProviderSignInRefusal('403 Forbidden')).to.equal(true);
+        expect(isPiProviderSignInRefusal('429: {"message":"Rate limit exceeded"}')).to.equal(false);
+        expect(isPiProviderSignInRefusal('500 Internal Server Error')).to.equal(false);
+        expect(isPiProviderSignInRefusal(undefined)).to.equal(false);
+    });
+    describe('usage-limit failures name the limit and its reset, never "stopped unexpectedly"', () => {
+        const ANTIGRAVITY_QUOTA = '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h4m27s.';
+        const CLAUDE_WEEKLY = 'You\'ve hit your weekly limit · resets 3am (UTC)';
+        const generic = localizeGenericAgentFailureMessage('failed', 1);
+
+        it('keeps the Antigravity notice (with its reset) instead of generic quota copy', () => {
+            const message = resolveAgentTurnFailureMessage(ANTIGRAVITY_QUOTA, { state: 'failed', exitCode: 0 });
+            expect(message).to.equal('Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h4m27s.');
+            expect(describeAgentTurnFailure(message)).to.include({ kind: 'usage_limit', label: 'Usage limit reached — resets in 108h4m27s' });
+            expect(describeAgentTurnFailure(message, { agentLabel: 'Antigravity' })?.label)
+                .to.equal('Antigravity usage limit reached — resets in 108h4m27s');
+        });
+
+        it('reads a Claude Code assistant message carrying a typed error with no result envelope', () => {
+            const log = [
+                '{"type":"system","subtype":"init","session_id":"s1"}',
+                JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: CLAUDE_WEEKLY }] }, error: 'rate_limit' }),
+            ].join('\n');
+            expect(detectAgentFailureKind(log)).to.equal('quota');
+            const message = resolveAgentTurnFailureMessage(log, { state: 'failed', exitCode: 1 });
+            expect(message).to.not.equal(generic);
+            expect(message).to.match(/resets 3am \(UTC\)/);
+            expect(describeAgentTurnFailure(message)?.label).to.equal('Usage limit reached — resets 3am (UTC)');
+        });
+
+        it('falls back to the agent reply when the log explains nothing', () => {
+            const message = resolveAgentTurnFailureMessage('', {
+                state: 'failed',
+                exitCode: 1,
+                agentMessage: { role: 'agent', content: CLAUDE_WEEKLY },
+            });
+            expect(message).to.equal(CLAUDE_WEEKLY);
+            expect(localizeAgentFailureShortReason(message)).to.equal('Usage limit reached — resets 3am (UTC)');
+        });
+
+        it('an ordinary reply that only mentions rate limiting stays generic', () => {
+            expect(resolveAgentTurnFailureMessage('', {
+                state: 'failed',
+                exitCode: 1,
+                agentMessage: { role: 'agent', content: 'I added rate limiting to the API.' },
+            })).to.equal(generic);
+        });
+
+        it('isAgentLimitFailureText / isAgentLimitNoticeReply share the failure classifier', () => {
+            expect(isAgentLimitFailureText(ANTIGRAVITY_QUOTA)).to.equal(true);
+            expect(isAgentLimitFailureText(CLAUDE_WEEKLY)).to.equal(true);
+            expect(isAgentLimitFailureText('Error: 429 Too Many Requests')).to.equal(true);
+            expect(isAgentLimitFailureText('Your OpenCode account has no credits left.')).to.equal(true);
+            expect(isAgentLimitFailureText('The agent stopped unexpectedly. Retry, or send a follow-up to continue.')).to.equal(false);
+            expect(isAgentLimitFailureText(undefined)).to.equal(false);
+            expect(isAgentLimitNoticeReply(ANTIGRAVITY_QUOTA)).to.equal(true);
+            expect(isAgentLimitNoticeReply('I will add rate limiting to the API.')).to.equal(false);
+            expect(isAgentLimitNoticeReply(`${'Long summary. '.repeat(60)} quota exceeded`)).to.equal(false);
+        });
     });
 });

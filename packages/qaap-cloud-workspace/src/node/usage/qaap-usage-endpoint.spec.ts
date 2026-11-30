@@ -42,22 +42,59 @@ describe('QaapUsageEndpoint', () => {
         Object.assign(process.env, savedEnv);
     });
 
-    function endpointSignedInAs(login: string | undefined): QaapUsageEndpoint {
+    function endpointSignedInAs(
+        login: string | undefined,
+        options: {
+            readonly resolveOverrides?: (harnessId: string, owner: string | undefined) =>
+                { readonly ok: true; readonly overrides: Readonly<Record<string, string>> }
+                | { readonly ok: false; readonly error: string };
+        } = {},
+    ): QaapUsageEndpoint {
         const endpoint = new QaapUsageEndpoint();
-        Object.assign(endpoint, {
-            auth: {
-                authenticate: () => ({ kind: login ? 'session' : 'unauthorized' }),
-                resolveUserLogin: () => login,
-            },
+        const makeScan = (key: string) => ({
             scanner: {
                 refreshInBackground: (): void => undefined,
                 hasCompletedScan: (): boolean => true,
                 getLedger: () => ({ allEntries: function* (): IterableIterator<never> { /* no usage */ }, skippedRecords: () => 0 }),
             },
-            limits: { getLimits: async () => ({ providers: [] }) },
+            target: { key, roots: {} },
+        });
+        Object.assign(endpoint, {
+            auth: {
+                authenticate: () => ({ kind: login ? 'session' : 'unauthorized' }),
+                resolveUserLogin: () => login,
+            },
+            scanners: {
+                forOwner: (owner: string) => {
+                    owners.push(owner);
+                    return makeScan(owner);
+                },
+                forHarnessInstance: (owner: string, instanceId: string, overrides: Readonly<Record<string, string>>) => {
+                    instanceLookups.push({ owner, instanceId, overrides });
+                    return makeScan(`${owner}:${instanceId}`);
+                },
+            },
+            limits: {
+                forOwner: (scan: { target: { key: string } }) => ({
+                    getLimits: async () => ({ providers: [], scanKey: scan.target.key }),
+                }),
+            },
+            ...(options.resolveOverrides ? {
+                runner: {
+                    resolveHarnessUsageHomeOverrides: options.resolveOverrides,
+                },
+            } : {}),
         });
         return endpoint;
     }
+
+    let owners: string[] = [];
+    let instanceLookups: Array<{ owner: string; instanceId: string; overrides: Readonly<Record<string, string>> }> = [];
+
+    beforeEach(() => {
+        owners = [];
+        instanceLookups = [];
+    });
 
     function call(endpoint: QaapUsageEndpoint, method: 'handleSummary' | 'handleLimits', query: Record<string, string> = {}): FakeResponse {
         const response = fakeResponse();
@@ -104,10 +141,70 @@ describe('QaapUsageEndpoint', () => {
         expect(endpoint.parseProviderList('claude,vscode')).to.equal(undefined);
     });
 
+    it('scans the agent home of the signed-in owner', async () => {
+        delete process.env.NODE_ENV;
+        delete process.env.QAAP_CLOUD_MODE;
+        const endpoint = endpointSignedInAs('Alice');
+        call(endpoint, 'handleSummary', { tz: 'UTC' });
+        call(endpoint, 'handleLimits');
+        await new Promise(resolve => setImmediate(resolve));
+        expect(owners).to.deep.equal(['Alice', 'Alice']);
+    });
+
+    it('refuses a login other than the tenant of a per-tenant backend', async () => {
+        delete process.env.NODE_ENV;
+        delete process.env.QAAP_CLOUD_MODE;
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        process.env.QAAP_TENANT_LOGIN = 'alice';
+        const other = call(endpointSignedInAs('mallory'), 'handleSummary', { tz: 'UTC' });
+        const tenant = call(endpointSignedInAs('Alice'), 'handleSummary', { tz: 'UTC' });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(other.statusCode).to.equal(403);
+        expect(tenant.statusCode).to.equal(200);
+        expect(owners).to.deep.equal(['Alice']);
+    });
+
     it('requires a signed-in user', async () => {
         delete process.env.NODE_ENV;
         const response = call(endpointSignedInAs(undefined), 'handleLimits');
         await new Promise(resolve => setImmediate(resolve));
         expect(response.statusCode).to.equal(401);
+    });
+
+    it('scopes summary and limits to a harness instance when ?harness= is provided', async () => {
+        delete process.env.NODE_ENV;
+        delete process.env.QAAP_CLOUD_MODE;
+        const endpoint = endpointSignedInAs('Alice', {
+            resolveOverrides: (harnessId, owner) => {
+                expect(owner).to.equal('Alice');
+                const overrides: Record<string, string> = harnessId === 'codex#2'
+                    ? { CODEX_HOME: '/Users/alice/.codex-work' }
+                    : {};
+                return { ok: true, overrides };
+            },
+        });
+        const summary = call(endpoint, 'handleSummary', { tz: 'UTC', harness: 'codex#2' });
+        const limits = call(endpoint, 'handleLimits', { harness: 'codex#2' });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(summary.statusCode).to.equal(200);
+        expect(limits.statusCode).to.equal(200);
+        expect(instanceLookups).to.deep.equal([
+            { owner: 'Alice', instanceId: 'codex#2', overrides: { CODEX_HOME: '/Users/alice/.codex-work' } },
+            { owner: 'Alice', instanceId: 'codex#2', overrides: { CODEX_HOME: '/Users/alice/.codex-work' } },
+        ]);
+    });
+
+    it('rejects unknown harness ids and invalid harness override folders with 400', async () => {
+        delete process.env.NODE_ENV;
+        delete process.env.QAAP_CLOUD_MODE;
+        const endpoint = endpointSignedInAs('Alice', {
+            resolveOverrides: () => ({ ok: false, error: 'The configuration folder does not exist.' }),
+        });
+        const unknown = call(endpoint, 'handleSummary', { tz: 'UTC', harness: 'not-a-harness' });
+        const badFolder = call(endpoint, 'handleLimits', { harness: 'codex#2' });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(unknown.statusCode).to.equal(400);
+        expect(badFolder.statusCode).to.equal(400);
+        expect(badFolder.body).to.deep.equal({ error: 'The configuration folder does not exist.' });
     });
 });

@@ -17,6 +17,8 @@ import { fetchQaapAuthConfig } from '@theia/qaap-adapters/lib/browser/qaap-githu
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { QaapTenantBackendUpdate } from '@theia/qaap-shared-core/lib/browser/qaap-tenant-update-client';
 import { QaapTenantUpdateService, type QaapTenantUpdateOutcome } from './qaap-tenant-update-service';
+import { buildQaapUpdateHoverCardModel } from './qaap-update-hover-card-model';
+import { isQaapUpdateHoverCardSupported, QaapUpdateHoverCard } from './qaap-update-hover-card';
 import { ensurePullRequestsSurfaceCss } from './ensure-pull-requests-surface-css';
 import { TASK_TITLE_OVERFLOW_CLASS } from './mobile-projects-task-title-marquee';
 import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
@@ -26,6 +28,19 @@ export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-session
 
 /** How often the open sidebar re-reads whether a newer build waits for the user's backend. */
 const QAAP_BACKEND_UPDATE_POLL_MS = 5 * 60_000;
+
+/**
+ * DEV PREVIEW ONLY. `localStorage.setItem('qaap.devPreviewBackendUpdate', '1')` shows the footer update
+ * button with a fake pending update (click only logs), so the button and its card can be checked where no
+ * tenant update exists (desktop app, local preview). Remove the key to go back to the real status.
+ */
+export const QAAP_DEV_PREVIEW_BACKEND_UPDATE_KEY = 'qaap.devPreviewBackendUpdate';
+const QAAP_DEV_PREVIEW_BACKEND_UPDATE: QaapTenantBackendUpdate = {
+    backendBuild: 'abc1234',
+    controlPlaneBuild: 'def5678',
+    updatePending: true,
+    runningTasks: 0,
+};
 
 /** localStorage key — first open shows a one-time dismiss hint. */
 export const QAAP_SESSIONS_SIDEBAR_DISMISS_HINT_KEY = 'qaap.sessionsSidebar.dismissHintSeen';
@@ -135,6 +150,11 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly settingsBtn: HTMLButtonElement;
     /** Built lazily on first open; the sidebar only owns the entry point. */
     protected readonly usageDialog = new UsageDialog();
+
+    /** Opens the Usage dialog (also reachable from the avatar menu). */
+    openUsageDialog(): void {
+        this.usageDialog.open();
+    }
     protected readonly accountAvatar: HTMLSpanElement;
     protected readonly accountLabel: HTMLSpanElement;
     /** Short deployed git SHA from `/qaap/api/auth/config` (shown next to the account name). */
@@ -143,8 +163,12 @@ export class MobileWorkHubSessionsSidebar {
     protected backendUpdate: QaapTenantBackendUpdate | undefined;
     /** Applies the pending build for the "Update now" chip; the chip mirrors its phases. */
     protected readonly tenantUpdate = new QaapTenantUpdateService();
-    /** "Update now" chip: a sibling of the account button in the footer, never inside it. */
+    /** "Update ready" footer icon button: a sibling of the account button, never inside it. */
     protected readonly updateChip: HTMLButtonElement;
+    protected readonly updateChipIcon: HTMLSpanElement;
+    protected readonly updateChipBadge: HTMLSpanElement;
+    /** Hover / keyboard-focus card of {@link updateChip} (desktop only). */
+    protected readonly updateHoverCard: QaapUpdateHoverCard;
     /** True from the moment the user's update is sent until the page reloads. */
     protected backendUpdating = false;
     /** Set once the periodic re-read of the update state is running (it lives as long as the sidebar). */
@@ -192,8 +216,9 @@ export class MobileWorkHubSessionsSidebar {
             return;
         }
         // The click that opened the sidebar is still bubbling to `document` when show() registers
-        // this listener; it predates the open, so it must not count as an outside click.
-        if (event.timeStamp < this.shownAt) {
+        // this listener; it predates (or shares a coarsened timestamp with) the open, so it must
+        // not count as an outside click.
+        if (event.timeStamp <= this.shownAt) {
             return;
         }
         // Settings stays docked beside its content on wide layouts; only the overlay drawer
@@ -213,7 +238,7 @@ export class MobileWorkHubSessionsSidebar {
         // collapses the drawer (hide() routes to the sheet's onClose) — except the control that opened it.
         const keepOpenSelector = settings
             ? '.theia-qaap-account-menu, .theia-mobile-work-hub-settings-sidebar-toggle-open'
-            : '.theia-qaap-account-menu, .theia-mobile-work-hub-preferences';
+            : '.theia-qaap-account-menu, .theia-mobile-work-hub-preferences, .theia-mobile-projects-sessions-menu, .theia-mobile-work-hub-pull-request-header-sidebar-toggle';
         if (path.some(node => node instanceof Element && node.matches(keepOpenSelector))) {
             return;
         }
@@ -322,10 +347,19 @@ export class MobileWorkHubSessionsSidebar {
         this.updateChip.type = 'button';
         this.updateChip.className = 'theia-mobile-work-hub-sessions-sidebar-update';
         this.updateChip.hidden = true;
+        this.updateChipIcon = document.createElement('span');
+        this.updateChipIcon.className = 'theia-mobile-work-hub-sessions-sidebar-update-icon codicon codicon-sync';
+        this.updateChipIcon.setAttribute('aria-hidden', 'true');
+        this.updateChipBadge = document.createElement('span');
+        this.updateChipBadge.className = 'theia-mobile-work-hub-sessions-sidebar-update-badge codicon codicon-check';
+        this.updateChipBadge.setAttribute('aria-hidden', 'true');
+        this.updateChip.append(this.updateChipIcon, this.updateChipBadge);
         this.updateChip.addEventListener('click', event => {
             event.stopPropagation();
             void this.runBackendUpdate();
         });
+        this.updateHoverCard = new QaapUpdateHoverCard(this.updateChip, () =>
+            this.backendUpdate ? buildQaapUpdateHoverCardModel(this.backendUpdate, this.backendUpdating) : undefined);
         this.accountBtn = document.createElement('button');
         this.accountBtn.type = 'button';
         this.accountBtn.className = 'theia-workbench-nav-btn theia-workbench-account-btn theia-mobile-work-hub-sessions-sidebar-account-btn';
@@ -349,7 +383,7 @@ export class MobileWorkHubSessionsSidebar {
         this.usageBtn.setAttribute('aria-haspopup', 'dialog');
         this.usageBtn.addEventListener('click', event => {
             event.stopPropagation();
-            this.usageDialog.open();
+            this.openUsageDialog();
         });
         this.settingsBtn = document.createElement('button');
         this.settingsBtn.type = 'button';
@@ -504,6 +538,11 @@ export class MobileWorkHubSessionsSidebar {
 
     show(): void {
         if (this.visible) {
+            this.shownAt = performance.now();
+            this.root.hidden = false;
+            this.root.setAttribute('aria-hidden', 'false');
+            this.syncEmbeddedState(this.delegate.isEmbedded?.() === true);
+            this.root.classList.add('theia-mod-visible');
             if (this.sidebarMode === 'settings') {
                 this.renderSettingsSidebar();
             } else {
@@ -562,29 +601,58 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     /**
-     * Shows the "Update now" chip while a newer build waits for the user's backend. The tooltip keeps the
-     * reason (applied now, or when the running tasks finish / on the next session) and the two builds.
+     * Shows the footer update button (sync glyph, check badge, accent ring) while a newer build waits for the
+     * user's backend. Desktop pointers get the hover card ({@link updateHoverCard}); touch keeps the native
+     * tooltip with the reason (applied now, or when the running tasks finish / on the next session) and builds.
      */
     protected renderUpdateChip(): void {
         const update = this.backendUpdate;
         this.updateChip.hidden = !update;
         if (!update || this.backendUpdating) {
+            if (!update) {
+                this.updateHoverCard.hide();
+            }
             return;
         }
         this.updateChip.disabled = false;
         this.updateChip.setAttribute('aria-busy', 'false');
-        this.updateChip.textContent = nls.localize('qaap/sessionsSidebar/backendUpdateChip', 'Update now');
+        this.updateChip.classList.remove('theia-mod-busy');
+        this.updateChipIcon.classList.remove('theia-mod-spin');
+        this.updateChipBadge.hidden = false;
         this.updateChip.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/backendUpdateAria', 'Update Qaap now'));
-        this.updateChip.title = this.backendUpdateTooltip(update);
+        this.syncUpdateChipTitle(this.backendUpdateTooltip(update));
+        this.updateHoverCard.refresh();
     }
 
-    /** Chip while the update is sent: disabled and labelled, until the page reloads. */
+    /** Button while the update is sent: disabled, spinning and busy, until the page reloads. */
     protected renderUpdatingChip(): void {
         this.updateChip.hidden = false;
         this.updateChip.disabled = true;
         this.updateChip.setAttribute('aria-busy', 'true');
-        this.updateChip.textContent = nls.localize('qaap/sessionsSidebar/backendUpdating', 'Updating…');
+        this.updateChip.classList.add('theia-mod-busy');
+        this.updateChipIcon.classList.add('theia-mod-spin');
+        this.updateChipBadge.hidden = true;
         this.updateChip.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/backendUpdatingAria', 'Updating Qaap'));
+        this.syncUpdateChipTitle(nls.localize('qaap/sessionsSidebar/backendUpdating', 'Updating…'));
+        this.updateHoverCard.refresh();
+    }
+
+    /** Native tooltip only where the hover card is not shown (touch, narrow layouts). */
+    protected syncUpdateChipTitle(title: string): void {
+        if (isQaapUpdateHoverCardSupported()) {
+            this.updateChip.removeAttribute('title');
+        } else {
+            this.updateChip.title = title;
+        }
+    }
+
+    /** DEV PREVIEW ONLY: the fake update of {@link QAAP_DEV_PREVIEW_BACKEND_UPDATE_KEY}, when that key is set. */
+    protected devPreviewBackendUpdate(): QaapTenantBackendUpdate | undefined {
+        try {
+            return globalThis.localStorage?.getItem(QAAP_DEV_PREVIEW_BACKEND_UPDATE_KEY) === '1' ? QAAP_DEV_PREVIEW_BACKEND_UPDATE : undefined;
+        } catch {
+            return undefined;
+        }
     }
 
     protected backendUpdateTooltip(update: QaapTenantBackendUpdate): string {
@@ -636,6 +704,12 @@ export class MobileWorkHubSessionsSidebar {
      * state). Silent on failure: the sidebar works without the chip.
      */
     protected async loadBackendUpdateStatus(): Promise<void> {
+        const preview = this.devPreviewBackendUpdate();
+        if (preview) {
+            this.backendUpdate = preview;
+            this.renderUpdateChip();
+            return;
+        }
         try {
             const update = await this.tenantUpdate.readBackendUpdate();
             this.backendUpdate = update?.updatePending ? update : undefined;
@@ -654,6 +728,11 @@ export class MobileWorkHubSessionsSidebar {
      */
     protected async runBackendUpdate(): Promise<void> {
         if (this.backendUpdating || !this.backendUpdate) {
+            return;
+        }
+        if (this.backendUpdate === QAAP_DEV_PREVIEW_BACKEND_UPDATE) {
+            // DEV PREVIEW ONLY: never apply the fake update.
+            console.info('[qaap] dev preview: "Update now" clicked; nothing is applied.');
             return;
         }
         const started = this.tenantUpdate.onDidStartApplying(() => {
@@ -1116,11 +1195,21 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     protected onKeyDown(event: KeyboardEvent): void {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            this.hide();
+        if (event.key !== 'Escape') {
+            return;
         }
+        if (isDesktopSessionsSidebarLayout()) {
+            // The docked desktop sidebar is persistent chrome: Escape only leaves Settings, it never collapses it.
+            if (this.sidebarMode === 'settings' && !event.defaultPrevented) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.settingsOptions?.onBack();
+            }
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        this.hide();
     }
 
     protected installDesktopResize(): void {

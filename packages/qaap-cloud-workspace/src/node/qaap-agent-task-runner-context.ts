@@ -13,6 +13,8 @@
 // `import type` throughout to avoid a runtime import cycle with the extracted modules (all of which
 // are imported back into `qaap-agent-task-runner.ts`).
 
+import type { QaapDelegationWiring } from './qaap-agent-delegation-launch';
+import type { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { Emitter } from '@theia/core/lib/common/event';
 import type { PreferenceService } from '@theia/core/lib/common/preferences';
@@ -119,6 +121,8 @@ export interface QaapAgentTaskRunnerContext {
     readonly queuedApprovalTimers: Map<string, Map<string, NodeJS.Timeout>>;
     readonly qaiqStdioTasks: Set<string>;
     readonly detectedAgents: Map<string, AgentCandidate>;
+    /** Values of the Settings → Harness environment variables (desktop app); absent in tests. */
+    readonly harnessEnvSecrets?: QaapHarnessEnvSecretStore;
     readonly helperTokens: Map<string, string>;
     readonly projectNameCache: Map<string, string>;
     readonly projectInfoCache: Map<string, string | undefined>;
@@ -166,7 +170,10 @@ export interface QaapAgentTaskRunnerContext {
     resolveQaiqBin(): string | undefined;
     detectQaiqAgent(): void;
     detectCodexAgent(): void;
-    readCodexHelp(): string;
+    /** Codex help text already probed for the current binary (`''` without a trusted codex), else `undefined`. */
+    cachedCodexHelp(): string | undefined;
+    /** Probes the codex help text without blocking; resolves `''` when the probe fails. */
+    probeCodexHelp(): Promise<string>;
     isQaiqRunner(agentId: string | undefined, command: string): boolean;
     resolveTaskAgentId(task: QaapAgentTask): string;
     readCustomAgents(): AgentCandidate[];
@@ -182,6 +189,8 @@ export interface QaapAgentTaskRunnerContext {
     normalizeAgentId(token: string | undefined): string | undefined;
     normalizeMentionToken(token: string): string | undefined;
     probeAgentBinOnce(agentId: string, resolveBin: () => string | undefined): boolean;
+    /** Whether an owner-less agent CLI may run as the backend itself (no privilege drop applies); optional for partial test doubles. */
+    mayRunOwnerlessAgentCliAsBackend?(): boolean;
     resolveProjectName(cwd: string): string;
 
     // ─── Concurrency / queue ────────────────────────────────────────────────
@@ -249,6 +258,10 @@ export interface QaapAgentTaskRunnerContext {
     reservedDevPreviewPort?(task: QaapAgentTask): number | undefined;
     resolveQaiqProviderFlagsFromEnv(env: NodeJS.ProcessEnv): string;
     assertQaiqConfigured(agentId: string, ownerLogin?: string, agentModel?: QaapCreateAgentTaskQaiqModel): void;
+    /** Refuses a Pro model whose harness the owner is not signed in to, before any process spawns. */
+    assertAgentModelAccess(agentId: string, ownerLogin?: string, agentModel?: QaapCreateAgentTaskQaiqModel): void;
+    /** Gives an in-flight sign-in probe up to `budgetMs` to answer (never rejects). */
+    awaitAgentSessionSettled(agentId: string, ownerLogin?: string, budgetMs?: number): Promise<void>;
     applyTemplate(template: string, prompt: string, vars?: Record<string, string>): string;
     applyTemplateWithoutPrompt(template: string, vars?: Record<string, string>): string;
     shellQuote(value: string): string;
@@ -283,7 +296,8 @@ export interface QaapAgentTaskRunnerContext {
     reviewSuccessfulAgentTask(task: QaapAgentTask, verification: QaapAgentTaskVerification | undefined): Promise<QaapAgentTaskReview | undefined>;
     resolveReviewerCandidates(task: QaapAgentTask): string[];
     hasEditedFilesForVerification(task: QaapAgentTask, env: NodeJS.ProcessEnv): Promise<boolean>;
-    captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'sensitiveBaselineHashes'>;
+    captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'>;
+    listCommittedPathsSinceBaseline(task: Pick<QaapAgentTask, 'cwd' | 'worktreeBaselineHead'>): readonly string[] | undefined;
     changedSensitiveFiles(task: QaapAgentTask): string[];
     restoreBaselineSensitiveFiles(task: QaapAgentTask): string[];
     captureWorktreeStatus(cwd: string): string | undefined;
@@ -357,6 +371,8 @@ export interface QaapAgentTaskRunnerContext {
     acquireTaskSandbox?(task: QaapAgentTask): Promise<void>;
     /** Release a sandbox acquired for a task that was stopped before its agent could spawn. */
     releaseTaskSandbox?(taskId: string): void;
+    /** Agents of this backend run inside a per-task sandbox container (QAAP_TASK_SANDBOX on, supported, not container-per-tenant). */
+    runsInTaskSandbox?(): boolean;
     /** The live task sandbox an agent started at `cwd` runs in, if any (after {@link acquireTaskSandbox}). */
     agentSandboxFor?(cwd: string): QaapTaskSandbox | undefined;
     buildChildEnv(task: QaapAgentTask): NodeJS.ProcessEnv;
@@ -365,6 +381,8 @@ export interface QaapAgentTaskRunnerContext {
     applyProviderPreferenceEnv(env: NodeJS.ProcessEnv, ownerLogin?: string): void;
     stripSharedProviderEnv(env: NodeJS.ProcessEnv, ownerLogin: string | undefined): void;
     readUserSettingsFromDisk(ownerLogin?: string): Record<string, unknown>;
+    /** Settings keys whose sealed value this backend cannot open (names only). */
+    listUnreadableSealedSettings?(ownerLogin?: string): readonly string[];
     preferenceReaderForOwner(ownerLogin?: string): QaapPreferenceReader;
     applyOpenRouterOpenAiCompatEnv(env: NodeJS.ProcessEnv): void;
     applyNvidiaOpenAiCompatEnv(env: NodeJS.ProcessEnv): void;
@@ -385,5 +403,34 @@ export interface QaapAgentTaskRunnerContext {
     isToolGateArmed(taskId: string): boolean;
     /** Whether this backend runs the tool gate at all (token service and helper URL present). */
     toolGateWired(): boolean;
-    applyToolGateEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command'>): void;
+    applyToolGateEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command'>, options?: { readonly acpBridge?: boolean }): void;
+    /** Issues a parent turn's delegation credentials; what the spawn needs to wire the delegation MCP server, or undefined. */
+    applyAgentDelegationEnv?(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>,
+    ): QaapDelegationWiring | undefined;
+    /** Whether turns of `agentId` get the agent preview tools (picks the preview prompt block). */
+    agentPreviewToolsAvailable?(agentId: string): boolean;
+    /** Transport carrying agent preview tools (`mcp`, `cli`, or `none`). */
+    agentPreviewToolsTransport?(agentId: string): import('@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol').QaapAgentPreviewTransport;
+    /** Issues preview-only credentials for harnesses using the `qaaq-preview` CLI fallback. */
+    applyAgentPreviewCliEnv?(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>,
+        options?: { readonly fallback?: boolean },
+    ): { readonly url: string; readonly token: string } | undefined;
+    /** Whether turns get the sealed `qaaq-git` CLI (adds `qaaq-git` guidance to the prompt). */
+    agentGitCliAvailable?(): boolean;
+    /** Issues sealed-git CLI credentials (`qaaq-git`) for non-read-only agent turns. */
+    applyAgentGitCliEnv?(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
+    ): { readonly url: string; readonly token: string } | undefined;
+    /** Whether turns get the `qaaq-bg` background-job CLI (adds `qaaq-bg` guidance to the prompt). */
+    agentBgCliAvailable?(cwd?: string): boolean;
+    /** Issues background-job CLI credentials (`qaaq-bg`) for non-read-only agent turns (host or sandbox with `sharedRoot`). */
+    applyAgentBgCliEnv?(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
+    ): { readonly url: string; readonly token: string } | undefined;
 }

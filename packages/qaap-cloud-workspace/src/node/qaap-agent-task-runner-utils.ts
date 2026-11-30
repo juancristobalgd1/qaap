@@ -6,7 +6,7 @@
 // Pure utility helpers extracted from QaapAgentTaskRunner.
 // These functions operate only on their parameters and do not access instance state.
 
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -22,8 +22,10 @@ import {
 import type { QaapQaiqPendingControlRequest } from '../common/qaap-qaiq-stdio-approvals';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import { diffSensitiveFiles, hashSensitiveFiles } from './qaap-sensitive-files';
-import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable } from './qaap-trusted-executable';
+import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTrustedSystemExecutable } from './qaap-trusted-executable';
 import { childProcessEnv } from './qaap-child-process-env';
+import { NICE_COMMAND_NOT_EXECUTABLE, NICE_COMMAND_NOT_FOUND, withLowCpuPriority, withSelfEnforcedDeadline } from './qaap-exec-file-group';
+import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 
 // ─── Constants (re-exported for the helpers) ─────────────────────────────────
 
@@ -45,37 +47,221 @@ export interface QaapAgentStdinPrompt {
 const CODEX_HELP_PROBE_TIMEOUT_MS = 5_000;
 
 /**
- * Top-level and `exec` help text of the trusted codex, or `''` when the probe fails. Callers treat `''`
- * as "unknown" and fall back to the modern codex defaults (see resolveQaapCodexTemplate).
+ * Runs one help command and resolves its stdout and stderr; never rejects (a failed run resolves what it printed).
+ * With an `identity` the command runs as that uid/gid (the agent uid of a backend that drops privileges).
  */
-export function readCodexHelp(env: NodeJS.ProcessEnv = process.env): string {
-    // Only a codex the backend uid trusts may run here (never a tenant-installed one as root).
-    const codex = resolveTrustedExecutable('codex', env);
-    if (!codex) {
-        return '';
+export type QaapCodexHelpCommandRunner = (
+    file: string,
+    args: readonly string[],
+    env: NodeJS.ProcessEnv,
+    identity?: AgentPromptOwner,
+) => Promise<string>;
+
+/** The `execFile` call one codex help command makes: argv and the options that decide who runs it. */
+export interface QaapCodexHelpProbeInvocation {
+    readonly file: string;
+    readonly args: string[];
+    readonly options: {
+        readonly timeout: number;
+        readonly cwd?: string;
+        readonly uid?: number;
+        readonly gid?: number;
+    };
+}
+
+/**
+ * Builds the codex help invocation. Without an `identity` (desktop, local, or a backend that does not drop
+ * privileges) it is `nice codex …` as this process, exactly as before. With one, the release gate forbids a
+ * named agent CLI under the backend uid (`LEAK:agent-uid:codex`, deploy of 90c063d): `nice` is spawned with
+ * the agent uid/gid, so the codex it execs runs as the agent too. The backend cannot signal that uid
+ * (no CAP_KILL), so coreutils `timeout`, running as the agent, enforces the deadline; `execFile`'s own timeout
+ * is only a later backstop. The dropped process starts in `/`, a cwd the agent can always enter.
+ */
+export function buildQaapCodexHelpProbeInvocation(file: string, args: readonly string[], identity?: AgentPromptOwner): QaapCodexHelpProbeInvocation {
+    if (!identity || process.platform === 'win32') {
+        // Background work: below the backend's event loop for the tenant's single CPU (see withLowCpuPriority).
+        const asBackend = withLowCpuPriority(file, args);
+        return { file: asBackend.file, args: asBackend.args, options: { timeout: CODEX_HELP_PROBE_TIMEOUT_MS } };
     }
+    const deadline = withSelfEnforcedDeadline(file, args, CODEX_HELP_PROBE_TIMEOUT_MS);
+    const command = withLowCpuPriority(deadline.file, deadline.args);
+    return {
+        file: command.file,
+        args: command.args,
+        options: {
+            timeout: CODEX_HELP_PROBE_TIMEOUT_MS + CODEX_HELP_PROBE_BACKSTOP_MS,
+            cwd: '/',
+            uid: identity.uid,
+            gid: identity.gid ?? identity.uid,
+        },
+    };
+}
+
+/** Extra wait past the agent-side `timeout` (which escalates to SIGKILL 2 s after its deadline). */
+const CODEX_HELP_PROBE_BACKSTOP_MS = 3_000;
+
+const runCodexHelpCommand: QaapCodexHelpCommandRunner = (file, args, env, identity) => new Promise<string>(resolve => {
     try {
-        const topLevel = spawnSync(codex, ['--help'], {
+        const command = buildQaapCodexHelpProbeInvocation(file, args, identity);
+        execFile(command.file, command.args, {
+            ...command.options,
             encoding: 'utf8',
-            timeout: CODEX_HELP_PROBE_TIMEOUT_MS,
             killSignal: 'SIGTERM',
             windowsHide: true,
             env: childProcessEnv(env),
+        }, (error, stdout, stderr) => {
+            // A wrapper (`nice`, `timeout`) could not start codex (127/126), or direct spawn failed: answer empty, never `"\n"`.
+            const status = (error as { code?: unknown } | null)?.code;
+            const notStarted = command.file !== file && (status === NICE_COMMAND_NOT_FOUND || status === NICE_COMMAND_NOT_EXECUTABLE);
+            const out = stdout || '';
+            const err = stderr || '';
+            resolve(notStarted || (!out && !err) ? '' : `${out}\n${err}`);
         });
-        const topLevelHelp = `${topLevel.stdout || ''}\n${topLevel.stderr || ''}`;
+    } catch {
+        resolve('');
+    }
+});
+
+/** How an owner-less agent CLI run may happen; `undefined`: it must not run as a process of this backend. */
+export type QaapOwnerlessAgentRunAs = { readonly env: NodeJS.ProcessEnv; readonly identity?: AgentPromptOwner } | undefined;
+
+/**
+ * Who runs an owner-less agent CLI (boot probes such as `codex --help`, backend-level model listings and sign-in
+ * checks), given how this backend spawns agents. The release gate blocks any named agent CLI under the backend
+ * uid (`LEAK:agent-uid:codex`, deploy of 90c063d). `undefined` means "do not run it here at all" and the caller
+ * answers its safe or curated value:
+ * - container isolation: agents run inside tenant workers, never as a process of this backend;
+ * - the agent identity cannot be resolved (a misconfigured hosted drop fails closed).
+ * When agents run as another uid it runs as that uid, with the agent HOME overlay; otherwise (desktop, local,
+ * non-root backend) it runs as this process with `env` unchanged.
+ */
+export function resolveQaapOwnerlessAgentRunAs(options: {
+    readonly env: NodeJS.ProcessEnv;
+    readonly containerIsolation: boolean;
+    readonly resolveIdentity: () => { uid?: number; gid?: number };
+    readonly homeOverlay: () => NodeJS.ProcessEnv;
+    readonly currentUid: number | undefined;
+}): QaapOwnerlessAgentRunAs {
+    if (options.containerIsolation) {
+        return undefined;
+    }
+    let identity: { uid?: number; gid?: number };
+    try {
+        identity = options.resolveIdentity();
+    } catch {
+        return undefined;
+    }
+    if (identity.uid === undefined || identity.uid === options.currentUid) {
+        return { env: options.env };
+    }
+    let overlay: NodeJS.ProcessEnv = {};
+    try {
+        overlay = options.homeOverlay();
+    } catch {
+        // Without the agent HOME it still runs as the agent uid.
+    }
+    return { env: { ...options.env, ...overlay }, identity: { uid: identity.uid, gid: identity.gid ?? identity.uid } };
+}
+
+/**
+ * argv of an owner-less agent CLI run under {@link QaapOwnerlessAgentRunAs}: unchanged as this process; with an
+ * identity `setpriv` (absolute, root-owned) drops to the agent uid/gid and coreutils `timeout`, running as the
+ * agent, enforces `deadlineMs` (the backend cannot signal that uid). The dropped process starts in `/`.
+ * `undefined` (do not run) when it must not run here, or when no trusted `setpriv` exists to drop with.
+ */
+export function buildQaapOwnerlessAgentInvocation(
+    file: string,
+    args: readonly string[],
+    runAs: QaapOwnerlessAgentRunAs,
+    deadlineMs: number,
+    resolveSetpriv: () => string | undefined = () => resolveTrustedSystemExecutable('setpriv'),
+): { readonly file: string; readonly args: string[]; readonly cwd?: string } | undefined {
+    if (!runAs) {
+        return undefined;
+    }
+    if (!runAs.identity) {
+        return { file, args: [...args] };
+    }
+    const setpriv = resolveSetpriv();
+    if (!setpriv) {
+        return undefined;
+    }
+    const deadline = withSelfEnforcedDeadline(file, args, deadlineMs);
+    const { uid, gid } = runAs.identity;
+    return {
+        file: setpriv,
+        args: ['--reuid', String(uid), '--regid', String(gid ?? uid), '--clear-groups', '--', deadline.file, ...deadline.args],
+        cwd: '/',
+    };
+}
+
+/**
+ * Top-level and `exec` help text of the trusted codex, read without blocking the event loop and kept per
+ * codex binary (path, size and mtime), so re-detecting agents does not run codex again until it changes.
+ *
+ * The probe used `spawnSync` twice (up to 5 s each): on a 1-CPU tenant `codex --help` took 5.4 s of
+ * event-loop time at boot and re-ran on every agent catalog refresh, inside the 11.7 s cold-start stall
+ * QA saw on staging (24 Nov 2026). `''` means "unknown"; callers fall back to the modern codex defaults
+ * (see resolveQaapCodexTemplate), as they already did when the synchronous probe timed out.
+ */
+export class QaapCodexHelpProbe {
+
+    protected readonly results = new Map<string, string>();
+    protected readonly inFlight = new Map<string, Promise<string>>();
+
+    constructor(protected readonly runCommand: QaapCodexHelpCommandRunner = runCodexHelpCommand) { }
+
+    /** Help text of the current codex when it was already probed, `''` without a trusted codex, else `undefined`. */
+    cached(env: NodeJS.ProcessEnv = process.env): string | undefined {
+        const binary = this.resolveBinary(env);
+        return binary ? this.results.get(binary.key) : '';
+    }
+
+    /** Probes the current codex once per binary; concurrent calls share the same run. */
+    probe(env: NodeJS.ProcessEnv = process.env, identity?: AgentPromptOwner): Promise<string> {
+        const binary = this.resolveBinary(env);
+        if (!binary) {
+            return Promise.resolve('');
+        }
+        const done = this.results.get(binary.key);
+        if (done !== undefined) {
+            return Promise.resolve(done);
+        }
+        const running = this.inFlight.get(binary.key);
+        if (running) {
+            return running;
+        }
+        const run = this.readHelp(binary.path, env, identity)
+            .catch(() => '')
+            .then(help => {
+                this.results.set(binary.key, help);
+                this.inFlight.delete(binary.key);
+                return help;
+            });
+        this.inFlight.set(binary.key, run);
+        return run;
+    }
+
+    protected async readHelp(codex: string, env: NodeJS.ProcessEnv, identity?: AgentPromptOwner): Promise<string> {
+        const topLevelHelp = await this.runCommand(codex, ['--help'], env, identity);
         if (!/\bcodex\s+exec\b|^\s+exec\b/m.test(topLevelHelp)) {
             return topLevelHelp;
         }
-        const execCommand = spawnSync(codex, ['exec', '--help'], {
-            encoding: 'utf8',
-            timeout: CODEX_HELP_PROBE_TIMEOUT_MS,
-            killSignal: 'SIGTERM',
-            windowsHide: true,
-            env: childProcessEnv(env),
-        });
-        return `${topLevelHelp}\n${execCommand.stdout || ''}\n${execCommand.stderr || ''}`;
-    } catch {
-        return '';
+        return `${topLevelHelp}\n${await this.runCommand(codex, ['exec', '--help'], env, identity)}`;
+    }
+
+    /** Only a codex the backend uid trusts may run here (never a tenant-installed one as root). */
+    protected resolveBinary(env: NodeJS.ProcessEnv): { readonly path: string; readonly key: string } | undefined {
+        const codex = resolveTrustedExecutable('codex', env);
+        if (!codex) {
+            return undefined;
+        }
+        try {
+            const stat = fs.statSync(codex);
+            return { path: codex, key: `${codex}\0${stat.size}\0${stat.mtimeMs}` };
+        } catch {
+            return { path: codex, key: codex };
+        }
     }
 }
 
@@ -195,52 +381,57 @@ export type QaapAgentPromptPlaceholder = 'omit' | 'omit-flag' | 'dash';
 
 export type QaapAgentPromptTransport =
     | { readonly kind: 'argv' }
+    /**
+     * Argv, with a size guard ({@link planArgvPrompt}). Only agy uses it: agy 1.5.9 ignores stdin in text mode
+     * (`printf ... | agy -p -` never sees the prompt; `agy -p '<text>'` does), and it has no prompt-file flag.
+     */
+    | { readonly kind: 'argv-prompt' }
     | { readonly kind: 'plain-stdin'; readonly placeholder: QaapAgentPromptPlaceholder }
     | { readonly kind: 'prompt-file'; readonly flag: '--prompt-file' };
 
-const STDIN_OMIT_IDS = new Set(['cursor', 'claude', 'qaiq', 'openclaude', 'opencode', 'qwen', 'pi']);
-const STDIN_OMIT_FLAG_IDS = new Set(['copilot']);
-const STDIN_DASH_IDS = new Set(['codex', 'kimi', 'goose', 'hermes', 'openclaw']);
+/** Largest prompt passed as one argv string on POSIX: Linux caps a single argument at MAX_ARG_STRLEN (128 KiB). */
+export const AGENT_ARGV_PROMPT_LIMIT_POSIX_BYTES = 96 * 1024;
+/** Largest prompt passed as one argv string on Windows, where cmd.exe caps the whole line near 8191 characters. */
+export const AGENT_ARGV_PROMPT_LIMIT_WIN32_CHARS = 24_000;
+
+export interface ArgvPromptPlan {
+    /** The text placed in argv: the prompt itself, or a short instruction that points at {@link promptTempDir}. */
+    readonly prompt: string;
+    /** Private temp dir holding the full prompt; the caller removes it when the task settles. */
+    readonly promptTempDir?: string;
+}
+
+/**
+ * Prompt text for an argv-only harness. Within the limit the prompt goes through unchanged. Over it the full
+ * prompt is written to a private file and argv carries a short instruction to read that file. Never truncates.
+ */
+export function planArgvPrompt(prompt: string, owner?: AgentPromptOwner): ArgvPromptPlan {
+    const win32 = process.platform === 'win32';
+    const size = win32 ? prompt.length : Buffer.byteLength(prompt, 'utf8');
+    const limit = win32 ? AGENT_ARGV_PROMPT_LIMIT_WIN32_CHARS : AGENT_ARGV_PROMPT_LIMIT_POSIX_BYTES;
+    if (size <= limit) {
+        return { prompt };
+    }
+    const written = writeAgentPromptFile(prompt, owner);
+    return {
+        prompt: `Read the file at ${written.file} and follow the instructions it contains exactly; it is the user's full message.`,
+        promptTempDir: written.dir,
+    };
+}
 
 /**
  * Windows `cmd.exe` dies at ~8191 characters ("La línea de comandos es demasiado larga")
  * when the full Qaap context is inlined as `{prompt}`. Prefer stdin, or `--prompt-file`
  * for CLIs that refuse piped input (Grok).
+ *
+ * The per-harness rules live in the harness adapters (`harness/legacy/*`); this keeps the entry point
+ * stable for callers that only have an id and a detected CLI.
  */
 export function resolveAgentPromptTransport(
     agentId: string | undefined,
     detected?: { readonly id?: string; readonly bin?: string; readonly template?: string },
 ): QaapAgentPromptTransport {
-    const id = (agentId ?? detected?.id ?? '').trim().toLowerCase();
-    const bin = detected?.bin?.trim().toLowerCase();
-    if (id === 'cursor' || bin === 'cursor-agent' || bin === 'agent') {
-        return { kind: 'plain-stdin', placeholder: 'omit' };
-    }
-    if (id === 'grok' || bin === 'grok') {
-        return { kind: 'prompt-file', flag: '--prompt-file' };
-    }
-    if (id === 'antigravity' || bin === 'gemini' || bin === 'agy' || bin === 'antigravity') {
-        return bin === 'gemini'
-            ? { kind: 'plain-stdin', placeholder: 'omit-flag' }
-            : { kind: 'plain-stdin', placeholder: 'dash' };
-    }
-    if (STDIN_OMIT_IDS.has(id)) {
-        return { kind: 'plain-stdin', placeholder: 'omit' };
-    }
-    if (STDIN_OMIT_FLAG_IDS.has(id) || bin === 'copilot') {
-        return { kind: 'plain-stdin', placeholder: 'omit-flag' };
-    }
-    if (STDIN_DASH_IDS.has(id)) {
-        return { kind: 'plain-stdin', placeholder: 'dash' };
-    }
-    const template = detected?.template ?? '';
-    if (template.includes('{prompt}')) {
-        if (/(?:-p|--prompt|--single|-t|-q|--message|--text)\s+\{prompt\}/.test(template)) {
-            return { kind: 'plain-stdin', placeholder: 'dash' };
-        }
-        return { kind: 'plain-stdin', placeholder: 'omit' };
-    }
-    return { kind: 'argv' };
+    return QAAP_HARNESS_ADAPTER_REGISTRY.resolvePromptTransport(agentId, detected);
 }
 
 export function applyTemplateForPromptTransport(
@@ -248,7 +439,7 @@ export function applyTemplateForPromptTransport(
     transport: QaapAgentPromptTransport,
     vars: Record<string, string> = {},
 ): string {
-    if (transport.kind === 'argv') {
+    if (transport.kind === 'argv' || transport.kind === 'argv-prompt') {
         return applyTemplateVars(template, vars);
     }
     if (transport.kind === 'plain-stdin' && transport.placeholder === 'dash') {
@@ -279,6 +470,13 @@ export function buildPromptTransportCommand(
     const transport = resolveAgentPromptTransport(agentId, detected);
     if (transport.kind === 'argv') {
         return { command: applyTemplate(template, prompt, vars) };
+    }
+    if (transport.kind === 'argv-prompt') {
+        const planned = planArgvPrompt(prompt, owner);
+        return {
+            command: applyTemplate(template, planned.prompt, vars),
+            ...(planned.promptTempDir ? { promptTempDir: planned.promptTempDir } : {}),
+        };
     }
     let command = applyTemplateForPromptTransport(template, transport, vars);
     if (transport.kind === 'prompt-file') {
@@ -336,7 +534,7 @@ export const AGENT_PROMPT_WRITE_SCRIPT = [
     "const i=JSON.parse(fs.readFileSync(0,'utf8'));",
     'try{',
     'fs.mkdirSync(i.dir,{mode:0o700});',
-    "const fd=fs.openSync(i.file,'wx',0o600);",
+    "const fd=fs.openSync(i.file,'wx',typeof i.mode==='number'?i.mode:0o600);",
     "try{const b=Buffer.from(i.text,'utf8');let o=0;while(o<b.length){o+=fs.writeSync(fd,b,o,b.length-o);}}finally{fs.closeSync(fd);}",
     '}catch(e){process.stderr.write(String(e&&e.message));process.exit(1);}',
 ].join('');
@@ -354,12 +552,21 @@ export const AGENT_PROMPT_REMOVE_SCRIPT = [
  * `owner` the dir and file are created AS that uid, so the agent can read them; nothing is world-readable.
  * Fails closed: if the agent side cannot write the file, this throws and the prompt is not written by root.
  */
-export function writeAgentPromptFile(text: string, owner?: AgentPromptOwner): { readonly file: string; readonly dir: string } {
+export function writeAgentPromptFile(
+    text: string,
+    owner?: AgentPromptOwner,
+    options: { readonly fileName?: string; readonly dirPrefix?: string; readonly baseDir?: string; readonly mode?: number } = {},
+): { readonly file: string; readonly dir: string } {
+    const fileName = options.fileName ?? 'prompt.txt';
+    const baseDir = options.baseDir ?? os.tmpdir();
+    const mode = options.mode ?? 0o600;
+    // The prefix always starts with `qaap-agent-prompt-`: removeAgentPromptTempDir only removes such dirs.
+    const dirPrefix = `qaap-agent-prompt-${options.dirPrefix ?? ''}`;
     const currentUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
     if (owner && owner.uid !== currentUid) {
-        const dir = path.join(os.tmpdir(), `qaap-agent-prompt-${randomBytes(16).toString('hex')}`);
-        const file = path.join(dir, 'prompt.txt');
-        if (!agentPromptOwnerRunner.run(owner, AGENT_PROMPT_WRITE_SCRIPT, { dir, file, text })) {
+        const dir = path.join(baseDir, `${dirPrefix}${randomBytes(16).toString('hex')}`);
+        const file = path.join(dir, fileName);
+        if (!agentPromptOwnerRunner.run(owner, AGENT_PROMPT_WRITE_SCRIPT, { dir, file, text, mode })) {
             throw new Error(`Could not write the agent prompt file as uid ${owner.uid}.`);
         }
         const stat = fs.lstatSync(dir);
@@ -369,9 +576,9 @@ export function writeAgentPromptFile(text: string, owner?: AgentPromptOwner): { 
         promptDirOwners.set(dir, owner);
         return { file, dir };
     }
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-agent-prompt-'));
-    const file = path.join(dir, 'prompt.txt');
-    fs.writeFileSync(file, text, 'utf8');
+    const dir = fs.mkdtempSync(path.join(baseDir, dirPrefix));
+    const file = path.join(dir, fileName);
+    fs.writeFileSync(file, text, { encoding: 'utf8', mode, flag: 'wx' });
     return { file, dir };
 }
 

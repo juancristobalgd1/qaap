@@ -98,7 +98,11 @@ export class MobileProjectsInboxPrUi {
         const repoKeys = githubRepoKeysForProjects(projects);
         try {
             const config = await fetchQaapAuthConfig().catch(() => ({ skipAuth: false, githubOAuth: false }));
-            if (config.skipAuth) {
+            // Skip-auth has no GitHub session, except on the desktop app with the user's own credential (gh,
+            // GH_TOKEN): the backend then serves the same pull requests as the sidebar's search.
+            const skipAuthSession = config.skipAuth ? await fetchQaapAuthSession().catch(() => undefined) : undefined;
+            const desktopGithubLogin = skipAuthSession?.signedIn ? skipAuthSession.githubCredential?.user?.login : undefined;
+            if (config.skipAuth && !desktopGithubLogin) {
                 this.host.inboxPullRequests = [];
                 this.host.inboxGithubSignedIn = undefined;
                 this.host.inboxGithubLogin = undefined;
@@ -106,11 +110,15 @@ export class MobileProjectsInboxPrUi {
             }
             if (repoKeys.length === 0) {
                 this.host.inboxPullRequests = [];
-                this.host.inboxGithubSignedIn = undefined;
+                // No project repositories says nothing about GitHub: keep a refusal the pull-request search already
+                // recorded (`false`), or the Pull requests tab shows "No pull requests yet" for an expired session.
+                if (this.host.inboxGithubSignedIn !== false) {
+                    this.host.inboxGithubSignedIn = undefined;
+                }
                 this.host.inboxGithubLogin = undefined;
                 return;
             }
-            const auth = await fetchQaapAuthSession();
+            const auth = skipAuthSession ?? await fetchQaapAuthSession();
             if (generation !== this.host.inboxLoadGeneration || abort.signal.aborted) {
                 return;
             }
@@ -123,16 +131,21 @@ export class MobileProjectsInboxPrUi {
                 this.host.inboxPullRequests = [];
                 return;
             }
-            this.host.inboxGithubSignedIn = true;
-            this.host.inboxGithubLogin = auth.user?.login;
+            // A Qaap session is not a working GitHub token: only the GitHub answer below may clear a recorded refusal.
+            if (this.host.inboxGithubSignedIn !== false) {
+                this.host.inboxGithubSignedIn = true;
+            }
+            this.host.inboxGithubLogin = desktopGithubLogin ?? auth.user?.login;
             const response = await fetchQaapGithubPullRequests(repoKeys);
             if (generation !== this.host.inboxLoadGeneration || abort.signal.aborted) {
                 return;
             }
             if (response.signedIn === false) {
-                if (readQaapSignedIn()) {
-                    clearQaapAuthSession();
-                }
+                // GitHub refused the stored token (expired, revoked, unreadable): the inbox offers to reconnect GitHub,
+                // but the Qaap session stays. /auth/session (checked above) still says signed in, so clearing it here
+                // made the next project sync write it back, and every write and clear fired qaap-auth-session-changed,
+                // which refreshed projects and this inbox again: a full re-render loop several times a second (staging,
+                // 24 Nov 2026).
                 this.host.inboxGithubSignedIn = false;
                 this.host.inboxGithubLogin = undefined;
                 this.host.inboxPullRequests = [];

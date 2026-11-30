@@ -84,4 +84,47 @@ describe('qaap-dev-preview upgrade gate', () => {
         expect(proxied).to.deep.equal([]);
         expect(product).to.have.length(6);
     });
+
+    describe('Socket.IO long-polling requests', () => {
+        function setupRequests(): { server: http.Server; forwarded: string[]; product: string[] } {
+            const forwarded: string[] = [];
+            const product: string[] = [];
+            const ctx = {
+                previewHostLabel: (req: http.IncomingMessage) => req.headers.host?.startsWith('label.') ? 'label' : undefined,
+                portRegistry: {
+                    getByHostLabel: (label: string) => label === 'label' ? record : undefined,
+                    touchPreview: () => undefined,
+                },
+                isIdeListenPort: () => false,
+                forwardHttp: async (req: http.IncomingMessage, _res: http.ServerResponse, port: number, path: string) => {
+                    forwarded.push(`${port}${path}`);
+                },
+            } as unknown as QaapDevPreviewEndpointContext;
+            const server = http.createServer();
+            // Stands in for engine.io, which answers every /socket.io/ request on the `request` event.
+            server.on('request', (req: http.IncomingMessage) => { product.push(`${req.headers.host}${req.url}`); });
+            installPreviewUpgradeGateExtracted(ctx, server);
+            return { server, forwarded, product };
+        }
+
+        const request = (server: http.Server, host: string, url: string): void => {
+            server.emit('request', { headers: { host }, url } as unknown as http.IncomingMessage, {} as http.ServerResponse);
+        };
+
+        it('forwards a preview host\'s /socket.io/ polling to the previewed app, never to this backend\'s Socket.IO', () => {
+            const { server, forwarded, product } = setupRequests();
+            request(server, 'label.qaaq-preview.example', '/socket.io/?EIO=4&transport=polling&t=x');
+            expect(forwarded).to.deep.equal(['3001/socket.io/?EIO=4&transport=polling&t=x']);
+            expect(product).to.deep.equal([]);
+        });
+
+        it('leaves other paths, the IDE\'s own Socket.IO and unknown preview hosts to the listeners', () => {
+            const { server, forwarded, product } = setupRequests();
+            request(server, 'label.qaaq-preview.example', '/app.html');
+            request(server, 'qaaq.dev', '/socket.io/?EIO=4&transport=polling');
+            request(server, 'other.qaaq-preview.example', '/socket.io/?EIO=4&transport=polling');
+            expect(forwarded).to.deep.equal([]);
+            expect(product).to.have.length(3);
+        });
+    });
 });

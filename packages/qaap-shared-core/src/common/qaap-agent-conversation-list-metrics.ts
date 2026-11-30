@@ -149,7 +149,54 @@ export function resolveLastSidebarGitActionKind(
     return undefined;
 }
 
+interface CachedConversationListMetrics {
+    readonly fingerprint: string;
+    readonly metrics: QaapAgentConversationListMetrics;
+}
+
+/** Metrics per conversation messages array; the list re-reads every conversation on each update. */
+const conversationListMetricsCache = new WeakMap<object, CachedConversationListMetrics>();
+
+/**
+ * Cheap fingerprint of the inputs the metrics read: status, message count and, per message, role, time, content
+ * length and the trace/segment counts. Parsing the diff stats from the text is what costs; this is a linear scan
+ * of small fields only.
+ */
+function conversationListMetricsFingerprint(input: QaapAgentConversationListMetricsInput): string {
+    let fingerprint = `${input.status}|${input.messages.length}`;
+    for (const message of input.messages) {
+        fingerprint += `|${message.role}${message.createdAt}:${message.content.length}:${message.traceEvents?.length ?? 0}:${message.segments?.length ?? 0}`;
+        // A tool segment gets its result (where the diff stats are) filled in place, without a new segment.
+        for (const segment of (message.segments ?? []) as ReadonlyArray<{ readonly content?: string; readonly result?: string; readonly args?: string }>) {
+            fingerprint += `,${segment.content?.length ?? 0}.${segment.result?.length ?? 0}.${segment.args?.length ?? 0}`;
+        }
+    }
+    return fingerprint;
+}
+
+/**
+ * Conversation list metrics, memoized per messages array. The same array with an unchanged fingerprint returns the
+ * same object; a new or changed message recomputes. Callers must treat the result as read-only.
+ */
 export function buildConversationListMetrics(
+    input: QaapAgentConversationListMetricsInput,
+): QaapAgentConversationListMetrics {
+    // A streaming turn changes in place (trace events, tool results): only settled conversations are cached, and
+    // they are what makes a list expensive.
+    if (input.status === 'streaming') {
+        return computeConversationListMetrics(input);
+    }
+    const fingerprint = conversationListMetricsFingerprint(input);
+    const cached = conversationListMetricsCache.get(input.messages);
+    if (cached?.fingerprint === fingerprint) {
+        return cached.metrics;
+    }
+    const metrics = computeConversationListMetrics(input);
+    conversationListMetricsCache.set(input.messages, { fingerprint, metrics });
+    return metrics;
+}
+
+function computeConversationListMetrics(
     input: QaapAgentConversationListMetricsInput,
 ): QaapAgentConversationListMetrics {
     const turnMessages = sliceLastTurnMessages(input.messages);
@@ -478,30 +525,32 @@ function findLastUserMessage(
     return undefined;
 }
 
-/** Sums diff stats reported across every agent message in the conversation. */
+/**
+ * Diff stats the agent reported in its latest message that has any. Earlier messages are not summed: each
+ * one reports a snapshot (often a repeated `git diff --stat`), so adding them counts the same lines again.
+ */
 function aggregateDiffStats(
     messages: QaapAgentConversationListMetricsInput['messages'],
 ): Pick<QaapAgentConversationListMetrics, 'linesAdded' | 'linesRemoved'> {
-    let added = 0;
-    let removed = 0;
-    let found = false;
-    for (const message of messages) {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
         if (message.role !== 'agent') {
             continue;
         }
+        let added = 0;
+        let removed = 0;
         for (const text of collectMessageTexts(message)) {
             const parsed = parseDiffStatsFromText(text);
             if (parsed) {
                 added += parsed.added;
                 removed += parsed.removed;
-                found = true;
             }
         }
+        if (added > 0 || removed > 0) {
+            return { linesAdded: added, linesRemoved: removed };
+        }
     }
-    if (!found || (added === 0 && removed === 0)) {
-        return {};
-    }
-    return { linesAdded: added, linesRemoved: removed };
+    return {};
 }
 
 function collectMessageTexts(

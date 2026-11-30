@@ -131,6 +131,8 @@ export class MobileProjectsAgentsHubInlineUi {
     constructor(protected readonly host: MobileProjectsAgentsHubInlineHost) { }
 
     protected agentsHubExecutionHeaderProjectId: string | undefined;
+    /** Conversation the inline tab strip was built for (the idle shell's summary when none is open). */
+    protected agentsHubExecutionHeaderSummaryId: string | undefined;
     /** Last streaming conversation the hub shell rendered — kept on screen if its run is cancelled. */
     protected lastShellStreamingConversationId: string | undefined;
     /** Runs that were live when the user tapped "New task": the idle shell must not adopt them again. */
@@ -205,6 +207,19 @@ export class MobileProjectsAgentsHubInlineUi {
             && this.host.homeMode
             && this.host.hubView === 'tasks'
             && !this.host.agentsHubLegacyInbox;
+    }
+
+    /**
+     * The real conversation open in the inline transcript, with its latest summary, or `undefined` when the
+     * shell shows the idle "new task" composer. Leaving for the IDE keeps it so the way back reopens it.
+     */
+    openInlineConversation(): { project: MobileProjectEntry; summary: QaapAgentConversationSummaryDTO } | undefined {
+        const project = this.host.transcriptOpenProject;
+        const summary = this.host.transcriptOpenSummary;
+        if (!this.host.agentsHubInlineActive || !project || !summary || isAgentsHubIdleConversationSummary(summary)) {
+            return undefined;
+        }
+        return { project, summary: this.host.conversationIndexUi.findSummaryById(summary.id) ?? summary };
     }
 
     resolveAgentsHubShellProject(): MobileProjectEntry | undefined {
@@ -340,14 +355,20 @@ export class MobileProjectsAgentsHubInlineUi {
         this.applyAgentsHubExecutionPanelSizing(executionRoot);
         this.host.agentsHubInlineExecutionRoot = executionRoot;
 
+        const sidebar = this.host.executionSurfaceSidebar;
         if (!this.host.transcriptReviewHost) {
             const surfaces = this.host.transcriptSheetUi.createTranscriptSheetSurfaceHosts();
             this.host.transcriptReviewHost = surfaces.reviewHost;
-            this.host.transcriptPreviewHost = surfaces.previewHost;
-            this.host.transcriptFilesHost = surfaces.filesHost;
-            this.host.transcriptTerminalHost = surfaces.terminalHost;
+            this.host.transcriptPreviewHost = sidebar?.activeHost === this.host.transcriptPreviewHost && this.host.transcriptPreviewHost?.isConnected
+                ? this.host.transcriptPreviewHost
+                : surfaces.previewHost;
+            this.host.transcriptFilesHost = sidebar?.activeHost === this.host.transcriptFilesHost && this.host.transcriptFilesHost?.isConnected
+                ? this.host.transcriptFilesHost
+                : surfaces.filesHost;
+            this.host.transcriptTerminalHost = sidebar?.activeHost === this.host.transcriptTerminalHost && this.host.transcriptTerminalHost?.isConnected
+                ? this.host.transcriptTerminalHost
+                : surfaces.terminalHost;
         }
-        const sidebar = this.host.executionSurfaceSidebar;
         for (const surfaceHost of [
             this.host.transcriptReviewHost!,
             this.host.transcriptPreviewHost!,
@@ -548,6 +569,8 @@ export class MobileProjectsAgentsHubInlineUi {
             this.host.transcriptLastConv = undefined;
         }
         this.host.transcriptLastFingerprint = undefined;
+        this.host.transcriptLiveUi?.stopTranscriptLiveWatch?.();
+        this.host.transcriptLiveUi?.clearTranscriptSemanticProgressClock?.();
         // Repaint only when the inline shell is mounted — ensureAgentsHubExecutionShell then takes
         // its reuse branch (no new root is appended to the scroll host).
         if (this.host.agentsHubInlineExecutionRoot?.isConnected && this.host.agentsHubInlineChatHost?.isConnected) {
@@ -581,9 +604,11 @@ export class MobileProjectsAgentsHubInlineUi {
         const projectChanged = this.agentsHubExecutionHeaderProjectId !== project.id;
         this.agentsHubExecutionHeaderProjectId = project.id;
         const existingStrip = this.host.agentsHubInlineTabStrip;
+        // Reused while it was built for this project and conversation. Was: compared with transcriptOpenSummaryId,
+        // which is unset on the hub's idle shell, so every list render rebuilt the tabs (they flashed).
         if (existingStrip?.isConnected
             && !projectChanged
-            && this.host.transcriptOpenSummaryId === summary.id) {
+            && this.agentsHubExecutionHeaderSummaryId === summary.id) {
             this.host.executionSurfaceTabsUi.refreshExecutionSurfaceTabStripState(existingStrip, activeTab);
             this.host.executionSurfaceTabsUi.restoreActiveExecutionSurface(project, summary);
             this.host.executionSurfaceTabsUi.syncExecutionSurfaceChrome(project);
@@ -593,6 +618,7 @@ export class MobileProjectsAgentsHubInlineUi {
             return;
         }
         const tabStrip = this.host.executionSurfaceTabsUi.buildTranscriptTabStrip(project, summary);
+        this.agentsHubExecutionHeaderSummaryId = summary.id;
         this.host.headerExecutionTabsHost.hidden = false;
         this.host.headerExecutionTabsHost.replaceChildren(tabStrip);
         this.host.agentsHubInlineTabStrip = tabStrip;
@@ -622,6 +648,7 @@ export class MobileProjectsAgentsHubInlineUi {
         this.host.transcriptReviewHost = undefined;
         this.host.transcriptPreviewHost = undefined;
         this.agentsHubExecutionHeaderProjectId = undefined;
+        this.agentsHubExecutionHeaderSummaryId = undefined;
         this.host.disposeTranscriptEmbeddedPreview();
         this.host.transcriptFilesHost = undefined;
         this.host.transcriptTerminalHost = undefined;
@@ -643,17 +670,33 @@ export class MobileProjectsAgentsHubInlineUi {
         this.host.headerFilesMoreHost.replaceChildren();
         this.host.transcriptSurfacesUi.hideHeaderViewModeSwitch();
         this.host.headerViewModeSwitchHost.replaceChildren();
+        const activeSidebarHost = this.host.executionSurfaceSidebar?.activeHost;
+        const preserveHost = (host: HTMLElement | undefined): boolean =>
+            !!host && host === activeSidebarHost && host.isConnected;
         if (this.host.transcriptReviewHost) {
             this.host.transcriptReviewHost.remove();
-            this.host.transcriptPreviewHost?.remove();
-            this.host.transcriptFilesHost?.remove();
-            this.host.transcriptTerminalHost?.remove();
+            if (!preserveHost(this.host.transcriptPreviewHost)) {
+                this.host.transcriptPreviewHost?.remove();
+            }
+            if (!preserveHost(this.host.transcriptFilesHost)) {
+                this.host.transcriptFilesHost?.remove();
+            }
+            if (!preserveHost(this.host.transcriptTerminalHost)) {
+                this.host.transcriptTerminalHost?.remove();
+            }
         }
         this.host.transcriptReviewHost = undefined;
-        this.host.transcriptPreviewHost = undefined;
-        this.host.transcriptFilesHost = undefined;
-        this.host.transcriptTerminalHost = undefined;
+        if (!preserveHost(this.host.transcriptPreviewHost)) {
+            this.host.transcriptPreviewHost = undefined;
+        }
+        if (!preserveHost(this.host.transcriptFilesHost)) {
+            this.host.transcriptFilesHost = undefined;
+        }
+        if (!preserveHost(this.host.transcriptTerminalHost)) {
+            this.host.transcriptTerminalHost = undefined;
+        }
         this.agentsHubExecutionHeaderProjectId = undefined;
+        this.agentsHubExecutionHeaderSummaryId = undefined;
     }
 
     protected isSameInlineTranscriptOpen(
@@ -740,9 +783,11 @@ export class MobileProjectsAgentsHubInlineUi {
             ? this.host.executionSurfaceTabsUi.executionSurfaceTabForProject(project)
             : 'messages';
         if (activeTab === 'messages') {
-            this.host.executionSurfaceTabsUi.setExecutionSurfaceTab(project, 'messages');
+            // Keeps a surface docked in the desktop right panel beside Chat instead of undocking it.
+            this.host.executionSurfaceTabsUi.showMessagesKeepingDock(project);
+        } else {
+            this.host.executionSurfaceTabsUi.showOnlyExecutionSurfaceTab(activeTab);
         }
-        this.host.executionSurfaceTabsUi.showOnlyExecutionSurfaceTab(activeTab);
         this.host.executionSurfaceTabsUi.mountTranscriptSurfaceTab(project, summary, activeTab);
         if (activeTab !== 'messages') {
             // Restoring an idle conversation can select a persisted secondary
@@ -780,6 +825,8 @@ export class MobileProjectsAgentsHubInlineUi {
         this.host.transcriptLastSseDeltaAt = undefined;
         this.host.transcriptOpenSummaryId = undefined;
         this.host.transcriptOpenSummary = undefined;
+        this.host.transcriptOpenProject = project;
+        this.host.transcriptComposerProject = project;
         // The composer must not keep targeting the previous task: a remount or submit before the
         // idle shell re-mounts would otherwise post the new prompt into that old conversation.
         this.host.transcriptComposerSummary = undefined;

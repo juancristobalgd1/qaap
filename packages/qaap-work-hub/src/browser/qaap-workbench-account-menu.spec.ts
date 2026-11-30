@@ -60,6 +60,18 @@ describe('buildQaapAccountMenuEntries', () => {
             expect(found).to.equal(true);
         });
 
+        it('runs the Work Hub command search instead of the IDE palette when provided', async () => {
+            let opened = 0;
+            const hub = buildQaapAccountMenuEntries(true, {
+                workHub: true,
+                openCommandSearch: () => { opened++; },
+            });
+            const palette = hub.find(e => e.kind === 'action' && e.iconClass === 'codicon-terminal-cmd');
+            expect(palette?.commandId).to.equal(undefined);
+            await palette?.run?.();
+            expect(opened).to.equal(1);
+        });
+
         it('omits Settings on the Work Hub menu', () => {
             const hub = buildQaapAccountMenuEntries(true, {
                 workHub: true,
@@ -67,6 +79,30 @@ describe('buildQaapAccountMenuEntries', () => {
             });
             const settings = hub.find(e => e.kind === 'action' && e.label === 'Settings');
             expect(settings).to.equal(undefined);
+        });
+
+        it('offers the Work Hub Settings sheet (with Usage) on the Work Hub menu when openSettings is provided', async () => {
+            let opened = 0;
+            const hub = buildQaapAccountMenuEntries(true, {
+                workHub: true,
+                openBilling: () => undefined,
+                openSettings: () => { opened++; },
+                openUsage: () => { opened += 10; },
+            });
+            expect(hub.filter(e => e.kind === 'action').map(e => e.label)).to.deep.equal([
+                'Command Palette…',
+                'Settings',
+                'Usage',
+                'Billing',
+                'Sign Out',
+            ]);
+            await hub.find(e => e.kind === 'action' && e.label === 'Usage')?.run?.();
+            expect(opened).to.equal(10);
+            opened = 0;
+            const settings = hub.find(e => e.kind === 'action' && e.label === 'Settings');
+            expect(settings?.commandId).to.equal(undefined);
+            await settings?.run?.();
+            expect(opened).to.equal(1);
         });
 
         it('separators only appear between non-empty groups', () => {

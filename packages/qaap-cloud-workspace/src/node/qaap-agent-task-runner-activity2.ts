@@ -196,6 +196,8 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
                 `\n[qaap] ${command} failed, then passed on an identical rerun: treated as a flaky test, not as a failure of this task.\n`,
             ),
             listWorktreeChanges: t => ctx.listWorktreeChanges(t.cwd),
+            listCommittedPathsSinceBaseline: t => ctx.listCommittedPathsSinceBaseline(t),
+            changedSensitiveFiles: t => ctx.changedSensitiveFiles(t),
             revertWorktreeChanges: (t, changes) => revertOutOfScopeChangesExtracted(ctx, t, changes),
             onVerificationPhase: (t, phase) => setTaskVerificationPhaseExtracted(ctx, t.id, phase),
         });

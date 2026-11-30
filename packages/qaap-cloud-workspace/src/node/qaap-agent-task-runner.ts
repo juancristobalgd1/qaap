@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
+import { withSelfEnforcedDeadline } from './qaap-exec-file-group';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
@@ -31,6 +34,7 @@ import {
     type QaapCreateAgentTaskRequest,
     type QaapAgentWarmResult,
     isQaapAgentTaskFinished,
+    resolveTaskAgentModel,
 } from '../common/qaap-agent-task';
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 import { QaapDevPreviewPortRegistry } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-registry';
@@ -51,16 +55,30 @@ import { QaapToolGateService } from './qaap-tool-gate-service';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { applyOpencodeGateEnv, opencodeGatePluginSeeded, usesOpencodeGatePlugin } from './qaap-tool-gate-opencode-adapter';
+import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
 import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
+import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
+import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
+import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
+import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapDelegationMcpConfigFile, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
+
+/** Task fields the delegation wiring reads. */
+type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>;
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { QaapProjectFolderTrustStore, resolveProjectFolderTrustRoot } from './qaap-project-folder-trust-store';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
-import { antigravityBinFor, clearNativeAgentModelCache, invalidateNativeAgentModels, prepareNativeAgentModels, type NativeModelDiscoverySpawner } from './qaap-agent-native-models';
+import { resolveTrustedSystemExecutable } from './qaap-trusted-executable';
+import {
+    antigravityBinFor, clearNativeAgentModelCache, expireNativeAgentModels, invalidateNativeAgentModels, prepareNativeAgentModels,
+    setOwnerlessNativeModelDiscoveryPolicy, type NativeModelDiscoverySpawner,
+} from './qaap-agent-native-models';
 import { fireStopAgentHook } from './qaap-agent-task-runner-hooks';
 import { type QaapAgentReadOnlyEnforcement, } from '../common/qaap-agent-readonly-workspace';
 import { type QaapQaiqPendingControlRequest } from '../common/qaap-qaiq-stdio-approvals';
 import { type QaapEmptyAgentTurnResult } from '../common/qaap-agent-empty-turn';
 import { type QaapQaiqModelBinding } from '../common/qaap-qaiq-model-binding';
+import type { QaapHarnessCredentialRoots } from './qaap-harness-credential-remover';
 import { type QaapNativeModelRoutingTable } from '../common/qaap-agent-native-model-routing';
 import { pickReservedDevPreviewPort } from '../common/qaap-agent-live-preview-port';
 import { QaapWebPushService } from './qaap-web-push-service';
@@ -69,8 +87,13 @@ import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-servi
 import { QaapWorkflowRoutingPolicy } from '../common/qaap-workflow-routing';
 import { QaapAgentHealthTracker } from './qaap-agent-health';
 import { classifyAgentLastTurn, QaapAgentLastTurnStore } from './qaap-agent-last-turn-store';
+import { QaapAgentSessionAttestationStore } from './qaap-agent-session-attestation-store';
+import { QaapAgentProbeQueue } from './qaap-agent-probe-queue';
 import {
-    readCodexHelp as readCodexHelpHelper,
+    QaapCodexHelpProbe,
+    resolveQaapOwnerlessAgentRunAs,
+    buildQaapOwnerlessAgentInvocation,
+    type QaapOwnerlessAgentRunAs,
     isQaiqRunner as isQaiqRunnerHelper,
     isOnPath as isOnPathHelper,
     applyTemplateVars as applyTemplateVarsHelper,
@@ -92,8 +115,8 @@ import {
     noteReadOnlyEnforcement as noteReadOnlyEnforcementHelper,
     changedSensitiveFiles as changedSensitiveFilesHelper,
 } from './qaap-agent-task-runner-utils';
-import { parseCustomAgent as parseCustomAgentHelper, maxConcurrentAgents as maxConcurrentAgentsHelper, maxConcurrentAgentsPerUser as maxConcurrentAgentsPerUserHelper, maxConcurrentAgentsPerRepo as maxConcurrentAgentsPerRepoHelper, buildRepoTree as buildRepoTreeHelper, buildRecentlyChangedFiles as buildRecentlyChangedFilesHelper, readGitStatusSnapshot as readGitStatusSnapshotHelper, captureWorktreeStatus as captureWorktreeStatusHelper, captureWorktreeFingerprint as captureWorktreeFingerprintHelper, resolveVerificationScriptsForCwd as resolveVerificationScriptsForCwdHelper, appendBoundedCommandOutput as appendBoundedCommandOutputHelper, readUserSettingsFromDisk as readUserSettingsFromDiskHelper, preferenceReaderForOwner as preferenceReaderForOwnerHelper, stripSharedProviderEnv as stripSharedProviderEnvHelper, } from './qaap-agent-task-runner-utils2';
-import { QaapGitExecConfigChecker } from './qaap-git-exec-config-checker';
+import { parseCustomAgent as parseCustomAgentHelper, maxConcurrentAgents as maxConcurrentAgentsHelper, maxConcurrentAgentsPerUser as maxConcurrentAgentsPerUserHelper, maxConcurrentAgentsPerRepo as maxConcurrentAgentsPerRepoHelper, buildRepoTree as buildRepoTreeHelper, buildRecentlyChangedFiles as buildRecentlyChangedFilesHelper, readGitStatusSnapshot as readGitStatusSnapshotHelper, captureWorktreeStatus as captureWorktreeStatusHelper, captureWorktreeFingerprint as captureWorktreeFingerprintHelper, resolveVerificationScriptsForCwd as resolveVerificationScriptsForCwdHelper, appendBoundedCommandOutput as appendBoundedCommandOutputHelper, readUserSettingsFromDisk as readUserSettingsFromDiskHelper, listUnreadableSealedUserSettings as listUnreadableSealedUserSettingsHelper, preferenceReaderForOwner as preferenceReaderForOwnerHelper, stripSharedProviderEnv as stripSharedProviderEnvHelper, } from './qaap-agent-task-runner-utils2';
+import { QaapGitExecConfigChecker, type QaapGitExecCheckOptions } from './qaap-git-exec-config-checker';
 import { QaapShellPathContainmentChecker } from './qaap-shell-path-containment-checker';
 import {
     readRelevantFiles as readRelevantFilesHelper,
@@ -104,9 +127,12 @@ import {
     probeAgentConnectionState as probeAgentConnectionStateHelper,
     hasAgentSettingsCredentials as hasAgentSettingsCredentialsHelper,
     resolveAgentConnectionProbe as resolveAgentConnectionProbeHelper,
+    resolveAgentConnectionProbeTimeoutMs,
     recordTaskLatencyMark as recordTaskLatencyMarkHelper,
     stripSignInOnlyAgentApiKeyEnv,
 } from './qaap-agent-task-runner-utils3';
+import { QaapHarnessModelAvailability } from '@theia/qaap-shared-core/lib/common/qaap-harness-model-availability';
+import { assertAgentModelAccessExtracted } from './qaap-agent-sign-in-preflight';
 import { countRunningTasksExtracted, defaultAgentExtracted, defaultAgentFreshExtracted, detailExtracted, detectAgentsExtracted, detectAntigravityAgentExtracted, detectCodexAgentExtracted, detectCursorAgentExtracted, detectQaiqAgentExtracted, drainQueuedTasksExtracted, ensureHelperCliExtracted, helperTokenForOwnerExtracted, initExtracted, listAllGroupedByCwdExtracted, listForCwdExtracted, listModelsForAgentExtracted, listQaiqModelsExtracted, loadHelperTokensExtracted, logDetectedAgentsExtracted, normalizeAgentIdExtracted, ownerAtConcurrencyCapExtracted, persistHelperTokensExtracted, repoAtConcurrencyCapExtracted, readCustomAgentsExtracted, reorderQueuedTaskExtracted, resolveAntigravityBinExtracted, resolveCursorAgentBinExtracted, resolveHelperTokenOwnerExtracted, resolveQaiqBinExtracted, resolveTaskAgentIdExtracted, restoreFromDiskExtracted, restorePersistedIndexExtracted, runningTaskCountForOwnerExtracted, runningTaskCountForRepoExtracted, warmForCwdExtracted } from './qaap-agent-task-runner-render2';
 import { assertQaiqConfiguredExtracted, checkQaiqProviderCredentialForOwner as checkQaiqProviderCredentialForOwnerExtracted, buildAgentCommandExtracted, buildRepoMapExtracted, buildTemplateVarsExtracted, cancelExtracted, type QaapAgentTaskCancelOptions, type QaapAgentTaskPauseCause, createExtracted, deleteForCwdExtracted, deleteTaskExtracted, extractLastAgentMentionExtracted, extractLastAgentMentionTokenExtracted, nativeModelRoutingTableExtracted, normalizeAgentBindingExtracted, previewProviderEnvExtracted, readAgentInstructionsExtracted, readProjectInfoExtracted, readRepoMapExtracted, resolveAgentBindingForTaskExtracted, resolveAgentIdExtracted, resolveAgentModelForRequestExtracted, resolveQaapQaiqBindingExtracted, resolveQaiqProviderFlagsExtracted, retryExtracted, resumeExtracted, stripLeadingAgentMentionExtracted } from './qaap-agent-task-runner-streaming2';
 import { acquireVerificationPassExtracted, clearQueuedApprovalTimerExtracted, clearQueuedApprovalTimersExtracted, findPendingControlRequestEntryExtracted, getApprovalChannelExtracted, killAgentProcessTreeExtracted, maxConcurrentVerificationPassesExtracted, respondToAgentQuestionExtracted, respondToApprovalPromptExtracted, scheduleQueuedApprovalTimeoutExtracted, spawnProcessExtracted, spawnProcessWhenReadyExtracted, type QaapAgentQuestionResponseResult } from './qaap-agent-task-runner-timeline2';
@@ -123,7 +149,7 @@ import {
     readDisabledHarnessIds,
 } from '@theia/qaap-shared-core/lib/common/qaap-harness-preferences';
 import { QAAP_HARNESS_DEFINITIONS } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
-import { localizeMissingQaiqMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import { isPiSignInRejectedFailure, localizeMissingQaiqMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import {
     resolveQaapReposRoot,
     resolveUserReposRoot,
@@ -188,17 +214,46 @@ import {
     type QaapAgentConnectionSnapshot,
 } from './qaap-agent-access';
 import { childProcessEnv } from './qaap-child-process-env';
+import { withQaapHarnessInstanceDescriptors } from './qaap-harness-instance-descriptors';
+import { type QaapHarnessLaunchEnvironment, resolveQaapHarnessLaunchEnvironment } from './qaap-harness-launch-environment';
+import { QaapHarnessLaunchOverrideError, resolveQaapHarnessLaunchPlan } from './qaap-harness-launch-overrides';
+import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import {
+    QAAP_HARNESS_INSTANCES_PREF,
+    readQaapHarnessInstances,
+    resolveQaapHarnessBaseId,
+} from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
+import { QAAP_BUILTIN_AGENT_IDS } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
 import { qaapGitReadEnv } from './qaap-child-process-env';
+
+/**
+ * Upper bound for a CLI model listing run as the agent uid (`opencode models`, `agy models`, `pi --list-models`):
+ * a little above NATIVE_MODEL_LISTING_TIMEOUT_MS (40 s), enforced by `timeout` as that uid.
+ */
+const NATIVE_MODEL_DISCOVERY_DEADLINE_MS = 45_000;
 
 /** How long a CLI auth probe answer is considered current before it is re-probed in the background. */
 export const QAAP_AGENT_CONNECTION_STATE_TTL_MS = 15_000;
 /** How long the picker catalog waits for stale auth probes before answering with last known states. */
 export const QAAP_AGENT_CONNECTION_PROBE_BUDGET_MS = 1_200;
 /**
+ * A full catalog refresh keeps the connection states answered within this window. Clearing every state made the
+ * next listing re-probe all harnesses at once (one fork each), an 8.3 s event-loop stall on staging (24 Nov 2026).
+ */
+export const QAAP_AGENT_CATALOG_REFRESH_KEEP_MS = 30_000;
+/**
  * How long an explicit catalog refresh (`/all?refresh=1`, polled by the Connect dialog) waits for
  * the auth probes. It must outlast a probe: answering `unknown` early made the dialog guess.
  */
 export const QAAP_AGENT_CONNECTION_REFRESH_BUDGET_MS = 12_000;
+
+/** Resolved non-interactive CLI command for one harness in the owner's tenant environment. */
+export interface QaapHarnessCliInvocation {
+    readonly file: string;
+    readonly args: readonly string[];
+    readonly cwd?: string;
+    readonly env: NodeJS.ProcessEnv;
+}
 
 /**
  * Runs background tasks on the VPS as detached-from-tab child processes. A task keeps running
@@ -212,6 +267,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     @inject(QaapWebPushService)
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readonly webPush: QaapWebPushService;
+
+    /** Values of the Settings → Harness environment variables; read at spawn on the desktop app only. */
+    @inject(QaapHarnessEnvSecretStore) @optional()
+    public readonly harnessEnvSecrets: QaapHarnessEnvSecretStore | undefined;
 
     @inject(QaapBillingStore) @optional()
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -252,6 +311,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** Each user's last turn per agent, shown in the harness settings (see listHarnessStatuses). */
     @inject(QaapAgentLastTurnStore) @optional()
     protected readonly lastTurns: QaapAgentLastTurnStore | undefined;
+
+    /** Attested sign-ins of harnesses without an auth probe (Copilot, Grok); absent, none is ever attested. */
+    @inject(QaapAgentSessionAttestationStore) @optional()
+    protected readonly sessionAttestations: QaapAgentSessionAttestationStore | undefined;
 
     /**
      * Structured agent-command audit. The extracted modules always called `ctx.observability?.…`,
@@ -364,6 +427,19 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }>();
     /** In-flight asynchronous auth probes, keyed like {@link agentConnectionStates}. */
     protected readonly agentConnectionProbes = new Map<string, Promise<QaapAgentDescriptor['connectionState']>>();
+    /** Starts auth probes one per event-loop turn, at most two at a time (see QaapAgentProbeQueue). */
+    protected agentProbeQueueInstance: QaapAgentProbeQueue | undefined;
+
+    protected get agentProbeQueue(): QaapAgentProbeQueue {
+        return this.agentProbeQueueInstance ??= new QaapAgentProbeQueue();
+    }
+    /**
+     * Sessions a turn proved unusable (the harness failed with an auth error), keyed like
+     * {@link agentConnectionStates}. They read as `disconnected` whatever the probe says, because the
+     * probe is what was fooled (a hollow Codex `auth.json`, a rejected Cursor token), until the owner
+     * signs in again: the sign-in confirmation runs {@link refreshAgentCatalog}, which clears them.
+     */
+    protected readonly rejectedAgentSessions = new Set<string>();
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readonly onDidChangeTaskEmitter = new Emitter<QaapAgentTaskEvent>();
@@ -375,6 +451,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     @postConstruct()
     protected init(): void {
+        // Owner-less model listings (cold picker cache) run as the agent, or not at all, where agents drop privileges.
+        setOwnerlessNativeModelDiscoveryPolicy(() => this.ownerlessNativeModelDiscoverySpawner());
         initExtracted(this);
     }
 
@@ -462,9 +540,61 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         detectCodexAgentExtracted(this);
     }
 
+    /** Help text of the trusted codex, probed off the event loop and kept per binary (see QaapCodexHelpProbe). */
+    protected readonly codexHelpProbe = new QaapCodexHelpProbe();
+
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public readCodexHelp(): string {
-        return readCodexHelpHelper(this.agentDetectionEnv());
+    public cachedCodexHelp(): string | undefined {
+        // Where codex must not run as a process of this backend the help is known to stay unknown: '' (no probe).
+        return this.ownerlessAgentRunAs() ? this.codexHelpProbe.cached(this.agentDetectionEnv()) : '';
+    }
+
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public probeCodexHelp(): Promise<string> {
+        const runAs = this.ownerlessAgentRunAs();
+        return runAs ? this.codexHelpProbe.probe(runAs.env, runAs.identity) : Promise.resolve('');
+    }
+
+    /**
+     * Env and identity of an owner-less agent CLI run (boot probes, backend-level listings and sign-in checks): the
+     * agent uid whenever agents run as another uid, so no named agent CLI ever runs as the backend uid (the release
+     * gate blocks it); undefined where it must not run here. See resolveQaapOwnerlessAgentRunAs.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    public ownerlessAgentRunAs(env: NodeJS.ProcessEnv = this.agentDetectionEnv()): QaapOwnerlessAgentRunAs {
+        if (!this.tenantSpawn) {
+            // Bare test harnesses only: production always injects the tenant spawn service.
+            return { env };
+        }
+        const reposRoot = resolveQaapReposRoot();
+        return resolveQaapOwnerlessAgentRunAs({
+            env,
+            containerIsolation: this.tenantSpawn.isContainerIsolationEnabled(),
+            resolveIdentity: () => this.resolveAgentSpawnIdentity(reposRoot),
+            homeOverlay: () => ({ ...this.tenantSpawn.tenantHomeEnvOverlay(reposRoot) }),
+            currentUid: typeof process.getuid === 'function' ? process.getuid() : undefined,
+        });
+    }
+
+    /** Absolute, root-owned `setpriv` an owner-less run drops with; overridable for specs, which cannot switch uid. */
+    protected ownerlessSetpriv(): string | undefined {
+        return resolveTrustedSystemExecutable('setpriv');
+    }
+
+    /** Whether an owner-less agent CLI may run as this very process (desktop/local: no privilege drop applies). */
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public mayRunOwnerlessAgentCliAsBackend(): boolean {
+        const runAs = this.ownerlessAgentRunAs();
+        return !!runAs && !runAs.identity;
+    }
+
+    /**
+     * Spawner for an owner-less listing that would otherwise run as this backend: undefined where no drop applies
+     * (desktop/local keep running it as themselves), else {@link nativeModelDiscoverySpawner} without an owner,
+     * which runs it as the agent or not at all.
+     */
+    protected ownerlessNativeModelDiscoverySpawner(): NativeModelDiscoverySpawner | undefined {
+        return this.mayRunOwnerlessAgentCliAsBackend() ? undefined : this.nativeModelDiscoverySpawner();
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -610,10 +740,43 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return this.detectedAgents.has(QAIQ_AGENT_ID) || this.isOnPath(QAIQ_AGENT_ID);
     }
 
-    /** Re-probe CLI harnesses after a local install from the configuration UI. */
-    refreshAgentCatalog(): void {
-        this.agentConnectionStates.clear();
+    /**
+     * Re-probe CLI harnesses after a local install or a sign-in from the configuration UI. Only the
+     * refreshing owner's rejected sessions are lifted ({@link rejectedAgentSessions}): another user's
+     * refresh must not unlock a session a failed turn of this user proved unusable.
+     */
+    refreshAgentCatalog(ownerLogin?: string, agentId?: string): void {
+        const onlyAgent = agentId?.trim().toLowerCase();
+        if (onlyAgent && this.detectedAgents.has(resolveQaapHarnessBaseId(onlyAgent))) {
+            // One harness after its sign-in: drop only its state, probe and catalog for this owner. Re-detecting
+            // every CLI (synchronous) and re-running every probe on each 2.5 s poll of the Connect dialog
+            // saturated a small backend until the sign-in terminal could not even start.
+            const cacheKey = this.agentConnectionCacheKey(onlyAgent, ownerLogin);
+            this.agentConnectionStates.delete(cacheKey);
+            this.agentConnectionProbes.delete(cacheKey);
+            this.rejectedAgentSessions.delete(cacheKey);
+            // After a sign-in: list again, but keep the last good catalog if that listing fails.
+            expireNativeAgentModels(onlyAgent, ownerLogin);
+            return;
+        }
+        // Keep what was answered within the last 30 s: those harnesses are not probed again (one fork each).
+        // In-flight probes are still superseded, so a sign-in finished meanwhile is not read from an older probe.
+        const keepAfter = Date.now() - QAAP_AGENT_CATALOG_REFRESH_KEEP_MS;
+        for (const [key, cached] of [...this.agentConnectionStates]) {
+            if (cached.at < keepAfter) {
+                this.agentConnectionStates.delete(key);
+            }
+        }
         this.agentConnectionProbes.clear();
+        // Keys are `${agentId}:${owner}` (agentConnectionCacheKey); neither part contains a colon.
+        const owner = ownerLogin?.trim().toLowerCase() ?? '';
+        for (const key of [...this.rejectedAgentSessions]) {
+            if (key.slice(key.indexOf(':') + 1) === owner) {
+                this.rejectedAgentSessions.delete(key);
+                // The `disconnected` a rejection recorded is not a probe answer: probe the lifted session again.
+                this.agentConnectionStates.delete(key);
+            }
+        }
         // Harness settings or the CLI may have changed: the next model request runs discovery again.
         clearNativeAgentModelCache();
         this.detectAgents();
@@ -628,18 +791,20 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** Agents the UI can offer in its picker, in priority order. */
     listAgents(ownerLogin?: string): QaapAgentDescriptor[] {
-        return listAgentsHelper(this.detectedAgents)
-            .filter(agent => this.isAgentEnabled(agent.id, ownerLogin))
+        const descriptors = listAgentsHelper(this.detectedAgents);
+        return withQaapHarnessInstanceDescriptors(descriptors, this.preferenceReaderForOwner(ownerLogin), this.isAgentEnabled.bind(this), ownerLogin)
             .map(agent => {
+                // A harness instance (`codex#2`) has its own session state (its own cache key); access rules
+                // still follow the base harness it runs as.
+                const harnessId = resolveQaapHarnessBaseId(agent.id);
                 const { connectionState, probeSettled } = this.agentConnectionSnapshot(agent.id, ownerLogin);
-                const accessState = resolveAgentAccess({ agentId: agent.id, connectionState, probeSettled });
-                // Codex follows the same access answer as its model list, so a settled sign-out is not usable.
-                // Other agents keep their connection-only rule.
-                const available = agent.id.toLowerCase() === 'codex'
-                    ? agent.available && accessState !== 'none'
-                    : agent.available && connectionState !== 'disconnected';
-                const cliBin = this.antigravityCliBinFor(agent.id);
-                return { ...agent, available, connectionState, accessState, ...(cliBin ? { cliBin } : {}) };
+                const accessState = resolveAgentAccess({ agentId: harnessId, connectionState, probeSettled });
+                const session = QaapHarnessModelAvailability.session({ connectionState, accessState, probeSettled });
+                // `available` means "can run now". A signed-out enabled harness stays listed so the picker can
+                // explain its lock; only OpenCode has a Free tier that runs without a session.
+                const available = agent.available && (session !== 'signed-out' || harnessId === 'opencode');
+                const cliBin = this.antigravityCliBinFor(harnessId);
+                return { ...agent, available, connectionState, accessState, session, ...(cliBin ? { cliBin } : {}) };
             });
     }
 
@@ -700,7 +865,26 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const prefix = this.resolveAgentCliPrefix(this.resolveOwnerCwd(ownerLogin));
         prependAgentCliBinToPath(pathEnv, prefix);
         const cliBinDirectory = resolveAgentCliPrefixBinDirectory(prefix);
-        return QAAP_HARNESS_DEFINITIONS.map(definition => {
+        const readPref = this.safePreferenceReaderForOwner(ownerLogin);
+        const resolveLoginOverrides = (harnessId: string): Pick<QaapAgentHarnessStatus, 'loginBinaryPath' | 'loginEnv' | 'loginOverrideError'> => {
+            if (!readPref) {
+                return {};
+            }
+            try {
+                const plan = resolveQaapHarnessLaunchPlan(harnessId, readPref);
+                const loginEnv = plan.homeEnvVar && plan.homeDir ? { [plan.homeEnvVar]: plan.homeDir } : undefined;
+                return {
+                    ...(plan.binaryPath ? { loginBinaryPath: plan.binaryPath } : {}),
+                    ...(loginEnv ? { loginEnv } : {}),
+                };
+            } catch (error) {
+                if (error instanceof QaapHarnessLaunchOverrideError) {
+                    return { loginOverrideError: error.message };
+                }
+                throw error;
+            }
+        };
+        const baseStatuses: QaapAgentHarnessStatus[] = QAAP_HARNESS_DEFINITIONS.map(definition => {
             const candidate = this.detectedAgents.get(definition.id);
             const lastTurn = this.lastTurns?.get(ownerLogin, definition.id);
             const cliBin = this.antigravityCliBinFor(definition.id);
@@ -717,9 +901,95 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 installSupported: isInstallSupported(definition.id),
                 cliBinDirectory,
                 ...(cliBin ? { cliBin } : {}),
+                ...resolveLoginOverrides(definition.id),
                 ...(lastTurn ? { lastTurn } : {}),
             };
         });
+        if (!readPref) {
+            return baseStatuses;
+        }
+        const instances = readQaapHarnessInstances(readPref(QAAP_HARNESS_INSTANCES_PREF), QAAP_BUILTIN_AGENT_IDS);
+        if (instances.length === 0) {
+            return baseStatuses;
+        }
+        const byBase = new Map(baseStatuses.map(status => [status.id, status]));
+        const instanceStatuses: QaapAgentHarnessStatus[] = [];
+        for (const instance of instances) {
+            const base = byBase.get(instance.baseId);
+            if (!base) {
+                continue;
+            }
+            const overrides = resolveLoginOverrides(instance.id);
+            const installed = Boolean(overrides.loginBinaryPath) || base.installed;
+            const lastTurn = this.lastTurns?.get(ownerLogin, instance.id);
+            instanceStatuses.push({
+                id: instance.id,
+                installed,
+                enabled: this.isAgentEnabled(instance.id, ownerLogin),
+                connectionState: installed && !overrides.loginOverrideError
+                    ? this.agentConnectionState(instance.id, ownerLogin) ?? 'unknown'
+                    : 'unknown',
+                installSupported: base.installSupported,
+                cliBinDirectory,
+                ...(base.cliBin ? { cliBin: base.cliBin } : {}),
+                ...overrides,
+                ...(lastTurn ? { lastTurn } : {}),
+            });
+        }
+        return [...baseStatuses, ...instanceStatuses];
+    }
+
+    /**
+     * Resolves the server-validated configuration folder overrides (`CODEX_HOME` / `CLAUDE_CONFIG_DIR`)
+     * for one harness or instance (`codex#2`), used by `QaapUsageEndpoint` when `?harness=` is set.
+     * Outside desktop override mode this always returns `{ ok: true, overrides: {} }`.
+     */
+    resolveHarnessUsageHomeOverrides(
+        harnessId: string,
+        ownerLogin: string | undefined,
+    ): { readonly ok: true; readonly overrides: Readonly<Record<string, string>> } | { readonly ok: false; readonly error: string } {
+        const readPref = this.safePreferenceReaderForOwner(ownerLogin);
+        if (!readPref) {
+            return { ok: true, overrides: {} };
+        }
+        try {
+            const plan = resolveQaapHarnessLaunchPlan(harnessId, readPref);
+            const overrides: Record<string, string> = {};
+            if (plan.homeEnvVar && plan.homeDir) {
+                overrides[plan.homeEnvVar] = plan.homeDir;
+            }
+            return { ok: true, overrides };
+        } catch (error) {
+            if (error instanceof QaapHarnessLaunchOverrideError) {
+                return { ok: false, error: error.message };
+            }
+            throw error;
+        }
+    }
+
+    protected safePreferenceReaderForOwner(ownerLogin: string | undefined): ((key: string) => unknown) | undefined {
+        try {
+            return this.preferenceReaderForOwner(ownerLogin);
+        } catch {
+            return undefined;
+        }
+    }
+
+    /**
+     * Records that the owner completed the sign-in of a harness that has no auth probe, so it reads as
+     * `connected` until the attestation expires or a turn fails with an auth error. False (nothing
+     * recorded) for a harness with a real probe or a Settings credential, or without an owner. See
+     * {@link QaapAgentSessionAttestationStore} for the threat model.
+     */
+    attestAgentSession(agentId: string, ownerLogin: string | undefined): boolean {
+        const normalized = agentId.trim().toLowerCase();
+        if (!this.sessionAttestations?.attest(ownerLogin, normalized)) {
+            return false;
+        }
+        this.rejectedAgentSessions.delete(this.agentConnectionCacheKey(normalized, ownerLogin));
+        // Same as a probe that turns connected: the catalog discovered while signed out is stale.
+        expireNativeAgentModels(normalized, ownerLogin);
+        return true;
     }
 
     /** Authentication state for the current tenant's CLI credentials (last known; never blocks). */
@@ -731,6 +1001,134 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     async isAgentConnectedFresh(agentId: string, ownerLogin?: string): Promise<boolean> {
         await this.refreshAgentConnectionState(agentId, ownerLogin);
         return this.isAgentConnected(agentId, ownerLogin);
+    }
+
+    /**
+     * Clears every cached session signal for one harness and owner after a sign-out: probe cache,
+     * any in-flight probe, prior rejection marker, session attestation and native model catalog.
+     */
+    forgetAgentSession(agentId: string, ownerLogin?: string): void {
+        const normalized = agentId.trim().toLowerCase();
+        const cacheKey = this.agentConnectionCacheKey(normalized, ownerLogin);
+        this.agentConnectionStates.delete(cacheKey);
+        this.agentConnectionProbes.delete(cacheKey);
+        this.rejectedAgentSessions.delete(cacheKey);
+        this.sessionAttestations?.revoke(ownerLogin, normalized);
+        invalidateNativeAgentModels(normalized, ownerLogin);
+    }
+
+    /** Re-probes the harness auth state when a probe exists and returns the refreshed connection state. */
+    async agentConnectionStateFresh(
+        agentId: string,
+        ownerLogin?: string,
+    ): Promise<QaapAgentDescriptor['connectionState']> {
+        await this.refreshAgentConnectionState(agentId, ownerLogin);
+        return this.agentConnectionState(agentId, ownerLogin);
+    }
+
+    /** Detected executable name for a built-in harness id (or instance's base id). */
+    detectedAgentBin(agentId: string): string | undefined {
+        const baseId = resolveQaapHarnessBaseId(agentId.trim().toLowerCase());
+        const candidate = this.detectedAgents.get(baseId);
+        return candidate ? (candidate.bin ?? baseId) : undefined;
+    }
+
+    /**
+     * Builds a non-interactive CLI invocation for a harness in the exact same tenant wrapper, HOME,
+     * PATH prefix and desktop launch-override environment used by auth probes and login.
+     */
+    async resolveHarnessCliInvocation(
+        harnessKey: string,
+        args: readonly string[],
+        options?: {
+            readonly ownerLogin?: string;
+            readonly extraEnv?: Readonly<Record<string, string>>;
+            readonly bin?: string;
+        },
+    ): Promise<QaapHarnessCliInvocation | undefined> {
+        const normalizedKey = harnessKey.trim().toLowerCase();
+        const agentId = resolveQaapHarnessBaseId(normalizedKey);
+        const baseBin = options?.bin ?? this.detectedAgentBin(agentId);
+        if (!baseBin) {
+            return undefined;
+        }
+        const owner = options?.ownerLogin?.trim();
+        let launch: QaapHarnessLaunchEnvironment;
+        try {
+            launch = await resolveQaapHarnessLaunchEnvironment(
+                normalizedKey,
+                this.preferenceReaderForOwner(owner),
+                this.harnessEnvSecrets,
+            );
+        } catch (error) {
+            if (error instanceof QaapHarnessLaunchOverrideError) {
+                return undefined;
+            }
+            throw error;
+        }
+        const bin = launch.plan.binaryPath ?? baseBin;
+        if (!owner) {
+            const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv(), agentId);
+            launch.apply(env);
+            if (options?.extraEnv) {
+                Object.assign(env, options.extraEnv);
+            }
+            return { file: bin, args: [...args], env };
+        }
+        const tenantCwd = resolveUserReposRoot(resolveQaapReposRoot(), owner);
+        if (process.env.QAAP_CLOUD_MODE === 'docker' && !fs.existsSync(tenantCwd)) {
+            return undefined;
+        }
+        // The CLI runs as the dropped uid over its harness state: wait for the tenant access sweeps first (optional call: partial test doubles).
+        await this.tenantSpawn.whenTenantAgentAccessReady?.(tenantCwd);
+        const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, bin, [...args]);
+        const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv({
+            ...process.env,
+            ...this.tenantSpawn.tenantHomeEnvOverlay(tenantCwd),
+        }), agentId);
+        launch.apply(env);
+        if (options?.extraEnv) {
+            Object.assign(env, options.extraEnv);
+        }
+        const prefix = this.resolveAgentCliPrefix(tenantCwd);
+        if (canExposeAgentCliBinToChild(prefix, () => this.isTenantPrivilegeDropActive(tenantCwd))) {
+            prependAgentCliBinToPath(env, prefix);
+        }
+        return {
+            file: wrapped.file,
+            args: wrapped.args,
+            cwd: existingTenantCwd(tenantCwd),
+            env,
+        };
+    }
+
+    /**
+     * Resolves the tenant/user credential roots for file-based harness sign-out.
+     * Returns `undefined` when credentials live inside an isolated worker container or no tenant
+     * workspace exists yet.
+     */
+    resolveHarnessCredentialRoots(ownerLogin?: string): QaapHarnessCredentialRoots | undefined {
+        const owner = ownerLogin?.trim();
+        if (!owner) {
+            return {
+                home: os.homedir(),
+                extraRoots: [],
+                env: childProcessEnv(),
+            };
+        }
+        const tenantCwd = resolveUserReposRoot(resolveQaapReposRoot(), owner);
+        if (process.env.QAAP_CLOUD_MODE === 'docker' && !fs.existsSync(tenantCwd)) {
+            return undefined;
+        }
+        const resolved = this.tenantSpawn.resolveHarnessCredentialRoots(tenantCwd);
+        if (!resolved) {
+            return undefined;
+        }
+        return {
+            home: resolved.home,
+            extraRoots: resolved.extraRoots,
+            env: childProcessEnv(resolved.env ?? process.env),
+        };
     }
 
     /**
@@ -746,11 +1144,18 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (typeof sources.settingsConnected === 'boolean') {
             return sources.settingsConnected ? 'connected' : 'disconnected';
         }
+        if (this.rejectedAgentSessions.has(this.agentConnectionCacheKey(normalized, ownerLogin))) {
+            return 'disconnected';
+        }
         if (!sources.probeBin) {
-            return 'unknown';
+            // No probe can answer (Copilot, Grok): an unexpired sign-in attestation is the only signal.
+            return this.sessionAttestations?.isAttested(ownerLogin, normalized) ? 'connected' : 'unknown';
         }
         void this.refreshAgentConnectionState(normalized, ownerLogin);
-        return this.agentConnectionStates.get(this.agentConnectionCacheKey(normalized, ownerLogin))?.state ?? 'unknown';
+        const probed = this.agentConnectionStates.get(this.agentConnectionCacheKey(normalized, ownerLogin))?.state ?? 'unknown';
+        // A probe that cannot see this session (Copilot on `GH_TOKEN`) answers `unknown`: a fresh sign-in
+        // attestation still counts, as it did before the harness had a probe.
+        return probed === 'unknown' && this.sessionAttestations?.isAttested(ownerLogin, normalized) ? 'connected' : probed;
     }
 
     /**
@@ -775,7 +1180,12 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (inFlight) {
             return inFlight;
         }
-        const probe = this.probeAgentConnectionState(normalized, sources.probeBin, ownerLogin)
+        const probeBin = sources.probeBin;
+        const probe: Promise<QaapAgentDescriptor['connectionState']> = this.agentProbeQueue.run(() =>
+            // A probe a catalog refresh superseded while it waited would only be discarded: do not spawn it.
+            this.agentConnectionProbes.get(cacheKey) === probe
+                ? this.probeAgentConnectionState(normalized, probeBin, ownerLogin)
+                : Promise.resolve('unknown' as const))
             .then(
                 state => ({ state, probeFailed: false }),
                 // An error is not a pending answer: the chip keeps `unknown`, but default selection
@@ -789,22 +1199,67 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                     this.agentConnectionProbes.delete(cacheKey);
                     const previous = this.agentConnectionStates.get(cacheKey)?.state;
                     this.agentConnectionStates.set(cacheKey, { state, at: Date.now(), probeFailed });
-                    if (state === 'connected' && previous !== 'connected') {
+                    if (state === 'connected' && previous !== undefined && previous !== 'connected') {
                         // A fresh sign-in unlocks the account's models (Pi `/login`, Cursor): the
                         // catalog discovered while signed out is stale. Rediscover right away so the
-                        // picker the user comes back to already lists the signed-in providers.
-                        invalidateNativeAgentModels(normalized, ownerLogin);
-                        void prepareNativeAgentModels(normalized, {
-                            ownerLogin,
-                            spawner: this.nativeModelDiscoverySpawner(ownerLogin),
-                            antigravityBin: antigravityBinFor(this, normalized),
-                        });
+                        // picker the user comes back to already lists the signed-in providers. Only a
+                        // transition seen by this process counts: the first probe after a restart has
+                        // no previous state, and treating it as a sign-in wiped the persisted catalog,
+                        // so the picker served the curated list until a cold listing finished (staging,
+                        // 24 Nov 2026). Expired rather than forgotten: a failed listing keeps the last list.
+                        expireNativeAgentModels(normalized, ownerLogin);
+                        void this.discoverNativeModelsAfterSignIn(normalized, ownerLogin);
                     }
                 }
                 return state;
             });
         this.agentConnectionProbes.set(cacheKey, probe);
         return probe;
+    }
+
+    /**
+     * Discovers the catalog of a harness (or instance) once it signed in. An instance uses its own binary,
+     * folder and variables ({@link instanceNativeModelSpawner}); the base keeps its synchronous path.
+     */
+    protected async discoverNativeModelsAfterSignIn(harnessKey: string, ownerLogin?: string): Promise<void> {
+        const baseId = resolveQaapHarnessBaseId(harnessKey);
+        const spawner = baseId === harnessKey
+            ? this.nativeModelDiscoverySpawner(ownerLogin)
+            : await this.instanceNativeModelSpawner(harnessKey, ownerLogin);
+        await prepareNativeAgentModels(harnessKey, {
+            ownerLogin,
+            spawner,
+            antigravityBin: antigravityBinFor(this, baseId),
+        });
+    }
+
+    /**
+     * Discovery spawner for a harness instance: the base spawner (same owner HOME and tenant wrapper) with the
+     * instance's binary and its configuration folder/variables applied to the child environment. Undefined when
+     * the instance's override does not validate: the catalog then stays the curated list.
+     */
+    async instanceNativeModelSpawner(harnessKey: string, ownerLogin?: string): Promise<NativeModelDiscoverySpawner | undefined> {
+        let launch: QaapHarnessLaunchEnvironment;
+        try {
+            launch = await resolveQaapHarnessLaunchEnvironment(
+                harnessKey,
+                this.preferenceReaderForOwner(ownerLogin),
+                this.harnessEnvSecrets,
+            );
+        } catch (error) {
+            if (error instanceof QaapHarnessLaunchOverrideError) {
+                return undefined;
+            }
+            throw error;
+        }
+        const base = this.nativeModelDiscoverySpawner(ownerLogin);
+        return (bin, args) => {
+            const spawn = base(launch.plan.binaryPath ?? bin, args);
+            if (spawn?.env) {
+                launch.apply(spawn.env);
+            }
+            return spawn;
+        };
     }
 
     protected agentConnectionCacheKey(agentId: string, ownerLogin?: string): string {
@@ -822,19 +1277,61 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * QAAP_TENANT_BACKEND_HOME, not under the repos root). The caller records a failed probe.
      */
     protected async probeAgentConnectionState(
-        agentId: string,
-        bin: string,
+        harnessKey: string,
+        baseBin: string,
         ownerLogin?: string,
     ): Promise<QaapAgentDescriptor['connectionState']> {
+        const agentId = resolveQaapHarnessBaseId(harnessKey);
+        let bin = baseBin;
+        let launch: QaapHarnessLaunchEnvironment | undefined;
+        if (harnessKey !== agentId) {
+            // A harness instance signs in with its own binary and configuration folder, never the base's.
+            // An invalid override is a signed-out instance: it must not probe the default account instead.
+            try {
+                launch = await resolveQaapHarnessLaunchEnvironment(
+                    harnessKey,
+                    this.preferenceReaderForOwner(ownerLogin),
+                    this.harnessEnvSecrets,
+                );
+            } catch (error) {
+                if (error instanceof QaapHarnessLaunchOverrideError) {
+                    return 'disconnected';
+                }
+                throw error;
+            }
+            bin = launch.plan.binaryPath ?? baseBin;
+        }
         const probe = resolveAgentConnectionProbeHelper(agentId, bin);
         if (!probe) {
             return 'unknown';
         }
         const owner = ownerLogin?.trim();
         if (!owner) {
-            return probeAgentConnectionStateHelper(agentId, probe.file, {
-                args: probe.args,
-                env: stripSignInOnlyAgentApiKeyEnv(childProcessEnv(), agentId),
+            const runAs = this.ownerlessAgentRunAs();
+            if (runAs && !runAs.identity) {
+                // Desktop/local: no privilege drop applies, the probe runs as this process as before.
+                const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv(), agentId);
+                launch?.apply(env);
+                return probeAgentConnectionStateHelper(agentId, probe.file, {
+                    args: probe.args,
+                    env,
+                    timeoutMs: resolveAgentConnectionProbeTimeoutMs(agentId),
+                });
+            }
+            // Agents drop privileges: the sign-in check runs as the agent uid in the agent HOME, or not at all.
+            const dropped = buildQaapOwnerlessAgentInvocation(probe.file, probe.args, runAs, resolveAgentConnectionProbeTimeoutMs(agentId),
+                () => this.ownerlessSetpriv());
+            if (!runAs || !dropped) {
+                return 'unknown';
+            }
+            const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv(runAs.env), agentId);
+            launch?.apply(env);
+            return probeAgentConnectionStateHelper(agentId, bin, {
+                file: dropped.file,
+                args: dropped.args,
+                cwd: dropped.cwd,
+                env,
+                timeoutMs: resolveAgentConnectionProbeTimeoutMs(agentId),
             });
         }
 
@@ -844,12 +1341,17 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             throw new Error(`No tenant workspace for ${safeUserIdSegment(owner)} yet; the auth probe cannot run without its tenant cwd.`);
         }
         try {
-            const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, probe.file, [...probe.args]);
+            // A probe before the harness-state sweep ends could read a root-owned sign-in as signed out (optional call: partial test doubles).
+            await this.tenantSpawn.whenTenantAgentAccessReady?.(tenantCwd);
+            // The deadline is enforced as the agent uid: the backend cannot signal that uid (no CAP_KILL).
+            const deadline = withSelfEnforcedDeadline(probe.file, probe.args, resolveAgentConnectionProbeTimeoutMs(agentId));
+            const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, deadline.file, deadline.args);
             // An inherited OPENAI_API_KEY makes `codex login status` report the key, not the sign-in.
             const env = stripSignInOnlyAgentApiKeyEnv(childProcessEnv({
                 ...process.env,
                 ...this.tenantSpawn.tenantHomeEnvOverlay(tenantCwd),
             }), agentId);
+            launch?.apply(env);
             const prefix = this.resolveAgentCliPrefix(tenantCwd);
             if (canExposeAgentCliBinToChild(prefix, () => this.isTenantPrivilegeDropActive(tenantCwd))) {
                 prependAgentCliBinToPath(env, prefix);
@@ -859,6 +1361,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 args: wrapped.args,
                 cwd: existingTenantCwd(tenantCwd),
                 env,
+                timeoutMs: resolveAgentConnectionProbeTimeoutMs(agentId),
             });
         } catch (error) {
             console.warn(`[qaap] Unable to probe ${agentId} for tenant ${safeUserIdSegment(owner)}:`, error);
@@ -876,7 +1379,13 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return (bin, args) => {
             // Always an explicit stripped env: a child that gets no env inherits every backend secret.
             if (!owner) {
-                return { file: bin, args, env: childProcessEnv() };
+                const runAs = this.ownerlessAgentRunAs();
+                if (runAs && !runAs.identity) {
+                    return { file: bin, args, env: childProcessEnv() };
+                }
+                // Agents drop privileges: the listing runs as the agent uid in the agent HOME, or not at all (curated list).
+                const dropped = buildQaapOwnerlessAgentInvocation(bin, args, runAs, NATIVE_MODEL_DISCOVERY_DEADLINE_MS, () => this.ownerlessSetpriv());
+                return runAs && dropped ? { file: dropped.file, args: dropped.args, cwd: dropped.cwd, env: childProcessEnv(runAs.env) } : undefined;
             }
             const tenantCwd = resolveUserReposRoot(resolveQaapReposRoot(), owner);
             if (process.env.QAAP_CLOUD_MODE === 'docker' && !fs.existsSync(tenantCwd)) {
@@ -887,7 +1396,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             if (canExposeAgentCliBinToChild(prefix, () => this.isTenantPrivilegeDropActive(tenantCwd))) {
                 prependAgentCliBinToPath(env, prefix);
             }
-            const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, bin, [...args]);
+            // Listings run as the agent uid, which the backend cannot signal: `timeout` enforces their deadline.
+            const deadline = withSelfEnforcedDeadline(bin, args, NATIVE_MODEL_DISCOVERY_DEADLINE_MS);
+            const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, deadline.file, deadline.args);
             return { file: wrapped.file, args: wrapped.args, cwd: existingTenantCwd(tenantCwd), env };
         };
     }
@@ -898,6 +1409,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public probeAgentBinOnce(agentId: string, resolveBin: () => string | undefined): boolean {
+        if (!this.mayRunOwnerlessAgentCliAsBackend()) {
+            // Diagnostic only (qaiq is no longer a Qaaq agent): never run it as the backend uid where agents drop.
+            return resolveBin() !== undefined;
+        }
         return probeAgentBinOnceHelper(agentId, resolveBin, this.probedAgentBins);
     }
 
@@ -937,19 +1452,24 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         agentId: string,
         ownerLogin?: string,
     ): { readonly settingsConnected: boolean | undefined; readonly probeBin: string | undefined } | undefined {
-        const normalized = agentId.trim().toLowerCase();
+        const harnessKey = agentId.trim().toLowerCase();
+        // A harness instance is detected as its base harness (its binary and folder come with the instance plan).
+        const normalized = resolveQaapHarnessBaseId(harnessKey);
         const candidate = this.detectedAgents.get(normalized);
         if (!candidate) {
             return undefined;
         }
         const bin = candidate.bin ?? normalized;
         return {
+            // An instance never inherits the base harness's Settings credential: its state comes from its own probe.
             // Lazy reader: a harness without a credential mapping never reads the owner's preferences.
-            settingsConnected: normalized === QAIQ_AGENT_ID
+            settingsConnected: harnessKey !== normalized
+                ? undefined
+                : normalized === QAIQ_AGENT_ID
                 // QAIQ is ready only when the provider its turns route to has a key for this owner (an
                 // OpenAI key does not run an OpenRouter model): the same check that gates its spawn.
                 ? !checkQaiqProviderCredentialForOwnerExtracted(this, ownerLogin)
-                : hasAgentSettingsCredentialsHelper(normalized, key => this.preferenceReaderForOwner(ownerLogin)(key)),
+                : hasAgentSettingsCredentialsHelper(normalized, this.preferenceReaderForOwner(ownerLogin)),
             probeBin: resolveAgentConnectionProbeHelper(normalized, bin) ? bin : undefined,
         };
     }
@@ -1259,6 +1779,29 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         assertQaiqConfiguredExtracted(this, agentId, ownerLogin, agentModel);
     }
 
+    public assertAgentModelAccess(agentId: string, ownerLogin?: string, agentModel?: QaapCreateAgentTaskQaiqModel): void {
+        assertAgentModelAccessExtracted(this, agentId, ownerLogin, agentModel);
+    }
+
+    /**
+     * Gives the harness's in-flight sign-in probe up to `budgetMs` to answer, so a fresh start does not
+     * refuse a signed-in Pro model as `checking`. Never rejects, and returns at once when nothing is in flight.
+     */
+    public async awaitAgentSessionSettled(agentId: string, ownerLogin?: string, budgetMs = 10_000): Promise<void> {
+        const probe = this.refreshAgentConnectionState(agentId.trim().toLowerCase(), ownerLogin);
+        if (!probe) {
+            return;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+            probe.then(() => undefined, () => undefined),
+            new Promise<void>(resolve => {
+                timer = setTimeout(resolve, budgetMs);
+            }),
+        ]);
+        clearTimeout(timer);
+    }
+
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public applyTemplate(template: string, prompt: string, vars: Record<string, string> = {}): string {
         return applyTemplateHelper(template, prompt, vars);
@@ -1456,13 +1999,49 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'sensitiveBaselineHashes'> {
+    public captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'> {
         const baseline = captureWorktreeBaselineExtracted(this, cwd);
         const baselineChanges = this.listWorktreeChanges(cwd);
+        const head = this.readWorktreeHead(cwd);
         return {
             ...baseline,
             ...(baselineChanges !== undefined ? { worktreeBaselinePaths: baselineChanges.map(change => change.path) } : {}),
+            ...(head ? { worktreeBaselineHead: head } : {}),
         };
+    }
+
+    /** Full `HEAD` commit id of `cwd`, or `undefined` (no repository, unborn branch, git error). */
+    protected readWorktreeHead(cwd: string): string | undefined {
+        if (!fs.existsSync(path.join(cwd, '.git'))) {
+            return undefined;
+        }
+        const result = this.readGitSync(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+        const sha = result.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : '';
+        return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : undefined;
+    }
+
+    /**
+     * Repo-relative paths changed by commits made since the task started (`worktreeBaselineHead..HEAD`),
+     * `[]` when HEAD did not move, or `undefined` when unknown (no baseline head, git error).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    public listCommittedPathsSinceBaseline(task: Pick<QaapAgentTask, 'cwd' | 'worktreeBaselineHead'>): readonly string[] | undefined {
+        const base = task.worktreeBaselineHead;
+        if (!base || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(base)) {
+            return undefined;
+        }
+        const head = this.readWorktreeHead(task.cwd);
+        if (!head) {
+            return undefined;
+        }
+        if (head === base) {
+            return [];
+        }
+        const result = this.readGitSync(task.cwd, ['diff', '--name-only', '-z', '--no-renames', base, head]);
+        if (result.status !== 0 || result.error || typeof result.stdout !== 'string') {
+            return undefined;
+        }
+        return result.stdout.split('\0').filter(Boolean);
     }
 
     /** Sensitive (gitignored) files this task changed, or `[]` when none / no baseline. */
@@ -1494,9 +2073,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     protected gitExecConfigChecker: QaapGitExecConfigChecker | undefined;
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules (read-only shell auto-approval). */
-    public checkGitExecConfig(cwd: string): string | undefined {
+    public checkGitExecConfig(cwd: string, options?: QaapGitExecCheckOptions): string | undefined {
         this.gitExecConfigChecker ??= new QaapGitExecConfigChecker(this.readGitSync.bind(this));
-        return this.gitExecConfigChecker.check(cwd);
+        return this.gitExecConfigChecker.check(cwd, options);
     }
 
     protected readonly shellPathContainmentChecker = new QaapShellPathContainmentChecker();
@@ -1795,6 +2374,20 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         this.taskSandbox?.release(taskId);
     }
 
+    /**
+     * @internal Whether agents run inside a Linux container where Codex's own bubblewrap sandbox cannot start
+     * (no user namespaces): the per-task sandbox container, container-per-tenant isolation, or a tenant backend,
+     * which is itself a rootless container. The container isolates and the Tool Gate still approves every tool.
+     */
+    public runsInTaskSandbox(): boolean {
+        if (process.platform !== 'linux') {
+            return false;
+        }
+        return (!!this.taskSandbox?.isEnabled() && this.taskSandbox.isSupported())
+            || this.tenantSpawn.isContainerIsolationEnabled()
+            || isQaapTenantBackendMode();
+    }
+
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public agentSandboxFor(cwd: string): QaapTaskSandbox | undefined {
         return this.tenantSpawn.agentSandboxFor(cwd);
@@ -1832,6 +2425,11 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readUserSettingsFromDisk(ownerLogin?: string): Record<string, unknown> {
         return readUserSettingsFromDiskHelper(ownerLogin);
+    }
+
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public listUnreadableSealedSettings(ownerLogin?: string): readonly string[] {
+        return listUnreadableSealedUserSettingsHelper(ownerLogin);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -1907,6 +2505,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return () => undefined;
         }
         const agentId = this.resolveTaskAgentId(task as QaapAgentTask);
+        // Static capabilities: a one-shot never runs through the ACP bridge, so a bridge-gated harness gets no token here.
         const transport = resolveQaapHarnessCapabilities(agentId).gate;
         if (transport !== 'hook' && transport !== 'plugin' && transport !== 'extension') {
             return () => undefined;
@@ -1927,13 +2526,255 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return grant.release;
     }
 
+    /**
+     * Whether this turn should get the delegation tools: the flag is on, the task is a top-level conversation
+     * turn (`delegationRole: 'parent'`, never a child), it may write (a read-only / plan turn must not gain writes
+     * through a child), its harness takes the server (`delegateMcp`) and the gate token service runs. Inside a task
+     * sandbox it also needs the sandbox's shared directory (where the shim and the credential file are placed, see
+     * `resolveQaapDelegationPlacement`); the backend's address there is checked when the URL is resolved.
+     */
+    protected wantsAgentDelegation(task: QaapAgentDelegationTaskFields): boolean {
+        if (!isQaapAgentDelegationEnabled(process.env) || task.delegationRole !== 'parent' || task.readOnlyWorkspace
+            || !this.toolGateTokens || !this.helperApiUrl) {
+            return false;
+        }
+        // Runtime entry: an ACP flavor (Grok) gets `acp-stdio` delegation only with its flag on.
+        const transport = resolveQaapRuntimeHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask)).delegateMcp ?? 'none';
+        if (transport === 'none') {
+            return false;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Issues the turn's delegation credentials when {@link wantsAgentDelegation}: a SEPARATE token (scope `delegate`
+     * only; the gate token stays plain) and a random MCP server name. Returns what the spawn needs to wire the
+     * server, or undefined. Only Codex gets the token in its environment (its `env_vars` forwarding needs it); for
+     * Claude and OpenCode it travels in the server config only (see `qaap-agent-delegation-launch.ts`). HTTP-gated
+     * harnesses get delegation only next to their gate token. The token dies with the task.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentDelegationEnv(env: NodeJS.ProcessEnv, task: QaapAgentDelegationTaskFields): QaapDelegationWiring | undefined {
+        if (!this.toolGateTokens) {
+            return undefined;
+        }
+        const wantsDelegate = this.wantsAgentDelegation(task);
+        const wantsPreview = this.wantsAgentPreviewTools(task);
+        const toolsets: QaapAgentMcpToolset[] = [
+            ...(wantsDelegate ? ['delegate' as const] : []),
+            ...(wantsPreview ? ['preview' as const] : []),
+        ];
+        if (toolsets.length === 0) {
+            return undefined;
+        }
+        const capabilities = resolveQaapRuntimeHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask));
+        const transport = wantsDelegate ? capabilities.delegateMcp : (capabilities.previewMcp ?? capabilities.delegateMcp);
+        if (!transport || !QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
+            return undefined;
+        }
+        const requiresGateToken = transport === 'codex-config'
+            || transport === 'opencode-config'
+            || transport === 'pi-extension'
+            || transport === 'acp-stdio';
+        if (requiresGateToken && !env.QAAP_GATE_TOKEN) {
+            // An HTTP-gated harness without its gate token runs ungated: it gets no Qaap MCP tools either.
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, toolsets, 0) : undefined;
+        if (!origin || !issued) {
+            return undefined;
+        }
+        addAgentReachableNoProxy(env, origin);
+        if (transport === 'codex-config') {
+            env[QAAP_AGENT_DELEGATION_URL_ENV] = origin;
+            env[QAAP_AGENT_DELEGATION_TOKEN_ENV] = issued.token;
+        }
+        if (transport === 'claude-mcp-config' && !env.MCP_TOOL_TIMEOUT?.trim()) {
+            // A wait may block for minutes; keep Claude Code's MCP tool-call timeout above it.
+            env.MCP_TOOL_TIMEOUT = String(QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS);
+        }
+        // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
+        const wiringToolsets = toolsets.includes('preview') ? { toolsets } : {};
+        return {
+            transport: transport as QaapDelegationWiring['transport'],
+            mcpServerName: issued.mcpServerName,
+            url: origin,
+            token: issued.token,
+            ...wiringToolsets,
+        };
+    }
+
+    /**
+     * Harness transports that carry the agent preview tools over MCP: Claude Code, Codex, Pi, OpenCode,
+     * ACP flavors, plus native Copilot, Grok, Cursor, Antigravity/Gemini, OpenClaude and QAIQ.
+     * Unknown/custom harnesses without a declared MCP transport fall back to the `qaaq-preview` CLI.
+     */
+    protected static readonly PREVIEW_TOOL_TRANSPORTS: ReadonlySet<string> = new Set([
+        'claude-mcp-config',
+        'codex-config',
+        'pi-extension',
+        'opencode-config',
+        'acp-stdio',
+        'copilot-mcp-config',
+        'grok-config',
+        'cursor-plugin-dir',
+        'antigravity-mcp-config',
+    ]);
+
+    /**
+     * Transport carrying agent preview tools for `agentId` (`mcp`, `cli`, or `none` when the flag is off or
+     * the backend cannot issue tokens). The prompt builder uses it to pick the MCP or CLI `[QAAP preview tools]` block.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentPreviewToolsTransport(agentId: string): QaapAgentPreviewTransport {
+        if (!isQaapAgentPreviewToolsEnabled(process.env) || !this.toolGateTokens || !this.helperApiUrl) {
+            return 'none';
+        }
+        const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+        const transport = capabilities.previewMcp ?? capabilities.delegateMcp ?? 'none';
+        if (transport === 'antigravity-mcp-config' && isQaapHostedEnvironment() && agentId.trim().toLowerCase() !== 'gemini') {
+            // Hosted `agy` cannot mutate a shared global mcp_config.json without ACP; fall back to the CLI unless ACP is on.
+            return 'cli';
+        }
+        return QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport) ? 'mcp' : 'cli';
+    }
+
+    /**
+     * Whether turns of `agentId` get the agent preview tools (MCP or CLI fallback).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentPreviewToolsAvailable(agentId: string): boolean {
+        return this.agentPreviewToolsTransport(agentId) !== 'none';
+    }
+
+    /**
+     * Whether this turn gets the preview tools over MCP: {@link agentPreviewToolsTransport} is `'mcp'` and, inside a
+     * task sandbox, the sandbox's shared directory exists. Read-only turns and delegated children get them too: the
+     * backend lets them read the preview only (decisions D3, D7).
+     */
+    protected wantsAgentPreviewTools(task: QaapAgentDelegationTaskFields): boolean {
+        if (this.agentPreviewToolsTransport(this.resolveTaskAgentId(task as QaapAgentTask)) !== 'mcp') {
+            return false;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Issues a preview-only token for harnesses without an MCP transport (custom CLIs, or a fallback when a native
+     * MCP config could not be staged) so the spawn path can stage the `qaaq-preview` CLI and its 0600 token file.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentPreviewCliEnv(
+        env: NodeJS.ProcessEnv,
+        task: QaapAgentDelegationTaskFields,
+        options?: { readonly fallback?: boolean },
+    ): { readonly url: string; readonly token: string } | undefined {
+        if (!this.toolGateTokens) {
+            return undefined;
+        }
+        const transport = this.agentPreviewToolsTransport(this.resolveTaskAgentId(task as QaapAgentTask));
+        if (transport === 'none' || (!options?.fallback && transport !== 'cli')) {
+            return undefined;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        if (sandbox && !sandbox.sharedRoot) {
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, ['preview'], 0) : undefined;
+        if (!origin || !issued) {
+            return undefined;
+        }
+        addAgentReachableNoProxy(env, origin);
+        return { url: origin, token: issued.token };
+    }
+
+    /**
+     * Whether turns get the sealed `qaaq-git` CLI (requires tool-gate tokens + flag enabled).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentGitCliAvailable(): boolean {
+        return !!this.toolGateTokens && isQaapAgentGitCliEnabled();
+    }
+
+    /**
+     * Issues a `git`-only task token for the `qaaq-git` sealed push/PR CLI so agents can push
+     * feature branches and open PRs through the backend without ever seeing a GitHub token.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentGitCliEnv(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
+    ): { readonly url: string; readonly token: string } | undefined {
+        if (!this.toolGateTokens || !isQaapAgentGitCliEnabled() || task.readOnlyWorkspace === true) {
+            return undefined;
+        }
+        if (this.resolveTaskAgentId(task as QaapAgentTask) === SHELL_AGENT_ID) {
+            return undefined;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        if (sandbox && !sandbox.sharedRoot) {
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        if (!origin) {
+            return undefined;
+        }
+        const token = this.toolGateTokens.issueAgentGit(task.id, task.ownerLogin, task.cwd);
+        addAgentReachableNoProxy(env, origin);
+        return { url: origin, token };
+    }
+
+    /**
+     * Whether turns in `cwd` get the `qaaq-bg` background-job CLI: tool-gate tokens + flag, and either no task
+     * sandbox or one that shares a directory with the backend (where the CLI, its token and the job logs go).
+     * Never with per-tenant container isolation (QAAP_CLOUD_MODE=docker), where the backend cannot own the job.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentBgCliAvailable(cwd?: string): boolean {
+        if (!this.toolGateTokens || !isQaapAgentBgCliEnabled() || this.tenantSpawn.isContainerIsolationEnabled()) {
+            return false;
+        }
+        const sandbox = cwd ? this.agentSandboxFor(cwd) : undefined;
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Issues a `bg`-only task token for the `qaaq-bg` CLI so agents can run long commands as backend-owned
+     * background jobs that survive the turn-end reap of their process group.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentBgCliEnv(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
+    ): { readonly url: string; readonly token: string } | undefined {
+        if (!this.agentBgCliAvailable(task.cwd) || task.readOnlyWorkspace === true) {
+            return undefined;
+        }
+        if (this.resolveTaskAgentId(task as QaapAgentTask) === SHELL_AGENT_ID) {
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        if (!origin) {
+            return undefined;
+        }
+        const token = this.toolGateTokens!.issueAgentBg(task.id, task.ownerLogin, task.cwd);
+        addAgentReachableNoProxy(env, origin);
+        return { url: origin, token };
+    }
+
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    applyToolGateEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command'>): void {
+    applyToolGateEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command'>, options?: { readonly acpBridge?: boolean }): void {
         if (!this.toolGateTokens || !this.helperApiUrl) {
             return;
         }
-        const transport = resolveQaapHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask)).gate;
-        if (transport !== 'hook' && transport !== 'plugin' && transport !== 'extension') {
+        // An ACP flavor gated by the bridge (`gate: 'acp'`) gets the token only for a turn that really runs through the
+        // bridge (which answers permission requests with it); never for a native spawn of the same harness.
+        const transport = resolveQaapRuntimeHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask)).gate;
+        if (transport !== 'hook' && transport !== 'plugin' && transport !== 'extension' && !(transport === 'acp' && options?.acpBridge)) {
             return;
         }
         const origin = this.resolveAgentReachableOrigin(task.cwd);
@@ -1944,7 +2785,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         env.QAAP_GATE_URL = `${origin}${QAAP_TOOL_GATE_API_PATH}`;
         addAgentReachableNoProxy(env, origin);
         env.QAAP_GATE_TOKEN = this.toolGateTokens.issue(task.id, task.ownerLogin, task.cwd);
-        env.QAAP_GATE_ASK_TTL_SEC = String(resolveQaapHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask)).askTtlSec);
+        env.QAAP_GATE_ASK_TTL_SEC = String(resolveQaapRuntimeHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask)).askTtlSec);
         if (usesOpencodeGatePlugin(this.resolveTaskAgentId(task as QaapAgentTask))) {
             applyOpencodeGateEnv(env, this.isProjectFolderTrusted(task.ownerLogin, task.cwd));
             const nonce = opencodeGatePluginSeeded(env) ? this.toolGateTokens.issueArmNonce(task.id) : undefined;
@@ -1969,6 +2810,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const task = finishTaskExtracted(this, id, state, exitCode);
         // The gate token dies with the task, and anything still waiting on a human is denied.
         this.toolGateTokens?.revoke(id);
+        releaseQaapDelegationMcpConfigFile(id);
         this.toolGateAsks?.cancelTask(id);
         this.releaseTenantOperation(id);
         this.taskSandbox?.release(id);
@@ -1981,9 +2823,6 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** Remembers how the owner's turn with this agent ended; never affects the task itself. */
     protected async recordLastTurn(task: QaapAgentTask): Promise<void> {
-        if (!this.lastTurns) {
-            return;
-        }
         const agentId = this.resolveTaskAgentId(task);
         if (agentId === 'shell') {
             return;
@@ -1991,11 +2830,44 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         try {
             const turn = classifyAgentLastTurn(task, await this.readLog(task.id), agentId);
             if (turn) {
-                this.lastTurns.record(task.ownerLogin, agentId, turn);
+                this.lastTurns?.record(task.ownerLogin, agentId, turn);
+            }
+            if (turn?.outcome === 'failed' && (turn.kind === 'auth' || isPiSignInRejectedFailure(agentId, turn.kind))) {
+                this.rejectAgentSessionAfterAuthFailure(task, agentId);
             }
         } catch (error) {
             console.warn('[qaap-agent-last-turn] could not record task', task.id, error instanceof Error ? error.message : String(error));
         }
+    }
+
+    /**
+     * A turn of `agentId` failed with an auth error ("401 Unauthorized: Missing bearer…", Cursor's
+     * "run 'agent login' first"): whatever the probe or the attestation claimed, the session did not
+     * hold. Lock the harness's Pro models until the owner signs in again instead of failing every turn.
+     * Not for Qaap's own pre-spawn refusal (it already reflects the lock, and "couldn't confirm" is a
+     * probe that did not answer, not a rejected session), a Free model (it never used the session),
+     * QAIQ (Settings key) or the shell.
+     */
+    protected rejectAgentSessionAfterAuthFailure(task: QaapAgentTask, agentId: string): void {
+        const normalized = agentId.trim().toLowerCase();
+        if (task.preflightFailure || normalized === QAIQ_AGENT_ID || normalized === 'shell') {
+            return;
+        }
+        const model = resolveTaskAgentModel(task);
+        // Pi's free models (OpenRouter `:free`) still run on Pi's own provider sign-in.
+        if (normalized !== 'pi' && model && QaapHarnessModelAvailability.tier(normalized, { modelId: model.modelId, vendor: model.vendor }) === 'free') {
+            return;
+        }
+        this.sessionAttestations?.revoke(task.ownerLogin, normalized);
+        const sources = this.agentAuthSources(normalized, task.ownerLogin);
+        if (!sources || typeof sources.settingsConnected === 'boolean') {
+            return;
+        }
+        const cacheKey = this.agentConnectionCacheKey(normalized, task.ownerLogin);
+        this.rejectedAgentSessions.add(cacheKey);
+        this.agentConnectionStates.set(cacheKey, { state: 'disconnected', at: Date.now() });
+        // The catalog discovered with the rejected session is stale too (same as a fresh sign-in).
+        invalidateNativeAgentModels(normalized, task.ownerLogin);
     }
 
     protected releaseTenantOperation(id: string): void {

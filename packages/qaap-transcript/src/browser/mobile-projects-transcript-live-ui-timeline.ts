@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptLiveUiContext } from './mobile-projects-transcript-live-ui-context';
 // Extracted from mobile-projects-transcript-live-ui.ts
 
+import { nextTranscriptPreviewPollMisses } from '../common/qaap-transcript-preview-poll-backoff';
 import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import { Event as TheiaEvent } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
@@ -12,6 +13,8 @@ import { conversationUsesInteractiveApprovals } from '@theia/qaap-shared-core/li
 import {
     answerAgentQuestion,
     fetchAgentApprovals,
+    markAgentApprovalOptimisticallyResolved,
+    unmarkAgentApprovalOptimisticallyResolved,
     type QaapAgentApprovalRequestDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import { findTranscriptToolApproval, isPendingTranscriptToolSegment, resolveTranscriptInlineApproval } from '../common/qaap-transcript-approval-inline';
@@ -29,7 +32,9 @@ import {
     transcriptPreviewProbeBackoffMs,
 } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { normalizePreviewUrlForSameOrigin } from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
+import { isQaapAgentDrivenPreviewCached } from '@theia/qaap-shared-core/lib/browser/qaap-agent-preview-client';
 import { probeQaapDevPreviewPort } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
+import { findLatestReadyPreviewToolUrl } from './mobile-preview-tool-card';
 import {
     TRANSCRIPT_TOOL_USE_ID_ATTR,
 } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-incremental-update';
@@ -191,6 +196,38 @@ export function getPendingTranscriptToolApprovalExtracted(ctx: MobileProjectsTra
         return findTranscriptToolApproval(ctx.host.cachedAgentApprovals, conversationId, toolUseId);
 }
 
+export function optimisticallyDismissTranscriptApprovalExtracted(
+    ctx: MobileProjectsTranscriptLiveUiContext,
+    approval: QaapAgentApprovalRequestDTO,
+): void {
+    markAgentApprovalOptimisticallyResolved(approval.id);
+    ctx.host.cachedAgentApprovals = ctx.host.cachedAgentApprovals.filter(item => item.id !== approval.id);
+    if (ctx.lastMountedApprovalId === approval.id) {
+        clearTranscriptPendingApprovalBar(ctx.host.transcriptComposerHost);
+        ctx.lastMountedApprovalId = undefined;
+    }
+    ctx.lastInlineApprovalSyncKey = undefined;
+    const latestConv = ctx.host.transcriptLastConv;
+    if (latestConv) {
+        ctx.syncTranscriptPendingApproval(latestConv);
+    }
+}
+
+export function restoreOptimisticallyDismissedTranscriptApprovalExtracted(
+    ctx: MobileProjectsTranscriptLiveUiContext,
+    approval: QaapAgentApprovalRequestDTO,
+): void {
+    unmarkAgentApprovalOptimisticallyResolved(approval.id);
+    if (!ctx.host.cachedAgentApprovals.some(item => item.id === approval.id)) {
+        ctx.host.cachedAgentApprovals = [...ctx.host.cachedAgentApprovals, approval];
+    }
+    ctx.lastInlineApprovalSyncKey = undefined;
+    const latestConv = ctx.host.transcriptLastConv;
+    if (latestConv && latestConv.id === approval.conversationId) {
+        ctx.syncTranscriptPendingApproval(latestConv);
+    }
+}
+
 export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): void {
         const chatHost = ctx.resolveActiveTranscriptChatHost();
         const pending = resolveTranscriptInlineApproval(ctx.host.cachedAgentApprovals, conv.id);
@@ -227,22 +264,27 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
             void ctx.refreshTranscriptApprovals();
             ctx.ensureTranscriptConversationRefresh();
         };
+        const submitDecision = (action: 'approve' | 'reject'): void => {
+            if (!pending) {
+                return;
+            }
+            // Optimistically dismiss the banner and any matching inline pill card immediately so
+            // Allow/Deny never feels stuck waiting for two round-trips; restore cleanly on error.
+            const target = pending;
+            optimisticallyDismissTranscriptApprovalExtracted(ctx, target);
+            void respondToTranscriptApproval(target.id, action, {
+                callbacks: {
+                    onSettled,
+                    onRollback: () => restoreOptimisticallyDismissedTranscriptApprovalExtracted(ctx, target),
+                },
+            });
+        };
         mountTranscriptPendingApprovalBar(
             ctx.host.transcriptComposerHost,
             pending,
             {
-                onApprove: () => {
-                    if (!pending) {
-                        return;
-                    }
-                    void respondToTranscriptApproval(pending.id, 'approve', { callbacks: { onSettled } });
-                },
-                onReject: () => {
-                    if (!pending) {
-                        return;
-                    }
-                    void respondToTranscriptApproval(pending.id, 'reject', { callbacks: { onSettled } });
-                },
+                onApprove: () => submitDecision('approve'),
+                onReject: () => submitDecision('reject'),
                 onAnswer: async answers => {
                     if (!pending) {
                         return undefined;
@@ -387,9 +429,15 @@ export async function refreshTranscriptPreviewOfferExtracted(ctx: MobileProjects
         try {
             ctx.kickoffTranscriptDevPreviewBootstrap(conv);
             const readyUrl = await ctx.resolveReadyTranscriptPreviewUrl(conv);
+            ctx.transcriptPreviewPollMisses = nextTranscriptPreviewPollMisses(
+                ctx.transcriptPreviewPollMisses,
+                readyUrl,
+                ctx.transcriptPreviewOfferAnnouncedUrl,
+            );
+            ctx.transcriptPreviewPollIntervalMs = ctx.transcriptPreviewPollMisses === 0
+                ? TRANSCRIPT_PREVIEW_POLL_BASE_MS
+                : ctx.resolveTranscriptPreviewPollIntervalMs();
             if (readyUrl) {
-                ctx.transcriptPreviewPollMisses = 0;
-                ctx.transcriptPreviewPollIntervalMs = TRANSCRIPT_PREVIEW_POLL_BASE_MS;
                 await ctx.openReadyTranscriptPreviewUrl(readyUrl, conv);
                 const project = ctx.host.transcriptOpenProject;
                 if (project && project.previewUrl !== readyUrl) {
@@ -398,8 +446,6 @@ export async function refreshTranscriptPreviewOfferExtracted(ctx: MobileProjects
                     void ctx.host.projectsService.recordProjectPreviewUrl(updated, readyUrl).catch(() => undefined);
                 }
             } else {
-                ctx.transcriptPreviewPollMisses += 1;
-                ctx.transcriptPreviewPollIntervalMs = ctx.resolveTranscriptPreviewPollIntervalMs();
                 const bootstrap = ctx.host.projectBootstrap;
                 if (bootstrap) {
                     void ctx.maybeReportTranscriptPreviewBootstrapFailure(conv, bootstrap);
@@ -420,6 +466,14 @@ export async function refreshTranscriptPreviewOfferExtracted(ctx: MobileProjects
 }
 
 export async function resolveReadyTranscriptPreviewUrlExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): Promise<string | undefined> {
+        const fromTool = findLatestReadyPreviewToolUrl(conv);
+        if (fromTool) {
+            return normalizePreviewUrlForSameOrigin(fromTool.url);
+        }
+        if (isQaapAgentDrivenPreviewCached()) {
+            // Phase 3: no legacy default-port sweeps or prose URL scraping when agent-driven preview is active.
+            return undefined;
+        }
         const readyUrl = await resolveReadyTranscriptPreviewUrlFromProbe(
             conv,
             port => probeQaapDevPreviewPort(port),

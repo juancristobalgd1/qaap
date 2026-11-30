@@ -22,6 +22,24 @@ describe('qaap-agent-task-client', () => {
         rememberQaapHostedRuntime(false);
     });
 
+    it('mergeAgentTaskAgentOptions keeps the session answer of the signed-out entry', () => {
+        const merged = mergeAgentTaskAgentOptions(
+            [{ id: 'codex', label: 'Codex', available: false, session: 'signed-out' }],
+            [{ id: 'codex', label: 'Codex', available: false }],
+        );
+        expect(merged).to.have.length(1);
+        expect(merged[0].session).to.equal('signed-out');
+    });
+
+    it('mergeAgentTaskAgentOptions takes the session of a later, more available entry', () => {
+        const merged = mergeAgentTaskAgentOptions(
+            [{ id: 'codex', label: 'Codex', available: false, session: 'checking' }],
+            [{ id: 'codex', label: 'Codex', available: true, session: 'signed-in' }],
+        );
+        expect(merged[0].available).to.equal(true);
+        expect(merged[0].session).to.equal('signed-in');
+    });
+
     it('resolveQaapAgentMentionToken lowercases tokens', () => {
         expect(resolveQaapAgentMentionToken('QAIQ')).to.equal('qaiq');
     });
@@ -386,6 +404,28 @@ describe('qaap-agent-task-client request caches', () => {
         expect(requestUrls).to.have.length(1);
         await fetchAgentModelsForAgent('gemini');
         expect(requestUrls).to.have.length(2);
+    });
+
+    it('a fresh catalog request skips the cache, asks the backend to wait for the CLI, and refreshes the cache', async () => {
+        await fetchAgentModelsForAgent('pi');
+        await fetchAgentModelsForAgent('pi', { fresh: true });
+        expect(requestUrls).to.have.length(2);
+        expect(requestUrls[1]).to.contain('agent=pi&fresh=1');
+        await fetchAgentModelsForAgent('pi');
+        expect(requestUrls).to.have.length(2);
+    });
+
+    it('a per-harness forced refresh asks the backend to re-probe only that harness', async () => {
+        await fetchAgentTaskListAll({ forceRefresh: true, refreshAgent: 'Pi' });
+        expect(requestUrls[0]).to.contain('refresh=1&agent=pi');
+        await fetchAgentTaskListAll({ forceRefresh: true });
+        expect(requestUrls[1]).to.match(/refresh=1$/);
+    });
+
+    it('never asks for the catalog of an empty agent id', async () => {
+        expect(await fetchAgentModelsForAgent('')).to.deep.equal([]);
+        expect(await fetchAgentModelsForAgent('  ')).to.deep.equal([]);
+        expect(requestUrls).to.have.length(0);
     });
 
     it('reuses an agent model catalog within the TTL and refetches it after the TTL', async () => {

@@ -29,6 +29,12 @@ import {
     resolveQaapHostedTenantContainerUser,
     type QaapDockerNodeConfig,
 } from './qaap-docker-control-plane';
+import {
+    isQaapAgentDelegationEnabled,
+    QAAP_AGENT_DELEGATION_ENV,
+    QAAP_AGENT_DELEGATION_MAX_CONCURRENT_ENV,
+    QAAP_AGENT_DELEGATION_WAIT_CAP_ENV,
+} from '../common/qaap-agent-delegation-protocol';
 import { QAAP_TENANT_PUSH_OUTBOX_PATH, QAAP_TENANT_RUNTIME_API_PATH, type QaapTenantBackendUpdateStatus } from '../common/qaap-cloud-api-types';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
@@ -220,6 +226,11 @@ export interface QaapTenantBackendEnsureOptions {
 const TENANT_IMAGE_STALE_CACHE_MS = 5_000;
 
 /** One hardened worker container per tenant when `QAAP_CLOUD_MODE=docker`. */
+
+/** Per-harness ACP flags the control plane forwards to tenant backends (`qaap-acp-bridge-launch.ts`). */
+const QAAP_TENANT_HARNESS_ACP_FLAGS: readonly string[] = [
+    'QAAP_HARNESS_ACP_OPENCODE', 'QAAP_HARNESS_ACP_COPILOT', 'QAAP_HARNESS_ACP_GROK', 'QAAP_HARNESS_ACP_ANTIGRAVITY',
+];
 @injectable()
 export class QaapDockerOrchestrator {
 
@@ -914,6 +925,26 @@ export class QaapDockerOrchestrator {
         };
     }
 
+    /**
+     * Every Docker node that can run task sandboxes, with the tenant image they run. The broker
+     * populates each node's agent toolchain volume from it at boot, before any task needs it. A
+     * node that fails verification is left out: its first sandbox populates the volume as before.
+     */
+    async taskSandboxToolchainPlacements(): Promise<Array<{ readonly docker: Dockerode; readonly image: string; readonly nodeId: string }>> {
+        assertQaapDockerControlPlane(process.env);
+        const image = this.getTenantImage();
+        const nodes = await Promise.all(this.getDockerNodeClients().map(async node => {
+            try {
+                await this.verifyDockerNode(node);
+                return [{ docker: node.docker, image, nodeId: node.config.id }];
+            } catch (error) {
+                console.warn(`[qaap-docker] Docker node ${node.config.id} skipped for the toolchain prewarm: ${(error as Error).message}`);
+                return [];
+            }
+        }));
+        return nodes.flat();
+    }
+
     protected async getDocker(ownerLogin?: string): Promise<Dockerode> {
         assertQaapDockerControlPlane(process.env);
         const node = this.dockerNodeForTenant(ownerLogin);
@@ -1202,6 +1233,47 @@ export class QaapDockerOrchestrator {
      */
     protected tenantBackendTaskSandboxEnv(): string[] {
         return /^(1|true)$/i.test(process.env.QAAP_TASK_SANDBOX?.trim() ?? '') ? ['QAAP_TASK_SANDBOX=1'] : [];
+    }
+
+    /**
+     * Agent delegation (per-task qaaq MCP server): the tenant backend launches the agents and evaluates
+     * `isQaapAgentDelegationEnabled(process.env)`, so the control plane's flag and the two optional
+     * limits must reach it. Only positive integers pass for the limits (no smuggled variables).
+     */
+    protected tenantBackendDelegationEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+        if (!isQaapAgentDelegationEnabled(env)) {
+            return [];
+        }
+        return [`${QAAP_AGENT_DELEGATION_ENV}=1`, ...[QAAP_AGENT_DELEGATION_MAX_CONCURRENT_ENV, QAAP_AGENT_DELEGATION_WAIT_CAP_ENV]
+            .map(key => [key, env[key]?.trim()] as const)
+            .filter((entry): entry is readonly [string, string] => !!entry[1] && /^[1-9]\d*$/.test(entry[1]))
+            .map(([key, value]) => `${key}=${value}`)];
+    }
+
+    /**
+     * Whether a backend container's env carries exactly the delegation settings the control plane
+     * expects: missing ones (flag turned on or a limit added) and stale ones (flag turned off, a
+     * limit removed or changed) both make the backend stale so it is recreated.
+     */
+    protected tenantBackendDelegationEnvIsCurrent(containerEnv: ReadonlySet<string>, expected: string[] = this.tenantBackendDelegationEnv()): boolean {
+        const managedKeys = [QAAP_AGENT_DELEGATION_ENV, QAAP_AGENT_DELEGATION_MAX_CONCURRENT_ENV, QAAP_AGENT_DELEGATION_WAIT_CAP_ENV];
+        return expected.every(entry => containerEnv.has(entry))
+            && [...containerEnv].every(entry => !managedKeys.some(key => entry.startsWith(`${key}=`)) || expected.includes(entry));
+    }
+
+    /**
+     * ACP harness flags (doc/qaap-acp-bridge.md): the tenant backend spawns the agents and reads
+     * `QAAP_HARNESS_ACP_<FLAVOR>` there, so each flag the control plane has on must reach it. Only the
+     * normalized `=1` passes, never the raw value.
+     */
+    protected tenantBackendHarnessAcpEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+        return QAAP_TENANT_HARNESS_ACP_FLAGS.filter(key => env[key]?.trim() === '1').map(key => `${key}=1`);
+    }
+
+    /** Whether a backend container's env carries exactly the ACP flags the control plane has on (else it is recreated). */
+    protected tenantBackendHarnessAcpEnvIsCurrent(containerEnv: ReadonlySet<string>, expected: string[] = this.tenantBackendHarnessAcpEnv()): boolean {
+        return expected.every(entry => containerEnv.has(entry))
+            && [...containerEnv].every(entry => !QAAP_TENANT_HARNESS_ACP_FLAGS.some(key => entry.startsWith(`${key}=`)) || expected.includes(entry));
     }
 
     /**
@@ -1660,6 +1732,8 @@ export class QaapDockerOrchestrator {
                 'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
                 ...this.tenantBackendPublicUrlEnv(),
                 ...this.tenantBackendTaskSandboxEnv(),
+                ...this.tenantBackendDelegationEnv(),
+                ...this.tenantBackendHarnessAcpEnv(),
                 ...this.tenantBackendExternalTaskEnv(),
                 ...this.tenantBackendLimitsEnv(),
                 ...this.tenantBackendSecretsEnv(),
@@ -2225,11 +2299,22 @@ export class QaapDockerOrchestrator {
             && labels['com.qaap.tenant-login'] === ownerLogin.toLowerCase();
     }
 
+    /** Default wait for a `runc` tenant backend to boot; real 2-vCPU cold boots can take ~55 s loading modules. */
+    static readonly DEFAULT_RUNC_BACKEND_READY_TIMEOUT_MS = 90_000;
+
+    protected resolveTenantBackendReadyTimeoutMs(tenantLogin: string): number {
+        const configuredTimeout = Number.parseInt(process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS?.trim() ?? '', 10);
+        if (Number.isInteger(configuredTimeout) && configuredTimeout > 0) {
+            return configuredTimeout;
+        }
+        return this.getTenantRuntime(tenantLogin) === 'runsc'
+            ? QAAP_RUNSC_BACKEND_READY_TIMEOUT_MS
+            : QaapDockerOrchestrator.DEFAULT_RUNC_BACKEND_READY_TIMEOUT_MS;
+    }
+
     /** Do not route the first browser request into a Theia process that is still deploying plugins. */
     protected async waitForTenantBackendReady(target: QaapTenantBackendTarget): Promise<void> {
-        const configuredTimeout = Number.parseInt(process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS?.trim() ?? '', 10);
-        const defaultTimeout = this.getTenantRuntime(target.tenantLogin) === 'runsc' ? QAAP_RUNSC_BACKEND_READY_TIMEOUT_MS : 30_000;
-        const timeoutMs = Number.isInteger(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : defaultTimeout;
+        const timeoutMs = this.resolveTenantBackendReadyTimeoutMs(target.tenantLogin);
         const deadline = Date.now() + timeoutMs;
         let lastFailure = 'no response';
         while (Date.now() < deadline) {
@@ -2372,6 +2457,8 @@ export class QaapDockerOrchestrator {
             'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
             ...this.tenantBackendPublicUrlEnv(),
             ...this.tenantBackendTaskSandboxEnv(),
+            ...this.tenantBackendDelegationEnv(),
+            ...this.tenantBackendHarnessAcpEnv(),
             ...this.tenantBackendExternalTaskEnv(),
             ...this.tenantBackendLimitsEnv(),
         ];
@@ -2391,6 +2478,9 @@ export class QaapDockerOrchestrator {
             && expectedEnv.every(entry => env.has(entry))
             // Turning the broker off must also recreate backends that still ask for sandboxes.
             && (this.tenantBackendTaskSandboxEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_TASK_SANDBOX=')))
+            // Delegation: turning the flag off (or dropping a limit) must recreate backends still carrying it.
+            && this.tenantBackendDelegationEnvIsCurrent(env)
+            && this.tenantBackendHarnessAcpEnvIsCurrent(env)
             // Same for GitHub issue tasks: a backend still running the opt-in and intake after the flag went off.
             && (this.tenantBackendExternalTaskEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_EXTERNAL_TASKS_')))
             && this.tenantContainerHasExpectedNetworks(inspect, networkMode, directEgressNetwork)

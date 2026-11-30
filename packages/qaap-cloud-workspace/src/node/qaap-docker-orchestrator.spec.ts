@@ -411,6 +411,83 @@ describe('QaapDockerOrchestrator', () => {
         });
     });
 
+    describe('tenantBackendHarnessAcpEnv', () => {
+
+        interface HarnessAcpAccess {
+            tenantBackendHarnessAcpEnv(env: NodeJS.ProcessEnv): string[];
+            tenantBackendHarnessAcpEnvIsCurrent(containerEnv: ReadonlySet<string>, expected: string[]): boolean;
+        }
+        const orchestrator = (): HarnessAcpAccess => new QaapDockerOrchestrator() as unknown as HarnessAcpAccess;
+        const acpEnv = (env: NodeJS.ProcessEnv): string[] => orchestrator().tenantBackendHarnessAcpEnv(env);
+
+        it('forwards only the ACP flags that are exactly 1, normalized', () => {
+            expect(acpEnv({})).to.deep.equal([]);
+            expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: ' 1 ', QAAP_HARNESS_ACP_GROK: '0', QAAP_HARNESS_ACP_ANTIGRAVITY: 'true' }))
+                .to.deep.equal(['QAAP_HARNESS_ACP_COPILOT=1']);
+            expect(acpEnv({ QAAP_HARNESS_ACP_OPENCODE: '1', QAAP_HARNESS_ACP_COPILOT: '1', QAAP_HARNESS_ACP_GROK: '1', QAAP_HARNESS_ACP_ANTIGRAVITY: '1' }))
+                .to.deep.equal(['QAAP_HARNESS_ACP_OPENCODE=1', 'QAAP_HARNESS_ACP_COPILOT=1', 'QAAP_HARNESS_ACP_GROK=1', 'QAAP_HARNESS_ACP_ANTIGRAVITY=1']);
+            // Never a smuggled value, never an unknown harness.
+            expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: '1\nNODE_OPTIONS=--inspect', QAAP_HARNESS_ACP_CURSOR: '1' })).to.deep.equal([]);
+        });
+
+        it('recreates a backend when an ACP flag goes on or off', () => {
+            const on = acpEnv({ QAAP_HARNESS_ACP_COPILOT: '1' });
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000']), [])).to.equal(true);
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000']), on)).to.equal(false);
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', ...on]), on)).to.equal(true);
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', 'QAAP_HARNESS_ACP_COPILOT=1']), [])).to.equal(false);
+        });
+    });
+
+    describe('tenantBackendDelegationEnv', () => {
+
+        interface DelegationAccess {
+            tenantBackendDelegationEnv(env: NodeJS.ProcessEnv): string[];
+            tenantBackendDelegationEnvIsCurrent(containerEnv: ReadonlySet<string>, expected: string[]): boolean;
+        }
+        const delegation = (): DelegationAccess => new QaapDockerOrchestrator() as unknown as DelegationAccess;
+        const delegationEnv = (env: NodeJS.ProcessEnv): string[] => delegation().tenantBackendDelegationEnv(env);
+
+        it('passes nothing while delegation is off, even if the limits are set', () => {
+            expect(delegationEnv({})).to.deep.equal([]);
+            expect(delegationEnv({ QAAP_AGENT_DELEGATION: '0', QAAP_DELEGATE_MAX_CONCURRENT: '3' })).to.deep.equal([]);
+            expect(delegationEnv({ QAAP_AGENT_DELEGATION: '' })).to.deep.equal([]);
+        });
+
+        it('passes the normalized flag when on', () => {
+            expect(delegationEnv({ QAAP_AGENT_DELEGATION: ' True ' })).to.deep.equal(['QAAP_AGENT_DELEGATION=1']);
+        });
+
+        it('passes valid limits and drops invalid or smuggling values', () => {
+            expect(delegationEnv({ QAAP_AGENT_DELEGATION: '1', QAAP_DELEGATE_MAX_CONCURRENT: ' 3 ', QAAP_DELEGATION_WAIT_CAP_SEC: '600' }))
+                .to.deep.equal(['QAAP_AGENT_DELEGATION=1', 'QAAP_DELEGATE_MAX_CONCURRENT=3', 'QAAP_DELEGATION_WAIT_CAP_SEC=600']);
+            expect(delegationEnv({ QAAP_AGENT_DELEGATION: '1', QAAP_DELEGATE_MAX_CONCURRENT: '3\nNODE_OPTIONS=--inspect', QAAP_DELEGATION_WAIT_CAP_SEC: '0' }))
+                .to.deep.equal(['QAAP_AGENT_DELEGATION=1']);
+        });
+
+        it('keeps an unrelated container env current while delegation is off', () => {
+            expect(delegation().tenantBackendDelegationEnvIsCurrent(new Set(['PORT=3000']), [])).to.equal(true);
+        });
+
+        it('recreates a backend that still has delegation after the flag went off (on -> off)', () => {
+            const container = new Set(['PORT=3000', 'QAAP_AGENT_DELEGATION=1']);
+            expect(delegation().tenantBackendDelegationEnvIsCurrent(container, delegationEnv({ QAAP_AGENT_DELEGATION: '0' }))).to.equal(false);
+        });
+
+        it('recreates a backend that lacks delegation once the flag is on (off -> on)', () => {
+            const expected = delegationEnv({ QAAP_AGENT_DELEGATION: '1' });
+            expect(delegation().tenantBackendDelegationEnvIsCurrent(new Set(['PORT=3000']), expected)).to.equal(false);
+            expect(delegation().tenantBackendDelegationEnvIsCurrent(new Set(['PORT=3000', ...expected]), expected)).to.equal(true);
+        });
+
+        it('recreates a backend whose delegation limit was removed or changed', () => {
+            const container = new Set(['QAAP_AGENT_DELEGATION=1', 'QAAP_DELEGATE_MAX_CONCURRENT=3']);
+            expect(delegation().tenantBackendDelegationEnvIsCurrent(container, delegationEnv({ QAAP_AGENT_DELEGATION: '1' }))).to.equal(false);
+            expect(delegation().tenantBackendDelegationEnvIsCurrent(
+                container, delegationEnv({ QAAP_AGENT_DELEGATION: '1', QAAP_DELEGATE_MAX_CONCURRENT: '5' }))).to.equal(false);
+        });
+    });
+
     describe('tenantBackendLimitsEnv', () => {
 
         const limitsEnv = (env: NodeJS.ProcessEnv): string[] =>
@@ -2407,5 +2484,22 @@ describe('QaapDockerOrchestrator tenant backend wake measurement', () => {
         expect(probes).to.equal(4);
         // Three waits: 750 ms at the previous 250 ms interval.
         expect(Date.now() - startedAt).to.be.lessThan(700);
+    });
+
+    it('defaults the runc tenant backend ready timeout to 90 s and honours QAAP_TENANT_BACKEND_READY_TIMEOUT_MS', () => {
+        const orchestrator = create() as unknown as { resolveTenantBackendReadyTimeoutMs(login: string): number };
+        const previous = process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS;
+        try {
+            delete process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS;
+            expect(orchestrator.resolveTenantBackendReadyTimeoutMs('alice')).to.equal(90_000);
+            process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS = '45000';
+            expect(orchestrator.resolveTenantBackendReadyTimeoutMs('alice')).to.equal(45_000);
+        } finally {
+            if (previous === undefined) {
+                delete process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS;
+            } else {
+                process.env.QAAP_TENANT_BACKEND_READY_TIMEOUT_MS = previous;
+            }
+        }
     });
 });

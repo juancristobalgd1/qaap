@@ -381,6 +381,18 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 void this.onCreateNewProjectFromSheet('local');
             },
         }));
+        // Desktop only: a folder that already exists on this computer, through the same open path.
+        if (this.host.projectsService.isDesktop()) {
+            list.append(this.createComposerProjectSheetAction({
+                iconClass: 'codicon-folder-opened',
+                label: nls.localize('theia/qaap-work-hub/openLocalProject', 'Open local project'),
+                onSelect: () => {
+                    this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
+                    // openLocalProject() reloads into the chosen folder; a cancelled picker changes nothing.
+                    void this.host.projectsService.openLocalProject();
+                },
+            }));
+        }
         list.append(this.createComposerProjectSheetAction({
             iconClass: 'codicon-github',
             label: nls.localize('qaap/newProject/menuGithub', 'New GitHub repository'),
@@ -400,7 +412,7 @@ export class MobileProjectsStickyComposerWorkspaceUi {
 
         const label = document.createElement('div');
         label.className = 'theia-mobile-sticky-composer-sheet-section-label';
-        label.textContent = nls.localize('qaap/composerWorkspace/projectSheetSection', 'Repository');
+        label.textContent = nls.localize('qaap/composerWorkspace/projectSheetRecent', 'Recent');
         list.append(label);
 
         for (const entry of this.host.projects) {
@@ -854,6 +866,13 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         if (!cwd) {
             return;
         }
+        const hadPrevious = this.host.composerWorkspaceBranchByProjectId.has(project.id);
+        const previousBranch = this.host.composerWorkspaceBranchByProjectId.get(project.id);
+        // Optimistically switch the visible branch chip and close the sheet immediately; roll back on error.
+        this.host.composerWorkspaceBranchByProjectId.set(project.id, branch);
+        this.composerWorkspaceUncommittedChangeCountByProjectId.delete(project.id);
+        this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
+        this.remountComposerWithWorkspaceBar(project);
         try {
             const response = await fetch(`${QAAP_GIT_REVIEW_API_PATH}/checkout`, {
                 method: 'POST',
@@ -865,17 +884,21 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 throw new Error(this.formatComposerWorkspaceBranchApiError(await response.text()));
             }
             const payload = await response.json() as { branch?: string };
-            if (payload.branch) {
+            if (payload.branch && payload.branch !== branch) {
                 this.host.composerWorkspaceBranchByProjectId.set(project.id, payload.branch);
+                this.remountComposerWithWorkspaceBar(project);
             }
-            this.composerWorkspaceUncommittedChangeCountByProjectId.delete(project.id);
-            this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
-            this.remountComposerWithWorkspaceBar(project);
             MobileSnackbar.show(
                 nls.localize('qaap/composerWorkspace/branchSwitched', 'Switched to {0}', payload.branch ?? branch),
                 { kind: 'success', duration: 1600 },
             );
         } catch (error) {
+            if (hadPrevious && previousBranch !== undefined) {
+                this.host.composerWorkspaceBranchByProjectId.set(project.id, previousBranch);
+            } else {
+                this.host.composerWorkspaceBranchByProjectId.delete(project.id);
+            }
+            this.remountComposerWithWorkspaceBar(project);
             const raw = error instanceof Error ? error.message : String(error);
             const detail = this.formatComposerWorkspaceBranchApiError(raw);
             MobileSnackbar.show(

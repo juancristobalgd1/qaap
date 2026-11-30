@@ -16,6 +16,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { localizeMissingCodingAgentMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
+import { clearRememberedDirtyWorkspaceChoice } from './mobile-projects-workspace-dirty-dialog';
 
 disableImportJSDOM();
 
@@ -290,6 +291,10 @@ describe('MobileProjectsBackgroundTaskUi', () => {
     });
 
     describe('dirty shared workspace on a new task', () => {
+        afterEach(() => {
+            clearRememberedDirtyWorkspaceChoice();
+        });
+
         function dirtyResponse(): Response {
             const body = { code: 'dirty_workspace', files: ['README.md', 'hello.txt'], total: 2 };
             const response = { ok: false, status: 409, statusText: 'Conflict', json: async () => body, clone: () => response };
@@ -346,6 +351,34 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(result).to.not.equal(undefined);
         });
 
+        it('re-seeds the stream progress clock before retrying after the dirty-workspace dialog', async () => {
+            const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            let seeded = 0;
+            (ui as unknown as { host: { transcriptLiveUi?: { seedTranscriptSemanticProgressClock: () => void } } }).host.transcriptLiveUi = {
+                seedTranscriptSemanticProgressClock: () => { seeded++; },
+            };
+            const decision = ui as unknown as {
+                askDirtyWorkspaceChoice: () => Promise<'continueHere'>;
+                createWithDirtyWorkspaceDecision: (project: MobileProjectEntry, cwd: string, draft: string, options: { selectedAgentId?: string }) => Promise<unknown>;
+            };
+            decision.askDirtyWorkspaceChoice = async () => 'continueHere';
+            let calls = 0;
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async () => {
+                calls++;
+                if (calls === 1) {
+                    return dirtyResponse();
+                }
+                return { ok: true, status: 201, json: async () => ({ id: 'conv-1', cwd: '/repo', status: 'streaming', messages: [], createdAt: 1, updatedAt: 1 }) };
+            }) as unknown as typeof globalThis.fetch;
+            try {
+                await decision.createWithDirtyWorkspaceDecision({ id: 'p', name: 'repo' } as MobileProjectEntry, '/repo', 'fix it', { selectedAgentId: '@shell' });
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+            expect(seeded).to.equal(1);
+        });
+
         it('creates no task when Stop is pressed while the dialog is open, even if the user then chooses Continue here', async () => {
             const { bodies, result, rollbacks } = await submitOnDirtyTree('continueHere', true);
             expect(bodies).to.have.length(1);
@@ -366,7 +399,33 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         const paidModel = { provider: 'openai' as const, vendor: 'openrouter', modelId: 'openai/gpt-5' };
         const freeModel = { provider: 'openai' as const, vendor: 'openrouter', modelId: 'google/gemma-4-31b-it:free' };
 
-        function uiWithInner(): { ui: MobileProjectsBackgroundTaskUi; innerCalls: number[] } {
+        // The routed agent's live catalog lists both models unlocked (signed in); other agents have no reachable catalog.
+        let originalFetch: typeof fetch;
+        beforeEach(() => {
+            originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (input: RequestInfo | URL) => {
+                if (!String(input).includes('agent=codex')) {
+                    throw new TypeError('Failed to fetch');
+                }
+                return {
+                    ok: true,
+                    // The send catalog is cached per agent for the session, so it also lists the free pick later suites store.
+                    json: async () => ({
+                        models: [
+                            { ...paidModel, label: 'GPT-5', available: true },
+                            { ...freeModel, label: 'Gemma', available: true },
+                            { provider: 'openai', vendor: 'codex', modelId: 'gpt-mini:free', label: 'Mini', available: true },
+                        ],
+                    }),
+                };
+            }) as unknown as typeof fetch;
+        });
+        afterEach(() => {
+            globalThis.fetch = originalFetch;
+        });
+
+        function uiWithInner(): { ui: MobileProjectsBackgroundTaskUi; innerCalls: number[]; rollbacks: number[] } {
+            const rollbacks: number[] = [];
             const ui = new MobileProjectsBackgroundTaskUi({
                 projects: [],
                 preparedCwdByProjectId: new Map(),
@@ -380,6 +439,7 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 renderSubtitle: () => undefined,
                 renderList: () => undefined,
                 seedTranscriptOptimisticSubmit: () => undefined,
+                rollbackTranscriptOptimisticSubmit: () => { rollbacks.push(1); },
                 syncWorkHubProjectSkillRoots: () => undefined,
             });
             ui['routeSubmitAgent'] = async (): Promise<string> => 'codex';
@@ -388,11 +448,11 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 innerCalls.push(1);
                 return undefined;
             };
-            return { ui, innerCalls };
+            return { ui, innerCalls, rollbacks };
         }
 
-        it('aborts the submit when routing fails: no gate and no send with a different agent', async () => {
-            const { ui, innerCalls } = uiWithInner();
+        it('aborts the submit when routing fails: rolls back optimistic paint, no gate and no send with a different agent', async () => {
+            const { ui, innerCalls, rollbacks } = uiWithInner();
             ui['routeSubmitAgent'] = async (): Promise<string> => {
                 throw new Error('catalog warming');
             };
@@ -404,6 +464,7 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(await ui.submitBackgroundAgentTask(project, 'build it', { agentModel: paidModel })).to.be.undefined;
             expect(gated).to.equal(0);
             expect(innerCalls).to.be.empty;
+            expect(rollbacks).to.have.length(1);
         });
 
         it('routes once: the gate and the send carry the same routing agent', async () => {
@@ -438,11 +499,27 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(gated).to.equal(0);
         });
 
-        it('does not start a task with a paid model the user declines', async () => {
-            const { ui, innerCalls } = uiWithInner();
+        it('does not start a task with a paid model the user declines and rolls back the optimistic paint', async () => {
+            const { ui, innerCalls, rollbacks } = uiWithInner();
             ui['confirmPaidSend'] = async (): Promise<boolean> => false;
             expect(await ui.submitBackgroundAgentTask(project, 'build it', { agentModel: paidModel })).to.be.undefined;
             expect(innerCalls).to.be.empty;
+            expect(rollbacks).to.have.length(1);
+        });
+
+        it('holds a paid pick when its availability cannot be checked, without asking or sending', async function (): Promise<void> {
+            this.timeout(10_000);
+            const { ui, innerCalls } = uiWithInner();
+            ui['routeSubmitAgent'] = async (): Promise<string> => 'cursor';
+            let gated = 0;
+            ui['confirmPaidSend'] = async (): Promise<boolean> => {
+                gated++;
+                return true;
+            };
+            const cursorPro = { provider: 'openai' as const, vendor: 'cursor', modelId: 'cursor/pro' };
+            expect(await ui.submitBackgroundAgentTask(project, 'build it', { agentModel: cursorPro })).to.be.undefined;
+            expect(innerCalls).to.be.empty;
+            expect(gated).to.equal(0);
         });
 
         it('starts the task once the paid send is confirmed', async () => {

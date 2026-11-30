@@ -4,18 +4,23 @@
 // ****************************************************************************
 
 import { expect } from 'chai';
+import * as os from 'os';
+import * as path from 'path';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { NATIVE_MODEL_PICKER_AGENT_IDS } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
 import { bindingFromQaiqModelSelection } from '../common/qaap-qaiq-model-binding';
 import { formatModelFlagsForAgent } from '../common/qaap-agent-model-flags';
 import { applyTemplate } from './qaap-agent-task-runner-utils';
-import { clearNativeAgentModelCache, listNativeAgentModels, prepareNativeAgentModels } from './qaap-agent-native-models';
+import { clearNativeAgentModelCache, listNativeAgentModels, prepareNativeAgentModels, setNativeModelCatalogStoreDirForTests } from './qaap-agent-native-models';
 import {
     buildTemplateVarsExtracted,
     resolveAgentBindingForTaskExtracted,
 } from './qaap-agent-task-runner-streaming2';
 import { listModelsForAgentExtracted } from './qaap-agent-task-runner-render2';
 import { sharedQaapAgentModelUnavailableRegistry } from './qaap-agent-model-unavailable-registry';
+
+// Persisted catalogs of the discoveries in this spec go to a temp dir, never to the real ~/.qaap.
+setNativeModelCatalogStoreDirForTests(path.join(os.tmpdir(), `qaap-runner-catalog-store-${process.pid}`));
 
 describe('QAIQ/OpenClaude model routing', () => {
     it('does not inject QAIQ Settings flags into an unpinned OpenClaude task', () => {
@@ -94,6 +99,7 @@ describe('QAIQ/OpenClaude model routing', () => {
         const ctx = {
             normalizeAgentId: () => undefined,
             isAgentConnected: () => false,
+            isAgentEnabled: () => true,
             agentConnectionSnapshot: () => ({ connectionState: 'disconnected', probeSettled: true }),
         };
         const models = listModelsForAgentExtracted(ctx as unknown as QaapAgentTaskRunnerContext, 'codex', 'starter-user');
@@ -105,6 +111,7 @@ describe('QAIQ/OpenClaude model routing', () => {
         const ctx = {
             normalizeAgentId: () => undefined,
             isAgentConnected: () => true,
+            isAgentEnabled: () => true,
             agentConnectionSnapshot: () => ({ connectionState: 'connected', probeSettled: true }),
         };
         const models = listModelsForAgentExtracted(ctx as unknown as QaapAgentTaskRunnerContext, 'codex', 'starter-user');
@@ -118,6 +125,7 @@ describe('QAIQ/OpenClaude model routing', () => {
             probeSettled: boolean,
         ): QaapAgentTaskRunnerContext => ({
             normalizeAgentId: () => undefined,
+            isAgentEnabled: () => true,
             agentConnectionSnapshot: () => ({ connectionState, probeSettled }),
             billingStore: { peekEntitlements: () => undefined },
         } as unknown as QaapAgentTaskRunnerContext);
@@ -128,7 +136,7 @@ describe('QAIQ/OpenClaude model routing', () => {
             const paid = models.filter(model => !free.includes(model));
             expect(free).to.have.length(10);
             expect(paid).to.have.length(73);
-            expect(free.every(model => model.available === undefined && model.unavailableReason === undefined)).to.equal(true);
+            expect(free.every(model => model.available === true && model.tier === 'free' && model.unavailableReason === undefined)).to.equal(true);
             expect(paid.every(model => model.available === false && model.unavailableReason === 'not-connected')).to.equal(true);
         });
 
@@ -139,10 +147,20 @@ describe('QAIQ/OpenClaude model routing', () => {
             expect(paid.every(model => model.available === true && model.unavailableReason === undefined)).to.equal(true);
         });
 
-        it('shows paid OpenCode models without a lock while the auth probe is still pending', () => {
-            const models = listModelsForAgentExtracted(opencodeCtx('unknown', false), 'opencode', 'pro-user');
-            expect(models.some(model => model.modelId === 'opencode/claude-opus-4-7')).to.equal(true);
-            expect(models.every(model => model.available !== false && model.unavailableReason === undefined)).to.equal(true);
+        // A pending probe (checking) keeps paid models selectable; a settled inconclusive one (unknown) locks them
+        // as not-connected, the same as a sign-out (fail-closed). Free models stay selectable either way.
+        it('keeps paid OpenCode models selectable while the auth probe is pending, and locks them once settled inconclusive', () => {
+            const pending = listModelsForAgentExtracted(opencodeCtx('unknown', false), 'opencode', 'pro-user');
+            expect(pending.some(model => model.modelId === 'opencode/claude-opus-4-7')).to.equal(true);
+            const pendingPaid = pending.filter(model => model.tier === 'pro');
+            expect(pendingPaid.length).to.be.greaterThan(0);
+            expect(pendingPaid.every(model => model.available === true && model.unavailableReason === undefined)).to.equal(true);
+
+            const settled = listModelsForAgentExtracted(opencodeCtx('unknown', true), 'opencode', 'pro-user');
+            const settledPaid = settled.filter(model => model.tier === 'pro');
+            expect(settledPaid.length).to.be.greaterThan(0);
+            expect(settledPaid.every(model => model.available === false && model.unavailableReason === 'not-connected')).to.equal(true);
+            expect(settled.filter(model => model.tier === 'free').every(model => model.available === true)).to.equal(true);
         });
     });
 
@@ -152,6 +170,7 @@ describe('QAIQ/OpenClaude model routing', () => {
             probeSettled: boolean,
         ): QaapAgentTaskRunnerContext => ({
             normalizeAgentId: () => undefined,
+            isAgentEnabled: () => true,
             agentConnectionSnapshot: () => ({ connectionState, probeSettled }),
         } as unknown as QaapAgentTaskRunnerContext);
 
@@ -166,15 +185,16 @@ describe('QAIQ/OpenClaude model routing', () => {
             expect(models.every(model => model.available === false && model.unavailableReason === 'not-connected')).to.equal(true);
         });
 
-        it('shows Codex models without a plan lock while the auth probe is still pending', () => {
-            const models = listModelsForAgentExtracted(codexCtx('unknown', false), 'codex', 'starter-user');
-            expect(models).to.have.length(3);
-            expect(models.every(model => model.available !== false && model.unavailableReason === undefined)).to.equal(true);
-        });
+        // Pending keeps Codex models selectable; a settled inconclusive answer locks them as not-connected (fail-closed).
+        // Never a plan lock either way.
+        it('keeps Codex models selectable while the auth probe is pending, and locks them as not-connected once settled without an answer', () => {
+            const pending = listModelsForAgentExtracted(codexCtx('unknown', false), 'codex', 'starter-user');
+            expect(pending).to.have.length(3);
+            expect(pending.every(model => model.available === true && model.unavailableReason === undefined)).to.equal(true);
 
-        it('locks a settled-unknown Codex probe as not-connected, never as plan', () => {
-            const models = listModelsForAgentExtracted(codexCtx('unknown', true), 'codex', 'starter-user');
-            expect(models.every(model => model.unavailableReason === 'not-connected')).to.equal(true);
+            const settled = listModelsForAgentExtracted(codexCtx('unknown', true), 'codex', 'starter-user');
+            expect(settled).to.have.length(3);
+            expect(settled.every(model => model.available === false && model.unavailableReason === 'not-connected')).to.equal(true);
         });
     });
 
@@ -182,6 +202,7 @@ describe('QAIQ/OpenClaude model routing', () => {
         const owner = 'registry-catalog-owner';
         const connectedCodexCtx = {
             normalizeAgentId: () => undefined,
+            isAgentEnabled: () => true,
             agentConnectionSnapshot: () => ({ connectionState: 'connected', probeSettled: true }),
         } as unknown as QaapAgentTaskRunnerContext;
 
@@ -215,6 +236,7 @@ describe('Antigravity model listing follows the resolved CLI', () => {
 
     const contextFor = (bin: string | undefined): QaapAgentTaskRunnerContext => ({
         resolveAntigravityBin: () => bin,
+        isAgentEnabled: () => true,
         agentConnectionSnapshot: () => ({ connectionState: 'connected', probeSettled: true }),
     }) as unknown as QaapAgentTaskRunnerContext;
 
@@ -243,5 +265,39 @@ describe('Antigravity model listing follows the resolved CLI', () => {
     it('answers the agy catalog when no Antigravity CLI is resolved', async () => {
         await prepareNativeAgentModels('antigravity', { spawner: noSpawn });
         expect(listModelsForAgentExtracted(contextFor(undefined), 'antigravity').map(model => model.modelId)).to.include(agyLabel);
+    });
+});
+
+describe('one availability rule for every harness (model catalog)', () => {
+    const ctxFor = (
+        connectionState: 'connected' | 'disconnected' | 'unknown',
+        probeSettled: boolean,
+        harnessEnabled = true,
+    ): QaapAgentTaskRunnerContext => ({
+        normalizeAgentId: () => undefined,
+        isAgentEnabled: () => harnessEnabled,
+        agentConnectionSnapshot: () => ({ connectionState, probeSettled }),
+    } as unknown as QaapAgentTaskRunnerContext);
+
+    it('returns no models for a harness the owner turned off, even its Free ones', () => {
+        expect(listModelsForAgentExtracted(ctxFor('connected', true, false), 'opencode', 'pro-user')).to.deep.equal([]);
+        expect(listModelsForAgentExtracted(ctxFor('disconnected', true, false), 'codex', 'pro-user')).to.deep.equal([]);
+    });
+
+    it('locks Pro models with the same rule when there is no owner (local or Electron)', () => {
+        const models = listModelsForAgentExtracted(ctxFor('disconnected', true), 'codex', undefined);
+        expect(models).to.have.length(3);
+        expect(models.every(model => model.tier === 'pro' && model.available === false && model.unavailableReason === 'not-connected')).to.equal(true);
+    });
+
+    it('locks Copilot Pro models for a signed-out owner, and keeps every model tiered', () => {
+        const models = listModelsForAgentExtracted(ctxFor('disconnected', true), 'copilot', 'pro-user');
+        expect(models.every(model => model.tier === 'pro')).to.equal(true);
+        expect(models.every(model => model.available === false && model.unavailableReason === 'not-connected')).to.equal(true);
+    });
+
+    it('leaves every Copilot model selectable once the owner is signed in', () => {
+        const models = listModelsForAgentExtracted(ctxFor('connected', true), 'copilot', 'pro-user');
+        expect(models.every(model => model.available === true && model.unavailableReason === undefined)).to.equal(true);
     });
 });

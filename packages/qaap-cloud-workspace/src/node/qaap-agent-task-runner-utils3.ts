@@ -5,7 +5,8 @@
 
 // Pure + DI helpers extracted from QaapAgentTaskRunner (batch 3).
 
-import { execFile, spawnSync, type ChildProcess, type SpawnSyncReturns } from 'child_process';
+import { execFileKillingGroup, killProcessGroup } from './qaap-exec-file-group';
+import { spawnSync, type ChildProcess, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
@@ -26,6 +27,7 @@ import {
     findChangesExceedingScopeLimit,
     findChangesSinceBaseline,
     findOutOfScopeChanges,
+    isDocsOnlyVerificationScope,
     isPerFileVerificationScript,
     isRerunnableVerificationScript,
     resolveAgentTaskChangedFilesLimit,
@@ -33,6 +35,7 @@ import {
 } from '../common/qaap-verification-scope';
 import {
     buildAgentReviewPrompt,
+    groundAgentReviewVerdict,
     parseAgentReviewVerdict,
     parseGitNumstat,
     resolveAgentReviewMode,
@@ -41,6 +44,7 @@ import {
 import type { QaapGenericCommandResult } from './qaap-agent-task-runner';
 import type { AgentCandidate } from './qaap-agent-task-runner-types';
 import {
+    quoteShellArg,
     removeAgentPromptTempDir,
     type QaapAgentStdinPromptMode,
 } from './qaap-agent-task-runner-utils';
@@ -183,16 +187,19 @@ export function probeAgentBinOnce(
     if (!bin) {
         return false;
     }
+    // Diagnostic only (the answer is never used): asynchronous, so a slow CLI (`qaiq --version` boots a Node CLI in
+    // 2-3.5 s) no longer blocks the backend event loop for every request behind it.
+    probedAgentBins.add(agentId);
     try {
-        const result = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: AGENT_BIN_VERSION_PROBE_TIMEOUT_MS });
-        if (result.error || result.status !== 0) {
-            console.warn(`[qaap-agent-tasks] ${agentId} --version probe failed: ${result.error?.message ?? `exit ${String(result.status)}`}`);
-        }
-        probedAgentBins.add(agentId);
-        return true;
+        execFileKillingGroup(bin, ['--version'], { timeoutMs: AGENT_BIN_VERSION_PROBE_TIMEOUT_MS, lowPriority: true }, error => {
+            if (error) {
+                console.warn(`[qaap-agent-tasks] ${agentId} --version probe failed: ${error.message}`);
+            }
+        });
     } catch {
-        return false;
+        // A missing binary is reported by the regular detection; nothing to log here.
     }
+    return true;
 }
 
 /**
@@ -205,6 +212,8 @@ export interface QaapAgentConnectionProbeOptions {
     readonly args?: readonly string[];
     readonly cwd?: string;
     readonly env?: NodeJS.ProcessEnv;
+    /** Probe timeout; defaults to {@link QAAP_AGENT_CONNECTION_PROBE_TIMEOUT_MS} (specs shorten it). */
+    readonly timeoutMs?: number;
 }
 
 /**
@@ -242,6 +251,9 @@ export function hasAgentSettingsCredentials(agentId: string, readPreference: (ke
  */
 export const SIGN_IN_ONLY_AGENT_API_KEY_ENV: Readonly<Record<string, readonly string[]>> = {
     codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'],
+    // Claude Code prefers an inherited key or token over its own sign-in, so signing out of Claude in
+    // Settings → Harness left it signed in whenever the app was started from a shell that exports one.
+    claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL'],
 };
 
 /** Harness id of a task: its agent id, or `codex` for a legacy task whose command runs the Codex CLI. */
@@ -299,14 +311,67 @@ export const GEMINI_CLI_CONNECTION_PROBE_SCRIPT = 'test -s "$HOME/.gemini/oauth_
  * Exit 0 with a listing → "logged in"; the sign-in message → "not logged in"; anything else (timeout,
  * other error) prints nothing and exits non-zero, so the probe reads it as unknown. `timeout` is optional
  * (absent on macOS): the probe's own 10 s limit then bounds the run.
+ *
+ * agy's output goes to a temp file, never to a `$(…)` pipe: a helper process agy leaves running keeps such
+ * a pipe (and the probe's own stdout) open after `timeout` killed agy, so the shell and the backend's
+ * `execFile` waited for EOF forever and the picker showed "Checking sign-in…" for good. `-k 2` follows the
+ * TERM with a KILL for an agy that ignores it.
  */
-export const AGY_CLI_CONNECTION_PROBE_SCRIPT = 'T=""; command -v timeout >/dev/null 2>&1 && T="timeout 8"; out=$($T "$1" models 2>&1 </dev/null); rc=$?; case "$out" in *"Please sign in"*) echo "not logged in" ;; *) [ "$rc" -eq 0 ] && echo "logged in" ;; esac';
+export const AGY_CLI_CONNECTION_PROBE_SCRIPT = 'T=""; command -v timeout >/dev/null 2>&1 && T="timeout -k 2 20"; '
+    + 'f=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/qaap-agy-probe.$$"); '
+    + '$T "$1" models >"$f" 2>&1 </dev/null; rc=$?; out=$(cat "$f" 2>/dev/null); rm -f "$f"; '
+    + 'case "$out" in *"Please sign in"*) echo "not logged in" ;; *) [ "$rc" -eq 0 ] && echo "logged in" ;; esac';
 
 /**
  * Pi has no provider-agnostic status command (`pi auth check` needs `--provider`). `/login` and
  * API-key logins both store an entry with a `"type"` in `~/.pi/agent/auth.json` (`{}` when empty).
  */
 export const PI_CONNECTION_PROBE_SCRIPT = 'f="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/auth.json"; grep -q \'"type"\' "$f" 2>/dev/null && echo "logged in" || echo "not logged in"';
+
+/**
+ * Grok CLI has no status subcommand; `grok login` writes OAuth/session credentials into
+ * `~/.grok/auth.json`. A non-empty file containing an access/session token or user id proves a
+ * signed-in session; its absence reports `"not logged in"`.
+ */
+export const GROK_CONNECTION_PROBE_SCRIPT = 'f="$HOME/.grok/auth.json"; [ -s "$f" ] && grep -Eq \'"(access_token|refresh_token|token|session_token|api_key|user_id)"[[:space:]]*:[[:space:]]*"[^"]\' "$f" 2>/dev/null && echo "logged in" || echo "not logged in"';
+
+/**
+ * Windows counterpart of {@link GROK_CONNECTION_PROBE_SCRIPT}. Windows has no POSIX `sh` to run that script, so
+ * the probe runs as PowerShell, which every Windows install ships. Same test and same output phrases: the file is
+ * `~/.grok/auth.json` (`USERPROFILE`, or `HOME` when that is missing), and any error reads as `not logged in`.
+ * The script is passed as one argv element (no shell) and has no double quotes of its own: the JSON key quotes
+ * are written as `\x22`, which the regex reads as `"`.
+ */
+export const GROK_CONNECTION_PROBE_POWERSHELL = '$ErrorActionPreference = \'Stop\'; $h = $env:USERPROFILE; if (-not $h) { $h = $env:HOME }; '
+    + 'try { $f = Join-Path $h \'.grok\\auth.json\'; '
+    + 'if ((Test-Path -LiteralPath $f -PathType Leaf) -and ((Get-Item -LiteralPath $f).Length -gt 0) '
+    + '-and ((Get-Content -LiteralPath $f -Raw) -cmatch \'\\x22(access_token|refresh_token|token|session_token|api_key|user_id)\\x22\\s*:\\s*\\x22[^\\x22]\')) '
+    + '{ Write-Output \'logged in\' } else { Write-Output \'not logged in\' } } '
+    + 'catch { Write-Output \'not logged in\' }';
+
+/** Absolute path of the Windows PowerShell that ships with every Windows install (`%SystemRoot%`, else `C:\\Windows`). */
+export function resolveWindowsPowerShellPath(env: NodeJS.ProcessEnv = process.env): string {
+    const systemRoot = env.SystemRoot?.trim() || env.SYSTEMROOT?.trim() || env.windir?.trim() || 'C:\\Windows';
+    return path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+/**
+ * Copilot CLI has no status command. `copilot login` records the account in `~/.copilot/config.json`
+ * (`loggedInUsers: [{ host, login, kind }]`; the token itself sits in the OS keychain or, without one, in the same
+ * file) and sign-out removes it. A recorded account is a session; its absence is NOT a sign-out (Copilot also runs
+ * on `GH_TOKEN` / `gh`), so the script never prints a signed-out phrase and the state stays `unknown` then.
+ */
+export const COPILOT_CONNECTION_PROBE_SCRIPT = 'f="${COPILOT_HOME:-$HOME/.copilot}/config.json"; '
+    + '[ -s "$f" ] && tr -d \' \\t\\r\\n\' < "$f" | grep -Eq \'"(loggedInUsers|logged_in_users)":\\[\\{\' && echo "logged in" || echo "no copilot account recorded"';
+
+/**
+ * Codex sign-in check. `codex login status` alone is fooled by a hollow `auth.json`: with
+ * `{"OPENAI_API_KEY":null,"tokens":null}` it prints "Logged in using ChatGPT" and exits 0, while every
+ * turn then fails ("plan type is required for chatgpt authentication" or "401 Unauthorized: Missing
+ * bearer"). So when the file exists it must carry a non-empty ChatGPT token before the CLI's own answer
+ * counts; without the file (keyring storage) the CLI decides alone. `$1` is the codex executable.
+ */
+export const CODEX_CONNECTION_PROBE_SCRIPT = 'f="${CODEX_HOME:-$HOME/.codex}/auth.json"; if [ -f "$f" ] && ! grep -Eq \'"(access_token|refresh_token)"[[:space:]]*:[[:space:]]*"[^"]\' "$f"; then echo "not logged in"; exit 0; fi; exec "$1" login status';
 
 /** Executable + argv that report one harness's sign-in state, for the executable it runs as. */
 export function resolveAgentConnectionProbe(agentId: string, bin: string): { readonly file: string; readonly args: readonly string[] } | undefined {
@@ -322,6 +387,21 @@ export function resolveAgentConnectionProbe(agentId: string, bin: string): { rea
     }
     if (normalized === 'pi') {
         return { file: 'sh', args: ['-c', PI_CONNECTION_PROBE_SCRIPT] };
+    }
+    if (normalized === 'copilot' && process.platform !== 'win32') {
+        return { file: 'sh', args: ['-c', COPILOT_CONNECTION_PROBE_SCRIPT] };
+    }
+    if (normalized === 'grok' && process.platform !== 'win32') {
+        return { file: 'sh', args: ['-c', GROK_CONNECTION_PROBE_SCRIPT] };
+    }
+    if (normalized === 'grok' && process.platform === 'win32') {
+        // No POSIX shell on Windows: the same check runs in PowerShell, which every Windows install ships. Absolute
+        // path: a bare `powershell.exe` is looked up in the cwd first on Windows, where a repo could plant one.
+        return { file: resolveWindowsPowerShellPath(), args: ['-NoProfile', '-NonInteractive', '-Command', GROK_CONNECTION_PROBE_POWERSHELL] };
+    }
+    if (normalized === 'codex' && process.platform !== 'win32') {
+        // No POSIX shell on Windows: there the CLI's own `login status` answers alone.
+        return { file: 'sh', args: ['-c', CODEX_CONNECTION_PROBE_SCRIPT, 'codex-probe', bin] };
     }
     const args = resolveAgentConnectionProbeArgs(normalized);
     return args ? { file: bin, args } : undefined;
@@ -340,12 +420,25 @@ export function classifyAgentConnectionProbe(
     const sample = output.toLowerCase();
     // `codex login status` → "Logged in using an API key - sk-…": Codex must run on a ChatGPT
     // sign-in (only QAIQ uses API keys), so an API-key login needs the sign-in flow.
-    if (agentId.trim().toLowerCase() === 'codex' && /logged in using an api key/.test(sample)) {
+    // codex-cli ≥ 0.16x words the same state "API key configured - ***".
+    if (agentId.trim().toLowerCase() === 'codex' && /logged in using an api key|api key configured/.test(sample)) {
         return 'disconnected';
     }
     if (/\"(?:authenticated|isloggedin|loggedin)\"\s*:\s*false/.test(sample)
         || /not logged in|not authenticated|logged out|no active login|no credentials|no providers configured|not connected|no authentication information found|sign in required/.test(sample)) {
         return 'disconnected';
+    }
+    // Cursor (`status` / `agent login`) that reports a successful login counts as connected even when it adds
+    // "unable to fetch user details": the CLI itself says the sign-in succeeded. A turn that later proves the token
+    // rejected ("Authentication required. Please run 'agent login' first") still flips the session to disconnected.
+    // Checked after the disconnected patterns above, so "Not logged in" never reads as connected.
+    if (agentId.trim().toLowerCase() === 'cursor' && status === 0 && /login successful|logged in/.test(sample)) {
+        return 'connected';
+    }
+    // Cursor with no successful-login line and "unable to fetch user details" stays inconclusive: unknown, which the
+    // Free/Pro rule locks like a sign-out (fail-closed).
+    if (agentId.trim().toLowerCase() === 'cursor' && /unable to fetch user details/.test(sample)) {
+        return 'unknown';
     }
     if (status !== 0) {
         return 'unknown';
@@ -373,6 +466,27 @@ export function classifyAgentConnectionProbe(
 export const QAAP_AGENT_CONNECTION_PROBE_TIMEOUT_MS = 10_000;
 
 /**
+ * agy starts a language server for `agy models`: about 2 s alone, but well over 8 s when every harness is probed at
+ * once in a CPU-limited tenant (1 CPU on staging, 2 in production), which settled the probe `unknown` and made the
+ * pre-spawn guard refuse a signed-in owner with "Sign in to Antigravity CLI" while the composer showed no sign-in
+ * prompt (staging, 23 Nov 2026). Its script allows 20 s (`timeout -k 2 20`); the probe itself gets this budget.
+ */
+export const QAAP_AGY_CONNECTION_PROBE_TIMEOUT_MS = 25_000;
+
+/** The auth probe budget of one harness: agy's is longer (see {@link QAAP_AGY_CONNECTION_PROBE_TIMEOUT_MS}). */
+export function resolveAgentConnectionProbeTimeoutMs(agentId: string): number {
+    const normalized = agentId.trim().toLowerCase();
+    return normalized === 'antigravity' || normalized === 'gemini' ? QAAP_AGY_CONNECTION_PROBE_TIMEOUT_MS : QAAP_AGENT_CONNECTION_PROBE_TIMEOUT_MS;
+}
+/**
+ * After the probe timeout, how long the probe may still take to hand back its pipes before it is settled as
+ * `unknown` anyway. `execFile` kills the child at the timeout but only calls back once every holder of its
+ * stdout/stderr has closed them; a grandchild (agy's helper, a tenant wrapper's descendant) can hold them
+ * forever, and an unsettled probe kept the session `checking` for good.
+ */
+export const QAAP_AGENT_CONNECTION_PROBE_SETTLE_GRACE_MS = 1_500;
+
+/**
  * Asynchronous auth probe. Never use a synchronous spawn here: the picker catalog, the settings
  * API and every other request share the backend event loop, and a few 4 s CLI probes behind the
  * tenant wrapper stalled them for tens of seconds.
@@ -387,24 +501,47 @@ export function probeAgentConnectionState(
     if (!args) {
         return Promise.resolve('unknown');
     }
+    const timeoutMs = options?.timeoutMs ?? QAAP_AGENT_CONNECTION_PROBE_TIMEOUT_MS;
     return new Promise<QaapAgentConnectionState>(resolve => {
+        let settled = false;
+        let settleTimer: ReturnType<typeof setTimeout> | undefined;
+        const settle = (state: QaapAgentConnectionState): void => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(settleTimer);
+                resolve(state);
+            }
+        };
         try {
-            execFile(options?.file ?? bin, [...args], {
+            // The deadline kills the probe's whole process tree: a wrapper (`sh -c`, npm shim) left the CLI alive.
+            const child = execFileKillingGroup(options?.file ?? bin, [...args], {
                 cwd: options?.cwd,
                 env: childProcessEnv(options?.env),
-                encoding: 'utf8',
-                timeout: QAAP_AGENT_CONNECTION_PROBE_TIMEOUT_MS,
+                timeoutMs,
                 windowsHide: true,
+                lowPriority: true,
             }, (error, stdout, stderr) => {
                 const output = `${stdout ?? ''}\n${stderr ?? ''}`;
                 // A non-zero exit is still a readable answer ("Not logged in" exits 1); only a
                 // spawn failure, a timeout or a signal makes the probe inconclusive.
                 const exitCode = typeof error?.code === 'number' ? error.code : undefined;
                 const failed = !!error && (exitCode === undefined || !!error.killed || !!error.signal);
-                resolve(classifyAgentConnectionProbe(normalized, failed ? null : exitCode ?? 0, output, failed));
+                settle(classifyAgentConnectionProbe(normalized, failed ? null : exitCode ?? 0, output, failed));
             });
+            // Hard bound: a probe whose pipes stay open past the timeout is inconclusive, not pending.
+            settleTimer = setTimeout(() => {
+                killProcessGroup(child);
+                try {
+                    child.stdout?.destroy();
+                    child.stderr?.destroy();
+                } catch {
+                    // Already gone.
+                }
+                settle('unknown');
+            }, timeoutMs + QAAP_AGENT_CONNECTION_PROBE_SETTLE_GRACE_MS);
+            settleTimer.unref?.();
         } catch {
-            resolve('unknown');
+            settle('unknown');
         }
     });
 }
@@ -479,24 +616,42 @@ export async function reviewSuccessfulAgentTask(
     // Gitignored secrets files never appear in either git listing; a rewritten .env must both
     // count as a change and trip the sensitive-path high-risk signal.
     const sensitiveChanges = deps.changedSensitiveFiles(task);
+    // Exclude files that were already dirty before the task started so pre-existing workspace dirt
+    // never tricks the risk classifier into spawning a 3-minute independent reviewer for a low-risk,
+    // docs-only, or commit-only turn.
+    const baselinePaths = task.worktreeBaselinePaths !== undefined
+        ? new Set(task.worktreeBaselinePaths.map(filePath => filePath.replace(/\\/g, '/')))
+        : undefined;
+    const isTaskOwnedPath = (filePath: string): boolean => !baselinePaths || !baselinePaths.has(filePath.replace(/\\/g, '/'));
+    const trackedChanges = parseGitNumstat(numstat.stdout).filter(file => isTaskOwnedPath(file.path));
+    const untrackedChanges = untracked.stdout.split('\n').map(line => line.trim()).filter(Boolean)
+        .filter(isTaskOwnedPath)
+        .map(p => ({ path: p, added: 0, removed: 0 }));
     const changedFiles = [
-        ...parseGitNumstat(numstat.stdout),
+        ...trackedChanges,
         // Untracked (new) files never show in `diff HEAD` — count them for the file-count and
         // sensitive-path signals; their line counts are unknown and stay at 0.
-        ...untracked.stdout.split('\n').map(line => line.trim()).filter(Boolean)
-            .map(p => ({ path: p, added: 0, removed: 0 })),
+        ...untrackedChanges,
         ...sensitiveChanges.map(p => ({ path: p, added: 0, removed: 0 })),
     ];
+    if (baselinePaths !== undefined && changedFiles.length === 0) {
+        return undefined;
+    }
     if (mode === 'high-risk' && resolveTaskReviewRisk(changedFiles) === 'low') {
         return undefined;
     }
-    const diff = await deps.runGenericCommand('git diff HEAD', task.cwd, env, task.id, QAAP_AGENT_REVIEW_GIT_TIMEOUT_MS, {});
+    const diffCommand = baselinePaths !== undefined && baselinePaths.size > 0 && trackedChanges.length > 0
+        ? `git diff HEAD -- ${trackedChanges.map(file => quoteShellArg(file.path)).join(' ')}`
+        : 'git diff HEAD';
+    const diff = baselinePaths !== undefined && baselinePaths.size > 0 && trackedChanges.length === 0
+        ? { exitCode: 0, stdout: '', stderr: '', timedOut: false }
+        : await deps.runGenericCommand(diffCommand, task.cwd, env, task.id, QAAP_AGENT_REVIEW_GIT_TIMEOUT_MS, {});
     // Name the secrets files the diff cannot show, so the reviewer inspects them read-only
     // instead of judging a change it cannot see. Contents are never inlined.
     const diffForReview = sensitiveChanges.length > 0
         ? `${diff.stdout}\n# gitignored sensitive files CHANGED by this task (not shown above — inspect them):\n${sensitiveChanges.map(name => `#   ${name}`).join('\n')}\n`
         : diff.stdout;
-    const prompt = buildAgentReviewPrompt({ originalCommand: task.command, diff: diffForReview });
+    const prompt = buildAgentReviewPrompt({ originalCommand: task.command, diff: diffForReview, verification });
     // Composer tasks share the workflow judge's brain: routing picks an INDEPENDENT reviewer
     // (not the agent that wrote the change), health cooldowns skip backends whose CLI is down,
     // and an infra-failed reviewer fails over to the next candidate instead of burning the
@@ -547,7 +702,9 @@ export async function reviewSuccessfulAgentTask(
         const verdict = parseAgentReviewVerdict(`${result.stdout}\n${result.stderr}`);
         if (verdict) {
             deps.agentHealth?.noteSuccess(reviewerId);
-            return { status: verdict.status, reason: verdict.reason, agentId: reviewerId };
+            // A rejection without a concrete path:line defect is recorded as approved with notes.
+            const grounded = groundAgentReviewVerdict(verdict);
+            return { status: grounded.status, reason: grounded.reason, agentId: reviewerId };
         }
         if (result.exitCode !== 0 && !result.timedOut) {
             // The reviewer CLI itself died (quota, auth, broken install): cool it down and try
@@ -686,6 +843,14 @@ export interface VerifySuccessfulAgentTaskDeps {
     onFlakyVerification?(task: QaapAgentTask, command: string): void;
     /** Dirty paths in the task's checkout; `undefined` when git cannot report them (scope rules then stay off). */
     listWorktreeChanges(task: QaapAgentTask): readonly QaapWorktreeChange[] | undefined;
+    /**
+     * Paths the agent committed during the task (baseline HEAD..HEAD). Without them a turn that commits its
+     * edit leaves a clean `git status`, the scope is empty, the docs-only skip never applies, and full repo
+     * scripts run for a one-file `.md` change until the 5-minute wall clock (stuck "streaming", Nov 2026).
+     */
+    listCommittedPathsSinceBaseline?(task: QaapAgentTask): readonly string[] | undefined;
+    /** Gitignored sensitive files (`.env*`, etc.) modified by this task; non-empty always keeps verification active. */
+    changedSensitiveFiles?(task: QaapAgentTask): readonly string[];
     /** Put the given paths back to how they were before the fix turn; returns the paths restored. */
     revertWorktreeChanges(task: QaapAgentTask, changes: readonly QaapWorktreeChange[]): readonly string[];
     /**
@@ -713,7 +878,10 @@ export async function verifySuccessfulAgentTask(
     // never widen the agent's repair scope.
     const currentChanges = deps.listWorktreeChanges(task);
     const taskChanges = currentChanges ? findChangesSinceBaseline(currentChanges, task.worktreeBaselinePaths) : undefined;
-    const scopePaths = taskChanges?.map(change => change.path);
+    const committedPaths = taskChanges ? deps.listCommittedPathsSinceBaseline?.(task) : undefined;
+    const scopePaths = taskChanges
+        ? [...new Set([...taskChanges.map(change => change.path), ...(committedPaths ?? [])])]
+        : undefined;
     const changedFilesLimit = resolveAgentTaskChangedFilesLimit(process.env);
     const exceededFiles = currentChanges && changedFilesLimit !== undefined && task.worktreeBaselinePaths !== undefined
         ? findChangesExceedingScopeLimit(currentChanges, task.worktreeBaselinePaths, changedFilesLimit)
@@ -731,6 +899,10 @@ export async function verifySuccessfulAgentTask(
             ),
         };
     }
+    const hasSensitiveChanges = (deps.changedSensitiveFiles?.(task).length ?? 0) > 0;
+    if (!hasSensitiveChanges && scopePaths && isDocsOnlyVerificationScope(scopePaths)) {
+        return undefined;
+    }
     let attempts = 0;
     let lastCommand = '';
     let lastFailure: QaapGenericCommandResult | undefined;
@@ -745,7 +917,9 @@ export async function verifySuccessfulAgentTask(
         const pendingScripts = fingerprint === undefined
             ? scripts
             : scripts.filter(script => passedOnFingerprint.get(script) !== fingerprint);
-        let failed = await deps.runVerificationScripts(task, env, pendingScripts, startedAt);
+        // CI=1: test runners (jest, react-scripts, vitest) otherwise may start in watch mode and only stop at the wall clock.
+        const verifyEnv: NodeJS.ProcessEnv = { ...env, CI: env.CI || '1' };
+        let failed = await deps.runVerificationScripts(task, verifyEnv, pendingScripts, startedAt);
         // A red test suite gets one identical rerun before it is blamed on the task: a timing-bound
         // test sitting at its timeout fails one run in two, and handing that to a fix turn made the
         // agent burn its attempts (or "fix" it by pinning dependencies) on code it never touched.
@@ -756,7 +930,7 @@ export async function verifySuccessfulAgentTask(
         const flakyIndex = failedTestScript ? pendingScripts.indexOf(failedTestScript) : -1;
         if (failed && failedTestScript && flakyIndex >= 0 && !rerunScripts.has(failedTestScript)) {
             rerunScripts.add(failedTestScript);
-            const rerun = await deps.runVerificationScripts(task, env, [failedTestScript], startedAt);
+            const rerun = await deps.runVerificationScripts(task, verifyEnv, [failedTestScript], startedAt);
             if (!rerun) {
                 deps.onFlakyVerification?.(task, failed.command);
                 if (flakyIndex === pendingScripts.length - 1) {

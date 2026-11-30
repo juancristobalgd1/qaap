@@ -90,10 +90,18 @@ describe('backend-only secrets never reach child process envs', () => {
     });
 
     it('the native model discovery spawner always returns an explicit stripped env', () => {
-        const noOwner = QaapAgentTaskRunner.prototype.nativeModelDiscoverySpawner.call({}, undefined);
+        // Desktop/local: no privilege drop, the listing runs as the backend.
+        const noOwner = QaapAgentTaskRunner.prototype.nativeModelDiscoverySpawner.call({ ownerlessAgentRunAs: () => ({ env: { ...process.env } }) }, undefined);
         const spawnNoOwner = noOwner('opencode', ['models']);
         expect(spawnNoOwner?.env, 'no-owner env must be explicit').to.not.equal(undefined);
         expectNoSecrets(Object.keys(spawnNoOwner!.env!));
+        // Agents drop privileges: the listing runs as the agent uid, still with a stripped env.
+        const dropped = QaapAgentTaskRunner.prototype.nativeModelDiscoverySpawner.call({
+            ownerlessAgentRunAs: () => ({ env: { ...process.env, HOME: '/tmp/agent-home' }, identity: { uid: 1001, gid: 1001 } }),
+            ownerlessSetpriv: () => '/usr/bin/setpriv',
+        }, undefined)('opencode', ['models']);
+        expect(dropped?.env?.HOME).to.equal('/tmp/agent-home');
+        expectNoSecrets(Object.keys(dropped!.env!));
 
         const fake = {
             tenantSpawn: {

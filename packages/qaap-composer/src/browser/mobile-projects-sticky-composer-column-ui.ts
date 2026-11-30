@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapComposerStopClickGuard, resolveQaapComposerSendControl } from '../common/qaap-composer-send-stop';
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
@@ -18,6 +19,7 @@ import { attachStickyComposerSyntaxHighlight } from '../common/qaap-sticky-compo
 import { formatQaiqModelSelectionLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import { populateAgentToolbarButton } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+import { QaapElementBoundDisposables } from '@theia/qaap-shared-core/lib/common/qaap-element-bound-disposables';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
 import { formatQaiqModelIdShortLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import { QAAP_MODEL_LABELS_CHANGED_EVENT } from './mobile-projects-sticky-composer-agents-ui';
@@ -37,6 +39,9 @@ import {
 import {
     createStickyComposerSendIcon,
 } from './mobile-projects-sticky-composer-send-icon';
+
+/** Window listeners of composer agent pills, released once their pill leaves the DOM. */
+const modelLabelListeners = new QaapElementBoundDisposables();
 
 export interface MobileProjectsStickyComposerColumnHost {
     stickyComposerAgentsUi: import('./mobile-projects-sticky-composer-agents-ui').MobileProjectsStickyComposerAgentsUi;
@@ -76,7 +81,6 @@ export class MobileProjectsStickyComposerColumnUi {
         formatContextChip: (item: StickyComposerContextEntry) => StickyComposerContextChipView;
         filesExpanded?: boolean;
         onFilesExpandedChange?: (expanded: boolean) => void;
-        activityStack?: HTMLElement;
         changesPill?: HTMLElement;
         getDraft: () => string;
         setDraft: (value: string) => void;
@@ -222,6 +226,8 @@ export class MobileProjectsStickyComposerColumnUi {
             paintAgentPill();
         };
         window.addEventListener(QAAP_MODEL_LABELS_CHANGED_EVENT, repaintOnLabels);
+        // The labels event is rare: without this the listener (and the whole composer it closes over) outlives every re-render.
+        modelLabelListeners.add(agentBtn, Disposable.create(() => window.removeEventListener(QAAP_MODEL_LABELS_CHANGED_EVENT, repaintOnLabels)));
         this.host.stickyComposerAgentsUi.warmModelLabels(agentId);
         if (options.agentLocked) {
             agentBtn.classList.add('theia-mod-locked');
@@ -309,6 +315,9 @@ export class MobileProjectsStickyComposerColumnUi {
         };
 
         let lastSendIcon: 'send' | 'stop' | undefined;
+        const stopClickGuard = new QaapComposerStopClickGuard();
+        // Text or attachments: while a turn runs the button sends (queues); only an empty composer stops.
+        const hasComposerContent = (): boolean => input.value.trim().length > 0 || options.getContext().length > 0;
         const updateSend = (): void => {
             const has = input.value.trim().length > 0;
             const improving = improveBtn.classList.contains('theia-mod-busy');
@@ -320,7 +329,8 @@ export class MobileProjectsStickyComposerColumnUi {
             const submitBlocked = options.isSubmitBlocked?.() ?? false;
             const stopRetryable = options.isStopRetryable?.() ?? false;
             // Send waits for the Stop; the Stop control itself returns once that Stop has expired unconfirmed.
-            const showStop = working && !has && (!submitBlocked || stopRetryable);
+            const showStop = resolveQaapComposerSendControl({ working, hasContent: hasComposerContent(), submitBlocked, stopRetryable }) === 'stop';
+            stopClickGuard.noteControl(showStop ? 'stop' : 'send');
             const sendLabel = options.sendLabel ?? nls.localize('qaap/mobileProjects/inlineStart', 'Start');
             const stopLabel = options.stopLabel ?? nls.localize('qaap/mobileProjects/cancelTaskRun', 'Cancel run');
             sendBtn.classList.toggle('theia-mod-stop', showStop);
@@ -404,7 +414,9 @@ export class MobileProjectsStickyComposerColumnUi {
         const composerEdgeFades = attachStickyComposerInputEdgeFades(input);
 
         if (options.getMentionOptions || options.getVariableOptions || options.getSkillOptions || options.getSlashMenuSections) {
-            attachStickyComposerMentionUi({
+            // Its window / visualViewport listeners were never removed (the handle was dropped), so every
+            // composer render stayed reachable from the window. Release them once the input leaves the DOM.
+            const mentionUi = attachStickyComposerMentionUi({
                 inputWrap: inputPanel,
                 input,
                 getMentionOptions: options.getMentionOptions ?? (() => []),
@@ -426,6 +438,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 attachScrollFades: scroller => attachQaapScrollEdgeFades(scroller),
                 variableButtonTitle: nls.localize('qaap/mobileProjects/stickyComposerVariable', 'Insert variable (#)'),
             });
+            modelLabelListeners.add(input, Disposable.create(() => mentionUi.dispose()));
         }
 
         let submitInFlight = false;
@@ -446,6 +459,7 @@ export class MobileProjectsStickyComposerColumnUi {
             }
             submitInFlight = true;
             lastSubmitAt = now;
+            stopClickGuard.noteSend(now);
             lastSubmitDraft = draft;
             recordStickyComposerPromptSubmission(input, draft);
             if (syntaxHighlight) {
@@ -497,10 +511,12 @@ export class MobileProjectsStickyComposerColumnUi {
         bindStickyComposerControlClick(sendBtn, ev => {
             ev.preventDefault();
             ev.stopPropagation();
-            const has = input.value.trim().length > 0;
             const working = options.isAgentWorking?.() ?? false;
-            if (working && !has) {
-                options.onStop?.();
+            if (working && !hasComposerContent()) {
+                // A quick second tap after Send (or right as the button turns into Stop) must not cancel the turn.
+                if (stopClickGuard.allowsStop()) {
+                    options.onStop?.();
+                }
                 return;
             }
             submit();
@@ -568,11 +584,6 @@ export class MobileProjectsStickyComposerColumnUi {
         if (options.onDropFiles) {
             this.installComposerDropZone(card, inputPanel, input, options.onDropFiles);
             this.installComposerPasteHandler(inputPanel, input, options.onDropFiles);
-        }
-        // Queue popover mounts above the card — never fused into the codex lip.
-        if (options.activityStack) {
-            options.activityStack.classList.add('theia-mod-queue-popover');
-            wrap.append(options.activityStack);
         }
         wrap.append(card);
         column.append(wrap);

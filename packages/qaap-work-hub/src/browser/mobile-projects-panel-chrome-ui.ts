@@ -69,6 +69,7 @@ export interface MobileProjectsPanelChromeHost {
     onTitleTap(): void;
     composerHeaderUi: import('@theia/qaap-composer/lib/browser/mobile-projects-composer-header-ui').MobileProjectsComposerHeaderUi;
     onHeaderViewModeChange(id: MobileViewToggleId): void;
+    onHeaderViewModeReselect?(id: MobileViewToggleId): void;
     updateAccountAvatar(): void;
     hide(): void;
     refreshInboxPullRequests(projects?: import('@theia/qaap-shared-core/lib/browser/mobile-projects-types').MobileProjectEntry[], force?: boolean): Promise<void>;
@@ -141,6 +142,15 @@ export function layoutHeaderProjectClusterContents(
     }
 }
 
+/**
+ * The header task title shares a button with the task chevron, but only the chevron (or keyboard
+ * activation of the button, whose target is the button itself) opens Task options: a click on the
+ * title text must never open the menu that contains "Delete task".
+ */
+export function isHeaderConversationsMenuTrigger(target: EventTarget | null, button: HTMLElement, labelEl: HTMLElement): boolean {
+    return !(target instanceof Node && target !== button && labelEl.contains(target));
+}
+
 export class MobileProjectsPanelChromeUi {
     protected headerIdeAgentsSwitch: QaapSegmentedFieldController<MobileViewToggleId> | undefined;
     protected headerIdeAgentsSwitchMediaDispose: Disposable = Disposable.NULL;
@@ -181,6 +191,7 @@ export class MobileProjectsPanelChromeUi {
         this.host.sessionsMenuBtn.setAttribute('aria-label', this.host.sessionsMenuBtn.title);
         this.host.sessionsMenuBtn.innerHTML = '<svg class="theia-mobile-projects-sessions-menu-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"></rect><path d="M6 2v12"></path></svg>';
         this.host.sessionsMenuBtn.addEventListener('click', ev => {
+            ev.preventDefault();
             ev.stopPropagation();
             this.host.openWorkHubSessionsSidebar();
         });
@@ -216,6 +227,14 @@ export class MobileProjectsPanelChromeUi {
         this.host.headerConversationsBtn.addEventListener('click', ev => {
             ev.preventDefault();
             ev.stopPropagation();
+            if (!isHeaderConversationsMenuTrigger(ev.target, this.host.headerConversationsBtn, this.host.headerProjectLabelEl)) {
+                return;
+            }
+            this.host.onHeaderConversationsClick(this.host.headerConversationsBtn);
+        });
+        this.host.headerConversationsBtn.addEventListener('contextmenu', ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
             this.host.onHeaderConversationsClick(this.host.headerConversationsBtn);
         });
         this.host.titleEl = document.createElement('h1');
@@ -241,6 +260,7 @@ export class MobileProjectsPanelChromeUi {
         this.headerIdeAgentsSwitch = createQaapViewModeSwitch({
             activeId: this.host.composerHeaderUi.resolveActiveViewToggleId(),
             onSelect: id => this.host.onHeaderViewModeChange(id),
+            onReselect: id => this.host.onHeaderViewModeReselect?.(id),
         });
         const headerIdeAgentsSwitchInner = document.createElement('span');
         headerIdeAgentsSwitchInner.className = 'theia-workbench-view-mode-switch';

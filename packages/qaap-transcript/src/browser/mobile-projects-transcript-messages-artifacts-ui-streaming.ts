@@ -1,5 +1,6 @@
 import type { MobileProjectsTranscriptMessagesArtifactsUiContext } from './mobile-projects-transcript-messages-artifacts-ui-context';
 import { resolveAgentMessageTiming } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
+import { resolveTurnCheckpointStats } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { resolveTranscriptDiscardChangesHandler } from './mobile-projects-transcript-messages-artifacts-ui-render';
 import { resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
 // Extracted from mobile-projects-transcript-messages-artifacts-ui.ts
@@ -205,24 +206,25 @@ function appendTurnResultFooter(
     if (parsed?.tone === 'blocked' || parsed?.tone === 'failed') {
         return;
     }
-    const api = ctx.host.turnResultApi;
-    const state = api?.resolveTurnResultState(conv) ?? { previewState: 'none' as const, canCreatePr: false };
-    const verdict = parsed ? { tone: parsed.tone, title: parsed.title, details: parsed.details } : undefined;
-    card.append(createMobileTurnResultFooterElement({ verdict, state }, {
-        onOpenPreview: () => api?.openTurnResultPreview(conv),
-        onRunPreview: () => api?.runTurnResultPreview(conv),
-        onCreatePr: () => api?.createTurnResultPullRequest(conv),
-        onContinue: () => api?.focusTurnResultComposer(),
-    }));
+    // Only the verdict: preview, review, commit and Create PR are the pills above the composer.
+    const footer = createMobileTurnResultFooterElement(parsed
+        ? { tone: parsed.tone, title: parsed.title, details: parsed.details, reviewRejected: parsed.reviewRejected }
+        : undefined);
+    if (footer) {
+        card.append(footer);
+    }
 }
 
 export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, segmentsBody: HTMLElement,
         segments: readonly QaapAgentMessageSegmentDTO[],
         turn?: { readonly conv?: QaapAgentConversationDTO; readonly message?: QaapAgentMessageDTO },): void {
-        // Remove any existing diff summary or live footer so re-calling this is idempotent.
-        segmentsBody.querySelector('.theia-mobile-diff-summary')?.remove();
+        // Remove every existing diff summary or live footer so re-calling this is idempotent
+        // (both the per-turn line summary and the file list use `.theia-mobile-diff-summary`).
+        segmentsBody.querySelectorAll('.theia-mobile-diff-summary').forEach(node => node.remove());
         ctx.removeTranscriptLiveStatusWithOrb(segmentsBody);
         const mutableSegments = [...segments];
+        // The turn's own totals, from the checkpoint the backend wrote when this turn settled.
+        const turnStats = turn?.conv && turn.message ? resolveTurnCheckpointStats(turn.conv, turn.message.id) : undefined;
         const changedFiles = ctx.enrichChangedFilesWithComposerGitStats(
             ctx.resolversUi.resolveTranscriptChangedFiles(mutableSegments),
         );
@@ -234,6 +236,7 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                 0,
                 changedFiles.map(f => ({
                     name: f.path.split('/').pop() ?? f.path,
+                    path: f.path,
                     type: f.kind === 'created' ? 'add' : 'modify',
                     added: f.added,
                     removed: f.removed,
@@ -245,8 +248,34 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                         ctx.host.executionSurfaceTabsUi.selectTranscriptTab('review', project, convSummary);
                     }
                 },
+                {
+                    // A file row opens that file's change in Changes (the Review button opens the whole list).
+                    onOpenFile: ctx.host.openTranscriptReviewFile
+                        ? filePath => {
+                            void Promise.resolve(ctx.host.openTranscriptReviewFile?.(filePath)).catch(error => {
+                                console.warn('[qaap-mobile-shell] Failed to open transcript review file:', error);
+                            });
+                        }
+                        : undefined,
+                },
             );
             appendTurnResultFooter(ctx, diffSummary, turn);
+            // The per-file list carries task-measured counts; only show a separate "Changes this turn" line
+            // when the turn has exact per-turn totals that differ from the file list sum (multi-turn tasks)
+            // or when the file list itself has no line counts yet.
+            const fileStats = changedFiles.reduce(
+                (acc, f) => ({
+                    added: acc.added + (f.added ?? 0),
+                    removed: acc.removed + (f.removed ?? 0),
+                    hasLineCounts: acc.hasLineCounts || f.added !== undefined || f.removed !== undefined,
+                }),
+                { added: 0, removed: 0, hasLineCounts: false },
+            );
+            const turnDiffersFromFiles = !fileStats.hasLineCounts
+                || (turnStats !== undefined && (turnStats.added !== fileStats.added || turnStats.removed !== fileStats.removed));
+            if (turnStats && (turnStats.added > 0 || turnStats.removed > 0) && turnDiffersFromFiles) {
+                segmentsBody.append(createMobileLineDiffSummaryElement(turnStats.added, turnStats.removed));
+            }
             // Last child = below process accordion + closing narrative summary.
             segmentsBody.append(diffSummary);
         } else {
@@ -254,7 +283,7 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
             // (parsed from diff hunks embedded in tool output). Use the
             // line-level summary builder so we render "+N / -N" without
             // claiming a misleading file count.
-            const diffStats = ctx.resolversUi.resolveTranscriptDiffStats(mutableSegments);
+            const diffStats = ctx.resolversUi.resolveTranscriptDiffStats(mutableSegments) ?? turnStats;
             if (diffStats && (diffStats.added > 0 || diffStats.removed > 0)) {
                 const diffSummary = createMobileLineDiffSummaryElement(diffStats.added, diffStats.removed);
                 appendTurnResultFooter(ctx, diffSummary, turn);

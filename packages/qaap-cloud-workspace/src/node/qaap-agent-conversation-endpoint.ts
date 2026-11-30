@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
+import { QaapPullRequestWatchError, QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
+import { QaapAgentBackgroundJobError, QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
+import type { QaapStartPullRequestWatchBody } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import { QaapTaskPlanError, QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 import type { QaapTaskPlanEditRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 import type { QaapTaskPullRequestConsentRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
@@ -41,6 +44,13 @@ import type { QaapAgentApprovalPolicyId } from '@theia/qaap-shared-core/lib/comm
 import type { QaapAgUiEvent } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 import type { QaapAgentToolApprovalRules } from '../common/qaap-agent-conversation';
+import {
+    aggregateQaapAgentToolUsage,
+    QAAP_AGENT_TOOL_USAGE_ROUTE,
+    type QaapAgentToolUsageResponse,
+    type QaapAgentToolUsageRow,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-usage';
+import { parseSideChatContextPreamble, parseSideChatCreateFields, type QaapSideChatCreateFields } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import { resolveEffectiveToolApprovalRules } from '../common/qaap-agent-approval-flags';
 import { QaapAgentConversationStore, QaapMaxConcurrentRunsError } from './qaap-agent-conversation-store';
 import { parseRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
@@ -108,6 +118,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapTaskPullRequestService) @optional()
     protected readonly taskPullRequests: QaapTaskPullRequestService | undefined;
+
+    @inject(QaapPullRequestWatchService) @optional()
+    protected readonly pullRequestWatches: QaapPullRequestWatchService | undefined;
+
+    @inject(QaapAgentBackgroundJobService) @optional()
+    protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
 
     @inject(QaapTaskPlanFanOutService) @optional()
     protected readonly taskPlans: QaapTaskPlanFanOutService | undefined;
@@ -194,6 +210,15 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 // Snapshot cut: flush first so the groups and the cursor describe the same instant.
                 ...cursor,
             } satisfies QaapAgentConversationAllResponse);
+        });
+        // The owner's most used skills, MCP servers and tools (Settings → Profile). Static segment before `:id`.
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/${QAAP_AGENT_TOOL_USAGE_ROUTE}`, (req, res) => {
+            const ctx = this.requireAuth(req, res);
+            if (!ctx) {
+                return;
+            }
+            res.setHeader('Cache-Control', 'no-store');
+            res.json({ rows: this.toolUsageFor(ctx) } satisfies QaapAgentToolUsageResponse);
         });
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/stream`, (req, res) => {
             this.handleStream(req, res);
@@ -316,6 +341,24 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             await this.handleTaskPullRequestConsent(req, res);
         }));
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            await this.handleStartPullRequestWatch(req, res);
+        }));
+        app.delete(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch`, (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            this.handleStopPullRequestWatch(req, res);
+        });
+        app.delete(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/background-jobs/:jobId`, (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            this.handleStopBackgroundJob(req, res);
+        });
         app.patch(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-plan`, (req, res) => {
             this.handleTaskPlan(req, res, plans => plans.edit(req.params.id, (req.body ?? {}) as QaapTaskPlanEditRequest));
         });
@@ -752,6 +795,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 this.resolveCreateAgentId(cwd, body, ownerLogin),
                 cwd,
             );
+            // A side chat's background goes on its first message, never on the conversation: the conversation
+            // preamble is prepended to every turn, and the side chat's later turns must not carry it again.
+            const sideChat = this.resolveSideChatFields(ctx, body);
+            const sideChatPreamble = sideChat.origin ? parseSideChatContextPreamble(body.contextPreamble) : undefined;
             const conv = this.store.create({
                 cwd,
                 ...(baseCwd ? { parallelBaseCwd: baseCwd } : {}),
@@ -764,12 +811,15 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 agentModel: body.agentModel ?? body.qaiqModel,
                 qaiqModel: body.agentModel ?? body.qaiqModel,
                 autoApprove: body.autoApprove,
-                contextPreamble: body.contextPreamble,
+                contextPreamble: sideChat.origin ? undefined : body.contextPreamble,
+                ...(sideChatPreamble ? { messageContextPreamble: sideChatPreamble } : {}),
                 interactionModeId: body.interactionModeId,
                 effort: QaapAgentEffort.parse(body.effort),
                 approvalPolicyId,
                 ...(toolApprovalRules ? { toolApprovalRules } : {}),
                 latencyMarks: sanitizeLatencyMarks(body.latencyMarks),
+                // A side chat is a quick conversation beside another one; other bodies never carry the marker.
+                ...sideChat,
                 // A multi-step task starts with its read-only planning turn (roadmap H3.1).
                 ...(planTask ? { interactionModeId: 'plan', taskPlan: this.taskPlans!.createDraftPlan() } : {}),
             }, ownerLogin);
@@ -779,7 +829,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             settleText?.(conv);
             res.status(201).json(conv);
         } catch (error) {
-            res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+            const message = error instanceof Error ? error.message : String(error);
+            console.warn(`[qaap-agent-conversation] create failed owner=${ownerLogin ?? '_'} cwd=${resolvedCwd.cwd}: ${message}`);
+            res.status(400).json({ error: message });
         } finally {
             // No-op when the create succeeded; releases any waiter of a failed create so it can retry.
             settleText?.(undefined);
@@ -1340,6 +1392,63 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         }
     }
 
+    /** Starts watching a GitHub pull request on the conversation. */
+    protected async handleStartPullRequestWatch(req: Request, res: Response): Promise<void> {
+        if (!this.pullRequestWatches) {
+            res.status(503).json({ error: 'Pull request watching is not available on this server.' });
+            return;
+        }
+        const raw = (req.body ?? {}) as Record<string, unknown>;
+        const body: QaapStartPullRequestWatchBody = {
+            ...(typeof raw.number === 'number' ? { number: raw.number } : {}),
+            ...(typeof raw.owner === 'string' ? { owner: raw.owner } : {}),
+            ...(typeof raw.repo === 'string' ? { repo: raw.repo } : {}),
+            ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
+        };
+        try {
+            const conv = await this.pullRequestWatches.startWatch(req.params.id, { ...body, startedBy: 'user' });
+            res.json(conv);
+        } catch (error) {
+            const status = error instanceof QaapPullRequestWatchError ? error.status : 400;
+            res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    /** Stops watching the pull request on the conversation. */
+    protected handleStopPullRequestWatch(req: Request, res: Response): void {
+        if (!this.pullRequestWatches) {
+            res.status(503).json({ error: 'Pull request watching is not available on this server.' });
+            return;
+        }
+        const conv = this.pullRequestWatches.stopWatch(req.params.id, 'user');
+        if (!conv) {
+            res.status(404).json({ error: 'Conversation not found.' });
+            return;
+        }
+        res.json(conv);
+    }
+
+    /** Stops a `qaaq-bg` background job of the conversation (the owner's Stop button). */
+    protected handleStopBackgroundJob(req: Request, res: Response): void {
+        if (!this.backgroundJobs) {
+            res.status(503).json({ error: 'Background jobs are not available on this server.' });
+            return;
+        }
+        try {
+            this.backgroundJobs.stop(req.params.id, req.params.jobId);
+        } catch (error) {
+            const status = error instanceof QaapAgentBackgroundJobError ? error.status : 400;
+            res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+            return;
+        }
+        const conv = this.store.get(req.params.id);
+        if (!conv) {
+            res.status(404).json({ error: 'Conversation not found.' });
+            return;
+        }
+        res.json(conv);
+    }
+
     /** SSE feed of conversation events used by every connected client for live updates. */
     protected handleStream(req: Request, res: Response): void {
         const ctx = this.requireAuth(req, res);
@@ -1400,6 +1509,24 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         } catch {
             // Peek stays on Starter until the store recovers.
         }
+    }
+
+    /** Per-owner tool usage, recomputed at most once a minute: it walks every message of the owner's tasks. */
+    protected readonly toolUsageCache = new Map<string, { readonly at: number; readonly rows: readonly QaapAgentToolUsageRow[] }>();
+
+    protected toolUsageFor(ctx: QaapGithubAuthContext): readonly QaapAgentToolUsageRow[] {
+        const key = this.auth.resolveUserLogin(ctx)?.toLowerCase() ?? '';
+        const cached = this.toolUsageCache.get(key);
+        if (cached && Date.now() - cached.at < 60_000) {
+            return cached.rows;
+        }
+        const owned = this.store.list(undefined)
+            .filter(summary => this.auth.ownsWorkspacePath(ctx, summary.cwd))
+            .map(summary => this.store.get(summary.id))
+            .filter((conversation): conversation is QaapAgentConversation => !!conversation);
+        const rows = aggregateQaapAgentToolUsage(owned);
+        this.toolUsageCache.set(key, { at: Date.now(), rows });
+        return rows;
     }
 
     protected requireAuth(req: Request, res: Response): QaapGithubAuthContext | undefined {
@@ -1501,6 +1628,23 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return undefined;
         }
         return conv;
+    }
+
+    /**
+     * Side chat fields of a create request, with the parent checked like the GET routes check a conversation:
+     * the same store lookup and the same workspace ownership test. A parent that is missing or not the caller's
+     * is dropped, so the side chat is created without a parent (no reply, no leak of the parent's existence).
+     */
+    protected resolveSideChatFields(ctx: QaapGithubAuthContext, body: Partial<QaapCreateAgentConversationRequest>): QaapSideChatCreateFields {
+        const fields = parseSideChatCreateFields(body);
+        if (!fields.sideChatParentId) {
+            return fields;
+        }
+        const parent = this.store.get(fields.sideChatParentId);
+        if (!parent || !this.auth.ownsWorkspacePath(ctx, parent.cwd)) {
+            return { origin: fields.origin };
+        }
+        return fields;
     }
 
     protected handleGoalLoop(

@@ -19,14 +19,6 @@
   border-radius: 10px;
 }
 
-/* Same visibility condition as the switch itself (shown from 768px, never in the IDE). */
-@media (min-width: 768px) {
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header-main:has(.theia-mobile-projects-header-ide-agents-switch:not([hidden])) .theia-mobile-projects-title-block,
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header-main:has(.theia-mobile-projects-header-ide-agents-switch:not([hidden])) .theia-mobile-projects-header-execution-cluster {
-    max-width: calc(50% - 44px);
-  }
-}
-
 .theia-mobile-work-hub-sessions-sidebar {
   --qaap-sessions-sidebar-motion-duration: 220ms;
   --qaap-sessions-sidebar-motion-easing: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -78,7 +70,7 @@
   height: 100% !important;
   min-height: 0 !important;
   max-height: 100% !important;
-  z-index: 80;
+  z-index: 250;
 }
 
 .theia-mobile-projects>.theia-mobile-work-hub-sessions-sidebar.theia-mod-embedded .theia-mobile-work-hub-sessions-sidebar-panel,
@@ -412,21 +404,29 @@
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  /* Same 52px row as the Work Hub header and the macOS title bar: the title and the trailing buttons centre on
+   * the line of the traffic lights (desktop app) and of the main header's controls (web and mobile), y ≈ 28px. */
+  box-sizing: border-box;
+  min-height: 52px;
   padding: 8px 10px 6px;
   border-bottom: none;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-close {
-  flex: 0 0 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
   margin-left: 0;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
@@ -457,17 +457,18 @@
 
 .theia-mobile-work-hub-sessions-sidebar-search {
   display: inline-flex !important;
-  flex: 0 0 36px;
+  flex: 0 0 32px;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   margin-left: auto;
+  padding: 0;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
@@ -475,17 +476,18 @@
 
 .theia-mobile-work-hub-sessions-sidebar-pull-request-search {
   display: inline-flex !important;
-  flex: 0 0 36px;
+  flex: 0 0 32px;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   margin-left: auto;
+  padding: 0;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
@@ -500,15 +502,20 @@
 }
 
 .theia-mobile-work-hub-sessions-sidebar-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 32px;
   width: 32px;
   height: 32px;
+  padding: 0;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
   cursor: pointer;
-  font-size: 16px;
+  font-size: 15px;
+  line-height: 1;
 }
 
 /*
@@ -553,48 +560,151 @@
   border-top: 1px solid color-mix(in srgb, var(--theia-foreground) 6%, transparent);
 }
 
-/* "Update now" chip: a newer backend build waits; a button, so it is operable by keyboard and touch. */
+/*
+ * "Update ready" footer button: a newer backend build waits. Same 44x44 box as the usage and settings
+ * buttons; an accent ring and a check badge draw attention without text. Its hover card is
+ * `.theia-qaap-update-hover-card` (qaap-update-hover-card.ts).
+ */
 .theia-mobile-work-hub-sessions-sidebar-update {
-  flex: 0 0 auto;
-  align-self: center;
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
   margin: 0;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--theia-editorInfo-foreground, var(--theia-foreground)) 45%, transparent);
+  padding: 0;
+  border: none;
+  border-radius: 8px;
   background: transparent;
-  font: inherit;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--theia-editorInfo-foreground, var(--theia-foreground));
+  color: var(--theia-button-background, var(--theia-focusBorder));
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The ring: a circle inside the 44px box, like T3 Code's update button. */
+.theia-mobile-work-hub-sessions-sidebar-update::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--theia-button-background, var(--theia-focusBorder));
+  background: color-mix(in srgb, var(--theia-button-background, var(--theia-focusBorder)) 12%, transparent);
+  pointer-events: none;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-update[hidden] {
   display: none;
 }
 
-.theia-mobile-work-hub-sessions-sidebar-update:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--theia-editorInfo-foreground, var(--theia-foreground)) 14%, transparent);
-}
-
-.theia-mobile-work-hub-sessions-sidebar-update:disabled {
-  opacity: 0.7;
-  cursor: progress;
+.theia-mobile-work-hub-sessions-sidebar-update:hover:not(:disabled)::before {
+  background: color-mix(in srgb, var(--theia-button-background, var(--theia-focusBorder)) 24%, transparent);
 }
 
 .theia-mobile-work-hub-sessions-sidebar-update:focus-visible {
   outline: 2px solid var(--theia-focusBorder);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
-@media (pointer: coarse) {
-  .theia-mobile-work-hub-sessions-sidebar-update {
-    min-height: 44px;
-    min-width: 44px;
-    padding: 0 12px;
+.theia-mobile-work-hub-sessions-sidebar-update:disabled {
+  cursor: progress;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-update-icon.codicon {
+  position: relative;
+  font-size: 14px;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-update-badge.codicon {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--theia-sideBar-background, var(--theia-editor-background));
+  background: var(--theia-button-background, var(--theia-focusBorder));
+  color: var(--theia-button-foreground);
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-update-badge[hidden] {
+  display: none;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-update-icon.theia-mod-spin {
+  animation: theia-qaap-update-spin 1.2s linear infinite;
+}
+
+@keyframes theia-qaap-update-spin {
+  to {
+    transform: rotate(360deg);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theia-mobile-work-hub-sessions-sidebar-update-icon.theia-mod-spin {
+    animation: none;
+  }
+}
+
+.theia-hc .theia-mobile-work-hub-sessions-sidebar-update::before,
+.theia-hcLight .theia-mobile-work-hub-sessions-sidebar-update::before {
+  border-color: var(--theia-contrastActiveBorder, var(--theia-contrastBorder));
+  background: transparent;
+}
+
+/* Hover / keyboard-focus card of the update button: hover widget colours, never interactive. */
+.theia-qaap-update-hover-card {
+  /* `popover` UA styles center the element in the viewport: the card is placed by left/top. */
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 10000;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--theia-editorHoverWidget-border);
+  border-radius: 8px;
+  background: var(--theia-editorHoverWidget-background);
+  color: var(--theia-editorHoverWidget-foreground);
+  box-shadow: 0 6px 20px var(--theia-widget-shadow);
+  font-size: var(--theia-ui-font-size1);
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.theia-qaap-update-hover-card.theia-mod-visible {
+  opacity: 1;
+}
+
+.theia-hc .theia-qaap-update-hover-card,
+.theia-hcLight .theia-qaap-update-hover-card {
+  border-color: var(--theia-contrastBorder);
+  box-shadow: none;
+}
+
+.theia-qaap-update-hover-card-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.theia-qaap-update-hover-card-detail {
+  margin-top: 4px;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-foot .theia-mobile-work-hub-sessions-sidebar-account-btn {
@@ -983,10 +1093,24 @@
   padding: 0 5px;
   border-radius: 999px;
   font-size: 10px;
-  font-weight: 700;
-  line-height: 16px;
-  color: var(--theia-errorForeground, #f14c4c);
-  background: color-mix(in srgb, var(--theia-errorForeground, #f14c4c) 14%, transparent);
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--q-muted, var(--theia-descriptionForeground));
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+}
+
+/* Side chat marker: quiet text on the row's own surface, so it never competes with the title or the status glyph. */
+.theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-side-badge {
+  flex: 0 0 auto;
+  margin-left: var(--q-space-2, 4px);
+  padding: 0 var(--q-space-2, 4px);
+  border: 1px solid var(--q-line-soft, color-mix(in srgb, var(--theia-foreground) 14%, transparent));
+  border-radius: var(--q-radius-pill, 999px);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  color: var(--q-muted, var(--theia-descriptionForeground));
 }
 
 /* ── Minimal session rows (Claude-style single line) ── */
@@ -1134,6 +1258,11 @@
   flex: 1 1 auto;
   overflow: auto;
   padding-bottom: 4px;
+  /* The host's 10px side padding inset the nav scroller (scrollbar 10px inside the panel edge).
+     Run the scroller to the panel edge and give the same 10px back inside it, so the items keep
+     their X and the scrollbar sits at 0px from the panel's right edge. */
+  margin-right: -10px;
+  padding-right: 10px;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-title-text {
@@ -2349,6 +2478,8 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
     grid-column: 1;
     grid-row: 1 / -1;
     width: clamp(240px, var(--qaap-work-hub-desktop-sidebar-width), 460px);
+    min-width: 0;
+    overflow: hidden !important;
     box-shadow: none;
     border-right: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
     transition:
@@ -2360,8 +2491,13 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
 
   body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-visible) {
     width: 0 !important;
+    min-width: 0 !important;
+    max-width: 0 !important;
     overflow: hidden !important;
     border-right: none !important;
+    opacity: 0 !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
   }
 
   body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar[hidden] {
@@ -2459,20 +2595,38 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
 
   .theia-mobile-work-hub-sessions-sidebar-panel {
     width: 100%;
+    min-width: 0;
+    overflow: hidden !important;
     height: 100dvh;
     background: var(--qaap-sessions-sidebar-background);
   }
 
+  .theia-mobile-work-hub-sessions-sidebar-back,
+  .theia-mobile-work-hub-sessions-sidebar-search,
+  .theia-mobile-work-hub-sessions-sidebar-pull-request-search,
   .theia-mobile-work-hub-sessions-sidebar-close {
-    display: inline-flex !important;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     flex: 0 0 28px;
     width: 28px;
     height: 28px;
     min-width: 28px;
-    border-radius: 6px;
+    padding: 0;
+    border-radius: 7px;
     color: var(--theia-descriptionForeground);
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  .theia-mobile-work-hub-sessions-sidebar-close {
+    display: inline-flex !important;
+  }
+
+  .theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-brand,
+  .theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-brand {
+    padding-left: 2px;
+    font-size: 14px;
   }
 
   .theia-mobile-work-hub-sessions-sidebar-close:hover,
@@ -2524,6 +2678,13 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
     flex: 0 0 auto;
     padding: 14px 28px 10px;
     border-bottom: none;
+  }
+
+  /* The Electron macOS traffic-light inset (qaap-product-theme qaap-electron-macos-titlebar.css) reserves 78px
+   * on every Work Hub header. With the sessions sidebar open, the pane is no longer at the window's left edge
+   * (the sidebar carries the lights), so that inset only pushes the title and switch out of a 260px pane. */
+  body.theia-mobile-mod-sessions-sidebar-open:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.theia-mobile-projects-header:not(#theia-right-content-panel *) {
+    padding-left: 28px !important;
   }
 
   body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects-header-main {
@@ -2579,6 +2740,27 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
     margin-left: auto !important;
     margin-right: auto !important;
     align-self: center !important;
+  }
+
+  /* Chat surface: the transcript scroller runs to the column edge so its scrollbar hugs the panel's
+     right edge. The execution column is not capped (every transcript row is already capped at 760px
+     and centred, and the composer shares that reading column), and the transcript clip bleeds
+     through the host's 40px inset, which the scroller restores as its own padding (see the
+     `--qaap-transcript-column-bleed-*` rules in mobile-workbench-work-hub.css). Tool surfaces keep
+     the centred 980px column above. */
+  body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects:not(.theia-mod-project-surface-tools) .theia-mobile-agents-hub-inline-execution.theia-mobile-agents-hub-inline-execution {
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects .theia-mobile-agents-hub-inline-transcript .theia-mobile-agent-transcript-real-chat.theia-mobile-agent-transcript-real-chat {
+    --qaap-transcript-column-bleed-start: 40px;
+    --qaap-transcript-column-bleed-end: 40px;
+    box-sizing: border-box;
+    width: calc(100% + 80px) !important;
+    max-width: none !important;
+    margin-left: -40px !important;
+    margin-right: -40px !important;
   }
 
   /* Override the inline `align-items: stretch` set by applyAgentsHubExecutionPanelSizing

@@ -14,7 +14,6 @@ import {
 import { type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { formatCommitFeedback } from '@theia/qaap-diff-review/lib/common/qaap-commit-feedback';
-import { createComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
@@ -34,6 +33,7 @@ import {
 } from './qaap-composer-preview-action';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 import { clearQaapPreviewDismissedByUser } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
+import { isLastAgentTurnReviewRejected } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 
 export async function runComposerGitFileActionExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
@@ -142,6 +142,8 @@ export async function refreshComposerActivityGitFilesIfNeededExtracted(ctx: Mobi
     activityFiles: {
         readonly files: readonly StickyComposerChangedFileView[];
         readonly stats?: { readonly added: number; readonly removed: number };
+        readonly statsScope?: 'turn' | 'task';
+        readonly statsBaselineCommit?: string;
     },): Promise<void> {
     if (!ctx.isComposerBackgroundWorkAllowed()) {
         return;
@@ -230,7 +232,11 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
     const verifiedPreviewUrl = ctx.verifiedComposerPreview?.projectId === project.id
         ? resolveVerifiedComposerPreviewUrl(previewRuntime, ctx.verifiedComposerPreview.url, undefined, ctx.verifiedComposerPreview.candidate)
         : undefined;
-    const previewStarting = !!ctx.host.transcriptPreviewRequestRunning || !!ctx.host.transcriptPreviewRequestPending
+    // Once the live preview URL is verified, stale request flags (which only clear when the Preview
+    // surface mounts) must not trap the composer pill on "Starting preview…".
+    const previewRequestActive = (!!ctx.host.transcriptPreviewRequestRunning || !!ctx.host.transcriptPreviewRequestPending)
+        && !verifiedPreviewUrl;
+    const previewStarting = previewRequestActive
         || isComposerPreviewBootingForProject(previewRuntime, !!verifiedPreviewUrl);
     const previewChips = resolveComposerPreviewChipVisibility({
         previewStarting,
@@ -241,77 +247,10 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
         verifiedAt: ctx.verifiedComposerPreview?.verifiedAt,
     });
     return {
-        queueEntries: ctx.host.transcriptFollowUpQueue.peek(summary.id),
-        queueExpanded: ctx.host.transcriptComposerQueueExpanded,
-        onQueueExpandedChange: expanded => { ctx.host.transcriptComposerQueueExpanded = expanded; },
-        onQueueEdit: (index, entry) => {
-            ctx.host.transcriptComposerDraft = entry.draft;
-            const existingRequests = new Set(ctx.host.transcriptComposerContext.map(item => item.request));
-            const restored = (entry.variables ?? [])
-                .filter(request => !existingRequests.has(request))
-                .map(request => createComposerContextEntry(request));
-            ctx.host.transcriptComposerContext = [...restored, ...ctx.host.transcriptComposerContext];
-            ctx.host.transcriptFollowUpQueue.removeAt(summary.id, index);
-            if (entry.serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {
-                void ctx.host.transcriptMessagesUi.cancelQueuedMessage(summary.id, entry.serverPendingId);
-            }
-            ctx.syncTranscriptQueuedFollowUpBubbles(summary);
-            ctx.remountTranscriptStickyComposer();
-        },
-        onQueueSendNow: index => {
-            void ctx.sendQueuedFollowUpNow(project, summary, index);
-        },
-        onQueueInterrupt: index => {
-            void ctx.interruptQueuedFollowUp(project, summary, index);
-        },
-        onQueueRemove: index => {
-            const removed = ctx.host.transcriptFollowUpQueue.takeAt(summary.id, index);
-            if (removed?.serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {
-                void ctx.host.transcriptMessagesUi.cancelQueuedMessage(summary.id, removed.serverPendingId);
-            }
-            ctx.refreshComposerActivityStack();
-        },
-        onQueueClose: index => {
-            const removed = ctx.host.transcriptFollowUpQueue.takeAt(summary.id, index);
-            if (removed?.serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {
-                void ctx.host.transcriptMessagesUi.cancelQueuedMessage(summary.id, removed.serverPendingId);
-            }
-            ctx.refreshComposerActivityStack();
-        },
-        onQueueReorder: (fromIndex, toIndex) => {
-            // FLIP animation: record first positions before re-render.
-            const wrap = ctx.host.transcriptComposerHost?.querySelector('.theia-mobile-projects-sticky-composer-inner');
-            const oldItems = wrap ? Array.from(wrap.querySelectorAll<HTMLElement>('.theia-mobile-sticky-composer-queue-item')) : [];
-            const firstRects = oldItems.map(el => el.getBoundingClientRect());
-            ctx.host.transcriptFollowUpQueue.moveTo(summary.id, fromIndex, toIndex);
-            // Force a full re-render (not a patch) by clearing the fingerprint.
-            ctx.lastComposerActivityStackFingerprint = '';
-            ctx.refreshComposerActivityStack();
-            // FLIP: animate from old position to new position.
-            if (wrap) {
-                requestAnimationFrame(() => {
-                    const newItems = Array.from(wrap.querySelectorAll<HTMLElement>('.theia-mobile-sticky-composer-queue-item'));
-                    newItems.forEach((el, i) => {
-                        if (i >= firstRects.length) { return; }
-                        const newRect = el.getBoundingClientRect();
-                        const deltaY = firstRects[i].top - newRect.top;
-                        if (deltaY === 0) { return; }
-                        el.style.transform = `translateY(${deltaY}px)`;
-                        el.style.transition = 'none';
-                        requestAnimationFrame(() => {
-                            el.style.transition = 'transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1)';
-                            el.style.transform = '';
-                            el.addEventListener('transitionend', () => {
-                                el.style.transition = '';
-                                el.style.transform = '';
-                            }, { once: true });
-                        });
-                    });
-                });
-            }
-        },
         changedFiles: activityFiles.files,
         diffStats: activityFiles.stats,
+        diffStatsScope: activityFiles.statsScope,
+        diffStatsBaselineCommit: activityFiles.statsBaselineCommit,
         hasFileActivity,
         previewInConversation: composerConversationInvolvesPreview(conv, window.location.origin),
         previewRequested: !agentWorking && !!conv && conversationEverRequestedDevPreview(conv),
@@ -365,6 +304,7 @@ export async function launchComposerDevPreviewExtracted(ctx: MobileProjectsTrans
                 projectId: project.id,
                 workspaceRoot: projectRoot,
                 skipConversationPortProbe: true,
+                userInitiated: true,
             });
             if (!readyUrl) {
                 const state = bootstrap.getStateSnapshot();
@@ -417,6 +357,7 @@ export async function launchComposerDevPreviewExtracted(ctx: MobileProjectsTrans
         projectId: project.id,
         workspaceRoot: projectRoot,
         skipConversationPortProbe: true,
+        userInitiated: true,
     });
     if (!readyUrl) {
         void ctx.host.transcriptSurfacesUi?.discoverAndMountTranscriptPreviewIfReady?.(project, summary);
@@ -455,6 +396,21 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
     });
     if (!allowed) {
         return;
+    }
+    const activeConv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
+    if (action === 'commit-create-pr' && isLastAgentTurnReviewRejected(activeConv)) {
+        const proceed = await new ConfirmDialog({
+            title: nls.localize('qaap/mobileProjects/createPrRejectedReviewTitle', 'Create PR despite rejected review?'),
+            msg: nls.localize(
+                'qaap/mobileProjects/createPrRejectedReviewMessage',
+                'The independent review rejected this change. Fix the flagged issues before opening a pull request, or create it anyway?',
+            ),
+            ok: nls.localize('qaap/mobileProjects/createPrAnyway', 'Create PR anyway'),
+            cancel: nls.localize('qaap/mobileProjects/parallelCancel', 'Back'),
+        }).open();
+        if (!proceed) {
+            return;
+        }
     }
     ctx.composerCommitBusy = true;
     ctx.refreshComposerActivityStack();
@@ -514,6 +470,8 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         invalidateVerifyWorkspaceSnapshots(ctx.host.verifyResults ?? []);
         ctx.host.diffReviewWidget?.update();
         ctx.composerActivityGitFilesByConversationId.set(summary.id, []);
+        ctx.composerChangesResolvedByConversationId.add(summary.id);
+        ctx.composerCleanTreeByConversationId.add(summary.id);
         void ctx.syncComposerGitSnapshot(project, summary)
             .then(() => ctx.refreshComposerActivityStack())
             .catch(() => undefined);

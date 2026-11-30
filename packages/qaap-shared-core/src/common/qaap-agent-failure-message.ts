@@ -7,6 +7,8 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     extractAgentAuthLoginChallenge,
     localizeAgentAuthFailureMessage,
+    QAAP_HARNESS_UNAUTHENTICATED_PATTERNS,
+    QAAP_SIGN_IN_GUARD_REFUSAL_PATTERNS,
 } from './qaap-agent-auth-login';
 import { localizeHostedMissingCodingAgentMessage, readQaapHostedRuntime } from './qaap-hosted-agent-auth-policy';
 import type { QaapAgentMessageDTO } from './qaap-agent-conversation-client';
@@ -27,7 +29,11 @@ export type QaapAgentFailureKind =
     | 'provider_credits'
     | 'provider_data_policy'
     | 'provider_free_limit'
-    | 'provider_rejected';
+    | 'provider_rejected'
+    /** The harness's own provider account has no balance left (OpenCode "Insufficient balance", Anthropic "credit balance is too low"). */
+    | 'credits_exhausted'
+    /** The provider account has the selected model switched off (OpenCode "Model access is disabled"). */
+    | 'model_access_disabled';
 
 /** What the runner's provider preflight learned about a BYOK key after an ambiguous CLI error. */
 export type QaapProviderKeyVerdict = 'key_rejected' | 'no_credits' | 'free_model_refused';
@@ -50,20 +56,35 @@ const USAGE_LIMIT_PATTERNS: readonly RegExp[] = [
     // Codex CLI on a ChatGPT plan: "You've hit your usage limit. Upgrade to Plus to continue ..., or try again at Nov 19th, 2026 12:56 AM."
     /\bhit\s+your\s+usage\s+limit\b/i,
     /\busage\s+limit\b[^\n]{0,160}\btry\s+again\s+at\b/i,
+    // Claude Code on a Claude plan: "You've hit your weekly limit · resets 6am (Europe/Madrid) · out of usage
+    // credits", "You've hit your limit · resets 5pm", "5-hour limit reached ∙ resets 3pm".
+    /\bhit\s+your\s+(?:weekly|daily|monthly|session|5-hour|opus|sonnet)?\s*limit\b/i,
+    /\b(?:weekly|daily|monthly|session|5-hour|opus|sonnet)\s+limit\s+reached\b/i,
+    /\bout\s+of\s+usage\s+credits\b/i,
+    // Antigravity on a Google plan: "⚠ Individual quota reached. Please upgrade your subscription … Resets in 108h4m27s."
+    /\bindividual\s+quota\s+reached\b/i,
 ];
 
 /** The reset time a usage-limit message names ("try again at Nov 19th, 2026 12:56 AM."). Never guessed. */
-const USAGE_LIMIT_RESET_PATTERN = /\btry\s+again\s+at\s+([^.\n]{3,60}?)\s*(?:\.|\n|$)/i;
+const USAGE_LIMIT_RESET_PATTERN = /\b(?:try\s+again\s+at|resets)\s+([^.\n·∙|]{2,60}?)\s*(?:\.|\n|·|∙|\||$)/i;
 
+/**
+ * Provider quota exhaustion. Strict on purpose: a bare "quota" or "billing" is a word in prose and in
+ * tool output (this repo talks about both), so each pattern needs the exhaustion verb or the provider's
+ * own phrase. Real messages stay matched: "quota exceeded", "Individual quota reached", "You exceeded
+ * your current quota", "reached its quota" (our own copy), "insufficient_quota", "RESOURCE_EXHAUSTED".
+ */
 const QUOTA_PATTERNS: readonly RegExp[] = [
     /\binsufficient[_\s-]?quota\b/i,
-    /\bquota\b/i,
-    /\bfree[_\s-]?credits?\b/i,
+    /\bquota\s+(?:exceeded|exhausted|depleted|reached|limit\s+(?:reached|exceeded))\b/i,
+    /\b(?:exceeded|exhausted|reached|hit)\s+(?:its|your|the|our|a|an)\s+(?:[\w-]+\s+)?quota\b/i,
+    /\bfree[_\s-]?credits?\b[^\n]{0,60}?\b(?:exhausted|depleted|used\s+up|ran\s+out)\b/i,
     /\bcredits?\s+(?:exhausted|depleted|used\s+up|ran\s+out)\b/i,
     /\bout\s+of\s+credits?\b/i,
     // Hugging Face router: "You have depleted your monthly included credits."
     /\bdepleted\s+your\b[^.\n]{0,40}\bcredits?\b/i,
-    /\bbilling\b/i,
+    // OpenAI-style "Your billing hard limit has been reached." (a bare "billing" is not a limit).
+    /\bbilling\s+(?:hard\s+)?limit\b[^.\n]{0,40}\b(?:reached|exceeded)\b/i,
     /\bresource[_\s-]?exhausted\b/i,
     /\bfree\s+usage\s+limit\b/i,
     ...USAGE_LIMIT_PATTERNS,
@@ -92,6 +113,69 @@ export function isAgentQuotaOrRateLimitText(text: string | undefined): boolean {
         return false;
     }
     return matchesAny(text, QUOTA_PATTERNS) || matchesAny(text, RATE_LIMIT_PATTERNS);
+}
+
+/** Failure kinds that only the passage of time (a reset) or the user (upgrade, top-up, another model) can lift. */
+const AGENT_LIMIT_FAILURE_KINDS: ReadonlySet<QaapAgentFailureKind> = new Set<QaapAgentFailureKind>([
+    'quota', 'rate_limit', 'credits_exhausted', 'provider_credits', 'provider_free_limit',
+]);
+
+/**
+ * A reply longer than this is an answer, not a CLI limit notice: a summary that mentions "rate limiting" it
+ * just implemented must not read as the agent being out of quota.
+ */
+const AGENT_LIMIT_REPLY_MAX_LENGTH = 600;
+
+/** A bare "rate limit" in prose is a topic; a limit notice says it was hit (or asks to wait). */
+const RATE_LIMIT_HIT_PHRASE = /\b(?:exceeded|reached|hit|try\s+again|retry\s+after|too\s+many\s+requests|429)\b/i;
+
+/**
+ * True when `text` (a persisted turn error or a CLI line) reports a quota, plan usage limit, rate limit or
+ * exhausted credits, as read by the shared classifier ({@link detectAgentFailureKind}). Re-prompting the
+ * agent after such a failure only prints the same notice again, so every auto-continue system checks it.
+ */
+export function isAgentLimitFailureText(text: string | undefined): boolean {
+    const kind = text?.trim() ? detectAgentFailureKind(text) : undefined;
+    return !!kind && AGENT_LIMIT_FAILURE_KINDS.has(kind);
+}
+
+/**
+ * True when the agent's visible reply is itself a limit notice (a CLI that prints "⚠ Individual quota
+ * reached … Resets in …" as its answer and exits 0, or a Claude Code "You've hit your weekly limit"
+ * assistant message). Only a short reply counts, and a bare rate-limit mention needs a "hit" phrase.
+ */
+export function isAgentLimitNoticeReply(reply: string | undefined): boolean {
+    const text = reply?.trim();
+    if (!text || text.length > AGENT_LIMIT_REPLY_MAX_LENGTH) {
+        return false;
+    }
+    const kind = detectAgentFailureKind(text);
+    if (!kind || !AGENT_LIMIT_FAILURE_KINDS.has(kind)) {
+        return false;
+    }
+    return kind !== 'rate_limit' || RATE_LIMIT_HIT_PHRASE.test(text);
+}
+
+/** A CLI limit notice is one short line; anything longer is a log or an answer. */
+const LIMIT_NOTICE_LINE_MAX_LENGTH = 300;
+/** The warning glyph and "Error:" prefix CLIs put before a limit notice. */
+const LIMIT_NOTICE_LEADING_NOISE = /^(?:[^\p{L}\p{N}]+|error:\s*)+/iu;
+
+/**
+ * The CLI's own limit line when it names a reset time, cleaned of its warning glyph / "Error:" prefix,
+ * so the stored failure keeps "Resets in …" instead of generic quota copy. `undefined` otherwise.
+ */
+function findAgentLimitNoticeWithReset(lines: readonly string[]): string | undefined {
+    for (let index = lines.length - 1; index >= 0; index--) {
+        const line = lines[index].trim();
+        if (!line || line.length > LIMIT_NOTICE_LINE_MAX_LENGTH || line.startsWith('{')) {
+            continue;
+        }
+        if (isAgentQuotaOrRateLimitText(line) && extractAgentUsageLimitResetText(line)) {
+            return line.replace(LIMIT_NOTICE_LEADING_NOISE, '').trim();
+        }
+    }
+    return undefined;
 }
 
 const MODEL_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
@@ -183,6 +267,194 @@ const TOOL_UNSUPPORTED_PATTERNS: readonly RegExp[] = [
     /\bfunction[_\s-]?calling\s+(?:is\s+)?not\s+supported\b/i,
 ];
 
+/** Billing failures of the provider account a harness runs on: signed in, but it cannot pay for the turn. */
+export type QaapAgentBillingFailureKind = 'credits_exhausted' | 'model_access_disabled';
+
+export interface QaapAgentBillingFailure {
+    readonly kind: QaapAgentBillingFailureKind;
+    /** Provider the account belongs to ("OpenCode", "Anthropic"), when the output names it. */
+    readonly providerLabel?: string;
+    /** The provider's own top-up / model-access page, only from {@link BILLING_LINK_POLICIES}. */
+    readonly url?: string;
+}
+
+/**
+ * "No balance left" wordings. Each needs the provider's own phrase: a bare "insufficient balance"
+ * could be a banking app's test output, so OpenCode's line must also talk about credits or top-ups.
+ * Our own copy ({@link localizeAgentBillingFailureMessage}) is listed so a persisted reason
+ * classifies back to the same kind.
+ */
+const CREDITS_EXHAUSTED_PATTERNS: readonly RegExp[] = [
+    // OpenCode Models (Zen): "AI_APICallError: Insufficient balance. This request is pay-as-you-go, billed to OpenCode Models credits. Top up at https://opencode.ai/…".
+    /\binsufficient\s+balance\b[^\n]{0,240}?\b(?:credits?|top\s+up|billed|pay-as-you-go)\b/i,
+    /\bAI_APICallError:\s*insufficient\s+balance\b/i,
+    // Anthropic API / Claude Code on an API key: "Your credit balance is too low to access the Anthropic API."
+    /\bcredit\s+balance\s+is\s+too\s+low\b/i,
+    /\baccount\s+has\s+no\s+credits\s+left\b/i,
+];
+
+const MODEL_ACCESS_DISABLED_PATTERNS: readonly RegExp[] = [
+    // OpenCode Models (Zen): "Model access is disabled. Change model access at https://opencode.ai/console/<workspace>/models."
+    /\bmodel\s+access\s+is\s+disabled\b/i,
+    /\baccess\s+to\s+this\s+model\s+is\s+disabled\s+in\s+your\b/i,
+];
+
+interface BillingLinkPolicy {
+    readonly providerLabel: string;
+    readonly hostname: string;
+    readonly paths: Readonly<Partial<Record<QaapAgentBillingFailureKind, RegExp>>>;
+}
+
+/**
+ * The only links a billing failure may surface: https, the provider's exact host and its billing /
+ * model-access page. Anything else the output carries (an inference URL, a docs link, a URL an
+ * agent printed) is never shown.
+ */
+const BILLING_LINK_POLICIES: readonly BillingLinkPolicy[] = [
+    {
+        providerLabel: 'OpenCode',
+        hostname: 'opencode.ai',
+        paths: {
+            credits_exhausted: /^\/(?:console|workspace)\/[\w-]+\/billing\/?$/i,
+            model_access_disabled: /^\/(?:console|workspace)\/[\w-]+\/models\/?$/i,
+        },
+    },
+    { providerLabel: 'Anthropic', hostname: 'console.anthropic.com', paths: { credits_exhausted: /^\/settings\/(?:billing|plans)\/?$/i } },
+    { providerLabel: 'Anthropic', hostname: 'platform.claude.com', paths: { credits_exhausted: /^\/settings\/(?:billing|plans)\/?$/i } },
+];
+
+const BILLING_URL_CANDIDATE = /https:\/\/[^\s"'`<>\\)\]]+/gi;
+
+/** `providerID=opencode` on an OpenCode `--print-logs` line. */
+const BILLING_PROVIDER_ID_FIELD = /\bproviderID=([\w.-]+)/;
+const BILLING_PROVIDER_IDS: Readonly<Record<string, string>> = {
+    opencode: 'OpenCode',
+    anthropic: 'Anthropic',
+    openai: 'OpenAI',
+    openrouter: 'OpenRouter',
+};
+
+function findBillingLink(text: string, kind: QaapAgentBillingFailureKind): { readonly url: string; readonly providerLabel: string } | undefined {
+    for (const match of text.matchAll(BILLING_URL_CANDIDATE)) {
+        let parsed: URL;
+        try {
+            parsed = new URL(match[0].replace(/[.,;:!?]+$/, ''));
+        } catch {
+            continue;
+        }
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+            continue;
+        }
+        const hostname = parsed.hostname.toLowerCase();
+        const policy = BILLING_LINK_POLICIES.find(entry => entry.hostname === hostname && entry.paths[kind]?.test(parsed.pathname));
+        if (policy) {
+            return { url: parsed.toString(), providerLabel: policy.providerLabel };
+        }
+    }
+    return undefined;
+}
+
+function detectBillingProviderLabel(text: string, patterns: readonly RegExp[]): string | undefined {
+    const line = text.split('\n').find(candidate => matchesAny(candidate, patterns)) ?? '';
+    const providerId = BILLING_PROVIDER_ID_FIELD.exec(line)?.[1]?.toLowerCase();
+    if (providerId && BILLING_PROVIDER_IDS[providerId]) {
+        return BILLING_PROVIDER_IDS[providerId];
+    }
+    if (/\bcredit\s+balance\s+is\s+too\s+low\b/i.test(line) || /\banthropic\s+api\b/i.test(line)) {
+        return 'Anthropic';
+    }
+    if (/\bopencode\b/i.test(line)) {
+        return 'OpenCode';
+    }
+    // Our own persisted copy: "Your OpenCode account has no credits left." / "… disabled in your OpenCode account."
+    const stored = /\bYour\s+(.{1,40}?)\s+account\s+has\s+no\s+credits\s+left\b/.exec(line)
+        ?? /\bdisabled\s+in\s+your\s+(.{1,40}?)\s+account\b/.exec(line);
+    if (stored && !/^(?:model\s+)?provider$/i.test(stored[1])) {
+        return stored[1];
+    }
+    return undefined;
+}
+
+function classifyBillingFailureText(text: string): QaapAgentBillingFailure | undefined {
+    const kind: QaapAgentBillingFailureKind | undefined = matchesAny(text, MODEL_ACCESS_DISABLED_PATTERNS)
+        ? 'model_access_disabled'
+        : matchesAny(text, CREDITS_EXHAUSTED_PATTERNS) ? 'credits_exhausted' : undefined;
+    if (!kind) {
+        return undefined;
+    }
+    const link = findBillingLink(text, kind);
+    const providerLabel = link?.providerLabel
+        ?? detectBillingProviderLabel(text, kind === 'model_access_disabled' ? MODEL_ACCESS_DISABLED_PATTERNS : CREDITS_EXHAUSTED_PATTERNS);
+    return {
+        kind,
+        ...(providerLabel ? { providerLabel } : {}),
+        ...(link ? { url: link.url } : {}),
+    };
+}
+
+/** True when `text` reports that the provider account has no credits or the model switched off. */
+export function isAgentBillingFailureText(text: string | undefined): boolean {
+    return !!text && (matchesAny(text, CREDITS_EXHAUSTED_PATTERNS) || matchesAny(text, MODEL_ACCESS_DISABLED_PATTERNS));
+}
+
+export function isAgentBillingFailureKind(kind: string | undefined): kind is QaapAgentBillingFailureKind {
+    return kind === 'credits_exhausted' || kind === 'model_access_disabled';
+}
+
+/**
+ * The billing failure behind a turn: what the CLI itself said (auxiliary side requests such as
+ * OpenCode's title agent excluded), with the provider and its own top-up / model-access link.
+ */
+export function extractAgentBillingFailure(log: string | undefined): QaapAgentBillingFailure | undefined {
+    const sample = agentFailureEvidenceText(collectAgentFailureEvidence(log));
+    return sample ? classifyBillingFailureText(sample) : undefined;
+}
+
+/** Short, actionable copy for a billing failure. Never a sign-in: the account is signed in. */
+export function localizeAgentBillingFailureMessage(failure: Pick<QaapAgentBillingFailure, 'kind' | 'providerLabel' | 'url'>): string {
+    const provider = failure.providerLabel?.trim();
+    if (failure.kind === 'model_access_disabled') {
+        if (provider && failure.url) {
+            return nls.localize(
+                'qaap/agentFailure/modelAccessDisabledWithLink',
+                'Access to this model is disabled in your {0} account. Enable it at {1}, or pick another model.',
+                provider,
+                failure.url,
+            );
+        }
+        if (provider) {
+            return nls.localize(
+                'qaap/agentFailure/modelAccessDisabled',
+                'Access to this model is disabled in your {0} account. Enable it in your {0} settings, or pick another model.',
+                provider,
+            );
+        }
+        return nls.localize(
+            'qaap/agentFailure/modelAccessDisabledAnyProvider',
+            'Access to this model is disabled in your provider account. Enable it in the provider\'s settings, or pick another model.',
+        );
+    }
+    if (provider && failure.url) {
+        return nls.localize(
+            'qaap/agentFailure/creditsExhaustedWithLink',
+            'Your {0} account has no credits left. Top up at {1}, or pick another model.',
+            provider,
+            failure.url,
+        );
+    }
+    if (provider) {
+        return nls.localize(
+            'qaap/agentFailure/creditsExhausted',
+            'Your {0} account has no credits left. Add credits with {0}, or pick another model.',
+            provider,
+        );
+    }
+    return nls.localize(
+        'qaap/agentFailure/creditsExhaustedAnyProvider',
+        'Your provider account has no credits left. Add credits with the provider, or pick another model.',
+    );
+}
+
 /** Auth declarations unambiguous enough to trust wherever the CLI printed them. */
 const AUTH_PATTERNS: readonly RegExp[] = [
     /\binvalid[_\s-]?api[_\s-]?key\b/i,
@@ -206,6 +478,10 @@ const AUTH_PATTERNS: readonly RegExp[] = [
     /\bauthentication\s+failed\s+or\s+timed\s+out\b/i,
     /\bauthentication\s+interrupted\b/i,
     /\bplease\s+sign\s+in\s+to\s+view\s+available\s+models\b/i,
+    // Qaap's own pre-spawn refusal for a Pro model without a confirmed harness session.
+    ...QAAP_SIGN_IN_GUARD_REFUSAL_PATTERNS,
+    // Cursor "run 'agent login' first", Codex "401 Unauthorized: Missing bearer…" (qaap-agent-auth-login.ts).
+    ...QAAP_HARNESS_UNAUTHENTICATED_PATTERNS,
 ];
 
 /**
@@ -283,8 +559,8 @@ const EGRESS_PROXY_PATTERNS: readonly RegExp[] = [
 /** QAIQ / Claude-Code-compatible CLIs on a provider 404: names the model the provider refused. */
 const SELECTED_MODEL_ACCESS_FAILURE = /\bissue\s+with\s+the\s+selected\s+model\s*\(([^)\n]+)\)/i;
 
-/** Persisted (English, backend-locale) form of {@link localizeQaiqProviderKeyMissingMessage}. */
-const STORED_PROVIDER_KEY_MISSING = /^(?:Add (?:your|an) .+ API key\b.* in Settings\b.* to use QAIQ\b|Connect a harness in Settings → Harness to run this turn\b)/m;
+/** Persisted (English, backend-locale) form of {@link localizeQaiqProviderKeyMissingMessage} and {@link localizeProviderKeyUnreadableMessage}. */
+const STORED_PROVIDER_KEY_MISSING = /^(?:Add (?:your|an) .+ API key\b.* in Settings\b.* to use QAIQ\b|Connect a harness in Settings → Harness to run this turn\b|Your saved .+ key cannot be read on this server\.)/m;
 /** Persisted (English, backend-locale) form of {@link localizeProviderModelAccessMessage}. */
 const STORED_MODEL_ACCESS_DENIED = /^The model provider (?:refused|rejected access to) /m;
 /**
@@ -319,6 +595,7 @@ const PROVIDER_PREFLIGHT_KIND: Readonly<Record<QaapProviderKeyVerdict, QaapAgent
 const PROVIDER_KEY_REJECTED_PATTERNS: readonly RegExp[] = [
     /\bno\s+auth\s+credentials\s+found\b/i,
     /\bkey\s+was\s+rejected\b/i,
+    STORED_PROVIDER_KEY_REJECTED,
 ];
 /** A disabled/revoked/expired key, only on a line that also names a BYOK provider. */
 const PROVIDER_KEY_REVOKED_LINE = /\b(?:api\s+)?key\s+(?:is\s+|has\s+been\s+)?(?:disabled|revoked|expired)\b/i;
@@ -686,6 +963,23 @@ function piAssistantErrorText(value: unknown): string | undefined {
     return provider ? `${message.errorMessage.trim()} (provider: ${provider})` : message.errorMessage.trim();
 }
 
+/**
+ * The text of a Claude Code assistant message the CLI synthesized for an API error: it carries a typed
+ * `error` (`"rate_limit"`, `"billing_error"`, …) beside the message, e.g. "You've hit your weekly limit ·
+ * resets 3am (UTC)". Claude can exit without a `result` envelope after it, so this is the failure's text.
+ */
+function claudeAssistantErrorText(value: unknown): string | undefined {
+    if (!isJsonRecord(value) || value.type !== 'assistant' || typeof value.error !== 'string' || !value.error.trim()) {
+        return undefined;
+    }
+    const content = isJsonRecord(value.message) && Array.isArray(value.message.content) ? value.message.content : [];
+    const text = content
+        .map(part => isJsonRecord(part) && part.type === 'text' && typeof part.text === 'string' ? part.text.trim() : '')
+        .filter(Boolean)
+        .join('\n');
+    return text || undefined;
+}
+
 const PI_ASSISTANT_MESSAGE_END_LINE = /^\{"type":"message_end","message":\{"role":"assistant"/;
 
 /**
@@ -719,8 +1013,21 @@ function isProviderRetryRecord(value: unknown): boolean {
     return record.type === 'system' && record.subtype === 'api_retry';
 }
 
+/**
+ * Lines of an auxiliary model that runs beside the turn (OpenCode's title and summary agents log
+ * `small=true agent=title`). A failure there is not the turn's failure: the main reply completed.
+ */
+const AUXILIARY_AGENT_LOG_LINE = /\bsmall=true\b|\bagent=(?:title|summary|compaction)\b|"agent"\s*:\s*"(?:title|summary|compaction)"/;
+
+/** Start of an OpenCode `--print-logs` record; a pasted or whitespace-collapsed log keeps several on one line. */
+const OPENCODE_LOG_RECORD_START = /[ \t]+(?=timestamp=\d{4}-\d{2}-\d{2}T\S+\s+level=)/g;
+
+function withoutAuxiliaryAgentLogLines(text: string): string {
+    return text.replace(OPENCODE_LOG_RECORD_START, '\n').split('\n').filter(line => !AUXILIARY_AGENT_LOG_LINE.test(line)).join('\n');
+}
+
 function collectAgentFailureEvidence(log: string | undefined): AgentFailureEvidence {
-    const full = (log ?? '').trim();
+    const full = withoutAuxiliaryAgentLogLines((log ?? '').trim()).trim();
     const errorRecords: string[] = [];
     const plainLines: string[] = [];
     let trailingRetryRecords: string[] = [];
@@ -743,6 +1050,10 @@ function collectAgentFailureEvidence(log: string | undefined): AgentFailureEvide
                 const piAssistantError = piAssistantErrorText(parsed);
                 if (piAssistantError) {
                     errorRecords.unshift(piAssistantError);
+                }
+                const claudeAssistantError = claudeAssistantErrorText(parsed);
+                if (claudeAssistantError) {
+                    errorRecords.unshift(claudeAssistantError);
                 }
                 trailingRetryRecords = isProviderRetryRecord(parsed) ? [...trailingRetryRecords, line] : [];
                 continue;
@@ -945,6 +1256,13 @@ function classifyAgentFailureEvidence(evidence: AgentFailureEvidence): QaapAgent
     if (matchesAny(sample, MODEL_RETIRED_PATTERNS)) {
         return 'model_unavailable';
     }
+    // The harness's provider account is signed in but cannot pay for the turn (no balance, model switched
+    // off). Before every auth reading: OpenCode answers "Model access is disabled" with a 403 and a
+    // `permission_error`, which the envelope check below would otherwise turn into "Sign in required".
+    const billing = classifyBillingFailureText(sample);
+    if (billing) {
+        return billing.kind;
+    }
     // Before quota/rate limit/model: an OpenRouter "free-models-per-day" 429 or a rejected key
     // behind QAIQ's "issue with the selected model" is the user's key, not the model or Qaap.
     const providerKind = classifyProviderKeyEvidence(sample, agentFailureEnvelopeText(evidence));
@@ -1031,6 +1349,9 @@ export function localizeAgentFailureMessage(kind: QaapAgentFailureKind, provider
             );
         case 'provider_rejected':
             return localizeProviderRejectedMessage(providerLabel);
+        case 'credits_exhausted':
+        case 'model_access_disabled':
+            return localizeAgentBillingFailureMessage({ kind, providerLabel: providerLabel?.trim() || undefined });
         case 'quota':
             return nls.localize(
                 'qaap/agentFailure/quotaReached',
@@ -1104,6 +1425,18 @@ export function localizeMissingQaiqMessage(): string {
     return nls.localize(
         'qaap/agentFailure/qaiqMissing',
         'QAIQ is not installed or is not on the server PATH. Install QAIQ in the QAAP server/container, then restart the backend and try again.',
+    );
+}
+
+/**
+ * Turn refused before spawn: the user's saved key for `providerLabel` (e.g. "OpenRouter") is sealed with a
+ * key this server does not hold, so it cannot be used. Entering it again stores it with this server's key.
+ */
+export function localizeProviderKeyUnreadableMessage(providerLabel: string): string {
+    return nls.localize(
+        'qaap/agentFailure/providerKeyUnreadable',
+        'Your saved {0} key cannot be read on this server. Enter it again in Settings → Harness, then retry.',
+        providerLabel,
     );
 }
 
@@ -1313,10 +1646,56 @@ export function formatStoredAgentFailureMessage(error: string | undefined): stri
     if (kind === 'provider_rejected') {
         return localizeProviderRejectedMessage(extractAgentFailureProviderName(trimmed));
     }
+    if (isAgentBillingFailureKind(kind)) {
+        return localizeAgentBillingFailureMessage(extractAgentBillingFailure(trimmed) ?? { kind });
+    }
     if (kind) {
         return localizeAgentFailureMessage(kind, detectAgentFailureProviderLabel(trimmed));
     }
     return trimmed;
+}
+
+/**
+ * Whether Pi's final provider error (`errorMessage` of its last `message_end`, e.g.
+ * `401: {"message":"User not found.","code":401}`) is the provider refusing Pi's sign-in or key.
+ * Read from that one field, so a 401 a workspace command printed earlier never counts.
+ */
+export function isPiProviderSignInRefusal(errorMessage: string | undefined): boolean {
+    const text = errorMessage?.trim();
+    if (!text) {
+        return false;
+    }
+    if (/^(?:401|403)\b/.test(text)) {
+        return true;
+    }
+    const kind = detectAgentFailureKind(text);
+    return kind === 'auth' || kind === 'provider_key_rejected';
+}
+
+/**
+ * Pi signs in to its providers itself (`/login`, kept in `~/.pi/agent/auth.json`), and that sign-in wins
+ * over a key from Settings. A Pi turn the provider refuses for its key or auth (OpenRouter's 401
+ * "User not found." for a revoked token) therefore means Pi's own sign-in no longer holds: the fix is
+ * signing in again from the composer, not a key in Settings.
+ */
+export function isPiSignInRejectedFailure(agentId: string | undefined, kind: string | undefined): boolean {
+    return agentId?.trim().toLowerCase() === 'pi' && (kind === 'auth' || kind === 'provider_key_rejected');
+}
+
+/** Copy for {@link isPiSignInRejectedFailure}. "needs you to sign in" gives the turn its Sign-in action. */
+export function localizePiSignInRejectedMessage(providerLabel?: string): string {
+    const label = providerLabel?.trim();
+    if (label) {
+        return nls.localize(
+            'qaap/agentFailure/piSignInRejected',
+            'Pi needs you to sign in again: {0} refused its sign-in. Sign in from the agent chip, then retry.',
+            label,
+        );
+    }
+    return nls.localize(
+        'qaap/agentFailure/piSignInRejectedAnyProvider',
+        'Pi needs you to sign in again: the provider refused its sign-in. Sign in from the agent chip, then retry.',
+    );
 }
 
 export interface QaapAgentFailedToolContext {
@@ -1431,6 +1810,22 @@ export function localizeGeminiIneligibleTierMessage(): string {
     );
 }
 
+/** The agent's visible reply when it is a limit notice ({@link isAgentLimitNoticeReply}), cleaned of its glyph. */
+function resolveAgentLimitNoticeReply(agentMessage: QaapAgentTurnFailureOptions['agentMessage']): string | undefined {
+    if (!agentMessage) {
+        return undefined;
+    }
+    const texts = [agentMessage.content, ...resolveAgentMessageSegments(agentMessage)
+        .map(segment => segment.type === 'text' ? segment.content : undefined)];
+    for (const text of texts) {
+        const trimmed = text?.trim();
+        if (trimmed && isAgentLimitNoticeReply(trimmed)) {
+            return trimmed.replace(LIMIT_NOTICE_LEADING_NOISE, '').trim();
+        }
+    }
+    return undefined;
+}
+
 export function resolveAgentTurnFailureMessage(
     log: string | undefined,
     options?: QaapAgentTurnFailureOptions | string,
@@ -1459,6 +1854,12 @@ export function resolveAgentTurnFailureMessage(
     } else {
         kind = classifyAgentFailureEvidence(evidence);
     }
+    if (isAgentBillingFailureKind(kind)) {
+        return localizeAgentBillingFailureMessage(classifyBillingFailureText(agentFailureEvidenceText(evidence)) ?? { kind });
+    }
+    if (isPiSignInRejectedFailure(resolvedOptions.agentId, kind)) {
+        return localizePiSignInRejectedMessage(detectAgentFailureProviderLabel(agentFailureEvidenceText(evidence)));
+    }
     const challengeOptions = resolvedOptions.agentId ? { agentId: resolvedOptions.agentId } : undefined;
     if (kind === 'auth') {
         return localizeAgentAuthFailureMessage(extractAgentAuthLoginChallenge(agentFailureEvidenceText(evidence), challengeOptions));
@@ -1471,6 +1872,12 @@ export function resolveAgentTurnFailureMessage(
         const hint = extractAgentLogFailureHint(log);
         if (hint && detectAgentFailureKind(hint) === kind) {
             return hint.replace(/^Error:\s*/i, '').trim();
+        }
+        // A plain notice such as "⚠ Individual quota reached … Resets in 108h4m27s." has no "Error:" prefix
+        // for the hint extractor: keep the CLI's line so the card shows when the limit lifts.
+        const limitNotice = findAgentLimitNoticeWithReset([...evidence.errorRecords, ...evidence.plainLines]);
+        if (limitNotice) {
+            return limitNotice;
         }
         return localizeAgentFailureMessage(kind);
     }
@@ -1491,6 +1898,12 @@ export function resolveAgentTurnFailureMessage(
     }
     if (kind) {
         return localizeAgentFailureMessage(kind);
+    }
+    // Nothing in the log explains the exit, but the agent's own reply is a limit notice (the CLI printed it
+    // as its answer, then died): report the limit, never "The agent stopped unexpectedly".
+    const limitReply = resolveAgentLimitNoticeReply(resolvedOptions.agentMessage);
+    if (limitReply) {
+        return limitReply;
     }
     const failedTool = extractLastFailedToolFromMessage(resolvedOptions.agentMessage);
     const logHint = extractAgentLogFailureHint(log);
@@ -1580,7 +1993,11 @@ export type QaapAgentFailureReasonKind =
     | 'provider_key'
     | 'provider_policy'
     /** The provider rejected this request (its own error, not the key or the model's name). */
-    | 'provider_rejected';
+    | 'provider_rejected'
+    /** The harness's provider account has no credits left (signed in, not a sign-in problem). */
+    | 'credits_exhausted'
+    /** The provider account has the selected model switched off. */
+    | 'model_access_disabled';
 
 export interface QaapAgentFailureReason {
     readonly kind: QaapAgentFailureReasonKind;
@@ -1612,6 +2029,13 @@ function classifyStoredAgentFailure(error: string): QaapAgentFailureReasonKind {
     }
     if (STORED_TOOL_FAILURE.test(error) || REPEATED_TOOL_FAILURE.test(error)) {
         return 'command_failed';
+    }
+    // Before the sign-in wording: an account without credits is signed in.
+    if (matchesAny(error, MODEL_ACCESS_DISABLED_PATTERNS)) {
+        return 'model_access_disabled';
+    }
+    if (matchesAny(error, CREDITS_EXHAUSTED_PATTERNS)) {
+        return 'credits_exhausted';
     }
     if (/needs you to sign in|sign in required/i.test(error)) {
         return 'sign_in';
@@ -1645,6 +2069,10 @@ function classifyStoredAgentFailure(error: string): QaapAgentFailureReasonKind {
             return 'provider_policy';
         case 'provider_rejected':
             return 'provider_rejected';
+        case 'credits_exhausted':
+            return 'credits_exhausted';
+        case 'model_access_disabled':
+            return 'model_access_disabled';
         case 'model_unavailable':
         case 'tool_unsupported':
             return 'model';
@@ -1712,6 +2140,14 @@ function localizeAgentFailureReasonLabel(
             return nls.localize('qaap/agentFailure/reasonProviderPolicy', 'Blocked by provider settings');
         case 'provider_rejected':
             return nls.localize('qaap/agentFailure/reasonProviderRejected', 'Model provider rejected the request');
+        case 'credits_exhausted': {
+            const provider = detectBillingProviderLabel(sample, CREDITS_EXHAUSTED_PATTERNS);
+            return provider
+                ? nls.localize('qaap/agentFailure/reasonCreditsExhaustedProvider', 'No {0} credits left', provider)
+                : nls.localize('qaap/agentFailure/reasonCreditsExhausted', 'No credits left');
+        }
+        case 'model_access_disabled':
+            return nls.localize('qaap/agentFailure/reasonModelAccessDisabled', 'Model access disabled');
         case 'stopped':
         default:
             return nls.localize('qaap/agentFailure/reasonStopped', 'The agent stopped unexpectedly');

@@ -104,6 +104,7 @@ describe('MobileOpenRepositoryDialog clone flow', () => {
             },
         };
         const service = {
+            isDesktop: () => false,
             startGithubRepositoryImport: (request: QaapGithubWorkspaceJobRequest, label: string) => tracker.start(request, label),
             finishGithubRepositoryImport: async (_result: QaapGithubOpenRepositoryResponse, open: boolean) => {
                 harness.finished.push({ open });
@@ -248,6 +249,7 @@ describe('MobileOpenRepositoryDialog clone flow', () => {
     it('rejects a repository subpath before making a clone request', async () => {
         let cloneCalls = 0;
         const service = {
+            isDesktop: () => false,
             cloneGithubProjectByRepository: async (): Promise<MobileProjectEntry[]> => {
                 cloneCalls += 1;
                 return [];
@@ -263,5 +265,38 @@ describe('MobileOpenRepositoryDialog clone flow', () => {
         expect(cloneCalls).to.equal(0);
         const error = dialog.node.querySelector<HTMLElement>('.theia-mobile-open-repo-public-error');
         expect(error?.hidden).to.equal(false);
+    });
+});
+
+describe('MobileOpenRepositoryDialog with an expired GitHub token', () => {
+
+    useSuiteJSDOM();
+
+    it('says GitHub access expired in the header and offers a new GitHub sign-in, instead of "Connected as" and "Sign in"', async () => {
+        const service = {
+            isDesktop: () => false,
+            formatRepositoryLabel: (value: string) => value,
+            listGithubRepositories: async () => {
+                throw Object.assign(new Error('Your GitHub session expired. Please sign in again.'), { code: 'session_expired', status: 401 });
+            },
+            getConnectedUser: () => ({ provider: 'github', login: 'octocat', name: 'Octo Cat' }),
+        } as unknown as MobileProjectsService;
+        const dialog = new MobileOpenRepositoryDialog(service, {
+            onProjectsChanged: () => undefined,
+            onWorkspaceOpened: () => undefined,
+        });
+        document.body.append(dialog.node);
+        await dialog.show();
+        for (let i = 0; i < 20; i++) {
+            await Promise.resolve();
+        }
+        const status = dialog.node.querySelector('.theia-mobile-open-repo-status-text')?.textContent ?? '';
+        expect(status).to.equal('GitHub access for octocat expired');
+        expect(status).not.to.contain('Connected as');
+        const empty = dialog.node.textContent ?? '';
+        expect(empty).to.contain('Your GitHub access expired. Sign in with GitHub again to see your repositories.');
+        expect(empty).not.to.contain('Sign in with GitHub to see your repositories here.');
+        dialog.hide();
+        dialog.node.remove();
     });
 });

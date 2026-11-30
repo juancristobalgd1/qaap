@@ -13,7 +13,9 @@ import type { QaapAgentConversationStore } from './qaap-agent-conversation-store
 import type { QaapAgentTaskRunner, QaapGenericCommandResult } from './qaap-agent-task-runner';
 import type { QaapPushNotifyRequest } from '../common/qaap-cloud-api-types';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
-import { notifyCompletionExtracted } from './qaap-agent-task-runner-tool-pills2';
+import { notifyCompletionExtracted, runReadOnlyOneShotPromptExtracted } from './qaap-agent-task-runner-tool-pills2';
+import { assertAgentModelAccessExtracted, QaapAgentSignInRequiredError } from './qaap-agent-sign-in-preflight';
+import type { AgentCandidate } from './qaap-agent-task-runner-types';
 import {
     QAAP_AGENT_GOAL_LOOP_STALE_EXECUTING_MS,
     QaapAgentGoalLoopError,
@@ -118,10 +120,10 @@ class FakeConversationStore {
     }
 
     /** Simulates the agent run of the latest turn finishing. */
-    settleLatestTurn(): string {
+    settleLatestTurn(reply: string = 'Did some work.'): string {
         const conv = this.conversations.get(CONVERSATION_ID)!;
         const lastUser = [...conv.messages].reverse().find(message => message.role === 'user')!;
-        const agentReply: QaapAgentMessage = { id: `a-${lastUser.id}`, role: 'agent', content: 'Did some work.', createdAt: Date.now(), runUserMessageId: lastUser.id };
+        const agentReply: QaapAgentMessage = { id: `a-${lastUser.id}`, role: 'agent', content: reply, createdAt: Date.now(), runUserMessageId: lastUser.id };
         this.conversations.set(CONVERSATION_ID, { ...conv, status: 'idle', messages: [...conv.messages, agentReply] });
         return lastUser.id;
     }
@@ -217,8 +219,8 @@ describe('QaapAgentGoalLoopRunner', () => {
         return store.get(CONVERSATION_ID)!.goalLoop!;
     }
 
-    async function settle(outcome: QaapGoalLoopTurnOutcome = 'success', verification?: QaapAgentTaskVerification, detail?: string): Promise<void> {
-        const userMessageId = store.settleLatestTurn();
+    async function settle(outcome: QaapGoalLoopTurnOutcome = 'success', verification?: QaapAgentTaskVerification, detail?: string, reply?: string): Promise<void> {
+        const userMessageId = store.settleLatestTurn(reply);
         taskSequence += 1;
         await runner.handleTurnSettled({
             conversationId: CONVERSATION_ID,
@@ -316,6 +318,23 @@ describe('QaapAgentGoalLoopRunner', () => {
         expect(loop()).to.include({ phase: 'executing', iteration: 2 });
         expect(store.posted[1].content).to.contain('[Goal · turn failed]');
         expect(store.posted[1].content).to.contain('529');
+    });
+
+    it('ends blocked, without another iteration, when the turn failed on a usage limit', async () => {
+        runner.start(CONVERSATION_ID, { goal: 'Ship it' });
+        await settle('failed', undefined, 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h4m27s.');
+        expect(loop().phase).to.equal('blocked');
+        expect(loop().stopReason).to.contain('Resets in 108h4m27s');
+        expect(store.posted).to.have.length(1);
+    });
+
+    it('ends blocked, without verifying or another iteration, when a completed turn only printed a limit notice', async () => {
+        runner.start(CONVERSATION_ID, { goal: 'Ship it' });
+        await settle('success', undefined, undefined, '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h4m27s.');
+        expect(loop().phase).to.equal('blocked');
+        expect(loop().stopReason).to.contain('Resets in 108h4m27s');
+        expect(store.posted).to.have.length(1);
+        expect(taskRunner.evaluatorCalls).to.have.length(0);
     });
 
     it('ends blocked when the agent asks the user a question', async () => {
@@ -416,6 +435,48 @@ describe('QaapAgentGoalLoopRunner', () => {
         expect(loop().lastVerify?.status).to.equal('skipped');
         expect(loop().phase).to.equal('blocked');
         expect(loop().stopReason).to.contain('Agent exited with code 1.');
+    });
+
+    it('ends blocked with the sign-in refusal when the evaluator one-shot is refused before spawn', async () => {
+        taskRunner.scripts = [];
+        taskRunner.evaluatorReplies.push(new QaapAgentSignInRequiredError('Sign in to Claude Code to use claude-opus-4.', 'sign-in-required'));
+        runner.start(CONVERSATION_ID, { goal: 'Ship it' });
+        await settle();
+        expect(taskRunner.evaluatorCalls).to.have.length(1);
+        expect(loop().phase).to.equal('blocked');
+        expect(loop().stopReason).to.contain('Sign in to Claude Code to use claude-opus-4.');
+    });
+
+    it('refuses the read-only evaluator one-shot for a signed-out Pro model before anything spawns', async () => {
+        const waited: string[] = [];
+        let builtCommand = false;
+        const ctx: Record<string, unknown> = {
+            preferenceService: undefined,
+            detectedAgents: new Map<string, AgentCandidate>([['claude', { id: 'claude', label: 'Claude Code', bin: 'claude', template: 'claude -p {prompt}' }]]),
+            resolveAgentId: (_prompt: string, agentId: string) => agentId,
+            resolveAgentModelForRequest: () => ({ provider: 'anthropic', vendor: 'anthropic', modelId: 'claude-opus-4', label: 'Opus' }),
+            assertQaiqConfigured: () => undefined,
+            awaitAgentSessionSettled: async (agentId: string) => { waited.push(agentId); },
+            isAgentEnabled: () => true,
+            agentConnectionSnapshot: () => ({ connectionState: 'disconnected', probeSettled: true }),
+            buildTemplateVars: () => { builtCommand = true; return {}; },
+        };
+        ctx.assertAgentModelAccess = (agentId: string, ownerLogin?: string, agentModel?: never) =>
+            assertAgentModelAccessExtracted(ctx as unknown as QaapAgentTaskRunnerContext, agentId, ownerLogin, agentModel);
+
+        let refusal: unknown;
+        try {
+            await runReadOnlyOneShotPromptExtracted(ctx as unknown as QaapAgentTaskRunnerContext, {
+                prompt: 'Evaluate the goal.', agentId: 'claude', cwd: '/repo', ownerLogin: 'octocat', taskKind: 'review', timeoutMs: 1_000,
+            });
+        } catch (error) {
+            refusal = error;
+        }
+
+        expect(refusal).to.be.instanceOf(QaapAgentSignInRequiredError);
+        expect((refusal as Error).message).to.equal('Sign in to Claude Code to use claude-opus-4.');
+        expect(waited, 'the pending sign-in probe gets its budget first').to.deep.equal(['claude']);
+        expect(builtCommand, 'nothing is built or spawned').to.equal(false);
     });
 
     it('ignores the settlement of a turn that is no longer the newest', async () => {

@@ -20,6 +20,7 @@ import {
     type EvaluateVerifyCommitReadinessInput,
 } from '@theia/qaap-diff-review/lib/common/qaap-verify-commit-readiness';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { isAgentLimitFailureText, isAgentLimitNoticeReply } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { TranscriptExecutionSurfaceTabsApi } from './qaap-transcript-host-contracts';
 
@@ -651,6 +652,15 @@ export class MobileProjectsTranscriptVerifyUi {
         }
     }
 
+    /**
+     * The turn that just ended hit a quota / usage / rate / credits limit: an automatic "fix these checks"
+     * message would only get the same limit notice back, so the closed loop stays off until the user acts.
+     */
+    turnEndedOnUsageLimit(summary: QaapAgentConversationSummaryDTO): boolean {
+        return isAgentLimitFailureText(summary.lastMessageError)
+            || (summary.lastMessageRole === 'agent' && isAgentLimitNoticeReply(summary.lastMessagePreview));
+    }
+
     /** Auto-verify when a turn finishes (streaming → idle), if enabled for this workspace. */
     handleTranscriptStatusForAutoVerify(
         project: MobileProjectEntry,
@@ -667,7 +677,8 @@ export class MobileProjectsTranscriptVerifyUi {
         if (prev === 'streaming' && status === 'idle'
             && !this.host.verifyRunning
             && this.host.transcriptOpenSummaryId === summary.id
-            && this.isAutoVerifyEnabled(summary.cwd)) {
+            && this.isAutoVerifyEnabled(summary.cwd)
+            && !this.turnEndedOnUsageLimit(summary)) {
             void this.runVerifyChecks(project, summary, true);
         }
     }

@@ -224,7 +224,13 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
             cookie: `${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; ${QAAP_AUTH_SESSION_COOKIE}=secret; app=1`,
         });
         expect(response.body).to.equal('preview');
-        expect(response.headers['set-cookie']).to.deep.equal([`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; Path=/; HttpOnly`, 'app=2; Path=/']);
+        // The session cookie never passes; the isolated host's own `theia-connection-token` is the previewed
+        // app's (a previewed Theia/Qaap app needs it for its Socket.IO), so it passes on a preview host.
+        expect(response.headers['set-cookie']).to.deep.equal([
+            `${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; Path=/; HttpOnly`,
+            'theia-connection-token=t; Path=/',
+            'app=2; Path=/',
+        ]);
         expect(seen[0].headers['x-forwarded-host']).to.equal(host);
         expect(seen[0].headers.cookie).to.equal(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; app=1`);
         expect(seen[0].headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]).to.equal(undefined);

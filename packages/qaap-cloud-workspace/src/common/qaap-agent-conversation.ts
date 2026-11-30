@@ -5,11 +5,15 @@
 
 import type { QaapAgentClosingReport } from './qaap-agent-closing-report';
 import type { QaapExternalTaskOrigin } from './qaap-external-task';
+import type { QaapDelegationIsolation } from './qaap-agent-delegation-protocol';
+import type { QaapTurnUsage } from './qaap-turn-usage';
 import type { QaapProviderRetryStatus } from '@theia/qaap-shared-core/lib/common/qaap-pi-json-stream';
 import { buildConversationListMetrics } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
 import { agentActivityField, excerptConversationMessageError, isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { QaapAgentConversationIsolation, QaapAgentModelFallbackReason } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveMessagePreviewText } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-content';
+import { sideChatVisibleTitle } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
+import { isSuccessfulAgentMessageInConversation } from '@theia/qaap-shared-core/lib/common/qaap-agent-turn-outcome';
 import {
     agentMessageHasVisualVerificationMarker,
     conversationLikelyNeedsVisualVerification,
@@ -21,12 +25,25 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-context-usage';
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
+import {
+    summarizePullRequestWatch,
+    type QaapPullRequestWatch,
+    type QaapPullRequestWatchSummary,
+} from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
+import {
+    lastUserMessageAt,
+    summarizeDisplayedBackgroundJobs,
+    type QaapAgentBackgroundJob,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import type { QaapAgentMessageWireDelta } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-wire-delta';
 import type { QaapAgentTaskReview, QaapAgentTaskState, QaapAgentTaskVerification, QaapCreateAgentTaskQaiqModel } from './qaap-agent-task';
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 import type { QaapAgentGoalLoopPhase, QaapAgentGoalLoopState } from './qaap-agent-goal-loop';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+
+/** Where a conversation came from when it is not a plain thread: only a side chat today. */
+export type QaapAgentConversationOrigin = 'side-chat';
 
 /** HTTP base path for the persistent agent-conversation endpoints. */
 export const QAAP_AGENT_CONVERSATION_API_PATH = '/qaap/api/agent-conversations';
@@ -106,6 +123,11 @@ export interface QaapAgentMessage {
     readonly content: string;
     /** Correlates this persisted user row with the client-only optimistic row it confirms. */
     readonly clientMessageId?: string;
+    /**
+     * On a side chat's first user message: the background the agent reads in front of the text. Kept apart from
+     * {@link content} so no transcript shows it; the agent prompt includes it (`buildPromptExtracted`).
+     */
+    readonly contextPreamble?: string;
     /** Structured execution trace for AG-UI style providers. */
     readonly traceEvents?: import('@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model').QaapTranscriptTraceEventDTO[];
     /** Present for agent turns driven by QAIQ stream-json. */
@@ -261,7 +283,59 @@ export interface QaapAgentTurnVerdict {
     readonly readOnly?: boolean;
     /** The task's deterministic closing report, kept here so it outlives the pruned task. */
     readonly closingReport?: QaapAgentClosingReport;
+    /** What the turn consumed, when the harness reported it (see `qaap-turn-usage.ts`). Absent on older turns. */
+    readonly usage?: QaapTurnUsage;
     readonly settledAt: number;
+}
+
+/**
+ * Set on a child created by `qaaq_delegate` (see `qaap-agent-delegation-protocol.ts`). Absent on every
+ * other conversation, so existing records stay valid.
+ */
+export interface QaapConversationDelegation {
+    /** The parent turn (its user message id) that created the child; scopes the per-turn child cap. */
+    readonly parentTurnId?: string;
+    readonly isolation: QaapDelegationIsolation;
+    /** Depth of the delegation tree; children are always depth 1. */
+    readonly depth: number;
+    /** Commit of the parent's HEAD when the child was created; the base of its diff stat. */
+    readonly baseSha?: string;
+    /**
+     * The human turn the creating turn belongs to (itself, or the root of a backend follow-up). The per-turn
+     * child cap and the follow-up cap count per root, so follow-up turns cannot multiply them.
+     */
+    readonly rootTurnId?: string;
+    /** First message of a child waiting for a concurrency slot. Durable: the queue survives a restart. */
+    readonly pendingPrompt?: string;
+    /** Why the child could never start (its first message failed, or it was lost before starting). */
+    readonly startFailure?: string;
+    /** The parent (or a cancel of the parent's turn) stopped this child. */
+    readonly cancelRequested?: boolean;
+    /** When the parent received this child's report (wait or follow-up turn). Durable: delivered exactly once. */
+    readonly deliveredAt?: number;
+    /** When `qaaq_child_apply` brought this child's change into the parent. */
+    readonly appliedAt?: number;
+    /**
+     * When an `apply` left this child's change half-applied with conflict markers in the parent: applying again
+     * would duplicate the hunks that did apply, so further applies are refused (`already-applied`).
+     */
+    readonly applyConflictAt?: number;
+    /** When the child's worktree was cleaned up (removed, or committed to its branch and removed). */
+    readonly worktreeCollectedAt?: number;
+}
+
+/**
+ * The part of {@link QaapConversationDelegation} that list views and the live feed carry: everything but the
+ * queued first message (a prompt of up to tens of KB per child), which `queued` stands in for.
+ */
+export type QaapConversationDelegationSummary = Omit<QaapConversationDelegation, 'pendingPrompt'> & { readonly queued?: true };
+
+/** Durable delegation bookkeeping of a PARENT conversation (absent until it delegates). */
+export interface QaapConversationDelegationParent {
+    /** Backend follow-up turns posted per root human turn, bounded by `QAAP_AGENT_DELEGATION_MAX_FOLLOW_UPS`. */
+    readonly followUps: Readonly<Record<string, number>>;
+    /** Root turn the user cancelled: its children's reports never wake the parent. */
+    readonly suppressedRootTurnId?: string;
 }
 
 /** A persistent multi-turn thread with an agent, tied to a working directory. */
@@ -279,7 +353,13 @@ export interface QaapAgentConversation {
     readonly title: string;
     readonly status: QaapAgentConversationStatus;
     readonly createdAt: number;
+    /** Last real user or agent activity. Backend restart recovery never moves it (see `interruptedAt`). */
     readonly updatedAt: number;
+    /**
+     * When a backend restart interrupted this turn. Recovery records it here instead of touching
+     * `updatedAt`, so restarts do not reorder the sidebar. Optional: absent when never interrupted.
+     */
+    readonly interruptedAt?: number;
     readonly messages: QaapAgentMessage[];
     /** User-flagged "high priority" — surfaces at the top of project lists. */
     readonly priority?: boolean;
@@ -328,14 +408,26 @@ export interface QaapAgentConversation {
     readonly taskPullRequest?: QaapTaskPullRequest;
     /** `false`: the user turned "Create PR when done" off for this thread. Omitted means on. */
     readonly taskPullRequestEnabled?: boolean;
+    /** Pull request watched by `QaapPullRequestWatchService` so checks/reviews wake the agent. */
+    readonly pullRequestWatch?: QaapPullRequestWatch;
+    /** Last background jobs started with `qaaq-bg` (`QaapAgentBackgroundJobService`), newest last. */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan of this task and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Set on a subtask's child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
+    /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
+    readonly origin?: QaapAgentConversationOrigin;
+    /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
+    readonly sideChatParentId?: string;
     /** Set on a subtask's child conversation: its subtask id in the parent's {@link taskPlan}. */
     readonly taskPlanSubtaskId?: string;
     /** Set when the task was started from outside the app (a GitHub issue): doc/qaap-external-task-inputs.md. */
     readonly externalTask?: QaapExternalTaskOrigin;
+    /** Set on a child started by `qaaq_delegate`: its parent turn, isolation and base commit. */
+    readonly delegation?: QaapConversationDelegation;
+    /** Set on a parent once it delegated: follow-up accounting (see `qaap-agent-delegation-service.ts`). */
+    readonly delegationParent?: QaapConversationDelegationParent;
     /** Latest context snapshot when the agent CLI reports stream-json usage. */
     readonly contextUsage?: QaapAgentContextUsage;
     /** Denominator for the context meter (defaults to {@link DEFAULT_QAAP_CONTEXT_WINDOW}). */
@@ -402,6 +494,8 @@ export interface QaapAgentConversationSummary {
     readonly qaiqModel?: QaapCreateAgentTaskQaiqModel;
     /** Agent sealed onto the most recently started user turn. Unlike {@link agentId}, this is turn-specific. */
     readonly lastTurnAgentId?: string;
+    /** Every harness that ran a user turn in this conversation, first-run order. Unlike {@link agentId}, it never names a harness that did not run. */
+    readonly turnAgentIds?: readonly string[];
     /** Model sealed onto the most recently started user turn. Unlike {@link agentModel}, this is execution provenance. */
     readonly lastTurnAgentModel?: QaapCreateAgentTaskQaiqModel;
     /** Last composer interaction mode (`agent`, `plan`, `ask`). */
@@ -437,10 +531,19 @@ export interface QaapAgentConversationSummary {
     readonly linkedPullRequest?: QaapLinkedPullRequest;
     readonly taskPullRequest?: QaapTaskPullRequest;
     readonly taskPullRequestEnabled?: boolean;
+    readonly pullRequestWatch?: QaapPullRequestWatchSummary;
+    /** Background jobs still running for this conversation (omitted when none). */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan of this task and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Set on a subtask's child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
+    /** Set on a child created by `qaaq_delegate`: how it was made and where its report and change stand. Never holds a credential. */
+    readonly delegation?: QaapConversationDelegationSummary;
+    /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
+    readonly origin?: QaapAgentConversationOrigin;
+    /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
+    readonly sideChatParentId?: string;
     /** Set on a subtask's child conversation: its subtask id in the parent's {@link taskPlan}. */
     readonly taskPlanSubtaskId?: string;
     /** Set when the task was started from outside the app (a GitHub issue): doc/qaap-external-task-inputs.md. */
@@ -539,11 +642,22 @@ export interface QaapCreateAgentConversationRequest {
     /** Set by the plan fan-out service: create the conversation with its plan being drafted. */
     readonly taskPlan?: QaapTaskPlan;
     readonly parentConversationId?: string;
+    /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
+    readonly origin?: QaapAgentConversationOrigin;
+    /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
+    readonly sideChatParentId?: string;
     readonly taskPlanSubtaskId?: string;
+    /**
+     * Set with `origin: 'side-chat'`: the background for the first message, stored on that message only and kept out
+     * of its text and title. Never on the conversation, so later turns of the side chat do not repeat it.
+     */
+    readonly messageContextPreamble?: string;
     /** `false` creates the conversation with "Create PR when done" off (subtasks of a plan). */
     readonly taskPullRequestEnabled?: boolean;
     /** Server-side only (the HTTP endpoint drops it): the external origin of the task. */
     readonly externalTask?: QaapExternalTaskOrigin;
+    /** Server-side only (the HTTP endpoint drops it): set by the delegation service on its children. */
+    readonly delegation?: QaapConversationDelegation;
 }
 
 export interface QaapPostAgentMessageRequest {
@@ -742,16 +856,40 @@ export function resolveBaselineCommit(conv: Pick<QaapAgentConversation, 'checkpo
         ?.commit;
 }
 
+/** `turnAgentIds` for a summary: each harness that ran a user turn once, in first-run order; omitted when none ran. */
+function turnAgentIdsField(messages: ReadonlyArray<{ readonly role: string; readonly turnAgentId?: string }>): { turnAgentIds?: string[] } {
+    const ids: string[] = [];
+    for (const message of messages) {
+        const id = message.role === 'user' ? message.turnAgentId?.trim() : undefined;
+        if (id && !ids.includes(id)) {
+            ids.push(id);
+        }
+    }
+    return ids.length > 0 ? { turnAgentIds: ids } : {};
+}
+
+function summarizeDelegation(delegation: QaapConversationDelegation): QaapConversationDelegationSummary {
+    const { pendingPrompt, ...rest } = delegation;
+    return pendingPrompt !== undefined ? { ...rest, queued: true } : rest;
+}
+
 export function toConversationSummary(conv: QaapAgentConversation): QaapAgentConversationSummary {
     const last = conv.messages[conv.messages.length - 1];
     const lastTurn = [...conv.messages].reverse().find(message => message.role === 'user' && (message.turnAgentId || message.turnAgentModel));
-    const status = resolveEffectiveConversationStatus(conv);
+    const resolvedStatus = resolveEffectiveConversationStatus(conv);
+    // The last turn succeeded (its verdict or exit code, see qaap-agent-turn-outcome): a stored error on its
+    // reply is stale. It is neither a "Failed:" row nor a failed conversation.
+    const lastTurnSucceeded = !!last && last.role === 'agent' && !!last.error?.trim()
+        && isSuccessfulAgentMessageInConversation(conv.messages, last);
+    const status = resolvedStatus === 'failed' && lastTurnSucceeded ? 'idle' : resolvedStatus;
     const baselineCommit = resolveBaselineCommit(conv);
     const base: QaapAgentConversationSummary = {
         id: conv.id,
         cwd: conv.cwd,
         agentId: conv.agentId,
-        title: conv.title,
+        title: conv.origin === 'side-chat'
+            ? sideChatVisibleTitle(conv.title, conv.messages.find(message => message.role === 'user')?.content) || conv.title
+            : conv.title,
         status,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
@@ -759,7 +897,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         lastMessagePreview: last ? excerpt(resolveMessagePreviewText(last)) : undefined,
         lastMessageRole: last?.role,
         ...agentActivityField(conv, status),
-        ...(last?.error?.trim() ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
+        ...(last?.error?.trim() && !lastTurnSucceeded ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
         ...(isLastTurnCancelled({ status, messages: conv.messages }) ? { lastTurnCancelled: true } : {}),
         priority: conv.priority || undefined,
         paused: conv.paused || undefined,
@@ -769,6 +907,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
             ? { agentModel: conv.agentModel ?? conv.qaiqModel }
             : {}),
         ...(lastTurn?.turnAgentId ? { lastTurnAgentId: lastTurn.turnAgentId } : {}),
+        ...turnAgentIdsField(conv.messages),
         ...(lastTurn?.turnAgentModel ? { lastTurnAgentModel: lastTurn.turnAgentModel } : {}),
         ...(conv.interactionModeId ? { interactionModeId: conv.interactionModeId } : {}),
         ...(conv.approvalPolicyId ? { approvalPolicyId: conv.approvalPolicyId } : {}),
@@ -779,8 +918,13 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         linkedPullRequest: conv.linkedPullRequest,
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
+        ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
+        ...backgroundJobsSummaryField(conv.backgroundJobs, conv.messages),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
+        ...(conv.delegation ? { delegation: summarizeDelegation(conv.delegation) } : {}),
+        ...(conv.origin ? { origin: conv.origin } : {}),
+        ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...(conv.externalTask ? { externalTask: conv.externalTask } : {}),
         contextCompaction: conv.contextCompaction,
@@ -828,4 +972,12 @@ export type { QaapAgentContextUsage };
 function excerpt(text: string): string {
     const clean = text.replace(/\s+/g, ' ').trim();
     return clean.length > 160 ? `${clean.slice(0, 157)}…` : clean;
+}
+
+function backgroundJobsSummaryField(
+    jobs: readonly QaapAgentBackgroundJob[] | undefined,
+    messages: readonly QaapAgentMessage[],
+): { readonly backgroundJobs?: readonly QaapAgentBackgroundJob[] } {
+    const shown = summarizeDisplayedBackgroundJobs(jobs, lastUserMessageAt(messages));
+    return shown ? { backgroundJobs: shown } : {};
 }

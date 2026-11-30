@@ -17,10 +17,13 @@ import {
     resolveQaapBuiltinAgentMentionId,
 } from './qaap-builtin-agents';
 import { isQaapHarnessEnabled, readDisabledHarnessIds } from './qaap-harness-preferences';
+import { isQaapHarnessInstanceId, resolveQaapHarnessBaseId } from './qaap-harness-launch-settings';
 import { OPENCODE_FREE_MODEL_OPTIONS, OPENCODE_PAID_MODEL_OPTIONS } from './qaap-opencode-model-catalog';
 import { resolveStoredAgentModelForSubmit } from './qaap-agent-model-selection';
 import { getQaapDefaultAgentId } from './qaap-default-agent-id';
 import { dedupeInFlight } from './qaap-in-flight-dedupe';
+import { isQaapSessionAttestationAgent, QAAP_AGENT_SESSION_ATTEST_ROUTE } from './qaap-agent-session-attestation';
+import { QAAP_HARNESS_SIGN_OUT_ROUTE, type QaapHarnessSignOutResult } from './qaap-harness-sign-out';
 
 export {
     agentSupportsModelPicker,
@@ -71,6 +74,8 @@ export interface QaapAgentTaskAgentOption {
     readonly connectionState?: QaapAgentConnectionState;
     /** How the owner can run the agent now (see the backend `resolveAgentAccess`); `none` offers a sign-in. */
     readonly accessState?: 'session' | 'none' | 'unknown';
+    /** Sign-in state for the owner; `available` stays "can run now" (see the backend descriptor). */
+    readonly session?: 'signed-in' | 'signed-out' | 'checking' | 'undetectable' | 'unknown';
     /** The Antigravity CLI the host resolved (`gemini`, `agy`, `antigravity`); only set for the Antigravity harness. */
     readonly cliBin?: string;
 }
@@ -92,7 +97,9 @@ export interface QaapQaiqModelOption {
     /** Present for native catalogs when a model is visible but gated by the account plan. */
     readonly available?: boolean;
     /** Why a visible model cannot currently be selected, when it is unavailable. */
-    readonly unavailableReason?: 'plan' | 'not-connected' | 'unknown';
+    readonly unavailableReason?: 'plan' | 'not-connected' | 'unknown' | 'checking';
+    /** Free works without the harness session; Pro needs it. */
+    readonly tier?: 'free' | 'pro';
 }
 
 /**
@@ -350,6 +357,9 @@ export function mergeAgentTaskAgentOptions(
                     accessState: agent.accessState && agent.accessState !== 'unknown'
                         ? agent.accessState
                         : existing.accessState ?? agent.accessState,
+                    // The session answer is what tells a signed-out harness (listed, models visible) from one
+                    // that is not detected at all (placeholder without a session).
+                    session: agent.session ?? existing.session,
                 });
             }
         }
@@ -433,6 +443,10 @@ export function normalizeBackendAgentId(agentId: string | undefined): string | u
     if (builtin) {
         return builtin;
     }
+    // A harness instance from Settings → Harness (`codex#2`) is a runner id of its own.
+    if (isQaapHarnessInstanceId(id) && resolveQaapBuiltinAgentMentionId(resolveQaapHarnessBaseId(id))) {
+        return id;
+    }
     return id === SHELL_AGENT_ID ? SHELL_AGENT_ID : undefined;
 }
 
@@ -480,6 +494,10 @@ export function isPiAgent(agentId: string | undefined): boolean {
 export function isAntigravityAgent(agentId: string | undefined): boolean {
     const normalized = agentId?.trim().toLowerCase();
     return normalized === 'antigravity' || normalized === 'gemini';
+}
+
+export function isCopilotAgent(agentId: string | undefined): boolean {
+    return agentId?.trim().toLowerCase() === 'copilot';
 }
 
 /** VPS agents whose stdout is parsed into thinking / tool / text transcript segments. */
@@ -608,17 +626,28 @@ export function invalidateAgentTaskListAllCache(): void {
  * concurrent calls share one request, and `forceRefresh` bypasses the cache with a `refresh=1` request.
  * Failed requests are never cached.
  */
-export async function fetchAgentTaskListAll(options?: { readonly forceRefresh?: boolean }): Promise<QaapAgentTaskListSnapshot> {
+export async function fetchAgentTaskListAll(options?: {
+    readonly forceRefresh?: boolean;
+    /**
+     * With `forceRefresh`: re-probe only this harness (the Connect dialog confirming its sign-in). Without it
+     * the backend re-detects every CLI and re-runs every probe, which a 2.5 s poll turned into a probe storm.
+     */
+    readonly refreshAgent?: string;
+}): Promise<QaapAgentTaskListSnapshot> {
     const forceRefresh = options?.forceRefresh === true;
     if (!forceRefresh && agentTaskListAllCache && Date.now() - agentTaskListAllCache.at < AGENT_TASK_LIST_ALL_TTL_MS) {
         return agentTaskListAllCache.snapshot;
     }
-    return dedupeInFlight(agentTaskListAllInFlight, forceRefresh ? 'refresh' : 'cached', () => requestAgentTaskListAll(forceRefresh));
+    const refreshAgent = forceRefresh ? options?.refreshAgent?.trim().toLowerCase() || undefined : undefined;
+    const key = forceRefresh ? (refreshAgent ? `refresh:${refreshAgent}` : 'refresh') : 'cached';
+    return dedupeInFlight(agentTaskListAllInFlight, key, () => requestAgentTaskListAll(forceRefresh, refreshAgent));
 }
 
-async function requestAgentTaskListAll(forceRefresh: boolean): Promise<QaapAgentTaskListSnapshot> {
+async function requestAgentTaskListAll(forceRefresh: boolean, refreshAgent?: string): Promise<QaapAgentTaskListSnapshot> {
     const generation = agentTaskListAllGeneration;
-    const endpoint = forceRefresh ? `${QAAP_AGENT_TASK_API_PATH}/all?refresh=1` : `${QAAP_AGENT_TASK_API_PATH}/all`;
+    const endpoint = forceRefresh
+        ? `${QAAP_AGENT_TASK_API_PATH}/all?refresh=1${refreshAgent ? `&agent=${encodeURIComponent(refreshAgent)}` : ''}`
+        : `${QAAP_AGENT_TASK_API_PATH}/all`;
     const response = await fetchQaapGetWithTransientRetry(endpoint, { credentials: 'include', cache: 'no-store' });
     if (!response.ok) {
         throw new Error(response.statusText);
@@ -663,8 +692,72 @@ export async function warmAgentRunner(cwd: string): Promise<QaapAgentWarmResult 
     }
 }
 
+/**
+ * Tell the backend the sign-in dialog saw the CLI's success line for a harness without an auth probe
+ * (Copilot, Grok), so its Pro models unlock for this session's owner. Resolves false for any other
+ * harness (nothing is sent) or when the backend refused; never throws.
+ */
+export async function attestAgentSessionSignIn(agentId: string): Promise<boolean> {
+    if (!isQaapSessionAttestationAgent(agentId)) {
+        return false;
+    }
+    try {
+        const response = await fetch(`${QAAP_AGENT_TASK_API_PATH}/${QAAP_AGENT_SESSION_ATTEST_ROUTE}`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ agentId: agentId.trim().toLowerCase() }),
+        });
+        return response.ok;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Ask the backend to sign the current owner out of one built-in harness (running its CLI logout
+ * or removing its allowlisted credential file/keys). Never deletes Settings API keys.
+ */
+export async function requestHarnessSignOut(harnessId: string): Promise<QaapHarnessSignOutResult> {
+    const normalized = harnessId.trim().toLowerCase();
+    const response = await fetch(`${QAAP_AGENT_TASK_API_PATH}/${QAAP_HARNESS_SIGN_OUT_ROUTE}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ harnessId: normalized }),
+    });
+    let body: Partial<QaapHarnessSignOutResult> & { error?: unknown } = {};
+    try {
+        body = await response.json() as Partial<QaapHarnessSignOutResult> & { error?: unknown };
+    } catch {
+        body = {};
+    }
+    if (!response.ok || body.ok !== true) {
+        const message = typeof body.message === 'string' && body.message.trim()
+            ? body.message.trim()
+            : typeof body.error === 'string' && body.error.trim()
+                ? body.error.trim()
+                : `Sign out failed (${response.status})`;
+        return {
+            ok: false,
+            harnessId: typeof body.harnessId === 'string' ? body.harnessId : normalized,
+            connectionState: body.connectionState ?? 'unknown',
+            reason: body.reason ?? 'failed',
+            message,
+        };
+    }
+    return {
+        ok: true,
+        harnessId: typeof body.harnessId === 'string' ? body.harnessId : normalized,
+        connectionState: body.connectionState ?? 'disconnected',
+    };
+}
+
 /** Upper bound for one agent model catalog request, so a hung probe rejects instead of leaving the picker loading. */
 export const AGENT_MODELS_REQUEST_TIMEOUT_MS = 15000;
+
+/** A `fresh` catalog request waits on the CLI listing server-side (up to 25 s): allow for it. */
+export const AGENT_MODELS_FRESH_REQUEST_TIMEOUT_MS = 30000;
 
 /** How long a successful model catalog per agent is reused before the next call refetches it. */
 export const AGENT_MODELS_CACHE_TTL_MS = 60_000;
@@ -673,6 +766,11 @@ const agentModelsCache = new Map<string, { readonly at: number; readonly models:
 const agentModelsInFlight = new Map<string, Promise<QaapQaiqModelOption[]>>();
 /** Bumped by every invalidation so a request started before it never repopulates the cache. */
 let agentModelsGeneration = 0;
+
+/** Current invalidation generation of the agent model catalog cache, for downstream caches to stay coherent. */
+export function getAgentModelsCacheGeneration(): number {
+    return agentModelsGeneration;
+}
 
 /**
  * Drop the cached model catalog for one agent, or for every agent when no id is given.
@@ -693,14 +791,28 @@ export function invalidateAgentModelsCache(agentId?: string): void {
  * Load the model catalog of one agent. Successful results are reused for {@link AGENT_MODELS_CACHE_TTL_MS},
  * concurrent calls for the same agent share one request, and errors are never cached.
  */
-export async function fetchAgentModelsForAgent(agentId: string): Promise<QaapQaiqModelOption[]> {
+export async function fetchAgentModelsForAgent(
+    agentId: string,
+    options?: {
+        /**
+         * Skip the cache and let the backend wait for the CLI's own listing (right after a sign-in or a newly
+         * connected provider), so the new models are what gets cached.
+         */
+        readonly fresh?: boolean;
+    },
+): Promise<QaapQaiqModelOption[]> {
+    // No harness chosen yet (an empty or blank id): there is no catalog to ask for, and the endpoint answers 400.
+    if (!agentId?.trim()) {
+        return [];
+    }
+    const fresh = options?.fresh === true;
     const cached = agentModelsCache.get(agentId);
-    if (cached && Date.now() - cached.at < AGENT_MODELS_CACHE_TTL_MS) {
+    if (!fresh && cached && Date.now() - cached.at < AGENT_MODELS_CACHE_TTL_MS) {
         return cached.models;
     }
-    return dedupeInFlight(agentModelsInFlight, agentId, async () => {
+    return dedupeInFlight(agentModelsInFlight, fresh ? `${agentId}#fresh` : agentId, async () => {
         const generation = agentModelsGeneration;
-        const models = await requestAgentModelsForAgent(agentId);
+        const models = await requestAgentModelsForAgent(agentId, fresh);
         // Empty catalogs are not cached: a CLI that is still signing in must be asked again on the next call.
         if (generation === agentModelsGeneration && models.length > 0) {
             agentModelsCache.set(agentId, { at: Date.now(), models });
@@ -709,13 +821,13 @@ export async function fetchAgentModelsForAgent(agentId: string): Promise<QaapQai
     });
 }
 
-async function requestAgentModelsForAgent(agentId: string): Promise<QaapQaiqModelOption[]> {
+async function requestAgentModelsForAgent(agentId: string, fresh = false): Promise<QaapQaiqModelOption[]> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), AGENT_MODELS_REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), fresh ? AGENT_MODELS_FRESH_REQUEST_TIMEOUT_MS : AGENT_MODELS_REQUEST_TIMEOUT_MS);
     let body: { models?: QaapQaiqModelOption[] };
     try {
         const response = await fetch(
-            `${QAAP_AGENT_TASK_API_PATH}/agent-models?agent=${encodeURIComponent(agentId)}`,
+            `${QAAP_AGENT_TASK_API_PATH}/agent-models?agent=${encodeURIComponent(agentId)}${fresh ? '&fresh=1' : ''}`,
             { credentials: 'include', cache: 'no-store', signal: controller.signal },
         );
         if (!response.ok) {

@@ -21,7 +21,7 @@ import type { QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-pr
 import type { QaapSandboxExecClientRequest } from './qaap-task-sandbox-exec-client-main';
 import { isQaapRunscConfigured } from './qaap-tenant-runtime';
 import { encodeQaapSandboxFrame, parseQaapListeningPorts, QaapSandboxFrame, QaapSandboxFrameDecoder } from './qaap-task-sandbox-exec-protocol';
-import { QAAP_PERSISTENT_HOME_DIRECTORIES, QAAP_PERSISTENT_HOME_FILES } from './qaap-tenant-persistent-home';
+import { QAAP_PERSISTENT_HOME_DIRECTORIES, QAAP_PERSISTENT_HOME_FILES, QAAP_TENANT_BACKEND_HOME } from './qaap-tenant-persistent-home';
 import { isQaapBackendOnlyEnvKey } from './qaap-child-process-env';
 
 /**
@@ -236,6 +236,15 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 console.info(`[qaap-task-sandbox] removed ${removed} orphaned sandbox container(s)`);
             }
         });
+        if (this.mode() === 'broker' && this.broker?.isEnabled()) {
+            // Every (re)link: let the broker keep a spare sandbox ready for this backend's sign-in links,
+            // so the next task adopts it instead of waiting for a container to start. Agent tasks in a
+            // tenant backend always run with this HOME (QaapTenantSpawnService.tenantHomeEnvOverlay).
+            this.broker.onDidLink(() => {
+                this.broker!.prepare({ homeLinks: this.homeLinks(QAAP_TENANT_BACKEND_HOME) }).catch(error =>
+                    console.warn(`[qaap-task-sandbox] could not ask the broker for a spare sandbox: ${(error as Error).message}`));
+            });
+        }
     }
 
     /**
@@ -341,6 +350,28 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         this.scheduleEnd(entry);
     }
 
+    /**
+     * Register `holderId` on the LIVE sandbox that owns `cwd`, exactly like a task, without ever creating one:
+     * a backend-owned background job (`qaaq-bg`) keeps the sandbox it runs in alive after the task that started
+     * it is released (no end, no linger timer) until `release(holderId)`. Because the entry stays live, a later
+     * acquire for the worktree joins it, so no create (and no spare adoption) ever replaces a sandbox whose jobs
+     * still run. Returns the sandbox, or undefined when no live sandbox owns `cwd`.
+     */
+    hold(holderId: string, cwd: string): QaapTaskSandbox | undefined {
+        const sandbox = this.sandboxFor(cwd);
+        const entry = sandbox ? this.entries.get(sandbox.root) : undefined;
+        if (!sandbox || !entry) {
+            return undefined;
+        }
+        if (entry.teardownTimer) {
+            clearTimeout(entry.teardownTimer);
+            entry.teardownTimer = undefined;
+        }
+        entry.tasks.add(holderId);
+        this.taskRoots.set(holderId, sandbox.root);
+        return sandbox;
+    }
+
     protected scheduleEnd(entry: SandboxEntry): void {
         const end = (): void => {
             this.end(entry.sandbox.root).catch(error =>
@@ -423,7 +454,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 'exec', '-i',
                 ...envArgs,
                 '-e', `HOME=${QAAP_TASK_SANDBOX_HOME}`,
-                '-e', `PATH=${this.containerPath()}`,
+                '-e', `PATH=${this.sandboxStagedCliPath(sandbox, env, this.containerPath())}`,
                 '-w', this.realpath(cwd),
                 sandbox.name,
                 `${EXEC_DIR}/run`, execId,
@@ -1081,7 +1112,27 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 result[key] = value;
             }
         }
-        return { ...result, ...sandbox.remoteEnv, HOME: QAAP_TASK_SANDBOX_HOME, PATH: this.brokerContainerPath() };
+        return { ...result, ...sandbox.remoteEnv, HOME: QAAP_TASK_SANDBOX_HOME, PATH: this.sandboxStagedCliPath(sandbox, env, this.brokerContainerPath()) };
+    }
+
+    /**
+     * Preserves per-task CLI wrapper directories staged by the backend under `<sharedRoot>/.qaap-delegation/`
+     * (`qaaq-bg`, `qaaq-git`, `qaaq-preview`) so devcontainer images without `/usr/local/bin/qaaq-*` still
+     * find them on `PATH`, while keeping every host PATH entry out of the sandbox.
+     */
+    protected sandboxStagedCliPath(sandbox: QaapTaskSandbox, env: NodeJS.ProcessEnv | undefined, basePath: string): string {
+        if (!sandbox.sharedRoot || !env?.PATH) {
+            return basePath;
+        }
+        const prefix = `${path.posix.normalize(sandbox.sharedRoot).replace(/\/+$/, '')}/.qaap-delegation/`;
+        const staged = env.PATH.split(':').filter(entry =>
+            entry.length > prefix.length
+            && !entry.includes('\0')
+            && !entry.includes('\n')
+            && !entry.split('/').includes('..')
+            && path.posix.normalize(entry).startsWith(prefix),
+        );
+        return staged.length > 0 ? `${staged.join(':')}:${basePath}` : basePath;
     }
 
     /** Run a command to completion through the exec server (postCreateCommand); collects output. */

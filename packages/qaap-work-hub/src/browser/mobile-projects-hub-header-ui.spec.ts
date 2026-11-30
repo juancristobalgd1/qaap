@@ -66,6 +66,7 @@ describe('MobileProjectsHubHeaderUi', () => {
             headerOverflowMenuBtn: document.createElement('button'),
             headerBackBtn: document.createElement('button'),
             titleBlock: document.createElement('div'),
+            titleRow: document.createElement('div'),
             titleEl: document.createElement('h1'),
             titleAttentionEl: document.createElement('span'),
             accountBtn: document.createElement('button'),
@@ -119,6 +120,18 @@ describe('MobileProjectsHubHeaderUi', () => {
             activeTab: 'messages',
         }));
         expect(ui.resolveHeaderNewChatVisible()).to.equal(true);
+    });
+
+    it('prefers shellProject over transcriptOpenProject when in idle shell without a live transcript', () => {
+        const previous = project('prev', 'Previous');
+        const shell = project('new-shell', 'New Shell');
+        const ui = new MobileProjectsHubHeaderUi(createHost({
+            agentsHubShellActive: true,
+            agentsHubInlineActive: false,
+            transcriptOpenProject: previous,
+            shellProject: shell,
+        }));
+        expect(ui.resolveHeaderProject()?.id).to.equal('new-shell');
     });
 
     it('hides New agent when a non-chat execution surface is active', () => {
@@ -462,6 +475,23 @@ describe('MobileProjectsHubHeaderUi', () => {
         expect(openSidebar?.getAttribute('aria-label')).to.equal('Open pull requests sidebar');
         openSidebar?.click();
         expect(opened).to.equal(1);
+    });
+
+    it('puts the open pull request navigation row in the header top row instead of the surface title', () => {
+        const host = createHost();
+        const header = document.createElement('div');
+        const topbar = document.createElement('div');
+        topbar.className = 'qaap-pr-topbar';
+        host.pullRequestHeaderEl = header;
+        host.pullRequestDetail = { number: 570, state: 'open' } as MobileProjectsHubHeaderHost['pullRequestDetail'];
+        host.isPullRequestsSidebarOpen = () => true;
+        host.pullRequestDetailTopbar = () => topbar;
+
+        new MobileProjectsHubHeaderUi(host).renderHeader();
+
+        expect(header.querySelector('.qaap-pr-topbar')).to.equal(topbar);
+        expect(header.querySelector('strong')).to.equal(null);
+        expect(header.querySelector('.theia-mobile-work-hub-pull-request-header-status')).to.equal(null);
     });
 
     it('shows the header overflow menu only when the chat execution surface is active', () => {

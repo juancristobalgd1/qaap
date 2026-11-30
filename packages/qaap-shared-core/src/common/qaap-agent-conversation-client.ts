@@ -3,12 +3,21 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { sideChatVisibleTitle } from './qaap-agent-conversation-side-chat';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import type { QaapTaskPullRequest } from './qaap-task-pull-request';
+import {
+    summarizePullRequestWatch,
+    type QaapPullRequestWatch,
+    type QaapPullRequestWatchSummary,
+    type QaapStartPullRequestWatchBody,
+} from './qaap-pull-request-watch';
+import { lastUserMessageAt, summarizeDisplayedBackgroundJobs, type QaapAgentBackgroundJob } from './qaap-agent-background-job';
 import type { QaapAgentEffortLevel } from './qaap-agent-effort';
 import type { QaapTaskPlan, QaapTaskPlanEditRequest } from './qaap-task-plan';
 import { fetchQaapGetWithTransientRetry } from '@theia/qaap-adapters/lib/common/qaap-transient-get';
+import { resolveQaapRetryBackoffDelayMs } from '@theia/qaap-adapters/lib/common/qaap-retry-backoff';
 import type { QaapCreateAgentTaskQaiqModel } from './qaap-agent-task-client';
 import { buildConversationListMetrics, type QaapSidebarGitActionKind } from './qaap-agent-conversation-list-metrics';
 import {
@@ -16,6 +25,7 @@ import {
     type QaapAgentContextUsage,
 } from './qaap-agent-context-usage';
 import { resolveMessagePreviewText } from './qaap-agent-message-content';
+import { isSuccessfulAgentMessageInConversation } from './qaap-agent-turn-outcome';
 import type { QaapAgentToolApprovalRules } from './qaap-agent-tool-approval-rules';
 import type { QaapAgentWireCompressionEncoding } from './qaap-agent-wire-encoding';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -29,6 +39,7 @@ import { dedupeInFlight } from './qaap-in-flight-dedupe';
 import type { ComposerGitActionDisplayMetadata } from './qaap-composer-git-action-display';
 import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from './qaap-conversation-rewind-preview';
 import { resolveQaapConversationAgentActivityAt, type QaapConversationActivityMessage } from './qaap-conversation-read-marks';
+import { resolveTaskBaselineCommit } from './qaap-turn-diff-stats';
 
 /**
  * HTTP helpers for the persistent VPS agent-conversation API.
@@ -102,6 +113,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly qaiqModel?: QaapCreateAgentTaskQaiqModel;
     /** Agent sealed onto the most recently started user turn. Unlike {@link agentId}, this is turn-specific. */
     readonly lastTurnAgentId?: string;
+    /** Every harness that ran a user turn in this conversation, first-run order. Unlike {@link agentId}, it never names a harness that did not run. */
+    readonly turnAgentIds?: readonly string[];
     /** Model sealed onto the most recently started user turn. Unlike {@link agentModel}, this is execution provenance. */
     readonly lastTurnAgentModel?: QaapCreateAgentTaskQaiqModel;
     /** Last composer interaction mode (`agent`, `plan`, `ask`). */
@@ -130,10 +143,18 @@ export interface QaapAgentConversationSummaryDTO {
     readonly taskPullRequest?: QaapTaskPullRequest;
     /** `false` when the user turned "Create PR when done" off for this thread (default on). */
     readonly taskPullRequestEnabled?: boolean;
+    /** Active or recently stopped pull request watch on this conversation. */
+    readonly pullRequestWatch?: QaapPullRequestWatchSummary;
+    /** Background jobs (`qaaq-bg`) still running for this conversation; omitted when none. */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Subtask child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
+    /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
+    readonly origin?: 'side-chat';
+    /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
+    readonly sideChatParentId?: string;
     readonly taskPlanSubtaskId?: string;
     /** Set when the thread ran `git` or is tied to a PR — used by the Work Hub inbox filter. */
     readonly hasGitOperation?: boolean;
@@ -306,13 +327,23 @@ export interface QaapAgentConversationDTO {
     readonly worktreeBranch?: string;
     readonly worktreeOrdinal?: number;
     readonly checkpoints?: QaapConversationCheckpointDTO[];
+    /** Settled task totals from the backend (the Changes-panel number at the last turn settle). */
+    readonly gitDiffAdded?: number;
+    readonly gitDiffRemoved?: number;
     readonly linkedPullRequest?: QaapLinkedPullRequest;
     readonly taskPullRequest?: QaapTaskPullRequest;
     readonly taskPullRequestEnabled?: boolean;
+    readonly pullRequestWatch?: QaapPullRequestWatch;
+    /** Last background jobs started with `qaaq-bg`, newest last. */
+    readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
     readonly taskPlan?: QaapTaskPlan;
     /** Subtask child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
+    /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
+    readonly origin?: 'side-chat';
+    /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
+    readonly sideChatParentId?: string;
     readonly taskPlanSubtaskId?: string;
     readonly contextPreamble?: string;
     readonly contextUsage?: QaapAgentContextUsage;
@@ -578,10 +609,26 @@ export function agentActivityField(
     return lastAgentActivityAt === undefined ? {} : { lastAgentActivityAt };
 }
 
+/** `turnAgentIds` for a summary: each harness that ran a user turn once, in first-run order; omitted when none ran. */
+export function turnAgentIdsField(messages: ReadonlyArray<{ readonly role: string; readonly turnAgentId?: string }>): { turnAgentIds?: string[] } {
+    const ids: string[] = [];
+    for (const message of messages) {
+        const id = message.role === 'user' ? message.turnAgentId?.trim() : undefined;
+        if (id && !ids.includes(id)) {
+            ids.push(id);
+        }
+    }
+    return ids.length > 0 ? { turnAgentIds: ids } : {};
+}
+
 export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgentConversationSummaryDTO {
     const last = conv.messages[conv.messages.length - 1];
     const lastTurn = [...conv.messages].reverse().find(message => message.role === 'user' && (message.turnAgentId || message.turnAgentModel));
-    const status = resolveEffectiveConversationStatus(conv);
+    // A settled turn that succeeded keeps no failure: its stored error is stale (see qaap-agent-turn-outcome).
+    const lastTurnSucceeded = !!last && last.role === 'agent' && !!last.error?.trim()
+        && isSuccessfulAgentMessageInConversation(conv.messages, last);
+    const resolvedStatus = resolveEffectiveConversationStatus(conv);
+    const status = resolvedStatus === 'failed' && lastTurnSucceeded ? 'idle' : resolvedStatus;
     const clean = last
         ? resolveMessagePreviewText(last).replace(/\s+/g, ' ').trim()
         : undefined;
@@ -589,6 +636,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ? undefined
         : clean.length > 160 ? `${clean.slice(0, 157)}…` : clean;
     const metrics = buildConversationListMetrics({ status, messages: conv.messages });
+    const baselineCommit = resolveTaskBaselineCommit(conv);
     const hasGitOperation = metrics.hasGitOperation || conv.linkedPullRequest
         ? true
         : undefined;
@@ -596,7 +644,9 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         id: conv.id,
         cwd: conv.cwd,
         agentId: conv.agentId,
-        title: conv.title,
+        title: conv.origin === 'side-chat'
+            ? sideChatVisibleTitle(conv.title, conv.messages.find(message => message.role === 'user')?.content) || conv.title
+            : conv.title,
         status,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
@@ -604,7 +654,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         lastMessagePreview: preview,
         lastMessageRole: last?.role,
         ...agentActivityField(conv, status),
-        ...(last?.error?.trim() ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
+        ...(last?.error?.trim() && !lastTurnSucceeded ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
         ...(isLastTurnCancelled({ status, messages: conv.messages }) ? { lastTurnCancelled: true } : {}),
         priority: conv.priority,
         paused: conv.paused,
@@ -614,6 +664,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
             ? { agentModel: conv.agentModel ?? conv.qaiqModel }
             : {}),
         ...(lastTurn?.turnAgentId ? { lastTurnAgentId: lastTurn.turnAgentId } : {}),
+        ...turnAgentIdsField(conv.messages),
         ...(lastTurn?.turnAgentModel ? { lastTurnAgentModel: lastTurn.turnAgentModel } : {}),
         ...(conv.interactionModeId ? { interactionModeId: conv.interactionModeId } : {}),
         ...(conv.approvalPolicyId ? { approvalPolicyId: conv.approvalPolicyId } : {}),
@@ -624,10 +675,18 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         linkedPullRequest: conv.linkedPullRequest,
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
+        ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
+        ...backgroundJobsSummaryField(conv.backgroundJobs, conv.messages),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
+        ...(conv.origin ? { origin: conv.origin } : {}),
+        ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...metrics,
+        // The backend's settled task totals are authoritative: text-parsed numbers only fill in when there are none.
+        ...(conv.gitDiffAdded !== undefined ? { linesAdded: conv.gitDiffAdded } : {}),
+        ...(conv.gitDiffRemoved !== undefined ? { linesRemoved: conv.gitDiffRemoved } : {}),
+        ...(baselineCommit ? { baselineCommit } : {}),
         hasGitOperation,
         ...(conv.contextUsage ? { contextUsage: conv.contextUsage } : {}),
         ...(conv.contextWindowSize ? { contextWindowSize: conv.contextWindowSize } : {}),
@@ -665,6 +724,10 @@ export type QaapAgentConversationIsolation = 'auto' | 'worktree' | 'none';
 
 export interface QaapCreateConversationBody {
     readonly cwd: string;
+    /** `'side-chat'` marks a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
+    readonly origin?: 'side-chat';
+    /** Set with `origin: 'side-chat'`: the conversation the side chat was opened from. */
+    readonly sideChatParentId?: string;
     /**
      * Client-generated idempotency key for this submit. The server returns the already-created
      * conversation if a request with the same key already succeeded, so a retry after a slow/timed-out
@@ -807,21 +870,77 @@ export function createConversationRequestId(): string {
     return `qaap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** Bounded retry budget for idempotent conversation creates (carrying `clientRequestId`) on transient gateway 502/503/504 or connection reset. */
+const CREATE_CONVERSATION_TRANSIENT_MAX_RETRIES = 2;
+
 export async function createConversation(
     body: QaapCreateConversationBody,
     signal?: AbortSignal,
+    options?: {
+        readonly maxTransientRetries?: number;
+        readonly wait?: (delayMs: number) => Promise<void>;
+        readonly random?: () => number;
+    },
 ): Promise<QaapAgentConversationDTO> {
-    const response = await fetch(QAAP_AGENT_CONVERSATION_API_PATH, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal,
-    });
-    if (!response.ok) {
-        throw await buildCreateConversationError(response);
+    const idempotent = typeof body.clientRequestId === 'string' && body.clientRequestId.trim().length > 0;
+    const maxRetries = idempotent ? Math.max(0, options?.maxTransientRetries ?? CREATE_CONVERSATION_TRANSIENT_MAX_RETRIES) : 0;
+    const wait = options?.wait ?? (delayMs => waitForCreateRetryDelay(delayMs, signal));
+    const serializedBody = JSON.stringify(body);
+    for (let attempt = 0; ; attempt++) {
+        let response: Response;
+        try {
+            response = await fetch(QAAP_AGENT_CONVERSATION_API_PATH, {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: serializedBody,
+                signal,
+            });
+        } catch (error) {
+            if (signal?.aborted || isCreateAbortError(error) || attempt >= maxRetries) {
+                throw error;
+            }
+            await wait(resolveQaapRetryBackoffDelayMs(attempt, { baseDelayMs: 300, maxDelayMs: 2_000, random: options?.random }));
+            continue;
+        }
+        const transientGateway = response.status === 502 || response.status === 503 || response.status === 504;
+        if (transientGateway && attempt < maxRetries) {
+            await response.body?.cancel?.().catch(() => undefined);
+            await wait(resolveQaapRetryBackoffDelayMs(attempt, { baseDelayMs: 300, maxDelayMs: 2_000, random: options?.random }));
+            continue;
+        }
+        if (!response.ok) {
+            throw await buildCreateConversationError(response);
+        }
+        return response.json() as Promise<QaapAgentConversationDTO>;
     }
-    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
+function isCreateAbortError(error: unknown): boolean {
+    return typeof error === 'object' && error !== undefined && error !== null
+        && (error as { readonly name?: unknown }).name === 'AbortError';
+}
+
+function waitForCreateRetryDelay(delayMs: number, signal: AbortSignal | undefined): Promise<void> {
+    if (!signal) {
+        return new Promise(resolve => setTimeout(resolve, delayMs));
+    }
+    if (signal.aborted) {
+        return Promise.reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+    }
+    return new Promise((resolve, reject) => {
+        const finish = (): void => {
+            signal.removeEventListener('abort', abort);
+            resolve();
+        };
+        const timer = setTimeout(finish, delayMs);
+        const abort = (): void => {
+            clearTimeout(timer);
+            signal.removeEventListener('abort', abort);
+            reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+        };
+        signal.addEventListener('abort', abort, { once: true });
+    });
 }
 
 export interface QaapPostConversationMessageOptions {
@@ -1033,6 +1152,47 @@ export async function respondTaskPullRequestConsent(id: string, allow: boolean):
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ allow }),
+    });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
+/** Stops background job `jobId` (its whole process group) on conversation `conversationId`. */
+export async function stopBackgroundJob(conversationId: string, jobId: string): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(
+        `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(conversationId)}/background-jobs/${encodeURIComponent(jobId)}`,
+        { method: 'DELETE', credentials: 'include' },
+    );
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
+/** Starts watching a GitHub pull request on conversation `id` (defaults to the conversation's linked/task PR). */
+export async function startPullRequestWatch(
+    id: string,
+    body: QaapStartPullRequestWatchBody = {},
+): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/pull-request-watch`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
+/** Stops watching the pull request on conversation `id`. */
+export async function stopPullRequestWatch(id: string): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/pull-request-watch`, {
+        method: 'DELETE',
+        credentials: 'include',
     });
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);
@@ -1479,4 +1639,12 @@ export async function recordConversationGitAction(
         throw await QaapUserFacingErrors.fromResponse(response);
     }
     return await response.json() as QaapAgentConversationDTO;
+}
+
+function backgroundJobsSummaryField(
+    jobs: readonly QaapAgentBackgroundJob[] | undefined,
+    messages: readonly QaapAgentMessageDTO[],
+): { readonly backgroundJobs?: readonly QaapAgentBackgroundJob[] } {
+    const shown = summarizeDisplayedBackgroundJobs(jobs, lastUserMessageAt(messages));
+    return shown ? { backgroundJobs: shown } : {};
 }

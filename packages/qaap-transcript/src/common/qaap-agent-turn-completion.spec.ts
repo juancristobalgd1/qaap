@@ -10,8 +10,11 @@ import {
     agentMessageHasOpenTodos,
     autoContinueAllowedForInteraction,
     buildAgentAutoContinuePrompt,
+    countTrailingNoProgressAutoContinues,
     isActionableAgentTaskMessage,
     isIncompleteAgentTurn,
+    QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES,
+    type QaapAutoContinueChainMessage,
 } from './qaap-agent-turn-completion';
 
 const RUN_APP_PROMPT = 'Figure out how to build and run this project locally. Start the dev server, confirm it boots cleanly, and report the URL plus any setup steps I should know.';
@@ -381,5 +384,100 @@ describe('qaap-agent-turn-completion', () => {
         const prompt = 'review this code and fix the bugs';
         expect(agentMessageDeliversTaskOutcome(prompt, agent)).to.equal(false);
         expect(isIncompleteAgentTurn(prompt, agent)).to.equal(true);
+    });
+    describe('usage limits never auto-continue', () => {
+        const ANTIGRAVITY_QUOTA = '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 108h4m27s.';
+        const CLAUDE_WEEKLY = 'You\'ve hit your weekly limit · resets 3am (UTC)';
+
+        it('an Antigravity "Individual quota reached … Resets in …" reply is not an incomplete turn', () => {
+            const agent: QaapAgentMessageDTO = {
+                id: 'a-agy', role: 'agent', content: ANTIGRAVITY_QUOTA, createdAt: 2,
+                segments: [{ type: 'text', content: ANTIGRAVITY_QUOTA }],
+            };
+            expect(isIncompleteAgentTurn(RUN_APP_PROMPT, agent)).to.equal(false);
+        });
+
+        it('a Claude "You\'ve hit your weekly limit · resets 3am (UTC)" reply is not an incomplete turn', () => {
+            const agent: QaapAgentMessageDTO = {
+                id: 'a-claude', role: 'agent', content: CLAUDE_WEEKLY, createdAt: 2,
+                segments: [{ type: 'text', content: CLAUDE_WEEKLY }],
+            };
+            expect(isIncompleteAgentTurn('Arregla el bug del login', agent)).to.equal(false);
+        });
+
+        it('a persisted limit error stops auto-continue even when the reply is empty', () => {
+            const agent: QaapAgentMessageDTO = {
+                id: 'a-err', role: 'agent', content: '', createdAt: 2,
+                error: 'Error: 429 insufficient_quota',
+                segments: [{ type: 'text', content: 'I will start by exploring the repo.' }],
+            };
+            expect(isIncompleteAgentTurn('fix the login bug', agent)).to.equal(false);
+        });
+
+        it('a planning reply that only mentions rate limiting as a topic still auto-continues', () => {
+            const agent: QaapAgentMessageDTO = {
+                id: 'a-topic', role: 'agent', content: '', createdAt: 2,
+                segments: [{ type: 'text', content: 'I will start by exploring where to add rate limiting to the API.' }],
+            };
+            expect(isIncompleteAgentTurn('add rate limiting to the API', agent)).to.equal(true);
+        });
+    });
+
+    describe('no-progress auto-continue cap', () => {
+        const user = (content: string, autoContinueRootMessageId?: string): QaapAutoContinueChainMessage =>
+            ({ role: 'user', content, ...(autoContinueRootMessageId ? { autoContinueRootMessageId } : {}) });
+        const textReply = (content: string): QaapAutoContinueChainMessage =>
+            ({ role: 'agent', content, segments: [{ type: 'text', content }] });
+        const toolReply = (content: string): QaapAutoContinueChainMessage => ({
+            role: 'agent', content,
+            segments: [{ type: 'tool', toolUseId: `t-${content}`, name: 'Bash', args: '{}', finished: true, result: 'ok' }, { type: 'text', content }],
+        });
+        const continuePrompt = buildAgentAutoContinuePrompt('fix the build');
+
+        it('counts consecutive auto-continues answered without a tool call', () => {
+            const messages = [
+                user('fix the build'), textReply('Something odd happened.'),
+                user(continuePrompt, 'root'), textReply('Something odd happened.'),
+                user(continuePrompt, 'root'), textReply('Something odd happened again.'),
+            ];
+            expect(countTrailingNoProgressAutoContinues(messages)).to.equal(2);
+            expect(countTrailingNoProgressAutoContinues(messages)).to.be.at.least(QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES);
+        });
+
+        it('recognises a prompt that lost its chain id by its text, so a reset budget cannot loop', () => {
+            const messages = [
+                user('fix the build'), textReply('odd'),
+                user(continuePrompt), textReply('odd'),
+                user(continuePrompt), textReply('odd'),
+                user(continuePrompt), textReply('odd'),
+            ];
+            expect(countTrailingNoProgressAutoContinues(messages)).to.equal(3);
+        });
+
+        it('a reply that ran tools with new text is progress and resets the count', () => {
+            const messages = [
+                user('fix the build'), textReply('odd'),
+                user(continuePrompt, 'root'), toolReply('Installed dependencies.'),
+            ];
+            expect(countTrailingNoProgressAutoContinues(messages)).to.equal(0);
+            expect(countTrailingNoProgressAutoContinues([
+                ...messages,
+                user(continuePrompt, 'root'), textReply('Still planning.'),
+            ])).to.equal(1);
+        });
+
+        it('a reply that ran tools but repeats the previous reply word for word is no progress', () => {
+            expect(countTrailingNoProgressAutoContinues([
+                user('fix the build'), toolReply('Build still fails.'),
+                user(continuePrompt, 'root'), toolReply('Build still fails.'),
+            ])).to.equal(1);
+        });
+
+        it('a human follow-up is never counted', () => {
+            expect(countTrailingNoProgressAutoContinues([
+                user('fix the build'), textReply('odd'),
+                user('try again please'), textReply('odd'),
+            ])).to.equal(0);
+        });
     });
 });

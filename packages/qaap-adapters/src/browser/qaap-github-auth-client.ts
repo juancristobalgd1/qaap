@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import { QaapUserFacingError, QaapUserFacingErrors } from '../common/qaap-user-facing-error';
 import {
     QAAP_AUTH_API_PATH,
@@ -20,6 +21,7 @@ import {
     type QaapProjectResourcesUpdateRequest,
     type QaapAuthConfigResponse,
     type QaapAuthSessionResponse,
+    type QaapAuthSessionGithubCredential,
     type QaapGithubCreateRepositoryRequest,
     type QaapGithubMergePullRequestRequest,
     type QaapGithubMergePullRequestResponse,
@@ -43,6 +45,12 @@ import { rememberQaapHostedRuntime } from '../common/qaap-hosted-runtime';
 import { rememberQaapDefaultAgentIdConfig } from '../common/qaap-default-agent-config';
 import { fetchQaapGetWithTransientRetry } from '../common/qaap-transient-get';
 import { takeQaapBootPrefetch } from './qaap-boot-prefetch';
+import {
+    activeGithubPullRequestsBackoff,
+    recordGithubPullRequestsServerError,
+    recordGithubPullRequestsSignInRequired,
+    resetGithubPullRequestsBackoff,
+} from './qaap-github-pull-requests-backoff';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     clearQaapAuthSession,
@@ -62,6 +70,8 @@ const QAAP_GITHUB_WORKSPACE_TIMEOUT_MS = 210_000;
 const QAAP_GITHUB_LIST_TIMEOUT_MS = 30_000;
 /** Pull request listing fans out over several repositories (server deadline 45 s). */
 const QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS = 60_000;
+/** Paged PR search for the sidebar stays just above the 30 s server GitHub API timeout. */
+const QAAP_GITHUB_PULL_REQUEST_SEARCH_TIMEOUT_MS = 35_000;
 /**
  * The server merges (GitHub timeout 30 s) and, when the outcome is unknown, re-reads the pull request
  * (15 s) before answering, so this stays above that worst case.
@@ -91,11 +101,15 @@ async function fetchQaapWithTimeout(
     input: RequestInfo | URL,
     init: RequestInit,
     timeoutMs: number,
+    options: QaapFetchOptions = {},
 ): Promise<Response> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const response = await fetchQaapGetWithTransientRetry(input, { ...init, signal: controller.signal });
+        const signal = controller.signal;
+        const response = options.retryTransient === false
+            ? await fetch(input, { ...init, signal })
+            : await fetchQaapGetWithTransientRetry(input, { ...init, signal });
         const body = QAAP_NULL_BODY_STATUSES.has(response.status) ? undefined : await response.arrayBuffer();
         return new Response(body, {
             status: response.status,
@@ -113,14 +127,20 @@ function isQaapAbortError(err: unknown): boolean {
 }
 
 /** {@link fetchQaapWithTimeout}, mapping an abort to a user-facing timeout error. */
+/** Per-call fetch behaviour. `retryTransient: false` sends the request once, for callers whose UI offers its own retry. */
+interface QaapFetchOptions {
+    readonly retryTransient?: boolean;
+}
+
 async function fetchQaapOrTimeoutError(
     input: RequestInfo | URL,
     init: RequestInit,
     timeoutMs: number,
     timeoutMessage: () => string,
+    options: QaapFetchOptions = {},
 ): Promise<Response> {
     try {
-        return await fetchQaapWithTimeout(input, init, timeoutMs);
+        return await fetchQaapWithTimeout(input, init, timeoutMs, options);
     } catch (err) {
         if (isQaapAbortError(err)) {
             throw new Error(timeoutMessage());
@@ -170,6 +190,7 @@ let qaapAuthConfigCache: Promise<QaapAuthConfigResponse> | undefined;
 /** Drop the cached `/auth/config` response so the next {@link fetchQaapAuthConfig} refetches. */
 export function invalidateQaapAuthConfigCache(): void {
     qaapAuthConfigCache = undefined;
+    invalidateQaapAuthSessionCache();
 }
 
 async function requestQaapAuthConfig(): Promise<{ config: QaapAuthConfigResponse, cacheable: boolean }> {
@@ -210,7 +231,42 @@ export function fetchQaapAuthConfig(options?: FetchQaapAuthConfigOptions): Promi
     return pending;
 }
 
+/**
+ * Answers of `/auth/session` are shared for this long: one boot asked it 8 times within a second (project sync, PR
+ * inbox, GitHub chips, login contribution...), each a round trip to a possibly cold tenant. Any session change
+ * (`qaap-auth-session-changed`), sign-out or auth-config invalidation drops the shared answer.
+ */
+const QAAP_AUTH_SESSION_SHARE_MS = 1_500;
+let qaapAuthSessionShared: { readonly at: number; readonly answer: Promise<QaapAuthSessionResponse> } | undefined;
+let qaapAuthSessionListenerInstalled = false;
+
+/** Forgets the shared `/auth/session` answer, so the next call asks the server. */
+export function invalidateQaapAuthSessionCache(): void {
+    qaapAuthSessionShared = undefined;
+}
+
 export async function fetchQaapAuthSession(): Promise<QaapAuthSessionResponse> {
+    if (!qaapAuthSessionListenerInstalled && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        qaapAuthSessionListenerInstalled = true;
+        window.addEventListener('qaap-auth-session-changed', invalidateQaapAuthSessionCache);
+    }
+    const shared = qaapAuthSessionShared;
+    if (shared && Date.now() - shared.at < QAAP_AUTH_SESSION_SHARE_MS) {
+        return shared.answer;
+    }
+    const answer = requestQaapAuthSession();
+    const entry = { at: Date.now(), answer };
+    qaapAuthSessionShared = entry;
+    // A failed request is never shared: the next caller asks again.
+    answer.catch(() => {
+        if (qaapAuthSessionShared === entry) {
+            qaapAuthSessionShared = undefined;
+        }
+    });
+    return answer;
+}
+
+async function requestQaapAuthSession(): Promise<QaapAuthSessionResponse> {
     const response = await fetchQaapWithTimeout(
         `${QAAP_AUTH_API_PATH}/session`,
         qaapAuthenticatedFetchInit(),
@@ -262,69 +318,158 @@ export async function upsertQaapProjectSession(patch: QaapProjectSessionUpsertRe
     return body.session;
 }
 
-export async function fetchQaapGithubRepositories(): Promise<QaapGithubRepositoriesResponse> {
-    const response = await fetchQaapOrTimeoutError(
-        `${QAAP_GITHUB_API_PATH}/repositories`,
-        qaapAuthenticatedFetchInit(),
-        QAAP_GITHUB_LIST_TIMEOUT_MS,
-        () => nls.localize(
-            'qaap/githubRepositories/timedOut',
-            'Loading GitHub repositories took too long. Please try again.'
-        ),
-    );
-    if (response.status === 401) {
-        // Desktop without a GitHub session: the app itself is signed in, only GitHub is missing. Keep
-        // the local session and let the import dialog offer "Sign in with GitHub".
-        const body = await response.clone().json().catch(() => undefined) as { code?: string } | undefined;
-        if (body?.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE) {
-            throw new QaapApiRequestError(
-                nls.localize('qaap/githubRepositories/signInRequired', 'Sign in with GitHub to import your repositories.'),
-                401,
-                QAAP_GITHUB_SIGN_IN_REQUIRED_CODE,
-            );
-        }
-        // Stored GitHub token expired/revoked — drop the stale session so the login gate returns and
-        // the user re-authorizes, instead of staying stuck on a signed-in-but-broken UI. (ONB-5)
-        clearQaapAuthSession();
-        throw new QaapUserFacingError(
-            nls.localize('qaap/githubRepositories/sessionExpired', 'Your GitHub session expired. Please sign in again.'),
-            401,
-            'session_expired',
-        );
-    }
-    if (!response.ok) {
-        throw await QaapUserFacingErrors.fromResponse(response, `Failed to load GitHub repositories (${response.status})`);
-    }
-    return response.json() as Promise<QaapGithubRepositoriesResponse>;
+export interface FetchQaapGithubRepositoriesOptions {
+    /** Request HTTP 200 `{ signedIn: false }` on expired/missing GitHub tokens to avoid noisy browser 401 console errors. */
+    readonly softAuth?: boolean;
+    /** Ignore any active client-side sign-in backoff (used by explicit user actions such as opening the Import dialog). */
+    readonly bypassBackoff?: boolean;
 }
 
+const inFlightGithubRepositories = new Map<string, Promise<QaapGithubRepositoriesResponse>>();
+const inFlightGithubPullRequests = new Map<string, Promise<QaapGithubPullRequestsResponse>>();
+const inFlightGithubPullRequestSearch = new Map<string, Promise<QaapGithubPullRequestSearchResponse>>();
+
+function createGithubAuthRequiredError(code: string | undefined): Error {
+    if (code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE) {
+        return new QaapApiRequestError(
+            nls.localize('qaap/githubRepositories/signInRequired', 'Sign in with GitHub to import your repositories.'),
+            401,
+            QAAP_GITHUB_SIGN_IN_REQUIRED_CODE,
+        );
+    }
+    // Stored GitHub token expired/revoked. The Qaap session is left alone: clearing it locally (ONB-5) could not
+    // end the server session, so the next session sync wrote it back and the Work Hub flipped between signed
+    // in and out (and the repository dialog said "Connected as" and "Sign in" at once). Callers show a
+    // "sign in to GitHub again" action instead.
+    return new QaapUserFacingError(
+        nls.localize('qaap/githubRepositories/sessionExpired', 'Your GitHub session expired. Please sign in again.'),
+        401,
+        'session_expired',
+    );
+}
+
+export async function fetchQaapGithubRepositories(options?: FetchQaapGithubRepositoriesOptions): Promise<QaapGithubRepositoriesResponse> {
+    if (options?.softAuth && !options.bypassBackoff) {
+        const paused = activeGithubPullRequestsBackoff();
+        if (paused?.reason === 'sign-in') {
+            throw createGithubAuthRequiredError(paused.code);
+        }
+    }
+    const url = options?.softAuth
+        ? `${QAAP_GITHUB_API_PATH}/repositories?softAuth=1`
+        : `${QAAP_GITHUB_API_PATH}/repositories`;
+    const existing = inFlightGithubRepositories.get(url);
+    if (existing) {
+        return existing;
+    }
+    const pending = (async (): Promise<QaapGithubRepositoriesResponse> => {
+        const response = await fetchQaapOrTimeoutError(
+            url,
+            qaapAuthenticatedFetchInit(),
+            QAAP_GITHUB_LIST_TIMEOUT_MS,
+            () => nls.localize(
+                'qaap/githubRepositories/timedOut',
+                'Loading GitHub repositories took too long. Please try again.'
+            ),
+        );
+        if (response.status === 401) {
+            // Desktop without a GitHub session: the app itself is signed in, only GitHub is missing. Keep
+            // the local session and let the import dialog offer "Sign in with GitHub".
+            const body = await response.clone().json().catch(() => undefined) as { code?: string } | undefined;
+            const code = body?.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE ? QAAP_GITHUB_SIGN_IN_REQUIRED_CODE : 'session_expired';
+            recordGithubPullRequestsSignInRequired(undefined, code);
+            throw createGithubAuthRequiredError(code);
+        }
+        if (!response.ok) {
+            throw await QaapUserFacingErrors.fromResponse(response, `Failed to load GitHub repositories (${response.status})`);
+        }
+        const body = await response.json() as QaapGithubRepositoriesResponse & { signedIn?: boolean; code?: string };
+        if (body.signedIn === false) {
+            const code = body.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE ? QAAP_GITHUB_SIGN_IN_REQUIRED_CODE : 'session_expired';
+            recordGithubPullRequestsSignInRequired(undefined, code);
+            throw createGithubAuthRequiredError(code);
+        }
+        resetGithubPullRequestsBackoff();
+        return body;
+    })();
+    inFlightGithubRepositories.set(url, pending);
+    try {
+        return await pending;
+    } finally {
+        if (inFlightGithubRepositories.get(url) === pending) {
+            inFlightGithubRepositories.delete(url);
+        }
+    }
+}
+
+/**
+ * The open pull requests of the signed-in account. While the backoff of a failed earlier answer is in force
+ * (see `qaap-github-pull-requests-backoff.ts`), no request is sent: a 401 answers signed out, a 5xx throws.
+ */
 export async function fetchQaapGithubPullRequests(
     repositories?: readonly string[],
 ): Promise<QaapGithubPullRequestsResponse> {
-    const reposQuery = repositories?.length
-        ? `?repos=${encodeURIComponent(repositories.join(','))}`
-        : '';
-    const response = await fetchQaapOrTimeoutError(
-        `${QAAP_GITHUB_API_PATH}/pull-requests${reposQuery}`,
-        qaapAuthenticatedFetchInit(),
-        QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS,
-        () => nls.localize(
-            'qaap/githubPullRequests/timedOut',
-            'Loading GitHub pull requests took too long. Please try again.'
-        ),
-    );
-    if (response.status === 401) {
+    const paused = activeGithubPullRequestsBackoff();
+    if (paused?.reason === 'sign-in') {
         return { pullRequests: [], signedIn: false };
     }
-    if (!response.ok) {
-        throw await QaapUserFacingErrors.fromResponse(response, `Failed to load GitHub pull requests (${response.status})`);
+    if (paused) {
+        throw new QaapUserFacingError(
+            nls.localize('qaap/githubPullRequests/temporarilyUnavailable', 'GitHub pull requests are not available right now. Retrying shortly.'),
+            503,
+            'github_pull_requests_backoff',
+        );
     }
-    const body = await response.json() as Partial<QaapGithubPullRequestsResponse>;
-    return {
-        pullRequests: Array.isArray(body.pullRequests) ? body.pullRequests : [],
-        currentRepository: body.currentRepository,
-        signedIn: body.signedIn !== false,
-    };
+    const params = new URLSearchParams({ softAuth: '1' });
+    if (repositories?.length) {
+        params.set('repos', repositories.join(','));
+    }
+    const url = `${QAAP_GITHUB_API_PATH}/pull-requests?${params.toString()}`;
+    const existing = inFlightGithubPullRequests.get(url);
+    if (existing) {
+        return existing;
+    }
+    const pending = (async (): Promise<QaapGithubPullRequestsResponse> => {
+        const response = await fetchQaapOrTimeoutError(
+            url,
+            qaapAuthenticatedFetchInit(),
+            QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS,
+            () => nls.localize(
+                'qaap/githubPullRequests/timedOut',
+                'Loading GitHub pull requests took too long. Please try again.'
+            ),
+        );
+        if (response.status === 401) {
+            recordGithubPullRequestsSignInRequired();
+            return { pullRequests: [], signedIn: false };
+        }
+        if (!response.ok) {
+            if (response.status >= 500) {
+                recordGithubPullRequestsServerError();
+            }
+            throw await QaapUserFacingErrors.fromResponse(response, `Failed to load GitHub pull requests (${response.status})`);
+        }
+        const body = await response.json() as Partial<QaapGithubPullRequestsResponse> & { code?: string };
+        if (body.signedIn === false) {
+            const code = body.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE ? QAAP_GITHUB_SIGN_IN_REQUIRED_CODE : 'session_expired';
+            recordGithubPullRequestsSignInRequired(undefined, code);
+            return { pullRequests: [], signedIn: false };
+        }
+        resetGithubPullRequestsBackoff();
+        return {
+            pullRequests: Array.isArray(body.pullRequests) ? body.pullRequests : [],
+            currentRepository: body.currentRepository,
+            signedIn: true,
+        };
+    })();
+    inFlightGithubPullRequests.set(url, pending);
+    try {
+        return await pending;
+    } finally {
+        if (inFlightGithubPullRequests.get(url) === pending) {
+            inFlightGithubPullRequests.delete(url);
+        }
+    }
 }
 
 export interface QaapGithubPullRequestSearchRequest {
@@ -339,37 +484,74 @@ export interface QaapGithubPullRequestSearchRequest {
 
 /** All pull requests (open, merged, closed) the signed-in user can see, one search page at a time. */
 export async function searchQaapGithubPullRequests(request: QaapGithubPullRequestSearchRequest): Promise<QaapGithubPullRequestSearchResponse> {
-    const params = new URLSearchParams({ state: request.state, view: request.view, page: String(request.page ?? 1) });
+    const page = request.page ?? 1;
+    const paused = activeGithubPullRequestsBackoff();
+    if (paused?.reason === 'sign-in') {
+        return { pullRequests: [], page, hasMore: false, signedIn: false };
+    }
+    if (paused && !request.force) {
+        throw new QaapUserFacingError(
+            nls.localize('qaap/githubPullRequests/temporarilyUnavailable', 'GitHub pull requests are not available right now. Retrying shortly.'),
+            503,
+            'github_pull_requests_backoff',
+        );
+    }
+    const params = new URLSearchParams({ state: request.state, view: request.view, page: String(page), softAuth: '1' });
     if (request.repositories?.length) {
         params.set('repos', request.repositories.join(','));
     }
     if (request.force) {
         params.set('force', '1');
     }
-    const response = await fetchQaapOrTimeoutError(
-        `${QAAP_GITHUB_API_PATH}/pull-requests/search?${params.toString()}`,
-        qaapAuthenticatedFetchInit(),
-        QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS,
-        () => nls.localize(
-            'qaap/githubPullRequests/timedOut',
-            'Loading GitHub pull requests took too long. Please try again.'
-        ),
-    );
-    if (response.status === 401) {
-        return { pullRequests: [], page: request.page ?? 1, hasMore: false, signedIn: false };
+    const url = `${QAAP_GITHUB_API_PATH}/pull-requests/search?${params.toString()}`;
+    const existing = inFlightGithubPullRequestSearch.get(url);
+    if (existing) {
+        return existing;
     }
-    const body = await response.json().catch(() => ({})) as Partial<QaapGithubPullRequestSearchResponse> & { error?: string };
-    if (!response.ok) {
-        throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `Failed to search GitHub pull requests (${response.status})`);
+    const pending = (async (): Promise<QaapGithubPullRequestSearchResponse> => {
+        const response = await fetchQaapOrTimeoutError(
+            url,
+            qaapAuthenticatedFetchInit(),
+            QAAP_GITHUB_PULL_REQUEST_SEARCH_TIMEOUT_MS,
+            () => nls.localize(
+                'qaap/githubPullRequests/timedOut',
+                'Loading GitHub pull requests took too long. Please try again.'
+            ),
+        );
+        if (response.status === 401) {
+            recordGithubPullRequestsSignInRequired();
+            return { pullRequests: [], page, hasMore: false, signedIn: false };
+        }
+        const body = await response.json().catch(() => ({})) as Partial<QaapGithubPullRequestSearchResponse> & { error?: string; code?: string };
+        if (!response.ok) {
+            if (response.status >= 500) {
+                recordGithubPullRequestsServerError();
+            }
+            throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `Failed to search GitHub pull requests (${response.status})`);
+        }
+        if (body.signedIn === false) {
+            const code = body.code === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE ? QAAP_GITHUB_SIGN_IN_REQUIRED_CODE : 'session_expired';
+            recordGithubPullRequestsSignInRequired(undefined, code);
+            return { pullRequests: [], page, hasMore: false, signedIn: false };
+        }
+        resetGithubPullRequestsBackoff();
+        return {
+            pullRequests: Array.isArray(body.pullRequests) ? body.pullRequests : [],
+            page: typeof body.page === 'number' ? body.page : page,
+            hasMore: body.hasMore === true,
+            signedIn: true,
+            rateLimited: body.rateLimited,
+            incompleteResults: body.incompleteResults,
+        };
+    })();
+    inFlightGithubPullRequestSearch.set(url, pending);
+    try {
+        return await pending;
+    } finally {
+        if (inFlightGithubPullRequestSearch.get(url) === pending) {
+            inFlightGithubPullRequestSearch.delete(url);
+        }
     }
-    return {
-        pullRequests: Array.isArray(body.pullRequests) ? body.pullRequests : [],
-        page: typeof body.page === 'number' ? body.page : request.page ?? 1,
-        hasMore: body.hasMore === true,
-        signedIn: body.signedIn !== false,
-        rateLimited: body.rateLimited,
-        incompleteResults: body.incompleteResults,
-    };
 }
 
 /** Full detail (branches, diff stats, mergeability, files preview) of one pull request. */
@@ -390,6 +572,58 @@ export async function fetchQaapGithubPullRequestDetail(
     }
     const body = await response.json().catch(() => ({})) as QaapGithubPullRequestDetailResponse;
     return body.pullRequest;
+}
+
+/** What a pull request lookup found: the detail, nothing for the branch, no GitHub session, or a failure. */
+export type QaapGithubPullRequestLookup =
+    | { readonly kind: 'found'; readonly pullRequest: QaapGithubPullRequestSummary }
+    | { readonly kind: 'none' }
+    | { readonly kind: 'signed-out' }
+    | { readonly kind: 'error'; readonly message: string };
+
+/**
+ * Full detail of the pull request `number`, or of the pull request whose head is `branch` (an open one
+ * first). Never throws: transport failures come back as `error`.
+ */
+export async function lookupQaapGithubPullRequest(query: {
+    readonly owner: string;
+    readonly repo: string;
+    readonly number?: number;
+    readonly branch?: string;
+}): Promise<QaapGithubPullRequestLookup> {
+    const params = new URLSearchParams({ owner: query.owner, repo: query.repo });
+    const byNumber = query.number !== undefined;
+    if (byNumber) {
+        params.set('number', String(query.number));
+    } else if (query.branch) {
+        params.set('branch', query.branch);
+    } else {
+        return { kind: 'none' };
+    }
+    const path = byNumber ? 'pull-requests/detail' : 'pull-requests/by-branch';
+    try {
+        const response = await fetchQaapOrTimeoutError(
+            `${QAAP_GITHUB_API_PATH}/${path}?${params.toString()}`,
+            qaapAuthenticatedFetchInit(),
+            QAAP_GITHUB_LIST_TIMEOUT_MS,
+            () => nls.localize('qaap/githubPullRequests/detailTimedOut', 'Loading the pull request took too long.'),
+            // The panel answers 503 with "Connect GitHub" and offers Try again, so a gateway answer is not retried here.
+            { retryTransient: false },
+        );
+        if (response.status === 401 || response.status === 503) {
+            return { kind: 'signed-out' };
+        }
+        if (response.status === 404) {
+            return { kind: 'none' };
+        }
+        const body = await response.json().catch(() => ({})) as QaapGithubPullRequestDetailResponse & { error?: string };
+        if (!response.ok || !body.pullRequest) {
+            return { kind: 'error', message: body.error ?? nls.localize('qaap/githubPullRequests/loadFailed', 'Failed to load the pull request ({0}).', response.status) };
+        }
+        return { kind: 'found', pullRequest: body.pullRequest };
+    } catch (err) {
+        return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+    }
 }
 
 export async function mergeQaapGithubPullRequest(request: QaapGithubMergePullRequestRequest): Promise<QaapGithubMergePullRequestResponse> {
@@ -624,6 +858,28 @@ export async function fetchQaapUserAiSettings(): Promise<Record<string, unknown>
     return body.settings && typeof body.settings === 'object' ? body.settings : {};
 }
 
+/**
+ * The per-user AI settings mirror as stored right now, for a read-modify-write. Unlike
+ * {@link fetchQaapUserAiSettings} it never consumes the boot prefetch (that belongs to the settings sync)
+ * and it throws instead of returning `{}` when the read fails, so a caller never writes back a partial mirror.
+ */
+export async function fetchQaapUserAiSettingsForUpdate(): Promise<Record<string, unknown>> {
+    const response = await fetchQaapOrTimeoutError(
+        QAAP_USER_SETTINGS_API_PATH,
+        qaapAuthenticatedFetchInit(),
+        QAAP_API_REQUEST_TIMEOUT_MS,
+        userSettingsTimedOut,
+    );
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response, `Failed to read AI settings (${response.status})`);
+    }
+    const body = await response.json() as { settings?: Record<string, unknown> };
+    if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) {
+        throw new Error('The AI settings response has no settings object.');
+    }
+    return body.settings;
+}
+
 /** One plan of the Starter / Pro catalog, as the backend snapshot reports it. */
 export interface QaapBillingPlanSnapshot {
     readonly id: string;
@@ -793,9 +1049,34 @@ export async function putQaapUserAiSettings(settings: Record<string, unknown>): 
     return body.settings && typeof body.settings === 'object' ? body.settings : settings;
 }
 
+/**
+ * Cancelable window event that asks the desktop app to sign in with GitHub without leaving the page. The
+ * Work Hub handles it (device flow in the system browser) and calls `preventDefault()`.
+ */
+export const QAAP_DESKTOP_GITHUB_SIGN_IN_EVENT = 'qaap-desktop-github-sign-in';
+
+/**
+ * Starts "Sign in with GitHub". Web: navigates to the OAuth start route (the callback brings the page back).
+ * Desktop (Electron): never navigates the app window, which would drop its state and load GitHub inside the
+ * app; it asks the desktop sign-in handler instead, which completes the sign-in in the system browser.
+ */
 export function startGithubOAuth(): void {
-    window.location.assign(QAAP_GITHUB_OAUTH_START_PATH);
+    if (environment.electron.is()) {
+        const request = new window.CustomEvent(QAAP_DESKTOP_GITHUB_SIGN_IN_EVENT, { cancelable: true });
+        if (window.dispatchEvent(request)) {
+            console.warn('[qaap] GitHub sign-in is not available in this desktop window: no sign-in handler is installed.');
+        }
+        return;
+    }
+    QaapGithubOAuthNavigation.assign(QAAP_GITHUB_OAUTH_START_PATH);
 }
+
+/** Page navigation of the web sign-in; a seam so tests can observe it (jsdom's `location` cannot be stubbed). */
+export const QaapGithubOAuthNavigation = {
+    assign(url: string): void {
+        window.location.assign(url);
+    },
+};
 
 export async function signOutQaapAuth(): Promise<void> {
     try {
@@ -810,10 +1091,42 @@ export async function signOutQaapAuth(): Promise<void> {
     }
 }
 
+let qaapDesktopGithubCredential: QaapAuthSessionGithubCredential | undefined;
+
+/**
+ * Desktop without a Qaap GitHub session: the source and GitHub user of the user's own credential (gh,
+ * `GH_TOKEN`) that serves the Work Hub's GitHub data, from the last `/auth/session`. Never a token; memory only.
+ */
+export function readQaapDesktopGithubCredential(): QaapAuthSessionGithubCredential | undefined {
+    return qaapDesktopGithubCredential;
+}
+
+/**
+ * Reads the desktop GitHub credential from `/auth/session` without touching the stored Qaap session. The desktop app
+ * runs in local (skip-auth) mode, where the startup never syncs the session, so without this the Profile and every
+ * other surface that follows the credential showed "Not signed in" although `gh` was signed in. Fires
+ * `qaap-auth-session-changed` when the GitHub account changed; resolves with the current credential.
+ */
+export async function refreshQaapDesktopGithubCredential(): Promise<QaapAuthSessionGithubCredential | undefined> {
+    const session = await fetchQaapAuthSession().catch(() => undefined);
+    if (!session) {
+        return qaapDesktopGithubCredential;
+    }
+    const next = session.signedIn && session.githubCredential?.user?.login ? session.githubCredential : undefined;
+    const changed = next?.user.login !== qaapDesktopGithubCredential?.user.login
+        || next?.user.avatarUrl !== qaapDesktopGithubCredential?.user.avatarUrl;
+    qaapDesktopGithubCredential = next;
+    if (changed && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('qaap-auth-session-changed'));
+    }
+    return next;
+}
+
 /** Apply server session to local storage; returns true when signed in. */
 export async function syncQaapAuthSessionFromServer(config?: QaapAuthConfigResponse): Promise<boolean> {
     const resolvedConfig = config ?? await fetchQaapAuthConfig().catch(() => ({ skipAuth: false, githubOAuth: false }));
     const session = await fetchQaapAuthSession();
+    qaapDesktopGithubCredential = session.signedIn && session.githubCredential?.user?.login ? session.githubCredential : undefined;
     if (!session.signedIn || !session.user) {
         if (!resolvedConfig.skipAuth) {
             clearQaapAuthSession();
