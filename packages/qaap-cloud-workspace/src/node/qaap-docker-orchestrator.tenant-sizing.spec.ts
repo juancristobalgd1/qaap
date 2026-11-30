@@ -11,6 +11,7 @@ const GIB = 1024 ** 3;
 const ENV_KEYS = [
     'QAAP_TENANT_MEMORY_LIMIT', 'QAAP_TENANT_CPU_LIMIT', 'QAAP_TENANT_MEMORY_LIMIT_OVERRIDES',
     'QAAP_TENANT_CPU_LIMIT_OVERRIDES', 'QAAP_TENANT_MEMORY_LIMIT_MAX', 'QAAP_TENANT_CPU_LIMIT_MAX',
+    'QAAP_TENANT_PLATFORM_MEMORY_RESERVE',
 ] as const;
 
 describe('QaapDockerOrchestrator tenant sizing', () => {
@@ -44,19 +45,25 @@ describe('QaapDockerOrchestrator tenant sizing', () => {
         return orchestrator;
     }
 
-    it('uses the operator default (3 GiB, 2 CPUs) when no plan is known', () => {
+    it('uses the operator default (3 GiB, 2 CPUs) plus the platform reserve when no plan is known', () => {
         const orchestrator = orchestratorWithPlan(undefined);
-        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(3 * GIB);
+        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(4 * GIB);
         expect((orchestrator as any).getTenantCpuLimitFor('alice')).to.equal(2e9);
     });
 
-    it('sizes the tenant from its plan when no operator pin is set', () => {
+    it('gives the container the plan memory plus the platform reserve when no operator pin is set', () => {
         const orchestrator = orchestratorWithPlan(2, 4e9);
-        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(2 * GIB);
+        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(3 * GIB);
         expect((orchestrator as any).getTenantCpuLimitFor('alice')).to.equal(4e9);
     });
 
-    it('lets an explicit QAAP_TENANT_MEMORY_LIMIT and QAAP_TENANT_CPU_LIMIT pin every tenant over the plan', () => {
+    it('drops the platform reserve when QAAP_TENANT_PLATFORM_MEMORY_RESERVE=0', () => {
+        process.env.QAAP_TENANT_PLATFORM_MEMORY_RESERVE = '0';
+        const orchestrator = orchestratorWithPlan(2, 4e9);
+        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(2 * GIB);
+    });
+
+    it('lets an explicit QAAP_TENANT_MEMORY_LIMIT and QAAP_TENANT_CPU_LIMIT pin every tenant over the plan, without the reserve', () => {
         process.env.QAAP_TENANT_MEMORY_LIMIT = String(3 * GIB);
         process.env.QAAP_TENANT_CPU_LIMIT = '3';
         const orchestrator = orchestratorWithPlan(2, 4e9);
@@ -64,19 +71,25 @@ describe('QaapDockerOrchestrator tenant sizing', () => {
         expect((orchestrator as any).getTenantCpuLimitFor('alice')).to.equal(3e9);
     });
 
-    it('raises the plan memory with QAAP_TENANT_MEMORY_LIMIT_OVERRIDES, capped by _MAX', () => {
+    it('raises the plan memory with QAAP_TENANT_MEMORY_LIMIT_OVERRIDES, capped by _MAX, plus the reserve', () => {
         process.env.QAAP_TENANT_MEMORY_LIMIT_OVERRIDES = 'alice=6g,bob=8g';
         process.env.QAAP_TENANT_MEMORY_LIMIT_MAX = '6g';
         const orchestrator = orchestratorWithPlan(2);
-        expect((orchestrator as any).getTenantMemoryLimitFor('Alice')).to.equal(6 * GIB);
-        expect((orchestrator as any).getTenantMemoryLimitFor('bob')).to.equal(6 * GIB);
-        expect((orchestrator as any).getTenantMemoryLimitFor('carol')).to.equal(2 * GIB);
+        expect((orchestrator as any).getTenantMemoryLimitFor('Alice')).to.equal(7 * GIB);
+        expect((orchestrator as any).getTenantMemoryLimitFor('bob')).to.equal(7 * GIB);
+        expect((orchestrator as any).getTenantMemoryLimitFor('carol')).to.equal(3 * GIB);
+    });
+
+    it('per-login override 4g on a 2 GB plan gives a 5 GiB container', () => {
+        process.env.QAAP_TENANT_MEMORY_LIMIT_OVERRIDES = 'alice=4g';
+        const orchestrator = orchestratorWithPlan(2);
+        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(5 * GIB);
     });
 
     it('never lets an override drop below the plan memory', () => {
         process.env.QAAP_TENANT_MEMORY_LIMIT_OVERRIDES = 'alice=1g';
         const orchestrator = orchestratorWithPlan(2);
-        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(2 * GIB);
+        expect((orchestrator as any).getTenantMemoryLimitFor('alice')).to.equal(3 * GIB);
     });
 
     it('applies CPU overrides on top of the plan CPU', () => {
@@ -102,15 +115,15 @@ describe('QaapDockerOrchestrator tenant sizing', () => {
         const stale = { HostConfig: { ...live } };
         const after = await (orchestrator as any).syncTenantResourceLimits(docker, 'tenant', stale, 'alice');
 
-        expect(updates).to.deep.equal([{ Memory: 2 * GIB, MemorySwap: 2 * GIB, NanoCpus: 4e9 }]);
-        expect(after.HostConfig).to.deep.equal({ Memory: 2 * GIB, NanoCpus: 4e9 });
+        expect(updates).to.deep.equal([{ Memory: 3 * GIB, MemorySwap: 3 * GIB, NanoCpus: 4e9 }]);
+        expect(after.HostConfig).to.deep.equal({ Memory: 3 * GIB, NanoCpus: 4e9 });
     });
 
     it('does not touch a container that already matches the plan', async () => {
         const orchestrator = orchestratorWithPlan(2, 4e9);
         let calls = 0;
         const docker = { getContainer: () => ({ update: async () => { calls++; } }) };
-        const inspect = { HostConfig: { Memory: 2 * GIB, NanoCpus: 4e9 } };
+        const inspect = { HostConfig: { Memory: 3 * GIB, NanoCpus: 4e9 } };
         const result = await (orchestrator as any).syncTenantResourceLimits(docker, 'tenant', inspect, 'alice');
         expect(calls).to.equal(0);
         expect(result).to.equal(inspect);

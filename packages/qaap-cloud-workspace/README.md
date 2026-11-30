@@ -208,6 +208,12 @@ PWA service worker includes `push` / `notificationclick` handlers (see `Frontend
   deployment consistency. A tenant backend container also receives the control plane's
   `QAAP_MAX_CONCURRENT_AGENTS*`, `QAAP_AGENT_VERIFY_MAX_CONCURRENT` and `QAAP_MAX_PARALLEL_VARIANTS`,
   which then apply per tenant.
+- `QAAP_TENANT_PLATFORM_MEMORY_RESERVE` — memory (`<n>[k|m|g]`, default `1g`; `0` disables) added on
+  top of each tenant container's plan memory. Product rule: the memory a plan advertises is for the
+  user's own apps, while Qaap's processes in the container (the tenant backend, agent CLIs, language
+  servers) get this reserve instead of eating into it. Container `Memory` and `MemorySwap` are
+  `plan (or per-login override) + reserve`; an explicit `QAAP_TENANT_MEMORY_LIMIT` pin is the total
+  container size and gets no reserve. The UI and billing keep showing the plan memory.
 - `QAAP_TENANT_TMPFS_SIZE` — size of the tenant container `/tmp` tmpfs that also holds the tenant
   HOME (`<n>[k|m|g]`, default `512m`). tmpfs pages count against the container memory limit, so values
   above half of `QAAP_TENANT_MEMORY_LIMIT` are ignored.

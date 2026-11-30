@@ -37,4 +37,33 @@ describe('QaapTenantResourceOverrides (per-login tenant limits)', () => {
         expect(QaapTenantResourceOverrides.pidsLimit('alice', 256, { QAAP_TENANT_PIDS_LIMIT_OVERRIDES: 'alice=64' })).to.equal(256);
         expect(QaapTenantResourceOverrides.pidsLimit('bob', 256, { QAAP_TENANT_PIDS_LIMIT_OVERRIDES: 'alice=1024' })).to.equal(256);
     });
+
+    describe('withPlatformMemoryReserve', () => {
+        const plan = 2 * GIB;
+
+        it('adds the 1 GiB platform reserve by default', () => {
+            expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, {})).to.equal(3 * GIB);
+        });
+
+        it('disables the reserve with 0', () => {
+            expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, { QAAP_TENANT_PLATFORM_MEMORY_RESERVE: '0' })).to.equal(plan);
+            expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, { QAAP_TENANT_PLATFORM_MEMORY_RESERVE: '0g' })).to.equal(plan);
+        });
+
+        it('parses <n>[k|m|g], trimmed and case-insensitive', () => {
+            expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, { QAAP_TENANT_PLATFORM_MEMORY_RESERVE: '512m' }))
+                .to.equal(plan + 512 * 1024 ** 2);
+            expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, { QAAP_TENANT_PLATFORM_MEMORY_RESERVE: ' 2G ' }))
+                .to.equal(plan + 2 * GIB);
+            expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, { QAAP_TENANT_PLATFORM_MEMORY_RESERVE: '1073741824' }))
+                .to.equal(plan + GIB);
+        });
+
+        it('falls back to the 1 GiB default for malformed values', () => {
+            for (const malformed of ['', 'lots', '1.5g', '-1m', '512mb']) {
+                expect(QaapTenantResourceOverrides.withPlatformMemoryReserve(plan, { QAAP_TENANT_PLATFORM_MEMORY_RESERVE: malformed }), malformed)
+                    .to.equal(plan + GIB);
+            }
+        });
+    });
 });

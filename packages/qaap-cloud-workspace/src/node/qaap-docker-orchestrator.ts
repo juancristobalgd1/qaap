@@ -2908,9 +2908,18 @@ export class QaapDockerOrchestrator {
         return this.tenantResourceSizing?.peek(ownerLogin)?.memoryBytes ?? this.getTenantMemoryLimit();
     }
 
-    /** The plan memory (or the default), raised for `ownerLogin` by `QAAP_TENANT_MEMORY_LIMIT_OVERRIDES` (see QaapTenantResourceOverrides). */
+    /**
+     * Container memory (`Memory` and `MemorySwap`) for `ownerLogin`: the plan memory (or the default),
+     * raised by `QAAP_TENANT_MEMORY_LIMIT_OVERRIDES`, plus the Qaap platform reserve, so Qaap's own
+     * processes do not eat into the plan memory. An explicit `QAAP_TENANT_MEMORY_LIMIT` pin is the
+     * total container size and gets no reserve.
+     */
     protected getTenantMemoryLimitFor(ownerLogin: string | undefined): number {
-        return QaapTenantResourceOverrides.memoryBytes(ownerLogin, this.getTenantMemoryBaseFor(ownerLogin));
+        const userBytes = QaapTenantResourceOverrides.memoryBytes(ownerLogin, this.getTenantMemoryBaseFor(ownerLogin));
+        if (this.explicitTenantMemoryLimit() !== undefined) {
+            return userBytes;
+        }
+        return QaapTenantResourceOverrides.withPlatformMemoryReserve(userBytes);
     }
 
     /**
