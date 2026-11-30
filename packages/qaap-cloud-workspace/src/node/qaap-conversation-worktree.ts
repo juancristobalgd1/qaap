@@ -75,7 +75,33 @@ export class QaapConversationWorktreeService {
             return undefined;
         }
         const branch = await this.currentBranch(cwd, true);
-        return { revision, branch, source: 'workspace' };
+        const defaultRef = await this.remoteDefaultRef(cwd);
+        const behindBy = defaultRef
+            ? await this.git(cwd, ['rev-list', '--count', `HEAD..${defaultRef}`], true)
+                .then(out => Number.parseInt(out.trim(), 10))
+                .catch(() => Number.NaN)
+            : Number.NaN;
+        if (!defaultRef || !Number.isInteger(behindBy)) {
+            return { revision, branch, source: 'workspace' };
+        }
+        return { revision, branch, source: 'workspace', defaultBranch: defaultRef.slice('origin/'.length), behindBy };
+    }
+
+    /** Remote default branch as `origin/<name>`, read from local refs only (no network). */
+    protected async remoteDefaultRef(cwd: string): Promise<string | undefined> {
+        const fromRemoteHead = (await this.git(cwd, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], true)
+            .catch(() => '')).trim();
+        if (fromRemoteHead) {
+            return fromRemoteHead;
+        }
+        for (const name of ['main', 'master']) {
+            const found = (await this.git(cwd, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`], true)
+                .catch(() => '')).trim();
+            if (found) {
+                return `origin/${name}`;
+            }
+        }
+        return undefined;
     }
 
     async create(baseCwd: string, ownerLogin?: string, base?: { ref?: string; token?: string }): Promise<QaapConversationWorktree> {
@@ -147,6 +173,10 @@ export class QaapConversationWorktreeService {
             }
             return await resolve(fetchedRef);
         } catch {
+            if (!selected) {
+                console.warn('[qaap-task-base] fetch failed, starting the worktree from HEAD');
+                return resolve('HEAD');
+            }
             throw new Error(nls.localize('qaap/taskBase/unavailable',
                 'Could not resolve the latest task base. Check the Git remote or choose an available local branch or commit.'));
         }

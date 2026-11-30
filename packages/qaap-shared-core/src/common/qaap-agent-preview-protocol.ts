@@ -465,6 +465,16 @@ export interface QaapPreviewVersion {
     readonly branch?: string;
     readonly revision: string;
     readonly source: 'workspace' | 'default-branch';
+    /**
+     * Remote default branch name (for example `master`). Comes from the clone's last fetch, using local refs only;
+     * no network call is made to fill it in.
+     */
+    readonly defaultBranch?: string;
+    /**
+     * Commits on the default branch that the checked-out revision does not contain (`HEAD..origin/<default>`).
+     * Comes from the clone's last fetch, using local refs only; no network call is made to fill it in.
+     */
+    readonly behindBy?: number;
 }
 
 export interface QaapAgentPreviewState {

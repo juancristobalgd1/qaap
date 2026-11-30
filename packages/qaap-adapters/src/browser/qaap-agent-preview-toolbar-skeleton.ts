@@ -86,6 +86,10 @@ export function createQaapPreviewToolbarSkeleton(options: QaapPreviewToolbarSkel
         control.disabled = true;
     }
     input.disabled = true;
-    toolbar.append(back, forward, urlField, workbench, overflow);
+    // Same slot as the real chrome's version label (hidden until a version is known) so the layout matches.
+    const versionLabel = document.createElement('span');
+    versionLabel.className = 'qaap-preview-version-label';
+    versionLabel.hidden = true;
+    toolbar.append(back, forward, urlField, versionLabel, workbench, overflow);
     return toolbar;
 }
