@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { QaapPreviewReloadAfterTurnTracker, type QaapPreviewReloadSummary } from '../common/qaap-preview-reload-after-turn';
-import { qaapPreviewDocumentHasLiveReload } from './qaap-preview-live-reload-detect';
+import { qaapPreviewDocumentHasLiveReload, shouldReloadPreviewAfterTurn } from './qaap-preview-live-reload-detect';
 
 function summary(status: QaapPreviewReloadSummary['status'], added = 0, removed = 0): QaapPreviewReloadSummary {
     return { id: 'c1', status, linesAdded: added, linesRemoved: removed };
@@ -78,6 +78,52 @@ describe('qaap preview reload after an editing turn', () => {
             script.setAttribute('src', './app.js?v=4');
             page.head.append(script);
             expect(qaapPreviewDocumentHasLiveReload(page, {} as Window)).to.equal(false);
+        });
+    });
+
+    describe('shouldReloadPreviewAfterTurn', () => {
+        let disableJSDOM: () => void;
+
+        before(() => {
+            disableJSDOM = enableJSDOM();
+        });
+
+        after(() => {
+            disableJSDOM();
+        });
+
+        const windowAt = (href: string): Window => ({ location: { href } } as unknown as Window);
+
+        it('reloads a static project page', () => {
+            const page = document.implementation.createHTMLDocument('static');
+            page.body.innerHTML = '<h1>Project</h1><p>Static content.</p>';
+            expect(shouldReloadPreviewAfterTurn(page, windowAt('http://127.0.0.1:3000/app/'))).to.equal(true);
+        });
+
+        it('does not reload a frame parked at about:blank', () => {
+            const page = document.implementation.createHTMLDocument('parked');
+            page.body.innerHTML = '<h1>Project</h1><p>Static content.</p>';
+            expect(shouldReloadPreviewAfterTurn(page, windowAt('about:blank'))).to.equal(false);
+        });
+
+        it('does not reload a page that already live-reloads', () => {
+            const vite = document.implementation.createHTMLDocument('vite');
+            const script = vite.createElement('script');
+            script.setAttribute('src', '/@vite/client');
+            vite.head.append(script);
+            expect(shouldReloadPreviewAfterTurn(vite, windowAt('http://127.0.0.1:3000/'))).to.equal(false);
+        });
+
+        it('does not reload Qaap\'s own preview-gone proxy failure page', () => {
+            const gone = document.implementation.createHTMLDocument('gone');
+            gone.body.textContent = 'This preview belongs to another execution.';
+            expect(shouldReloadPreviewAfterTurn(gone, windowAt('http://127.0.0.1:3000/'))).to.equal(false);
+        });
+
+        it('does not reload without a window', () => {
+            const page = document.implementation.createHTMLDocument('none');
+            page.body.innerHTML = '<h1>Project</h1><p>Static content.</p>';
+            expect(shouldReloadPreviewAfterTurn(page, undefined)).to.equal(false);
         });
     });
 });

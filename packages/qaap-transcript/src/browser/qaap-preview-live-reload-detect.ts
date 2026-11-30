@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapPreviewDocumentIsProxyFailure } from '@theia/qaap-shared-core/lib/browser/qaap-preview-visual-validation';
+
 /** Script URLs of dev-server clients that already push edits into the page (HMR / live reload). */
 const LIVE_RELOAD_SCRIPT_PATTERN = /\/@vite\/client|webpack-hmr|webpack-dev-server|react-refresh|\/_next\/static\/chunks\/webpack|livereload\.js|browser-sync|__parcel_hmr|\/@react-refresh/i;
 
@@ -26,4 +28,19 @@ export function qaapPreviewDocumentHasLiveReload(doc: Document, win: Window | un
         }
     }
     return false;
+}
+
+/**
+ * Whether reloading the preview frame after an agent turn is useful. Not for a frame still on
+ * about:blank (suspended, reloads when shown again), a page that already live-reloads, or Qaap's
+ * own proxy failure page, which a reload would only show again.
+ */
+export function shouldReloadPreviewAfterTurn(doc: Document, win: Window | undefined): boolean {
+    if (!win || win.location.href === 'about:blank') {
+        return false;
+    }
+    if (qaapPreviewDocumentHasLiveReload(doc, win)) {
+        return false;
+    }
+    return !qaapPreviewDocumentIsProxyFailure(doc);
 }

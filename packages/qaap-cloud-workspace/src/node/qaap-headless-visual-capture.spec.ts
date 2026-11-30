@@ -437,6 +437,47 @@ describe('inspectQaapHeadlessPage', () => {
     // budget. Keep the test deadline above that aggregate budget on busy CI runners.
     }).timeout(120_000);
 
+    it('calls minimal pages empty only when nothing visible is rendered', async function (): Promise<void> {
+        const executablePath = resolveHeadlessChromiumExecutable();
+        if (!executablePath) {
+            this.skip();
+            return;
+        }
+        const pages: Record<string, string> = {
+            '/hola': '<!doctype html><html><body><h1>Hola</h1></body></html>',
+            '/canvas': '<!doctype html><html><body><canvas width="100" height="50"></canvas></body></html>',
+            '/hidden-image': '<!doctype html><html><body>   <img src="/missing.png" alt="" style="display:none">   </body></html>',
+        };
+        const server = http.createServer((request, response) => {
+            response.writeHead(200, { 'Content-Type': 'text/html' });
+            response.end(pages[request.url ?? ''] ?? '<!doctype html><html><body></body></html>');
+        });
+        await new Promise<void>((resolve, reject) => {
+            server.once('error', reject);
+            server.listen(0, '127.0.0.1', resolve);
+        });
+        const address = server.address();
+        const port = address && typeof address === 'object' ? address.port : 0;
+        const browser = await chromium.launch({
+            executablePath,
+            headless: true,
+            args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+        });
+        try {
+            const page = await browser.newPage();
+            for (const route of ['/hola', '/canvas']) {
+                const result = await inspectQaapHeadlessPage(page, `http://127.0.0.1:${port}${route}`, 50);
+                expect(result.issues.some(issue => issue.includes('appears empty')), route).to.equal(false);
+            }
+            const hidden = await inspectQaapHeadlessPage(page, `http://127.0.0.1:${port}/hidden-image`, 50);
+            expect(hidden.status).to.equal('failed');
+            expect(hidden.issues.some(issue => issue.includes('appears empty'))).to.equal(true);
+        } finally {
+            await browser.close();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        }
+    }).timeout(120_000);
+
     it('turns request/runtime diagnostics into a failed non-ready result', () => {
         const result = applyQaapHeadlessRuntimeDiagnostics({
             status: 'passed',

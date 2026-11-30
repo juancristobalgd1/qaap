@@ -396,12 +396,26 @@ export function resolveQaapHeadlessCaptureFailureMessage(_error: unknown): strin
     return nls.localize('qaap/headlessCapture/previewUnavailable', 'Vista previa no disponible');
 }
 
-/** Same-shape DOM smoke check as the frontend's validateQaapPreviewDocument, run in the page. */
+/**
+ * Same-shape DOM smoke check as the frontend's validateQaapPreviewDocument, run in the page.
+ * The empty-page rule and its selector mirror qaapPreviewHasRenderedMeaningfulElement in
+ * packages/qaap-shared-core/src/browser/qaap-preview-visual-validation.ts; keep both in sync.
+ */
 const PAGE_SMOKE_CHECK = `(() => {
     const issues = [];
     const fatalIssues = [];
     const bodyText = (document.body && (document.body.innerText || document.body.textContent) || '').trim();
-    if (bodyText.length < 20) { fatalIssues.push('The page appears empty or contains very little visible text.'); }
+    const meaningfulSelector = 'h1, h2, h3, h4, h5, h6, img, svg, canvas, video, picture, button, input, textarea, select, iframe';
+    const hasRenderedMeaningfulElement = () => {
+        for (const element of document.querySelectorAll(meaningfulSelector)) {
+            const style = getComputedStyle(element);
+            if (style.display === 'none' || style.visibility === 'hidden') { continue; }
+            const rect = element.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) { return true; }
+        }
+        return false;
+    };
+    if (bodyText.length < 20 && !hasRenderedMeaningfulElement()) { fatalIssues.push('The page appears empty or contains very little visible text.'); }
     if (!document.querySelector('h1')) { issues.push('No primary page heading (h1) was found.'); }
     const brokenImages = [...document.images].filter(i => i.complete && i.naturalWidth === 0).length;
     if (brokenImages > 0) { issues.push(brokenImages + ' image' + (brokenImages === 1 ? '' : 's') + ' failed to load.'); }
