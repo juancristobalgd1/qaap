@@ -244,10 +244,13 @@ function sendDevPreviewUnavailable(incoming: Request, outgoing: Response, target
     outgoing.setHeader('cache-control', 'no-store');
     outgoing.setHeader('retry-after', '2');
     outgoing.setHeader(QAAP_DEV_PREVIEW_WAITING_HEADER, '1');
+    const headers = { 'content-type': isDocument ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8' };
     if (isDocument && incoming.method !== 'HEAD') {
-        outgoing.status(503).type('text/html').send(buildDevPreviewWaitingHtml(targetPort));
+        outgoing.writeHead(503, headers);
+        outgoing.end(buildDevPreviewWaitingHtml(targetPort));
     } else {
-        outgoing.status(503).type('text/plain').send(`Dev server on port ${targetPort} is not reachable yet.`);
+        outgoing.writeHead(503, headers);
+        outgoing.end(incoming.method === 'HEAD' ? undefined : `Dev server on port ${targetPort} is not reachable yet.`);
     }
 }
 
