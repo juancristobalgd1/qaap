@@ -454,6 +454,9 @@ export async function spawnCommandExtracted(ctx: QaapProjectBootstrapServiceCont
             cwd: terminalCwd,
             shellPath,
             shellArgs,
+            // Preview bootstrap terminals must never run inside a task sandbox (it is destroyed after
+            // linger and would kill the install or dev server); the backend honours this exact value only.
+            env: { QAAP_TERMINAL_PLACEMENT: 'tenant' },
             destroyTermOnClose: true,
             kind: options.kind,
         });

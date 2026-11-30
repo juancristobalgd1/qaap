@@ -96,6 +96,47 @@ describe('QaapProjectBootstrapService dev run guards', () => {
         });
     });
 
+    describe('spawnCommand terminal placement', () => {
+        const spawnWithKind = async (kind: string | undefined): Promise<Record<string, unknown>> => {
+            const terminal = { start: async () => undefined, onOutput: () => ({ dispose: () => undefined }) };
+            let created: Record<string, unknown> | undefined;
+            const ctx = {
+                terminalService: {
+                    newTerminal: async (options: Record<string, unknown>) => {
+                        created = options;
+                        return terminal;
+                    },
+                    open: () => undefined,
+                },
+                buildShellInvocation: () => ({ shellPath: '/bin/sh', shellArgs: ['-lc', 'npm install'] }),
+                devRunGeneration: 0,
+                activeDevPortHint: undefined,
+                appendDevOutput: () => undefined,
+                scanDevOutput: () => undefined,
+                spawningPreviewTerminals: new Set(),
+            };
+            await activity.spawnCommandExtracted(ctx as unknown as QaapProjectBootstrapServiceContext, {
+                title: 'install',
+                command: 'npm install',
+                cwd: URI.fromFilePath(PROJECT_CWD),
+                kind,
+                reveal: false,
+            });
+            return created!;
+        };
+
+        it('creates the install terminal with QAAP_TERMINAL_PLACEMENT=tenant', async () => {
+            const created = await spawnWithKind(undefined);
+            expect(created.env).to.deep.equal({ QAAP_TERMINAL_PLACEMENT: 'tenant' });
+        });
+
+        it('creates the dev terminal with QAAP_TERMINAL_PLACEMENT=tenant', async () => {
+            const created = await spawnWithKind(QAAP_PREVIEW_TERMINAL_KIND);
+            expect(created.env).to.deep.equal({ QAAP_TERMINAL_PLACEMENT: 'tenant' });
+            expect(created.kind).to.equal(QAAP_PREVIEW_TERMINAL_KIND);
+        });
+    });
+
     describe('preview claim conflict recovery', () => {
         it('restarts on the next available port when the backend rejects the initial claim', async () => {
             let restartedPlan: typeof PLAN | undefined;

@@ -1167,6 +1167,44 @@ describe('QaapTenantSpawnService.wrapShellForTenant (interactive terminal)', () 
         svc.setpriv = false;
         expect(() => svc.wrapShellForTenant(tenantCwd, '/bin/bash', ['-l'])).to.throw(/setpriv/);
     });
+
+    describe('placement with a live task sandbox for the cwd', () => {
+        const liveSandbox = { name: 'qaap-task-live' };
+
+        function serviceWithLiveSandbox(): { svc: TestTenantSpawnService; interactive: unknown[][] } {
+            const svc = new TestTenantSpawnService();
+            svc.identity = { uid: 20005, gid: 20005 };
+            const interactive: unknown[][] = [];
+            Object.assign(svc, {
+                taskSandbox: {
+                    isEnabled: (): boolean => true,
+                    sandboxFor: (): unknown => liveSandbox,
+                    wrapInteractive: (...args: unknown[]): { file: string; args: string[] } => {
+                        interactive.push(args);
+                        return { file: 'docker', args: ['exec', '-it', 'qaap-task-live'] };
+                    }
+                }
+            });
+            return { svc, interactive };
+        }
+
+        it('joins the live task sandbox by default', () => {
+            const { svc, interactive } = serviceWithLiveSandbox();
+            const wrapped = svc.wrapShellForTenant(tenantCwd, '/bin/bash', ['-l']);
+            expect(wrapped).to.deep.equal({ file: 'docker', args: ['exec', '-it', 'qaap-task-live'] });
+            expect(interactive).to.have.lengthOf(1);
+        });
+
+        it('takes the normal tenant path with placement "tenant" and never calls wrapInteractive', () => {
+            const { svc, interactive } = serviceWithLiveSandbox();
+            const wrapped = svc.wrapShellForTenant(tenantCwd, '/bin/bash', ['-l'], undefined, { placement: 'tenant' });
+            expect(interactive).to.have.lengthOf(0);
+            expect(wrapped.file).to.equal('/usr/bin/setpriv');
+            expect(wrapped.args).to.deep.equal(
+                ['--reuid', '20005', '--regid', '20005', '--clear-groups', '--', '/bin/bash', '-l']);
+            expect(svc.prepared).to.deep.equal([tenantCwd]);
+        });
+    });
 });
 
 describe('QaapTenantSpawnService.assertTenantCwdInProduction (B: fail-closed on non-tenant cwd)', () => {

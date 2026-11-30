@@ -428,6 +428,11 @@ broker mode runs the shell under a pseudo-terminal in the sandbox (`script`, uti
 forwards window-size changes (`stty` on the inner pty); direct mode uses `docker exec -i[t]` under
 the same kill trap as other execs.
 
+Preview bootstrap terminals (the install and dev-server terminals) run outside the task sandbox. The
+browser marks them with `QAAP_TERMINAL_PLACEMENT=tenant`, the backend strips that variable and takes the
+normal tenant path. Why: the sandbox ends 10 min after the agent's last task, and it would take a running
+dev server or install down with it.
+
 **Preview.** Each forwarded host port opens a `connect` (broker) or `docker exec … bridge` (direct)
 per connection. Preview port detection: when a process starts in a sandbox with
 `QAAP_PREVIEW_PORT`=Q (or a terminal command contains `QAAP_PREVIEW_PORT=Q`), the backend's
