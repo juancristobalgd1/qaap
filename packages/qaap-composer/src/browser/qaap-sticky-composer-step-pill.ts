@@ -5,6 +5,7 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapTodoStepProgress } from '@theia/qaap-transcript/lib/common/qaap-transcript-todo-step';
+import { TRANSCRIPT_BG_JOBS_PILL_CLASS } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
 import { WORKING_CONTROL_CLASS } from './qaap-sticky-composer-working-agents-popover';
 
 export interface StickyComposerStepPillOptions {
@@ -464,7 +465,7 @@ export function pruneStickyComposerPillsOnlyHost(wrap: HTMLElement): void {
     }
     const row = host.querySelector('.theia-mobile-sticky-composer-changes-pill-row');
     const hasWorking = !!row?.querySelector(`.${WORKING_CONTROL_CLASS}, .theia-mobile-sticky-composer-working-pill`);
-    const hasStep = !!row?.querySelector(`.${STEP_PILL_CLASS}, ${GOAL_LOOP_PILL_SELECTOR}`);
+    const hasStep = !!row?.querySelector(`.${STEP_PILL_CLASS}, ${GOAL_LOOP_PILL_SELECTOR}, .${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
     if (!hasWorking && !hasStep) {
         host.remove();
     }

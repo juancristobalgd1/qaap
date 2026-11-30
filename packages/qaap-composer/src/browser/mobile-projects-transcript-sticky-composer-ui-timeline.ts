@@ -27,7 +27,8 @@ import {
     parkWorkingControlFromAncestor,
     transferWorkingControlToHost,
 } from './qaap-sticky-composer-working-agents-popover';
-import { transferGoalLoopPillToHost, transferStepPillToHost } from './qaap-sticky-composer-step-pill';
+import { ensureStickyComposerPillRow, transferGoalLoopPillToHost, transferStepPillToHost } from './qaap-sticky-composer-step-pill';
+import { TRANSCRIPT_BG_JOBS_PILL_CLASS, transferTranscriptBackgroundJobsPillToHost } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 
 export function appendRunningGitActionToTranscriptExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
@@ -210,7 +211,12 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
     if (!changesPill) {
         if (existingActivityPill instanceof HTMLElement) {
             parkWorkingControlFromAncestor(existingActivityPill);
+            const backgroundJobsPill = existingActivityPill.querySelector(`.${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
             existingActivityPill.remove();
+            if (backgroundJobsPill) {
+                // The jobs pill outlives the Changes row: move it to the pills-only strip.
+                ensureStickyComposerPillRow(wrap, card as HTMLElement)?.append(backgroundJobsPill);
+            }
         }
         ctx.lastComposerChangesPillFingerprint = '';
     } else if (existingActivityPill instanceof HTMLElement) {
@@ -222,6 +228,7 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
                 transferWorkingControlToHost(existingActivityPill, changesPill);
                 transferStepPillToHost(existingActivityPill, changesPill);
                 transferGoalLoopPillToHost(existingActivityPill, changesPill);
+                transferTranscriptBackgroundJobsPillToHost(existingActivityPill, changesPill);
             } else {
                 parkWorkingControlFromAncestor(existingActivityPill);
             }
@@ -232,6 +239,7 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
         transferWorkingControlToHost(pillsOnlyHost, changesPill);
         transferStepPillToHost(pillsOnlyHost, changesPill);
         transferGoalLoopPillToHost(pillsOnlyHost, changesPill);
+        transferTranscriptBackgroundJobsPillToHost(pillsOnlyHost, changesPill);
         wrap.insertBefore(changesPill, card);
         pillsOnlyHost.remove();
         ctx.lastComposerChangesPillFingerprint = pillFingerprint;
