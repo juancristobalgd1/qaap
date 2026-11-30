@@ -14,11 +14,10 @@ describe('qaap-project-bootstrap-install', () => {
         );
     });
 
-    it('buildBootstrapInstallCommand installs from the npm lockfile with npm ci, falling back to the unlocked repair', () => {
-        expect(buildBootstrapInstallCommand('npm', { npmLockfile: true })).to.equal(
-            'NODE_ENV=development HUSKY=0 CI=true npm ci --include=dev --include=optional --no-audit --no-fund'
-            + ' || NODE_ENV=development HUSKY=0 CI=true npm install --include=dev --include=optional --force --no-package-lock',
-        );
+    it('buildBootstrapInstallCommand never uses npm ci (it deletes node_modules), even with a lockfile', () => {
+        const command = buildBootstrapInstallCommand('npm', { npmLockfile: true });
+        expect(command).to.equal('NODE_ENV=development HUSKY=0 CI=true npm install --include=dev --include=optional --force --no-package-lock');
+        expect(command).to.not.contain('npm ci');
     });
 
     it('wrapBootstrapInstallWithLock holds the project install lock on POSIX hosts only, and only for installs', () => {

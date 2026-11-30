@@ -31,20 +31,16 @@ export function buildBootstrapInstallCommand(pm: QaapPackageManager, options: Qa
         case 'bun':
             return `${env} bun install`;
         default: {
-            // No lockfile: `--include=optional` and `--force` repair platform-specific optional packages
+            // `--include=optional` and `--force` repair platform-specific optional packages
             // when a workspace was prepared on another OS (for example Rollup's Linux binary missing from a
             // node_modules tree created on Windows, 8b8355591), and `--no-package-lock` keeps the repo free of
             // a generated lockfile: preview bootstrap must repair the runtime tree, not create review noise.
-            const unlocked = `${env} npm install --include=dev --include=optional --force --no-package-lock`;
-            if (!options.npmLockfile) {
-                return unlocked;
-            }
-            // With a lockfile, install exactly what it pins: `npm ci` never rewrites it (no review noise),
-            // removes any foreign-OS tree first and installs the lockfile's per-platform optional packages,
-            // which is what `--force` was approximating. `--no-package-lock` would instead re-resolve the whole
-            // tree from package.json ranges, ignoring the pins. When the lockfile is out of sync with
-            // package.json (an agent edited dependencies) `npm ci` refuses; fall back to the unlocked repair.
-            return `${env} npm ci --include=dev --include=optional --no-audit --no-fund || ${unlocked}`;
+            // Never `npm ci` here, even with a lockfile: it deletes node_modules before installing, so a preview start that
+            // only needed a repair wiped a working multi-GB tree and reinstalled it from scratch (prod, 30 Nov 2026: the
+            // Qaap repo's node_modules was removed and a full monorepo install ran on 2 CPUs; npm ci then refused the
+            // locally edited lockfile anyway). The incremental repair below keeps what is already installed.
+            void options;
+            return `${env} npm install --include=dev --include=optional --force --no-package-lock`;
         }
     }
 }
