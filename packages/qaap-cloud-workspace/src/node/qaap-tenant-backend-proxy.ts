@@ -432,13 +432,36 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
     }
 
     /** `Set-Cookie` a public preview response may carry (the preview host's capability cookie included). */
-    protected publicPreviewSetCookies(raw: string | string[] | undefined, route: QaapPreviewRoute): string[] | undefined {
+    protected publicPreviewSetCookies(
+        raw: string | string[] | undefined,
+        route: QaapPreviewRoute,
+        requestHeaders?: http.IncomingHttpHeaders,
+    ): string[] | undefined {
         const entries = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+        const isHttps = this.firstHeader(requestHeaders?.['x-forwarded-proto'])?.toLowerCase() === 'https';
+        const secureIsolatedPreview = route.kind === 'preview' && isHttps;
         const kept = route.kind === 'preview'
             ? entries.filter(entry => entry.startsWith(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=`)
                 || (filterQaapReservedSetCookies(entry, { isolatedHost: true }) ?? []).length > 0)
+                .map(entry => secureIsolatedPreview ? this.partitionPreviewConnectionCookie(entry) : entry)
             : filterQaapReservedSetCookies(entries) ?? [];
         return kept.length > 0 ? kept : undefined;
+    }
+
+    /** Keep the tenant app's token host-only while allowing it in an HTTPS cross-site preview iframe. */
+    protected partitionPreviewConnectionCookie(setCookie: string): string {
+        const [cookiePair, ...rawAttributes] = setCookie.split(';');
+        if (!cookiePair?.trim().startsWith('theia-connection-token=')) {
+            return setCookie;
+        }
+        const attributes = rawAttributes.map(attribute => attribute.trim()).filter(attribute => attribute.length > 0);
+        const kept = attributes.filter(attribute => !/^domain\s*=/i.test(attribute)
+            && !/^samesite\s*=/i.test(attribute)
+            && !/^secure$/i.test(attribute)
+            && !/^partitioned$/i.test(attribute)
+            && !/^httponly$/i.test(attribute));
+        kept.push('HttpOnly', 'Secure', 'SameSite=None', 'Partitioned');
+        return [cookiePair.trim(), ...kept].join('; ');
     }
 
     protected cookiePairs(raw: string | string[] | undefined): string[] {
@@ -846,7 +869,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 this.recordAdvertisedPreviewRoutes(response.headers[QAAP_PREVIEW_ROUTE_HEADER], tenantLogin);
             }
             const appSetCookies = publicRoute
-                ? this.publicPreviewSetCookies(response.headers['set-cookie'], publicRoute)
+                ? this.publicPreviewSetCookies(response.headers['set-cookie'], publicRoute, req.headers)
                 : previewTraffic ? filterQaapReservedSetCookies(response.headers['set-cookie']) : undefined;
             if (appSetCookies) {
                 responseHeaders['set-cookie'] = appSetCookies;

@@ -212,7 +212,7 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
             res.setHeader('Set-Cookie', [
                 `${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; Path=/; HttpOnly`,
                 `${QAAP_AUTH_SESSION_COOKIE}=evil; Path=/`,
-                'theia-connection-token=t; Path=/',
+                'theia-connection-token=t; Path=/; Domain=tenant.internal; SameSite=Strict; Expires=Wed, 21 Oct 2030 07:28:00 GMT',
                 'app=2; Path=/',
             ]);
             res.end('preview');
@@ -221,6 +221,7 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
         const host = `${ALICE_PREVIEW}.${BASE_DOMAIN}`;
         const response = await request('/index.html', {
             host,
+            'x-forwarded-proto': 'https',
             cookie: `${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; ${QAAP_AUTH_SESSION_COOKIE}=secret; app=1`,
         });
         expect(response.body).to.equal('preview');
@@ -228,7 +229,7 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
         // app's (a previewed Theia/Qaap app needs it for its Socket.IO), so it passes on a preview host.
         expect(response.headers['set-cookie']).to.deep.equal([
             `${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=cap; Path=/; HttpOnly`,
-            'theia-connection-token=t; Path=/',
+            'theia-connection-token=t; Path=/; Expires=Wed, 21 Oct 2030 07:28:00 GMT; HttpOnly; Secure; SameSite=None; Partitioned',
             'app=2; Path=/',
         ]);
         expect(seen[0].headers['x-forwarded-host']).to.equal(host);
