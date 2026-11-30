@@ -6,6 +6,7 @@ import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-contex
 import type { QaapAgentTaskPauseCause } from './qaap-agent-task-runner-streaming2';
 import { nls } from '@theia/core/lib/common/nls';
 import { localizeAgentTurnTimeoutMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import { stripAnsiEscapes } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
 import { OLLAMA_DEFAULT_HOST } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
 // Extracted from qaap-agent-task-runner.ts
 
@@ -200,7 +201,8 @@ export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, ta
 
 export function summarizeVerificationFailureExtracted(ctx: QaapAgentTaskRunnerContext, command: string, result: QaapGenericCommandResult): string {
         const timedOut = result.timedOut ? ' The command timed out.' : '';
-        const output = ctx.truncateHead(`${result.stdout}\n${result.stderr}`.trim(), 1000);
+        // The summary lands in the transcript's closing card: terminal colour codes would show as `\u001b[2m` garbage.
+        const output = ctx.truncateHead(stripAnsiEscapes(`${result.stdout}\n${result.stderr}`).trim(), 1000);
         return `${command} exited with code ${result.exitCode}.${timedOut}${output ? `\n${output}` : ''}`;
 }
 
