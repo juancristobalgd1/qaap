@@ -447,6 +447,7 @@ describe('inspectQaapHeadlessPage', () => {
             '/hola': '<!doctype html><html><body><h1>Hola</h1></body></html>',
             '/canvas': '<!doctype html><html><body><canvas width="100" height="50"></canvas></body></html>',
             '/hidden-image': '<!doctype html><html><body>   <img src="/missing.png" alt="" style="display:none">   </body></html>',
+            '/transparent': '<!doctype html><html><body style="opacity:0"><h1>Hola</h1></body></html>',
         };
         const server = http.createServer((request, response) => {
             response.writeHead(200, { 'Content-Type': 'text/html' });
@@ -472,6 +473,9 @@ describe('inspectQaapHeadlessPage', () => {
             const hidden = await inspectQaapHeadlessPage(page, `http://127.0.0.1:${port}/hidden-image`, 50);
             expect(hidden.status).to.equal('failed');
             expect(hidden.issues.some(issue => issue.includes('appears empty'))).to.equal(true);
+            const transparent = await inspectQaapHeadlessPage(page, `http://127.0.0.1:${port}/transparent`, 50);
+            expect(transparent.status).to.equal('failed');
+            expect(transparent.issues.some(issue => issue.includes('appears empty'))).to.equal(true);
         } finally {
             await browser.close();
             await new Promise<void>(resolve => server.close(() => resolve()));

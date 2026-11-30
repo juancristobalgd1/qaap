@@ -99,5 +99,16 @@ describe('validateQaapPreviewDocument', () => {
             const result = validateQaapPreviewDocument(document, { clientWidth: 1024 });
             expect(isEmpty(result)).to.equal(true);
         });
+
+        it('treats fully transparent content as empty even when it has a rendered box', () => {
+            document.body.innerHTML = '<h1>Hola</h1>';
+            document.body.setAttribute('style', 'opacity:0');
+            try {
+                const result = validateQaapPreviewDocument(document, { clientWidth: 1024 }, laidOut);
+                expect(isEmpty(result)).to.equal(true);
+            } finally {
+                document.body.removeAttribute('style');
+            }
+        });
     });
 });

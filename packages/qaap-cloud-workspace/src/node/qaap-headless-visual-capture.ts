@@ -406,10 +406,16 @@ const PAGE_SMOKE_CHECK = `(() => {
     const fatalIssues = [];
     const bodyText = (document.body && (document.body.innerText || document.body.textContent) || '').trim();
     const meaningfulSelector = 'h1, h2, h3, h4, h5, h6, img, svg, canvas, video, picture, button, input, textarea, select, iframe';
+    const isFullyTransparent = element => {
+        for (let current = element; current; current = current.parentElement) {
+            if (parseFloat(getComputedStyle(current).opacity) === 0) { return true; }
+        }
+        return false;
+    };
     const hasRenderedMeaningfulElement = () => {
         for (const element of document.querySelectorAll(meaningfulSelector)) {
             const style = getComputedStyle(element);
-            if (style.display === 'none' || style.visibility === 'hidden') { continue; }
+            if (style.display === 'none' || style.visibility === 'hidden' || isFullyTransparent(element)) { continue; }
             const rect = element.getBoundingClientRect();
             if (rect.width > 0 && rect.height > 0) { return true; }
         }

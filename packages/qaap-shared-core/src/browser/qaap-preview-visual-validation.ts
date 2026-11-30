@@ -84,8 +84,22 @@ export const readQaapPreviewRenderedSize: QaapPreviewElementSizeReader = (elemen
 const QAAP_PREVIEW_MEANINGFUL_ELEMENTS = 'h1, h2, h3, h4, h5, h6, img, svg, canvas, video, picture, button, input, textarea, select, iframe';
 
 /**
+ * True when the element or any ancestor up to and including <html> has computed opacity 0.
+ * Opacity is not inherited, so the ancestor walk is needed; it stops at the first match.
+ */
+function qaapPreviewIsFullyTransparent(element: Element, view: Window | null): boolean {
+    for (let current: Element | null = element; current; current = current.parentElement) {
+        if (Number.parseFloat(view?.getComputedStyle(current).opacity ?? '') === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * True when at least one meaningful element is rendered: non-zero width and height, not
- * `display:none` and not `visibility:hidden`. Stops at the first rendered match.
+ * `display:none`, not `visibility:hidden` and not fully transparent (opacity 0 on itself or an
+ * ancestor). Stops at the first rendered match.
  */
 export function qaapPreviewHasRenderedMeaningfulElement(
     doc: Document,
@@ -94,7 +108,7 @@ export function qaapPreviewHasRenderedMeaningfulElement(
     const view = doc.defaultView;
     for (const element of doc.querySelectorAll(QAAP_PREVIEW_MEANINGFUL_ELEMENTS)) {
         const style = view?.getComputedStyle(element);
-        if (style?.display === 'none' || style?.visibility === 'hidden') {
+        if (style?.display === 'none' || style?.visibility === 'hidden' || qaapPreviewIsFullyTransparent(element, view)) {
             continue;
         }
         const size = readSize(element);
