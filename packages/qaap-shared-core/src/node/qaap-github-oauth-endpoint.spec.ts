@@ -1184,7 +1184,11 @@ describe('QaapGithubOauthEndpoint.handleCreateLocalProject agent access', () => 
         expect(fs.statSync(target).isDirectory()).to.equal(true);
     });
 
-    it('keeps the project folder owner-only (0700) when it grants access', async () => {
+    it('keeps the project folder owner-only (0700) when it grants access', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            // Windows has no POSIX mode bits: statSync reports a synthetic 0o666/0o777 whatever was requested.
+            this.skip();
+        }
         const { endpoint } = createEndpoint(async () => undefined);
         await callCreate(endpoint, 'private-app', makeRes());
         const mode = fs.statSync(path.join(reposRoot, 'users', login, 'local', 'private-app')).mode & 0o777;
