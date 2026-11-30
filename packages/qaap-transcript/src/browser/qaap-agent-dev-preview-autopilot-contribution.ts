@@ -42,7 +42,7 @@ import { shouldCaptureSettledVisualTurn } from '@theia/qaap-shared-core/lib/comm
 import { isPreviewRootBootingInBootstrap } from './qaap-autopilot-boot-guard';
 import URI from '@theia/core/lib/common/uri';
 import { QaapPreviewReloadAfterTurnTracker } from '../common/qaap-preview-reload-after-turn';
-import { qaapPreviewDocumentHasLiveReload } from './qaap-preview-live-reload-detect';
+import { shouldReloadPreviewAfterTurn } from './qaap-preview-live-reload-detect';
 
 // A cold dev server can spend well over 10s compiling its first page on a loaded VPS, so give
 // the first reload → readyState poll a 30s budget rather than the original 10s.
@@ -137,7 +137,7 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
         } catch {
             return;
         }
-        if (!win || !doc || win.location.href === 'about:blank' || qaapPreviewDocumentHasLiveReload(doc, win)) {
+        if (!win || !doc || !shouldReloadPreviewAfterTurn(doc, win)) {
             return;
         }
         win.location.reload();

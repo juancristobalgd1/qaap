@@ -61,10 +61,72 @@ export function qaapPreviewDocumentIsProxyFailure(doc: Document): boolean {
     return QAAP_PREVIEW_PROXY_FAILURES.has(bodyText);
 }
 
-/** Fast same-origin DOM smoke check run immediately before screenshot capture. */
+/** Box size of a rendered element, as read from layout. */
+export interface QaapPreviewElementSize {
+    readonly width: number;
+    readonly height: number;
+}
+
+/** Reads the layout box of an element. Injectable so environments without layout (jsdom) can supply one. */
+export type QaapPreviewElementSizeReader = (element: Element) => QaapPreviewElementSize;
+
+/** Default reader: the element's rendered box from layout (zeros when nothing is laid out). */
+export const readQaapPreviewRenderedSize: QaapPreviewElementSizeReader = (element: Element): QaapPreviewElementSize => {
+    const rect = element.getBoundingClientRect();
+    return { width: rect.width, height: rect.height };
+};
+
+/**
+ * Elements that count as real content on a page with little text. Keep this selector identical to
+ * the one in PAGE_SMOKE_CHECK (packages/qaap-cloud-workspace/src/node/qaap-headless-visual-capture.ts),
+ * which runs the same rule inside the headless page.
+ */
+const QAAP_PREVIEW_MEANINGFUL_ELEMENTS = 'h1, h2, h3, h4, h5, h6, img, svg, canvas, video, picture, button, input, textarea, select, iframe';
+
+/**
+ * True when the element or any ancestor up to and including <html> has computed opacity 0.
+ * Opacity is not inherited, so the ancestor walk is needed; it stops at the first match.
+ */
+function qaapPreviewIsFullyTransparent(element: Element, view: Window | null): boolean {
+    for (let current: Element | null = element; current; current = current.parentElement) {
+        if (Number.parseFloat(view?.getComputedStyle(current).opacity ?? '') === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * True when at least one meaningful element is rendered: non-zero width and height, not
+ * `display:none`, not `visibility:hidden` and not fully transparent (opacity 0 on itself or an
+ * ancestor). Stops at the first rendered match.
+ */
+export function qaapPreviewHasRenderedMeaningfulElement(
+    doc: Document,
+    readSize: QaapPreviewElementSizeReader = readQaapPreviewRenderedSize,
+): boolean {
+    const view = doc.defaultView;
+    for (const element of doc.querySelectorAll(QAAP_PREVIEW_MEANINGFUL_ELEMENTS)) {
+        const style = view?.getComputedStyle(element);
+        if (style?.display === 'none' || style?.visibility === 'hidden' || qaapPreviewIsFullyTransparent(element, view)) {
+            continue;
+        }
+        const size = readSize(element);
+        if (size.width > 0 && size.height > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Fast same-origin DOM smoke check run immediately before screenshot capture. `readSize` only
+ * matters for the empty-page rule: without layout every element reads as unrendered.
+ */
 export function validateQaapPreviewDocument(
     doc: Document,
     frame: Pick<HTMLIFrameElement, 'clientWidth'>,
+    readSize: QaapPreviewElementSizeReader = readQaapPreviewRenderedSize,
 ): QaapPreviewVisualValidationResult {
     const issues: string[] = [];
     const fatalIssues: string[] = [];
@@ -75,7 +137,7 @@ export function validateQaapPreviewDocument(
             'Qaap rendered a preview proxy failure instead of the project application.',
         ));
     }
-    if (bodyText.length < 20) {
+    if (bodyText.length < 20 && !qaapPreviewHasRenderedMeaningfulElement(doc, readSize)) {
         fatalIssues.push(nls.localize(
             'qaap/visualVerification/emptyPage',
             'The page appears empty or contains very little visible text.',
