@@ -767,7 +767,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 try {
                     const worktree = await this.worktrees.create(cwd, ownerLogin, isolation === 'worktree' ? {
                         ref: baseRef,
-                        token: ctx.kind === 'authenticated' ? ctx.session.accessToken : undefined,
+                        token: ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined,
                     } : undefined);
                     baseCwd = cwd;
                     cwd = worktree.worktreePath;
