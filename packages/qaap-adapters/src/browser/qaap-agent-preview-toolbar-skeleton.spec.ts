@@ -120,18 +120,19 @@ describe('qaap-agent-preview-toolbar-skeleton', () => {
         expect(skeleton.buttons).to.deep.equal(real.buttons);
     });
 
-    it('orders the controls Back, Forward, URL field, Maximize, Edit, overflow', () => {
+    it('orders the controls Back, Forward, URL field, version label, Maximize, Edit, overflow', () => {
         const toolbar = mountSkeleton();
         const children = Array.from(toolbar.children);
-        expect(children.map(child => child.tagName)).to.deep.equal(['BUTTON', 'BUTTON', 'DIV', 'DIV', 'BUTTON']);
+        expect(children.map(child => child.tagName)).to.deep.equal(['BUTTON', 'BUTTON', 'DIV', 'SPAN', 'DIV', 'BUTTON']);
         const urlField = children[2];
         expect(urlField.classList.contains('theia-mini-browser-url-field')).to.equal(true);
-        const workbench = children[3];
+        expect(children[3].classList.contains('qaap-preview-version-label')).to.equal(true);
+        const workbench = children[4];
         expect(workbench.classList.contains('theia-mini-browser-workbench-controls')).to.equal(true);
         const workbenchButtons = Array.from(workbench.querySelectorAll('button'));
         expect(workbenchButtons.map(button => button.classList.contains('qaap-preview-maximize-button') || button.classList.contains('qaap-preview-edit-button')))
             .to.deep.equal([true, true]);
-        expect(children[4].classList.contains('qaap-agent-preview-toolbar-overflow')).to.equal(true);
+        expect(children[5].classList.contains('qaap-agent-preview-toolbar-overflow')).to.equal(true);
         expect(urlField.querySelector('.theia-mini-browser-open')).to.not.equal(null);
     });
 

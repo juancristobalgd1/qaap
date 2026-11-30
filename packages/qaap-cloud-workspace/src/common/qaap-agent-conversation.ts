@@ -612,6 +612,8 @@ export interface QaapCreateAgentConversationRequest {
     readonly parallelBaseCwd?: string;
     /** Defaults to `'auto'`. The server auto-isolated the thread when it was not `'worktree'` yet the result has a {@link worktreeBranch}. */
     readonly isolation?: QaapAgentConversationIsolation;
+    /** A remote branch name, explicit local ref, or full commit ID for an isolated task. Defaults to the remote HEAD. */
+    readonly baseRef?: string;
     /**
      * `true` lets a task share a working tree that already has uncommitted changes. Without it the
      * server answers 409 `dirty_workspace` for a shared-tree create in a dirty repository.

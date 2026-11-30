@@ -38,7 +38,7 @@ describe('QaapConversationWorktreeService.apply', function (): void {
                     args: ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args],
                 }),
                 prepareTenantIsolation: () => undefined,
-                provisionTenantDir: () => undefined,
+                provisionTenantDir: (_cwd: string, target: string) => fs.mkdirSync(target, { recursive: true }),
             },
         });
         return service;
@@ -93,6 +93,88 @@ describe('QaapConversationWorktreeService.apply', function (): void {
         expect(git(baseRepo, 'branch', '--list', branch)).to.contain('abcd1234');
         expect(worktreeCount()).to.equal(2);
     };
+
+    it('creates a fresh task at remote HEAD while preserving the source checkout and existing task edits', async () => {
+        const remote = path.join(scratch, 'remote.git');
+        git(scratch, 'init', '--bare', '-q', '-b', 'release', remote);
+        git(baseRepo, 'remote', 'add', 'origin', remote);
+        git(baseRepo, 'push', '-q', 'origin', 'HEAD:refs/heads/release');
+        git(baseRepo, 'fetch', '-q', 'origin');
+        const stale = head();
+        git(baseRepo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release');
+        const writer = path.join(scratch, 'writer');
+        git(scratch, 'clone', '-q', remote, writer);
+        fs.writeFileSync(path.join(writer, 'remote.txt'), 'updated remotely\n');
+        git(writer, 'add', 'remote.txt');
+        git(writer, 'commit', '-qm', 'remote update');
+        git(writer, 'push', '-q', 'origin', 'HEAD');
+        const remoteHead = git(writer, 'rev-parse', 'HEAD').trim();
+
+        fs.writeFileSync(path.join(baseRepo, 'README.md'), 'local uncommitted edit\n');
+        const service = Object.assign(buildService(), {
+            tenantWorktreePath: (_owner: string, slug: string) => path.join(scratch, 'task-worktrees', slug),
+        });
+        const task = await service.create(baseRepo, undefined, {});
+
+        expect(git(task.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(remoteHead);
+        expect(read(path.join(task.worktreePath, 'README.md'))).to.equal('hi\n');
+        expect(read(path.join(baseRepo, 'README.md'))).to.equal('local uncommitted edit\n');
+        expect(read(path.join(worktreePath, 'fork.txt'))).to.equal('from fork\n');
+        expect(head()).to.equal(stale);
+        expect(git(baseRepo, 'for-each-ref', 'refs/qaap/task-base')).to.equal('');
+    });
+
+    it('uses a selected remote branch or an explicit local base and surfaces a failed refresh', async () => {
+        const remote = path.join(scratch, 'remote.git');
+        git(scratch, 'init', '--bare', '-q', '-b', 'main', remote);
+        git(baseRepo, 'remote', 'add', 'origin', remote);
+        git(baseRepo, 'branch', 'local-base');
+        const localBase = head();
+        git(baseRepo, 'commit', '--allow-empty', '-qm', 'selected branch commit');
+        git(baseRepo, 'push', '-q', 'origin', 'HEAD:refs/heads/feature/selected');
+        const remoteBase = head();
+        const service = Object.assign(buildService(), {
+            tenantWorktreePath: (_owner: string, slug: string) => path.join(scratch, 'task-worktrees', slug),
+        });
+
+        const selected = await service.create(baseRepo, undefined, { ref: 'feature/selected' });
+        expect(git(selected.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(remoteBase);
+
+        fs.rmSync(remote, { recursive: true, force: true });
+        const failed = await Promise.allSettled([service.create(baseRepo, undefined, { ref: 'feature/selected' })]);
+        expect(failed[0]).to.include({ status: 'rejected' });
+        if (failed[0].status === 'rejected') {
+            expect(failed[0].reason.message).to.include('Could not resolve the latest task base');
+        }
+
+        const local = await service.create(baseRepo, undefined, { ref: 'refs/heads/local-base' });
+        expect(git(local.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(localBase);
+    });
+
+    it('starts a task from local HEAD when no base is selected and the remote fetch fails', async () => {
+        const remote = path.join(scratch, 'remote.git');
+        git(scratch, 'init', '--bare', '-q', '-b', 'main', remote);
+        git(baseRepo, 'remote', 'add', 'origin', remote);
+        git(baseRepo, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+        git(baseRepo, 'fetch', '-q', 'origin');
+        git(baseRepo, 'commit', '--allow-empty', '-qm', 'unpushed local commit');
+        const localHead = head();
+        fs.rmSync(remote, { recursive: true, force: true });
+        const service = Object.assign(buildService(), {
+            tenantWorktreePath: (_owner: string, slug: string) => path.join(scratch, 'task-worktrees', slug),
+        });
+        const task = await service.create(baseRepo, undefined, {});
+        expect(git(task.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(localHead);
+        expect(git(baseRepo, 'for-each-ref', 'refs/qaap/task-base')).to.equal('');
+    });
+
+    it('uses committed local HEAD for a project without a remote', async () => {
+        const service = Object.assign(buildService(), {
+            tenantWorktreePath: (_owner: string, slug: string) => path.join(scratch, 'task-worktrees', slug),
+        });
+        const local = await service.create(baseRepo, undefined, {});
+        expect(git(local.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(head());
+    });
 
     it('merge lands the fork on the checked-out branch through an integration worktree and deletes the worktree branch', async () => {
         const result = await merge();
@@ -254,5 +336,90 @@ describe('QaapConversationWorktreeService.removeForDeletedConversation', functio
         expect(fs.existsSync(outside)).to.equal(true);
         expect(fs.existsSync(baseRepo)).to.equal(true);
         expect(fs.existsSync(inside)).to.equal(true);
+    });
+});
+
+describe('QaapConversationWorktreeService.previewVersion', function (): void {
+    this.timeout(20_000);
+
+    let scratch: string;
+    const git = (cwd: string, ...args: string[]): string =>
+        execFileSync('git', ['-C', cwd, ...args], {
+            encoding: 'utf8',
+            env: {
+                ...process.env,
+                GIT_AUTHOR_NAME: 'version-spec', GIT_AUTHOR_EMAIL: 'version@spec',
+                GIT_COMMITTER_NAME: 'version-spec', GIT_COMMITTER_EMAIL: 'version@spec',
+            },
+        });
+
+    const buildService = (): QaapConversationWorktreeService => {
+        const service = Object.create(QaapConversationWorktreeService.prototype) as QaapConversationWorktreeService;
+        Object.assign(service, {
+            tenantSpawn: {
+                wrapGitForTenant: (cwd: string, args: readonly string[]) => ({
+                    file: 'git',
+                    args: ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args],
+                }),
+                prepareTenantIsolation: () => undefined,
+            },
+        });
+        return service;
+    };
+
+    beforeEach(() => {
+        scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-version-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    it('reports the checked-out branch and how many default-branch commits it is behind', async () => {
+        const remote = path.join(scratch, 'remote.git');
+        const baseRepo = path.join(scratch, 'base');
+        const writer = path.join(scratch, 'writer');
+        git(scratch, 'init', '--bare', '-q', '-b', 'master', remote);
+        fs.mkdirSync(baseRepo, { recursive: true });
+        git(baseRepo, 'init', '-q', '-b', 'main');
+        fs.writeFileSync(path.join(baseRepo, 'README.md'), 'hi\n');
+        git(baseRepo, 'add', '.');
+        git(baseRepo, 'commit', '-qm', 'init');
+        git(baseRepo, 'remote', 'add', 'origin', remote);
+        git(baseRepo, 'push', '-q', 'origin', 'HEAD:refs/heads/master');
+        git(baseRepo, 'checkout', '-q', '-b', 'old');
+        const oldHead = git(baseRepo, 'rev-parse', 'HEAD').trim();
+        git(scratch, 'clone', '-q', remote, writer);
+        for (let index = 1; index <= 3; index++) {
+            fs.writeFileSync(path.join(writer, `remote-${index}.txt`), `${index}\n`);
+            git(writer, 'add', '.');
+            git(writer, 'commit', '-qm', `remote ${index}`);
+        }
+        git(writer, 'push', '-q', 'origin', 'HEAD:refs/heads/master');
+        git(baseRepo, 'fetch', '-q', 'origin');
+
+        const version = await buildService().previewVersion(baseRepo);
+        expect(version).to.deep.equal({
+            branch: 'old',
+            revision: oldHead,
+            source: 'workspace',
+            defaultBranch: 'master',
+            behindBy: 3,
+        });
+    });
+
+    it('omits the default-branch fields when the project has no remote', async () => {
+        const baseRepo = path.join(scratch, 'base');
+        fs.mkdirSync(baseRepo, { recursive: true });
+        git(baseRepo, 'init', '-q', '-b', 'main');
+        fs.writeFileSync(path.join(baseRepo, 'README.md'), 'hi\n');
+        git(baseRepo, 'add', '.');
+        git(baseRepo, 'commit', '-qm', 'init');
+        const revision = git(baseRepo, 'rev-parse', 'HEAD').trim();
+
+        const version = await buildService().previewVersion(baseRepo);
+        expect(version).to.deep.equal({ branch: 'main', revision, source: 'workspace' });
+        expect(version).to.not.have.property('defaultBranch');
+        expect(version).to.not.have.property('behindBy');
     });
 });

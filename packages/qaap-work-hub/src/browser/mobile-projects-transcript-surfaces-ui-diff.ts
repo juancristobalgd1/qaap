@@ -78,6 +78,7 @@ export async function requestTranscriptPreviewExtracted(ctx: MobileProjectsTrans
                     refreshPreviewComposer();
                     return;
                 }
+                ctx.host.transcriptEmbeddedPreview?.setVersion(state.version);
                 if (state.status === 'ready' && state.url) {
                     if (options?.revealPreviewTab) {
                         revealPreviewTab();

@@ -15,6 +15,7 @@ import { normalizeMiniBrowserOpenUrl } from '@theia/mini-browser/lib/browser/min
 import { QaapAgentPreviewChromeStyle as Style } from './qaap-agent-preview-chrome-style';
 import { isQaapPreviewNavigableUrl, qaapPreviewWebSearchUrl, resolveQaapPreviewAddressInput } from './qaap-preview-address-input';
 import { QaapPreviewBlockedFrameGuard } from './qaap-preview-blocked-frame-guard';
+import { QaapPreviewVersionLabelSource, renderQaapPreviewVersionLabel } from './qaap-preview-version-label';
 import {
     QAAP_DEV_PREVIEW_PATH_PREFIX,
     QAAP_IDENTITY_PREVIEW_PATH_PREFIX,
@@ -527,6 +528,8 @@ export interface EmbeddedAgentPreviewChrome extends Disposable {
     readonly frame: HTMLIFrameElement;
     readonly controller: QaapAgentPreviewChromeController;
     setUrl(url: string): void;
+    /** Shows the revision the preview runs in the toolbar; `undefined` hides the label. */
+    setVersion(version: QaapPreviewVersionLabelSource | undefined): void;
     /** URL actually loaded in the frame — never the (possibly half-typed) URL field value. */
     getCurrentUrl(): string;
     /** True while the URL field is focused or holds an uncommitted user edit (survives transient blur). */
@@ -563,6 +566,10 @@ export function mountEmbeddedAgentPreviewChrome(
 
     const urlField = document.createElement('div');
     urlField.className = 'theia-mini-browser-url-field';
+
+    const versionLabel = document.createElement('span');
+    versionLabel.className = 'qaap-preview-version-label';
+    renderQaapPreviewVersionLabel(versionLabel, undefined);
 
     const urlInput = document.createElement('input');
     urlInput.type = 'text';
@@ -649,8 +656,8 @@ export function mountEmbeddedAgentPreviewChrome(
 
     // Parent workbench under chrome before mounting annotate toolbar — otherwise
     // ensureAnnotateToolbar cannot resolve `.qaap-agent-preview-embedded-toolbar`.
-    // Order: Back, Forward, URL field, Edit, Overflow.
-    toolbar.append(backBtn, forwardBtn, urlField, workbench);
+    // Order: Back, Forward, URL field, version label, Edit, Overflow.
+    toolbar.append(backBtn, forwardBtn, urlField, versionLabel, workbench);
     root.append(toolbar, body);
 
     if (surfaceHandle) {
@@ -1109,6 +1116,9 @@ export function mountEmbeddedAgentPreviewChrome(
         controller,
         setUrl: (url: string) => {
             navigateInternal(url, undefined, 'programmatic');
+        },
+        setVersion: (version: QaapPreviewVersionLabelSource | undefined) => {
+            renderQaapPreviewVersionLabel(versionLabel, version);
         },
         getCurrentUrl: () => currentUrl,
         hasUnsavedUrlDraft: () => urlDraftDirty || document.activeElement === urlInput,

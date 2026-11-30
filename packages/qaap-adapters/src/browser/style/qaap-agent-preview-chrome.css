@@ -501,6 +501,29 @@ body.qaap-mod-history-resizing * {
   pointer-events: auto;
 }
 
+/* Branch / revision the preview runs, beside the URL field. Never pushes the toolbar buttons off-screen. */
+.qaap-preview-version-label {
+  flex: 0 1 auto;
+  max-width: 40%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  align-self: center;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.qaap-preview-version-label[hidden] {
+  display: none;
+}
+
+.qaap-preview-version-label .theia-mod-behind {
+  color: var(--theia-notificationsWarningIcon-foreground);
+  font-weight: 600;
+}
+
 .qaap-agent-preview-embedded-body {
   flex: 1 1 auto;
   min-height: 0;

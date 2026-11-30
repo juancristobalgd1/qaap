@@ -719,8 +719,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         let claimedRepo: string | undefined;
         let settleText: ((conv: { id: string } | undefined) => void) | undefined;
         try {
+            const baseRef = typeof body.baseRef === 'string' ? body.baseRef.trim() || undefined : undefined;
             const textKey = typeof body.message === 'string' && body.message.trim()
-                ? `${ownerLogin ?? '_'}\u0000${resolvedCwd.cwd}\u0000${body.message.trim()}`
+                ? `${ownerLogin ?? '_'}\u0000${resolvedCwd.cwd}\u0000${baseRef ?? ''}\u0000${body.message.trim()}`
                 : undefined;
             if (textKey) {
                 const recent = this.recentTextCreates.get(textKey);
@@ -740,7 +741,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             let baseCwd: string | undefined;
             let worktreeBranch: string | undefined;
             const repoKey = this.repoKey(cwd);
-            let isolation = this.resolveIsolation(body);
+            let isolation = baseRef ? 'worktree' : this.resolveIsolation(body);
             const isolationMode = resolveTaskIsolationMode();
             if (isolation === 'auto' && isolationMode === 'worktree') {
                 isolation = 'worktree';
@@ -764,7 +765,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             if (isolation === 'worktree' || (isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
                 try {
-                    const worktree = await this.worktrees.create(cwd, ownerLogin);
+                    const worktree = await this.worktrees.create(cwd, ownerLogin, isolation === 'worktree' ? {
+                        ref: baseRef,
+                        token: ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined,
+                    } : undefined);
                     baseCwd = cwd;
                     cwd = worktree.worktreePath;
                     worktreeBranch = worktree.branch;
