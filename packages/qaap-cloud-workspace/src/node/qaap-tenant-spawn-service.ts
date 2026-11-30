@@ -1569,10 +1569,13 @@ export class QaapTenantSpawnService {
      * In container isolation mode (QAAP_CLOUD_MODE=docker), delegates interactive PTY to
      * `docker exec -it` inside the tenant's dedicated worker container.
      */
-    wrapShellForTenant(cwd: string, file: string, args: readonly string[], environment?: NodeJS.ProcessEnv): { file: string; args: string[] } {
+    wrapShellForTenant(cwd: string, file: string, args: readonly string[], environment?: NodeJS.ProcessEnv,
+        options?: { readonly placement?: 'tenant' }): { file: string; args: string[] } {
         cwd = this.canonicalizeCwd(cwd);
         this.enforceIsolationPolicy();
-        const sandbox = this.taskSandboxFor(cwd);
+        // `placement: 'tenant'` keeps the terminal out of a live task sandbox (the sandbox is destroyed
+        // after linger and would take a preview dev server or install with it).
+        const sandbox = options?.placement === 'tenant' ? undefined : this.taskSandboxFor(cwd);
         if (sandbox) {
             // A terminal in a sandboxed worktree joins that task's sandbox: same processes, same ports.
             return this.taskSandbox!.wrapInteractive(sandbox, cwd, file, args, environment);

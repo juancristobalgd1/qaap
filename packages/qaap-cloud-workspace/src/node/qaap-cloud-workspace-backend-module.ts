@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import { takeQaapTerminalPlacement } from './qaap-terminal-placement';
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { EnvironmentUtils } from '@theia/core/lib/node/environment-utils';
 import { ConnectionContainerModule } from '@theia/core/lib/node/messaging/connection-container-module';
@@ -571,6 +572,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
         };
         const originalCreate = server.create.bind(server);
         server.create = async (options: IShellTerminalServerOptions) => {
+            // Placement is a backend control input: take it out of the env before anything copies the
+            // env, so it never reaches the shell. Only the exact value `tenant` is honoured.
+            const requestedPlacement = takeQaapTerminalPlacement(options.env);
             // S2: the rootURI comes from the browser and decides which tenant the shell runs as
             // (uid / worker container below). In hosted mode (tenant backends included) it must
             // belong to the caller.
@@ -632,7 +636,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
             // Await the same lifecycle gate used by agents so a terminal is also a valid cold-start
             // entry point after the reaper stopped or destroyed the worker.
             await tenantSpawn.prepareTenantIsolationAsync(cwd);
-            const wrapped = tenantSpawn.wrapShellForTenant(cwd, shell, shellArgs, tenantEnvironment);
+            const wrapped = tenantSpawn.wrapShellForTenant(cwd, shell, shellArgs, tenantEnvironment,
+                requestedPlacement === 'tenant' ? { placement: 'tenant' } : undefined);
             options.shell = wrapped.file;
             options.args = wrapped.args;
             const homeOverlay = tenantSpawn.tenantHomeEnvOverlay(cwd);
