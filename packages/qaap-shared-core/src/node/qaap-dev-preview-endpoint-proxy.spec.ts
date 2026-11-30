@@ -121,13 +121,7 @@ describe('QaapDevPreviewEndpoint proxy transport', () => {
         before(async () => {
             upstream = http.createServer((req, res) => upstreamHandler(req, res));
             front = http.createServer((req, res) => {
-                // Minimal express surface forwardHttp touches on the outgoing response.
-                const outgoing: object = Object.assign(res, {
-                    status(code: number): unknown { res.statusCode = code; return outgoing; },
-                    type(value: string): unknown { res.setHeader('content-type', value); return outgoing; },
-                    send(value: string): unknown { res.end(value); return outgoing; },
-                });
-                void endpoint.forwardHttp(req as unknown as Request, outgoing as unknown as Response, upstreamPort, req.url ?? '/', frontPrefix);
+                void endpoint.forwardHttp(req as unknown as Request, res as unknown as Response, upstreamPort, req.url ?? '/', frontPrefix);
             });
             await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
             await new Promise<void>(resolve => front.listen(0, '127.0.0.1', resolve));
