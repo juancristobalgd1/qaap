@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { Application, Request, Response } from '@theia/core/shared/express';
+import { Application, Request, Response, json } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import {
     QaapGithubAuthGuard,
@@ -28,6 +28,23 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
         app.get(QAAP_AGENT_APPROVAL_API_PATH, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleList(req, res)));
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve`, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleApprove(req, res)));
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/reject`, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleReject(req, res)));
+        // Answers are short (labels plus at most a few thousand characters of free text).
+        app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/answer`, json({ limit: '16kb' }),
+            QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleAnswer(req, res)));
+    }
+
+    protected async handleAnswer(req: Request, res: Response): Promise<void> {
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        try {
+            const answers = (req.body as { answers?: unknown } | undefined)?.answers;
+            const result = await this.store.answer(ctx, req.params.id, Array.isArray(answers) ? answers : undefined);
+            res.status(result.ok ? 200 : result.expired ? 409 : 400).json(result);
+        } catch (error) {
+            res.status(500).json({ ok: false, error: this.errorMessage(error) });
+        }
     }
 
     protected async handleList(req: Request, res: Response): Promise<void> {

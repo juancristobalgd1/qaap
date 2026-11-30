@@ -47,6 +47,8 @@ export interface QaapPreviewProcessSnapshot {
     /** Timestamps (ms) of automatic restarts within the current window. */
     readonly autoRestartAt: number[];
     readonly processId?: number;
+    /** True while the supervised child is being stopped on purpose (SIGTERM sent, exit not yet reported). */
+    readonly stopRequested?: boolean;
     /** Argv the child was started with (after package-manager resolution, before any sandbox wrapping). */
     readonly launch?: { readonly command: string; readonly args: readonly string[] };
 }

@@ -18,6 +18,7 @@ import {
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
+import type { QaapAgentQuestionAnswer } from '../common/qaap-agent-question';
 
 interface ParsedApprovalId {
     readonly conversationId: string;
@@ -139,6 +140,31 @@ export class QaapAgentApprovalStore {
             };
         }
         return { ok: true };
+    }
+
+    /**
+     * Answer an agent's question card. Same ownership rules as {@link respond}; the answers are
+     * validated by the runner against the harness's own tool input, never against client data.
+     */
+    async answer(ctx: QaapGithubAuthContext, id: string, answers: readonly unknown[] | undefined): Promise<QaapAgentApprovalActionResponse> {
+        const parsed = this.parseApprovalId(id);
+        if (!parsed || parsed.kind !== 'tool') {
+            return { ok: false, error: 'Invalid question id.' };
+        }
+        const conv = this.conversationStore.get(parsed.conversationId);
+        if (!conv || !this.auth.ownsWorkspacePath(ctx, conv.cwd)) {
+            return { ok: false, error: 'Conversation not found.' };
+        }
+        const taskId = this.conversationStore.getActiveTaskIdForConversation(parsed.conversationId);
+        if (!taskId) {
+            return { ok: false, expired: true, error: 'This question is no longer waiting for an answer.' };
+        }
+        const task = await this.taskRunner.detail(taskId);
+        if (!task || task.state !== 'running') {
+            return { ok: false, expired: true, error: 'This question is no longer waiting for an answer.' };
+        }
+        const result = this.taskRunner.respondToAgentQuestion(taskId, parsed.toolUseId, answers as readonly QaapAgentQuestionAnswer[] | undefined);
+        return result.ok ? { ok: true } : { ok: false, error: result.error, ...(result.expired ? { expired: true } : {}) };
     }
 
     protected parseApprovalId(id: string): ParsedApprovalId | undefined {

@@ -34,15 +34,28 @@ const UNAVAILABLE_SKILL_NAMES = new Set([
     'code-guide',
 ]);
 
-export function buildAgentDirectExecutionPromptBlock(): string {
+export function buildAgentDirectExecutionPromptBlock(options: { readonly agentQuestions?: boolean } = {}): string {
+    const questionLines = options.agentQuestions
+        ? [
+            'AskUserQuestion IS available in this turn: the user sees your question as a card and answers it while you wait.',
+            'Use it only for a decision that is genuinely the user\'s and that you cannot settle from the request, the code or a sensible default'
+                + ' (e.g. choosing between products, a destructive or costly step, an ambiguous requirement). Ask once, with 2-4 concrete options,'
+                + ' the recommended one first and labelled "(Recommended)". Never ask for secrets, tokens or passwords, and never ask to confirm'
+                + ' something you can verify yourself. If the answer is a denial (no response or dismissed), proceed with your best judgment and state the assumption.',
+        ]
+        : [
+            'Never call AskUserQuestion — there is no interactive question UI mid-turn. Make reasonable assumptions from the user prompt and continue.',
+        ];
     return [
         SUBAGENT_POLICY_MARKER,
         'QAIQ is a Claude Code / OpenClaude CLI on the VPS — not the in-browser Theia Coder agent.',
         'Never use Theia Coder functions (~{getFileContent}, ~{runTask}, qaap_bootstrap_*, launch configs, IDE skills, or MCP bridges).',
-        'Qaap runs a single headless conversation — Task subagents, Skill, and AskUserQuestion are not available.',
+        options.agentQuestions
+            ? 'Qaap runs a single headless conversation — Task subagents and Skill are not available.'
+            : 'Qaap runs a single headless conversation — Task subagents, Skill, and AskUserQuestion are not available.',
         'The Agent tool IS available but ONLY with subagent_type="verification" — use it to verify non-trivial work (3+ file edits, backend/API changes) before reporting completion. Never call Agent with any other subagent_type (web-dev, react-debug, explore, claude-code-guide, etc.) — they are not available.',
         'Never call Skill to load skill packs (claude-code-guide, cursor-guide, etc.) — they are not mounted in VPS runs.',
-        'Never call AskUserQuestion — there is no interactive question UI mid-turn. Make reasonable assumptions from the user prompt and continue.',
+        ...questionLines,
         'Do the work directly with Read, Grep, Glob, Write, Edit, and one-shot Bash instead of delegating.',
     ].join('\n');
 }

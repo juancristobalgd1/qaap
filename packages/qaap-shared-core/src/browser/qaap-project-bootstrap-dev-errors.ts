@@ -20,6 +20,9 @@ const SYSTEM_BINARIES: ReadonlySet<string> = new Set([
     'python', 'python3', 'pip', 'pip3', 'uv', 'poetry', 'docker', 'docker-compose', 'podman', 'make', 'cmake',
     'go', 'cargo', 'rustc', 'java', 'javac', 'mvn', 'gradle', 'ruby', 'gem', 'bundle', 'php', 'composer',
     'dotnet', 'deno', 'curl', 'wget', 'gcc', 'g++', 'cc', 'clang', 'psql', 'mysql', 'redis-server', 'sqlite3',
+    // Native-module toolchain: node-gyp shells out to these while installing (`pkg-config: not
+    // found` from a binding.gyp), so a reinstall hits the same wall every time.
+    'pkg-config', 'pkgconf', 'c++', 'clang++', 'ld', 'ar', 'libtool', 'autoconf', 'automake', 'ninja',
 ]);
 
 /** Dev/install output that usually means dependencies were not installed (or only production deps). */

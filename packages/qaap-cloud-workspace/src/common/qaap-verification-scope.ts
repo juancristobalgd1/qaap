@@ -109,6 +109,19 @@ export function isPerFileVerificationScript(command: string): boolean {
         || TSC_COMMAND_PATTERN.test(script);
 }
 
+/** Test-runner script names (`test`, `test:unit`, `e2e`, `spec`…). */
+const TEST_SCRIPT_PATTERN = /(?:^|[:\-_])(?:test|tests|spec|specs|e2e)(?:$|[:\-_])/i;
+
+/**
+ * Scripts whose failure is worth one identical rerun before blaming the task: test suites can be
+ * flaky (a timing-bound test at its timeout), while typecheck, build and lint are deterministic and
+ * a rerun would only cost time.
+ */
+export function isRerunnableVerificationScript(command: string): boolean {
+    const scriptName = command.replace(/^npm run\s+/, '').trim().split(/\s+/)[0];
+    return TEST_SCRIPT_PATTERN.test(scriptName);
+}
+
 const SOURCE_PATH_PATTERN = /[\w@.\-/\\]+\.(?:[cm]?[jt]sx?|vue|svelte|astro|css|scss|sass|less|html|json|md|mdx|ya?ml|py|go|rs)\b/g;
 
 /**

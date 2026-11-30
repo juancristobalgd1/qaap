@@ -22,7 +22,7 @@ const GREEN = { exitCode: 0, stdout: '', stderr: '', timedOut: false };
 
 describe('qaap agent task verification reuse of passing scripts', () => {
 
-    /** Fails `test` on the first run only; records the scripts each verification run actually executed. */
+    /** Fails `build` (deterministic, so never rerun for flakiness) on the first run only; records the scripts each verification run actually executed. */
     function harness(options: { fingerprint?: boolean; fixChangesWorktree: boolean }): {
         runs: string[][];
         deps: VerifySuccessfulAgentTaskDeps;
@@ -32,12 +32,12 @@ describe('qaap agent task verification reuse of passing scripts', () => {
         const deps: VerifySuccessfulAgentTaskDeps = {
             buildChildEnv: () => ({}),
             hasEditedFilesForVerification: async () => true,
-            resolveVerificationScriptsForCwd: async () => ['compile', 'test'],
+            resolveVerificationScriptsForCwd: async () => ['compile', 'build'],
             isTaskStillRunning: () => true,
             runVerificationScripts: async (_task, _env, scripts) => {
                 runs.push([...scripts]);
                 if (runs.length === 1) {
-                    return { command: 'npm run test', result: RED };
+                    return { command: 'npm run build', result: RED };
                 }
                 return undefined;
             },
@@ -59,20 +59,20 @@ describe('qaap agent task verification reuse of passing scripts', () => {
         const { runs, deps } = harness({ fixChangesWorktree: false });
         const result = await verifySuccessfulAgentTask(TASK, deps);
         expect(result?.status).to.equal('passed');
-        expect(runs).to.deep.equal([['compile', 'test'], ['test']]);
+        expect(runs).to.deep.equal([['compile', 'build'], ['build']]);
     });
 
     it('reruns every script once the fix turn changed the worktree', async () => {
         const { runs, deps } = harness({ fixChangesWorktree: true });
         const result = await verifySuccessfulAgentTask(TASK, deps);
         expect(result?.status).to.equal('passed');
-        expect(runs).to.deep.equal([['compile', 'test'], ['compile', 'test']]);
+        expect(runs).to.deep.equal([['compile', 'build'], ['compile', 'build']]);
     });
 
     it('reruns every script when the worktree fingerprint is unavailable', async () => {
         const { runs, deps } = harness({ fingerprint: false, fixChangesWorktree: false });
         const result = await verifySuccessfulAgentTask(TASK, deps);
         expect(result?.status).to.equal('passed');
-        expect(runs).to.deep.equal([['compile', 'test'], ['compile', 'test']]);
+        expect(runs).to.deep.equal([['compile', 'build'], ['compile', 'build']]);
     });
 });

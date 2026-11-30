@@ -210,6 +210,7 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.theia-mobile-skills-attach-scroll',
     '.theia-mobile-projects-sticky-composer-attach-menu-body',
     '.theia-qaap-approval-policy-sheet-list',
+    '.theia-mobile-agent-question-body',
     '.theia-mobile-sticky-composer-tools-host',
     '.theia-mobile-projects-sticky-composer-context-files.theia-mod-attachments',
     '.theia-mobile-sticky-composer-changed-files-list',
