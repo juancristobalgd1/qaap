@@ -26,6 +26,7 @@ import { PREVIEW_RESERVATION_START_GRACE_MS, canonicalizeQaapPreviewRoot } from 
 import { classifyQaapPreviewProbeState, probeQaapPreviewPidLiveness, releaseStoppedPreviewExtracted } from './qaap-dev-preview-process-liveness';
 import { PREVIEW_REAPER_INTERVAL_MS } from './qaap-dev-preview-endpoint';
 import type { QaapDevPreviewEndpointContext } from './qaap-dev-preview-endpoint-context';
+import { qaapPreviewExitOf } from './qaap-preview-exit-registry';
 import { resolveListenerInRootExtracted } from './qaap-dev-preview-endpoint-render';
 
 /** Longest gap between two `[qaap-preview] current claim` logs for an unchanged claim. */
@@ -269,10 +270,14 @@ export async function reapStoppedPreviewsExtracted(ctx: QaapDevPreviewEndpointCo
                 }
                 // releasePreview fires onDidReleasePort, which clears this port's probe caches.
                 ctx.portRegistry.releasePreview(record.previewId, record.ownerLogin);
+                // Exit status of the dev server when a supervisor reported it (see qaap-preview-exit-registry).
+                const exit = qaapPreviewExitOf(record.previewId);
                 console.info('[qaap-preview] reaped stopped process', {
                     previewId: record.previewId,
                     ownerLogin: record.ownerLogin,
                     port: record.port,
+                    exitCode: exit?.exitCode,
+                    signal: exit?.signal,
                 });
             }
         } finally {

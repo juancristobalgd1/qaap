@@ -22,6 +22,31 @@ import {
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import { childProcessEnv } from './qaap-child-process-env';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
+import { stripAnsiEscapes } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
+import { rememberQaapPreviewExit } from '@theia/qaap-shared-core/lib/node/qaap-preview-exit-registry';
+
+/** Longest command line written to the `process exited` log. */
+const QAAP_PREVIEW_EXIT_COMMAND_MAX_CHARS = 200;
+/** Most output lines (and characters) of the ring written to the `process exited` log. */
+const QAAP_PREVIEW_EXIT_OUTPUT_MAX_LINES = 20;
+const QAAP_PREVIEW_EXIT_OUTPUT_MAX_CHARS = 2000;
+
+/**
+ * Masks secret-looking values before they reach a log: `token=...`, `password: ...`, `api_key=...`, and
+ * `Authorization: Bearer ...` (the value only; the key stays readable).
+ */
+export function redactQaapPreviewLogText(text: string): string {
+    return text
+        .replace(/\b(authorization)(\s*[:=]\s*)(?:(?:bearer|basic)\s+)?[^\s,;'"&]+/gi, '$1$2<redacted>')
+        .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 <redacted>')
+        .replace(/\b([\w-]*(?:token|secret|password|passwd|api[_-]?key)[\w-]*)(\s*[:=]\s*)[^\s,;'"&]+/gi, '$1$2<redacted>');
+}
+
+/** The last output lines of a ring, ANSI-free, redacted and capped at {@link QAAP_PREVIEW_EXIT_OUTPUT_MAX_CHARS}. */
+function qaapPreviewLastOutput(lines: readonly string[]): string {
+    const text = redactQaapPreviewLogText(stripAnsiEscapes(lines.slice(-QAAP_PREVIEW_EXIT_OUTPUT_MAX_LINES).join('\n')));
+    return text.length > QAAP_PREVIEW_EXIT_OUTPUT_MAX_CHARS ? text.slice(-QAAP_PREVIEW_EXIT_OUTPUT_MAX_CHARS) : text;
+}
 
 interface QaapPreviewProcessRecord {
     readonly key: string;
@@ -461,12 +486,14 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
         if (record.status === 'exited') {
             return;
         }
+        const pid = record.child?.pid;
         record.status = 'exited';
         record.exitedAt = Date.now();
         record.exitCode = exitCode;
         record.signal = signal;
         record.child = undefined;
         record.log.flush();
+        this.logExit(record, pid, exitCode, signal);
         record.log.push('qaap', `[qaap] the dev server exited (${signal ? `signal ${signal}` : `code ${exitCode ?? '?'}`}).\n`);
         if (record.stopRequested) {
             // Stopped on purpose and confirmed gone: retire the record, which also frees its port. No auto-restart.
@@ -476,6 +503,31 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
             return;
         }
         this.maybeAutoRestart(record);
+    }
+
+    /**
+     * Logs why the dev server stopped, once, when it exits: command, pid, exit code or signal, uptime and the last
+     * output lines. The exit is also published for the port reaper's `reaped stopped process` log.
+     */
+    protected logExit(record: QaapPreviewProcessRecord, pid: number | undefined, exitCode: number | undefined, signal: string | undefined): void {
+        const plan = record.plan ?? record.launch;
+        const commandLine = plan ? redactQaapPreviewLogText([plan.command, ...plan.args].join(' ')) : undefined;
+        const lastOutput = qaapPreviewLastOutput(record.log.tail(QAAP_PREVIEW_EXIT_OUTPUT_MAX_LINES, { stream: 'all' }).map(line => line.text));
+        const previewId = record.identity?.previewId;
+        if (previewId) {
+            rememberQaapPreviewExit(previewId, { exitCode, signal });
+        }
+        console.warn('[qaap-preview] process exited', {
+            previewId,
+            ownerLogin: record.identity?.ownerLogin,
+            command: commandLine?.slice(0, QAAP_PREVIEW_EXIT_COMMAND_MAX_CHARS),
+            pid,
+            exitCode,
+            signal,
+            uptimeMs: record.startedAt ? Date.now() - record.startedAt : undefined,
+            lastOutput,
+            ...(signal === 'SIGKILL' && !lastOutput ? { hint: 'killed (SIGKILL): likely out of memory or killed by the supervisor' } : {}),
+        });
     }
 
     protected maybeAutoRestart(record: QaapPreviewProcessRecord): void {
