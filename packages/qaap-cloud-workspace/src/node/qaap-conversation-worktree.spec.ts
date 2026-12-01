@@ -168,6 +168,51 @@ describe('QaapConversationWorktreeService.apply', function (): void {
         expect(git(baseRepo, 'for-each-ref', 'refs/qaap/task-base')).to.equal('');
     });
 
+    describe('task base fetch placement', () => {
+        const saved = { QAAP_TENANT_BACKEND_MODE: process.env.QAAP_TENANT_BACKEND_MODE, QAAP_CLOUD_MODE: process.env.QAAP_CLOUD_MODE, NODE_ENV: process.env.NODE_ENV };
+        afterEach(() => {
+            for (const [key, value] of Object.entries(saved)) {
+                if (value === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = value;
+                }
+            }
+        });
+
+        /** A service whose sealed GitHub fetch is recorded; the "GitHub" base is a local commit written into the task ref. */
+        const sealedService = (calls: string[]): QaapConversationWorktreeService => Object.assign(buildService(), {
+            tenantWorktreePath: (_owner: string, slug: string) => path.join(scratch, 'task-worktrees', slug),
+            hostedProjects: { resolve: async () => ({ owner: 'acme', repo: 'widget', objectsDirectory: path.join(baseRepo, '.git', 'objects') }) },
+            github: {
+                fetchHostedTaskBase: async (_project: unknown, login: string, token: string | undefined, _ref: string | undefined, destinationRef: string) => {
+                    calls.push(`${login}:${token}`);
+                    git(baseRepo, 'update-ref', destinationRef, 'HEAD');
+                    return 'main';
+                },
+            },
+        });
+
+        it('uses the sealed GitHub fetch in a per-tenant backend', async () => {
+            process.env.QAAP_TENANT_BACKEND_MODE = '1';
+            process.env.QAAP_CLOUD_MODE = 'local';
+            process.env.NODE_ENV = 'development';
+            const calls: string[] = [];
+            const task = await sealedService(calls).create(baseRepo, 'octo', { token: 'gho_token' });
+            expect(calls).to.deep.equal(['octo:gho_token']);
+            expect(git(task.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(head());
+        });
+
+        it('keeps the plain remote fetch in local development', async () => {
+            delete process.env.QAAP_TENANT_BACKEND_MODE;
+            process.env.QAAP_CLOUD_MODE = 'local';
+            process.env.NODE_ENV = 'development';
+            const calls: string[] = [];
+            await sealedService(calls).create(baseRepo, 'octo', { token: 'gho_token' });
+            expect(calls).to.deep.equal([]);
+        });
+    });
+
     it('uses committed local HEAD for a project without a remote', async () => {
         const service = Object.assign(buildService(), {
             tenantWorktreePath: (_owner: string, slug: string) => path.join(scratch, 'task-worktrees', slug),
