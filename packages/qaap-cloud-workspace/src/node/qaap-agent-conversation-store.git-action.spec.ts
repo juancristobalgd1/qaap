@@ -69,6 +69,30 @@ describe('QaapAgentConversationStore git actions', () => {
         expect(parseComposerGitActionDisplayMarker(next?.messages[1]?.content ?? '')?.status).to.equal('completed');
     });
 
+    it('appends the record under the pending id when the optimistic row was never posted to the server', () => {
+        // The composer adds `pending-git-action-…` only to its local copy of the transcript, then asks the server
+        // to replace it once the commit finished. That used to answer 404 "Conversation not found.".
+        const pendingId = 'pending-git-action-1764600000000';
+        const next = store.recordGitAction('conversation-1', {
+            action: 'commit',
+            label: 'Commit',
+            branch: 'main',
+            status: 'completed',
+        }, { replaceMessageId: pendingId });
+        expect(next, 'an existing conversation must not read as missing').to.not.equal(undefined);
+        expect(next?.messages).to.have.length(3);
+        expect(next?.messages[2]?.id).to.equal(pendingId);
+        expect(parseComposerGitActionDisplayMarker(next?.messages[2]?.content ?? '')?.status).to.equal('completed');
+    });
+
+    it('still answers undefined (404) only when the conversation itself is missing', () => {
+        expect(store.recordGitAction('missing-conversation', {
+            action: 'commit',
+            label: 'Commit',
+            status: 'completed',
+        }, { replaceMessageId: 'pending-git-action-1' })).to.equal(undefined);
+    });
+
     it('appends a display-only git action row without starting a turn', () => {
         const next = store.recordGitAction('conversation-1', {
             action: 'commit-push',

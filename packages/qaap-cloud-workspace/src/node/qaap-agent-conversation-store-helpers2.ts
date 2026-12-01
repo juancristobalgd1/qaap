@@ -181,11 +181,8 @@ export function recordGitAction(
     }
     const content = createComposerGitActionDisplayMarker(metadata);
     const replaceMessageId = options.replaceMessageId?.trim();
-    if (replaceMessageId) {
-        const replaceIndex = conv.messages.findIndex(message => message.id === replaceMessageId);
-        if (replaceIndex < 0) {
-            return undefined;
-        }
+    const replaceIndex = replaceMessageId ? conv.messages.findIndex(message => message.id === replaceMessageId) : -1;
+    if (replaceIndex >= 0) {
         const replaced: QaapAgentMessage = {
             ...conv.messages[replaceIndex],
             content,
@@ -203,8 +200,11 @@ export function recordGitAction(
         void deps.persist();
         return next;
     }
+    // The composer's "running" row only exists in the client (`pending-git-action-…`, never posted), so the
+    // completed or failed record usually names a row the server has never seen: append it under that same id,
+    // which lets the client's optimistic row and the stored one line up, instead of failing the request.
     const userMessage: QaapAgentMessage = {
-        id: options.messageId?.trim() || randomUUID(),
+        id: options.messageId?.trim() || replaceMessageId || randomUUID(),
         role: 'user',
         content,
         createdAt: Date.now(),
