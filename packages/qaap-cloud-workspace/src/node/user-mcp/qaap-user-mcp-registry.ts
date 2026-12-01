@@ -225,7 +225,9 @@ export class QaapUserMcpRegistry {
                 policy, attachMode, (patch.enabled ?? current.enabled) ? 1 : 0, Date.now(),
                 owner, id,
             );
-            if (target.trim() !== current.target) {
+            const oauthIdentityChanged = patch.oauth !== undefined
+                && QaapUserMcpRegistry.oauthIdentity(patch.oauth) !== QaapUserMcpRegistry.oauthIdentity(current.oauth);
+            if (target.trim() !== current.target || oauthIdentityChanged) {
                 connection.prepare('DELETE FROM user_mcp_oauth WHERE owner = ? AND server_id = ?').run(owner, id);
             }
             return this.requireServer(connection, owner, id);
@@ -268,6 +270,23 @@ export class QaapUserMcpRegistry {
             createdAt: server.createdAt,
             updatedAt: server.updatedAt,
         };
+    }
+
+    /**
+     * What the stored OAuth tokens were issued for: client, authorization server, resource and scopes.
+     * When any of these changes the tokens belong to another grant and must not be reused. The client
+     * secret is not part of it: rotating the secret of the same client keeps its grants valid.
+     */
+    protected static oauthIdentity(oauth: QaapUserMcpOAuthConfig | undefined): string {
+        if (!oauth) {
+            return '';
+        }
+        return JSON.stringify([
+            oauth.clientId?.trim() ?? '',
+            oauth.authorizationServer?.trim() ?? '',
+            oauth.resource?.trim() ?? '',
+            [...(oauth.scopes ?? [])].map(scope => scope.trim()).sort(),
+        ]);
     }
 
     /** Canonical owner key (trimmed, lower-case). Throws `invalid-owner` for an empty login. */

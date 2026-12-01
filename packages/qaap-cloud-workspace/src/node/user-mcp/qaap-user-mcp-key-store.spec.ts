@@ -237,6 +237,35 @@ describe('QaapUserMcpKeyStore', () => {
         expect(rawRows('SELECT * FROM user_mcp_oauth')).to.deep.equal([]);
     });
 
+    it('drops the credentials when the OAuth client, authorization server, resource or scopes change', async () => {
+        const registry = open();
+        const id = registry.create('alice', {
+            alias: 'fo', name: 'Fo', target: SCOPE,
+            oauth: { clientId: 'client-a', clientSecret: 'secret-a', scopes: ['mcp', 'read'], authorizationServer: 'https://auth.example.com' },
+        }).id;
+        const store = new QaapUserMcpKeyStore(registry, 'alice');
+        const signIn = (): Promise<void> => store.setPassword(MCP_OAUTH_KEYSTORE_SERVICE, account(id, 'tokens'), TOKENS);
+        const signedIn = async (): Promise<boolean> => (await store.keys(MCP_OAUTH_KEYSTORE_SERVICE)).length > 0;
+        const base = { clientId: 'client-a', scopes: ['mcp', 'read'], authorizationServer: 'https://auth.example.com' };
+
+        await signIn();
+        // Same grant: a rotated secret or the same scopes in another order keep the session.
+        registry.update('alice', id, { oauth: { ...base, clientSecret: 'secret-b', scopes: ['read', 'mcp'] } });
+        expect(await signedIn()).to.equal(true);
+
+        for (const changed of [
+            { ...base, clientId: 'client-b' },
+            { ...base, authorizationServer: 'https://other-auth.example.com' },
+            { ...base, resource: 'https://mcp.example.com/other' },
+            { ...base, scopes: ['mcp', 'write'] },
+        ]) {
+            await signIn();
+            registry.update('alice', id, { oauth: changed });
+            expect(await signedIn(), JSON.stringify(changed)).to.equal(false);
+            registry.update('alice', id, { oauth: base });
+        }
+    });
+
     it('works without QAAP_SECRETS_KEYS (plain text at rest, like the other Qaap stores)', async () => {
         const registry = open(new QaapSecretCipher([]));
         const id = addServer(registry, 'alice', 'fo');
