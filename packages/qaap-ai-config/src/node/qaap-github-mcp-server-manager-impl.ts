@@ -10,6 +10,8 @@ import { isLocalMCPServerDescription, MCPServerDescription, MCPServerStatus } fr
 import { nls } from '@theia/core/lib/common/nls';
 import { isQaapReservedGithubMcpEntry, QAAP_GITHUB_MCP_SERVER_NAME } from '@theia/qaap-shared-core/lib/common/qaap-github-mcp-managed';
 import { QaapGithubMcpCredentialResolver } from '@theia/qaap-shared-core/lib/node/qaap-github-mcp-credential-resolver';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-cloud-workspace/lib/node/qaap-docker-control-plane';
+import { QAAP_MCP_LOCAL_UNSUPPORTED_CODE, QaapMcpLocalUnsupported } from '../common/qaap-mcp-local-unsupported';
 import { QaapGithubMcpManagedServer } from './qaap-github-mcp-managed-server';
 import { QaapGithubMcpOAuthClientProviderFactory } from './qaap-github-mcp-oauth-client-provider-factory';
 
@@ -32,6 +34,11 @@ import { QaapGithubMcpOAuthClientProviderFactory } from './qaap-github-mcp-oauth
  * bundle, an extension (`lm-main`) or a direct RPC call. Older builds wrote such an entry and every start
  * spawned `npx server-github` without a token, briefly, before the settings migration removed it again.
  *
+ * On a hosted or per-tenant backend, a local (stdio) server is refused too: it would be spawned with the whole backend
+ * environment (secrets included) and that environment is logged on start. The entry is not registered (refused, not
+ * thrown, like the rules above) and starting it fails with the stable `qaap-mcp/local-unsupported` code, so nothing
+ * is spawned and no environment is logged. Remote servers are not affected.
+ *
  * Other servers are not affected by any of these rules.
  */
 @injectable()
@@ -45,6 +52,9 @@ export class QaapGithubMcpServerManagerImpl extends MCPServerManagerImpl {
 
     /** The managed server object; the only server the managed provider factory is given to. */
     protected managedServer: MCPServer | undefined;
+
+    /** Names of local (stdio) entries refused on a hosted / per-tenant backend, so starting one reports the stable code. */
+    protected readonly refusedLocalServerNames = new Set<string>();
 
     @postConstruct()
     protected init(): void {
@@ -91,6 +101,17 @@ export class QaapGithubMcpServerManagerImpl extends MCPServerManagerImpl {
                 + ' are reserved for the managed GitHub server.');
             return;
         }
+        if (this.isLocalServerUnsupported(description)) {
+            // Name and code only: never the command, args or env of the entry.
+            console.warn(`Ignoring MCP server "${description.name}": ${QaapMcpLocalUnsupported.message()} [${QAAP_MCP_LOCAL_UNSUPPORTED_CODE}]`);
+            this.refusedLocalServerNames.add(description.name);
+            // An earlier description under this name must not keep running in its place.
+            if (this.servers.has(description.name)) {
+                await super.removeServer(description.name);
+            }
+            return;
+        }
+        this.refusedLocalServerNames.delete(description.name);
         if (this.isTokenlessLegacyGithubServer(description)) {
             console.warn(`Ignoring MCP server "${description.name}": @modelcontextprotocol/server-github needs GITHUB_PERSONAL_ACCESS_TOKEN`
                 + ' and is never started without it.');
@@ -101,6 +122,11 @@ export class QaapGithubMcpServerManagerImpl extends MCPServerManagerImpl {
             return;
         }
         return super.addOrUpdateServer(description);
+    }
+
+    /** Whether `description` is a local (stdio) server on a backend where those are not available. */
+    protected isLocalServerUnsupported(description: MCPServerDescription): boolean {
+        return isLocalMCPServerDescription(description) && isQaapHostedOrTenantBackendRuntime();
     }
 
     /** Whether `description` launches the deprecated GitHub server package without its credential. */
@@ -123,6 +149,7 @@ export class QaapGithubMcpServerManagerImpl extends MCPServerManagerImpl {
     }
 
     override async removeServer(name: string): Promise<void> {
+        this.refusedLocalServerNames.delete(name);
         const wasManaged = this.isManaged(name);
         await super.removeServer(name);
         if (wasManaged) {
@@ -151,6 +178,9 @@ export class QaapGithubMcpServerManagerImpl extends MCPServerManagerImpl {
             throw new Error(`MCP server "${serverName}" is reserved.`);
         }
         const description = this.servers.get(serverName)?.getCachedDescription();
+        if (this.refusedLocalServerNames.has(serverName) || (description && this.isLocalServerUnsupported(description))) {
+            throw QaapMcpLocalUnsupported.error();
+        }
         if (description && this.isTokenlessLegacyGithubServer(description)) {
             throw new Error(`MCP server "${serverName}" runs @modelcontextprotocol/server-github without GITHUB_PERSONAL_ACCESS_TOKEN; it is not started.`);
         }
