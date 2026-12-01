@@ -44,6 +44,29 @@ describe('tenant egress proxy deployment policy', () => {
         expect(squidConfig).to.include('http_access deny all');
     });
 
+    it('allows the owner\'s extra hosts only after the private-destination denies and before the final deny', () => {
+        expect(squidConfig).to.include('acl tenant_domains dstdomain "/etc/squid/tenant/domains.txt"');
+        const order = [
+            'http_access deny !Safe_ports',
+            'http_access deny CONNECT !SSL_ports',
+            'http_access deny to_localhost',
+            'http_access deny private_or_special_dst',
+            'http_access allow allowed_domains',
+            'http_access allow tenant_domains',
+            'http_access deny all',
+        ].map(rule => squidConfig.indexOf(rule));
+        expect(order.every(index => index >= 0), 'every rule is present').to.equal(true);
+        expect([...order].sort((a, b) => a - b)).to.deep.equal(order);
+    });
+
+    it('ships a sentinel-only default tenant list so a proxy without the per-tenant mount still parses', () => {
+        const defaults = fs.readFileSync(path.join(configRoot, 'tenant-domains.default.txt'), 'utf8');
+        expect(defaults).to.equal('.invalid\n');
+        expect(dockerfile).to.include('COPY tenant-domains.default.txt /etc/squid/tenant/domains.txt');
+        // The parse check runs after the default exists, in the same image the mount shadows at runtime.
+        expect(dockerfile.indexOf('/etc/squid/tenant/domains.txt')).to.be.lessThan(dockerfile.indexOf('RUN squid -k parse'));
+    });
+
     it('runs Squid as its unprivileged package user', () => {
         expect(dockerfile).to.include('USER proxy');
         expect(dockerfile).to.include('COPY allowed-domains.txt /etc/squid/allowed-domains.txt');

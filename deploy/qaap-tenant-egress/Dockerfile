@@ -6,6 +6,9 @@ RUN apt-get update \
 
 COPY squid.conf /etc/squid/squid.conf
 COPY allowed-domains.txt /etc/squid/allowed-domains.txt
+# Default for a proxy started without the per-tenant mount: sentinel only (`.invalid` never resolves), so it parses.
+COPY tenant-domains.default.txt /etc/squid/tenant/domains.txt
+RUN chmod 0755 /etc/squid/tenant && chmod 0644 /etc/squid/tenant/domains.txt
 RUN squid -k parse -f /etc/squid/squid.conf
 
 USER proxy

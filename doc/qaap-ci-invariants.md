@@ -25,6 +25,27 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 - **Symptoms if broken:** Docker reports that it could not find an available, non-overlapping IPv4
   address pool while a tenant starts. Qaap logs the `default-address-pools` setting to check.
 
+### Per-tenant egress allowlist (extra hosts added by the owner)
+
+- **Rule:** the only way to widen one tenant's egress beyond `deploy/qaap-tenant-egress/allowed-domains.txt` is
+  `POST /qaap/api/tenant/egress/hosts` (also `GET`, `DELETE ?host=`), served by the **control plane** from the owner's
+  **browser session** (not a personal API token, not the tenant-backend assertion; mutations also need same-origin or JSON).
+  It is in `isControlPlanePath`, so it is never proxied to a tenant backend, and a tenant backend that runs the module
+  answers 404. Hosts are exact, lower-case punycode, at most 32 per tenant; IP literals, wildcards, single-label,
+  `.local`/`.internal`/`localhost`, `qaaq.dev` and `QAAP_PUBLIC_HOST` are refused.
+- **Mount:** `<control-plane data root>/egress/<tenant-hash>/` (`~/.qaap/egress` by default, `QAAP_TENANT_EGRESS_DATA_ROOT`) is
+  mounted **read-only as a directory** at `/etc/squid/tenant/` in that tenant's Squid container; it must stay outside every
+  tenant-writable tree (the allowlist class throws otherwise). `domains.txt` is replaced by rename (never edited in place) and always
+  starts with the sentinel `.invalid`, so the dstdomain file is never empty. A single-file bind mount would not see the rename.
+  `QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT` maps the directory for a Docker node; unset, it is the `egress` sibling of
+  `QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT` (`/opt/qaap-runtime/auth/egress` in production).
+- **Reload:** after each write the control plane sends `SIGHUP` to the tenant's Squid (PID 1 with `-N`: reconfigure, no dropped
+  connections). `tenantEgressProxyMatches` requires the mount, so every proxy created before this change is recreated once at deploy.
+- **Symptoms if broken:** a host the owner added still answers 403 from Squid (`TCP_DENIED`): check the file under the egress
+  directory, then the proxy's mounts (`docker inspect qaap-egress-<hash>`) and whether the HUP was sent (control-plane log
+  `[qaap-tenant-egress]`). A proxy that restarts in a loop right after deploy usually has a mount source the Docker node cannot see.
+- **Guard:** `qaap-tenant-egress-*.spec.ts`, the mount/HUP specs in `qaap-docker-orchestrator.spec.ts` and the image's `squid -k parse`.
+
 ### Tenant host loopback guard (rootless Docker, VPS)
 
 - **Rule:** every VPS deploy installs and verifies the tenant host-loopback guard before switching
