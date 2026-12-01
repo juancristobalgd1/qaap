@@ -1,0 +1,72 @@
+/* "PR ready: allow Qaap to open PRs on <owner/repo>?" with Allow / Not now, above the task composer.
+   Colours come from the VS Code theme tokens only. */
+
+.theia-mobile-sticky-composer-task-pr-consent {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-focusBorder);
+    border-radius: 8px;
+    background: var(--theia-editorWidget-background);
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-icon {
+    color: var(--theia-textLink-foreground);
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-text {
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-action {
+    min-height: 28px;
+    padding: 2px 10px;
+    border: 1px solid var(--theia-button-border, transparent);
+    border-radius: 6px;
+    background: var(--theia-button-secondaryBackground);
+    color: var(--theia-button-secondaryForeground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-action:hover:not(:disabled) {
+    background: var(--theia-button-secondaryHoverBackground);
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-action.theia-mod-primary {
+    background: var(--theia-button-background);
+    color: var(--theia-button-foreground);
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-action.theia-mod-primary:hover:not(:disabled) {
+    background: var(--theia-button-hoverBackground);
+}
+
+.theia-mobile-sticky-composer-task-pr-consent-action:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.theia-mobile-sticky-composer-task-pr-consent.theia-mod-busy .theia-mobile-sticky-composer-task-pr-consent-action {
+    opacity: 0.6;
+    cursor: progress;
+}
+
+@media (max-width: 767px) {
+    .theia-mobile-sticky-composer-task-pr-consent-action {
+        min-height: 44px;
+    }
+}

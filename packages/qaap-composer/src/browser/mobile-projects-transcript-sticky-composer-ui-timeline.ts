@@ -5,11 +5,15 @@ import {
     conversationToSummary,
     isLastTurnCancelled,
     recordConversationGitAction,
+    respondTaskPullRequestConsent,
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
     type QaapAgentMessageDTO,
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { syncTaskPullRequestConsentBanner } from './qaap-task-pr-consent-banner';
+import { nls } from '@theia/core/lib/common/nls';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { createComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { isTranscriptAgentExecutionBusy } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import {
@@ -181,6 +185,47 @@ export function syncComposerActivityFingerprintExtracted(ctx: MobileProjectsTran
     ctx.lastComposerChangesPillFingerprint = buildStickyComposerChangesPillFingerprint(options);
 }
 
+/**
+ * Shows the task pull request's "allow Qaap to open PRs on …?" question with its answers above the composer
+ * while it waits (see {@link syncTaskPullRequestConsentBanner}); removes it once answered.
+ */
+export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled'>,): void {
+    const host = ctx.host.transcriptComposerHost;
+    const mounted = ctx.host.transcriptComposerSummary;
+    const anchor = host?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
+    if (!host?.isConnected || !mounted || !anchor) {
+        return;
+    }
+    // A live conversation update or the open summary are newer than the copy the composer was mounted with.
+    const state = latest?.id === mounted.id
+        ? latest
+        : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
+    const summary = ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
+    syncTaskPullRequestConsentBanner({
+        anchor,
+        summary: { id: mounted.id, taskPullRequest: state.taskPullRequest, taskPullRequestEnabled: state.taskPullRequestEnabled },
+        respond: async allow => {
+            try {
+                const full = await respondTaskPullRequestConsent(summary.id, allow);
+                ctx.host.conversations?.recordSnapshot(conversationToSummary(full));
+                ctx.applyGitActionTranscriptConversation(summary, full);
+                if (allow) {
+                    MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrAllowed', 'Allowed: Qaap is opening the pull request'),
+                        { kind: 'success', duration: 2200 });
+                }
+            } catch (error) {
+                ctx.host.messageService?.error(nls.localize(
+                    'qaap/mobileProjects/taskPrConsentFailed',
+                    'Could not answer the pull request question: {0}',
+                    error instanceof Error ? error.message : String(error),
+                ));
+                throw error;
+            }
+        },
+    });
+}
+
 export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): void {
     const host = ctx.host.transcriptComposerHost;
     const project = ctx.host.transcriptComposerProject;
@@ -188,6 +233,7 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
     if (!host?.isConnected || !project || !summary) {
         return;
     }
+    syncTranscriptTaskPrConsentBannerExtracted(ctx);
     const wrap = host.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-inner');
     const card = wrap?.querySelector('.theia-mobile-projects-sticky-composer-card.theia-mod-codex');
     if (!wrap || !card) {
@@ -276,6 +322,7 @@ export function refreshTranscriptComposerActivityIfNeededExtracted(ctx: MobilePr
     if (!summary || summary.id !== conv.id || !project || !ctx.host.transcriptComposerHost?.isConnected) {
         return;
     }
+    syncTranscriptTaskPrConsentBannerExtracted(ctx, conv);
     const turnSettled = conv.status !== 'streaming';
     if (turnSettled && ctx.hasComposerFileActivity(conv)) {
         if (ctx.shouldRefetchComposerGitSnapshot(conv.id, conv)) {

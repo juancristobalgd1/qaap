@@ -1,0 +1,138 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { nls } from '@theia/core/lib/common/nls';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { taskPullRequestAwaitsConsent } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
+
+export const TASK_PR_CONSENT_BANNER_CLASS = 'theia-mobile-sticky-composer-task-pr-consent';
+
+/**
+ * Questions answered from the banner (`<conversation>|<owner/repo>`). Allow answers with the conversation as it was
+ * before the pull request sync, still `awaiting-consent`; without this the next refresh would ask again.
+ * Forgotten once the conversation stops waiting, so a later question (another repository) is asked.
+ */
+const answeredConsentKeys = new Set<string>();
+
+/** Test seam: forgets the answered questions. */
+export function resetTaskPullRequestConsentAnswers(): void {
+    answeredConsentKeys.clear();
+}
+
+/**
+ * "PR ready: allow Qaap to open PRs on <owner/repo>?" with its answers, above the task composer.
+ *
+ * The backend asks the question as a notice in the transcript, which renders as plain text: it reads like
+ * something to click and does nothing. The only answer used to be hidden in the task card's "⋯" menu. This
+ * banner puts Allow / Not now where the question is read, for as long as the task pull request waits.
+ */
+export interface TaskPullRequestConsentBannerInput {
+    /** Composer column the banner sits above. */
+    readonly anchor: HTMLElement;
+    readonly summary: Pick<QaapAgentConversationSummaryDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled'>;
+    /** Answers the question (`POST …/task-pull-request/consent`); rejects when it failed. */
+    readonly respond: (allow: boolean) => Promise<void>;
+}
+
+/** True while the task pull request is ready and only the owner's one-time consent is missing. */
+export function taskPullRequestConsentPending(
+    summary: Pick<QaapAgentConversationSummaryDTO, 'taskPullRequest' | 'taskPullRequestEnabled'> | undefined,
+): boolean {
+    return !!summary && summary.taskPullRequestEnabled !== false && taskPullRequestAwaitsConsent(summary.taskPullRequest);
+}
+
+/** Shows, updates or removes the banner so it matches `input.summary`. Idempotent: call it on every composer refresh. */
+export function syncTaskPullRequestConsentBanner(input: TaskPullRequestConsentBannerInput): void {
+    const parent = input.anchor.parentElement;
+    const existing = parent?.querySelector<HTMLElement>(`:scope > .${TASK_PR_CONSENT_BANNER_CLASS}`) ?? undefined;
+    if (!taskPullRequestConsentPending(input.summary)) {
+        existing?.remove();
+        for (const answered of answeredConsentKeys) {
+            if (answered.startsWith(`${input.summary.id}|`)) {
+                answeredConsentKeys.delete(answered);
+            }
+        }
+        return;
+    }
+    const pr = input.summary.taskPullRequest!;
+    const repository = `${pr.owner}/${pr.repo}`;
+    const key = `${input.summary.id}|${repository}`;
+    if (!parent || answeredConsentKeys.has(key)) {
+        existing?.remove();
+        return;
+    }
+    if (existing?.dataset.consentKey === key) {
+        return;
+    }
+    existing?.remove();
+    input.anchor.before(createBanner(input, repository, key));
+}
+
+function createBanner(input: TaskPullRequestConsentBannerInput, repository: string, key: string): HTMLElement {
+    const banner = document.createElement('div');
+    banner.className = TASK_PR_CONSENT_BANNER_CLASS;
+    banner.dataset.consentKey = key;
+    banner.setAttribute('role', 'group');
+    const icon = document.createElement('span');
+    icon.className = `codicon codicon-git-pull-request ${TASK_PR_CONSENT_BANNER_CLASS}-icon`;
+    icon.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = `${TASK_PR_CONSENT_BANNER_CLASS}-text`;
+    text.id = `${TASK_PR_CONSENT_BANNER_CLASS}-${input.summary.id}`;
+    text.textContent = nls.localize('qaap/taskPullRequest/traceConsent', 'PR ready: allow Qaap to open PRs on {0}?', repository);
+    banner.setAttribute('aria-labelledby', text.id);
+    const actions = document.createElement('div');
+    actions.className = `${TASK_PR_CONSENT_BANNER_CLASS}-actions`;
+    const allow = createButton(
+        nls.localize('qaap/mobileProjects/taskPrAllow', 'Allow PRs on {0}', repository),
+        nls.localize('qaap/mobileProjects/taskPrAllowTitle', 'Let Qaap push task branches and open pull requests on {0} from now on.', repository),
+        true,
+    );
+    const notNow = createButton(
+        nls.localize('qaap/mobileProjects/taskPrNotNow', 'Not now'),
+        nls.localize('qaap/mobileProjects/taskPrNotNowTitle', 'Do not open a pull request for this task.'),
+        false,
+    );
+    const answer = (allowed: boolean): void => {
+        if (banner.classList.contains('theia-mod-busy')) {
+            return;
+        }
+        banner.classList.add('theia-mod-busy');
+        allow.disabled = true;
+        notNow.disabled = true;
+        input.respond(allowed).then(
+            () => {
+                answeredConsentKeys.add(key);
+                banner.remove();
+            },
+            () => {
+                // The caller reported the error; leave the question answerable.
+                banner.classList.remove('theia-mod-busy');
+                allow.disabled = false;
+                notNow.disabled = false;
+            },
+        );
+    };
+    allow.addEventListener('click', event => {
+        event.stopPropagation();
+        answer(true);
+    });
+    notNow.addEventListener('click', event => {
+        event.stopPropagation();
+        answer(false);
+    });
+    actions.append(allow, notNow);
+    banner.append(icon, text, actions);
+    return banner;
+}
+
+function createButton(label: string, title: string, primary: boolean): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `${TASK_PR_CONSENT_BANNER_CLASS}-action${primary ? ' theia-mod-primary' : ''}`;
+    button.textContent = label;
+    button.title = title;
+    return button;
+}

@@ -46,6 +46,7 @@ import {
     parkWorkingControlFromAncestor,
 } from './qaap-sticky-composer-working-agents-popover';
 import { restoreStickyComposerTypingState, stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
+import { syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 
 export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, host: HTMLElement,
     project: MobileProjectEntry,
@@ -330,6 +331,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     shell.append(column);
     host.append(shell);
     restoreStickyComposerTypingState(host);
+    syncTranscriptTaskPrConsentBannerExtracted(ctx);
     // Missing project folder: a banner above the composer, checked after the mount so it never delays it.
     void showMissingProjectFolderBanner({
         project,
