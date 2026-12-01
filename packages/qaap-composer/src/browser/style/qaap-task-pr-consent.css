@@ -13,6 +13,8 @@
     background: var(--theia-editorWidget-background);
     color: var(--theia-foreground);
     font-size: var(--theia-ui-font-size1);
+    /* The Work Hub composer host is `pointer-events: none` and re-enables only known children. */
+    pointer-events: auto;
 }
 
 .theia-mobile-sticky-composer-task-pr-consent-icon {
