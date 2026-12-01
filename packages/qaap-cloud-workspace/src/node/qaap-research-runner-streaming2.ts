@@ -13,7 +13,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-research-ledger';
 import { isQaapAgentTaskFinished, type QaapAgentTask, type QaapAgentTaskEvent } from '../common/qaap-agent-task';
 import { type QaapGenericCommandResult } from './qaap-agent-task-runner';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { COMMAND_FAILURE_OUTPUT_TAIL_CHARS, GIT_COMMAND_TIMEOUT_MS, LEDGER_PATHSPEC_EXCLUDE, MAX_RUN_RESUME_ATTEMPTS, RESEARCH_COMMAND_CAPTURE_MAX_CHARS } from './qaap-research-runner';
 import { resolveResearchMeasureTimeoutMs } from './qaap-research-runner';
 import { parseResearchMetricFromStdout } from './qaap-research-runner';
@@ -341,11 +341,12 @@ export function buildResearchCommandEnvExtracted(ctx: QaapResearchRunnerContext,
 
 export function runGitExtracted(ctx: QaapResearchRunnerContext, cwd: string, args: readonly string[]): { readonly stdout: string; readonly ok: boolean } {
         try {
-            if (isQaapHostedEnvironment()) {
+            // A per-tenant backend is uid 0 in its container: `add -A`/`commit` run repository filters, so as the agent uid.
+            if (isQaapHostedOrTenantBackendRuntime()) {
                 if (!ctx.tenantSpawn) {
                     return { stdout: '', ok: false };
                 }
-                const wrapped = ctx.tenantSpawn.wrapGitForTenant(cwd, args);
+                const wrapped = ctx.tenantSpawn.wrapGitForTenant(cwd, ['-c', 'core.fsmonitor=false', ...args]);
                 const baseEnv: NodeJS.ProcessEnv = {
                     GIT_CONFIG_NOSYSTEM: '1',
                     GIT_TERMINAL_PROMPT: '0',

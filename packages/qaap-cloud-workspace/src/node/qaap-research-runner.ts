@@ -23,7 +23,7 @@ import { QaapAgentTaskRunner, type QaapGenericCommandResult } from './qaap-agent
 import { QaapResearchStore } from './qaap-research-store';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import type { QaapResearchFallbackProposal, QaapResearchProposeOptions, QaapResearchRoundCommit, QaapResearchRunnerContext } from './qaap-research-runner-context';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { cancelExtracted, collectRealFileChangesExtracted, ensureLoopExtracted, ensurePreflightPassedExtracted, pushRealFileChangeExtracted, reconcileOnBootExtracted, recordPreflightResultExtracted, resumeRoundExtracted, roundDiffStatExtracted, runLoopExtracted, runProposeExtracted, startNewRoundExtracted, synthesizeFallbackProposalExtracted, terminateExtracted, unquoteGitPathExtracted } from './qaap-research-runner-render2';
 import { appendCommandOutputExtracted, buildResearchCommandEnvExtracted, commitRoundChangesExtracted, commitRoundExtracted, describeGateFailureExtracted, discardBrokenRoundExtracted, finishAsInfraFailureExtracted, finishAsNoopExtracted, revertRoundExtracted, runGitExtracted, runMeasurePhaseExtracted, runRunPhaseExtracted, waitForTaskFinishExtracted, waitForTaskFinishOrTimeoutExtracted } from './qaap-research-runner-streaming2';
 
@@ -257,7 +257,7 @@ export class QaapResearchRunner implements QaapResearchRunnerContext {
 
     /** Starts a freshly created goal's loop. Called by the endpoint right after `store.create`. */
     start(goal: ResearchGoal): void {
-        if (isQaapHostedEnvironment()) {
+        if (isQaapHostedOrTenantBackendRuntime()) {
             // Docker creation is asynchronous. Never let the first synchronous git bookkeeping
             // call race ahead and fall back to the shared backend; the loop starts only after the
             // worker is inspected and ready.

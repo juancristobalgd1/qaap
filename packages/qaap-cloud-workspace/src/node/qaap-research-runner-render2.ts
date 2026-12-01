@@ -21,11 +21,11 @@ import { buildResearchRoundPrompt } from '@theia/qaap-shared-core/lib/common/qaa
 import { parseAgentBlockedSignal } from '../common/qaap-agent-default-workflow';
 import { LEDGER_PATHSPEC_EXCLUDE, LEDGER_RELATIVE_PATH, PREFLIGHT_PROMPT, PREFLIGHT_TIMEOUT_MS, REMINDER_MISSING_BLOCK, REMINDER_NOOP_ROUND } from './qaap-research-runner';
 import { toAgentTaskModel,reminderRepeatedFingerprint } from './qaap-research-runner';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 
 export async function reconcileOnBootExtracted(ctx: QaapResearchRunnerContext): Promise<void> {
         for (const goal of ctx.store.listRunning()) {
-            if (isQaapHostedEnvironment()) {
+            if (isQaapHostedOrTenantBackendRuntime()) {
                 try {
                     await ctx.tenantSpawn.prepareTenantIsolationAsync(goal.cwd);
                 } catch (error) {
