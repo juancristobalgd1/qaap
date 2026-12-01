@@ -37,7 +37,9 @@ import { QaapGithubMcpOAuthClientProviderFactory } from './qaap-github-mcp-oauth
  * On a hosted or per-tenant backend, a local (stdio) server is refused too: it would be spawned with the whole backend
  * environment (secrets included) and that environment is logged on start. The entry is not registered (refused, not
  * thrown, like the rules above) and starting it fails with the stable `qaap-mcp/local-unsupported` code, so nothing
- * is spawned and no environment is logged. Remote servers are not affected.
+ * is spawned and no environment is logged. The description is checked again after a resolver (`resolve()`) has
+ * rewritten it, right before the start, so a remote entry cannot become a local one that way. Remote servers are
+ * not affected.
  *
  * Other servers are not affected by any of these rules.
  */
@@ -184,7 +186,43 @@ export class QaapGithubMcpServerManagerImpl extends MCPServerManagerImpl {
         if (description && this.isTokenlessLegacyGithubServer(description)) {
             throw new Error(`MCP server "${serverName}" runs @modelcontextprotocol/server-github without GITHUB_PERSONAL_ACCESS_TOKEN; it is not started.`);
         }
+        if (isQaapHostedOrTenantBackendRuntime()) {
+            return this.startServerWithEffectiveDescriptionCheck(serverName, options);
+        }
         return super.startServer(serverName, options);
+    }
+
+    /**
+     * Upstream `startServer`, with one more step: on a hosted / per-tenant backend the description that is about to be
+     * started is checked after `resolve()` and `update()`, right before `server.start()`. A resolver (a frontend
+     * `resolveId` or an extension, see `lm-main`) can turn a remote entry into a local one, and the check on the cached
+     * description that precedes this call cannot see that. Upstream cannot be changed, so the few lines of its
+     * `startServer` are repeated here; `notifyClients` is private there, `notifyManagedChange` does the same.
+     */
+    protected async startServerWithEffectiveDescriptionCheck(serverName: string, options: { interactive?: boolean }): Promise<void> {
+        const server = this.servers.get(serverName);
+        if (!server) {
+            throw new Error(`MCP server "${serverName}" not found.`);
+        }
+        const description = await server.getDescription();
+        if (description.resolve) {
+            const resolved = await description.resolve(description);
+            if (resolved && !this.haveSameConfiguration(description, resolved)) {
+                if (this.isLocalServerUnsupported(resolved)) {
+                    // Not applied: the server keeps its own (remote) description and is not started.
+                    throw QaapMcpLocalUnsupported.error();
+                }
+                await this.clearOAuthCredentialsIfConnectionScopeChanged(description, resolved);
+                await this.clearOAuthCredentialsIfDisabled(description, resolved);
+                server.update(resolved);
+            }
+        }
+        // The effective description, after resolve and update: the last check before a process could be spawned.
+        if (this.isLocalServerUnsupported(server.getCachedDescription())) {
+            throw QaapMcpLocalUnsupported.error();
+        }
+        await server.start({ interactive: !!options.interactive });
+        this.notifyManagedChange();
     }
 
     /**

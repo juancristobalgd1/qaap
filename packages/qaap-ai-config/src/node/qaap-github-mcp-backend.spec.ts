@@ -560,6 +560,82 @@ describe('QaapGithubMcpServerManagerImpl', () => {
             expect(started).to.deep.equal(['fo']);
         });
 
+        describe('whose remote entry is rewritten by a resolver (a frontend resolveId or an extension) at start', () => {
+
+            const withResolver = (name: string, resolved: MCPServerDescription | undefined, calls: string[] = []): MCPServerDescription =>
+                ({
+                    ...remote(name),
+                    resolve: async (): Promise<MCPServerDescription | undefined> => { calls.push(name); return resolved; }
+                } as MCPServerDescription);
+
+            it('does not start a remote server whose resolve() returns a local description, with the stable code', async () => {
+                asTenantBackend();
+                const manager = managerWith(resolverStub(SECRET));
+                const calls: string[] = [];
+                await manager.addOrUpdateServer(withResolver('fo', local('fo'), calls));
+                expect(serversOf(manager).has('fo')).to.equal(true);
+                const error = await errorOf(manager.startServer('fo'));
+                expect(error?.code).to.equal(QAAP_MCP_LOCAL_UNSUPPORTED_CODE);
+                expect(calls).to.deep.equal(['fo']);
+                expect(started).to.deep.equal([]);
+                // The local description was never applied: the server is still the remote one.
+                const kept = serversOf(manager).get('fo')?.getCachedDescription() as unknown as Record<string, unknown>;
+                expect(kept.serverUrl).to.equal('https://mcp.api.wajo.ai/fo');
+                expect(kept).to.not.have.property('command');
+                expect(JSON.stringify(warnings)).to.not.contain(LOCAL_SECRET);
+            });
+
+            it('checks the effective description once more, after update() and right before start()', async () => {
+                asTenantBackend();
+                const manager = managerWith(resolverStub(SECRET));
+                const resolved = { ...remote('fo'), serverUrl: 'https://mcp.api.wajo.ai/fo-v2' } as MCPServerDescription;
+                await manager.addOrUpdateServer(withResolver('fo', resolved));
+                // Checks in order: the cached description, the resolved one, the effective one. Only the last one sees a local server.
+                let checks = 0;
+                (manager as unknown as { isLocalServerUnsupported(d: MCPServerDescription): boolean }).isLocalServerUnsupported = () => ++checks === 3;
+                expect((await errorOf(manager.startServer('fo')))?.code).to.equal(QAAP_MCP_LOCAL_UNSUPPORTED_CODE);
+                expect(checks).to.equal(3);
+                expect(started).to.deep.equal([]);
+            });
+
+            it('still applies a resolved remote description and starts the server', async () => {
+                asTenantBackend();
+                const manager = managerWith(resolverStub(SECRET));
+                const resolved = { ...remote('fo'), serverUrl: 'https://mcp.api.wajo.ai/fo-v2' } as MCPServerDescription;
+                await manager.addOrUpdateServer(withResolver('fo', resolved));
+                await manager.startServer('fo');
+                expect(started).to.deep.equal(['fo']);
+                const current = serversOf(manager).get('fo')?.getCachedDescription() as unknown as Record<string, unknown>;
+                expect(current.serverUrl).to.equal('https://mcp.api.wajo.ai/fo-v2');
+            });
+
+            it('starts a server whose resolve() returns nothing', async () => {
+                asTenantBackend();
+                const manager = managerWith(resolverStub(SECRET));
+                await manager.addOrUpdateServer(withResolver('fo', undefined));
+                await manager.startServer('fo');
+                expect(started).to.deep.equal(['fo']);
+            });
+
+            it('keeps the other servers startable after a refused one', async () => {
+                asTenantBackend();
+                const manager = managerWith(resolverStub(SECRET));
+                await manager.addOrUpdateServer(withResolver('bad', local('bad')));
+                await manager.addOrUpdateServer(remote('good'));
+                expect((await errorOf(manager.startServer('bad')))?.code).to.equal(QAAP_MCP_LOCAL_UNSUPPORTED_CODE);
+                await manager.startServer('good');
+                expect(started).to.deep.equal(['good']);
+            });
+
+            it('is unchanged outside a hosted or per-tenant backend (upstream start)', async () => {
+                asLocalDesktop();
+                const manager = managerWith(resolverStub(SECRET));
+                await manager.addOrUpdateServer(withResolver('fo', local('fo')));
+                await manager.startServer('fo');
+                expect(started).to.deep.equal(['fo']);
+            });
+        });
+
         it('is unchanged outside a hosted or per-tenant backend', async () => {
             asLocalDesktop();
             const manager = managerWith(resolverStub(SECRET));
