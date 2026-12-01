@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { isContainerIsolationEnabled } from './qaap-agent-spawn-identity';
 
 /**
@@ -51,15 +50,10 @@ export function isQaapHostedRuntime(env: NodeJS.ProcessEnv = process.env): boole
 }
 
 /**
- * {@link isQaapHostedRuntime} or a per-tenant backend. The orchestrator starts tenant backends with
- * `NODE_ENV=development` and `QAAP_CLOUD_MODE=local` (so they keep single-tenant local behaviour),
- * which makes `isQaapHostedRuntime` false there. Security gates that must hold on every
- * multi-tenant surface (authenticated handshake, terminal cwd ownership, dev-only billing switch)
- * use this instead.
+ * {@link isQaapHostedRuntime} or a per-tenant backend (see the adapters definition). Re-exported so
+ * existing imports keep working; the single definition lives in `qaap-adapters`.
  */
-export function isQaapHostedOrTenantBackendRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
-    return isQaapHostedRuntime(env) || isQaapTenantBackendMode(env);
-}
+export { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 
 /** Docker `HostConfig.LogConfig` for the containers Qaap creates through the Docker API. */
 export interface QaapDockerLogConfig {

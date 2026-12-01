@@ -32,8 +32,7 @@ import {
     QaapTenantProcessExecutor,
     type QaapTenantProcessExecutor as QaapTenantProcessExecutorContract,
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-process';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
-import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { isQaapHostedEnvironment, isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHostedGitPush, type QaapHostedGitPushRequest } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
@@ -1464,7 +1463,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      */
     protected runsGitInTenant(): boolean {
         // Fails closed: without a bound executor `gitInTenant` refuses instead of running git as this process.
-        return isQaapHostedEnvironment() || isQaapTenantBackendMode();
+        return isQaapHostedOrTenantBackendRuntime();
     }
 
     protected git(root: string, args: string[]): Promise<string> {
