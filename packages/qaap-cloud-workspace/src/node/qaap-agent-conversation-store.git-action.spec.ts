@@ -85,6 +85,19 @@ describe('QaapAgentConversationStore git actions', () => {
         expect(parseComposerGitActionDisplayMarker(next?.messages[2]?.content ?? '')?.status).to.equal('completed');
     });
 
+    it('does not store an unbounded or odd client id: a fresh server id is used instead', () => {
+        for (const odd of ['x'.repeat(200), '<img src=x>', ' -leading-dash']) {
+            const next = store.recordGitAction('conversation-1', {
+                action: 'commit',
+                label: 'Commit',
+                status: 'failed',
+            }, { replaceMessageId: odd.trim() });
+            const appended = next?.messages[next.messages.length - 1];
+            expect(appended?.id, odd.slice(0, 20)).to.not.equal(odd.trim());
+            expect(appended?.id).to.match(/^[0-9a-f-]{36}$/);
+        }
+    });
+
     it('still answers undefined (404) only when the conversation itself is missing', () => {
         expect(store.recordGitAction('missing-conversation', {
             action: 'commit',
