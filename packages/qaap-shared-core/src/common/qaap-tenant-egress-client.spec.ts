@@ -38,8 +38,8 @@ describe('QaapTenantEgressClient', () => {
         expect((calls[1].init?.headers as Record<string, string>)['Content-Type']).to.equal('application/json');
         expect(JSON.parse(String(calls[1].init?.body))).to.deep.equal({ host: 'mcp.example.com', source: 'mcp' });
 
-        respond(204);
-        await client.remove('mcp.example.com');
+        respond(200, { host: 'mcp.example.com', removed: true, reloaded: false, reloadFailed: true });
+        expect(await client.remove('mcp.example.com')).to.deep.include({ removed: true, reloadFailed: true });
         expect(calls[2].url).to.equal(`${QAAP_TENANT_EGRESS_HOSTS_PATH}?host=mcp.example.com`);
         expect(calls[2].init?.method).to.equal('DELETE');
     });

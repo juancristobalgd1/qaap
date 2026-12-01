@@ -26,6 +26,23 @@ export interface QaapTenantEgressHost {
     readonly createdAt: string;
 }
 
+/** Outcome of a change for the tenant's running proxy. */
+export interface QaapTenantEgressReloadResult {
+    /** The running proxy re-read the list. */
+    readonly reloaded: boolean;
+    /**
+     * A running proxy could not be told: it keeps the previous list until it restarts. After a removal this
+     * means the host may still be reachable for now, which the UI must say.
+     */
+    readonly reloadFailed: boolean;
+}
+
+export interface QaapTenantEgressRemoval extends QaapTenantEgressReloadResult {
+    readonly host: string;
+    /** `false` when the host was not in the list (removal is idempotent). */
+    readonly removed: boolean;
+}
+
 export interface QaapTenantEgressHostList {
     readonly hosts: readonly QaapTenantEgressHost[];
     readonly max: number;
@@ -47,7 +64,7 @@ export class QaapTenantEgressClient {
     }
 
     /** Allows the user's workspace to reach `host` (exact host name). Idempotent. */
-    async add(host: string, source?: QaapTenantEgressHostSource): Promise<QaapTenantEgressHost> {
+    async add(host: string, source?: QaapTenantEgressHostSource): Promise<QaapTenantEgressHost & QaapTenantEgressReloadResult> {
         const response = await fetch(QAAP_TENANT_EGRESS_HOSTS_PATH, {
             method: 'POST',
             credentials: 'include',
@@ -57,11 +74,11 @@ export class QaapTenantEgressClient {
         if (!response.ok) {
             throw await QaapUserFacingErrors.fromResponse(response);
         }
-        return await response.json() as QaapTenantEgressHost;
+        return await response.json() as QaapTenantEgressHost & QaapTenantEgressReloadResult;
     }
 
-    /** Stops allowing `host`. Idempotent. */
-    async remove(host: string): Promise<void> {
+    /** Stops allowing `host`. Idempotent. Check `reloadFailed` before telling the user the host is blocked. */
+    async remove(host: string): Promise<QaapTenantEgressRemoval> {
         const response = await fetch(`${QAAP_TENANT_EGRESS_HOSTS_PATH}?host=${encodeURIComponent(host)}`, {
             method: 'DELETE',
             credentials: 'include',
@@ -70,5 +87,6 @@ export class QaapTenantEgressClient {
         if (!response.ok) {
             throw await QaapUserFacingErrors.fromResponse(response);
         }
+        return await response.json() as QaapTenantEgressRemoval;
     }
 }

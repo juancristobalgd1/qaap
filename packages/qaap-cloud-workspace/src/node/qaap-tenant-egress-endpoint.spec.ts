@@ -233,15 +233,15 @@ describe('QaapTenantEgressEndpoint', function (): void {
         await call('handleAdd', page(aliceSession), { body: { host: 'a.example.com' } });
         await call('handleAdd', page(aliceSession), { body: { host: 'b.example.com' } });
         reloads.length = 0;
-        expect((await call('handleRemove', page(aliceSession), { query: { host: 'A.example.com' } })).statusCode).to.equal(204);
+        expect((await call('handleRemove', page(aliceSession), { query: { host: 'A.example.com' } })).statusCode).to.equal(200);
         expect(fs.readFileSync(path.join(allowlist.directoryFor('alice'), 'domains.txt'), 'utf8')).to.equal('.invalid\nb.example.com\n');
-        expect((await call('handleRemove', page(aliceSession), { body: { host: 'b.example.com' } })).statusCode).to.equal(204);
+        expect((await call('handleRemove', page(aliceSession), { body: { host: 'b.example.com' } })).statusCode).to.equal(200);
         expect(fs.readFileSync(path.join(allowlist.directoryFor('alice'), 'domains.txt'), 'utf8')).to.equal('.invalid\n');
         // Idempotent, and another tenant cannot remove it.
-        expect((await call('handleRemove', page(aliceSession), { query: { host: 'b.example.com' } })).statusCode).to.equal(204);
+        expect((await call('handleRemove', page(aliceSession), { query: { host: 'b.example.com' } })).statusCode).to.equal(200);
         expect(reloads).to.have.length(3);
         await call('handleAdd', page(aliceSession), { body: { host: 'c.example.com' } });
-        expect((await call('handleRemove', page(bobSession), { query: { host: 'c.example.com' } })).statusCode).to.equal(204);
+        expect((await call('handleRemove', page(bobSession), { query: { host: 'c.example.com' } })).statusCode).to.equal(200);
         expect(allowlist.list('alice').map(entry => entry.host)).to.deep.equal(['c.example.com']);
         expect((await call('handleRemove', page(aliceSession), { query: { host: '10.0.0.1' } })).statusCode).to.equal(400);
     });
@@ -252,5 +252,18 @@ describe('QaapTenantEgressEndpoint', function (): void {
         expect(created.statusCode).to.equal(201);
         expect(created.body).to.deep.include({ host: 'mcp.example.com', reloaded: false });
         expect(fs.readFileSync(path.join(allowlist.directoryFor('alice'), 'domains.txt'), 'utf8')).to.contain('mcp.example.com');
+        expect(created.body).to.deep.include({ reloadFailed: true });
+    });
+
+    it('reports a removal the running proxy could not be told about, so the UI does not claim the host is blocked', async () => {
+        await call('handleAdd', page(aliceSession), { body: { host: 'mcp.example.com' } });
+        reloadFails = true;
+        const removed = await call('handleRemove', page(aliceSession), { query: { host: 'mcp.example.com' } });
+        expect(removed.statusCode).to.equal(200);
+        expect(removed.body).to.deep.include({ host: 'mcp.example.com', removed: true, reloaded: false, reloadFailed: true });
+        expect(fs.readFileSync(path.join(allowlist.directoryFor('alice'), 'domains.txt'), 'utf8')).to.equal('.invalid\n');
+        reloadFails = false;
+        const again = await call('handleRemove', page(aliceSession), { query: { host: 'mcp.example.com' } });
+        expect(again.body).to.deep.include({ removed: false, reloaded: true, reloadFailed: false });
     });
 });

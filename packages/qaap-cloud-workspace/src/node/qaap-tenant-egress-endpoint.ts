@@ -19,6 +19,8 @@ import { QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
 import { QaapTenantEgressHostValidator } from './qaap-tenant-egress-host-validator';
 
 const DEFAULT_SOURCE = 'manual';
+
+type QaapTenantEgressReloadState = 'reloaded' | 'not-running' | 'failed';
 const SOURCE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /**
@@ -83,9 +85,9 @@ export class QaapTenantEgressEndpoint implements BackendApplicationContribution 
             });
             return;
         }
-        let reloaded: boolean;
+        let reload: QaapTenantEgressReloadState;
         try {
-            reloaded = await this.apply(login);
+            reload = await this.apply(login);
         } catch (error) {
             if (result.status === 'added') {
                 // Never leave a host the proxy could not be told about.
@@ -97,7 +99,8 @@ export class QaapTenantEgressEndpoint implements BackendApplicationContribution 
         if (result.status === 'added') {
             this.auth.logSecurityEvent('tenant_egress_host_add', { userLogin: login, host: verdict.host, source });
         }
-        res.set('Cache-Control', 'no-store').status(result.status === 'added' ? 201 : 200).json({ ...result.entry, reloaded });
+        res.set('Cache-Control', 'no-store').status(result.status === 'added' ? 201 : 200)
+            .json({ ...result.entry, reloaded: reload === 'reloaded', reloadFailed: reload === 'failed' });
     }
 
     protected async handleRemove(req: Request, res: Response): Promise<void> {
@@ -111,22 +114,30 @@ export class QaapTenantEgressEndpoint implements BackendApplicationContribution 
             res.status(400).json({ error: verdict.message, code: `egress-host-${verdict.code}` });
             return;
         }
-        if (this.allowlist.remove(login, verdict.host)) {
+        const removed = this.allowlist.remove(login, verdict.host);
+        if (removed) {
             this.auth.logSecurityEvent('tenant_egress_host_remove', { userLogin: login, host: verdict.host });
         }
-        await this.apply(login);
-        res.status(204).end();
+        const reload = await this.apply(login);
+        // `reloadFailed`: the host is gone from the file, but the RUNNING proxy may keep allowing it until its
+        // next restart. A removal is a revocation, so the caller must be able to tell the user.
+        res.set('Cache-Control', 'no-store').status(200)
+            .json({ host: verdict.host, removed, reloaded: reload === 'reloaded', reloadFailed: reload === 'failed' });
     }
 
-    /** Writes the tenant's list to disk, then tells its Squid (if running) to read it again. */
-    protected async apply(login: string): Promise<boolean> {
+    /**
+     * Writes the tenant's list to disk, then tells its Squid (if running) to read it again.
+     * `not-running`: no proxy to signal (it reads the file when it starts); `failed`: a proxy may be running
+     * with the previous list.
+     */
+    protected async apply(login: string): Promise<QaapTenantEgressReloadState> {
         await this.allowlist.materialize(login);
         try {
-            return await this.docker.reloadTenantEgressProxy(login);
+            return await this.docker.reloadTenantEgressProxy(login) ? 'reloaded' : 'not-running';
         } catch (error) {
             // The file is current: a proxy that missed the signal reads it at its next (re)start.
             console.warn(`[qaap-tenant-egress] could not signal the Squid proxy of ${login}: ${error instanceof Error ? error.message : String(error)}`);
-            return false;
+            return 'failed';
         }
     }
 
