@@ -32,7 +32,7 @@ import {
     QaapTenantProcessExecutor,
     type QaapTenantProcessExecutor as QaapTenantProcessExecutorContract,
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-process';
-import { isQaapHostedEnvironment, isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHostedGitPush, type QaapHostedGitPushRequest } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
@@ -523,9 +523,9 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         auth?: QaapGithubAuthContext,
         action: QaapGitCommitWorkflowAction = 'commit-push',
     ): Promise<QaapGitPushDestination | undefined> {
-        // Hosted: the GitHub token stays in this backend (QaapHostedGitPush); agents never see it.
+        // Hosted and per-tenant backends: the GitHub token stays in this backend (QaapHostedGitPush); agents never see it.
         if (auth?.kind === 'authenticated' && auth.session.user.provider === 'github' && auth.session.accessToken
-            && this.hostedPush && isQaapHostedEnvironment()) {
+            && this.hostedPush && isQaapHostedOrTenantBackendRuntime()) {
             const target = await this.resolveHostedPushTarget(root, auth);
             if (target) {
                 await this.hostedPush.push({ ...target.request, token: auth.session.accessToken });
