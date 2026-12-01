@@ -94,3 +94,6 @@ plausible.io
 # .googleapis.com (oauth2, cloudcode-pa, generativelanguage, play). The agy binary is pinned in the image, so its
 # update manifest host (*.run.app) is deliberately not listed.
 antigravity.google
+# Fo (Wajo) MCP server: user MCP gateway, OAuth resource + authorization server live on this host.
+# Exact host on purpose (no leading dot): subdomains of wajo.ai are not allowed.
+mcp.api.wajo.ai
