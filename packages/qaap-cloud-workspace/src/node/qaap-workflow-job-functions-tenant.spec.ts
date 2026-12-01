@@ -105,7 +105,11 @@ describe('QaapWorkflowJobFunctions process placement', function (): void {
         expect(spawned[0].env.QAAP_TENANT_BACKEND_SECRET).to.equal(undefined);
     });
 
-    it('runs npm verification through the tenant executor in a per-tenant backend', async () => {
+    it('runs npm verification through the tenant executor in a per-tenant backend', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            // Tenant backends are Linux-only; Windows cannot spawn the `npm` shim without a shell.
+            this.skip();
+        }
         process.env.QAAP_TENANT_BACKEND_MODE = '1';
         fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ name: 'x', version: '1.0.0', scripts: { test: 'node -e "process.exit(0)"' } }));
         const result = await definitionsOf(contribution).get(QAAP_WORKFLOW_VERIFY_FUNCTION)!.execute(jobContext(repo), { script: 'test' }) as { outcome: string };
@@ -124,7 +128,11 @@ describe('QaapWorkflowJobFunctions process placement', function (): void {
         expect(fs.existsSync(marker), 'diff.external must not run').to.equal(false);
     });
 
-    it('keeps local npm verification local but strips backend-only secrets from its environment', async () => {
+    it('keeps local npm verification local but strips backend-only secrets from its environment', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            // The script quotes a POSIX path into `node -e`; on Windows the backslashes break it.
+            this.skip();
+        }
         const dump = path.join(repo, 'env.json');
         fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({
             name: 'x', version: '1.0.0',
