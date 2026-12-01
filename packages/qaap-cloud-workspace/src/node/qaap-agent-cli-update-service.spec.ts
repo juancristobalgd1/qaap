@@ -422,6 +422,19 @@ describe('QaapAgentCliUpdateService hardening', () => {
             .to.equal(resolveAgentCliPrefixBinDirectory(resolveAgentCliPrefix(resolve('/home/qaap-tenants/alice'))));
     });
 
+    it('keeps the inherited XDG cache and data dirs, so a --version probe never unpacks into a tmpfs HOME', () => {
+        delete process.env.NODE_ENV;
+        Object.assign(process.env, {
+            XDG_CACHE_HOME: '/home/theia/.qaap/.qaap-agent-storage/cache',
+            XDG_DATA_HOME: '/home/theia/.qaap/.qaap-agent-storage/data',
+        });
+        const service = new BackendUidProbe(1001);
+        // A local (nested) backend: no storage overlay from the caller, only the inherited process env.
+        const env = service.npmEnvironmentFor({ home: '/home/qaap-tenants/alice', uid: 1001, gid: 1001 })!;
+        expect(env.XDG_CACHE_HOME).to.equal('/home/theia/.qaap/.qaap-agent-storage/cache');
+        expect(env.XDG_DATA_HOME).to.equal('/home/theia/.qaap/.qaap-agent-storage/data');
+    });
+
     it('serializes installs per prefix (busy) without blocking the event loop, then rate limits per user', async () => {
         delete process.env.NODE_ENV;
         const service = new NpmUpdateResultProbe();
