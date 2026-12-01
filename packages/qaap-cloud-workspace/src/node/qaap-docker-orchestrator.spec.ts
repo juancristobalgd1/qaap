@@ -2160,6 +2160,13 @@ describe('QaapDockerOrchestrator', () => {
             // A proxy from before the per-tenant allowlist has no such mount: it is recreated once on deploy.
             const withoutMounts = { ...inspect, Mounts: [] } as unknown as Dockerode.ContainerInspectInfo;
             expect(orchestrator.tenantEgressProxyMatches(withoutMounts, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(false);
+            // The /tmp tmpfs listed next to it (some Docker versions do) does not make the proxy stale; a second
+            // host mount does.
+            const egressMount = (inspect as unknown as { Mounts: Array<Record<string, unknown>> }).Mounts[0];
+            const withTmpfs = { ...inspect, Mounts: [egressMount, { Type: 'tmpfs', Source: '', Destination: '/tmp', RW: true }] } as unknown as Dockerode.ContainerInspectInfo;
+            expect(orchestrator.tenantEgressProxyMatches(withTmpfs, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(true);
+            const withExtraBind = { ...inspect, Mounts: [egressMount, { Type: 'bind', Source: '/srv/extra', Destination: '/extra', RW: false }] } as unknown as Dockerode.ContainerInspectInfo;
+            expect(orchestrator.tenantEgressProxyMatches(withExtraBind, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(false);
             const withMount = (overrides: Record<string, unknown>): Dockerode.ContainerInspectInfo => ({
                 ...inspect,
                 Mounts: [{ ...(inspect as unknown as { Mounts: Array<Record<string, unknown>> }).Mounts[0], ...overrides }],

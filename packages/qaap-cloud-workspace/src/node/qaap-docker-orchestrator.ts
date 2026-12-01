@@ -3689,13 +3689,15 @@ export class QaapDockerOrchestrator {
                 PidMode?: string;
                 IpcMode?: string;
             };
-            Mounts?: Array<{ Source?: string; Destination?: string; RW?: boolean }>;
+            Mounts?: Array<{ Type?: string; Source?: string; Destination?: string; RW?: boolean }>;
             NetworkSettings?: { Networks?: Record<string, { Aliases?: string[] } | undefined> };
         };
         const labels = raw.Config?.Labels ?? {};
         const host = raw.HostConfig ?? {};
         // A proxy created before the per-tenant allowlist existed has no such mount; it is recreated once.
-        const mounts = raw.Mounts ?? [];
+        // Exactly one bind/volume mount is expected; the /tmp tmpfs is not a host path, so it does not count
+        // (some Docker versions list it in `Mounts`, which must not make every proxy look stale).
+        const mounts = (raw.Mounts ?? []).filter(mount => mount.Type !== 'tmpfs');
         const expectedEgressSource = this.dockerMountSource(this.tenantEgressAllowlist.directoryFor(ownerLogin), 'tenant-egress');
         const egressMountIsCurrent = mounts.length === 1
             && mounts[0].Destination === QAAP_TENANT_EGRESS_SQUID_DIR
