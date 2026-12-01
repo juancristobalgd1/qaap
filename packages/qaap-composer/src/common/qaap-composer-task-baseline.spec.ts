@@ -39,6 +39,18 @@ describe('qaap-composer-task-baseline', () => {
         expect(resolveComposerTaskBaseline(summary, { ...conversation, id: 'task-2', taskBaselineCommit: advanced })).to.equal(original);
     });
 
+    it('lets a newer persisted baseline (another tab committed) win over the remembered one', () => {
+        const persistedBefore = 'c'.repeat(40);
+        const otherTab = 'd'.repeat(40);
+        rememberComposerTaskBaseline('task-1', advanced, persistedBefore);
+        // Until the conversation changes, the remembered answer is the newest.
+        expect(resolveComposerTaskBaseline(summary, { ...conversation, taskBaselineCommit: persistedBefore })).to.equal(advanced);
+        // Another tab committed: the loaded conversation now carries its baseline.
+        expect(resolveComposerTaskBaseline(summary, { ...conversation, taskBaselineCommit: otherTab })).to.equal(otherTab);
+        // The stale remembered entry is retired, not resurrected when the conversation is not loaded.
+        expect(resolveComposerTaskBaseline(summary, undefined)).to.equal(original);
+    });
+
     it('ignores an answer that is not a commit id', () => {
         rememberComposerTaskBaseline('task-1', 'not-a-sha');
         rememberComposerTaskBaseline('task-1', undefined);

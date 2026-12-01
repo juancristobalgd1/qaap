@@ -14,12 +14,22 @@ import { resolveTaskBaselineCommit, type QaapTurnDiffConversationLike } from '@t
  * ("pre-task dirt the task also changed"). The conversation persists the advanced baseline when the git
  * action is recorded; until that round trip lands (or when it fails) the last one answered by the server wins.
  */
-const advancedBaselineByConversationId = new Map<string, string>();
+interface RememberedTaskBaseline {
+    readonly baseCommit: string;
+    /** The conversation's persisted `taskBaselineCommit` when this was remembered (undefined: none yet). */
+    readonly supersedes: string | undefined;
+}
 
-/** Remembers the baseline a task commit of `conversationId` answered. */
-export function rememberComposerTaskBaseline(conversationId: string, baseCommit: string | undefined): void {
+const advancedBaselineByConversationId = new Map<string, RememberedTaskBaseline>();
+
+/**
+ * Remembers the baseline a task commit of `conversationId` answered. `persistedBefore` is the conversation's
+ * `taskBaselineCommit` as loaded at that moment: once the loaded conversation carries a different one (this
+ * tab's own record landing, or a commit from another tab), the conversation is newer and wins.
+ */
+export function rememberComposerTaskBaseline(conversationId: string, baseCommit: string | undefined, persistedBefore?: string): void {
     if (baseCommit && /^[0-9a-f]{40,64}$/.test(baseCommit)) {
-        advancedBaselineByConversationId.set(conversationId, baseCommit);
+        advancedBaselineByConversationId.set(conversationId, { baseCommit, supersedes: persistedBefore });
     }
 }
 
@@ -29,19 +39,25 @@ export function clearComposerTaskBaselines(): void {
 }
 
 /**
- * Baseline for `summary`: the one the last composer commit answered, else the loaded conversation's (which
- * includes a persisted advanced baseline), else the summary's own.
+ * Baseline for `summary`: the one the last composer commit answered, until the loaded conversation persists a
+ * newer one; else the loaded conversation's (which includes a persisted advanced baseline); else the summary's.
  */
 export function resolveComposerTaskBaseline(
     summary: { readonly id: string; readonly baselineCommit?: string },
     loadedConversation: (QaapTurnDiffConversationLike & { readonly id: string }) | undefined,
 ): string | undefined {
-    const advanced = advancedBaselineByConversationId.get(summary.id);
-    if (advanced) {
-        return advanced;
+    const loaded = loadedConversation?.id === summary.id ? loadedConversation : undefined;
+    const remembered = advancedBaselineByConversationId.get(summary.id);
+    if (remembered) {
+        const persisted = loaded?.taskBaselineCommit;
+        if (!persisted || persisted === remembered.supersedes) {
+            return remembered.baseCommit;
+        }
+        // The conversation moved on after this was remembered: it is the newer state.
+        advancedBaselineByConversationId.delete(summary.id);
     }
-    if (loadedConversation?.id === summary.id) {
-        return resolveTaskBaselineCommit(loadedConversation) ?? summary.baselineCommit;
+    if (loaded) {
+        return resolveTaskBaselineCommit(loaded) ?? summary.baselineCommit;
     }
     return summary.baselineCommit;
 }

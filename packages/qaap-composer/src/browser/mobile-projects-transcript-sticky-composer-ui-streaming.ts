@@ -465,7 +465,11 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             pushedTo?: QaapGitPushDestination;
             baseCommit?: string;
         };
-        rememberComposerTaskBaseline(summary.id, result.baseCommit);
+        rememberComposerTaskBaseline(
+            summary.id,
+            result.baseCommit,
+            ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv.taskBaselineCommit : undefined,
+        );
         if (action === 'commit-create-pr' && ctx.host.commands) {
             try {
                 await ctx.host.commands.executeCommand('pr.pushAndCreate', { repoPath: cwd });
