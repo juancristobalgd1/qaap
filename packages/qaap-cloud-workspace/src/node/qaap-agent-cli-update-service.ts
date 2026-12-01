@@ -70,12 +70,17 @@ const MAX_INSTALLS_PER_WINDOW = 5;
 const INSTALL_RATE_WINDOW_MS = 10 * 60_000;
 
 /**
- * Environment keys npm may inherit from the backend: locale, temp dirs, proxy/CA settings, registry
- * and cache config, and the Windows system variables npm needs. Everything else (provider API keys,
- * GitHub tokens, backend secrets) is withheld from npm and its lifecycle scripts.
+ * Environment keys npm may inherit from the backend: locale, temp dirs, XDG cache/data dirs, proxy/CA
+ * settings, registry and cache config, and the Windows system variables npm needs. Everything else
+ * (provider API keys, GitHub tokens, backend secrets) is withheld from npm and its lifecycle scripts.
+ *
+ * The XDG dirs matter for the `<cli> --version` probes, which run with this env too: Copilot CLI
+ * unpacks its ~70 MB package into `$XDG_CACHE_HOME`, else `$HOME/.cache`. In a tenant container HOME
+ * is a 512 MB tmpfs, and the 5 s probe deadline kills the unpack half-way, so every boot of a nested
+ * Qaap backend (a preview of the Qaap repo) left ~70 MB there until task starts failed with ENOSPC.
  */
 const NPM_ENV_ALLOWLIST = new RegExp('^(?:'
-    + 'LANG|LANGUAGE|LC_[A-Z_]+|TZ|TMPDIR|TEMP|TMP'
+    + 'LANG|LANGUAGE|LC_[A-Z_]+|TZ|TMPDIR|TEMP|TMP|XDG_CACHE_HOME|XDG_DATA_HOME'
     + '|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR'
     + '|NPM_CONFIG_(?:CACHE|REGISTRY|PROXY|HTTPS_PROXY|NOPROXY|STRICT_SSL|CAFILE|PREFER_OFFLINE)'
     + '|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|APPDATA|LOCALAPPDATA|USERPROFILE|PROGRAMDATA'
