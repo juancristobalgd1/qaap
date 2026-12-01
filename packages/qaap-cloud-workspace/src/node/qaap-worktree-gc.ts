@@ -9,7 +9,8 @@ import { ChildProcess, execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedEnvironment, isQaapHostedOrTenantBackendRuntime, isQaapTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { childProcessEnv } from './qaap-child-process-env';
 import { resolveQaapWorktreesRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
@@ -166,27 +167,52 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
         if (this.activeCwds().has(path.resolve(dir))) {
             return false;
         }
-        // Async rm so a large worktree deletion does not block the event loop (freezing HTTP/SSE/WS).
-        await fsp.rm(dir, { recursive: true, force: true });
-        // In local development the host path is valid. In hosting the result from the worker is a
-        // container path, so never fall back to host Git after deleting a tenant worktree. The
-        // stale registration is harmless and will be pruned by the tenant worker's next Git
-        // lifecycle; executing host Git here would reopen the boundary this GC closes.
+        await this.removeWorktreeDirectory(dir);
+        // In local development and in a per-tenant backend the base repository path is valid here
+        // (the tenant backend's prune runs as the agent uid through runGitOutput). On a hosted
+        // platform the result from the worker is a container path, so never fall back to host Git
+        // after deleting a tenant worktree. The stale registration is harmless and will be pruned by
+        // the tenant worker's next Git lifecycle; executing host Git here would reopen the boundary
+        // this GC closes.
         if (baseRepo && !isQaapHostedEnvironment()) {
-            await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', baseRepo, 'worktree', 'prune'], { timeout: 30_000 }).catch(() => undefined);
+            await this.runGitOutput(baseRepo, ['worktree', 'prune'], 30_000).catch(() => undefined);
         }
         return true;
     }
 
-    /** Run Git in the validated tenant worker when the backend is hosted. */
+    /**
+     * Delete a worktree directory. A per-tenant backend is uid 0 without CAP_DAC_OVERRIDE in its container and
+     * the worktree belongs to the agent uid, so it deletes as the agent through the tenant executor (`rm -rf`
+     * of the relative name, so it means the same wherever the executor runs); elsewhere this process deletes it.
+     * Rejects when the directory could not be removed.
+     */
+    protected async removeWorktreeDirectory(dir: string): Promise<void> {
+        if (!isQaapTenantBackendRuntime()) {
+            // Async rm so a large worktree deletion does not block the event loop (freezing HTTP/SSE/WS).
+            await fsp.rm(dir, { recursive: true, force: true });
+            return;
+        }
+        const child = await this.tenantSpawn.spawnArgvPreparedAsync('rm', ['-rf', '--', `./${path.basename(dir)}`], {
+            cwd: path.dirname(dir),
+            env: { PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        await this.collectGitOutput(child, 5 * 60_000);
+    }
+
+    /**
+     * Run Git as the agent uid in the validated tenant worker on a hosted platform or in a per-tenant backend
+     * (uid 0 in its container, over agent-writable repositories: `git status` would run repository filters as
+     * the backend). Only local development runs it in-process, without backend-only secrets in its env.
+     */
     protected async runGitOutput(cwd: string, args: readonly string[], timeoutMs: number): Promise<string> {
-        if (!isQaapHostedEnvironment()) {
+        if (!isQaapHostedOrTenantBackendRuntime()) {
             const result = await execFileAsync('git', [
                 '-c', 'core.hooksPath=/dev/null',
                 '-c', 'core.fsmonitor=false',
                 '-C', cwd,
                 ...args,
-            ], { timeout: timeoutMs, maxBuffer: 64 * 1024 });
+            ], { timeout: timeoutMs, maxBuffer: 64 * 1024, env: childProcessEnv() });
             return result.stdout;
         }
         const child = await this.tenantSpawn.spawnArgvPreparedAsync('git', [

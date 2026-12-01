@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -116,5 +116,67 @@ describe('QaapWorktreeGcContribution.sweep', function (): void {
         });
         await gc.sweep();
         expect(fs.existsSync(dir)).to.equal(true);
+    });
+
+    describe('in a per-tenant backend (QAAP_TENANT_BACKEND_MODE=1, not "hosted")', () => {
+        const managedEnv = ['QAAP_TENANT_BACKEND_MODE', 'QAAP_CLOUD_MODE', 'NODE_ENV'] as const;
+        let savedEnv: Partial<Record<typeof managedEnv[number], string | undefined>>;
+        let spawned: Array<{ file: string; args: readonly string[]; cwd: string }>;
+
+        beforeEach(() => {
+            savedEnv = {};
+            for (const key of managedEnv) {
+                savedEnv[key] = process.env[key];
+            }
+            process.env.QAAP_TENANT_BACKEND_MODE = '1';
+            process.env.QAAP_CLOUD_MODE = 'local';
+            process.env.NODE_ENV = 'development';
+            spawned = [];
+        });
+
+        afterEach(() => {
+            for (const key of managedEnv) {
+                if (savedEnv[key] === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = savedEnv[key];
+                }
+            }
+        });
+
+        /** The tenant executor: records what the agent uid would run, then runs it as this process. */
+        const buildTenantGc = (): QaapWorktreeGcContribution => {
+            const gc = buildGc();
+            Object.assign(gc, {
+                tenantSpawn: {
+                    spawnArgvPreparedAsync: async (file: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdio: ('pipe' | 'ignore')[] }) => {
+                        spawned.push({ file, args, cwd: options.cwd });
+                        return spawn(file, [...args], { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: options.stdio });
+                    },
+                },
+            });
+            return gc;
+        };
+
+        it('inspects, deletes and prunes as the agent uid through the tenant executor', async () => {
+            const dir = addWorktree('tenant12');
+            age(dir);
+            await buildTenantGc().sweep();
+            expect(fs.existsSync(dir)).to.equal(false);
+            expect(git(baseRepo, 'worktree', 'list')).to.not.contain('tenant12');
+            const commands = spawned.map(entry => entry.file === 'git' ? entry.args.filter(arg => !arg.startsWith('-') && !arg.includes('=')).slice(0, 2).join(' ') : entry.file);
+            expect(commands).to.include.members(['log', 'status', 'rev-parse', 'rm', 'worktree prune']);
+            expect(spawned.find(entry => entry.file === 'rm')).to.deep.include({ args: ['-rf', '--', './tenant12'], cwd: path.dirname(dir) });
+        });
+
+        it('keeps the worktree when the agent-uid delete fails', async () => {
+            const dir = addWorktree('stuck123');
+            age(dir);
+            const gc = buildTenantGc();
+            Object.assign(gc, { removeWorktreeDirectory: async () => { throw new Error('rm: Permission denied'); } });
+            await gc.sweep();
+            expect(fs.existsSync(dir)).to.equal(true);
+            expect(git(baseRepo, 'worktree', 'list')).to.contain('stuck123');
+        });
     });
 });
