@@ -33,6 +33,7 @@ import {
     type QaapTenantProcessExecutor as QaapTenantProcessExecutorContract,
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-process';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHostedGitPush, type QaapHostedGitPushRequest } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
@@ -354,7 +355,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
         const status = await this.readFileStatus(root, file);
         if (status?.indexStatus === '?') {
-            await fs.promises.rm(path.join(root, file), { recursive: true, force: true });
+            await this.removeUntrackedPath(root, file);
         } else if (status) {
             const paths = status.oldPath ? [file, status.oldPath] : [file];
             try {
@@ -363,7 +364,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 // Unborn repository: a staged addition has no HEAD version to restore.
                 await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--', ...paths]);
                 for (const candidate of paths) {
-                    await fs.promises.rm(path.join(root, candidate), { recursive: true, force: true });
+                    await this.removeUntrackedPath(root, candidate);
                 }
             }
         }
@@ -394,7 +395,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 await this.git(root, ['--literal-pathspecs', 'restore', `--source=${baseCommit}`, '--worktree', '--', candidate]);
             } else {
                 await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--quiet', '--', candidate]);
-                await fs.promises.rm(path.join(root, candidate), { recursive: true, force: true });
+                await this.removeUntrackedPath(root, candidate);
             }
         }
     }
@@ -976,7 +977,12 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     protected async takeTaskSnapshot(root: string): Promise<string> {
         const indexDir = await resolveTemporaryIndexDir(root, (cwd, args) => this.gitResult(cwd, args));
         const tree = indexDir
-            ? await snapshotWorktreeTree(root, (cwd, args, env, timeoutMs) => this.gitWithIndexFile(cwd, args, env, timeoutMs), indexDir, path.join(indexDir, 'index'))
+            ? await snapshotWorktreeTree(root, (cwd, args, env, timeoutMs) => this.gitWithIndexFile(cwd, args, env, timeoutMs), indexDir, path.join(indexDir, 'index'),
+                this.runsGitInTenant() ? {
+                    // `cp -p` keeps the timestamps the racy-git check relies on, like copyIndexKeepingTimes.
+                    copyIndex: (source, target) => this.runTenantCommand(root, 'cp', ['-p', '--', source, target]),
+                    remove: files => this.removeGitDirFiles(root, files),
+                } : undefined)
             : undefined;
         if (!tree) {
             throw new Error('Could not snapshot the worktree for the task baseline.');
@@ -1029,7 +1035,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             }
             newTree = (await this.mustRunWithIndex(root, ['write-tree'], env)).trim();
         } finally {
-            await Promise.all([indexFile, `${indexFile}.lock`].map(file => fs.promises.rm(file, { force: true }).catch(() => undefined)));
+            await this.removeGitDirFiles(root, [indexFile, `${indexFile}.lock`]);
         }
         const headTree = headCommit ? (await this.git(root, ['rev-parse', `${headCommit}^{tree}`])).trim() : undefined;
         if (newTree === headTree) {
@@ -1056,26 +1062,58 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      * fails, the commit stays and the caller gets a warning, because a later `git commit` would revert the task.
      */
     protected async resetCommittedPaths(root: string, paths: readonly string[]): Promise<string | undefined> {
-        const gitDir = await resolveTemporaryIndexDir(root, (cwd, args) => this.gitResult(cwd, args));
-        if (!gitDir) {
-            return INDEX_RESET_WARNING;
-        }
-        // A pathspec file, not arguments: a large task would overflow the argument list (E2BIG).
-        const listFile = path.join(gitDir, `qaap-reset-${randomUUID()}.paths`);
-        await fs.promises.writeFile(listFile, paths.map(file => `${file}\0`).join(''));
-        try {
-            for (let attempt = 0; attempt < 2; attempt++) {
-                try {
-                    await this.git(root, ['--literal-pathspecs', 'reset', '-q', `--pathspec-from-file=${listFile}`, '--pathspec-file-nul']);
-                    return undefined;
-                } catch {
-                    // Retry once below.
-                }
+        // Pathspecs on stdin, not arguments (a large task would overflow the argument list, E2BIG) and not a
+        // file: in a task worktree the git directory belongs to the agent uid, which the backend cannot write.
+        const pathspecs = paths.map(file => `${file}\0`).join('');
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                await this.gitStdin(root, ['--literal-pathspecs', 'reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul'], pathspecs);
+                return undefined;
+            } catch {
+                // Retry once below.
             }
-            return INDEX_RESET_WARNING;
-        } finally {
-            await fs.promises.rm(listFile, { force: true }).catch(() => undefined);
         }
+        return INDEX_RESET_WARNING;
+    }
+
+    /**
+     * Removes an untracked file or directory of the worktree with `git clean`, so it runs where git runs (the
+     * agent uid in a per-tenant backend, which owns what the agent created). A nested repository is kept.
+     */
+    protected async removeUntrackedPath(root: string, file: string): Promise<void> {
+        await this.git(root, ['--literal-pathspecs', 'clean', '-f', '-d', '-x', '-q', '--', file]);
+    }
+
+    /**
+     * Best-effort removal of throwaway files in the repository's git directory (temporary indexes and their
+     * locks). In a task worktree that directory belongs to the agent uid, so the tenant removes them there.
+     */
+    protected async removeGitDirFiles(root: string, files: readonly string[]): Promise<void> {
+        if (this.runsGitInTenant()) {
+            await this.runTenantCommand(root, 'rm', ['-f', '--', ...files]).catch(() => undefined);
+            return;
+        }
+        await Promise.all(files.map(file => fs.promises.rm(file, { force: true }).catch(() => undefined)));
+    }
+
+    /** Runs a non-git helper (`rm`, `cp`) through the tenant executor, as git runs; rejects on a non-zero exit. */
+    protected async runTenantCommand(root: string, file: string, args: readonly string[]): Promise<void> {
+        if (!this.tenantProcess) {
+            throw new Error('Hosted git execution is unavailable: the tenant worker is not bound.');
+        }
+        const child = await this.tenantProcess.spawnArgvPreparedAsync(file, args, {
+            cwd: root,
+            env: this.tenantProcess.resolveProcessEnv(root, { PATH: process.env.PATH ?? '/usr/bin:/bin' }),
+            stdio: ['ignore', 'ignore', 'pipe'],
+        });
+        await new Promise<void>((resolve, reject) => {
+            let stderr = '';
+            child.stderr?.on('data', chunk => {
+                stderr = (stderr + String(chunk)).slice(-2000);
+            });
+            child.on('error', reject);
+            child.on('close', code => code === 0 ? resolve() : reject(new Error(`${file} failed (${code}): ${stderr.trim()}`)));
+        });
     }
 
     /** HEAD commit id, or `undefined` in a repository without commits. */
@@ -1111,7 +1149,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         const indexFile = assertTemporaryIndexFile(env.GIT_INDEX_FILE, root);
         const gitArgs = this.hardenedGitArgs(args);
         const indexEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexFile };
-        const run = isQaapHostedEnvironment()
+        const run = this.runsGitInTenant()
             ? this.gitInTenant(root, gitArgs, undefined, indexEnv, timeoutMs)
             : new Promise<string>((resolve, reject) => {
                 // execFile kills with SIGKILL on timeout and calls back only after the child has exited.
@@ -1417,9 +1455,21 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
     }
 
+    /**
+     * Whether git runs through the tenant process executor (as the agent uid, inside the task sandbox when
+     * one owns `root`) instead of as this process. A hosted platform always does. So does a per-tenant
+     * backend: it is a rootless-container uid 0 without CAP_DAC_OVERRIDE, while the repository's object
+     * directories belong to the agent uid, so a review commit, stage or discard run as this process failed
+     * with `insufficient permission for adding an object to repository database` (prod, 1 Dec 2026).
+     */
+    protected runsGitInTenant(): boolean {
+        // Fails closed: without a bound executor `gitInTenant` refuses instead of running git as this process.
+        return isQaapHostedEnvironment() || isQaapTenantBackendMode();
+    }
+
     protected git(root: string, args: string[]): Promise<string> {
         const gitArgs = this.hardenedGitArgs(args);
-        if (isQaapHostedEnvironment()) {
+        if (this.runsGitInTenant()) {
             return this.gitInTenant(root, gitArgs);
         }
         return new Promise((resolve, reject) => {
@@ -1436,7 +1486,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     /** Run git feeding `input` on stdin (for `git apply -`). Rejects with stderr on non-zero exit. */
     protected gitStdin(root: string, args: string[], input: string): Promise<string> {
         const gitArgs = this.hardenedGitArgs(args);
-        if (isQaapHostedEnvironment()) {
+        if (this.runsGitInTenant()) {
             return this.gitInTenant(root, gitArgs, input);
         }
         return new Promise((resolve, reject) => {

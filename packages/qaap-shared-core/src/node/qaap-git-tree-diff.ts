@@ -88,6 +88,20 @@ async function copyIndexKeepingTimes(source: string, target: string): Promise<vo
     await fs.promises.utimes(target, atime, mtime);
 }
 
+/** How {@link snapshotWorktreeTree} copies the seed index and removes its throwaway files. */
+export interface QaapTreeSnapshotFileOps {
+    copyIndex(source: string, target: string): Promise<void>;
+    /** Best effort; never rejects for a missing file. */
+    remove(files: readonly string[]): Promise<void>;
+}
+
+const DEFAULT_SNAPSHOT_FILE_OPS: QaapTreeSnapshotFileOps = {
+    copyIndex: copyIndexKeepingTimes,
+    remove: async files => {
+        await Promise.all(files.map(file => fs.promises.rm(file, { force: true }).catch(() => undefined)));
+    },
+};
+
 /**
  * Write the current worktree (tracked and untracked, honouring ignore rules) into a git tree object
  * through a throwaway index, so the real `.git/index` is never touched. Returns the tree id, or
@@ -95,21 +109,29 @@ async function copyIndexKeepingTimes(source: string, target: string): Promise<vo
  * directory, see {@link resolveTemporaryIndexDir}) so the same environment that runs git can remove it.
  * `seedIndexFile` (the real `index` of that git directory) is only read, copied, never written.
  * The temporary index and its lock are always removed, after git has exited.
+ * `fileOps` replaces the copy and the removal when git runs as another uid than this process (a per-tenant
+ * backend: a task worktree's git directory belongs to the agent uid, which this process cannot write).
  */
-export async function snapshotWorktreeTree(cwd: string, git: QaapTreeGitWrite, indexDir: string, seedIndexFile?: string): Promise<string | undefined> {
+export async function snapshotWorktreeTree(
+    cwd: string,
+    git: QaapTreeGitWrite,
+    indexDir: string,
+    seedIndexFile?: string,
+    fileOps: QaapTreeSnapshotFileOps = DEFAULT_SNAPSHOT_FILE_OPS,
+): Promise<string | undefined> {
     const tmpIndex = path.join(indexDir, `qaap-ckpt-${randomUUID()}.index`);
     const env = { ...process.env, GIT_INDEX_FILE: assertTemporaryIndexFile(tmpIndex, cwd) };
     try {
         // Seed from a copy of the real index when given: its stat cache lets `add -A` hash only what changed.
         // Otherwise (or when the copy fails) seed from HEAD when a commit exists; an empty repo is fine.
-        const seeded = seedIndexFile !== undefined && await copyIndexKeepingTimes(seedIndexFile, tmpIndex).then(() => true, () => false);
+        const seeded = seedIndexFile !== undefined && await fileOps.copyIndex(seedIndexFile, tmpIndex).then(() => true, () => false);
         if (!seeded) {
             await git(cwd, ['read-tree', 'HEAD'], env);
         }
         let added = await git(cwd, ['add', '-A'], env, QAAP_GIT_TREE_ADD_ALL_TIMEOUT_MS);
         if (added.status !== 0 && seeded) {
             // A copied index that does not fit this worktree: start again from HEAD before giving up.
-            await fs.promises.rm(tmpIndex, { force: true });
+            await fileOps.remove([tmpIndex]);
             await git(cwd, ['read-tree', 'HEAD'], env);
             added = await git(cwd, ['add', '-A'], env, QAAP_GIT_TREE_ADD_ALL_TIMEOUT_MS);
         }
@@ -123,7 +145,7 @@ export async function snapshotWorktreeTree(cwd: string, git: QaapTreeGitWrite, i
         return undefined;
     } finally {
         // A timed-out (SIGKILLed) git can leave the throwaway index lock behind; drop both.
-        await Promise.all([tmpIndex, `${tmpIndex}.lock`].map(file => fs.promises.rm(file, { force: true }).catch(() => undefined)));
+        await fileOps.remove([tmpIndex, `${tmpIndex}.lock`]).catch(() => undefined);
     }
 }
 
