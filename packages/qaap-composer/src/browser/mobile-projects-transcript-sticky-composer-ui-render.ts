@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
+import { resolveTranscriptWorkspaceCwd } from '@theia/qaap-transcript/lib/common/qaap-transcript-workspace-cwd';
 import { nls } from '@theia/core/lib/common/nls';
 import URI from '@theia/core/lib/common/uri';
 import { resolveWorkspaceHostFsPath } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-shell';
@@ -547,9 +548,16 @@ export function resolveChangedFilesStatsExtracted(ctx: MobileProjectsTranscriptS
         return resolveChangedFilesStatsHelper(files, fallback);
 }
 
+/**
+ * Repository root the composer's Changes pill, Keep/Undo and Approve & Commit act on. A backend task's own
+ * `cwd` wins over the project card: a task isolated in a git worktree is listed under its source project's
+ * card, so the card's root is the main checkout. Using it committed the main checkout's unrelated dirt
+ * instead of the task's changes (prod, 1 Dec 2026).
+ */
 export function resolveComposerWorkspaceRootExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
         summary: QaapAgentConversationSummaryDTO,): string | undefined {
-        return ctx.host.projectsService.getProjectCwd(project) ?? summary.cwd;
+        const projectCwd = ctx.host.projectsService.getProjectCwd(project);
+        return resolveTranscriptWorkspaceCwd({ summary, projectCwd }) ?? projectCwd ?? summary.cwd;
 }
 
 export async function fetchWorkspaceChangedFilesExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,

@@ -162,7 +162,7 @@ export async function refreshComposerActivityGitFilesIfNeededExtracted(ctx: Mobi
         && !ctx.host.transcriptMessagesUi.hasComposerFileChangeToolCalls(conv)) {
         return;
     }
-    const cwd = ctx.host.projectsService.getProjectCwd(project) ?? summary.cwd;
+    const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
     if (!cwd) {
         return;
     }
@@ -382,7 +382,8 @@ export async function launchComposerDevPreviewExtracted(ctx: MobileProjectsTrans
 export async function runComposerCommitActionExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
     action: QaapGitCommitWorkflowAction,): Promise<void> {
-    const cwd = ctx.host.projectsService.getProjectCwd(project) ?? summary.cwd;
+    // The task's own root (its worktree when isolated), never the project card's main checkout.
+    const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
     if (!cwd || ctx.composerCommitBusy) {
         return;
     }
@@ -448,7 +449,9 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ root: cwd, action, branchName, message }),
+            // The task baseline makes the server commit only the task's changes: pre-task dirt and what the
+            // user already staged stay out. Without it the server commits the whole working tree.
+            body: JSON.stringify({ root: cwd, action, branchName, message, ...(summary.baselineCommit ? { baseCommit: summary.baselineCommit } : {}) }),
         });
         if (!response.ok) {
             throw await QaapUserFacingErrors.fromResponse(response, `commit workflow failed (${response.status})`);
