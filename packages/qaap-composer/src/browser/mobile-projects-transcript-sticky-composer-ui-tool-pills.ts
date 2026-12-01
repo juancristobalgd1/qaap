@@ -45,6 +45,7 @@ import {
 import {
     parkWorkingControlFromAncestor,
 } from './qaap-sticky-composer-working-agents-popover';
+import { restoreStickyComposerTypingState, stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
 
 export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, host: HTMLElement,
     project: MobileProjectEntry,
@@ -73,6 +74,8 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         ctx.refreshComposerActivityStack();
         return;
     }
+    // The rebuild below drops the textarea; keep the user's focus and caret for the new one.
+    stashStickyComposerTypingState(host);
     ctx.host.transcriptComposerMountKey = mountKey;
     ctx.host.transcriptComposerHost = host;
     ctx.host.transcriptComposerProject = project;
@@ -98,6 +101,8 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     ctx.host.stickyComposerContextUsageDispose.dispose();
     // Park the Working expand shell before wipe so transcript remounts cannot destroy it.
     parkWorkingControlFromAncestor(host);
+    // Refresh the capture: keys typed while the preferences loaded are in the old textarea.
+    stashStickyComposerTypingState(host);
     host.replaceChildren();
     ctx.syncTranscriptComposerQuickActionsVisibility(host, summary);
     const shell = document.createElement('div');
@@ -324,6 +329,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     }
     shell.append(column);
     host.append(shell);
+    restoreStickyComposerTypingState(host);
     // Missing project folder: a banner above the composer, checked after the mount so it never delays it.
     void showMissingProjectFolderBanner({
         project,
