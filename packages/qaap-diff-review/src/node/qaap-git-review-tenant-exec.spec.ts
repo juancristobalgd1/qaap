@@ -19,6 +19,18 @@ class TenantExecGitReviewEndpoint extends QaapGitReviewEndpoint {
         return this.gitStdin(root, args, input);
     }
 
+    removeUntrackedPathForTest(root: string, file: string): Promise<void> {
+        return this.removeUntrackedPath(root, file);
+    }
+
+    removeGitDirFilesForTest(root: string, files: readonly string[]): Promise<void> {
+        return this.removeGitDirFiles(root, files);
+    }
+
+    resetCommittedPathsForTest(root: string, paths: readonly string[]): Promise<string | undefined> {
+        return this.resetCommittedPaths(root, paths);
+    }
+
     setTenantProcessForTest(tenantProcess: unknown): void {
         (this as unknown as { tenantProcess: unknown }).tenantProcess = tenantProcess;
     }
@@ -93,11 +105,36 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect(spawned).to.deep.equal([]);
     });
 
-    it('falls back to this process when a per-tenant backend has no tenant executor bound', async () => {
+    it('fails closed when a per-tenant backend has no tenant executor bound (never runs git as this process)', async () => {
         process.env.QAAP_TENANT_BACKEND_MODE = '1';
         const endpoint = new TenantExecGitReviewEndpoint();
 
-        expect(await endpoint.gitForTest(repo, ['status', '--porcelain'])).to.equal('');
+        let failed = false;
+        await endpoint.gitForTest(repo, ['status', '--porcelain']).catch(() => {
+            failed = true;
+        });
+        expect(failed).to.equal(true);
         expect(spawned).to.deep.equal([]);
+    });
+
+    it('discards an untracked path, removes temporary index files and resets paths through the tenant executor', async () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTenantProcessForTest(tenantProcess);
+        execFileSync('git', ['-c', 'user.email=spec@qaap.test', '-c', 'user.name=qaap spec', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: repo });
+        fs.mkdirSync(path.join(repo, 'created'));
+        fs.writeFileSync(path.join(repo, 'created', 'a.txt'), 'task\n');
+        const tmpIndex = path.join(repo, '.git', 'qaap-ckpt-spec.index');
+        fs.writeFileSync(tmpIndex, '');
+
+        await endpoint.removeUntrackedPathForTest(repo, 'created');
+        await endpoint.removeGitDirFilesForTest(repo, [tmpIndex, `${tmpIndex}.lock`]);
+        expect(await endpoint.resetCommittedPathsForTest(repo, ['created/a.txt'])).to.equal(undefined);
+
+        expect(fs.existsSync(path.join(repo, 'created'))).to.equal(false);
+        expect(fs.existsSync(tmpIndex)).to.equal(false);
+        expect(spawned.map(call => call.file)).to.deep.equal(['git', 'rm', 'git']);
+        expect(spawned[0].args).to.include('clean');
+        expect(spawned[2].args).to.include('--pathspec-from-file=-');
     });
 });
