@@ -33,6 +33,7 @@ import {
     type QaapTenantProcessExecutor as QaapTenantProcessExecutorContract,
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-process';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHostedGitPush, type QaapHostedGitPushRequest } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
@@ -1111,7 +1112,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         const indexFile = assertTemporaryIndexFile(env.GIT_INDEX_FILE, root);
         const gitArgs = this.hardenedGitArgs(args);
         const indexEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexFile };
-        const run = isQaapHostedEnvironment()
+        const run = this.runsGitInTenant()
             ? this.gitInTenant(root, gitArgs, undefined, indexEnv, timeoutMs)
             : new Promise<string>((resolve, reject) => {
                 // execFile kills with SIGKILL on timeout and calls back only after the child has exited.
@@ -1417,9 +1418,20 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
     }
 
+    /**
+     * Whether git runs through the tenant process executor (as the agent uid, inside the task sandbox when
+     * one owns `root`) instead of as this process. A hosted platform always does. So does a per-tenant
+     * backend: it is a rootless-container uid 0 without CAP_DAC_OVERRIDE, while the repository's object
+     * directories belong to the agent uid, so a review commit, stage or discard run as this process failed
+     * with `insufficient permission for adding an object to repository database` (prod, 1 Dec 2026).
+     */
+    protected runsGitInTenant(): boolean {
+        return isQaapHostedEnvironment() || (isQaapTenantBackendMode() && !!this.tenantProcess);
+    }
+
     protected git(root: string, args: string[]): Promise<string> {
         const gitArgs = this.hardenedGitArgs(args);
-        if (isQaapHostedEnvironment()) {
+        if (this.runsGitInTenant()) {
             return this.gitInTenant(root, gitArgs);
         }
         return new Promise((resolve, reject) => {
@@ -1436,7 +1448,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     /** Run git feeding `input` on stdin (for `git apply -`). Rejects with stderr on non-zero exit. */
     protected gitStdin(root: string, args: string[], input: string): Promise<string> {
         const gitArgs = this.hardenedGitArgs(args);
-        if (isQaapHostedEnvironment()) {
+        if (this.runsGitInTenant()) {
             return this.gitInTenant(root, gitArgs, input);
         }
         return new Promise((resolve, reject) => {

@@ -1,0 +1,103 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import { execFileSync, spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { QaapGitReviewEndpoint } from './qaap-git-review-endpoint';
+
+class TenantExecGitReviewEndpoint extends QaapGitReviewEndpoint {
+    gitForTest(root: string, args: string[]): Promise<string> {
+        return this.git(root, args);
+    }
+
+    gitStdinForTest(root: string, args: string[], input: string): Promise<string> {
+        return this.gitStdin(root, args, input);
+    }
+
+    setTenantProcessForTest(tenantProcess: unknown): void {
+        (this as unknown as { tenantProcess: unknown }).tenantProcess = tenantProcess;
+    }
+}
+
+/**
+ * A per-tenant backend runs as a rootless-container uid 0 without CAP_DAC_OVERRIDE, and the agent uid owns
+ * the repository's object directories: review writes must go through the tenant process executor (which
+ * drops to the agent uid), not run as the backend process itself.
+ */
+describe('qaap-git-review-endpoint git execution in a per-tenant backend', function (): void {
+    this.timeout(20_000);
+
+    const managedEnv = ['QAAP_TENANT_BACKEND_MODE', 'QAAP_CLOUD_MODE', 'NODE_ENV'] as const;
+    let savedEnv: Partial<Record<typeof managedEnv[number], string | undefined>>;
+    let repo: string;
+    let spawned: Array<{ file: string; args: readonly string[]; cwd: string }>;
+
+    const tenantProcess = {
+        spawnArgvPreparedAsync: async (file: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdio: ('pipe' | 'ignore')[]; detached?: boolean }) => {
+            spawned.push({ file, args, cwd: options.cwd });
+            return spawn(file, [...args], { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: options.stdio, detached: options.detached });
+        },
+        resolveProcessEnv: (_cwd: string, base: NodeJS.ProcessEnv) => base,
+    };
+
+    beforeEach(() => {
+        savedEnv = {};
+        for (const key of managedEnv) {
+            savedEnv[key] = process.env[key];
+        }
+        // The tenant backend's real environment: not "hosted" by isQaapHostedEnvironment().
+        process.env.QAAP_CLOUD_MODE = 'local';
+        process.env.NODE_ENV = 'development';
+        delete process.env.QAAP_TENANT_BACKEND_MODE;
+        spawned = [];
+        repo = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-git-review-tenant-exec-'));
+        execFileSync('git', ['init', '-q'], { cwd: repo });
+    });
+
+    afterEach(() => {
+        for (const key of managedEnv) {
+            if (savedEnv[key] === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = savedEnv[key];
+            }
+        }
+        fs.rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('runs git and git-with-stdin through the tenant executor when QAAP_TENANT_BACKEND_MODE=1', async () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTenantProcessForTest(tenantProcess);
+
+        await endpoint.gitForTest(repo, ['status', '--porcelain']);
+        await endpoint.gitStdinForTest(repo, ['hash-object', '--stdin'], 'probe\n');
+
+        expect(spawned.map(call => call.file)).to.deep.equal(['git', 'git']);
+        expect(spawned[0].cwd).to.equal(repo);
+        // The hardened flags still apply on the tenant path.
+        expect(spawned[0].args).to.include('core.hooksPath=/dev/null');
+    });
+
+    it('keeps running git as this process in a plain local backend', async () => {
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTenantProcessForTest(tenantProcess);
+
+        await endpoint.gitForTest(repo, ['status', '--porcelain']);
+
+        expect(spawned).to.deep.equal([]);
+    });
+
+    it('falls back to this process when a per-tenant backend has no tenant executor bound', async () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+
+        expect(await endpoint.gitForTest(repo, ['status', '--porcelain'])).to.equal('');
+        expect(spawned).to.deep.equal([]);
+    });
+});
