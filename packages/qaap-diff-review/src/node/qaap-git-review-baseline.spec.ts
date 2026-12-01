@@ -239,6 +239,44 @@ describe('qaap-git-review-endpoint task baseline', function (): void {
         expect(git(['rev-parse', 'HEAD'])).to.equal(head);
     });
 
+    it('a second commit of a file the task already committed succeeds with the baseline the first commit returned', async () => {
+        const baseCommit = await snapshotBaseline();
+        endpoint.repoRootForTest = repo;
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\n');
+        const first = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'first task commit', baseCommit } }, first);
+        expect(first.statusCode, JSON.stringify(first.body)).to.equal(200);
+        const nextBase = (first.body as { baseCommit?: string }).baseCommit;
+        expect(nextBase).to.match(/^[0-9a-f]{40}$/);
+        // The refreshed baseline keeps the pre-task dirt and the pre-task untracked file, and holds the committed a.ts.
+        expect(git(['show', `${nextBase}:a.ts`])).to.equal('one\ntwo');
+        expect(git(['show', `${nextBase}:README.md`])).to.equal('user edit before task');
+        expect(git(['show', `${nextBase}:notes.txt`])).to.equal('untracked before task');
+        expect(git(['rev-parse', '--verify', '-q', `refs/qaap/task-baselines/${nextBase}`])).to.equal(nextBase);
+
+        // The task edits the same file again.
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\nthree\n');
+        const head = git(['rev-parse', 'HEAD']);
+
+        // The original baseline (what the composer used to resend) reads the file as pre-task dirt: 409, the bug.
+        const stale = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'second task commit', baseCommit } }, stale);
+        expect(stale.statusCode).to.equal(409);
+        expect(git(['rev-parse', 'HEAD'])).to.equal(head);
+
+        // The refreshed baseline commits only the new task change.
+        const second = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'second task commit', baseCommit: nextBase } }, second);
+        expect(second.statusCode, JSON.stringify(second.body)).to.equal(200);
+        expect(git(['show', '--name-only', '--format=', 'HEAD']).split('\n').filter(Boolean)).to.deep.equal(['a.ts']);
+        expect(git(['show', 'HEAD:a.ts'])).to.equal('one\ntwo\nthree');
+        expect(git(['status', '--porcelain'])).to.contain('README.md');
+        expect((second.body as { baseCommit?: string }).baseCommit).to.match(/^[0-9a-f]{40}$/).and.not.equal(nextBase);
+        // The task's changes since the refreshed baseline are now empty.
+        const remaining = await endpoint.changedSinceBaselineForTest(repo, (second.body as { baseCommit: string }).baseCommit);
+        expect(remaining).to.deep.equal([]);
+    });
+
     it('the per-file diff compares the baseline with the worktree: a file untracked before the task shows its task edit, not a deletion', async () => {
         const baseCommit = await snapshotBaseline();
         // notes.txt was untracked before the task; `git diff <commit> -- file` would read it as deleted.

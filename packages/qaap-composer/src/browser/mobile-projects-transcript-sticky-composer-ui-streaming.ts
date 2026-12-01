@@ -35,6 +35,7 @@ import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/b
 import { clearQaapPreviewDismissedByUser } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
 import { isLastAgentTurnReviewRejected } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
+import { rememberComposerTaskBaseline, resolveComposerTaskBaseline } from '../common/qaap-composer-task-baseline';
 
 export async function runComposerGitFileActionExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
@@ -445,13 +446,15 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             }
         }
         const pendingGitActionId = ctx.appendRunningGitActionToTranscript(summary, action);
+        // Not the mount-time summary's baseline: an earlier commit of this task may have moved it forward.
+        const taskBaseCommit = resolveComposerTaskBaseline(summary, ctx.host.transcriptLastConv);
         const response = await fetch(`${QAAP_GIT_REVIEW_API_PATH}/commit-workflow`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
             // The task baseline makes the server commit only the task's changes: pre-task dirt and what the
             // user already staged stay out. Without it the server commits the whole working tree.
-            body: JSON.stringify({ root: cwd, action, branchName, message, ...(summary.baselineCommit ? { baseCommit: summary.baselineCommit } : {}) }),
+            body: JSON.stringify({ root: cwd, action, branchName, message, ...(taskBaseCommit ? { baseCommit: taskBaseCommit } : {}) }),
         });
         if (!response.ok) {
             throw await QaapUserFacingErrors.fromResponse(response, `commit workflow failed (${response.status})`);
@@ -460,7 +463,9 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             branch?: string;
             stat?: { files: number; insertions: number; deletions: number };
             pushedTo?: QaapGitPushDestination;
+            baseCommit?: string;
         };
+        rememberComposerTaskBaseline(summary.id, result.baseCommit);
         if (action === 'commit-create-pr' && ctx.host.commands) {
             try {
                 await ctx.host.commands.executeCommand('pr.pushAndCreate', { repoPath: cwd });
@@ -492,6 +497,7 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             stat: result.stat,
             status: 'completed',
             replaceMessageId: pendingGitActionId,
+            baselineCommit: result.baseCommit,
         });
     } catch (error) {
         ctx.markPendingGitActionFailed(summary, action);

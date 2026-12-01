@@ -31,6 +31,10 @@ describe('qaap-turn-diff-stats', () => {
             expect(resolveTaskBaselineCommit({ messages: [{ id: 'u1', role: 'user' }], checkpoints: [] })).to.equal(undefined);
             expect(resolveTaskBaselineCommit({ messages: [], checkpoints: [] })).to.equal(undefined);
         });
+
+        it('prefers the baseline a composer task commit moved forward over the first pre-turn snapshot', () => {
+            expect(resolveTaskBaselineCommit({ ...conversation, taskBaselineCommit: 'advanced' })).to.equal('advanced');
+        });
     });
 
     describe('resolveTurnCheckpointStats', () => {

@@ -437,9 +437,11 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 await this.git(root, ['checkout', '-b', branchName]);
             }
             let indexWarning: string | undefined;
-            if (plan) {
+            let nextBaseCommit: string | undefined;
+            if (plan && baseCommit) {
                 // Only the task's changes go in; pre-task dirt and what the user already staged stay out.
                 indexWarning = await this.writeTaskCommit(root, message, plan);
+                nextBaseCommit = await this.advanceTaskBaseline(root, baseCommit, plan);
             } else {
                 await this.git(root, ['add', '-A']);
                 await this.git(root, ['commit', '-m', message]);
@@ -453,6 +455,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 stat,
                 ...(pushedTo ? { pushedTo } : {}),
                 ...(indexWarning ? { warning: indexWarning } : {}),
+                ...(nextBaseCommit ? { baseCommit: nextBaseCommit } : {}),
             });
         } catch (error) {
             const status = error instanceof QaapGitBaselineConflictError
@@ -1014,34 +1017,63 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 throw new QaapGitBaselineConflictError(file);
             }
         }
+        const newTree = await this.overlayTreePaths(root, headCommit, tree, paths);
+        const headTree = headCommit ? (await this.git(root, ['rev-parse', `${headCommit}^{tree}`])).trim() : undefined;
+        if (newTree === headTree) {
+            throw new Error('Nothing to commit: the task changes are already in HEAD.');
+        }
+        return { newTree, paths, headCommit };
+    }
+
+    /**
+     * The tree of `startCommit` (empty when undefined) with each of `paths` taken from `sourceTree`: added or
+     * replaced when `sourceTree` has it, removed when it does not. Built in a throwaway index, so the real index,
+     * the branch and the worktree are left alone.
+     */
+    protected async overlayTreePaths(root: string, startCommit: string | undefined, sourceTree: string, paths: readonly string[]): Promise<string> {
         const gitDir = await resolveTemporaryIndexDir(root, (cwd, args) => this.gitResult(cwd, args));
         if (!gitDir) {
             throw new Error('Could not locate the repository git directory for the task commit.');
         }
         const indexFile = assertTemporaryIndexFile(path.join(gitDir, `qaap-commit-${randomUUID()}.index`), root);
         const env: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexFile };
-        let newTree: string;
         try {
-            if (headCommit) {
-                await this.mustRunWithIndex(root, ['read-tree', headCommit], env);
+            if (startCommit) {
+                await this.mustRunWithIndex(root, ['read-tree', startCommit], env);
             }
             for (const file of paths) {
-                const entry = await this.lsTreeEntry(root, tree, file);
+                const entry = await this.lsTreeEntry(root, sourceTree, file);
                 if (entry) {
                     await this.mustRunWithIndex(root, ['update-index', '--add', '--cacheinfo', entry.mode, entry.sha, file], env);
                 } else {
                     await this.mustRunWithIndex(root, ['update-index', '--force-remove', file], env);
                 }
             }
-            newTree = (await this.mustRunWithIndex(root, ['write-tree'], env)).trim();
+            return (await this.mustRunWithIndex(root, ['write-tree'], env)).trim();
         } finally {
             await this.removeGitDirFiles(root, [indexFile, `${indexFile}.lock`]);
         }
-        const headTree = headCommit ? (await this.git(root, ['rev-parse', `${headCommit}^{tree}`])).trim() : undefined;
-        if (newTree === headTree) {
-            throw new Error('Nothing to commit: the task changes are already in HEAD.');
+    }
+
+    /**
+     * The task baseline after a task commit: the old baseline with the committed paths at their committed content.
+     * Without it the next commit of a file the task already committed and changed again reads as "pre-task dirt the
+     * task also changed" (baseline != HEAD and worktree != HEAD) and is refused with 409. Pre-task dirt is kept: a
+     * file that had it was never committed (that is the 409 case), so its baseline entry does not move. A ref keeps
+     * the commit alive against `git gc`. Undefined when it cannot be built; the commit itself already succeeded.
+     */
+    protected async advanceTaskBaseline(root: string, baseCommit: string, plan: QaapTaskCommitPlan): Promise<string | undefined> {
+        try {
+            const tree = await this.overlayTreePaths(root, baseCommit, plan.newTree, plan.paths);
+            const commit = (await this.git(root, ['commit-tree', tree, '-p', baseCommit, '-m', 'qaap: task baseline after commit'])).trim();
+            if (!/^[0-9a-f]{40,64}$/.test(commit)) {
+                return undefined;
+            }
+            await this.git(root, ['update-ref', `refs/qaap/task-baselines/${commit}`, commit]);
+            return commit;
+        } catch {
+            return undefined;
         }
-        return { newTree, paths, headCommit };
     }
 
     /**

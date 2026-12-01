@@ -397,6 +397,12 @@ export interface QaapAgentConversation {
     /** Working-tree snapshots captured per turn — the Timeline / rollback feature. */
     readonly checkpoints?: QaapConversationCheckpoint[];
     /**
+     * Task baseline moved forward by a task commit made from the composer: the first baseline with the committed
+     * paths at their committed content. Overrides the first pre-turn checkpoint so the changes panel and the next
+     * commit stop counting already committed work (which made the next commit of the same file a 409).
+     */
+    readonly taskBaselineCommit?: string;
+    /**
      * Ground-truth git diff stats computed via `git diff --numstat` at turn completion.
      * These take priority over the text-parsed estimates in {@link buildConversationListMetrics}.
      */
@@ -848,7 +854,10 @@ export function findPreTurnCheckpoint(
  * A retry or a rewind of that message adds later pre-turn snapshots for it; the task still starts at the
  * first one, so the oldest wins. Checkpoints are kept in capture order.
  */
-export function resolveBaselineCommit(conv: Pick<QaapAgentConversation, 'checkpoints' | 'messages'>): string | undefined {
+export function resolveBaselineCommit(conv: Pick<QaapAgentConversation, 'checkpoints' | 'messages' | 'taskBaselineCommit'>): string | undefined {
+    if (conv.taskBaselineCommit) {
+        return conv.taskBaselineCommit;
+    }
     const firstUser = conv.messages.find(message => message.role === 'user');
     if (!firstUser) {
         return undefined;

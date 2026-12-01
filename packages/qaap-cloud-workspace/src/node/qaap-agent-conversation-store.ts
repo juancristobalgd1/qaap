@@ -505,7 +505,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         return recordVisualVerificationFailureExtracted(this, conversationId, reason, targetAgentMessageId, retryForCodeChanges);
     }
 
-    recordGitAction(conversationId: string, metadata: ComposerGitActionDisplayMetadata, options: { readonly messageId?: string; readonly replaceMessageId?: string; } = {}, ): QaapAgentConversation | undefined {
+    recordGitAction(conversationId: string, metadata: ComposerGitActionDisplayMetadata, options: { readonly messageId?: string; readonly replaceMessageId?: string; readonly baselineCommit?: string; } = {}, ): QaapAgentConversation | undefined {
         return recordGitActionExtracted(this, conversationId, metadata, options);
     }
 

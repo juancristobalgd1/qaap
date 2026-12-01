@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { QaapAgentConversation, QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
+import { resolveBaselineCommit, type QaapAgentConversation, type QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
 import { parseComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 
@@ -91,6 +91,32 @@ describe('QaapAgentConversationStore git actions', () => {
             label: 'Commit',
             status: 'completed',
         }, { replaceMessageId: 'pending-git-action-1' })).to.equal(undefined);
+    });
+
+    it('keeps the task baseline a completed commit answered, so the summary and the next commit use it', () => {
+        const advanced = 'a'.repeat(40);
+        const next = store.recordGitAction('conversation-1', {
+            action: 'commit',
+            label: 'Commit',
+            status: 'completed',
+        }, { replaceMessageId: 'pending-git-action-2', baselineCommit: advanced });
+        expect(next?.taskBaselineCommit).to.equal(advanced);
+        expect(resolveBaselineCommit(next!)).to.equal(advanced);
+    });
+
+    it('ignores a baseline on a failed record or one that is not a commit id', () => {
+        const failed = store.recordGitAction('conversation-1', {
+            action: 'commit',
+            label: 'Commit',
+            status: 'failed',
+        }, { baselineCommit: 'b'.repeat(40) });
+        expect(failed?.taskBaselineCommit).to.equal(undefined);
+        const malformed = store.recordGitAction('conversation-1', {
+            action: 'commit',
+            label: 'Commit',
+            status: 'completed',
+        }, { baselineCommit: 'HEAD~1' });
+        expect(malformed?.taskBaselineCommit).to.equal(undefined);
     });
 
     it('appends a display-only git action row without starting a turn', () => {

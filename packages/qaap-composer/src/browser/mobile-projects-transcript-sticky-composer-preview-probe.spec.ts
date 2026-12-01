@@ -258,6 +258,8 @@ describe('mobile-projects-transcript-sticky-composer preview probe gating', () =
         }) as typeof fetch;
 
         const ctx = {
+            // No loaded conversation: the summary's baseline is the one in use.
+            host: { transcriptLastConv: undefined },
             resolveComposerWorkspaceRoot: () => '/workspace/todo',
             mapGitChangedFileToComposerView: (file: { path: string; staged: boolean }) => ({
                 path: file.path,
@@ -303,6 +305,8 @@ describe('mobile-projects-transcript-sticky-composer preview probe gating', () =
         }) as typeof fetch;
 
         const ctx = {
+            // No loaded conversation: the summary's baseline is the one in use.
+            host: { transcriptLastConv: undefined },
             resolveComposerWorkspaceRoot: () => '/workspace/todo',
             mapGitChangedFileToComposerView: (file: { path: string; staged: boolean }) => ({
                 path: file.path,

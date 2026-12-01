@@ -172,6 +172,8 @@ export function recordGitAction(
     options: {
         readonly messageId?: string;
         readonly replaceMessageId?: string;
+        /** Task baseline returned by the commit this record reports (see `taskBaselineCommit`). */
+        readonly baselineCommit?: string;
     },
     deps: RecordGitActionDeps,
 ): QaapAgentConversation | undefined {
@@ -180,6 +182,9 @@ export function recordGitAction(
         return undefined;
     }
     const content = createComposerGitActionDisplayMarker(metadata);
+    const baselineCommit = metadata.status === 'completed' && options.baselineCommit && /^[0-9a-f]{40,64}$/.test(options.baselineCommit)
+        ? { taskBaselineCommit: options.baselineCommit }
+        : {};
     const replaceMessageId = options.replaceMessageId?.trim();
     const replaceIndex = replaceMessageId ? conv.messages.findIndex(message => message.id === replaceMessageId) : -1;
     if (replaceIndex >= 0) {
@@ -192,6 +197,7 @@ export function recordGitAction(
         messages[replaceIndex] = replaced;
         const next: QaapAgentConversation = {
             ...conv,
+            ...baselineCommit,
             updatedAt: Date.now(),
             messages,
         };
@@ -211,6 +217,7 @@ export function recordGitAction(
     };
     const next: QaapAgentConversation = {
         ...conv,
+        ...baselineCommit,
         updatedAt: Date.now(),
         messages: [...conv.messages, userMessage],
     };

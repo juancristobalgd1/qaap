@@ -103,6 +103,8 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
         readonly stat?: { files: number; insertions: number; deletions: number };
         readonly status: 'completed' | 'failed';
         readonly replaceMessageId?: string;
+        /** Task baseline the commit answered; the conversation keeps it for the next commit and the Changes list. */
+        readonly baselineCommit?: string;
     },): Promise<void> {
     try {
         const updated = await recordConversationGitAction(summary.id, ctx.buildGitActionMetadata(action, options.status, {
@@ -110,6 +112,7 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
             stat: options.stat,
         }), {
             replaceMessageId: options.replaceMessageId,
+            baselineCommit: options.baselineCommit,
         });
         if (!updated || ctx.host.transcriptOpenSummary?.id !== summary.id) {
             if (options.status === 'completed' && ctx.host.transcriptLastConv?.id === summary.id && options.replaceMessageId) {
