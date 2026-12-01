@@ -47,7 +47,7 @@ import {
     resolveUserReposRoot,
     safeUserIdSegment,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import {
     QaapTenantProcessExecutor,
     type QaapTenantProcessExecutor as QaapTenantProcessExecutorContract,
@@ -1991,6 +1991,11 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const target = resolveRepositoryWorkspacePath(this.reposRoot, userLogin, repository.owner, repository.name);
         report({ phase: 'preparing', percent: 4 });
         await fs.mkdir(path.dirname(target), { recursive: true });
+        if (this.runsGitInTenant()) {
+            // Tenant git (agent uid) creates the staging clone in the owner directory, which this
+            // process may just have created: hand it to the agent like the startup sweep would have.
+            await this.workspaceDirectoryAccess?.grantAgentAccess(userLogin, [path.dirname(target)]);
+        }
         await this.removeStaleCloneStaging(target);
         await this.moveUnusableWorkspaceToTrash(target, userLogin, repository);
         this.purgeRepositoryTrash(path.dirname(target)).catch(() => undefined);
@@ -2001,7 +2006,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             report({ phase: 'fetching', percent: 5 });
             const fetchProgress = new QaapGitProgressParser('fetch', report);
             const fetchOptions: QaapGitRunOptions = { ...gitOptions, onStderr: chunk => fetchProgress.push(chunk) };
-            if (isQaapHostedEnvironment()) {
+            if (this.runsGitInTenant()) {
                 await this.hostedFetchWorkspace(repository, accessToken, target, fetchOptions);
             } else {
                 await this.runGit(['-C', target, 'fetch', '--all', '--prune', '--progress'], accessToken, target, fetchOptions);
@@ -2022,7 +2027,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const cloneProgress = new QaapGitProgressParser('clone', report);
         try {
             const cloneOptions: QaapGitRunOptions = { ...gitOptions, onStderr: chunk => cloneProgress.push(chunk) };
-            if (isQaapHostedEnvironment()) {
+            if (this.runsGitInTenant()) {
                 await this.hostedCloneWorkspace(repository, accessToken, target, staging, cloneOptions);
             } else {
                 await this.runGit(['clone', '--progress', repository.cloneUrl, path.basename(staging)], accessToken, path.dirname(target), cloneOptions);
@@ -2046,7 +2051,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             await this.removeCloneStaging(staging);
             throw err;
         }
-        const hosted = isQaapHostedEnvironment();
+        const hosted = this.runsGitInTenant();
         try {
             // Seeding is best effort: once the shared deadline is spent it fails fast and only warns.
             await seedEmptyRepository(
@@ -2398,6 +2403,18 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     }
 
     /**
+     * Whether repository git runs through the tenant executor (agent uid, never a credential) and GitHub
+     * transfers through the sealed backend git (QaapHostedGitFetch/Push): on a hosted platform and in a
+     * per-tenant backend. The latter is uid 0 in its container and the repositories are agent-writable, so a
+     * local `git fetch` there ran repository config (`remote.*.uploadpack`, `core.sshCommand`, `http.proxy`)
+     * as the backend with the user's token in its environment (doc/qaap-github-token-boundary.md).
+     * Fails closed: without a bound executor `runTenantGit` refuses.
+     */
+    protected runsGitInTenant(): boolean {
+        return isQaapHostedOrTenantBackendRuntime();
+    }
+
+    /**
      * @param options optional shared deadline (each call is additionally capped at
      * {@link gitOperationTimeoutMs}) and a cancellation signal that kills the git child.
      */
@@ -2407,7 +2424,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         // worker so clean/smudge filters, config helpers and repository hooks cannot execute as the
         // shared backend uid. The hooks-path override remains defense in depth inside the tenant.
         const gitArgs = [...this.supervisedGitConfig(), ...invocation.args];
-        if (isQaapHostedEnvironment()) {
+        if (this.runsGitInTenant()) {
             if (accessToken) {
                 // Tenant git runs as the agent uid in an agent-writable repository: it never gets the
                 // token (doc/qaap-github-token-boundary.md). Hosted GitHub transfers use QaapHostedGitFetch/Push.
@@ -2454,7 +2471,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     protected runGitOutput(args: string[], cwd = this.reposRoot, options: QaapGitRunOptions = {}): Promise<string> {
         const invocation = this.resolveGitInvocation(args, cwd);
         const gitArgs = [...this.supervisedGitConfig(), ...invocation.args];
-        if (isQaapHostedEnvironment()) {
+        if (this.runsGitInTenant()) {
             return this.runTenantGit(invocation.cwd, gitArgs, true, options).then(output => output.trim());
         }
         return this.runLocalGit(invocation.cwd, gitArgs, true, options).then(output => output.trim());
