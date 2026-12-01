@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import type { MCPServerDescription } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapMcpFrontendApplicationContribution } from './qaap-mcp-frontend-application-contribution';
+import { QAAP_MCP_LOCAL_UNSUPPORTED_CODE } from '../common/qaap-mcp-local-unsupported';
 
 disableImportJSDOM();
 
@@ -97,5 +98,88 @@ describe('QaapMcpFrontendApplicationContribution reserved managed GitHub identit
     it('drops any entry that uses the managed OAuth marker client id', () => {
         const map = convert({ evil: { serverUrl: 'https://api.githubcopilot.com/mcp/', oauth: { clientId: 'qaap-managed-github' } } });
         expect(map.size).to.equal(0);
+    });
+});
+
+/**
+ * The upstream `autoStartServers` loop has no catch of its own. The Qaap subclass is the contribution that is
+ * actually bound (`rebind(McpFrontendApplicationContribution)` in the frontend module), and it catches every
+ * entry's start, so a local entry refused by a hosted backend (`qaap-mcp/local-unsupported`) cannot cut the start
+ * of the remote ones that follow, nor the registration of the listeners after the initial autostart.
+ */
+describe('QaapMcpFrontendApplicationContribution autostart loop', () => {
+
+    const local = (name: string): MCPServerDescription => ({ name, command: 'node', args: ['server.js'], autostart: true } as unknown as MCPServerDescription);
+    const remote = (name: string): MCPServerDescription => ({ name, serverUrl: `https://mcp.example.com/${name}`, autostart: true } as unknown as MCPServerDescription);
+
+    function localUnsupported(): Error {
+        return Object.assign(new Error(`Local MCP servers are not available on qaaq.dev [${QAAP_MCP_LOCAL_UNSUPPORTED_CODE}]`), { code: QAAP_MCP_LOCAL_UNSUPPORTED_CODE });
+    }
+
+    function contributionWith(failures: Record<string, Error>, startedNames: string[]): QaapMcpFrontendApplicationContribution {
+        const contribution = new QaapMcpFrontendApplicationContribution();
+        Object.assign(contribution, {
+            frontendMCPService: {
+                getStartedServers: async () => [],
+                startServer: async (name: string) => {
+                    if (failures[name]) {
+                        throw failures[name];
+                    }
+                    startedNames.push(name);
+                },
+            },
+            workspaceTrustService: { getWorkspaceTrust: async () => true, refreshRestrictedModeIndicator: () => undefined },
+        });
+        return contribution;
+    }
+
+    async function withWarnings<T>(run: () => Promise<T>): Promise<{ result: T; warnings: string[] }> {
+        const warnings: string[] = [];
+        const originalWarn = console.warn;
+        console.warn = (...args: unknown[]): void => { warnings.push(args.map(String).join(' ')); };
+        try {
+            return { result: await run(), warnings };
+        } finally {
+            console.warn = originalWarn;
+        }
+    }
+
+    it('keeps starting the next entries after a local one was refused with the stable code', async () => {
+        const startedNames: string[] = [];
+        const contribution = contributionWith({ tools: localUnsupported() }, startedNames);
+        const servers = new Map([['tools', local('tools')], ['fo', remote('fo')], ['other', remote('other')]]);
+        const { warnings } = await withWarnings(() => contribution['autoStartServers'](servers));
+        expect(startedNames).to.deep.equal(['fo', 'other']);
+        expect(warnings).to.have.length(1);
+        expect(warnings[0]).to.contain('"tools"');
+        expect(warnings[0]).to.contain(QAAP_MCP_LOCAL_UNSUPPORTED_CODE);
+    });
+
+    it('does not retry the refused entry on the next autostart of the session', async () => {
+        const startedNames: string[] = [];
+        let attempts = 0;
+        const contribution = contributionWith({}, startedNames);
+        (contribution as unknown as { frontendMCPService: { startServer(name: string): Promise<void> } }).frontendMCPService.startServer = async name => {
+            if (name === 'tools') {
+                attempts++;
+                throw localUnsupported();
+            }
+            startedNames.push(name);
+        };
+        const servers = new Map([['tools', local('tools')], ['fo', remote('fo')]]);
+        await withWarnings(async () => {
+            await contribution['autoStartServers'](servers);
+            await contribution['autoStartServers'](servers);
+        });
+        expect(attempts).to.equal(1);
+        expect(startedNames).to.deep.equal(['fo', 'fo']);
+    });
+
+    it('also keeps going after any other failed start', async () => {
+        const startedNames: string[] = [];
+        const contribution = contributionWith({ first: new Error('spawn failed') }, startedNames);
+        const servers = new Map([['first', remote('first')], ['second', remote('second')]]);
+        await withWarnings(() => contribution['autoStartServers'](servers));
+        expect(startedNames).to.deep.equal(['second']);
     });
 });
