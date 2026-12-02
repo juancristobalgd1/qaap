@@ -215,6 +215,23 @@ describe('QaapUserMcpAgentEndpoint', function (): void {
             expect(calls[0].args).to.deep.equal({});
         });
 
+        it('answers a body that is too big or not JSON with a plain 400, never an error page with a stack', async () => {
+            const tooBig = await post(CALL_URL, mcpToken, { name: 'u_fo__ask', arguments: { blob: 'x'.repeat(300 * 1024) } });
+            expect(tooBig.status).to.equal(400);
+            const notJson = await fetch(`${base}${CALL_URL}`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', [QAAP_AGENT_DELEGATION_TOKEN_HEADER]: mcpToken },
+                body: '{"name": ',
+            });
+            expect(notJson.status).to.equal(400);
+            for (const response of [tooBig, notJson]) {
+                const text = await response.text();
+                expect(text).to.not.contain(' at ').and.not.contain('node_modules').and.not.contain('SyntaxError');
+                expect(JSON.parse(text)).to.deep.equal({ error: 'The request body is not valid.', code: 'invalid-request' });
+            }
+            expect(calls).to.have.length(0);
+        });
+
         it('a refusal of the service for another owner is a 403', async () => {
             behaviour = async () => { throw new QaapUserMcpAgentError('forbidden', 'This turn belongs to another user.'); };
             expect((await post(CALL_URL, mcpToken, { name: 'u_fo__ask' })).status).to.equal(403);

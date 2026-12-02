@@ -2625,7 +2625,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * toolset. Never throws: whatever goes wrong, the turn starts without the tools.
      * @internal Used by the extracted qaap-agent-task-runner-* modules.
      */
-    async prepareUserMcpTurn(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'readOnlyWorkspace' | 'delegationRole'>): Promise<void> {
+    async prepareUserMcpTurn(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'readOnlyWorkspace' | 'delegationRole' | 'interactiveQuestions'>): Promise<void> {
         if (!this.userMcpAgent) {
             return;
         }
@@ -2640,6 +2640,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 owner,
                 conversationId: this.conversationIdForTask?.(task.id),
                 readOnly: task.readOnlyWorkspace === true,
+                // "Always available" servers go to turns a person started (the same signal that lets an agent ask the user
+                // a question): never to a routine, a review or a verification that reads untrusted content.
+                attended: task.interactiveQuestions === true,
             });
         } catch (error) {
             console.warn(`[qaap-user-mcp] the turn of task ${task.id} starts without the user's MCP tools: ${error instanceof Error ? error.name : 'error'}`);

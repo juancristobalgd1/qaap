@@ -45,6 +45,7 @@ interface PreparedTurn {
     readonly owner: string;
     readonly conversationId?: string;
     readonly readOnly: boolean;
+    readonly attended: boolean;
 }
 
 describe('user MCP tools on the per-task qaaq server', () => {
@@ -257,7 +258,7 @@ describe('user MCP tools on the per-task qaaq server', () => {
 
         it('snapshots the tools of the task\'s own conversation for its owner', async () => {
             await runner(new QaapToolGateTokenService()).prepareUserMcpTurn(task('claude', 'claude -p', { readOnlyWorkspace: true }));
-            expect(prepared).to.deep.equal([{ taskId: 'task-claude', owner: 'alice', conversationId: 'conv-7', readOnly: true }]);
+            expect(prepared).to.deep.equal([{ taskId: 'task-claude', owner: 'alice', conversationId: 'conv-7', readOnly: true, attended: false }]);
             expect(released, 'the previous snapshot of the task is dropped first').to.deep.equal(['task-claude']);
         });
 

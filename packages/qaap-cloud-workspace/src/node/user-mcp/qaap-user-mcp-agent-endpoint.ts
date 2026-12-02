@@ -57,9 +57,16 @@ export class QaapUserMcpAgentEndpoint implements BackendApplicationContribution 
         app.get(`${QAAP_AGENT_USER_MCP_API_PATH}${QAAP_AGENT_USER_MCP_ROUTES.tools}`, (req, res) => {
             this.guarded(res, () => this.handleTools(req, res));
         });
-        app.post(`${QAAP_AGENT_USER_MCP_API_PATH}${QAAP_AGENT_USER_MCP_ROUTES.call}`, json({ limit: BODY_LIMIT }), (req, res) => {
-            this.guarded(res, () => this.handleCall(req, res));
-        });
+        const parseBody = json({ limit: BODY_LIMIT });
+        app.post(
+            `${QAAP_AGENT_USER_MCP_API_PATH}${QAAP_AGENT_USER_MCP_ROUTES.call}`,
+            // A body that is too big or not JSON gets a plain 400 here: the default error page of Express carries a
+            // stack trace outside production, and the shim relays what it reads to the agent.
+            (req, res, next) => parseBody(req, res, error => error ? this.fail(res, 'invalid-request', 'The request body is not valid.') : next()),
+            (req, res) => {
+                this.guarded(res, () => this.handleCall(req, res));
+            },
+        );
     }
 
     protected handleTools(req: Request, res: Response): void {

@@ -209,6 +209,28 @@ export const QAAP_USER_MCP_RESULT_IMAGE_MAX_BYTES = 1024 * 1024;
 export const QAAP_USER_MCP_DESCRIPTION_MAX_BYTES = 1024;
 /** How long the user has to answer the approval card of a tool call. */
 export const QAAP_USER_MCP_ASK_TTL_SEC = 300;
+/**
+ * Most bytes of arguments a call may carry when it needs the user's approval: the card shows ALL of them, so a call
+ * with more is refused instead of being approved on a truncated view.
+ */
+export const QAAP_USER_MCP_APPROVAL_ARGUMENTS_MAX_BYTES = 16 * 1024;
+/** Most bytes of tool descriptions and schemas one turn lists in all (the model's context is not free). */
+export const QAAP_USER_MCP_TURN_LIST_BUDGET_BYTES = 64 * 1024;
+/** Most bytes of one tool's input schema; a bigger one becomes a permissive object schema. */
+export const QAAP_USER_MCP_SCHEMA_MAX_BYTES = 4 * 1024;
+/** An approval card of a user MCP tool call starts its tool name with this, followed by the server name and `] <tool>`. */
+export const QAAP_USER_MCP_APPROVAL_PREFIX = '[User MCP: ';
+
+/**
+ * The detail an approval card shows for the arguments of a user MCP tool call: ALL of them, pretty-printed, with every
+ * character that could hide text (bidirectional overrides, zero-width marks, line separators) written out as
+ * `\uXXXX`, so what the user reads is what runs. JSON already escapes control characters.
+ */
+export function formatQaapUserMcpApprovalDetail(args: unknown): string {
+    // eslint-disable-next-line no-control-regex
+    const hidden = /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+    return JSON.stringify(args ?? {}, undefined, 2).replace(hidden, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
 
 /** The harness spellings of a tool of the task's own server (see `qaapAgentPreviewMcpOperation`, which this mirrors). */
 const QAAP_USER_MCP_SERVER_NAME_PATTERN = /^qaaq_[0-9a-f]{16}$/;

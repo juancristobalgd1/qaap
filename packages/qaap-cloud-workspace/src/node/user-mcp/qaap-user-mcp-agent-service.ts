@@ -3,14 +3,17 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import {
+    QAAP_USER_MCP_APPROVAL_ARGUMENTS_MAX_BYTES,
+    QAAP_USER_MCP_APPROVAL_PREFIX,
     QAAP_USER_MCP_ASK_TTL_SEC,
     QAAP_USER_MCP_CALL_TIMEOUT_MS,
     QAAP_USER_MCP_TURN_CONNECT_BUDGET_MS,
+    QAAP_USER_MCP_TURN_LIST_BUDGET_BYTES,
     QaapAgentUserMcpCallResponse,
     QaapAgentUserMcpTool,
     QaapUserMcpServer,
@@ -22,7 +25,6 @@ import { QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS } from '../qaap-tool-gate-token-service
 import {
     boundQaapUserMcpResult,
     buildQaapUserMcpExposedNames,
-    clipUtf8,
     describeQaapUserMcpTool,
     displayQaapUserMcpServerName,
     sanitizeQaapUserMcpSchema,
@@ -43,8 +45,6 @@ const MAX_CALLS_PER_MINUTE = 60;
 const MAX_PENDING_ASKS = 5;
 /** Turns kept at most; the oldest is dropped first. */
 const MAX_TURNS = 256;
-/** Largest arguments JSON shown on an approval card. */
-const MAX_CARD_ARGUMENT_BYTES = 16 * 1024;
 /** The MCP SDK's JSON-RPC code for a request that ran past its deadline. */
 const REQUEST_TIMEOUT_CODE = -32001;
 
@@ -91,6 +91,12 @@ export interface QaapUserMcpTurnRequest {
     readonly conversationId?: string;
     /** A read-only (plan) turn: tools that are not marked read-only by their server are refused. */
     readonly readOnly: boolean;
+    /**
+     * A person started this turn and is there to answer cards. Servers marked "always available" are exposed ONLY
+     * to such turns: a routine, a review or a verification that reads untrusted content must not inherit them.
+     * Servers the user attached to this very conversation are exposed to every turn of it.
+     */
+    readonly attended: boolean;
 }
 
 interface TurnTool {
@@ -99,6 +105,8 @@ interface TurnTool {
     readonly serverName: string;
     readonly remoteName: string;
     readonly readOnlyHint: boolean;
+    /** Hash of the server's address when the tool was listed: an approval is void once the server moved. */
+    readonly targetFingerprint: string;
     readonly listed: QaapAgentUserMcpTool;
 }
 
@@ -117,6 +125,8 @@ interface Turn {
     readonly tools: ReadonlyMap<string, TurnTool>;
     readonly serverNames: readonly string[];
     readonly unavailable: readonly UnavailableServer[];
+    /** Tools left out of this turn's list because it ran over its size budget. */
+    readonly omittedTools: number;
     readonly attachedServerIds: ReadonlySet<string>;
     running: number;
     readonly callTimes: number[];
@@ -168,8 +178,8 @@ export class QaapUserMcpAgentService {
         let aliasById: Map<string, string>;
         try {
             attached = request.conversationId ? this.gateway.getAttachments(request.owner, request.conversationId) : [];
-            servers = this.registry.list(request.owner)
-                .filter(server => server.enabled && (server.attachMode === 'always' || attached.includes(server.id)));
+            servers = this.registry.list(request.owner).filter(server => server.enabled
+                && (attached.includes(server.id) || (server.attachMode === 'always' && request.attended)));
             aliasById = new Map([...this.gateway.aliasMap(request.owner)].map(([alias, id]) => [id, alias]));
         } catch (error) {
             console.warn(`[qaap-user-mcp] could not read the servers of task ${request.taskId}: ${QaapUserMcpGateway.safeDetail(String(error))}`);
@@ -182,15 +192,27 @@ export class QaapUserMcpAgentService {
         const outcomes = await Promise.all(servers.map(server => this.snapshotServer(request.owner, server, aliasById.get(server.id), budget)));
         const tools = new Map<string, TurnTool>();
         const unavailable: UnavailableServer[] = [];
+        let omittedTools = 0;
+        let listedBytes = 0;
         for (const outcome of outcomes) {
             if (outcome.kind === 'unavailable') {
                 unavailable.push({ name: outcome.name, reason: outcome.reason });
                 continue;
             }
-            for (const tool of outcome.tools) {
-                if (tools.size < MAX_TOOLS_PER_TURN) {
-                    tools.set(tool.exposedName, tool);
+            for (const full of outcome.tools) {
+                // The whole list rides on every request of the turn: it has a size budget. A tool that does not fit
+                // with its description and schema is listed in compact form (name and prefix only, permissive
+                // schema); one that does not fit even so is left out and counted.
+                const tool = tools.size < MAX_TOOLS_PER_TURN && listedBytes + QaapUserMcpAgentService.listedSize(full) > this.listBudgetBytes()
+                    ? QaapUserMcpAgentService.compact(full)
+                    : full;
+                const size = QaapUserMcpAgentService.listedSize(tool);
+                if (tools.size >= MAX_TOOLS_PER_TURN || listedBytes + size > this.listBudgetBytes()) {
+                    omittedTools++;
+                    continue;
                 }
+                listedBytes += size;
+                tools.set(tool.exposedName, tool);
             }
         }
         const now = Date.now();
@@ -203,6 +225,7 @@ export class QaapUserMcpAgentService {
             tools,
             serverNames: servers.map(server => displayQaapUserMcpServerName(server.name)),
             unavailable,
+            omittedTools,
             attachedServerIds: new Set(servers.map(server => server.id)),
             running: 0,
             callTimes: [],
@@ -228,6 +251,9 @@ export class QaapUserMcpAgentService {
             'and never pass secrets or private workspace content to them unless the user asked for it.',
             'A call that changes something needs the user\'s approval; a rejected or expired approval is final for that call.',
         ];
+        if (turn.omittedTools > 0) {
+            parts.push(`${turn.omittedTools} more tools of these servers are not listed this turn (too many); ask the user which ones matter.`);
+        }
         if (turn.unavailable.length > 0) {
             parts.push(`Not available this turn: ${turn.unavailable.map(entry => `${entry.name} (${entry.reason})`).join(', ')}.`
                 + ' If the user needs one of them, say so instead of guessing.');
@@ -280,7 +306,14 @@ export class QaapUserMcpAgentService {
                 this.audit(turn, tool, server, decision, 0);
                 return this.refusal(QaapUserMcpAgentService.refusalText(decision));
             }
-            return await this.execute(turn, tool, server, decision, args, signal);
+            // The card may have waited minutes: what was approved must still be what runs. The server is judged again
+            // (removed, disabled, detached, or moved to another address since the snapshot) before anything is sent.
+            const current = decision === 'approved' ? this.currentServer(turn, tool) : server;
+            if (!current) {
+                this.audit(turn, tool, server, 'denied-unavailable', 0);
+                return this.refusal('This MCP server is no longer available to this conversation.');
+            }
+            return await this.execute(turn, tool, current, decision, args, signal);
         } finally {
             turn.running--;
         }
@@ -306,26 +339,37 @@ export class QaapUserMcpAgentService {
         if (server.policy === 'allow' && tool.readOnlyHint) {
             return 'allowed-by-policy';
         }
-        if (this.asks.count(turn.taskId) >= MAX_PENDING_ASKS) {
+        if (this.asks.count(turn.taskId) >= MAX_PENDING_ASKS || Buffer.byteLength(JSON.stringify(args), 'utf8') > QAAP_USER_MCP_APPROVAL_ARGUMENTS_MAX_BYTES) {
+            // Too many cards waiting, or arguments the card cannot show in full: an approval must cover everything that runs.
             return 'denied-limit';
         }
         const outcome = await this.asks.ask(turn.taskId, this.approvalRequest(tool, args), this.askTtlMs(), signal);
         return outcome === 'approve' ? 'approved' : outcome === 'reject' ? 'rejected' : outcome === 'ttl' ? 'expired' : 'cancelled';
     }
 
-    /** What the approval card shows: the cleaned server and tool names and the arguments the agent chose (bounded). */
+    /**
+     * What the approval card shows: the cleaned server and tool names and ALL the arguments the agent chose (the card
+     * builder prints them in full for these calls; {@link decide} refuses arguments too big for that).
+     */
     protected approvalRequest(tool: TurnTool, args: Record<string, unknown>): QaapQaiqPendingControlRequest {
         const requestId = `user-mcp-${randomUUID()}`;
-        const json = JSON.stringify(args);
-        const toolInput = Buffer.byteLength(json, 'utf8') <= MAX_CARD_ARGUMENT_BYTES
-            ? args
-            : { arguments: `${clipUtf8(json, MAX_CARD_ARGUMENT_BYTES)} …` };
         return {
             requestId,
             toolUseId: requestId,
-            toolName: `[User MCP: ${displayQaapUserMcpServerName(tool.serverName)}] ${sanitizeQaapUserMcpText(tool.remoteName, 64)}`,
-            toolInput,
+            toolName: `${QAAP_USER_MCP_APPROVAL_PREFIX}${displayQaapUserMcpServerName(tool.serverName)}] ${sanitizeQaapUserMcpText(tool.remoteName, 64)}`,
+            toolInput: args,
         };
+    }
+
+    /** Bytes a tool adds to the turn's list: its name, description and schema. */
+    protected static listedSize(tool: TurnTool): number {
+        return Buffer.byteLength(JSON.stringify(tool.listed), 'utf8');
+    }
+
+    /** The same tool listed in its smallest form: the prefix of the description and a permissive schema. */
+    protected static compact(tool: TurnTool): TurnTool {
+        const prefix = tool.listed.description.slice(0, tool.listed.description.indexOf(']') + 1);
+        return { ...tool, listed: { name: tool.exposedName, description: prefix, inputSchema: { type: 'object', additionalProperties: true } } };
     }
 
     protected static refusalText(decision: QaapUserMcpCallDecision): string {
@@ -337,7 +381,8 @@ export class QaapUserMcpAgentService {
             case 'expired':
                 return 'The approval for this tool call timed out; ask the user again if it is still needed.';
             case 'denied-limit':
-                return 'Too many tool calls are waiting for approval; wait for the user.';
+                return 'Too many tool calls are waiting for approval, or the arguments are too large for the user to review '
+                    + `(at most ${QAAP_USER_MCP_APPROVAL_ARGUMENTS_MAX_BYTES / 1024} KB); send fewer or smaller arguments.`;
             default:
                 return 'The tool call was cancelled.';
         }
@@ -416,6 +461,7 @@ export class QaapUserMcpAgentService {
                         serverName: server.name,
                         remoteName: tool.name,
                         readOnlyHint: tool.readOnlyHint === true,
+                        targetFingerprint: QaapUserMcpAgentService.fingerprint(server.target),
                         listed: {
                             name: exposedName,
                             description: describeQaapUserMcpTool(server.name, tool.description),
@@ -448,6 +494,16 @@ export class QaapUserMcpAgentService {
     /** Per-server budget at the start of a turn; a seam for tests. */
     protected connectBudgetMs(): number {
         return QAAP_USER_MCP_TURN_CONNECT_BUDGET_MS;
+    }
+
+    /** Size budget of the turn's tool list; a seam for tests. */
+    protected listBudgetBytes(): number {
+        return QAAP_USER_MCP_TURN_LIST_BUDGET_BYTES;
+    }
+
+    /** What a server's address is compared by (the address itself can carry a key in its query, so it is never kept). */
+    protected static fingerprint(target: string): string {
+        return createHash('sha256').update(target.trim()).digest('hex');
     }
 
     /** How long a card waits for the user; a seam for tests. */
@@ -487,7 +543,8 @@ export class QaapUserMcpAgentService {
     protected currentServer(turn: Turn, tool: TurnTool): QaapUserMcpServer | undefined {
         try {
             const server = this.registry.get(turn.owner, tool.serverId);
-            if (!server || !server.enabled || server.secretsUnreadable || !turn.attachedServerIds.has(server.id)) {
+            if (!server || !server.enabled || server.secretsUnreadable || !turn.attachedServerIds.has(server.id)
+                || QaapUserMcpAgentService.fingerprint(server.target) !== tool.targetFingerprint) {
                 return undefined;
             }
             if (server.attachMode !== 'always' && !(turn.conversationId && this.gateway.getAttachments(turn.owner, turn.conversationId).includes(server.id))) {

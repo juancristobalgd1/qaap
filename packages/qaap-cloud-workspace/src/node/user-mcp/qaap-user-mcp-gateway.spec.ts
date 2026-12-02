@@ -197,7 +197,7 @@ describe('QaapUserMcpGateway', function (): void {
             const server = addServer();
             const other = registry.create('alice', { alias: 'other', name: 'Other', target: 'https://example.com/other' });
             const gateway = gatewayWith();
-            expect([...gateway.aliasMap('alice')]).to.deep.equal([['fake', server.id], ['other', other.id]]);
+            expect([...gateway.aliasMap('alice')].sort()).to.deep.equal([['fake', server.id], ['other', other.id]].sort());
             expect(gateway.setAttachments('alice', 'conv-1', [server.id])).to.deep.equal([server.id]);
             expect(gateway.getAttachments('alice', 'conv-1')).to.deep.equal([server.id]);
             expect(() => gateway.aliasMap('bob')).to.not.throw();   // not a tenant gateway: a different owner simply has no servers

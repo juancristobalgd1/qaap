@@ -405,7 +405,7 @@ export interface QaapAgentTaskRunnerContext {
     toolGateWired(): boolean;
     applyToolGateEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command'>, options?: { readonly acpBridge?: boolean }): void;
     /** Snapshots the user's MCP tools for the turn (attached servers, 5 s each); call before {@link applyAgentDelegationEnv}. */
-    prepareUserMcpTurn?(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'readOnlyWorkspace' | 'delegationRole'>): Promise<void>;
+    prepareUserMcpTurn?(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'readOnlyWorkspace' | 'delegationRole' | 'interactiveQuestions'>): Promise<void>;
     /** Issues a parent turn's delegation credentials; what the spawn needs to wire the delegation MCP server, or undefined. */
     applyAgentDelegationEnv?(
         env: NodeJS.ProcessEnv,
