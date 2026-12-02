@@ -393,7 +393,6 @@ export interface QaapUserMcpMigrationResult {
  */
 export const QAAP_USER_MCP_SERVER_IDS_FIELD = 'userMcpServerIds';
 
-
 /** Browser-safe view: header and env values and the OAuth client secret are replaced by presence flags. */
 export interface QaapUserMcpServerSummary {
     readonly id: string;
