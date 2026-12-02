@@ -11,12 +11,14 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { writeStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { MobileProjectsBackgroundTaskUi } from './mobile-projects-background-task-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { localizeMissingCodingAgentMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
 import { clearRememberedDirtyWorkspaceChoice } from './mobile-projects-workspace-dirty-dialog';
+import { isTurnUserDecisionPending } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 
 disableImportJSDOM();
 
@@ -256,6 +258,31 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         expect((await createSession('worktree', 'qaap/worktree/a')).snackbar).to.equal(undefined);
     });
 
+    describe('user MCP servers attached before the conversation exists', () => {
+        const SERVER = '11111111-2222-4333-8444-555555555555';
+
+        beforeEach(() => localStorage.clear());
+        afterEach(() => localStorage.clear());
+
+        it('sends the switches of the project composer in the create and moves them to the new conversation', async () => {
+            const store = QaapUserMcpAttachmentStore.shared;
+            store.setAttached(QaapUserMcpAttachmentStore.projectScope('p'), SERVER, true);
+
+            const { body } = await createSession(undefined, undefined);
+
+            expect(body.userMcpServerIds).to.deep.equal([SERVER]);
+            expect(store.idsFor(QaapUserMcpAttachmentStore.conversationScope('conv-1'))).to.deep.equal([SERVER]);
+            expect(store.idsFor(QaapUserMcpAttachmentStore.projectScope('p'))).to.deep.equal([]);
+        });
+
+        it('sends nothing when no switch is on, and a second new conversation starts without them', async () => {
+            expect((await createSession(undefined, undefined)).body).to.not.have.property('userMcpServerIds');
+            QaapUserMcpAttachmentStore.shared.setAttached(QaapUserMcpAttachmentStore.projectScope('p'), SERVER, true);
+            await createSession(undefined, undefined);
+            expect((await createSession(undefined, undefined)).body).to.not.have.property('userMcpServerIds');
+        });
+    });
+
     describe('create idempotency key', () => {
         function uiWithIds(): { ui: { createRequestIdFor(cwd: string, draft: string): string; pendingCreate: unknown }; minted: string[] } {
             const minted: string[] = [];
@@ -354,14 +381,16 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         it('re-seeds the stream progress clock before retrying after the dirty-workspace dialog', async () => {
             const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
             let seeded = 0;
+            let pendingAtSeed: boolean | undefined;
             (ui as unknown as { host: { transcriptLiveUi?: { seedTranscriptSemanticProgressClock: () => void } } }).host.transcriptLiveUi = {
-                seedTranscriptSemanticProgressClock: () => { seeded++; },
+                seedTranscriptSemanticProgressClock: () => { seeded++; pendingAtSeed = isTurnUserDecisionPending(); },
             };
             const decision = ui as unknown as {
                 askDirtyWorkspaceChoice: () => Promise<'continueHere'>;
                 createWithDirtyWorkspaceDecision: (project: MobileProjectEntry, cwd: string, draft: string, options: { selectedAgentId?: string }) => Promise<unknown>;
             };
-            decision.askDirtyWorkspaceChoice = async () => 'continueHere';
+            let pendingWhileAsking: boolean | undefined;
+            decision.askDirtyWorkspaceChoice = async () => { pendingWhileAsking = isTurnUserDecisionPending(); return 'continueHere'; };
             let calls = 0;
             const originalFetch = globalThis.fetch;
             globalThis.fetch = (async () => {
@@ -377,6 +406,16 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 globalThis.fetch = originalFetch;
             }
             expect(seeded).to.equal(1);
+            // The no-progress watchdog is held while the card is open, and runs again from the seeded clock once the agent starts.
+            expect(pendingWhileAsking).to.equal(true);
+            expect(pendingAtSeed).to.equal(false);
+            expect(isTurnUserDecisionPending()).to.equal(false);
+        });
+
+        it('does not leave the watchdog held after Cancel', async () => {
+            const { result } = await submitOnDirtyTree(undefined);
+            expect(result).to.equal(undefined);
+            expect(isTurnUserDecisionPending()).to.equal(false);
         });
 
         it('creates no task when Stop is pressed while the dialog is open, even if the user then chooses Continue here', async () => {

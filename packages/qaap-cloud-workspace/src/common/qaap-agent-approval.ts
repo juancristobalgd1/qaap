@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { usesInteractiveAgentApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
+import { QAAP_USER_MCP_APPROVAL_PREFIX, formatQaapUserMcpApprovalDetail } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import type { QaapAgentConversation, QaapAgentMessageSegment } from './qaap-agent-conversation';
 import type { QaapQaiqPendingControlRequest } from './qaap-qaiq-stdio-approvals';
 import { QAAP_AGENT_QUESTION_TOOL_NAME, parseAgentQuestionInput, type QaapAgentQuestion, type QaapAgentQuestionAnswer } from './qaap-agent-question';
@@ -119,8 +120,12 @@ export function buildControlRequestApproval(
             };
         }
     }
-    const args = request.toolInput ? JSON.stringify(request.toolInput) : '';
-    const { summary, detail } = summarizeToolApproval(toolName, args);
+    // A user MCP call: the summary is the tool's own label (server and tool, cleaned by the backend) and the detail is
+    // ALL the arguments. The heuristics below pick `command` / `path` out of the arguments, which the agent chooses,
+    // and cut the rest: an approval has to show what will run.
+    const { summary, detail } = toolName.startsWith(QAAP_USER_MCP_APPROVAL_PREFIX)
+        ? { summary: toolName, detail: formatQaapUserMcpApprovalDetail(request.toolInput) }
+        : summarizeToolApproval(toolName, request.toolInput ? JSON.stringify(request.toolInput) : '');
     return {
         id: buildToolApprovalId(conv.id, toolUseId),
         conversationId: conv.id,

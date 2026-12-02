@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsExecutionSurfaceTabsUi } from './mobile-projects-execution-surface-tabs-ui';
@@ -71,6 +72,8 @@ export class MobileProjectsConversationOpenUi {
         summary: QaapAgentConversationSummaryDTO,
     ): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
+        // An explicit open: the task composer mounted for it takes the focus (desktop only, see the helper).
+        requestTaskComposerFocusOnOpen(summary.id);
         this.host.delegate.onEnterWorkHubConversation?.();
         if (this.host.homeMode && !this.host.isProjectDetailView()) {
             this.host.agentsHubSelectedProjectId = project.id;

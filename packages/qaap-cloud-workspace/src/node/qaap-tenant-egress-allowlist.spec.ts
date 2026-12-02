@@ -77,8 +77,11 @@ describe('QaapTenantEgressAllowlist', function (): void {
         // Never empty: removing the last host leaves the sentinel.
         expect(domains('alice')).to.equal('.invalid\n');
         // The directory is world-readable for Squid (an unprivileged user) and writable by the control plane only.
-        expect(fs.statSync(directory).mode & 0o777).to.equal(0o755);
-        expect(fs.statSync(path.join(directory, 'domains.txt')).mode & 0o777).to.equal(0o644);
+        // Windows has no POSIX permission bits (stat reports 0666 / 0777 there), so the modes are only checked elsewhere.
+        if (process.platform !== 'win32') {
+            expect(fs.statSync(directory).mode & 0o777).to.equal(0o755);
+            expect(fs.statSync(path.join(directory, 'domains.txt')).mode & 0o777).to.equal(0o644);
+        }
     });
 
     it('replaces the file by rename (new inode, no leftovers) so a directory mount sees whole files only', async () => {

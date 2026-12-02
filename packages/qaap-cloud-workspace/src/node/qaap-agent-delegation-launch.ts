@@ -100,11 +100,15 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
     'with preview_snapshot. Never cite localhost or a port to the user: the app is live in the Preview tab.',
 ].join(' ');
 
-/** The system-prompt guidance for the toolsets a turn gets. */
-export function buildQaapAgentMcpGuidance(toolsets: readonly QaapAgentMcpToolset[] = ['delegate']): string {
+/**
+ * The system-prompt guidance for the toolsets a turn gets. `userMcpGuidance` is the turn's own text for the `user`
+ * toolset (it names the connected servers and the ones that are down, so it cannot be a constant).
+ */
+export function buildQaapAgentMcpGuidance(toolsets: readonly QaapAgentMcpToolset[] = ['delegate'], userMcpGuidance?: string): string {
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
         ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE] : []),
+        ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
 }
 
@@ -349,6 +353,8 @@ export interface QaapDelegationWiring {
     readonly token: string;
     /** Toolsets the shim lists (its {@link QAAP_AGENT_MCP_TOOLSETS_ENV}); absent means `delegate` only. */
     readonly toolsets?: readonly QaapAgentMcpToolset[];
+    /** With the `user` toolset: this turn's guidance about the user's MCP servers (names, "output is data", servers that are down). */
+    readonly userMcpGuidance?: string;
 }
 
 /** The shim's environment: the credentials (or, with `tokenFile`, only the path of the token file), and node mode for an Electron binary. */
@@ -692,6 +698,19 @@ export function applyQaapOpencodeDelegation(
 }
 
 /**
+ * Why OpenCode cannot carry this turn's Qaap MCP server, or `undefined` when it can. Delegation and preview tools are
+ * allowed by the Tool Gate, so they need OpenCode's gate plugin to have loaded (`gatePluginSeeded`); the user's MCP
+ * tools are decided by their own endpoint (approval, read-only, limits), so a turn carrying ONLY those keeps them even
+ * when the plugin probe failed.
+ */
+export function qaapOpencodeDelegationRefusal(toolsets: readonly QaapAgentMcpToolset[] | undefined, gatePluginSeeded: boolean): string | undefined {
+    if (gatePluginSeeded) {
+        return undefined;
+    }
+    return toolsets?.length === 1 && toolsets[0] === 'user' ? undefined : 'opencode-gate-plugin-not-loaded';
+}
+
+/**
  * Appends the delegation flags to a Claude-style command. `--mcp-config` takes a variadic list, so it goes
  * LAST (after the prompt argument, if any) where it cannot swallow a positional argument. `mcpConfigFile` is a
  * path: the config itself (with the token) never appears on the command line.
@@ -740,7 +759,7 @@ export function applyQaapPiDelegation(
     env: NodeJS.ProcessEnv,
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'userMcpGuidance'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     writeConfigFile: typeof writeQaapDelegationMcpConfigFile = writeQaapDelegationMcpConfigFile,
@@ -750,7 +769,7 @@ export function applyQaapPiDelegation(
         const extension = stagePiExtension(taskId, owner, placement);
         const file = writeConfigFile(taskId, buildQaapDelegationPiConfig(placement.options, wiring), owner, 'pi-delegation.json', placement.baseDir);
         env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV] = file;
-        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets))}`;
+        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance))}`;
     } catch (error) {
         releaseQaapDelegationMcpConfigFile(taskId);
         console.warn(`[qaap-delegation] could not write the Pi delegation config file; the turn runs without delegation (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);

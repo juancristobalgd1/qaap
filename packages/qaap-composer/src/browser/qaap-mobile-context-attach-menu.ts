@@ -28,6 +28,10 @@ import {
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
+import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
+import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
+import { createMobileUserMcpAttachContext } from './qaap-mobile-user-mcp-attach-section';
 import {
     type MobileMcpAttachOptions,
     renderMobileMcpAttachView,
@@ -682,13 +686,29 @@ export async function pickMobileContextVariable(
     const includeProjectFile = canAttachProjectFile(attachServices, handlers);
     const projectFolder = handlers?.uploadTargetDir?.toString();
     const searchProjectFiles = attachServices?.searchProjectFiles;
+    // The user's remote servers (the gateway's) join the menu where the composer says where to keep its switches.
+    const menuMcpOptions: MobileMcpAttachOptions | undefined = mcpOptions && handlers?.userMcpScope
+        ? {
+            ...mcpOptions,
+            userMcp: mcpOptions.userMcp ?? createMobileUserMcpAttachContext(
+                handlers.userMcpScope,
+                {
+                    service: QaapUserMcpService.shared,
+                    attachments: QaapUserMcpAttachmentStore.shared,
+                    connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
+                    client: QaapUserMcpService.shared.client,
+                },
+                mcpOptions.openMcpSettings,
+            ),
+        }
+        : mcpOptions;
     const selected = await showContextAttachMenu(
         anchor,
         variables,
         !!attachServices,
         skills,
         !!skillService,
-        mcpOptions,
+        menuMcpOptions,
         includeProjectFile,
         searchProjectFiles ? query => searchProjectFiles(query, projectFolder) : undefined,
     );

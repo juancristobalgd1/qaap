@@ -106,6 +106,13 @@ export interface QaapAgentTask {
      * never by unattended callers (goal loop, routines, plan fan-out, external intake, auto-continue).
      */
     readonly interactiveQuestions?: boolean;
+    /**
+     * A person started this turn (the same authenticated send/create endpoints that set {@link interactiveQuestions} at
+     * creation). Unlike that flag, it is NOT cleared when the harness or approval policy cannot show questions, so it
+     * stays the record of "attended" for the whole turn (Codex, Pi, OpenCode, full access and plan turns included).
+     * Servers of the user's MCP gateway marked "always available" are exposed only to such turns.
+     */
+    readonly startedByPerson?: boolean;
     /** Model the user picked in the mobile agent sheet (provider + vendor + modelId). */
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     /** Reasoning effort the task was created with; retries and resumes reuse it. */

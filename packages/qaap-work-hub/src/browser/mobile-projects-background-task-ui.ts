@@ -53,6 +53,7 @@ import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import type { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 
@@ -605,6 +606,9 @@ export class MobileProjectsBackgroundTaskUi {
         // fires, the backend may still create the conversation. A retry carrying the SAME key returns
         // that conversation instead of spawning a duplicate. Reused for the whole submit intent.
         const clientRequestId = this.createRequestIdFor(cwd, draft);
+        // The switches of the project's composer (user MCP servers): the backend stores them as the new conversation's
+        // attachments before its first turn; the local copy then moves to the conversation's scope.
+        const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
             cwd,
@@ -618,6 +622,7 @@ export class MobileProjectsBackgroundTaskUi {
             approvalPolicyId,
             toolApprovalRules,
             latencyMarks: options.latencyMarks,
+            ...(userMcpServerIds.length > 0 ? { userMcpServerIds } : {}),
             ...(options.isolation ? { isolation: options.isolation } : {}),
             ...(options.acceptDirty ? { acceptDirty: true } : {}),
             ...(contextPreamble ? { contextPreamble } : {}),
@@ -631,6 +636,7 @@ export class MobileProjectsBackgroundTaskUi {
         if (this.pendingCreate?.clientRequestId === clientRequestId) {
             this.pendingCreate = undefined;
         }
+        QaapUserMcpAttachmentStore.shared.adoptDraft(project.id, conversation.id);
         if (conversation.worktreeBranch && options.isolation !== 'worktree') {
             // The server isolated the thread because another one is active on this repository.
             MobileSnackbar.show(

@@ -12,7 +12,7 @@ import { Emitter } from '@theia/core/lib/common/event';
 import type { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapCreateAgentConversationRequest } from '../common/qaap-agent-conversation';
 import { toConversationSummary } from '../common/qaap-agent-conversation';
-import { runGitAsync } from './qaap-agent-conversation-store-git';
+import { runGitAsync, runGitBufferAsync } from './qaap-agent-conversation-store-git';
 import type { PostUserMessageInternalOptions, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import { QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 
@@ -88,8 +88,11 @@ class FakeStore {
         this.cancelled.push(id);
         return this.conversations.get(id);
     }
-    mutatingGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): ReturnType<typeof runGitAsync> {
-        return runGitAsync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env ?? process.env, timeoutMs: 30_000 });
+    mutatingGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv, _timeoutMs?: number, input?: string | Buffer): ReturnType<typeof runGitAsync> {
+        return runGitAsync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env ?? process.env, timeoutMs: 30_000, ...(input !== undefined ? { input } : {}) });
+    }
+    mutatingGitBuffer(cwd: string, args: string[], _timeoutMs?: number, env?: NodeJS.ProcessEnv): ReturnType<typeof runGitBufferAsync> {
+        return runGitBufferAsync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env ?? process.env, timeoutMs: 30_000 });
     }
     runSerializedGit<T>(_cwd: string, job: () => Promise<T>): Promise<T> {
         return job();

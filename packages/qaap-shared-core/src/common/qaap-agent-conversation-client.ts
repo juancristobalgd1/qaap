@@ -756,6 +756,8 @@ export interface QaapCreateConversationBody {
     readonly approvalPolicyId?: string;
     readonly toolApprovalRules?: import('./qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules;
     readonly latencyMarks?: Partial<Record<QaapTurnLatencyMark, number>>;
+    /** Registry ids of the user MCP servers the composer attached before the conversation existed (ids only; see `QAAP_USER_MCP_SERVER_IDS_FIELD`). Later changes go through `PUT /qaap/api/user-mcp/conversations/:id`. */
+    readonly userMcpServerIds?: readonly string[];
     /** Defaults to `'auto'` on the server. */
     readonly isolation?: QaapAgentConversationIsolation;
     /** A remote branch name, explicit local ref, or full commit ID for an isolated task. Defaults to the remote HEAD. */

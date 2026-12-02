@@ -11,11 +11,16 @@ import { MCPOAuthCallbackService, MCP_OAUTH_CALLBACK_TIMEOUT } from '@theia/ai-m
 import { deriveCredentialScope, mcpOAuthAccount, MCP_OAUTH_KEYSTORE_SERVICE, parseStoredTokens } from '@theia/ai-mcp/lib/node/mcp-oauth-keystore';
 import { isQaapTenantBackendMode, QAAP_TENANT_LOGIN_ENV } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
+    QAAP_USER_MCP_MAX_ATTACHED_SERVERS,
     QaapUserMcpConnectionState,
     QaapUserMcpConnectResult,
     QaapUserMcpGatewayService,
+    QaapUserMcpProbeResult,
     QaapUserMcpServer,
+    QaapUserMcpServerInput,
     QaapUserMcpServerList,
+    QaapUserMcpServerPatch,
+    QaapUserMcpServerSummary,
     QaapUserMcpStatus,
     QaapUserMcpStatusDetail,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
@@ -23,6 +28,7 @@ import { isQaapHostedOrTenantBackendRuntime } from '../qaap-docker-control-plane
 import { QaapUserMcpConnection } from './qaap-user-mcp-connection';
 import { QaapUserMcpEgressGuard, QaapUserMcpFetch, QaapUserMcpRefreshSingleFlight } from './qaap-user-mcp-egress-guard';
 import { QaapUserMcpKeyStore } from './qaap-user-mcp-key-store';
+import { QaapUserMcpProbe } from './qaap-user-mcp-probe';
 import {
     isQaapUserMcpCallbackPublic,
     QaapUserMcpAuthorizationCapture,
@@ -42,6 +48,15 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const FAILURE_BACKOFF_MS = 30_000;
 const RESTORE_CONCURRENCY = 4;
 const MAX_DETAIL_LENGTH = 200;
+
+/** A tool of a connected server as {@link QaapUserMcpGateway.listTools} reports it. */
+export interface QaapUserMcpListedTool {
+    readonly name: string;
+    readonly description?: string;
+    readonly readOnlyHint?: boolean;
+    /** The server's own JSON Schema; untrusted text, to be cleaned before a model sees it. */
+    readonly inputSchema?: unknown;
+}
 
 export type QaapUserMcpGatewayErrorCode = 'forbidden' | 'not-connected';
 
@@ -149,6 +164,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
     protected readonly callbackUrl: string;
     protected readonly strict: boolean;
     protected readonly guard: QaapUserMcpEgressGuard;
+    protected readonly prober: QaapUserMcpProbe;
     protected readonly requireProxy: boolean;
     protected readonly idleMs: number;
     protected readonly connectTimeoutMs: number;
@@ -169,6 +185,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.strict = options.strict ?? isQaapHostedOrTenantBackendRuntime();
         this.guard = options.guard ?? new QaapUserMcpEgressGuard({ strict: this.strict, fetch: options.fetch });
         this.requireProxy = options.requireProxy ?? (this.strict && !QaapUserMcpGateway.proxyConfigured());
+        this.prober = new QaapUserMcpProbe(this.guard, () => this.requireProxy);
         this.idleMs = options.idleMs ?? QaapUserMcpGateway.envIdleMs() ?? DEFAULT_IDLE_MS;
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.now = options.now ?? Date.now;
@@ -202,6 +219,11 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.onDidChangeStatusEmitter.dispose();
     }
 
+    /** Throws `forbidden` unless this backend may serve `login`; returns the normalized owner. */
+    assertServesOwner(login: string): string {
+        return this.owner(login);
+    }
+
     /** The operations of this gateway for one signed-in owner. */
     forOwner(owner: string): QaapUserMcpGatewayService {
         const login = this.owner(owner);
@@ -220,6 +242,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         const owner = this.owner(ownerLogin);
         const servers = this.registry.list(owner);
         return {
+            localServers: !this.strict,
             servers: await Promise.all(servers.map(async server => ({
                 server: QaapUserMcpRegistry.summarize(server),
                 status: await this.statusOf(owner, server),
@@ -445,10 +468,60 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         return removed;
     }
 
+    // ---- create / update / probe -----------------------------------------------------------------------------
+
+    /**
+     * Adds a remote server. The URL must be one the gateway will actually call (`https` and a public host name in a
+     * hosted backend), so a server that could never connect is refused here instead of being stored.
+     */
+    async create(ownerLogin: string, input: Omit<QaapUserMcpServerInput, 'alias'> & { readonly alias?: string }): Promise<QaapUserMcpServerSummary> {
+        const owner = this.owner(ownerLogin);
+        this.assertCallable(input.target);
+        const alias = input.alias || this.registry.suggestAlias(owner, input.name);
+        const server = this.registry.create(owner, { ...input, alias, transport: 'http' });
+        this.onDidChangeStatusEmitter.fire({ owner, id: server.id, status: await this.statusOf(owner, server) });
+        return QaapUserMcpRegistry.summarize(server);
+    }
+
+    /**
+     * Changes a server. Name, policy, attach mode and static headers never touch the live session unless they
+     * change what it depends on (headers do: the old session is replaced); switching a server off closes it.
+     */
+    async update(ownerLogin: string, id: string, patch: QaapUserMcpServerPatch): Promise<QaapUserMcpServerSummary> {
+        const owner = this.owner(ownerLogin);
+        if (patch.target !== undefined) {
+            this.assertCallable(patch.target);
+        }
+        const server = this.registry.update(owner, id, patch);
+        if (this.entries.has(this.key(owner, id))) {
+            // A changed fingerprint closes the stale session.
+            this.entryFor(owner, server);
+        }
+        if (patch.enabled === false) {
+            await this.disconnect(owner, id);
+        }
+        this.onDidChangeStatusEmitter.fire({ owner, id, status: await this.statusOf(owner, server) });
+        return QaapUserMcpRegistry.summarize(server);
+    }
+
+    /** Calls `url` once and reports whether it needs a sign-in (see {@link QaapUserMcpProbe}). */
+    async probe(ownerLogin: string, url: string): Promise<QaapUserMcpProbeResult> {
+        this.owner(ownerLogin);
+        return this.prober.probe(url);
+    }
+
+    protected assertCallable(url: string): void {
+        try {
+            this.guard.assertAllowed(typeof url === 'string' ? url.trim() : '');
+        } catch {
+            throw new QaapUserMcpRegistryError('url-not-allowed', 'The gateway does not call this URL');
+        }
+    }
+
     // ---- tools -----------------------------------------------------------------------------------------------
 
     /** The tools of a connected server (connecting it without interaction first). */
-    async listTools(ownerLogin: string, id: string): Promise<Array<{ name: string; description?: string; readOnlyHint?: boolean }>> {
+    async listTools(ownerLogin: string, id: string): Promise<QaapUserMcpListedTool[]> {
         const entry = await this.requireConnected(ownerLogin, id);
         const { tools } = await this.run(entry, () => entry.connection!.getTools());
         entry.toolCount = tools.length;
@@ -456,13 +529,41 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
             name: tool.name,
             description: tool.description,
             readOnlyHint: tool.annotations?.readOnlyHint,
+            inputSchema: tool.inputSchema,
         }));
     }
 
-    /** Calls a tool of a connected server. The arguments are data for the server; nothing here interprets them. */
-    async callTool(ownerLogin: string, id: string, toolName: string, args: Record<string, unknown>): ReturnType<QaapUserMcpConnection['callTool']> {
+    /**
+     * Calls a tool of a connected server. The arguments are data for the server; nothing here interprets them.
+     * With `options` the call gets a deadline and an abort signal that reach the request (the agent endpoint's).
+     */
+    async callTool(
+        ownerLogin: string,
+        id: string,
+        toolName: string,
+        args: Record<string, unknown>,
+        options?: { readonly signal?: AbortSignal; readonly timeoutMs: number },
+    ): ReturnType<QaapUserMcpConnection['callTool']> {
         const entry = await this.requireConnected(ownerLogin, id);
-        return this.run(entry, () => entry.connection!.callTool(toolName, JSON.stringify(args ?? {})));
+        return this.run(entry, () => options
+            ? entry.connection!.callToolBounded(toolName, args ?? {}, options)
+            : entry.connection!.callTool(toolName, JSON.stringify(args ?? {})));
+    }
+
+    /** Ids of the servers the owner attached to a conversation. */
+    getAttachments(ownerLogin: string, conversationId: string): string[] {
+        return this.registry.getAttachments(this.owner(ownerLogin), conversationId);
+    }
+
+    /** Replaces the servers attached to a conversation (the composer toggle); see {@link QaapUserMcpRegistry.setAttachments}. */
+    setAttachments(ownerLogin: string, conversationId: string, serverIds: readonly string[]): string[] {
+        return this.registry.setAttachments(this.owner(ownerLogin), conversationId, serverIds, QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
+    }
+
+    /** `alias → server id` of the owner's servers: the map behind the `u_<alias>__<tool>` names agents see. */
+    aliasMap(ownerLogin: string): ReadonlyMap<string, string> {
+        const owner = this.owner(ownerLogin);
+        return new Map(this.registry.list(owner).map(server => [server.alias, server.id]));
     }
 
     // ---- restore and idle ------------------------------------------------------------------------------------

@@ -40,6 +40,17 @@ describe('QaapToolGateElectronTokenValidator', () => {
         expect(validator.allowRequest(request('POST', '/qaap/api/agent-preview/start/../../agent-tasks'))).to.equal(false);
     });
 
+    it('lets the user MCP shim reach its token-authenticated routes, not the user-session MCP API', () => {
+        const validator = new TestValidator();
+        expect(validator.allowRequest(request('GET', '/qaap/api/agent-mcp/user/tools'))).to.equal(true);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-mcp/user/call'))).to.equal(true);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-mcp/user/call/../../agent-tasks'))).to.equal(false);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-mcp/user/other'))).to.equal(false);
+        // The routes a signed-in user manages servers and attachments on keep the window's cookie.
+        expect(validator.allowRequest(request('GET', '/qaap/api/user-mcp'))).to.equal(false);
+        expect(validator.allowRequest(request('PUT', '/qaap/api/user-mcp/conversations/c1'))).to.equal(false);
+    });
+
     it('keeps the cookie check for every other route, method or path trick', () => {
         const validator = new TestValidator();
         for (const [method, url] of [

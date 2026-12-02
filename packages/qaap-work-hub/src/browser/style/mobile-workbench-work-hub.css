@@ -13026,7 +13026,12 @@ body.theia-mod-work-hub-settings-resizing * {
 
 /* Settings → MCP lists each server in the summary above; the upstream cards stay in the DOM so the
    per-server dialog can click their Edit and Delete buttons, but they are not shown. The add-server
-   area of the upstream widget stays visible. */
+   area of the upstream widget stays visible.
+   Reviewed with the user MCP gateway (qaap-user-mcp.css): hiding is still right. A remote server that
+   needs a sign-in no longer lives in the preference (the one-time migration moved it to the gateway, which
+   has its own Connect button and states), so these cards only ever describe local servers and marketplace
+   plugins, whose "Sign in" icon cannot work here: upstream's per-connection manager has no browser to open
+   a sign-in page in. */
 .theia-mobile-work-hub-settings-embedded-widget .mcp-server-card {
   display: none;
 }

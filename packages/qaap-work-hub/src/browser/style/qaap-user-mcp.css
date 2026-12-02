@@ -1,0 +1,355 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0.
+ *
+ * This Source Code may also be made available under the following Secondary
+ * Licenses when the conditions for such availability set forth in the Eclipse
+ * Public License v. 2.0 are satisfied: GNU General Public License, version 2
+ * with the GNU Classpath Exception which is available at
+ * https://www.gnu.org/software/classpath/license.html.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/*
+ * Settings → MCP, "Remote servers" (the user MCP gateway).
+ * Spacing and type use the conservador-dna tokens (q-space / q-text); loading and empty states use the
+ * q-skeleton / q-empty primitives of the same file.
+ */
+
+/* The whole Settings → MCP panel scrolls (the list can be taller than the screen); the upstream widget below
+   it only keeps the add-server area, so it takes its natural height instead of flexing. The panel is a touch
+   scroll host (qaap-mobile-touch-scroll.css, MOBILE_VERTICAL_SCROLL_SELECTORS). */
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-mcp {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-mcp > .theia-mobile-work-hub-settings-embedded-widget {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 0;
+  overflow: visible;
+}
+
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-mcp .mcp-configuration-container {
+  overflow: visible;
+}
+
+/* qaaq.dev runs remote servers only: the upstream "Add MCP Server" (a command) and "Browse AI registry" buttons
+   would offer what cannot work there. Set by MobileWorkHubUserMcpSection from the gateway's `localServers`. */
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-no-local-mcp .mcp-header-actions {
+  display: none;
+}
+
+/* Every server now lives in the gateway list above; the upstream "No MCP servers configured" line would contradict it. */
+.theia-mobile-work-hub-settings-embedded-widget .mcp-no-servers {
+  display: none;
+}
+
+.qaap-user-mcp {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--q-space-6, 12px);
+  box-sizing: border-box;
+  padding: var(--q-space-9, 18px) var(--q-space-10, 20px) var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+}
+
+.qaap-user-mcp-title {
+  margin: 0;
+  font-size: var(--q-text-strong, 15px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-user-mcp-add,
+.qaap-user-mcp .theia-button {
+  min-height: 36px;
+  touch-action: manipulation;
+}
+
+.qaap-user-mcp-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+  overflow: hidden;
+}
+
+.qaap-user-mcp-list:empty {
+  display: none;
+}
+
+.qaap-user-mcp-skeleton {
+  height: 72px;
+  border-radius: 0;
+}
+
+.qaap-user-mcp-empty {
+  padding: var(--q-space-8, 16px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+  padding: var(--q-space-6, 12px) var(--q-space-7, 14px);
+}
+
+.qaap-user-mcp-row + .qaap-user-mcp-row {
+  border-top: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+}
+
+.qaap-user-mcp-row-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-identity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-1, 2px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-name {
+  font-size: var(--q-text-body, 14px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qaap-user-mcp-host {
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: var(--q-text-overline, 11px);
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-user-mcp-badge {
+  flex-shrink: 0;
+  padding: var(--q-space-1, 2px) var(--q-space-4, 8px);
+  border-radius: var(--q-radius-pill, 99px);
+  font-size: var(--q-text-overline, 11px);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--theia-descriptionForeground);
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-user-mcp-badge.theia-mod-ok {
+  color: var(--q-success, var(--theia-successForeground));
+  background: color-mix(in srgb, var(--q-success, var(--theia-successForeground)) 14%, transparent);
+}
+
+.qaap-user-mcp-badge.theia-mod-warning {
+  color: var(--q-warning, var(--theia-editorWarning-foreground));
+  background: color-mix(in srgb, var(--q-warning, var(--theia-editorWarning-foreground)) 14%, transparent);
+}
+
+.qaap-user-mcp-badge.theia-mod-error {
+  color: var(--q-danger, var(--theia-errorForeground));
+  background: color-mix(in srgb, var(--q-danger, var(--theia-errorForeground)) 14%, transparent);
+}
+
+.qaap-user-mcp-detail,
+.qaap-user-mcp-notice,
+.qaap-user-mcp-prompt-text {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-user-mcp-notice-link {
+  color: var(--theia-textLink-foreground);
+  text-decoration: underline;
+}
+
+.qaap-user-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--q-space-4, 8px);
+}
+
+.qaap-user-mcp-danger {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-user-mcp-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  padding: var(--q-space-5, 10px);
+  border-radius: var(--q-radius-row, 12px);
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-user-mcp-prompt-text {
+  color: var(--theia-foreground);
+}
+
+.qaap-user-mcp-policy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-policy-select {
+  min-height: 36px;
+  max-width: 60%;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-dropdown-foreground);
+  background: var(--theia-dropdown-background);
+  border: 1px solid var(--theia-dropdown-border);
+  border-radius: var(--q-radius-icon, 10px);
+}
+
+.qaap-user-mcp-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-5, 10px);
+  padding: var(--q-space-6, 12px) var(--q-space-7, 14px);
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-user-mcp-form[hidden] {
+  display: none;
+}
+
+.qaap-user-mcp-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-2, 4px);
+}
+
+.qaap-user-mcp-field-label {
+  font-size: var(--q-text-overline, 11px);
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-form .theia-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  /* 16px keeps iOS Safari from zooming the page when the field is focused. */
+  font-size: 16px;
+}
+
+.qaap-user-mcp-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  font-size: var(--q-text-meta, 13px);
+}
+
+.qaap-user-mcp-advanced > summary {
+  cursor: pointer;
+  padding: var(--q-space-3, 6px) 0;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-form-status {
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-user-mcp-form-status:empty {
+  display: none;
+}
+
+.qaap-user-mcp-form-status.theia-mod-error {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-user-mcp-form-status.theia-mod-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  padding: var(--q-space-5, 10px);
+  border-radius: var(--q-radius-row, 12px);
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-user-mcp-form-actions {
+  display: flex;
+  gap: var(--q-space-4, 8px);
+}
+
+/* Composer MCP menu: a server that must sign in shows this button where the switch would be. */
+.theia-mobile-mcp-attach-signin {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 var(--q-space-6, 12px);
+  border: none;
+  border-radius: var(--q-radius-pill, 99px);
+  font-size: var(--q-text-meta, 13px);
+  font-weight: 600;
+  color: var(--theia-button-foreground);
+  background: var(--theia-button-background);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-mcp-attach-signin.theia-mod-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.theia-mobile-mcp-attach-signin:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.theia-mobile-mcp-attach-server-status.theia-mod-idle {
+  background: var(--theia-descriptionForeground);
+}
+
+@media (max-width: 767px) {
+  .qaap-user-mcp {
+    padding-right: var(--q-space-8, 16px);
+    padding-left: var(--q-space-8, 16px);
+  }
+
+  .qaap-user-mcp-policy {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--q-space-2, 4px);
+  }
+
+  .qaap-user-mcp-policy-select {
+    max-width: none;
+    width: 100%;
+  }
+}

@@ -36,6 +36,8 @@ interface OpencodeStreamEvent {
     readonly parentID?: string;
     readonly parent_tool_use_id?: string;
     readonly part?: OpencodeToolPart;
+    /** `{ name, data: { message } }` of a session error (`type: "error"`), e.g. `UnknownError`. */
+    readonly error?: { readonly name?: string; readonly data?: { readonly message?: string }; readonly message?: string };
 }
 
 /** Matches OpenCode default (non-json) CLI tool lines, e.g. `→ Read path` or `$ npm test`. */
@@ -51,6 +53,8 @@ export class QaapOpencodeStreamAccumulator {
 
     protected buffer = '';
     protected segments: QaapAgentMessageSegment[] = [];
+    /** Index of the segment that holds a session error notice; later text never merges into it. */
+    protected errorNoticeSegmentIndex = -1;
     protected readonly toolsById = new Map<string, number>();
     protected readonly toolParentById = new Map<string, string>();
     protected activeSubagentToolUseId: string | undefined;
@@ -138,9 +142,33 @@ export class QaapOpencodeStreamAccumulator {
             case 'tool_use':
                 this.consumeToolPart(envelope.part);
                 break;
+            case 'error':
+                this.appendErrorNotice(envelope.error);
+                break;
             default:
                 break;
         }
+    }
+
+    /**
+     * A session error (`{"type":"error","error":{"name":"UnknownError","data":{"message":"Unexpected server error …"}}}`)
+     * becomes the same `**Error:**` notice the Codex and QAIQ parsers append, so a turn that only carried the error
+     * reads as having no answer and the model-fallback decision can see why it failed (`opencode run` exits 0 after it).
+     */
+    protected appendErrorNotice(error: OpencodeStreamEvent['error']): void {
+        const message = (error?.data?.message ?? error?.message)?.trim();
+        const name = error?.name?.trim();
+        // Only the server-side UnknownError, the one the model fallback keys on. Other errors (a 403 for model access,
+        // credits) already reach the failure card from the raw log; drawing them as reply text would duplicate it.
+        if (name !== 'UnknownError') {
+            return;
+        }
+        // The error name is kept even when the message does not say it.
+        const text = message?.includes(name) ? message : `${name}: ${message ?? ''}`.trim();
+        // Its own segment, closed to later text: an answer OpenCode gives after recovering must stay a separate,
+        // usable text segment instead of trailing the notice (the fallback strips a notice to the end of its segment).
+        this.segments.push({ type: 'text', content: `**Error:** ${text}` });
+        this.errorNoticeSegmentIndex = this.segments.length - 1;
     }
 
     protected captureUsage(envelope: OpencodeStreamEvent): void {
@@ -194,9 +222,10 @@ export class QaapOpencodeStreamAccumulator {
         if (!text) {
             return;
         }
-        const last = this.segments[this.segments.length - 1];
-        if (last?.type === 'text') {
-            this.segments[this.segments.length - 1] = { type: 'text', content: last.content + text };
+        const lastIndex = this.segments.length - 1;
+        const last = this.segments[lastIndex];
+        if (last?.type === 'text' && lastIndex !== this.errorNoticeSegmentIndex) {
+            this.segments[lastIndex] = { type: 'text', content: last.content + text };
             return;
         }
         this.segments.push({ type: 'text', content: text });

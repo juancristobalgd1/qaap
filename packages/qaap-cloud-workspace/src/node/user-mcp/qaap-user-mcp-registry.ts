@@ -26,6 +26,10 @@ export const QAAP_USER_MCP_DB_PATH_ENV = 'QAAP_USER_MCP_DB_PATH';
 const MAX_NAME_LENGTH = 100;
 const MAX_TARGET_LENGTH = 2048;
 const MAX_ENTRIES = 64;
+/** Servers one owner may register. */
+const MAX_SERVERS_PER_OWNER = 50;
+/** Headers that belong to the HTTP transport itself: a user value would break the connection or smuggle a request. */
+const RESERVED_HEADER_NAMES = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'proxy-authorization', 'proxy-connection', 'keep-alive']);
 const MAX_VALUE_LENGTH = 8192;
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -64,7 +68,17 @@ const SCHEMA_SQL = `
         PRIMARY KEY (owner, server_id, store_key),
         FOREIGN KEY (owner, server_id) REFERENCES user_mcp_servers (owner, id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS user_mcp_attachments (
+        owner TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        server_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (owner, conversation_id, server_id),
+        FOREIGN KEY (owner, server_id) REFERENCES user_mcp_servers (owner, id) ON DELETE CASCADE
+    );
 `;
+
+const CONVERSATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export type QaapUserMcpRegistryErrorCode =
     | 'invalid-owner'
@@ -72,6 +86,8 @@ export type QaapUserMcpRegistryErrorCode =
     | 'alias-taken'
     | 'invalid-input'
     | 'confirmation-required'
+    /** The URL is well-formed but the gateway refuses to call it (not https, not a public host name). */
+    | 'url-not-allowed'
     | 'not-found';
 
 /** Stable, secret-free error of the registry: callers branch on `code`, never on the message. */
@@ -170,6 +186,10 @@ export class QaapUserMcpRegistry {
         const id = randomUUID();
         return this.transaction(connection => {
             this.assertAliasFree(connection, owner, input.alias, undefined);
+            const count = connection.prepare('SELECT COUNT(*) AS total FROM user_mcp_servers WHERE owner = ?').get(owner) as { total?: number | bigint } | undefined;
+            if (Number(count?.total ?? 0) >= MAX_SERVERS_PER_OWNER) {
+                throw new QaapUserMcpRegistryError('invalid-input', `At most ${MAX_SERVERS_PER_OWNER} MCP servers per user`);
+            }
             connection.prepare(`
                 INSERT INTO user_mcp_servers
                     (owner, id, alias, name, transport, target, headers, env, oauth, policy, attach_mode, enabled, created_at, updated_at)
@@ -245,6 +265,29 @@ export class QaapUserMcpRegistry {
         });
     }
 
+    /**
+     * A free alias for a server called `seed`: its letters and digits, lower-cased, cut to 8 characters, with a
+     * number added when another server already uses it. Never throws for an unusable seed (`mcp` is the fallback).
+     */
+    suggestAlias(ownerLogin: string, seed: string): string {
+        const owner = this.owner(ownerLogin);
+        const base = (typeof seed === 'string' ? seed : '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mcp';
+        const taken = (alias: string): boolean => !!this.connection().prepare(
+            'SELECT 1 AS present FROM user_mcp_servers WHERE owner = ? AND alias = ?',
+        ).get(owner, alias);
+        if (!taken(base)) {
+            return base;
+        }
+        for (let n = 2; n < 1000; n++) {
+            const suffix = String(n);
+            const candidate = `${base.slice(0, 8 - suffix.length)}${suffix}`;
+            if (!taken(candidate)) {
+                return candidate;
+            }
+        }
+        throw new QaapUserMcpRegistryError('alias-taken', 'No free alias is left for this server name');
+    }
+
     /** Deletes every stored OAuth credential of the server (sign out); the server itself stays. Returns how many were removed. */
     clearOAuthCredentials(ownerLogin: string, id: string): number {
         const owner = this.owner(ownerLogin);
@@ -257,6 +300,49 @@ export class QaapUserMcpRegistry {
         const owner = this.owner(ownerLogin);
         return this.transaction(connection =>
             Number(connection.prepare('DELETE FROM user_mcp_servers WHERE owner = ? AND id = ?').run(owner, id).changes) > 0);
+    }
+
+    /** Ids of the servers attached to a conversation (the composer toggle), oldest attachment first. Unknown conversations have none. */
+    getAttachments(ownerLogin: string, conversationId: string): string[] {
+        const owner = this.owner(ownerLogin);
+        if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+            return [];
+        }
+        const rows = this.connection().prepare(
+            'SELECT server_id FROM user_mcp_attachments WHERE owner = ? AND conversation_id = ? ORDER BY created_at, server_id',
+        ).all(owner, conversationId) as Array<{ server_id: string }>;
+        return rows.map(row => row.server_id);
+    }
+
+    /**
+     * Replaces the servers attached to a conversation. Every id must be one of the owner's servers (else
+     * `not-found`, nothing changes) and at most `maxServers` may be attached. Removing a server detaches it everywhere.
+     */
+    setAttachments(ownerLogin: string, conversationId: string, serverIds: readonly string[], maxServers: number): string[] {
+        const owner = this.owner(ownerLogin);
+        if (!CONVERSATION_ID_PATTERN.test(conversationId)) {
+            throw new QaapUserMcpRegistryError('invalid-input', 'The conversation id is not valid');
+        }
+        const unique = [...new Set(serverIds)];
+        if (unique.length > maxServers || unique.some(id => typeof id !== 'string')) {
+            throw new QaapUserMcpRegistryError('invalid-input', `At most ${maxServers} servers can be attached`);
+        }
+        return this.transaction(connection => {
+            for (const id of unique) {
+                this.requireRow(connection, owner, id);
+            }
+            const stored = this.getAttachments(owner, conversationId);
+            const now = Date.now();
+            for (const id of stored.filter(existing => !unique.includes(existing))) {
+                connection.prepare('DELETE FROM user_mcp_attachments WHERE owner = ? AND conversation_id = ? AND server_id = ?').run(owner, conversationId, id);
+            }
+            for (const id of unique.filter(added => !stored.includes(added))) {
+                connection.prepare(
+                    'INSERT INTO user_mcp_attachments (owner, conversation_id, server_id, created_at) VALUES (?, ?, ?, ?)',
+                ).run(owner, conversationId, id, now);
+            }
+            return this.getAttachments(owner, conversationId);
+        });
     }
 
     /** Table access for {@link QaapUserMcpKeyStore}, the `KeyStoreService` of the upstream MCP OAuth provider. */
@@ -560,7 +646,7 @@ export class QaapUserMcpRegistry {
         }
         for (const name of names) {
             const value = entries![name];
-            if (!namePattern.test(name) || typeof value !== 'string' || value.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(value)) {
+            if (!namePattern.test(name) || (namePattern === HEADER_NAME_PATTERN && RESERVED_HEADER_NAMES.has(name.toLowerCase())) || typeof value !== 'string' || value.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(value)) {
                 throw new QaapUserMcpRegistryError('invalid-input', `Invalid ${label} "${name.slice(0, 40)}"`);
             }
             result[name] = value;

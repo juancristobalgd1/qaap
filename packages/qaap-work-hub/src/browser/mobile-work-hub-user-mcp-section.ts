@@ -1,0 +1,699 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { nls } from '@theia/core/lib/common/nls';
+import type { QaapUserMcpConnectFlow, QaapUserMcpConnectOutcome } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
+import type { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
+import type { QaapTenantEgressClient } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
+import {
+    QaapUserMcpPolicy,
+    QaapUserMcpProbeResult,
+    QaapUserMcpServerView,
+} from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { QaapUserMcpRowAction, QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
+
+export interface MobileWorkHubUserMcpSectionOptions {
+    readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed' | 'isLoaded' | 'supportsLocalServers'> & {
+        readonly client: Pick<QaapUserMcpService['client'], 'create' | 'update' | 'remove' | 'disconnect' | 'probe'>;
+    };
+    readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
+    readonly egress: Pick<QaapTenantEgressClient, 'add'>;
+}
+
+/** Why the Add form refused or could not finish; shown under the form as plain text. */
+type AddProblem = string;
+
+/** What a row is asking the user about before it acts. */
+type RowPrompt =
+    | { readonly kind: 'allow-host'; readonly host: string; readonly advertised: boolean }
+    | { readonly kind: 'remove' }
+    | { readonly kind: 'sign-out' };
+
+const MAX_NAME_LENGTH = 100;
+
+/**
+ * Settings → MCP: the user's remote MCP servers, backed by the gateway.
+ *
+ * One row per server with its status (Connected, Needs sign-in, Error, Egress blocked, Needs attention), the
+ * buttons that make sense for that state (Connect, Disconnect, Sign out, Remove, Allow host) and the tool policy
+ * (ask every time / allow read-only tools). "Add server" validates the https URL, asks the BACKEND to call it once
+ * (a 401 means it signs in with OAuth), offers to allow the host when the workspace's egress proxy refuses it,
+ * and creates the entry. Secrets never come back from the gateway, so nothing here can show one.
+ *
+ * Connect reserves its window synchronously inside the click handler (`QaapUserMcpConnectFlow`), which is what
+ * iOS Safari needs to let the sign-in page open.
+ *
+ * Every text that originates in a server (its name, error details) is inserted with `textContent`.
+ */
+export class MobileWorkHubUserMcpSection implements Disposable {
+
+    readonly node: HTMLElement;
+
+    protected readonly list: HTMLElement;
+    protected readonly form: HTMLFormElement;
+    protected readonly formStatus: HTMLElement;
+    protected readonly nameInput: HTMLInputElement;
+    protected readonly urlInput: HTMLInputElement;
+    protected readonly headerNameInput: HTMLInputElement;
+    protected readonly headerValueInput: HTMLInputElement;
+    protected readonly addButton: HTMLButtonElement;
+    protected readonly submitButton: HTMLButtonElement;
+    protected readonly toDispose: Disposable[] = [];
+    /** A prompt open on a row, by server id. */
+    protected readonly prompts = new Map<string, RowPrompt>();
+    /** A line of feedback under a row (the sign-in link a blocked window needs, a failed action), by server id. */
+    protected readonly notices = new Map<string, { readonly text: string; readonly href?: string; readonly signIn?: boolean }>();
+    protected readonly busy = new Set<string>();
+    protected pendingAllow: { readonly host: string } | undefined;
+    protected adding = false;
+
+    constructor(protected readonly options: MobileWorkHubUserMcpSectionOptions) {
+        this.node = document.createElement('section');
+        this.node.className = 'qaap-user-mcp';
+
+        const header = document.createElement('div');
+        header.className = 'qaap-user-mcp-header';
+        const title = document.createElement('h3');
+        title.className = 'qaap-user-mcp-title';
+        title.textContent = nls.localize('qaap/userMcp/title', 'Remote servers');
+        this.addButton = document.createElement('button');
+        this.addButton.type = 'button';
+        this.addButton.className = 'theia-button secondary qaap-user-mcp-add';
+        this.addButton.textContent = nls.localize('qaap/userMcp/addServer', 'Add server');
+        this.addButton.addEventListener('click', () => this.toggleForm(this.form.hidden));
+        header.append(title, this.addButton);
+
+        this.list = document.createElement('div');
+        this.list.className = 'qaap-user-mcp-list';
+
+        this.form = document.createElement('form');
+        this.form.className = 'qaap-user-mcp-form';
+        this.form.hidden = true;
+        this.form.noValidate = true;
+        this.nameInput = this.createInput('text', nls.localize('qaap/userMcp/form/name', 'Name'), 'qaap-user-mcp-name-input');
+        this.nameInput.maxLength = MAX_NAME_LENGTH;
+        this.nameInput.autocomplete = 'off';
+        this.urlInput = this.createInput('url', nls.localize('qaap/userMcp/form/url', 'Server URL'), 'qaap-user-mcp-url-input');
+        this.urlInput.placeholder = 'https://mcp.example.com/mcp';
+        this.urlInput.autocomplete = 'off';
+        this.urlInput.inputMode = 'url';
+        const advanced = document.createElement('details');
+        advanced.className = 'qaap-user-mcp-advanced';
+        const summary = document.createElement('summary');
+        summary.textContent = nls.localize('qaap/userMcp/form/advanced', 'API key instead of sign-in');
+        this.headerNameInput = this.createInput('text', nls.localize('qaap/userMcp/form/headerName', 'Header name'), 'qaap-user-mcp-header-name-input');
+        this.headerNameInput.placeholder = 'Authorization';
+        this.headerNameInput.autocomplete = 'off';
+        this.headerValueInput = this.createInput('password', nls.localize('qaap/userMcp/form/headerValue', 'Header value'), 'qaap-user-mcp-header-value-input');
+        this.headerValueInput.placeholder = 'Bearer …';
+        this.headerValueInput.autocomplete = 'off';
+        advanced.append(summary, this.fieldOf(this.headerNameInput), this.fieldOf(this.headerValueInput));
+        this.formStatus = document.createElement('div');
+        this.formStatus.className = 'qaap-user-mcp-form-status';
+        this.formStatus.setAttribute('role', 'status');
+        const actions = document.createElement('div');
+        actions.className = 'qaap-user-mcp-form-actions';
+        this.submitButton = document.createElement('button');
+        this.submitButton.type = 'submit';
+        this.submitButton.className = 'theia-button main';
+        this.submitButton.textContent = nls.localize('qaap/userMcp/form/add', 'Add');
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'theia-button secondary';
+        cancel.textContent = nls.localizeByDefault('Cancel');
+        cancel.addEventListener('click', () => this.toggleForm(false));
+        actions.append(this.submitButton, cancel);
+        this.form.append(this.fieldOf(this.nameInput), this.fieldOf(this.urlInput), advanced, this.formStatus, actions);
+        this.form.addEventListener('submit', ev => {
+            ev.preventDefault();
+            void this.submitAdd();
+        });
+
+        this.node.append(header, this.list, this.form);
+        this.toDispose.push(options.service.onDidChange(() => this.render()));
+    }
+
+    /** Loads the list (importing the old preference once) and keeps the statuses live while the section is shown. */
+    async show(): Promise<void> {
+        this.toDispose.push(this.options.service.retainLive());
+        this.render();
+        await this.options.service.ensureReady();
+        this.render();
+    }
+
+    dispose(): void {
+        this.toDispose.forEach(disposable => disposable.dispose());
+        this.toDispose.length = 0;
+        this.node.remove();
+    }
+
+    // ---- rendering -------------------------------------------------------------------------------------------
+
+    render(): void {
+        this.list.replaceChildren();
+        const { service } = this.options;
+        // Where only remote servers work, the upstream widget's "Add MCP Server" (command) and registry buttons would
+        // mislead: the panel's class lets the stylesheet hide them (see qaap-user-mcp.css).
+        this.node.parentElement?.classList.toggle('theia-mod-no-local-mcp', service.isLoaded() && !service.supportsLocalServers());
+        const views = service.getViews();
+        if (!service.isLoaded()) {
+            const skeleton = document.createElement('div');
+            skeleton.className = 'q-skeleton qaap-user-mcp-skeleton';
+            skeleton.setAttribute('aria-hidden', 'true');
+            this.list.append(skeleton);
+            return;
+        }
+        if (views.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'q-empty qaap-user-mcp-empty';
+            empty.textContent = service.hasLoadFailed()
+                ? nls.localize('qaap/userMcp/loadFailed', 'Remote MCP servers are not available right now.')
+                : nls.localize('qaap/userMcp/empty', 'No remote servers yet. Add one to let agents use its tools.');
+            this.list.append(empty);
+            return;
+        }
+        for (const view of views) {
+            this.list.append(this.createRow(view));
+        }
+    }
+
+    protected createRow(view: QaapUserMcpServerView): HTMLElement {
+        const { server } = view;
+        const presentation = QaapUserMcpView.present(view);
+        // A note about a sign-in that is over (connected, or the page expired) must not outlive it.
+        if (this.notices.get(server.id)?.signIn && (view.status.state === 'connected' || view.status.detail === 'sign-in-expired')) {
+            this.notices.delete(server.id);
+        }
+        const row = document.createElement('article');
+        row.className = 'qaap-user-mcp-row';
+        row.dataset.serverId = server.id;
+        row.dataset.state = view.status.state;
+
+        const top = document.createElement('div');
+        top.className = 'qaap-user-mcp-row-top';
+        const identity = document.createElement('div');
+        identity.className = 'qaap-user-mcp-identity';
+        const name = document.createElement('span');
+        name.className = 'qaap-user-mcp-name';
+        name.textContent = server.name;
+        const host = document.createElement('span');
+        host.className = 'qaap-user-mcp-host';
+        host.textContent = QaapUserMcpView.hostOf(server.target) ?? '';
+        identity.append(name, host);
+        const badge = document.createElement('span');
+        badge.className = `qaap-user-mcp-badge theia-mod-${presentation.tone}`;
+        badge.textContent = presentation.label;
+        top.append(identity, badge);
+        row.append(top);
+
+        if (presentation.detail) {
+            const detail = document.createElement('div');
+            detail.className = 'qaap-user-mcp-detail';
+            detail.textContent = presentation.detail;
+            row.append(detail);
+        }
+
+        const prompt = this.prompts.get(server.id);
+        if (prompt) {
+            row.append(this.createPrompt(view, prompt, presentation.blockedHostAdvertised === true));
+        } else {
+            row.append(this.createActions(view, presentation.actions));
+        }
+
+        const notice = this.notices.get(server.id);
+        if (notice) {
+            row.append(this.createNotice(notice));
+        }
+        row.append(this.createPolicy(view));
+        return row;
+    }
+
+    protected createActions(view: QaapUserMcpServerView, actions: readonly QaapUserMcpRowAction[]): HTMLElement {
+        const bar = document.createElement('div');
+        bar.className = 'qaap-user-mcp-actions';
+        const busy = this.busy.has(view.server.id);
+        for (const action of actions) {
+            const primary = action === 'connect' || action === 'allow-host';
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = primary ? 'theia-button main' : 'theia-button secondary';
+            if (action === 'remove') {
+                button.classList.add('qaap-user-mcp-danger');
+            }
+            button.dataset.action = action;
+            button.textContent = this.actionLabel(action, view);
+            button.disabled = busy;
+            button.addEventListener('click', () => this.onAction(action, view, button));
+            bar.append(button);
+        }
+        return bar;
+    }
+
+    protected actionLabel(action: QaapUserMcpRowAction, view: QaapUserMcpServerView): string {
+        switch (action) {
+            case 'connect':
+                return nls.localize('qaap/userMcp/action/connect', 'Connect');
+            case 'allow-host':
+                return nls.localize('qaap/userMcp/action/allowHost', 'Allow access…');
+            case 'disconnect':
+                return nls.localize('qaap/userMcp/action/disconnect', 'Disconnect');
+            case 'sign-out':
+                return nls.localize('qaap/userMcp/action/signOut', 'Sign out');
+            case 'remove':
+            default:
+                return nls.localize('qaap/userMcp/action/remove', 'Remove');
+        }
+    }
+
+    protected createPrompt(view: QaapUserMcpServerView, prompt: RowPrompt, advertised: boolean): HTMLElement {
+        const box = document.createElement('div');
+        box.className = 'qaap-user-mcp-prompt';
+        box.setAttribute('role', 'alertdialog');
+        const message = document.createElement('p');
+        message.className = 'qaap-user-mcp-prompt-text';
+        let confirmLabel: string;
+        switch (prompt.kind) {
+            case 'allow-host':
+                message.textContent = nls.localize('qaap/userMcp/prompt/allowHost', 'Allow your workspace to reach {0}?', prompt.host);
+                if (advertised) {
+                    message.textContent += ` ${nls.localize('qaap/userMcp/prompt/allowAdvertised',
+                        'The server asked for this host; it is not the server\'s own address. Allowing it applies to your whole workspace, agents included.')}`;
+                }
+                confirmLabel = nls.localize('qaap/userMcp/prompt/allow', 'Allow and connect');
+                break;
+            case 'sign-out':
+                message.textContent = nls.localize('qaap/userMcp/prompt/signOut', 'Sign out of {0}? Agents lose access until you connect again.', view.server.name);
+                confirmLabel = nls.localize('qaap/userMcp/action/signOut', 'Sign out');
+                break;
+            case 'remove':
+            default:
+                message.textContent = nls.localize('qaap/userMcp/prompt/remove', 'Remove {0}? Its sign-in is deleted too.', view.server.name);
+                confirmLabel = nls.localize('qaap/userMcp/action/remove', 'Remove');
+                break;
+        }
+        const actions = document.createElement('div');
+        actions.className = 'qaap-user-mcp-actions';
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.className = prompt.kind === 'allow-host' ? 'theia-button main' : 'theia-button main qaap-user-mcp-danger';
+        confirm.dataset.action = 'confirm';
+        confirm.textContent = confirmLabel;
+        confirm.addEventListener('click', () => this.onConfirm(prompt, view));
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'theia-button secondary';
+        cancel.dataset.action = 'cancel';
+        cancel.textContent = nls.localizeByDefault('Cancel');
+        cancel.addEventListener('click', () => {
+            this.prompts.delete(view.server.id);
+            this.render();
+        });
+        actions.append(confirm, cancel);
+        box.append(message, actions);
+        return box;
+    }
+
+    protected createNotice(notice: { readonly text: string; readonly href?: string }): HTMLElement {
+        const line = document.createElement('div');
+        line.className = 'qaap-user-mcp-notice';
+        line.setAttribute('role', 'status');
+        line.append(notice.text);
+        if (notice.href) {
+            line.append(' ');
+            const link = document.createElement('a');
+            link.className = 'qaap-user-mcp-notice-link';
+            // The URL was validated by the connect flow (https, public host); the page never gets `window.opener`.
+            link.href = notice.href;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = nls.localize('qaap/userMcp/openSignIn', 'Open the sign-in page');
+            line.append(link);
+        }
+        return line;
+    }
+
+    protected createPolicy(view: QaapUserMcpServerView): HTMLElement {
+        const wrap = document.createElement('label');
+        wrap.className = 'qaap-user-mcp-policy';
+        const text = document.createElement('span');
+        text.className = 'qaap-user-mcp-policy-label';
+        text.textContent = nls.localize('qaap/userMcp/policy/label', 'Tool approvals');
+        const select = document.createElement('select');
+        select.className = 'qaap-user-mcp-policy-select';
+        const options: ReadonlyArray<readonly [QaapUserMcpPolicy, string]> = [
+            ['ask', nls.localize('qaap/userMcp/policy/ask', 'Ask every time')],
+            ['allow', nls.localize('qaap/userMcp/policy/allow', 'Allow read-only tools')],
+        ];
+        for (const [value, label] of options) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            option.selected = view.server.policy === value;
+            select.append(option);
+        }
+        select.disabled = this.busy.has(view.server.id);
+        select.addEventListener('change', () => void this.changePolicy(view, select.value === 'allow' ? 'allow' : 'ask'));
+        wrap.append(text, select);
+        return wrap;
+    }
+
+    // ---- row actions -----------------------------------------------------------------------------------------
+
+    protected onAction(action: QaapUserMcpRowAction, view: QaapUserMcpServerView, button: HTMLButtonElement): void {
+        const id = view.server.id;
+        switch (action) {
+            case 'connect':
+                // Synchronous start: the sign-in window is reserved inside this click.
+                this.runConnect(view);
+                break;
+            case 'allow-host': {
+                const presentation = QaapUserMcpView.present(view);
+                if (presentation.blockedHost) {
+                    this.prompts.set(id, { kind: 'allow-host', host: presentation.blockedHost, advertised: presentation.blockedHostAdvertised === true });
+                    this.render();
+                }
+                break;
+            }
+            case 'disconnect':
+                void this.runDisconnect(view, false);
+                break;
+            case 'sign-out':
+                this.prompts.set(id, { kind: 'sign-out' });
+                this.render();
+                break;
+            case 'remove':
+            default:
+                this.prompts.set(id, { kind: 'remove' });
+                this.render();
+                break;
+        }
+        button.blur();
+    }
+
+    protected onConfirm(prompt: RowPrompt, view: QaapUserMcpServerView): void {
+        const id = view.server.id;
+        this.prompts.delete(id);
+        switch (prompt.kind) {
+            case 'allow-host':
+                // The window is reserved first (inside this click), then the host is allowed, then the sign-in starts.
+                this.runConnect(view, async () => {
+                    await this.options.egress.add(prompt.host, 'user-mcp');
+                });
+                break;
+            case 'sign-out':
+                void this.runDisconnect(view, true);
+                break;
+            case 'remove':
+            default:
+                void this.runRemove(view);
+                break;
+        }
+    }
+
+    /** Must be called synchronously from a click handler. */
+    protected runConnect(view: QaapUserMcpServerView, prepare?: () => Promise<void>): void {
+        const id = view.server.id;
+        this.notices.delete(id);
+        this.busy.add(id);
+        this.render();
+        let outcome: Promise<QaapUserMcpConnectOutcome>;
+        try {
+            outcome = this.options.connectFlow.start(id, prepare);
+        } catch (error) {
+            this.finishAction(id, this.messageOf(error));
+            return;
+        }
+        void outcome.then(result => {
+            switch (result.kind) {
+                case 'opened':
+                    this.finishAction(id, nls.localize('qaap/userMcp/signInOpened', 'Finish signing in on the page that opened.'), undefined, true);
+                    break;
+                case 'blocked':
+                    this.finishAction(id, nls.localize('qaap/userMcp/signInBlocked', 'Your browser blocked the sign-in window.'), result.authorizationUrl, true);
+                    break;
+                case 'unavailable':
+                    this.finishAction(id, undefined);
+                    break;
+                case 'connected':
+                default:
+                    this.finishAction(id, undefined);
+                    break;
+            }
+        }, error => this.finishAction(id, this.messageOf(error)));
+    }
+
+    protected async runDisconnect(view: QaapUserMcpServerView, signOut: boolean): Promise<void> {
+        await this.guarded(view.server.id, async () => {
+            await this.options.service.client.disconnect(view.server.id, { signOut });
+        });
+    }
+
+    protected async runRemove(view: QaapUserMcpServerView): Promise<void> {
+        await this.guarded(view.server.id, async () => {
+            await this.options.service.client.remove(view.server.id);
+        });
+    }
+
+    protected async changePolicy(view: QaapUserMcpServerView, policy: QaapUserMcpPolicy): Promise<void> {
+        if (policy === view.server.policy) {
+            return;
+        }
+        await this.guarded(view.server.id, async () => {
+            await this.options.service.client.update(view.server.id, { policy });
+        });
+    }
+
+    protected async guarded(id: string, operation: () => Promise<void>): Promise<void> {
+        this.notices.delete(id);
+        this.busy.add(id);
+        this.render();
+        let problem: string | undefined;
+        try {
+            await operation();
+        } catch (error) {
+            problem = this.messageOf(error);
+        }
+        this.finishAction(id, problem);
+    }
+
+    protected finishAction(id: string, text: string | undefined, href?: string, signIn = false): void {
+        this.busy.delete(id);
+        if (text) {
+            this.notices.set(id, { text, href, ...(signIn ? { signIn: true } : {}) });
+        }
+        this.render();
+        void this.options.service.refresh();
+    }
+
+    // ---- add form --------------------------------------------------------------------------------------------
+
+    protected toggleForm(open: boolean): void {
+        this.form.hidden = !open;
+        this.addButton.setAttribute('aria-expanded', String(open));
+        if (open) {
+            this.nameInput.focus();
+        } else {
+            this.resetForm();
+        }
+    }
+
+    protected resetForm(): void {
+        this.form.reset();
+        this.formStatus.replaceChildren();
+        this.pendingAllow = undefined;
+        this.setAdding(false);
+    }
+
+    protected setAdding(adding: boolean): void {
+        this.adding = adding;
+        this.submitButton.disabled = adding;
+    }
+
+    /**
+     * Validates the address, asks the backend to call it once and creates the server. A URL that needs a host
+     * the egress proxy refuses turns the form into "Allow your workspace to reach <host>?"; confirming widens the
+     * allowlist through the control plane and probes again.
+     */
+    protected async submitAdd(): Promise<void> {
+        if (this.adding) {
+            return;
+        }
+        const problem = this.validateForm();
+        if (problem) {
+            this.showFormStatus(problem, true);
+            return;
+        }
+        const name = this.nameInput.value.trim();
+        const url = new URL(this.urlInput.value.trim()).href;
+        const headers = this.readHeaders();
+        this.setAdding(true);
+        this.showFormStatus(nls.localize('qaap/userMcp/form/checking', 'Checking the server…'), false);
+        try {
+            let probe = await this.options.service.client.probe(url);
+            if (probe.kind === 'egress-blocked') {
+                const allowed = await this.confirmAllow(probe.host, probe.advertised === true);
+                if (!allowed) {
+                    this.showFormStatus(nls.localize('qaap/userMcp/form/notAllowed', 'The server was not added: its host is not allowed.'), true);
+                    return;
+                }
+                this.showFormStatus(nls.localize('qaap/userMcp/form/checking', 'Checking the server…'), false);
+                probe = await this.options.service.client.probe(url);
+            }
+            const refusal = this.probeProblem(probe, !!headers);
+            if (refusal) {
+                this.showFormStatus(refusal, true);
+                return;
+            }
+            // A 401 without credentials means OAuth, unless the person supplied an API key header.
+            const oauth = probe.kind === 'oauth' && !headers;
+            const created = await this.options.service.client.create({ name, url, ...(headers && { headers }), ...(oauth && { oauth: true }), policy: 'ask' });
+            await this.options.service.refresh();
+            this.toggleForm(false);
+            this.notices.set(created.id, {
+                text: oauth
+                    ? nls.localize('qaap/userMcp/addedSignIn', 'Added. Connect to sign in.')
+                    : nls.localize('qaap/userMcp/added', 'Added.'),
+            });
+            this.render();
+        } catch (error) {
+            this.showFormStatus(this.messageOf(error), true);
+        } finally {
+            this.setAdding(false);
+        }
+    }
+
+    /** Asks "Allow your workspace to reach <host>?" inside the form; resolves with the answer (and widens the allowlist on yes). */
+    protected confirmAllow(host: string, advertised: boolean): Promise<boolean> {
+        return new Promise(resolve => {
+            this.pendingAllow = { host };
+            this.formStatus.replaceChildren();
+            const text = document.createElement('p');
+            text.className = 'qaap-user-mcp-prompt-text';
+            text.textContent = nls.localize('qaap/userMcp/prompt/allowHost', 'Allow your workspace to reach {0}?', host);
+            if (advertised) {
+                // The server redirected the check to a host the person did not type.
+                text.textContent += ` ${nls.localize('qaap/userMcp/prompt/allowRedirected',
+                    'The server you entered redirected to this host; it is not the address you typed. Allowing it applies to your whole workspace, agents included.')}`;
+            }
+            const actions = document.createElement('div');
+            actions.className = 'qaap-user-mcp-actions';
+            const allow = document.createElement('button');
+            allow.type = 'button';
+            allow.className = 'theia-button main';
+            allow.dataset.action = 'allow-host';
+            allow.textContent = nls.localize('qaap/userMcp/prompt/allow', 'Allow and connect');
+            const deny = document.createElement('button');
+            deny.type = 'button';
+            deny.className = 'theia-button secondary';
+            deny.dataset.action = 'cancel';
+            deny.textContent = nls.localizeByDefault('Cancel');
+            const settle = (answer: boolean): void => {
+                this.pendingAllow = undefined;
+                this.formStatus.replaceChildren();
+                resolve(answer);
+            };
+            allow.addEventListener('click', () => {
+                allow.disabled = true;
+                this.options.egress.add(host, 'user-mcp').then(() => settle(true), error => {
+                    this.showFormStatus(this.messageOf(error), true);
+                    resolve(false);
+                });
+            });
+            deny.addEventListener('click', () => settle(false));
+            actions.append(allow, deny);
+            this.formStatus.className = 'qaap-user-mcp-form-status theia-mod-prompt';
+            this.formStatus.append(text, actions);
+        });
+    }
+
+    /**
+     * `hasHeaders`: the person supplied explicit headers (an API key). The probe goes without credentials (they are
+     * never sent anywhere before the server is stored), and a server that wants a key may answer that with a 403
+     * as well as a 401. Then the check cannot tell more, and the server is added: the first Connect says whether
+     * the key works.
+     */
+    protected probeProblem(probe: QaapUserMcpProbeResult, hasHeaders = false): AddProblem | undefined {
+        switch (probe.kind) {
+            case 'open':
+            case 'oauth':
+                return undefined;
+            case 'unreachable':
+                if (hasHeaders && probe.detail === 'http-403') {
+                    return undefined;
+                }
+                return nls.localize('qaap/userMcp/form/unreachable', '{0} did not answer as an MCP server.', probe.host);
+            case 'egress-blocked':
+                return nls.localize('qaap/userMcp/form/stillBlocked', 'Your workspace still cannot reach {0}. Try again in a moment.', probe.host);
+            case 'invalid-url':
+                return nls.localize('qaap/userMcp/form/invalidUrl', 'Use the https:// address of a public server.');
+            default:
+                return nls.localize('qaap/userMcp/form/unreachable', '{0} did not answer as an MCP server.', '');
+        }
+    }
+
+    /** The first reason the form cannot be submitted, or `undefined`. */
+    protected validateForm(): AddProblem | undefined {
+        if (!this.nameInput.value.trim()) {
+            return nls.localize('qaap/userMcp/form/nameRequired', 'Give the server a name.');
+        }
+        const raw = this.urlInput.value.trim();
+        let url: URL;
+        try {
+            url = new URL(raw);
+        } catch {
+            return nls.localize('qaap/userMcp/form/urlRequired', 'Enter the server URL, starting with https://');
+        }
+        if (url.protocol !== 'https:') {
+            return nls.localize('qaap/userMcp/form/httpsOnly', 'Only https:// addresses are supported.');
+        }
+        if (url.username || url.password) {
+            return nls.localize('qaap/userMcp/form/noCredentials', 'Remove the username and password from the URL; use the header fields instead.');
+        }
+        const headerName = this.headerNameInput.value.trim();
+        const headerValue = this.headerValueInput.value;
+        if ((headerName && !headerValue) || (!headerName && headerValue)) {
+            return nls.localize('qaap/userMcp/form/headerPair', 'Enter both the header name and its value, or neither.');
+        }
+        if (headerName && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/.test(headerName)) {
+            return nls.localize('qaap/userMcp/form/headerName/invalid', 'The header name is not valid.');
+        }
+        return undefined;
+    }
+
+    protected readHeaders(): Record<string, string> | undefined {
+        const name = this.headerNameInput.value.trim();
+        return name ? { [name]: this.headerValueInput.value } : undefined;
+    }
+
+    protected showFormStatus(text: string, isError: boolean): void {
+        this.formStatus.className = `qaap-user-mcp-form-status${isError ? ' theia-mod-error' : ''}`;
+        this.formStatus.textContent = text;
+    }
+
+    protected messageOf(error: unknown): string {
+        const message = error instanceof Error ? error.message.trim() : '';
+        return message.slice(0, 240) || nls.localize('qaap/userMcp/error/action', 'That did not work. Try again.');
+    }
+
+    protected createInput(type: string, label: string, className: string): HTMLInputElement {
+        const input = document.createElement('input');
+        input.type = type;
+        input.className = `theia-input ${className}`;
+        input.setAttribute('aria-label', label);
+        input.placeholder = label;
+        return input;
+    }
+
+    protected fieldOf(input: HTMLInputElement): HTMLElement {
+        const field = document.createElement('label');
+        field.className = 'qaap-user-mcp-field';
+        const text = document.createElement('span');
+        text.className = 'qaap-user-mcp-field-label';
+        text.textContent = input.getAttribute('aria-label') ?? '';
+        field.append(text, input);
+        return field;
+    }
+}

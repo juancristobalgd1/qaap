@@ -18,7 +18,7 @@ import { parseQaapSecretKeys, QaapSecretCipher } from '@theia/qaap-persistence/l
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapUserMcpStatus, QaapUserMcpStatusDetail } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpGateway, QaapUserMcpGatewayError, QaapUserMcpGatewayOptions, QaapUserMcpStatusChange } from './qaap-user-mcp-gateway';
-import { QaapUserMcpRegistry } from './qaap-user-mcp-registry';
+import { QaapUserMcpRegistry, QaapUserMcpRegistryError } from './qaap-user-mcp-registry';
 import { FakeOAuthMcpServer } from './test/fake-oauth-mcp-server';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
@@ -158,7 +158,12 @@ describe('QaapUserMcpGateway', function (): void {
             await waitFor(async () => (await gateway.status('alice', server.id)).state === 'connected', 'the server to connect');
 
             expect(fake.grants.authorization_code).to.equal(1);
-            expect(await gateway.listTools('alice', server.id)).to.deep.equal([{ name: 'echo', description: 'Echoes the text back', readOnlyHint: true }]);
+            expect(await gateway.listTools('alice', server.id)).to.deep.equal([{
+                name: 'echo',
+                description: 'Echoes the text back',
+                readOnlyHint: true,
+                inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+            }]);
             const called = await gateway.callTool('alice', server.id, 'echo', { text: 'hello' });
             expect(called.content).to.deep.equal([{ type: 'text', text: 'echo: hello' }]);
             expect((await gateway.status('alice', server.id)).toolCount).to.equal(1);
@@ -169,6 +174,34 @@ describe('QaapUserMcpGateway', function (): void {
             for (const secret of ['code_challenge', result.authorizationUrl, authorization.searchParams.get('state')!, 'access-', 'refresh-']) {
                 expect(eventText).not.to.contain(secret);
             }
+        });
+
+        it('runs a bounded call: a deadline and an abort signal reach the request', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            await signIn(gateway, 'alice', server.id);
+            const bounded = await gateway.callTool('alice', server.id, 'echo', { text: 'bounded' }, { timeoutMs: 5_000 });
+            expect(bounded.content).to.deep.equal([{ type: 'text', text: 'echo: bounded' }]);
+
+            const controller = new AbortController();
+            controller.abort();
+            let rejected = false;
+            await gateway.callTool('alice', server.id, 'echo', { text: 'never' }, { signal: controller.signal, timeoutMs: 5_000 }).catch(() => { rejected = true; });
+            expect(rejected, 'an aborted call is not sent as if nothing happened').to.equal(true);
+            // The session stays usable after an aborted call.
+            const after = await gateway.callTool('alice', server.id, 'echo', { text: 'after' }, { timeoutMs: 5_000 });
+            expect(after.content).to.deep.equal([{ type: 'text', text: 'echo: after' }]);
+        });
+
+        it('maps aliases to servers and keeps conversation attachments of this owner only', async () => {
+            const server = addServer();
+            const other = registry.create('alice', { alias: 'other', name: 'Other', target: 'https://example.com/other' });
+            const gateway = gatewayWith();
+            expect([...gateway.aliasMap('alice')].sort()).to.deep.equal([['fake', server.id], ['other', other.id]].sort());
+            expect(gateway.setAttachments('alice', 'conv-1', [server.id])).to.deep.equal([server.id]);
+            expect(gateway.getAttachments('alice', 'conv-1')).to.deep.equal([server.id]);
+            expect(() => gateway.aliasMap('bob')).to.not.throw();   // not a tenant gateway: a different owner simply has no servers
+            expect([...gateway.aliasMap('bob')]).to.deep.equal([]);
         });
 
         it('stores the tokens sealed, nothing in clear', async () => {
@@ -916,6 +949,103 @@ describe('QaapUserMcpGateway', function (): void {
             await Promise.all([ensuring, disconnecting]);
             expect(liveConnection(second, 'alice', server.id)).to.equal(undefined);
             expect((await second.ensureConnected('alice', server.id)).state).to.equal('connected');
+        });
+    });
+
+    describe('adding and editing servers (settings UI)', () => {
+        const liveConnection = (gateway: QaapUserMcpGateway, owner: string, id: string): unknown =>
+            (gateway as unknown as { entries: Map<string, { connection?: unknown }> }).entries.get(`${owner}\n${id}`)?.connection;
+
+        it('creates a server with a free alias derived from its name, and announces it', async () => {
+            const gateway = gatewayWith();
+            const events: QaapUserMcpStatusChange[] = [];
+            gateway.onDidChangeStatus(event => events.push(event));
+
+            const first = await gateway.create('alice', { name: 'My Server!', target: fake.mcpUrl, oauth: {} });
+            const second = await gateway.create('alice', { name: 'My Server!', target: fake.mcpUrl, oauth: {} });
+
+            expect(first.alias).to.equal('myserver');
+            // Eight characters at most: the base is cut to make room for the number.
+            expect(second.alias).to.equal('myserve2');
+            expect(second.alias).to.not.equal(first.alias);
+            expect(first).to.not.have.property('headers');
+            expect(events.map(event => event.id)).to.deep.equal([first.id, second.id]);
+            expect(events[0].status?.state).to.equal('needs-sign-in');
+        });
+
+        it('refuses a URL the gateway would never call, instead of storing a server that cannot connect', async () => {
+            const gateway = gatewayWith({ strict: true, tenantLogin: 'alice', requireProxy: false });
+            for (const target of ['http://mcp.example.com/x', 'https://127.0.0.1/x', 'https://localhost/x', 'https://internal/x']) {
+                let error: unknown;
+                try {
+                    await gateway.create('alice', { name: 'Bad', target });
+                } catch (caught) {
+                    error = caught;
+                }
+                expect(error, target).to.be.instanceOf(QaapUserMcpRegistryError);
+                expect((error as QaapUserMcpRegistryError).code, target).to.equal('url-not-allowed');
+            }
+            expect(registry.list('alice')).to.deep.equal([]);
+        });
+
+        it('tells the UI whether local (command) servers can run here: not on a hosted or tenant backend', async () => {
+            expect((await gatewayWith({ strict: false }).list('alice')).localServers).to.equal(true);
+            expect((await gatewayWith({ strict: true, tenantLogin: 'alice', requireProxy: false }).list('alice')).localServers).to.equal(false);
+        });
+
+        it('never stores a local server through this path', async () => {
+            const gateway = gatewayWith();
+            const created = await gateway.create('alice', { name: 'Local', target: fake.mcpUrl, transport: 'stdio' });
+            expect(created.transport).to.equal('http');
+        });
+
+        it('switching a server off closes its live session; switching it on lets it connect again', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            await signIn(gateway, 'alice', server.id);
+
+            const off = await gateway.update('alice', server.id, { enabled: false });
+            expect(off.enabled).to.equal(false);
+            expect((await gateway.status('alice', server.id)).state).to.equal('disabled');
+            expect(liveConnection(gateway, 'alice', server.id)).to.equal(undefined);
+
+            await gateway.update('alice', server.id, { enabled: true });
+            expect((await gateway.ensureConnected('alice', server.id)).state).to.equal('connected');
+        });
+
+        it('changing the policy keeps the session; changing the headers replaces it', async () => {
+            const server = addServer('alice', { oauth: undefined, headers: { 'X-Key': 'one' } });
+            const gateway = gatewayWith();
+            await gateway.ensureConnected('alice', server.id);
+            const before = liveConnection(gateway, 'alice', server.id);
+            expect(before).to.not.equal(undefined);
+
+            const summary = await gateway.update('alice', server.id, { policy: 'allow' });
+            expect(summary.policy).to.equal('allow');
+            expect(liveConnection(gateway, 'alice', server.id)).to.equal(before);
+
+            await gateway.update('alice', server.id, { headers: { 'X-Key': 'two' } });
+            await gateway.ensureConnected('alice', server.id);
+            expect(liveConnection(gateway, 'alice', server.id)).to.not.equal(before);
+        });
+
+        it('serves only its tenant: another owner cannot add, edit or probe', async () => {
+            const gateway = gatewayWith({ tenantLogin: 'alice' });
+            for (const operation of [
+                () => gateway.create('bob', { name: 'X', target: fake.mcpUrl }),
+                () => gateway.update('bob', '11111111-2222-4333-8444-555555555555', { policy: 'allow' }),
+                () => gateway.probe('bob', fake.mcpUrl),
+                () => Promise.resolve(gateway.assertServesOwner('bob')),
+            ]) {
+                let error: unknown;
+                try {
+                    await operation();
+                } catch (caught) {
+                    error = caught;
+                }
+                expect(error).to.be.instanceOf(QaapUserMcpGatewayError);
+                expect((error as QaapUserMcpGatewayError).code).to.equal('forbidden');
+            }
         });
     });
 

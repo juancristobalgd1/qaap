@@ -17,6 +17,7 @@ import * as path from 'path';
 import type { AddressInfo } from 'net';
 import * as protocol from '../common/qaap-agent-delegation-protocol';
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import * as userProtocol from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { importQaapDelegateShim, startQaapDelegateShim, type QaapShimMessage } from './test/qaap-delegate-mcp-client';
 
 const TOKEN = 'test-token-do-not-log-0123';
@@ -62,6 +63,18 @@ describe('qaap-delegate-mcp drift guard', () => {
         expect(shim.TOOLSETS_ENV).to.equal(previewProtocol.QAAP_AGENT_MCP_TOOLSETS_ENV);
         expect(shim.PREVIEW_START_MAX_SEC).to.equal(previewProtocol.QAAP_PREVIEW_START_MAX_TIMEOUT_SEC);
         expect(shim.PREVIEW_STATUS_MAX_SEC).to.equal(previewProtocol.QAAP_PREVIEW_STATUS_MAX_WAIT_SEC);
+    });
+});
+
+describe('qaap-delegate-mcp user MCP drift guard', () => {
+
+    it('duplicated user MCP constants equal the user MCP protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect(shim.USER_MCP_API_PATH).to.equal(userProtocol.QAAP_AGENT_USER_MCP_API_PATH);
+        expect({ ...(shim.USER_MCP_ROUTES as object) }).to.deep.equal({ ...userProtocol.QAAP_AGENT_USER_MCP_ROUTES });
+        expect((shim.USER_MCP_NAME_PATTERN as RegExp).source).to.equal(userProtocol.QAAP_USER_MCP_EXPOSED_NAME_PATTERN.source);
+        expect(shim.USER_MCP_NAME_MAX).to.equal(userProtocol.QAAP_USER_MCP_EXPOSED_NAME_MAX);
+        expect(shim.USER_MCP_CALL_MAX_SEC).to.equal(userProtocol.QAAP_USER_MCP_ASK_TTL_SEC + userProtocol.QAAP_USER_MCP_CALL_TIMEOUT_MS / 1000);
     });
 });
 
@@ -208,6 +221,141 @@ describe('qaap-delegate-mcp over stdio', function (): void {
         } finally {
             await shim.close();
         }
+    });
+
+    describe('user MCP toolset', () => {
+        const userTool = (name: string, description = `[User MCP: Fo] ${name}`): Record<string, unknown> =>
+            ({ name, description, inputSchema: { type: 'object', properties: { q: { type: 'string' } } } });
+        const userEnv = (extra: Record<string, string> = {}): Record<string, string> => configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'user', ...extra });
+        const listed = async (env: Record<string, string>): Promise<Record<string, unknown>[]> => {
+            const shim = startQaapDelegateShim(env);
+            try {
+                return (await shim.request('tools/list')).result.tools as Record<string, unknown>[];
+            } finally {
+                await shim.close();
+            }
+        };
+
+        it('lists the backend\'s tools of this turn dynamically, next to the static toolsets', async () => {
+            const tools = [userTool('u_fo__ask_fo'), userTool('u_fo__get_fo_reply')];
+            handler = respondJson(200, { tools });
+            const before = received.length;
+            const names = (await listed(userEnv())).map(tool => tool.name);
+            expect(names).to.deep.equal(['u_fo__ask_fo', 'u_fo__get_fo_reply']);
+            const request = received[received.length - 1];
+            expect(received.length).to.equal(before + 1);
+            expect(request.method).to.equal('GET');
+            expect(request.url).to.equal(`${userProtocol.QAAP_AGENT_USER_MCP_API_PATH}${userProtocol.QAAP_AGENT_USER_MCP_ROUTES.tools}`);
+            expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+
+            // The list follows the backend: the next turn's snapshot is another list, and the static toolsets stay.
+            handler = respondJson(200, { tools: [userTool('u_gh__search')] });
+            const mixed = (await listed(userEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview,user' }))).map(tool => tool.name as string);
+            expect(mixed).to.include('u_gh__search').and.to.include('preview_start');
+            expect(mixed).to.not.include('u_fo__ask_fo');
+        });
+
+        it('lists nothing from the backend without the user toolset, and never calls it', async () => {
+            handler = respondJson(200, { tools: [userTool('u_fo__ask_fo')] });
+            const before = received.length;
+            expect((await listed(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview' }))).map(tool => tool.name)).to.not.include('u_fo__ask_fo');
+            expect(received.length).to.equal(before);
+        });
+
+        it('drops whatever the backend lists that is not a well-formed user tool, and survives a failing backend', async () => {
+            handler = respondJson(200, {
+                tools: [
+                    userTool('u_fo__ok'),
+                    userTool('preview_start'),                       // a name of another toolset
+                    userTool(`u_fo__${'x'.repeat(60)}`),              // too long
+                    { name: 'u_fo__nodesc', inputSchema: { type: 'object' } },
+                    { name: 'u_fo__noschema', description: 'x' },
+                ],
+            });
+            expect((await listed(userEnv())).map(tool => tool.name)).to.deep.equal(['u_fo__ok']);
+            handler = respondJson(500, { error: 'boom' });
+            expect(await listed(userEnv())).to.deep.equal([]);
+            handler = respondJson(200, 'not an object' as never);
+            expect(await listed(userEnv())).to.deep.equal([]);
+            expect(await listed({ QAAP_AGENT_MCP_TOOLSETS: 'user' })).to.deep.equal([]);   // not configured
+        });
+
+        it('forwards a user tool call to the call route and relays text and image content', async () => {
+            const shim = startQaapDelegateShim(userEnv());
+            try {
+                handler = respondJson(200, { content: [{ type: 'text', text: 'hello' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }] });
+                const reply = await shim.request('tools/call', { name: 'u_fo__ask_fo', arguments: { q: 'hi' } });
+                expect(reply.result.content).to.deep.equal([{ type: 'text', text: 'hello' }, { type: 'image', data: 'AAAA', mimeType: 'image/png' }]);
+                expect(reply.result.isError).to.equal(undefined);
+                const request = received[received.length - 1];
+                expect(request.method).to.equal('POST');
+                expect(request.url).to.equal(`${userProtocol.QAAP_AGENT_USER_MCP_API_PATH}${userProtocol.QAAP_AGENT_USER_MCP_ROUTES.call}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+                expect(request.body).to.deep.equal({ name: 'u_fo__ask_fo', arguments: { q: 'hi' } });
+
+                // A refusal of the backend is a tool result the agent reads, with isError kept.
+                handler = respondJson(200, { isError: true, content: [{ type: 'text', text: 'The user rejected this tool call.' }] });
+                const refused = await shim.request('tools/call', { name: 'u_fo__ask_fo', arguments: {} });
+                expect(refused.result.isError).to.equal(true);
+                expect(refused.result.content[0].text).to.contain('rejected');
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('answers a tool the backend does not know with the backend\'s refusal, and an unlisted name with a JSON-RPC error', async () => {
+            const shim = startQaapDelegateShim(userEnv());
+            try {
+                handler = respondJson(200, { isError: true, content: [{ type: 'text', text: 'Unknown tool. Only the tools this turn listed can be called.' }] });
+                const unknown = await shim.request('tools/call', { name: 'u_fo__nope', arguments: {} });
+                expect(unknown.result.isError).to.equal(true);
+                expect(unknown.result.content[0].text).to.contain('Unknown tool');
+                handler = respondJson(404, { code: 'not-found', error: 'This turn has no user MCP tools.' });
+                const noTurn = await shim.request('tools/call', { name: 'u_fo__ask_fo', arguments: {} });
+                expect(noTurn.result.isError).to.equal(true);
+                expect(noTurn.result.content[0].text).to.contain('404').and.to.contain('no user MCP tools');
+
+                // Not a user tool name, not another toolset's tool: the static dispatch refuses it.
+                const before = received.length;
+                for (const name of ['nope', 'u_toolongalias__x', 'U_fo__x', 'u_fo_x', 'qaaq_delegate', 'preview_start']) {
+                    expect((await shim.request('tools/call', { name, arguments: {} })).error.code, name).to.equal(-32602);
+                }
+                expect(received.length, 'no request reaches the backend').to.equal(before);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('refuses a user tool name when the user toolset is not on, and never sends the token anywhere but the header', async () => {
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview' }));
+            try {
+                const before = received.length;
+                expect((await shim.request('tools/call', { name: 'u_fo__ask_fo', arguments: {} })).error.code).to.equal(-32602);
+                expect(received.length).to.equal(before);
+            } finally {
+                await shim.close();
+            }
+            handler = respondJson(200, { content: [{ type: 'text', text: 'ok' }] });
+            const configured = startQaapDelegateShim(userEnv());
+            try {
+                await configured.request('tools/call', { name: 'u_fo__ask_fo', arguments: { q: 'x' } });
+                expect(JSON.stringify(received[received.length - 1].body)).to.not.contain(TOKEN);
+                expect(received[received.length - 1].url).to.not.contain(TOKEN);
+            } finally {
+                await configured.close();
+            }
+        });
+
+        it('answers isError when the user tools are not configured', async () => {
+            const shim = startQaapDelegateShim({ QAAP_AGENT_MCP_TOOLSETS: 'user' });
+            try {
+                const reply = await shim.request('tools/call', { name: 'u_fo__ask_fo', arguments: {} });
+                expect(reply.result.isError).to.equal(true);
+                expect(reply.result.content[0].text).to.contain('not configured');
+            } finally {
+                await shim.close();
+            }
+        });
     });
 
     it('reads the token from QAAP_DELEGATION_TOKEN_FILE when the env holds none, and prefers the env token', async () => {

@@ -77,6 +77,20 @@ describe('QaapUserMcpRegistry', () => {
         expect(registry.list('alice')).to.have.length(1);
     });
 
+    it('caps the servers of one owner and refuses headers that belong to the HTTP transport', () => {
+        const registry = open();
+        for (const header of ['Host', 'content-length', 'Transfer-Encoding', 'Proxy-Authorization', 'Connection']) {
+            expect(() => registry.create('alice', { alias: 'a', name: 'A', target: 'https://a.example.com/mcp', headers: { [header]: 'x' } }), header)
+                .to.throw(QaapUserMcpRegistryError);
+        }
+        for (let n = 0; n < 50; n++) {
+            registry.create('alice', { alias: `s${n}`, name: `S${n}`, target: `https://s${n}.example.com/mcp` });
+        }
+        expect(() => registry.create('alice', { alias: 'extra', name: 'Extra', target: 'https://extra.example.com/mcp' })).to.throw(/At most 50/);
+        // Another owner is not affected.
+        expect(registry.create('bob', { alias: 'ok', name: 'Ok', target: 'https://ok.example.com/mcp' }).alias).to.equal('ok');
+    });
+
     it('never stores headers, env or the client secret in plain text', () => {
         const registry = open();
         registry.create('alice', fo);
@@ -362,6 +376,76 @@ describe('QaapUserMcpRegistry', () => {
             expect(registry.get('alice', server.id)).not.to.equal(undefined);
             expect(registry.clearOAuthCredentials('bob', other.id)).to.equal(0);
             expect(registry.oauthTable().get('alice', other.id, 'service:account')).to.equal('secret-2');
+        });
+    });
+
+    describe('attachments (the servers a conversation uses)', () => {
+        const two = { alias: 'two', name: 'Two', target: 'https://example.com/two' };
+
+        it('stores, replaces and reads back the servers of a conversation, oldest attachment first', () => {
+            const registry = open();
+            const a = registry.create('alice', fo);
+            const b = registry.create('alice', two);
+            expect(registry.getAttachments('alice', 'conv-1')).to.deep.equal([]);
+            expect(registry.setAttachments('alice', 'conv-1', [a.id], 16)).to.deep.equal([a.id]);
+            expect(registry.setAttachments('alice', 'conv-1', [a.id, b.id], 16)).to.have.members([a.id, b.id]);
+            expect(registry.setAttachments('alice', 'conv-1', [b.id, b.id], 16), 'duplicates collapse').to.deep.equal([b.id]);
+            expect(registry.setAttachments('alice', 'conv-1', [], 16)).to.deep.equal([]);
+            expect(registry.getAttachments('alice', 'conv-2')).to.deep.equal([]);
+        });
+
+        it('persists across a new instance', () => {
+            const server = open().create('alice', fo);
+            open().setAttachments('alice', 'conv-1', [server.id], 16);
+            expect(open().getAttachments('alice', 'conv-1')).to.deep.equal([server.id]);
+        });
+
+        it('refuses an id that is not one of the owner\'s servers and changes nothing', () => {
+            const registry = open();
+            const mine = registry.create('alice', fo);
+            const bobs = registry.create('bob', { ...fo, alias: 'bobs' });
+            registry.setAttachments('alice', 'conv-1', [mine.id], 16);
+            expect(() => registry.setAttachments('alice', 'conv-1', [mine.id, bobs.id], 16)).to.throw(QaapUserMcpRegistryError).with.property('code', 'not-found');
+            expect(() => registry.setAttachments('alice', 'conv-1', ['00000000-0000-4000-8000-000000000000'], 16)).to.throw(QaapUserMcpRegistryError);
+            expect(registry.getAttachments('alice', 'conv-1')).to.deep.equal([mine.id]);
+            expect(registry.getAttachments('bob', 'conv-1'), 'another owner\'s conversation of the same id is separate').to.deep.equal([]);
+        });
+
+        it('keeps owners apart even for the same conversation id', () => {
+            const registry = open();
+            const mine = registry.create('alice', fo);
+            const bobs = registry.create('bob', { ...fo, alias: 'bobs' });
+            registry.setAttachments('alice', 'shared-id', [mine.id], 16);
+            registry.setAttachments('bob', 'shared-id', [bobs.id], 16);
+            expect(registry.getAttachments('alice', 'shared-id')).to.deep.equal([mine.id]);
+            expect(registry.getAttachments('bob', 'shared-id')).to.deep.equal([bobs.id]);
+        });
+
+        it('bounds the number of servers and validates the conversation id', () => {
+            const registry = open();
+            const a = registry.create('alice', fo);
+            const b = registry.create('alice', two);
+            expect(() => registry.setAttachments('alice', 'conv-1', [a.id, b.id], 1)).to.throw(QaapUserMcpRegistryError).with.property('code', 'invalid-input');
+            for (const bad of ['', ' ', '../x', 'a b', 'x'.repeat(200), '-leading']) {
+                expect(() => registry.setAttachments('alice', bad, [a.id], 16), JSON.stringify(bad)).to.throw(QaapUserMcpRegistryError);
+                expect(registry.getAttachments('alice', bad), JSON.stringify(bad)).to.deep.equal([]);
+            }
+        });
+
+        it('detaches a server everywhere when it is removed', () => {
+            const registry = open();
+            const a = registry.create('alice', fo);
+            const b = registry.create('alice', two);
+            registry.setAttachments('alice', 'conv-1', [a.id, b.id], 16);
+            registry.setAttachments('alice', 'conv-2', [a.id], 16);
+            registry.remove('alice', a.id);
+            expect(registry.getAttachments('alice', 'conv-1')).to.deep.equal([b.id]);
+            expect(registry.getAttachments('alice', 'conv-2')).to.deep.equal([]);
+        });
+
+        it('requires an owner', () => {
+            const registry = open();
+            expect(() => registry.getAttachments('  ', 'conv-1')).to.throw(QaapUserMcpRegistryError).with.property('code', 'invalid-owner');
         });
     });
 

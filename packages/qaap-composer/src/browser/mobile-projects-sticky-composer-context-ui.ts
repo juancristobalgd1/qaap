@@ -28,6 +28,7 @@ import type { MobileComposerAttachHandlers } from './qaap-mobile-composer-device
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { MobileProjectsTranscriptStickyComposerUi } from './mobile-projects-transcript-sticky-composer-ui';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 
 /**
  * Surfaces a failed device attachment. Logs the real error (there is no console on mobile) and shows
@@ -65,6 +66,7 @@ export interface MobileProjectsStickyComposerContextHost {
     openAiConfigurationSheet?: (tabId?: string) => Promise<void>;
     transcriptOpenSummary?: QaapAgentConversationSummaryDTO;
     transcriptComposerSummary?: QaapAgentConversationSummaryDTO;
+    transcriptComposerProject?: MobileProjectEntry;
     transcriptStickyComposerUi: MobileProjectsTranscriptStickyComposerUi;
     stickyComposerRenderUi: import('./mobile-projects-sticky-composer-render-ui').MobileProjectsStickyComposerRenderUi;
     stickyComposerAgentsUi: import('./mobile-projects-sticky-composer-agents-ui').MobileProjectsStickyComposerAgentsUi;
@@ -80,7 +82,10 @@ export class MobileProjectsStickyComposerContextUi {
         if (!this.host.pickContextVariable) {
             return;
         }
-        const variables = await this.host.pickContextVariable(anchor, this.createStickyComposerAttachHandlers(project.uri));
+        const variables = await this.host.pickContextVariable(
+            anchor,
+            this.createStickyComposerAttachHandlers(project.uri, QaapUserMcpAttachmentStore.projectScope(project.id)),
+        );
         if (variables.length === 0) {
             return;
         }
@@ -90,9 +95,10 @@ export class MobileProjectsStickyComposerContextUi {
         this.host.stickyComposerRenderUi.renderStickyComposer();
     }
 
-    createStickyComposerAttachHandlers(uploadTargetDir?: URI): MobileComposerAttachHandlers {
+    createStickyComposerAttachHandlers(uploadTargetDir?: URI, userMcpScope?: string): MobileComposerAttachHandlers {
         return {
             uploadTargetDir,
+            userMcpScope,
             insertComposerSkill: skillName => {
                 this.insertComposerSkillInDraft(
                     skillName,
@@ -132,6 +138,8 @@ export class MobileProjectsStickyComposerContextUi {
     createTranscriptComposerAttachHandlers(uploadTargetDir?: URI): MobileComposerAttachHandlers {
         return {
             uploadTargetDir,
+            // A conversation that does not exist yet (the idle Agents shell, a new chat) keeps its switches in the project scope.
+            userMcpScope: QaapUserMcpAttachmentStore.composerScope(this.host.transcriptComposerProject?.id, this.host.transcriptComposerSummary),
             insertComposerSkill: skillName => {
                 this.insertComposerSkillInDraft(
                     skillName,

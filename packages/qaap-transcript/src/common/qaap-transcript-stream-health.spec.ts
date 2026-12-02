@@ -166,4 +166,74 @@ describe('qaap-transcript-stream-health slow first output (fake clock)', () => {
         });
         expect(withText.slowFirstOutput).to.be.false;
     });
+    describe('waiting for a user decision (dirty-workspace card)', () => {
+        const FIVE_MINUTES_MS = 5 * 60_000;
+
+        it('raises neither stall, timeout nor slow-start while the decision is pending, however long it takes', () => {
+            const health = resolveTranscriptStreamHealth({
+                streaming: true,
+                lastProgressAtMs: 0,
+                lastTransportEventAtMs: 0,
+                segments: [],
+                now: FIVE_MINUTES_MS,
+                awaitingUserDecision: true,
+            });
+            expect(health.timedOut).to.equal(false);
+            expect(health.timeoutCause).to.equal(undefined);
+            expect(health.stalled).to.equal(false);
+            expect(health.slowFirstOutput).to.equal(false);
+            expect(health.idleMs).to.equal(0);
+        });
+
+        it('does not arm the automatic first-output retry while the decision is pending', () => {
+            const health = resolveTranscriptStreamHealth({
+                streaming: true,
+                lastProgressAtMs: 0,
+                lastTransportEventAtMs: 0,
+                segments: [],
+                now: FIVE_MINUTES_MS,
+                awaitingUserDecision: true,
+            });
+            expect(shouldAutoRetryTranscriptFirstOutput({
+                streaming: true,
+                awaitingFirstOutput: health.awaitingFirstOutput,
+                idleMs: health.idleMs,
+            })).to.equal(false);
+        });
+
+        it('still times out without a pending decision (control)', () => {
+            const health = resolveTranscriptStreamHealth({
+                streaming: true,
+                lastProgressAtMs: 0,
+                lastTransportEventAtMs: 0,
+                segments: [],
+                now: FIVE_MINUTES_MS,
+            });
+            expect(health.timedOut).to.equal(true);
+        });
+
+        it('counts idle time from the re-seeded clock once the decision is given (Continue here)', () => {
+            // The submit flow re-seeds `lastProgressAtMs` right after the user chose; no pending flag any more.
+            const decidedAt = FIVE_MINUTES_MS;
+            const justAfter = resolveTranscriptStreamHealth({
+                streaming: true,
+                lastProgressAtMs: decidedAt,
+                lastTransportEventAtMs: decidedAt,
+                segments: [],
+                now: decidedAt + 1_000,
+            });
+            expect(justAfter.idleMs).to.equal(1_000);
+            expect(justAfter.timedOut).to.equal(false);
+            expect(justAfter.stalled).to.equal(false);
+
+            const afterBudget = resolveTranscriptStreamHealth({
+                streaming: true,
+                lastProgressAtMs: decidedAt,
+                lastTransportEventAtMs: decidedAt,
+                segments: [],
+                now: decidedAt + TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS,
+            });
+            expect(afterBudget.timedOut).to.equal(true);
+        });
+    });
 });

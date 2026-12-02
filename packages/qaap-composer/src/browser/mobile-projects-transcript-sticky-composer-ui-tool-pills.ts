@@ -18,6 +18,8 @@ import {
     reconcileAgentToolApprovalRules,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
 import { buildAgentsHubIdleConversationSummary, isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
+import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
+import { consumeTaskComposerFocusRequest, focusTaskComposerOnOpen, unclaimTaskComposerFocusRequest } from './qaap-task-open-composer-focus';
 import { resolveComposerSubmitTarget } from '../common/qaap-composer-submit-target';
 import { resolveComposerStopTarget } from '../common/qaap-composer-stop-target';
 import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
@@ -68,11 +70,17 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined,
         resolveTranscriptComposerHarnessSelection(ctx.host, summary.id),
     );
+    // Claimed before any await below: the prefs hydration can take seconds, which must not expire the open.
+    const focusOnOpen = consumeTaskComposerFocusRequest(summary.id);
     if (composerStable) {
         syncPendingHarnessSwitch();
         ctx.syncTranscriptComposerQuickActionsVisibility(host, summary);
         ctx.host.transcriptComposerSendRefresh?.();
         ctx.refreshComposerActivityStack();
+        // Re-opening the task that is already mounted still is an explicit open.
+        if (focusOnOpen) {
+            focusTaskComposerOnOpen(host, matchesMobileNarrowViewport, summary.id);
+        }
         return;
     }
     // The rebuild below drops the textarea; keep the user's focus and caret for the new one.
@@ -85,6 +93,10 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     await ctx.ensureTranscriptComposerPrefsForMount(project, summary);
     if (ctx.host.transcriptComposerHost !== host
         || ctx.host.transcriptComposerSummary?.id !== summary.id) {
+        // Superseded before it finished: the mount that replaced it still owes the user the focus.
+        if (focusOnOpen) {
+            unclaimTaskComposerFocusRequest(summary.id);
+        }
         return;
     }
     syncPendingHarnessSwitch();
@@ -385,5 +397,10 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     ctx.syncComposerActivityFingerprint(summary, project);
     if (ctx.host.transcriptLastConv?.id === summary.id) {
         ctx.host.transcriptLiveUi.syncTranscriptPendingApproval(ctx.host.transcriptLastConv);
+    }
+    // Only the mount right after the user opened this task focuses it (see qaap-task-open-composer-focus.ts);
+    // a background remount finds no request and leaves the focus alone.
+    if (focusOnOpen) {
+        focusTaskComposerOnOpen(host, matchesMobileNarrowViewport, summary.id);
     }
 }

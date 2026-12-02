@@ -48,9 +48,13 @@ import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
 import { QaapAgentHookEndpoint } from './qaap-agent-hook-endpoint';
 import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endpoint';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
+import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
+import { QaapUserMcpAgentService } from './user-mcp/qaap-user-mcp-agent-service';
 import { QaapUserMcpEndpoint } from './user-mcp/qaap-user-mcp-endpoint';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
 import { QaapUserMcpRegistry } from './user-mcp/qaap-user-mcp-registry';
+import { QaapUserMcpSettingsMigration } from './user-mcp/qaap-user-mcp-settings-migration';
+import { QAAP_MCP_MARKETPLACE_PLUGINS } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-marketplace-catalog';
 import { QaapAgentHookProcessRunner } from './qaap-agent-hook-process-runner';
 import { QaapAgentHookService } from './qaap-agent-hook-service';
 import { QaapAgentHookTrustStore } from './qaap-agent-hook-trust-store';
@@ -500,8 +504,17 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
         callbackService: container.get(MCPOAuthCallbackService),
     })).inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUserMcpGateway);
+    bind(QaapUserMcpSettingsMigration).toDynamicValue(({ container }) => new QaapUserMcpSettingsMigration({
+        registry: container.get(QaapUserMcpRegistry),
+        // Marketplace plugins are installed and removed through the preference by the composer: they stay there.
+        keepNames: new Set(QAAP_MCP_MARKETPLACE_PLUGINS.map(plugin => plugin.slug)),
+    })).inSingletonScope();
     bind(QaapUserMcpEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUserMcpEndpoint);
+    // The user's MCP tools for agent turns (toolset `user`): the per-turn snapshot and policy, and the shim's HTTP door.
+    bind(QaapUserMcpAgentService).toSelf().inSingletonScope();
+    bind(QaapUserMcpAgentEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapUserMcpAgentEndpoint);
     bind(QaapAgentPostToolUseHookBridge).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPostToolUseHookBridge);
     bind(QaapWorkHubRoutineStore).toSelf().inSingletonScope();

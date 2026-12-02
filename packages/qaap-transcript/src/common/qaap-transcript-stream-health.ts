@@ -76,6 +76,11 @@ export interface TranscriptStreamHealthInput {
      * watchdog stays quiet while this is set.
      */
     readonly verifying?: boolean;
+    /**
+     * The turn waits for a decision only the user can give (the dirty-workspace card before the agent
+     * starts). The agent is not silent, so the watchdog stays quiet like for `verifying`.
+     */
+    readonly awaitingUserDecision?: boolean;
 }
 
 export interface TranscriptStreamHealth {
@@ -97,7 +102,7 @@ export function resolveTranscriptStreamHealth(
 ): TranscriptStreamHealth {
     const now = input.now ?? Date.now();
     const lastProgressAtMs = input.lastProgressAtMs ?? input.turnStartedAtMs;
-    if (!input.streaming || lastProgressAtMs === undefined || input.verifying) {
+    if (!input.streaming || lastProgressAtMs === undefined || input.verifying || input.awaitingUserDecision) {
         return {
             stalled: false,
             timedOut: false,
