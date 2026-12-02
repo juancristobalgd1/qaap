@@ -11,7 +11,7 @@ import {
     resolveTranscriptActivityTimelineSummaryText,
 } from '../common/qaap-transcript-activity-timeline-summary';
 import { isPendingTranscriptToolSegment } from '../common/qaap-transcript-approval-inline';
-import { buildTranscriptApprovalCard } from './qaap-transcript-approval-card-ui';
+import { buildTranscriptApprovalCard, resolveTranscriptApprovalArguments } from './qaap-transcript-approval-card-ui';
 import { respondToTranscriptApproval } from './qaap-transcript-approval-respond';
 import { buildTranscriptToolUiPayloadElement } from './qaap-transcript-rich-content-ui';
 import { resolveTranscriptToolUiPayloadFromSegment } from '../common/qaap-transcript-tool-ui-payloads';
@@ -179,7 +179,7 @@ export function createTranscriptToolApprovalActionsExtracted(ctx: MobileProjects
         void ctx.host.transcriptLiveUi.refreshTranscriptApprovals();
         ctx.host.transcriptLiveUi.ensureTranscriptConversationRefresh();
     };
-    const submitDecision = (action: 'approve' | 'reject', event: Event): void => {
+    const submitDecision = (action: 'approve' | 'approve-conversation' | 'reject', event: Event): void => {
         if (!pending) {
             return;
         }
@@ -210,9 +210,11 @@ export function createTranscriptToolApprovalActionsExtracted(ctx: MobileProjects
                 'qaap/mobileProjects/transcriptToolApprovalComposerHint',
                 'Prefer the Allow button above the composer if this one does not respond.',
             ),
+        detail: resolveTranscriptApprovalArguments(pending),
     }, {
         onApprove: event => submitDecision('approve', event),
         onReject: event => submitDecision('reject', event),
+        ...(pending?.allowConversation ? { onApproveConversation: (event: Event) => submitDecision('approve-conversation', event) } : {}),
     });
 }
 

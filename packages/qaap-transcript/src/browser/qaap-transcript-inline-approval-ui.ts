@@ -8,6 +8,7 @@ import type { QaapAgentApprovalRequestDTO, QaapAgentQuestionAnswerDTO } from '@t
 import { buildTranscriptQuestionCard } from './qaap-transcript-question-card-ui';
 import {
     buildTranscriptApprovalCard,
+    resolveTranscriptApprovalArguments,
     TRANSCRIPT_APPROVAL_CARD_CLASS,
 } from './qaap-transcript-approval-card-ui';
 
@@ -23,8 +24,11 @@ export function buildTranscriptPendingApprovalBar(
     handlers: {
         readonly onApprove: () => void;
         readonly onReject: () => void;
+        /** Shown as "Allow for this conversation" when the card (`pending.allowConversation`) can be remembered. */
+        readonly onApproveConversation?: () => void;
     },
 ): HTMLElement {
+    const onApproveConversation = handlers.onApproveConversation;
     const toolLabel = pending.toolName?.trim() || nls.localize('qaap/mobileProjects/transcriptApprovalToolFallback', 'tool');
     return buildTranscriptApprovalCard({
         surface: 'inline',
@@ -42,9 +46,13 @@ export function buildTranscriptPendingApprovalBar(
                 'qaap/mobileProjects/transcriptApprovalComposerHint',
                 'Use Allow here so the agent can continue this step.',
             ),
+        detail: resolveTranscriptApprovalArguments(pending),
     }, {
         onApprove: () => { handlers.onApprove(); },
         onReject: () => { handlers.onReject(); },
+        ...(pending.allowConversation && onApproveConversation
+            ? { onApproveConversation: () => { onApproveConversation(); } }
+            : {}),
     });
 }
 
@@ -70,6 +78,7 @@ export function mountTranscriptPendingApprovalBar(
     handlers: {
         readonly onApprove: () => void;
         readonly onReject: () => void;
+        readonly onApproveConversation?: () => void;
         /** `question` cards: send the answers; resolves to an error to show, or undefined when accepted. */
         readonly onAnswer?: (answers: QaapAgentQuestionAnswerDTO[]) => Promise<string | undefined>;
     },

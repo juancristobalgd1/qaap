@@ -2731,6 +2731,56 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   background: color-mix(in srgb, var(--q-accent, #E58E40) 30%, transparent);
 }
 
+/* "Allow for this conversation": a full-width row under Deny / Allow, quieter than Allow. */
+.theia-mobile-agent-approval-card-actions {
+  flex-wrap: wrap;
+}
+
+.theia-mobile-agent-approval-card-allow-conversation {
+  flex: 1 1 100%;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--q-accent, #E58E40) 28%, transparent);
+  background: transparent;
+  color: var(--theia-foreground);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-agent-approval-card-allow-conversation:active {
+  background: color-mix(in srgb, var(--q-accent, #E58E40) 14%, transparent);
+}
+
+/* Call arguments (user MCP tools): folded when long, capped height, scrolls natively. */
+.theia-mobile-agent-approval-card-args-wrap {
+  margin: 8px 0 0;
+}
+
+.theia-mobile-agent-approval-card-args-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+}
+
+.theia-mobile-agent-approval-card-args {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 30vh;
+  min-height: 0;
+  overflow: auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theia-foreground, #fff) 6%, transparent);
+  color: var(--theia-foreground);
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Agent question card (AskUserQuestion): same frame as the approval card, one page per question. */
 .theia-mobile-agent-question-card {
   display: flex;

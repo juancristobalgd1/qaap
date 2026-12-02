@@ -34,6 +34,22 @@ describe('QaapToolGateAskBroker', () => {
         broker.cancelTask('task-1');
     });
 
+    it('settles with approve-conversation only for an ask raised with a conversation scope', async () => {
+        const broker = new QaapToolGateAskBroker();
+        const plain = broker.ask('task-1', request, 5_000);
+        expect(broker.allowsConversationScope('task-1', 'call-1')).to.equal(false);
+        expect(broker.respond('task-1', 'approve-conversation', 'call-1'), 'nothing would remember it').to.equal(false);
+        expect(broker.count('task-1'), 'the ask keeps waiting').to.equal(1);
+        expect(broker.respond('task-1', 'approve', 'call-1')).to.equal(true);
+        expect(await plain).to.equal('approve');
+
+        const scoped = broker.ask('task-1', request, 5_000, undefined, { conversationScope: true });
+        expect(broker.allowsConversationScope('task-1', 'call-1')).to.equal(true);
+        expect(broker.allowsConversationScope('task-2', 'call-1')).to.equal(false);
+        expect(broker.respond('task-1', 'approve-conversation', 'call-1')).to.equal(true);
+        expect(await scoped).to.equal('approve-conversation');
+    });
+
     it('cancels pending asks when the task ends or the signal aborts', async () => {
         const broker = new QaapToolGateAskBroker();
         const ended = broker.ask('task-1', request, 5_000);

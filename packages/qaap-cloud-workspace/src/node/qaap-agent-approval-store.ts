@@ -17,7 +17,7 @@ import {
 } from '../common/qaap-agent-approval';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
-import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
+import { QaapToolGateAskBroker, type QaapToolGateAskAction } from './qaap-tool-gate-ask-broker';
 import type { QaapAgentQuestionAnswer } from '../common/qaap-agent-question';
 
 interface ParsedApprovalId {
@@ -69,7 +69,9 @@ export class QaapAgentApprovalStore {
                 // without an interactive stdin have nothing to approve.
                 if (taskId && this.gateAsks) {
                     for (const pending of this.gateAsks.list(taskId)) {
-                        const item = buildControlRequestApproval(conv, taskId, pending);
+                        const item = buildControlRequestApproval(conv, taskId, pending, {
+                            allowConversation: this.gateAsks.allowsConversationScope(taskId, pending.toolUseId ?? pending.requestId),
+                        });
                         byId.set(item.id, item);
                     }
                 }
@@ -110,7 +112,16 @@ export class QaapAgentApprovalStore {
         return this.respond(ctx, id, 'reject');
     }
 
-    protected async respond(ctx: QaapGithubAuthContext, id: string, action: 'approve' | 'reject'): Promise<QaapAgentApprovalActionResponse> {
+    /**
+     * Approve the call and remember the approval for the tool's server in this conversation (see
+     * `QaapUserMcpAgentService`). Only asks raised with a conversation scope accept it; the others answer an error,
+     * so the decision can never widen what the user was shown.
+     */
+    async approveConversation(ctx: QaapGithubAuthContext, id: string): Promise<QaapAgentApprovalActionResponse> {
+        return this.respond(ctx, id, 'approve-conversation');
+    }
+
+    protected async respond(ctx: QaapGithubAuthContext, id: string, action: QaapToolGateAskAction): Promise<QaapAgentApprovalActionResponse> {
         const parsed = this.parseApprovalId(id);
         if (!parsed) {
             return { ok: false, error: 'Invalid approval id.' };
@@ -129,14 +140,16 @@ export class QaapAgentApprovalStore {
         if (!task || task.state !== 'running') {
             return { ok: false, expired: true, error: 'Approval expired.' };
         }
+        // "For this conversation" is only ever the broker's: a QAIQ control request or a stdin prompt has nothing that
+        // would remember it, so it must not degrade to a plain approve.
         const sent = this.gateAsks?.respond(taskId, action, parsed.toolUseId)
-            || this.taskRunner.respondToApprovalPrompt(taskId, action, parsed.toolUseId);
+            || (action !== 'approve-conversation' && this.taskRunner.respondToApprovalPrompt(taskId, action, parsed.toolUseId));
         if (!sent) {
             return {
                 ok: false,
-                error: action === 'approve'
-                    ? 'Could not send approval to the agent process.'
-                    : 'Could not send rejection to the agent process.',
+                error: action === 'reject'
+                    ? 'Could not send rejection to the agent process.'
+                    : 'Could not send approval to the agent process.',
             };
         }
         return { ok: true };

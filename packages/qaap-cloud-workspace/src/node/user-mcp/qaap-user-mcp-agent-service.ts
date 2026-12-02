@@ -45,6 +45,8 @@ const MAX_CALLS_PER_MINUTE = 60;
 const MAX_PENDING_ASKS = 5;
 /** Turns kept at most; the oldest is dropped first. */
 const MAX_TURNS = 256;
+/** "Allow for this conversation" grants kept at most; the oldest is dropped first (it then simply asks again). */
+const MAX_CONVERSATION_GRANTS = 512;
 /** The MCP SDK's JSON-RPC code for a request that ran past its deadline. */
 const REQUEST_TIMEOUT_CODE = -32001;
 
@@ -52,6 +54,10 @@ const REQUEST_TIMEOUT_CODE = -32001;
 export type QaapUserMcpCallDecision =
     | 'allowed-by-policy'
     | 'approved'
+    /** Approved with "Allow for this conversation": this call runs, and the server's next ones in the conversation will not ask. */
+    | 'approved-conversation'
+    /** Not asked: the user approved this server for this conversation earlier. */
+    | 'allowed-by-conversation'
     | 'rejected'
     | 'expired'
     | 'cancelled'
@@ -164,6 +170,14 @@ export class QaapUserMcpAgentService {
     protected readonly auth: QaapGithubAuthGuard;
 
     protected readonly turns = new Map<string, Turn>();
+
+    /**
+     * "Allow for this conversation" grants: (owner, conversation, server) -> fingerprint of the server's address when
+     * it was granted. Kept in MEMORY on purpose: the grant is the user's answer to a card in a live session, so it
+     * must not outlive the backend that showed the card (a restart asks again, which fails closed), and persisting a
+     * standing permission would need its own revoke UI. It is bounded, and void when the server moves to another address.
+     */
+    protected readonly conversationGrants = new Map<string, string>();
 
     // ---- turn start ------------------------------------------------------------------------------------------
 
@@ -320,13 +334,14 @@ export class QaapUserMcpAgentService {
         turn.running++;
         try {
             const decision = await this.decide(turn, tool, server, args, signal);
-            if (decision !== 'allowed-by-policy' && decision !== 'approved') {
+            if (decision !== 'allowed-by-policy' && decision !== 'allowed-by-conversation' && decision !== 'approved' && decision !== 'approved-conversation') {
                 this.audit(turn, tool, server, decision, 0);
                 return this.refusal(QaapUserMcpAgentService.refusalText(decision));
             }
             // The card may have waited minutes: what was approved must still be what runs. The server is judged again
             // (removed, disabled, detached, or moved to another address since the snapshot) before anything is sent.
-            const current = decision === 'approved' ? this.currentServer(turn, tool) : server;
+            const waited = decision === 'approved' || decision === 'approved-conversation';
+            const current = waited ? this.currentServer(turn, tool) : server;
             if (!current) {
                 this.audit(turn, tool, server, 'denied-unavailable', 0);
                 return this.refusal('This MCP server is no longer available to this conversation.');
@@ -342,7 +357,9 @@ export class QaapUserMcpAgentService {
     /**
      * The single approval decision of a call. A read-only turn refuses what the server does not mark read-only.
      * Anything else asks, except a read-only tool of a server whose policy is `allow`. `autoApprove` (full access)
-     * is deliberately not consulted: a tool that may change a remote system is the user's to approve every time.
+     * is deliberately not consulted: a tool that may change a remote system is the user's to approve every time,
+     * unless the user answered a card of this server with "Allow for this conversation" (any tool of that server,
+     * in that conversation, for that owner, while the server stays at the address it had).
      */
     protected async decide(
         turn: Turn,
@@ -357,12 +374,59 @@ export class QaapUserMcpAgentService {
         if (server.policy === 'allow' && tool.readOnlyHint) {
             return 'allowed-by-policy';
         }
+        if (this.hasConversationGrant(turn, tool)) {
+            return 'allowed-by-conversation';
+        }
         if (this.asks.count(turn.taskId) >= MAX_PENDING_ASKS || Buffer.byteLength(JSON.stringify(args), 'utf8') > QAAP_USER_MCP_APPROVAL_ARGUMENTS_MAX_BYTES) {
             // Too many cards waiting, or arguments the card cannot show in full: an approval must cover everything that runs.
             return 'denied-limit';
         }
-        const outcome = await this.asks.ask(turn.taskId, this.approvalRequest(tool, args), this.askTtlMs(), signal);
+        // Without a conversation there is nothing to scope a grant to: the card then has no such button.
+        const outcome = await this.asks.ask(turn.taskId, this.approvalRequest(tool, args), this.askTtlMs(), signal, {
+            conversationScope: turn.conversationId !== undefined,
+        });
+        if (outcome === 'approve-conversation') {
+            this.grantConversation(turn, tool);
+            return 'approved-conversation';
+        }
         return outcome === 'approve' ? 'approved' : outcome === 'reject' ? 'rejected' : outcome === 'ttl' ? 'expired' : 'cancelled';
+    }
+
+    /** The key of a grant: the owner, the conversation and the server (never the tool: the grant covers the server). */
+    protected static grantKey(turn: Turn, tool: TurnTool): string | undefined {
+        return turn.conversationId
+            ? JSON.stringify([QaapUserMcpRegistry.normalizeOwner(turn.owner), turn.conversationId, tool.serverId])
+            : undefined;
+    }
+
+    protected hasConversationGrant(turn: Turn, tool: TurnTool): boolean {
+        const key = QaapUserMcpAgentService.grantKey(turn, tool);
+        const fingerprint = key ? this.conversationGrants.get(key) : undefined;
+        if (!key || fingerprint === undefined) {
+            return false;
+        }
+        if (fingerprint !== tool.targetFingerprint) {
+            // The server moved to another address since the user approved it: that approval was for the old one.
+            this.conversationGrants.delete(key);
+            return false;
+        }
+        return true;
+    }
+
+    protected grantConversation(turn: Turn, tool: TurnTool): void {
+        const key = QaapUserMcpAgentService.grantKey(turn, tool);
+        if (!key) {
+            return;
+        }
+        this.conversationGrants.delete(key);
+        this.conversationGrants.set(key, tool.targetFingerprint);
+        while (this.conversationGrants.size > MAX_CONVERSATION_GRANTS) {
+            const oldest = this.conversationGrants.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.conversationGrants.delete(oldest);
+        }
     }
 
     /**

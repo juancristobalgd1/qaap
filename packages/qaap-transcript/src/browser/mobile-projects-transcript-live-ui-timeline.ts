@@ -264,7 +264,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
             void ctx.refreshTranscriptApprovals();
             ctx.ensureTranscriptConversationRefresh();
         };
-        const submitDecision = (action: 'approve' | 'reject'): void => {
+        const submitDecision = (action: 'approve' | 'approve-conversation' | 'reject'): void => {
             if (!pending) {
                 return;
             }
@@ -284,6 +284,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
             pending,
             {
                 onApprove: () => submitDecision('approve'),
+                onApproveConversation: () => submitDecision('approve-conversation'),
                 onReject: () => submitDecision('reject'),
                 onAnswer: async answers => {
                     if (!pending) {

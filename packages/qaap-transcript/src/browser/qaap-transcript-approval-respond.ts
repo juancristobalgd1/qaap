@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import {
     approveAgentRequest,
+    approveAgentRequestForConversation,
     markAgentApprovalOptimisticallyResolved,
     rejectAgentRequest,
     unmarkAgentApprovalOptimisticallyResolved,
@@ -22,7 +23,7 @@ export interface TranscriptApprovalRespondCallbacks {
 /** Approve or reject a VPS tool permission and surface failures in the mobile snackbar. */
 export async function respondToTranscriptApproval(
     approvalId: string,
-    action: 'approve' | 'reject',
+    action: 'approve' | 'approve-conversation' | 'reject',
     options: {
         readonly card?: HTMLElement;
         readonly fromEvent?: Event;
@@ -41,7 +42,9 @@ export async function respondToTranscriptApproval(
     try {
         const result = action === 'approve'
             ? await approveAgentRequest(approvalId)
-            : await rejectAgentRequest(approvalId);
+            : action === 'approve-conversation'
+                ? await approveAgentRequestForConversation(approvalId)
+                : await rejectAgentRequest(approvalId);
         if (result.ok) {
             card?.remove();
             options.callbacks?.onSettled?.();
@@ -56,7 +59,7 @@ export async function respondToTranscriptApproval(
             return false;
         }
         unmarkAgentApprovalOptimisticallyResolved(approvalId);
-        const fallback = action === 'approve'
+        const fallback = action !== 'reject'
             ? nls.localize(
                 'qaap/mobileProjects/transcriptApprovalApproveFailed',
                 'Could not approve this action. It may have expired — check the approval bar below or send a follow-up.',
