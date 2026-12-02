@@ -379,3 +379,19 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - Commit y PR.
 - 20 nov (tarde): sidebar sin proyecto duplicado en escritorio (`~/.qaap/workspaces` reconocido como raíz de repos en `parseQaapWorkspaceRepoRoot`; fusiones del sidebar por identidad canónica); chip de cambio de harness sin el texto «Switched harness». Pendiente: detección del login de Copilot (la CLI no llega a guardar el token; reproducir aprobando un código) y aclarar el caso de Claude sin aviso de sesión (en el Mac está con sesión iniciada).
 - 20 nov (noche): Claude se trata como harness solo de sesión (sin claves heredadas); el cierre de sesión verifica que la sesión se cerró y nombra la variable heredada si no; selector sin botón «Sign in» (elegir un modelo sin sesión abre el diálogo y lo selecciona al conectar); selector de escritorio con el diseño estrecho de móvil; Side chat y Pull request en el menú de vistas móvil (deshabilitados sin tarea abierta). Pendiente: rediseño de la vista de perfil (avatar, estadísticas, actividad, uso por modelo; también en escritorio con GitHub conectado) y detección del login de Copilot.
+
+## 2026-12-02 — Pasarela MCP de usuario, PR D (rama feat/user-mcp-gateway)
+
+**Hecho**
+- `QaapUserMcpGateway` (singleton raíz en `qaap-cloud-workspace/src/node/user-mcp/`): una conexión `MCPServer` por servidor remoto habilitado del registry, claves OAuth selladas (`QaapUserMcpKeyStore`), `connect` interactivo devuelve `{authorizationUrl}` capturada (nunca abre nada), el resto de arranques son no interactivos, mutex de arranque por servidor y single-flight del refresh, desconexión por inactividad (15 min, `QAAP_USER_MCP_IDLE_MS`), restauración tras reinicio (`QAAP_USER_MCP_AUTOSTART=0` la desactiva).
+- Estados `connected | connecting | needs-sign-in | disconnected | error | egress-blocked | needs-attention | disabled`; `egress-blocked:<host>` cuando Squid responde 403 al CONNECT (clasificado contra el `fetch` real de Node con `NODE_USE_ENV_PROXY=1`).
+- `QaapUserMcpEgressGuard`: todo el tráfico del gateway (MCP, descubrimiento, DCR, token) valida https + host público en hosted/tenant, valida cada redirección y quita `Authorization`/`Cookie` al cambiar de origen.
+- API HTTP `/qaap/api/user-mcp` (list, status, events SSE, connect, disconnect{signOut}, remove): propietario = sesión, tokens de API rechazados, CSRF como el resto de mutaciones.
+- Callback hosted: `/mcp/oauth/callback` (ruta upstream ligada a `state`) llega al tenant porque la cookie de sesión es `SameSite=Lax`; no necesita `theia-connection-token`. Test de proxy: ni el callback ni `/qaap/api/user-mcp` son rutas del control plane.
+- Pendientes de #631 cerrados: `confirmation-required` al cambiar el target sin restablecer headers/clientSecret, validación https de `oauth.authorizationServer`/`resource`, OAuth corrupto => `secretsUnreadable`, `secretsUnreadable` => no arranca ("necesita atención").
+
+**Limitaciones / pendiente**
+- Sin endpoint de alta/edición de servidores: lo trae la PR F (UI), junto con la detección OAuth por sonda 401 y la confirmación de egress.
+- Un callback abierto sin sesión (otro navegador) cae en el control plane y muestra "Unknown or expired OAuth state".
+- E (exponer a agentes vía qaaq) y H (stdio) siguen fuera.
+- Pendiente de verificar en staging: Fo extremo a extremo (egress 401 y no 403, callback, SQLite solo `qaapenc:`, reinicio por script seguro sigue Connected).

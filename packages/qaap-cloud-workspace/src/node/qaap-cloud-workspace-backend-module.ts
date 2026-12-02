@@ -47,6 +47,10 @@ import { QaapAgentDelegationService } from './qaap-agent-delegation-service';
 import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
 import { QaapAgentHookEndpoint } from './qaap-agent-hook-endpoint';
 import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endpoint';
+import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
+import { QaapUserMcpEndpoint } from './user-mcp/qaap-user-mcp-endpoint';
+import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
+import { QaapUserMcpRegistry } from './user-mcp/qaap-user-mcp-registry';
 import { QaapAgentHookProcessRunner } from './qaap-agent-hook-process-runner';
 import { QaapAgentHookService } from './qaap-agent-hook-service';
 import { QaapAgentHookTrustStore } from './qaap-agent-hook-trust-store';
@@ -489,6 +493,15 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapProjectFolderTrustEndpoint);
     bind(QaapAgentLoginCallbackEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentLoginCallbackEndpoint);
+    // User MCP gateway: a root singleton (one per backend, i.e. one per tenant in production), not per frontend connection.
+    bind(QaapUserMcpRegistry).toDynamicValue(() => new QaapUserMcpRegistry()).inSingletonScope();
+    bind(QaapUserMcpGateway).toDynamicValue(({ container }) => new QaapUserMcpGateway({
+        registry: container.get(QaapUserMcpRegistry),
+        callbackService: container.get(MCPOAuthCallbackService),
+    })).inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapUserMcpGateway);
+    bind(QaapUserMcpEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapUserMcpEndpoint);
     bind(QaapAgentPostToolUseHookBridge).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPostToolUseHookBridge);
     bind(QaapWorkHubRoutineStore).toSelf().inSingletonScope();

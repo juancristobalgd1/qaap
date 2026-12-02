@@ -49,6 +49,17 @@ describe('QaapTenantBackendProxyContribution', () => {
         expect(proxy.isControlPlanePath('/qaap/api/tenant/egress')).to.equal(false);
     });
 
+    it('forwards the user MCP gateway API and its OAuth callback to the tenant backend (they are not control-plane paths)', () => {
+        // The gateway lives in the owner's backend. The provider's redirect is a top-level GET that carries the
+        // `SameSite=Lax` session cookie, so the proxy authenticates it and hands it to the tenant, where upstream's
+        // state-bound `/mcp/oauth/callback` route completes the flow; the Strict `theia-connection-token` is not needed.
+        const proxy = createProxy() as unknown as { isControlPlanePath(url: string): boolean };
+        expect(proxy.isControlPlanePath('/mcp/oauth/callback?code=c&state=s')).to.equal(false);
+        expect(proxy.isControlPlanePath('/qaap/api/user-mcp')).to.equal(false);
+        expect(proxy.isControlPlanePath('/qaap/api/user-mcp/11111111-2222-4333-8444-555555555555/connect')).to.equal(false);
+        expect(proxy.isControlPlanePath('/qaap/api/user-mcp/events')).to.equal(false);
+    });
+
     it('keeps Web Push subscription routes on the control-plane (keys and subscriptions never reach a tenant)', () => {
         const proxy = createProxy() as unknown as { isControlPlanePath(url: string): boolean };
         expect(proxy.isControlPlanePath('/qaap/api/cloud/push/vapid')).to.equal(true);

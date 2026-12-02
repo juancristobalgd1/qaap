@@ -71,6 +71,7 @@ export type QaapUserMcpRegistryErrorCode =
     | 'invalid-alias'
     | 'alias-taken'
     | 'invalid-input'
+    | 'confirmation-required'
     | 'not-found';
 
 /** Stable, secret-free error of the registry: callers branch on `code`, never on the message. */
@@ -160,6 +161,7 @@ export class QaapUserMcpRegistry {
         this.assertAlias(input.alias);
         this.assertName(input.name);
         this.assertTarget(transport, input.target);
+        this.assertOAuth(input.oauth);
         const headers = this.checkedEntries(input.headers, HEADER_NAME_PATTERN, 'header');
         const env = this.checkedEntries(input.env, ENV_NAME_PATTERN, 'environment variable');
         const policy = this.checkedPolicy(input.policy ?? 'ask');
@@ -185,7 +187,11 @@ export class QaapUserMcpRegistry {
 
     /**
      * Changes the given fields. Moving a server to another target also drops its stored OAuth tokens: a
-     * token issued for one resource must never be presented to another.
+     * token issued for one resource must never be presented to another. The same holds for the sealed
+     * `headers` (they may carry an `Authorization` for the old server) and for an OAuth client secret
+     * (registered with the old authorization server): a change of target that does not restate them is
+     * refused with `confirmation-required`, so they are confirmed (or replaced, or emptied) explicitly
+     * instead of silently following the server to its new address.
      */
     update(ownerLogin: string, id: string, patch: QaapUserMcpServerPatch): QaapUserMcpServer {
         const owner = this.owner(ownerLogin);
@@ -203,6 +209,11 @@ export class QaapUserMcpRegistry {
             }
             if (patch.target !== undefined) {
                 this.assertTarget(current.transport, target);
+            }
+            this.assertOAuth(patch.oauth);
+            const targetChanged = patch.target !== undefined && target.trim() !== current.target;
+            if (targetChanged) {
+                this.assertCredentialsRestated(current, patch);
             }
             const policy = patch.policy === undefined ? current.policy : this.checkedPolicy(patch.policy);
             const attachMode = patch.attachMode === undefined ? current.attachMode : this.checkedAttachMode(patch.attachMode);
@@ -232,6 +243,13 @@ export class QaapUserMcpRegistry {
             }
             return this.requireServer(connection, owner, id);
         });
+    }
+
+    /** Deletes every stored OAuth credential of the server (sign out); the server itself stays. Returns how many were removed. */
+    clearOAuthCredentials(ownerLogin: string, id: string): number {
+        const owner = this.owner(ownerLogin);
+        return this.transaction(connection =>
+            Number(connection.prepare('DELETE FROM user_mcp_oauth WHERE owner = ? AND server_id = ?').run(owner, id).changes));
     }
 
     /** Removes the server and, through the foreign key, its OAuth credentials. */
@@ -380,11 +398,24 @@ export class QaapUserMcpRegistry {
         const env = open<Record<string, string>>('env', row.env, {}, plain => JSON.parse(plain));
         let oauth: QaapUserMcpOAuthConfig | undefined;
         if (row.oauth) {
-            const stored = JSON.parse(row.oauth) as QaapUserMcpOAuthConfig;
-            const clientSecret = stored.clientSecret
-                ? open<string | undefined>('clientSecret', stored.clientSecret, undefined, plain => plain)
-                : undefined;
-            oauth = { ...stored, clientSecret };
+            let stored: QaapUserMcpOAuthConfig | undefined;
+            try {
+                const parsed: unknown = JSON.parse(row.oauth);
+                stored = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as QaapUserMcpOAuthConfig : undefined;
+            } catch {
+                stored = undefined;
+            }
+            if (stored) {
+                const clientSecret = stored.clientSecret
+                    ? open<string | undefined>('clientSecret', stored.clientSecret, undefined, plain => plain)
+                    : undefined;
+                oauth = { ...stored, clientSecret };
+            } else {
+                // A corrupt OAuth blob must not break `list()` for the whole owner: the server is flagged as
+                // needing attention, and without OAuth settings the gateway never starts it. The stored bytes
+                // are left untouched.
+                unreadable = true;
+            }
         }
         return {
             id: row.id,
@@ -444,6 +475,80 @@ export class QaapUserMcpRegistry {
         }
         if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) {
             throw new QaapUserMcpRegistryError('invalid-input', 'The server URL must be http(s) without embedded credentials');
+        }
+    }
+
+    /**
+     * `authorizationServer` and `resource` are fetched and presented to the browser later, so they are
+     * validated here, before they are stored: `https` only, no embedded credentials, no fragment. The
+     * gateway checks them again before use (rows written by an older build, or edited on disk) and the
+     * egress proxy decides which hosts are reachable at all.
+     */
+    protected assertOAuth(oauth: QaapUserMcpOAuthConfig | undefined): void {
+        if (oauth === undefined) {
+            return;
+        }
+        if (!oauth || typeof oauth !== 'object' || Array.isArray(oauth)) {
+            throw new QaapUserMcpRegistryError('invalid-input', 'The OAuth settings are not valid');
+        }
+        for (const [label, value] of [['authorization server', oauth.authorizationServer], ['resource', oauth.resource]] as const) {
+            if (value === undefined || value === '') {
+                continue;
+            }
+            const problem = QaapUserMcpRegistry.oauthUrlProblem(value);
+            if (problem) {
+                throw new QaapUserMcpRegistryError('invalid-input', `The OAuth ${label} ${problem}`);
+            }
+        }
+        if (oauth.clientId !== undefined && (typeof oauth.clientId !== 'string' || oauth.clientId.length > 256 || /[\s\0]/.test(oauth.clientId))) {
+            throw new QaapUserMcpRegistryError('invalid-input', 'The OAuth client id is not valid');
+        }
+        if (oauth.clientSecret !== undefined && (typeof oauth.clientSecret !== 'string' || oauth.clientSecret.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(oauth.clientSecret))) {
+            throw new QaapUserMcpRegistryError('invalid-input', 'The OAuth client secret is not valid');
+        }
+        if (oauth.scopes !== undefined) {
+            const scopes = oauth.scopes;
+            if (!Array.isArray(scopes) || scopes.length > 32 || scopes.some(scope => typeof scope !== 'string' || !/^[\x21\x23-\x5b\x5d-\x7e]{1,128}$/.test(scope))) {
+                throw new QaapUserMcpRegistryError('invalid-input', 'The OAuth scopes are not valid');
+            }
+        }
+    }
+
+    /** Why `value` cannot be an OAuth `authorizationServer` / `resource`, or `undefined` when it can. */
+    static oauthUrlProblem(value: unknown): string | undefined {
+        if (typeof value !== 'string' || !value.trim() || value.trim().length > MAX_TARGET_LENGTH) {
+            return 'URL is empty or too long';
+        }
+        let url: URL;
+        try {
+            url = new URL(value.trim());
+        } catch {
+            return 'URL is not valid';
+        }
+        if (url.protocol !== 'https:') {
+            return 'URL must use https';
+        }
+        if (url.username || url.password) {
+            return 'URL must not contain credentials';
+        }
+        if (url.hash) {
+            return 'URL must not contain a fragment';
+        }
+        return undefined;
+    }
+
+    /** See {@link update}: what a change of target must restate because it could follow the server to a new address. */
+    protected assertCredentialsRestated(current: QaapUserMcpServer, patch: QaapUserMcpServerPatch): void {
+        const needs: string[] = [];
+        if (patch.headers === undefined && (Object.keys(current.headers).length > 0 || current.secretsUnreadable)) {
+            needs.push('headers');
+        }
+        if (patch.oauth === undefined && (current.oauth?.clientSecret || current.secretsUnreadable)) {
+            needs.push('OAuth settings');
+        }
+        if (needs.length > 0) {
+            throw new QaapUserMcpRegistryError('confirmation-required',
+                `Changing the server URL requires restating its ${needs.join(' and ')} (they could carry credentials of the old server)`);
         }
     }
 
