@@ -278,6 +278,100 @@ describe('QaapOpencodeGateProbe', () => {
         });
     });
 
+    describe('as a root backend without DAC capabilities (tenant containers)', () => {
+        const ownDrop = (): { uid: number; gid: number } => ({ uid: process.getuid!(), gid: process.getgid!() });
+
+        class SpawnProbe extends QaapOpencodeGateProbe {
+            spawnSpec(command: string, cwd: string, drop?: { uid: number; gid: number }): { file: string; args: string[]; cwd: string } {
+                return this.buildProbeSpawn(command, cwd, drop);
+            }
+            run(command: string, cwd: string, drop?: { uid: number; gid: number }): Promise<string | undefined> {
+                return this.runChild(command, cwd, { PATH: process.env.PATH ?? '/usr/bin:/bin' }, drop);
+            }
+            read(file: string, drop?: { uid: number; gid: number }): string[] {
+                return this.readProbeFile(file, drop);
+            }
+            env(agentDir: string): NodeJS.ProcessEnv {
+                return this.buildProbeEnv({ PATH: '/usr/bin' }, agentDir, '/plugin/qaap-tool-gate-opencode.mjs', path.join(agentDir, 'probe.log'), 4321);
+            }
+        }
+
+        let dir: string;
+        beforeEach(() => {
+            dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-oc-probe-spec-'));
+        });
+        afterEach(() => {
+            fs.rmSync(dir, { recursive: true, force: true });
+        });
+
+        it('with a drop starts in / and lets a shell running as the agent enter the 0700 agent directory', () => {
+            // libuv chdirs before setuid: root without CAP_DAC_OVERRIDE got EACCES spawning with cwd = agent dir.
+            const spec = new SpawnProbe().spawnSpec('opencode', '/tmp/qaap-oc-probe-x/agent', { uid: 1001, gid: 1001 });
+            expect(spec.cwd).to.equal('/');
+            expect(spec.file).to.equal('/bin/sh');
+            expect(spec.args.slice(0, 2)).to.deep.equal(['-c', 'cd -- "$1" && shift && exec "$@"']);
+            expect(spec.args.slice(3)).to.deep.equal(['/tmp/qaap-oc-probe-x/agent', 'opencode', 'run', '--format', 'json', '-m', 'qaapprobe/probe', 'probe']);
+        });
+
+        it('without a drop spawns OpenCode directly in the agent directory', () => {
+            const spec = new SpawnProbe().spawnSpec('opencode', '/sandbox/agent');
+            expect(spec).to.deep.equal({ file: 'opencode', args: ['run', '--format', 'json', '-m', 'qaapprobe/probe', 'probe'], cwd: '/sandbox/agent' });
+        });
+
+        it('the dropped run really executes OpenCode inside the agent directory', async function (): Promise<void> {
+            if (process.platform === 'win32' || typeof process.getuid !== 'function') {
+                this.skip();
+            }
+            const agentDir = path.join(dir, 'agent');
+            fs.mkdirSync(agentDir, { mode: 0o700 });
+            const fake = path.join(dir, 'fake-opencode');
+            fs.writeFileSync(fake, '#!/bin/sh\npwd -P > "$PWD/where"\necho "$@" > "$PWD/args"\n', { mode: 0o755 });
+            expect(await new SpawnProbe().run(fake, agentDir, ownDrop())).to.equal(undefined);
+            expect(fs.readFileSync(path.join(agentDir, 'where'), 'utf8').trim()).to.equal(fs.realpathSync(agentDir));
+            expect(fs.readFileSync(path.join(agentDir, 'args'), 'utf8').trim()).to.equal('run --format json -m qaapprobe/probe probe');
+        });
+
+        it('reports a run that could not start instead of swallowing it', async function (): Promise<void> {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const failure = await new SpawnProbe().run(path.join(dir, 'missing-opencode'), dir);
+            expect(failure).to.match(/^could not start: /);
+        });
+
+        it('with a drop reads the agent-owned probe file in a child running as the agent', function (): void {
+            if (process.platform === 'win32' || typeof process.getuid !== 'function') {
+                this.skip();
+            }
+            const file = path.join(dir, 'probe.log');
+            fs.writeFileSync(file, 'config\nbefore:bash\n');
+            expect(new SpawnProbe().read(file, ownDrop())).to.deep.equal(['config', 'before:bash', '']);
+        });
+
+        it('the agent-side read refuses links, hard-linked and oversized files', function (): void {
+            if (process.platform === 'win32' || typeof process.getuid !== 'function') {
+                this.skip();
+            }
+            const probe = new SpawnProbe();
+            const target = path.join(dir, 'target');
+            fs.writeFileSync(target, 'config\nbefore:bash\n');
+            const link = path.join(dir, 'link.log');
+            fs.symlinkSync(target, link);
+            expect(probe.read(link, ownDrop())).to.deep.equal([]);
+            const hard = path.join(dir, 'hard.log');
+            fs.linkSync(target, hard);
+            expect(probe.read(hard, ownDrop())).to.deep.equal([]);
+            const big = path.join(dir, 'big.log');
+            fs.writeFileSync(big, 'config\n'.repeat(20_000));
+            expect(probe.read(big, ownDrop())).to.deep.equal([]);
+            expect(probe.read(path.join(dir, 'missing.log'), ownDrop())).to.deep.equal([]);
+        });
+
+        it('keeps OpenCode offline for npm so its plugin dependency install cannot stall the probe', () => {
+            expect(new SpawnProbe().env('/sandbox/agent').npm_config_offline).to.equal('true');
+        });
+    });
+
     it('the plugin file the probe loads exists', () => {
         expect(fs.existsSync(plugin)).to.equal(true);
     });

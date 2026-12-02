@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { execFile, spawn, spawnSync } from 'child_process';
+import { ChildProcess, execFile, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
@@ -25,6 +25,16 @@ const VERSION_CACHE_TTL_MS = 5 * 60_000;
 const MAX_PROBE_FILE_BYTES = 64 * 1024;
 /** Sandbox base with a drop: sticky, traversable and writable by others, not listable by others (see verifyAgentBase). */
 const AGENT_PROBE_BASE_MODE = 0o1733;
+/**
+ * Read of the agent-owned probe file, run as the agent: no links, a regular single-link file, capped in size
+ * (argv: file, cap). Exit 0 with the content on stdout, anything else means "nothing usable".
+ */
+const AGENT_READ_PROBE_FILE_SCRIPT = [
+    'const fs=require("fs");let fd;try{',
+    'fd=fs.openSync(process.argv[1],fs.constants.O_RDONLY|fs.constants.O_NONBLOCK|(fs.constants.O_NOFOLLOW||0));',
+    'const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size>Number(process.argv[2])){process.exit(3)}',
+    'process.stdout.write(fs.readFileSync(fd))}catch{process.exit(2)}',
+].join('');
 
 /** OS identity OpenCode runs as in the task (`resolveAgentSpawnIdentity`). */
 export interface ProbeIdentity {
@@ -147,10 +157,10 @@ export class QaapOpencodeGateProbe {
         const probeFile = path.join(sandbox.agentDir, 'probe.log');
         const llm = await this.startFakeProvider();
         try {
-            await this.runChild(command, sandbox.agentDir, this.buildProbeEnv(env, sandbox.agentDir, pluginPath, probeFile, llm.port), drop);
-            const seen = this.readProbeFile(probeFile);
+            const failure = await this.runChild(command, sandbox.agentDir, this.buildProbeEnv(env, sandbox.agentDir, pluginPath, probeFile, llm.port), drop);
+            const seen = this.readProbeFile(probeFile, drop);
             if (!seen.includes('config')) {
-                return { ok: false, key, reason: 'This OpenCode did not load the Qaap gate plugin.' };
+                return { ok: false, key, reason: `This OpenCode did not load the Qaap gate plugin${failure ? ` (${failure})` : ''}.` };
             }
             if (!seen.some(line => line.startsWith('before:'))) {
                 return { ok: false, key, reason: 'This OpenCode loaded the Qaap gate plugin but never called tool.execute.before.' };
@@ -248,6 +258,11 @@ export class QaapOpencodeGateProbe {
             OPENCODE_DISABLE_CLAUDE_CODE: '1',
             OPENCODE_DISABLE_AUTOUPDATE: '1',
             OPENCODE_DISABLE_MODELS_FETCH: '1',
+            // OpenCode installs `@opencode-ai/plugin` into every writable config dir and loads plugins only after that
+            // install settles. Behind the tenant egress proxy it hangs or fails after ~70 s (past PROBE_TIMEOUT_MS) in
+            // the throw-away config dir; offline it fails at once. The probe does not need it: the gate plugin is
+            // standalone and the fake provider's SDK ships inside OpenCode.
+            npm_config_offline: 'true',
             QAAP_GATE_PROBE_FILE: probeFile,
             OPENCODE_CONFIG_CONTENT: JSON.stringify({
                 plugin: [pathToFileURL(pluginPath).toString()],
@@ -264,22 +279,61 @@ export class QaapOpencodeGateProbe {
         };
     }
 
-    protected runChild(command: string, cwd: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<void> {
-        return new Promise<void>(resolve => {
-            const child = spawn(command, ['run', '--format', 'json', '-m', 'qaapprobe/probe', 'probe'], {
-                cwd, env, stdio: 'ignore', ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
+    /**
+     * The spawn of the probe run. With a drop OpenCode starts in `/` and a shell running as the agent enters `cwd`:
+     * the child chdirs before it drops to the agent uid (libuv order), and a tenant root without CAP_DAC_OVERRIDE
+     * cannot enter the agent's 0700 directory, which made every probe die with EACCES before OpenCode ran.
+     */
+    protected buildProbeSpawn(command: string, cwd: string, drop?: { uid: number; gid: number }): { file: string; args: string[]; cwd: string } {
+        const args = ['run', '--format', 'json', '-m', 'qaapprobe/probe', 'probe'];
+        if (!drop) {
+            return { file: command, args, cwd };
+        }
+        return { file: '/bin/sh', args: ['-c', 'cd -- "$1" && shift && exec "$@"', 'qaap-oc-probe', cwd, command, ...args], cwd: path.parse(cwd).root };
+    }
+
+    /** Runs the probe child to completion; returns why it did not run cleanly (spawn error, timeout), if it did not. */
+    protected runChild(command: string, cwd: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<string | undefined> {
+        return new Promise<string | undefined>(resolve => {
+            const spec = this.buildProbeSpawn(command, cwd, drop);
+            let failure: string | undefined;
+            const child = spawn(spec.file, spec.args, {
+                cwd: spec.cwd, env, stdio: 'ignore', ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
             });
-            const timer = setTimeout(() => child.kill('SIGKILL'), PROBE_TIMEOUT_MS);
-            child.once('exit', () => { clearTimeout(timer); resolve(); });
-            child.once('error', () => { clearTimeout(timer); resolve(); });
+            const timer = setTimeout(() => {
+                failure = `timed out after ${PROBE_TIMEOUT_MS / 1000} s`;
+                this.killChild(child, drop);
+            }, PROBE_TIMEOUT_MS);
+            child.once('exit', () => { clearTimeout(timer); resolve(failure); });
+            child.once('error', error => {
+                // A failed kill also lands here; only a failed spawn ends the run (the child never started).
+                if (child.pid === undefined) {
+                    clearTimeout(timer);
+                    resolve(`could not start: ${error.message}`);
+                }
+            });
         });
+    }
+
+    /** Kills a timed-out probe child. With a drop the kill runs as the agent: a tenant root has no CAP_KILL. */
+    protected killChild(child: ChildProcess, drop?: { uid: number; gid: number }): void {
+        if (!drop || child.pid === undefined) {
+            child.kill('SIGKILL');
+            return;
+        }
+        const killer = spawn('kill', ['-KILL', String(child.pid)], { stdio: 'ignore', uid: drop.uid, gid: drop.gid, cwd: path.parse(os.tmpdir()).root });
+        killer.once('error', () => child.kill('SIGKILL'));
     }
 
     /**
      * The agent owns the file, so it is read like Codex reads agent-owned files: without following links,
-     * only if it is a regular single-link file, capped in size.
+     * only if it is a regular single-link file, capped in size. With a drop a child running as the agent reads it:
+     * a tenant root without CAP_DAC_OVERRIDE cannot enter the agent's 0700 directory.
      */
-    protected readProbeFile(file: string): string[] {
+    protected readProbeFile(file: string, drop?: { uid: number; gid: number }): string[] {
+        if (drop) {
+            return this.readProbeFileAsAgent(file, drop);
+        }
         let fd: number | undefined;
         try {
             fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0));
@@ -295,6 +349,18 @@ export class QaapOpencodeGateProbe {
                 fs.closeSync(fd);
             }
         }
+    }
+
+    /** Same guarded read as {@link readProbeFile}, in a child running as the agent; overridable for tests. */
+    protected readProbeFileAsAgent(file: string, drop: { uid: number; gid: number }): string[] {
+        const result = spawnSync(process.execPath, ['-e', AGENT_READ_PROBE_FILE_SCRIPT, file, String(MAX_PROBE_FILE_BYTES)], {
+            uid: drop.uid, gid: drop.gid, cwd: path.parse(os.tmpdir()).root, timeout: 30_000,
+            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, encoding: 'utf8', maxBuffer: MAX_PROBE_FILE_BYTES + 1024,
+        });
+        if (result.status !== 0 || typeof result.stdout !== 'string' || result.stdout.length > MAX_PROBE_FILE_BYTES) {
+            return [];
+        }
+        return result.stdout.split('\n');
     }
 
     /**
