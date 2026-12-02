@@ -16,13 +16,19 @@ export interface QaapTurnDiffCheckpointLike {
 export interface QaapTurnDiffConversationLike {
     readonly messages: ReadonlyArray<{ readonly id: string; readonly role: string }>;
     readonly checkpoints?: ReadonlyArray<QaapTurnDiffCheckpointLike>;
+    /** Baseline moved forward by a composer task commit; wins over the first pre-turn checkpoint. */
+    readonly taskBaselineCommit?: string;
 }
 
 /**
- * Task baseline commit: the first pre-turn snapshot of the conversation's first user message. Same rule as
+ * Task baseline commit: the baseline a composer task commit moved forward, else the first pre-turn snapshot of the
+ * conversation's first user message. Same rule as
  * the backend's `resolveBaselineCommit`, so the client and the server name the same baseline.
  */
 export function resolveTaskBaselineCommit(conv: QaapTurnDiffConversationLike): string | undefined {
+    if (conv.taskBaselineCommit) {
+        return conv.taskBaselineCommit;
+    }
     const firstUser = conv.messages.find(message => message.role === 'user');
     if (!firstUser) {
         return undefined;

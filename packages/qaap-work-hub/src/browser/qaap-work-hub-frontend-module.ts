@@ -32,6 +32,7 @@ import '@theia/qaap-composer/src/browser/style/qaap-composer-prompt-improve.css'
 import '@theia/qaap-composer/src/browser/style/qaap-composer-stop-ack.css';
 import '@theia/qaap-composer/src/browser/style/qaap-chat-select-dropdown.css';
 import '@theia/qaap-composer/src/browser/style/qaap-composer-goal-loop.css';
+import '@theia/qaap-composer/src/browser/style/qaap-task-pr-consent.css';
 import '../../src/browser/style/qaap-work-hub-sessions-sidebar.css';
 import '../../src/browser/style/qaap-task-hover-card.css';
 import '../../src/browser/style/qaap-work-hub-aux-panel.css';

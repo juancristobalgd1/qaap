@@ -60,6 +60,7 @@ import {
     removeMcpServer,
 } from '../common/qaap-mcp-plugin-install';
 import { readProjectComposerDraft, writeProjectComposerDraft } from '../common/qaap-project-composer-draft';
+import { stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
 import { QAAP_COMPOSER_SUBMIT_MODE_ID } from '../common/qaap-composer-until-done';
 import { parkWorkingControlFromAncestor } from './qaap-sticky-composer-working-agents-popover';
@@ -351,6 +352,8 @@ export class MobileProjectsStickyComposerRenderUi {
                     && this.host.stickyComposerHost.childElementCount > 0;
                 if (!composerStable) {
                     parkWorkingControlFromAncestor(this.host.stickyComposerHost);
+                    // The mount rebuilds the textarea; it puts the user's focus and caret back.
+                    stashStickyComposerTypingState(this.host.stickyComposerHost);
                     this.host.stickyComposerHost.replaceChildren();
                     void this.host.transcriptComposerUi.ensureComposerAgentCatalog(shellProject!);
                     this.host.transcriptStickyComposerUi.mountTranscriptStickyComposer(this.host.stickyComposerHost, shellProject!, shellSummary!, chatHost!);

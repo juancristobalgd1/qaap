@@ -166,12 +166,20 @@ export interface RecordGitActionDeps {
     persist(): Promise<void>;
 }
 
+/**
+ * A client-chosen id may become a stored message id only in this shape (the composer's `pending-git-action-<n>`,
+ * UUIDs): bounded and free of anything a renderer or a log could misread. Anything else gets a server UUID.
+ */
+const APPENDED_GIT_ACTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
 export function recordGitAction(
     conversationId: string,
     metadata: ComposerGitActionDisplayMetadata,
     options: {
         readonly messageId?: string;
         readonly replaceMessageId?: string;
+        /** Task baseline returned by the commit this record reports (see `taskBaselineCommit`). */
+        readonly baselineCommit?: string;
     },
     deps: RecordGitActionDeps,
 ): QaapAgentConversation | undefined {
@@ -180,12 +188,12 @@ export function recordGitAction(
         return undefined;
     }
     const content = createComposerGitActionDisplayMarker(metadata);
+    const baselineCommit = metadata.status === 'completed' && options.baselineCommit && /^[0-9a-f]{40,64}$/.test(options.baselineCommit)
+        ? { taskBaselineCommit: options.baselineCommit }
+        : {};
     const replaceMessageId = options.replaceMessageId?.trim();
-    if (replaceMessageId) {
-        const replaceIndex = conv.messages.findIndex(message => message.id === replaceMessageId);
-        if (replaceIndex < 0) {
-            return undefined;
-        }
+    const replaceIndex = replaceMessageId ? conv.messages.findIndex(message => message.id === replaceMessageId) : -1;
+    if (replaceIndex >= 0) {
         const replaced: QaapAgentMessage = {
             ...conv.messages[replaceIndex],
             content,
@@ -195,6 +203,7 @@ export function recordGitAction(
         messages[replaceIndex] = replaced;
         const next: QaapAgentConversation = {
             ...conv,
+            ...baselineCommit,
             updatedAt: Date.now(),
             messages,
         };
@@ -203,14 +212,18 @@ export function recordGitAction(
         void deps.persist();
         return next;
     }
+    // The composer's "running" row only exists in the client (`pending-git-action-…`, never posted), so the
+    // completed or failed record usually names a row the server has never seen: append it under that same id,
+    // which lets the client's optimistic row and the stored one line up, instead of failing the request.
     const userMessage: QaapAgentMessage = {
-        id: options.messageId?.trim() || randomUUID(),
+        id: options.messageId?.trim() || (replaceMessageId && APPENDED_GIT_ACTION_ID_PATTERN.test(replaceMessageId) ? replaceMessageId : undefined) || randomUUID(),
         role: 'user',
         content,
         createdAt: Date.now(),
     };
     const next: QaapAgentConversation = {
         ...conv,
+        ...baselineCommit,
         updatedAt: Date.now(),
         messages: [...conv.messages, userMessage],
     };

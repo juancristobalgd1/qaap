@@ -12,6 +12,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { createComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
+import { resolveComposerTaskBaseline } from '../common/qaap-composer-task-baseline';
 import { resolveTranscriptComposerQuickActionsMode, resolveTranscriptEffectiveStatus } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { applyTranscriptComposerQuickActionsMode } from '@theia/qaap-transcript/lib/browser/qaap-transcript-composer-quick-actions';
 import {
@@ -582,7 +583,8 @@ export async function fetchWorkspaceChangedFilesExtracted(ctx: MobileProjectsTra
         if (workingFiles.length === 0) {
             return [];
         }
-        const baseCommit = summary.baselineCommit;
+        // Advanced by every composer task commit, so already committed work stops listing as task changes.
+        const baseCommit = resolveComposerTaskBaseline(summary, ctx.host.transcriptLastConv);
         if (!baseCommit) {
             return workingFiles.map(file => ctx.mapGitChangedFileToComposerView(file));
         }

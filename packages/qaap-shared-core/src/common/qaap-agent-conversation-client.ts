@@ -327,6 +327,12 @@ export interface QaapAgentConversationDTO {
     readonly worktreeBranch?: string;
     readonly worktreeOrdinal?: number;
     readonly checkpoints?: QaapConversationCheckpointDTO[];
+    /**
+     * Task baseline moved forward by a task commit made from the composer: the first baseline with the committed
+     * paths at their committed content. Overrides the first pre-turn checkpoint so the changes panel and the next
+     * commit stop counting already committed work (which made the next commit of the same file a 409).
+     */
+    readonly taskBaselineCommit?: string;
     /** Settled task totals from the backend (the Changes-panel number at the last turn settle). */
     readonly gitDiffAdded?: number;
     readonly gitDiffRemoved?: number;
@@ -1623,6 +1629,8 @@ export async function recordConversationGitAction(
     options: {
         readonly messageId?: string;
         readonly replaceMessageId?: string;
+        /** Task baseline returned by the commit this record reports; the conversation keeps it for the next commit. */
+        readonly baselineCommit?: string;
     } = {},
 ): Promise<QaapAgentConversationDTO | undefined> {
     const response = await fetch(

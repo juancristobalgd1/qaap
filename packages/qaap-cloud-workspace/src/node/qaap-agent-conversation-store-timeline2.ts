@@ -113,6 +113,7 @@ export function recordGitActionExtracted(ctx: QaapAgentConversationStoreContext,
         options: {
             readonly messageId?: string;
             readonly replaceMessageId?: string;
+            readonly baselineCommit?: string;
         } = {}, ): QaapAgentConversation | undefined {
         return recordGitActionHelper(conversationId, metadata, options, {
             getConversation: id => ctx.conversations.get(id),

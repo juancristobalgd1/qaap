@@ -1256,7 +1256,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         }
         const messageId = typeof body.messageId === 'string' ? body.messageId.trim() : undefined;
         const replaceMessageId = typeof body.replaceMessageId === 'string' ? body.replaceMessageId.trim() : undefined;
-        const conv = this.store.recordGitAction(req.params.id, metadata, { messageId, replaceMessageId });
+        const baselineCommit = typeof body.baselineCommit === 'string' && /^[0-9a-f]{40,64}$/.test(body.baselineCommit.trim())
+            ? body.baselineCommit.trim()
+            : undefined;
+        const conv = this.store.recordGitAction(req.params.id, metadata, { messageId, replaceMessageId, baselineCommit });
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
