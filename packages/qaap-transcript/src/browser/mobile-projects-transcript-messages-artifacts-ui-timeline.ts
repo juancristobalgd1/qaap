@@ -5,6 +5,7 @@ import { transcriptToolGroupItems } from './mobile-projects-transcript-messages-
 import { nls } from '@theia/core/lib/common/nls';
 import { type QaapAgentConversationDTO, type QaapAgentMessageDTO, type QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { conversationUsesInteractiveApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
+import { isTurnUserDecisionPending } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 import { isQaapClosingReportTraceEvent, isQaapNoticeTraceEvent } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { isTranscriptComposerVisualIdle, resolveTranscriptTurnStartMs } from '../common/qaap-transcript-stream-status';
 import {
@@ -238,6 +239,7 @@ export function resolveTranscriptStreamHealthExtracted(ctx: MobileProjectsTransc
             lastTransportEventAtMs: ctx.host.transcriptLastTransportEventAt,
             segments,
             verifying: streaming && conv?.turnPhase?.kind === 'verifying',
+            awaitingUserDecision: streaming && isTurnUserDecisionPending(),
         });
         // Silent self-heal: a stalled stream is often a missed push while the backend kept going
         // (the timeout card's manual Retry "fixed" exactly that by refetching). Refetch quietly,
