@@ -10,6 +10,7 @@ import {
     agentTurnHasRetryableEmptyOutput,
     agentTurnHasRetryableModelFailure,
     agentTurnHasRetryableQuotaFailure,
+    agentTurnHasRetryableServerError,
     agentTurnHasRetryableToolSupportFailure,
     agentTurnQualifiesForModelFallback,
     buildAgentModelFallbackChain,
@@ -304,6 +305,75 @@ describe('qaap-agent-model-fallback', () => {
         expect(agentTurnQualifiesForModelFallback('pi', { state: 'failed' }, { segments: [{ type: 'text', content: sharedPool }] })).to.be.true;
         expect(agentTurnQualifiesForModelFallback('pi', { state: 'failed' }, { content: '402 Payment Required: insufficient credits' })).to.be.false;
         expect(agentTurnQualifiesForModelFallback('pi', { state: 'failed' }, { content: '429: rate limit exceeded for your API key' })).to.be.false;
+    });
+
+    describe('OpenCode server-side model errors (exit 0)', () => {
+        const serverError = '\n\n**Error:** UnknownError: Unexpected server error err_ded1d204';
+        const opencode = (id: string) => ({ provider: 'openai' as const, vendor: 'opencode', modelId: `opencode/${id}` });
+
+        it('qualifies a turn that only carries the error, whether the exit code said failed or completed', () => {
+            const evidence = { content: serverError, segments: [{ type: 'text', content: serverError }] };
+            expect(agentTurnHasRetryableServerError(evidence)).to.be.true;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, evidence)).to.be.true;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, evidence)).to.be.true;
+        });
+
+        it('qualifies a failed turn that kept partial output, but not a completed turn that answered', () => {
+            const partial = { content: `Looking at the repo.${serverError}`, segments: [{ type: 'tool', content: '', finished: true }, { type: 'text', content: serverError }] };
+            // The partial work is a finished tool: only a failed turn is re-run on it.
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, partial)).to.be.true;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, partial)).to.be.false;
+        });
+
+        it('does not read the project\'s own output: a tool result with the same words is not the model failing', () => {
+            const toolOutput = {
+                segments: [
+                    { type: 'tool', content: '', result: 'Unexpected server error from the app under test', finished: true },
+                    { type: 'text', content: 'The app returns a 500; I fixed the handler.' },
+                ],
+            };
+            expect(agentTurnHasRetryableServerError(toolOutput)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, toolOutput)).to.be.false;
+        });
+
+        it('never revives a stopped turn or a shared-account failure', () => {
+            const evidence = { content: serverError };
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'cancelled' }, evidence)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'interrupted' }, evidence)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed', preflightFailure: 'sign_in_required' }, evidence)).to.be.false;
+        });
+
+        it('does not retry on another model when the error is the shared account (credits), even on a clean exit', () => {
+            const credits = '**Error:** UnknownError: Insufficient balance. This request is pay-as-you-go, billed to OpenCode Models credits.';
+            const evidence = { content: credits, segments: [{ type: 'text', content: credits }] };
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, evidence)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, evidence)).to.be.false;
+        });
+
+        it('keeps an answer the agent gave after recovering from the error: the turn does not move on', () => {
+            const recovered = { segments: [{ type: 'text', content: serverError.trim() }, { type: 'text', content: 'Done: fixed the bug.' }] };
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, recovered)).to.be.false;
+        });
+
+        it('moves on to big-pickle before the other free models, whatever order the CLI listed them in', () => {
+            const discovered = [
+                opencode('ling-3.0-flash-fin-free'),
+                opencode('mimo-v2.5-free'),
+                opencode('big-pickle'),
+                opencode('nemotron-3.5-lightning-free'),
+                opencode('claude-sonnet-5'),
+            ];
+            const chain = buildAgentModelFallbackChain('opencode', opencode('ling-3.0-flash-fin-free'), discovered);
+            expect(chain.map(model => model.modelId)).to.deep.equal([
+                'opencode/ling-3.0-flash-fin-free',
+                'opencode/big-pickle',
+                'opencode/mimo-v2.5-free',
+                'opencode/nemotron-3.5-lightning-free',
+            ]);
+            const tried = new Set([agentModelKey(opencode('ling-3.0-flash-fin-free'))!]);
+            expect(resolveNextFallbackAgentModel('opencode', opencode('ling-3.0-flash-fin-free'), tried, discovered)?.modelId)
+                .to.equal('opencode/big-pickle');
+        });
     });
 
     describe('model identity and Stop', () => {

@@ -5,7 +5,7 @@
 
 import type { QaapAgentTask, QaapCreateAgentTaskQaiqModel } from './qaap-agent-task';
 import type { QaapAgentModelFallbackReason } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { agentSupportsModelPicker, isFreeAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import { agentSupportsModelPicker, isFreeAgentModel, orderFreeModelsByTrust } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import {
     agentUsesNativeModelCatalog,
     agentUsesSettingsModelCatalog,
@@ -128,7 +128,8 @@ export function buildAgentModelFallbackChain(
     if (current && !isFreeAgentModel(current)) {
         return chain;
     }
-    for (const model of candidates) {
+    // The trusted free model (OpenCode `big-pickle`) is tried before the rest, which keep their catalog order.
+    for (const model of orderFreeModelsByTrust(candidates)) {
         // Confirmed tool-less models can never carry an agent turn — skip them as fallbacks.
         if (qaiqModelSupportsToolCalls(model.modelId) === false || !isFreeAgentModel(model)) {
             continue;
@@ -272,6 +273,35 @@ export function agentTurnHasRetryableToolSupportFailure(
 }
 
 /**
+ * OpenCode's `UnknownError` / "Unexpected server error": its free gateway failing server-side for that model
+ * (Dec 2026: `ling-3.0-flash-fin-free` and `mimo-v2.5-free` answered it in ~8 s). `opencode run` exits 0 after it, so the
+ * text is the only signal. It is the model's route that failed, not the user's account, so the next free model can help.
+ */
+const OPENCODE_SERVER_ERROR = /\bUnknownError\b|\bUnexpected server error\b/i;
+
+/** True when `text` reports OpenCode's server-side model error (see {@link OPENCODE_SERVER_ERROR}). */
+export function isOpencodeServerErrorText(text: string | undefined): boolean {
+    return !!text && OPENCODE_SERVER_ERROR.test(text);
+}
+
+/**
+ * True when the turn's own text carries an OpenCode server-side model error (see {@link OPENCODE_SERVER_ERROR}).
+ * Tool results are not read: a test run that prints the same words is the project's output, not the model's failure.
+ */
+export function agentTurnHasRetryableServerError(
+    agentMessage: QaapAgentModelFallbackEvidence | undefined,
+): boolean {
+    if (!agentMessage) {
+        return false;
+    }
+    const texts = [
+        agentMessage.content,
+        ...(agentMessage.segments ?? []).filter(segment => segment.type === 'text').map(segment => segment.content),
+    ];
+    return texts.some(text => isOpencodeServerErrorText(text));
+}
+
+/**
  * Why a settled turn is being re-run on another model, for the transcript notice: the selected model
  * was reported unavailable, or the turn produced no usable answer for any other reason.
  */
@@ -338,14 +368,22 @@ export function agentTurnQualifiesForModelFallback(
     if (agentTurnHasRetryableToolSupportFailure(agentMessage)) {
         return true;
     }
-    if (task.state !== 'failed') {
-        return false;
-    }
     // An account-level failure (quota, a usage cap, a key the provider refuses) repeats on every model
-    // of the chain: switching model silently would spend or retry on the same account.
+    // of the chain: switching model silently would spend or retry on the same account. It runs before the
+    // server-error shortcut, which would otherwise qualify `UnknownError: Insufficient balance` on a clean exit.
     const failureKind = agentMessage ? detectAgentFailureKind(collectAgentMessageDetails(agentMessage)) : undefined;
     if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind)) {
         return false;
     }
-    return agentTurnHasRetryableEmptyOutput(agentMessage) || agentTurnHasRetryableModelFailure(agentMessage);
+    // A server-side model error that the CLI survived (exit 0): a settled turn with no answer of its own moves on,
+    // whatever state the exit code gave it. A failed turn qualifies below even when it kept partial output.
+    if (agentTurnHasRetryableServerError(agentMessage) && agentTurnHasRetryableEmptyOutput(agentMessage)) {
+        return true;
+    }
+    if (task.state !== 'failed') {
+        return false;
+    }
+    return agentTurnHasRetryableEmptyOutput(agentMessage)
+        || agentTurnHasRetryableModelFailure(agentMessage)
+        || agentTurnHasRetryableServerError(agentMessage);
 }

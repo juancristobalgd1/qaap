@@ -215,7 +215,8 @@ describe('paid model send confirmation', () => {
         globalThis.fetch = (() => new Promise(() => undefined)) as unknown as typeof fetch;
         try {
             const resolved = await resolveSendAgentModel('opencode', coldCwd);
-            expect(resolved.ok && resolved.model?.modelId).to.equal('opencode/beam-free');
+            // The trusted free model, not the first entry of the static list.
+            expect(resolved.ok && resolved.model?.modelId).to.equal('opencode/big-pickle');
             expect(readStoredAgentModelSelection(coldCwd, 'opencode')?.userChosen).to.be.false;
         } finally {
             globalThis.fetch = originalFetch;

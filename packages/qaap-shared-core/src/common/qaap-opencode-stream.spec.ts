@@ -12,6 +12,46 @@ import {
 
 describe('QaapOpencodeStreamAccumulator', () => {
 
+    it('turns a session error event into an **Error:** notice so a turn that only failed reads as unanswered', () => {
+        const acc = new QaapOpencodeStreamAccumulator();
+        acc.push('{"type":"error","timestamp":1,"sessionID":"ses_1","error":{"name":"UnknownError","data":{"message":"Unexpected server error err_ded1d204"}}}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            { type: 'text', content: '**Error:** UnknownError: Unexpected server error err_ded1d204' },
+        ]);
+    });
+
+    it('does not repeat the name when the message carries it, and draws no notice for other errors', () => {
+        const named = new QaapOpencodeStreamAccumulator();
+        named.push('{"type":"error","error":{"name":"UnknownError","data":{"message":"UnknownError: boom"}}}\n');
+        expect(named.getSegments()).to.deep.equal([{ type: 'text', content: '**Error:** UnknownError: boom' }]);
+        const other = new QaapOpencodeStreamAccumulator();
+        other.push('{"type":"error","error":{"name":"APIError","data":{"message":"Rate limited"}}}\n');
+        // Other errors reach the failure card from the raw log, not the reply text.
+        expect(other.getSegments()).to.deep.equal([]);
+    });
+
+    it('keeps the UnknownError name when the message does not carry it, and ignores an empty error', () => {
+        const acc = new QaapOpencodeStreamAccumulator();
+        acc.push('{"type":"error","error":{"name":"UnknownError","data":{"message":"Provider returned error"}}}\n{"type":"error"}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            { type: 'text', content: '**Error:** UnknownError: Provider returned error' },
+        ]);
+    });
+
+    it('keeps an answer given after a recovered session error in its own text segment', () => {
+        const acc = new QaapOpencodeStreamAccumulator();
+        acc.push([
+            '{"type":"text","part":{"type":"text","text":"Looking."}}',
+            '{"type":"error","error":{"name":"UnknownError","data":{"message":"Unexpected server error"}}}',
+            '{"type":"text","part":{"type":"text","text":"Done: fixed the bug."}}',
+        ].join('\n') + '\n');
+        expect(acc.getSegments()).to.deep.equal([
+            { type: 'text', content: 'Looking.' },
+            { type: 'text', content: '**Error:** UnknownError: Unexpected server error' },
+            { type: 'text', content: 'Done: fixed the bug.' },
+        ]);
+    });
+
     it('parses tool_use and text JSON events', () => {
         const acc = new QaapOpencodeStreamAccumulator();
         acc.push([
