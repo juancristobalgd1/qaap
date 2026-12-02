@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { execFile, spawn, spawnSync } from 'child_process';
+import { ChildProcess, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import { signalAgentProcess } from './qaap-agent-process-signal';
 
 /** Result of checking that an OpenCode binary loads the Qaap gate plugin and fires `tool.execute.before`. */
 export interface QaapOpencodeGateProbeVerdict {
@@ -20,11 +21,25 @@ export interface QaapOpencodeGateProbeVerdict {
 }
 
 const PROBE_TIMEOUT_MS = 60_000;
+/** `opencode --version` takes ~2 s on an idle tenant; at turn start the box is busy, and 5 s was not enough. */
+const VERSION_TIMEOUT_MS = 30_000;
+/** The guarded read of the probe file is one `node -e` start-up. */
+const AGENT_READ_TIMEOUT_MS = 30_000;
 const FAILED_VERDICT_TTL_MS = 60_000;
 const VERSION_CACHE_TTL_MS = 5 * 60_000;
 const MAX_PROBE_FILE_BYTES = 64 * 1024;
 /** Sandbox base with a drop: sticky, traversable and writable by others, not listable by others (see verifyAgentBase). */
 const AGENT_PROBE_BASE_MODE = 0o1733;
+/**
+ * Read of the agent-owned probe file, run as the agent: no links, a regular single-link file, capped in size
+ * (argv: file, cap). Exit 0 with the content on stdout, anything else means "nothing usable".
+ */
+const AGENT_READ_PROBE_FILE_SCRIPT = [
+    'const fs=require("fs");let fd;try{',
+    'fd=fs.openSync(process.argv[1],fs.constants.O_RDONLY|fs.constants.O_NONBLOCK|(fs.constants.O_NOFOLLOW||0));',
+    'const s=fs.fstatSync(fd);if(!s.isFile()||s.nlink!==1||s.size>Number(process.argv[2])){process.exit(3)}',
+    'process.stdout.write(fs.readFileSync(fd))}catch{process.exit(2)}',
+].join('');
 
 /** OS identity OpenCode runs as in the task (`resolveAgentSpawnIdentity`). */
 export interface ProbeIdentity {
@@ -98,6 +113,13 @@ export class QaapOpencodeGateProbe {
             running = this.runProbe(key, pluginPath, env, command, drop)
                 .catch(error => ({ ok: false, key, reason: `The gate probe failed (${error instanceof Error ? error.message : String(error)}).` }))
                 .then(verdict => {
+                    // One line per fresh probe in the backend log, so a deploy can be checked without a task log.
+                    const line = `[qaap-tool-gate] OpenCode gate probe ${verdict.ok ? 'ok' : 'failed'} (${key.split('|').slice(0, 2).join(' ')}): ${verdict.reason}`;
+                    if (verdict.ok) {
+                        console.info(line);
+                    } else {
+                        console.warn(line);
+                    }
                     this.verdicts.set(key, { verdict, at: Date.now() });
                     this.inflight.delete(key);
                     return verdict;
@@ -124,14 +146,16 @@ export class QaapOpencodeGateProbe {
     protected async readVersion(command: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<string> {
         const sandbox = this.createSandbox(drop);
         try {
-            return await new Promise<string>((resolve, reject) => {
-                execFile(command, ['--version'], {
-                    env: this.buildVersionEnv(env, sandbox.agentDir),
-                    cwd: path.parse(os.tmpdir()).root,
-                    timeout: 5_000,
-                    ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
-                }, (error, stdout) => error ? reject(error) : resolve(stdout.trim()));
-            });
+            const result = await this.runBounded(command, ['--version'], {
+                env: this.buildVersionEnv(env, sandbox.agentDir),
+                cwd: path.parse(os.tmpdir()).root,
+                timeoutMs: VERSION_TIMEOUT_MS,
+                maxStdoutBytes: 4096,
+            }, drop);
+            if (result.failure || result.code !== 0) {
+                throw new Error(result.failure ?? `exited with ${result.code ?? 'a signal'}`);
+            }
+            return result.stdout.trim();
         } finally {
             await this.removeSandbox(sandbox, drop);
         }
@@ -147,10 +171,10 @@ export class QaapOpencodeGateProbe {
         const probeFile = path.join(sandbox.agentDir, 'probe.log');
         const llm = await this.startFakeProvider();
         try {
-            await this.runChild(command, sandbox.agentDir, this.buildProbeEnv(env, sandbox.agentDir, pluginPath, probeFile, llm.port), drop);
-            const seen = this.readProbeFile(probeFile);
+            const failure = await this.runChild(command, sandbox.agentDir, this.buildProbeEnv(env, sandbox.agentDir, pluginPath, probeFile, llm.port), drop);
+            const seen = await this.readProbeFile(probeFile, drop);
             if (!seen.includes('config')) {
-                return { ok: false, key, reason: 'This OpenCode did not load the Qaap gate plugin.' };
+                return { ok: false, key, reason: `This OpenCode did not load the Qaap gate plugin${failure ? ` (${failure})` : ''}.` };
             }
             if (!seen.some(line => line.startsWith('before:'))) {
                 return { ok: false, key, reason: 'This OpenCode loaded the Qaap gate plugin but never called tool.execute.before.' };
@@ -248,6 +272,11 @@ export class QaapOpencodeGateProbe {
             OPENCODE_DISABLE_CLAUDE_CODE: '1',
             OPENCODE_DISABLE_AUTOUPDATE: '1',
             OPENCODE_DISABLE_MODELS_FETCH: '1',
+            // OpenCode installs `@opencode-ai/plugin` into every writable config dir and loads plugins only after that
+            // install settles. Behind the tenant egress proxy it hangs or fails after ~70 s (past PROBE_TIMEOUT_MS) in
+            // the throw-away config dir; offline it fails at once. The probe does not need it: the gate plugin is
+            // standalone and the fake provider's SDK ships inside OpenCode.
+            npm_config_offline: 'true',
             QAAP_GATE_PROBE_FILE: probeFile,
             OPENCODE_CONFIG_CONTENT: JSON.stringify({
                 plugin: [pathToFileURL(pluginPath).toString()],
@@ -264,22 +293,107 @@ export class QaapOpencodeGateProbe {
         };
     }
 
-    protected runChild(command: string, cwd: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<void> {
-        return new Promise<void>(resolve => {
-            const child = spawn(command, ['run', '--format', 'json', '-m', 'qaapprobe/probe', 'probe'], {
-                cwd, env, stdio: 'ignore', ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
+    /**
+     * The spawn of the probe run. With a drop OpenCode starts in `/` and a shell running as the agent enters `cwd`:
+     * the child chdirs before it drops to the agent uid (libuv order), and a tenant root without CAP_DAC_OVERRIDE
+     * cannot enter the agent's 0700 directory, which made every probe die with EACCES before OpenCode ran.
+     */
+    protected buildProbeSpawn(command: string, cwd: string, drop?: { uid: number; gid: number }): { file: string; args: string[]; cwd: string } {
+        const args = ['run', '--format', 'json', '-m', 'qaapprobe/probe', 'probe'];
+        if (!drop) {
+            return { file: command, args, cwd };
+        }
+        return { file: '/bin/sh', args: ['-c', 'cd -- "$1" && shift && exec "$@"', 'qaap-oc-probe', cwd, command, ...args], cwd: path.parse(cwd).root };
+    }
+
+    /** Runs the probe child to completion; returns why it did not run cleanly (spawn error, timeout), if it did not. */
+    protected async runChild(command: string, cwd: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<string | undefined> {
+        const spec = this.buildProbeSpawn(command, cwd, drop);
+        return (await this.runBounded(spec.file, spec.args, { env, cwd: spec.cwd, timeoutMs: PROBE_TIMEOUT_MS }, drop)).failure;
+    }
+
+    /**
+     * Every child of the probe goes through here. It resolves only once the child exited (or never started), so the
+     * sandbox is never removed under a running OpenCode. A timeout kills it as the agent when this process may not:
+     * a tenant root has no CAP_KILL, and Node's own `timeout` option then fails with `kill EPERM` and leaves it running.
+     */
+    protected runBounded(file: string, args: string[], options: {
+        readonly env: NodeJS.ProcessEnv;
+        readonly cwd: string;
+        readonly timeoutMs: number;
+        readonly maxStdoutBytes?: number;
+    }, drop?: { uid: number; gid: number }): Promise<{ code?: number; stdout: string; failure?: string }> {
+        return new Promise(resolve => {
+            let failure: string | undefined;
+            let stdout = '';
+            let child: ChildProcess;
+            try {
+                child = spawn(file, args, {
+                    cwd: options.cwd, env: options.env, stdio: ['ignore', options.maxStdoutBytes ? 'pipe' : 'ignore', 'ignore'],
+                    ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
+                });
+            } catch (error) {
+                resolve({ stdout, failure: `could not start: ${error instanceof Error ? error.message : String(error)}` });
+                return;
+            }
+            child.stdout?.setEncoding('utf8');
+            child.stdout?.on('data', (chunk: string) => {
+                if (stdout.length + chunk.length > (options.maxStdoutBytes ?? 0)) {
+                    failure ??= 'printed too much';
+                    this.killChild(child, drop);
+                    return;
+                }
+                stdout += chunk;
             });
-            const timer = setTimeout(() => child.kill('SIGKILL'), PROBE_TIMEOUT_MS);
-            child.once('exit', () => { clearTimeout(timer); resolve(); });
-            child.once('error', () => { clearTimeout(timer); resolve(); });
+            const timer = setTimeout(() => {
+                failure ??= `timed out after ${options.timeoutMs / 1000} s`;
+                this.killChild(child, drop);
+            }, options.timeoutMs);
+            let settled = false;
+            const finish = (exitCode: number | null): void => { // eslint-disable-line no-null/no-null
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    child.stdout?.destroy();
+                    resolve({ code: exitCode ?? undefined, stdout, failure });
+                }
+            };
+            child.once('close', code => finish(code));
+            // A grandchild holding stdout open must not keep the probe waiting once the child itself is gone.
+            child.once('exit', code => setTimeout(() => finish(code), 1_000).unref?.());
+            child.once('error', error => {
+                // A failed kill also lands here; only a failed spawn ends the run (the child never started).
+                if (child.pid === undefined) {
+                    clearTimeout(timer);
+                    resolve({ stdout, failure: `could not start: ${error.message}` });
+                }
+            });
         });
+    }
+
+    /** SIGKILL for a probe child; on EPERM (a tenant root has no CAP_KILL) the signal is relayed as the agent uid. */
+    protected killChild(child: ChildProcess, drop?: { uid: number; gid: number }): void {
+        if (child.pid === undefined || typeof child.exitCode === 'number' || typeof child.signalCode === 'string') {
+            return;
+        }
+        if (!drop) {
+            child.kill('SIGKILL');
+            return;
+        }
+        if (signalAgentProcess(child.pid, 'SIGKILL', drop) === 'failed') {
+            console.warn(`[qaap-tool-gate] could not kill the OpenCode probe child pid=${child.pid}`);
+        }
     }
 
     /**
      * The agent owns the file, so it is read like Codex reads agent-owned files: without following links,
-     * only if it is a regular single-link file, capped in size.
+     * only if it is a regular single-link file, capped in size. With a drop a child running as the agent reads it:
+     * a tenant root without CAP_DAC_OVERRIDE cannot enter the agent's 0700 directory.
      */
-    protected readProbeFile(file: string): string[] {
+    protected async readProbeFile(file: string, drop?: { uid: number; gid: number }): Promise<string[]> {
+        if (drop) {
+            return this.readProbeFileAsAgent(file, drop);
+        }
         let fd: number | undefined;
         try {
             fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0));
@@ -295,6 +409,17 @@ export class QaapOpencodeGateProbe {
                 fs.closeSync(fd);
             }
         }
+    }
+
+    /** Same guarded read as {@link readProbeFile}, in a child running as the agent; overridable for tests. */
+    protected async readProbeFileAsAgent(file: string, drop: { uid: number; gid: number }): Promise<string[]> {
+        const result = await this.runBounded(process.execPath, ['-e', AGENT_READ_PROBE_FILE_SCRIPT, file, String(MAX_PROBE_FILE_BYTES)], {
+            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+            cwd: path.parse(os.tmpdir()).root,
+            timeoutMs: AGENT_READ_TIMEOUT_MS,
+            maxStdoutBytes: MAX_PROBE_FILE_BYTES,
+        }, drop);
+        return result.code === 0 && !result.failure ? result.stdout.split('\n') : [];
     }
 
     /**
