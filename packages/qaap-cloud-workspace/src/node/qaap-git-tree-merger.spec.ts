@@ -8,14 +8,20 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { QaapGitRunResult } from './qaap-agent-conversation-store-git';
-import { QaapGitTreeMerger, type QaapGitTreeMergeResult, type QaapGitTreeMergeRunner } from './qaap-git-tree-merger';
+import type { QaapGitBufferRunResult, QaapGitRunResult } from './qaap-agent-conversation-store-git';
+import { QaapGitTreeMerger, type QaapGitTreeMergeBufferRunner, type QaapGitTreeMergeResult, type QaapGitTreeMergeRunner } from './qaap-git-tree-merger';
 
 const ID = ['-c', 'user.email=t@qaap.local', '-c', 'user.name=t', '-c', 'core.hooksPath=/dev/null'];
 
 const realGit: QaapGitTreeMergeRunner = (cwd, args, env, _timeoutMs, input) => {
     const result = spawnSync('git', [...ID, ...args], { cwd, env: { ...process.env, ...env }, input, encoding: 'utf8' });
     return Promise.resolve<QaapGitRunResult>({ status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' });
+};
+
+/** The same git, stdout as bytes (what `mutatingGitBuffer` returns). */
+const realGitBuffer: QaapGitTreeMergeBufferRunner = (cwd, args, env) => {
+    const result = spawnSync('git', [...ID, ...args], { cwd, env: { ...process.env, ...env } });
+    return Promise.resolve<QaapGitBufferRunResult>({ status: result.status, stdout: result.stdout ?? Buffer.alloc(0), stderr: result.stderr?.toString('utf8') ?? '' });
 };
 
 /** A git that predates `merge-tree --merge-base` (< 2.40), whatever git runs the spec. */
@@ -36,7 +42,7 @@ describe('QaapGitTreeMerger', function (): void {
         }
         return result.stdout.trim();
     };
-    const write = (file: string, content: string, mode?: number): void => {
+    const write = (file: string, content: string | Buffer, mode?: number): void => {
         fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
         fs.writeFileSync(path.join(repo, file), content);
         if (mode !== undefined) {
@@ -77,9 +83,9 @@ describe('QaapGitTreeMerger', function (): void {
 
     /** The fallback result, and (when this git has `--merge-base`) the native one, which must agree. */
     async function bothWays(shape: { base: string; ours: string; theirs: string }): Promise<QaapGitTreeMergeResult> {
-        const fallback = await new OldGitTreeMerger(realGit).merge(repo, shape.base, shape.ours, shape.theirs);
+        const fallback = await new OldGitTreeMerger(realGit, realGitBuffer).merge(repo, shape.base, shape.ours, shape.theirs);
         if (gitSupportsMergeBase()) {
-            const native = await new QaapGitTreeMerger(realGit).merge(repo, shape.base, shape.ours, shape.theirs);
+            const native = await new QaapGitTreeMerger(realGit, realGitBuffer).merge(repo, shape.base, shape.ours, shape.theirs);
             expect(fallback.kind, 'fallback and merge-tree agree on conflict or not').to.equal(native.kind);
             if (native.kind === 'merged' && fallback.kind === 'merged') {
                 expect(fallback.tree, 'same merged tree').to.equal(native.tree);
@@ -112,6 +118,20 @@ describe('QaapGitTreeMerger', function (): void {
         ));
         expect(result.kind).to.equal('merged');
         expect(git('show', `${(result as { tree: string }).tree}:f.txt`)).to.equal(`ours\n${lines(2, 3, 4, 5, 6, 7, 8, 9)}theirs`);
+    });
+
+    it('merges a Latin-1 (not UTF-8) text file edited at both ends, to the tree merge-tree writes', async () => {
+        const latin1 = (text: string): Buffer => Buffer.from(text, 'latin1');
+        const body = ['primera línea', 'café', 'señal', 'niño', 'año', 'canción', 'corazón', 'último', 'adiós', 'fin'];
+        const result = await bothWays(scenario(
+            () => write('latin1.txt', latin1(`${body.join('\n')}\n`)),
+            () => write('latin1.txt', latin1(`PRIMERA línea de él\n${body.slice(1).join('\n')}\n`)),
+            () => write('latin1.txt', latin1(`${body.slice(0, -1).join('\n')}\nfin, así acaba\n`)),
+        ));
+        expect(result.kind).to.equal('merged');
+        const tree = (result as { tree: string }).tree;
+        const merged = spawnSync('git', ['cat-file', 'blob', `${tree}:latin1.txt`], { cwd: repo });
+        expect(merged.stdout.toString('latin1')).to.equal(`PRIMERA línea de él\n${body.slice(1, -1).join('\n')}\nfin, así acaba\n`);
     });
 
     it('reports a conflict when both sides change the same lines, naming the file', async () => {
@@ -174,7 +194,7 @@ describe('QaapGitTreeMerger', function (): void {
         write('dirty.txt', 'uncommitted\n');
         git('add', 'dirty.txt');
         const before = { status: git('status', '--porcelain'), index: git('ls-files', '--stage'), head: git('rev-parse', 'HEAD') };
-        await new OldGitTreeMerger(realGit).merge(repo, shape.base, shape.ours, shape.theirs);
+        await new OldGitTreeMerger(realGit, realGitBuffer).merge(repo, shape.base, shape.ours, shape.theirs);
         expect({ status: git('status', '--porcelain'), index: git('ls-files', '--stage'), head: git('rev-parse', 'HEAD') }).to.deep.equal(before);
         expect(fs.readdirSync(path.join(repo, '.git')).filter(name => name.startsWith('qaap-merge-'))).to.deep.equal([]);
     });
@@ -202,7 +222,7 @@ describe('QaapGitTreeMerger', function (): void {
         it('probes once on a git without --merge-base and merges through the index from then on', async () => {
             const { base, ours, theirs } = shape();
             const calls: string[][] = [];
-            const merger = new QaapGitTreeMerger(oldGitRunner(calls));
+            const merger = new QaapGitTreeMerger(oldGitRunner(calls), realGitBuffer);
             const first = await merger.merge(repo, base, ours, theirs);
             const second = await merger.merge(repo, base, ours, theirs);
             expect(first.kind).to.equal('merged');
@@ -222,7 +242,7 @@ describe('QaapGitTreeMerger', function (): void {
                 }
                 return oldGitRunner(calls)(cwd, args, env, timeout, input);
             };
-            const merger = new QaapGitTreeMerger(runner);
+            const merger = new QaapGitTreeMerger(runner, realGitBuffer);
             expect((await merger.merge(repo, base, ours, theirs)).kind).to.equal('merged');
             const callsAfterFirst = calls.length;
             expect((await merger.merge(repo, base, ours, theirs)).kind).to.equal('merged');
@@ -238,7 +258,7 @@ describe('QaapGitTreeMerger', function (): void {
             const merger = new QaapGitTreeMerger((cwd, args, env, timeout, input) => {
                 seen.push(args);
                 return realGit(cwd, args, env, timeout, input);
-            });
+            }, realGitBuffer);
             expect((await merger.merge(repo, base, ours, theirs)).kind).to.equal('merged');
             expect(seen.some(args => args[0] === 'merge-tree' && args.includes('--write-tree'))).to.equal(true);
             expect(seen.some(args => args[0] === 'read-tree')).to.equal(false);
@@ -249,7 +269,7 @@ describe('QaapGitTreeMerger', function (): void {
             let failing = true;
             const merger = new QaapGitTreeMerger((cwd, args, env, timeout, input) => failing && args[0] === 'merge-tree'
                 ? Promise.resolve({ status: null, stdout: '', stderr: 'spawn failed' })
-                : realGit(cwd, args, env, timeout, input));
+                : realGit(cwd, args, env, timeout, input), realGitBuffer);
             expect((await merger.merge(repo, base, ours, theirs)).kind).to.equal('merged');
             failing = false;
             expect((await merger.merge(repo, base, ours, theirs)).kind).to.equal('merged');

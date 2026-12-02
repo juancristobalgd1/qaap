@@ -1112,7 +1112,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /** Three-way tree merges that also work on git < 2.40 (no `merge-tree --merge-base`); the support probe is cached. */
-    protected readonly treeMerger = new QaapGitTreeMerger((cwd, args, env, timeoutMs, input) => this.store.mutatingGit(cwd, args, env, timeoutMs, input));
+    protected readonly treeMerger = new QaapGitTreeMerger(
+        (cwd, args, env, timeoutMs, input) => this.store.mutatingGit(cwd, args, env, timeoutMs, input),
+        (cwd, args, env, timeoutMs) => this.store.mutatingGitBuffer(cwd, args, timeoutMs, env),
+    );
 
     /** Git in the project checkout, as the tenant (the store's hardened runner). */
     protected git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<QaapGitRunResult> {

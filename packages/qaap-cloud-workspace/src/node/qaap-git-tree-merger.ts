@@ -6,10 +6,16 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type { QaapGitRunResult } from './qaap-agent-conversation-store-git';
+import type { QaapGitBufferRunResult, QaapGitRunResult } from './qaap-agent-conversation-store-git';
 
 /** The store's hardened git runner (`QaapAgentConversationStore.mutatingGit`): tenant-wrapped, env and stdin aware. */
 export type QaapGitTreeMergeRunner = (cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number, input?: string | Buffer) => Promise<QaapGitRunResult>;
+
+/**
+ * Like {@link QaapGitTreeMergeRunner} with stdout as the exact bytes git wrote (`QaapAgentConversationStore.mutatingGitBuffer`,
+ * argument order adapted by the caller). A patch carries file content, which is not necessarily UTF-8.
+ */
+export type QaapGitTreeMergeBufferRunner = (cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<QaapGitBufferRunResult>;
 
 /** The outcome of a three-way merge of trees: the merged tree, or the paths that could not be merged. */
 export type QaapGitTreeMergeResult =
@@ -42,7 +48,7 @@ export class QaapGitTreeMerger {
     /** Whether the git that runs here understands `merge-tree --merge-base`; undefined until probed. */
     protected mergeBaseSupport: boolean | undefined;
 
-    constructor(protected readonly run: QaapGitTreeMergeRunner) { }
+    constructor(protected readonly run: QaapGitTreeMergeRunner, protected readonly runBuffer: QaapGitTreeMergeBufferRunner) { }
 
     async merge(cwd: string, base: string, ours: string, theirs: string): Promise<QaapGitTreeMergeResult> {
         if (await this.supportsMergeBase(cwd)) {
@@ -206,9 +212,10 @@ export class QaapGitTreeMerger {
      */
     protected async mergeContent(cwd: string, file: string, base: string, ours: string, baseEntry: UnmergedEntry, theirsEntry: UnmergedEntry,
         indexFile: string): Promise<string | undefined> {
-        const diff = await this.run(cwd, ['--literal-pathspecs', 'diff-tree', '-p', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', '--binary',
+        // Bytes, not a string: decoding a Latin-1 line as UTF-8 would put U+FFFD in the patch and `apply` would not fit it.
+        const diff = await this.runBuffer(cwd, ['--literal-pathspecs', 'diff-tree', '-p', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', '--binary',
             '--src-prefix=a/', '--dst-prefix=b/', base, ours, '--', file]);
-        if (diff.status !== 0 || !diff.stdout) {
+        if (diff.status !== 0 || diff.stdout.length === 0) {
             throw new Error(`git diff-tree failed: ${(diff.stderr || 'empty patch').trim().slice(0, 300)}`);
         }
         const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile };
