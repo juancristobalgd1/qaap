@@ -5,7 +5,6 @@
 
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { Disposable } from '@theia/core/lib/common/disposable';
-import { injectable } from '@theia/core/shared/inversify';
 import { QaapUserMcpClient } from '../common/qaap-user-mcp-client';
 import type { QaapUserMcpServerView, QaapUserMcpStatusEvent } from '../common/qaap-user-mcp-protocol';
 
@@ -19,7 +18,6 @@ import type { QaapUserMcpServerView, QaapUserMcpStatusEvent } from '../common/qa
  * - {@link retainLive} subscribes to the gateway's status events while someone shows the list, and refreshes
  *   when an event names a server the copy does not know (added from another tab).
  */
-@injectable()
 export class QaapUserMcpService {
 
     /** The instance the app uses; plain UI classes reach the list through it. */
