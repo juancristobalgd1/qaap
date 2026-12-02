@@ -107,8 +107,28 @@ export function mountTranscriptExecutionHeaderExtracted(ctx: MobileProjectsExecu
     return { back, tabStrip };
 }
 
+/**
+ * `true` while the classic desktop IDE is the foreground surface. The IDE owns its Browser (the
+ * mini-browser widget in its own tabs), so a restored Work Hub Preview must not paint over it.
+ */
+function isClassicIdeForegroundExtracted(): boolean {
+    return !matchesMobileOneColumnLayout() && peekPreferDesktopIde();
+}
+
 export function restoreActiveExecutionSurfaceExtracted(ctx: MobileProjectsExecutionSurfaceTabsUiContext, project: MobileProjectEntry,
     summary?: QaapAgentConversationSummaryDTO,): void {
+    const openSidebar = ctx.host.executionSurfaceSidebar;
+    if (isClassicIdeForegroundExtracted()
+        && ctx.executionSurfaceTabForProject(project) === 'preview'
+        && (!openSidebar || openSidebar.element.classList.contains('qaap-mod-docked'))) {
+        // The Browser tab was selected while the Work Hub was in front (or on a hidden twin of this
+        // panel, like the IDE chat view). Nothing asked for it here: no drawer is open, or the one
+        // that is was docked in the Work Hub right panel, which does not exist in the IDE. Opening it
+        // would mount a body-level modal drawer that covers the whole IDE, i.e. "the switch opened
+        // the browser maximized". Show Chat instead; the IDE has its own Browser tab.
+        ctx.dismissExecutionSurfaceSidebar();
+        ctx.setExecutionSurfaceTab(project, 'messages');
+    }
     // 'review' (Changes) stays its own tab; it mounts the files surface in Changes mode.
     const activeTab = ctx.executionSurfaceTabForProject(project);
     ctx.showOnlyExecutionSurfaceTab(activeTab);

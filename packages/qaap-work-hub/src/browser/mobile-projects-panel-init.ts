@@ -129,6 +129,12 @@ export function onBootstrapPreviewOpenedHandler(self: MobileProjectsPanelContext
     if (!self.visible || !self.agentsHubShellActive) {
         return;
     }
+    // In the classic IDE the preview widget is on screen in the IDE's own tabs, so there is nothing
+    // to mirror. Selecting the Preview tab here would mount a modal drawer over the whole IDE
+    // (the IDE has no right panel to dock it in) and "open the browser maximized".
+    if (!matchesMobileOneColumnLayout() && peekPreferDesktopIde()) {
+        return;
+    }
     const detail = (event as CustomEvent<{ userInitiated?: boolean }>).detail;
     // Explicit false = agent/auto path. Missing detail = legacy user focusPreview.
     if (detail?.userInitiated === false) {
