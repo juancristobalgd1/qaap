@@ -802,6 +802,123 @@ describe('QaapUserMcpGateway', function (): void {
         });
     });
 
+    describe('concurrent starts and disconnects (Codex review of #635)', () => {
+        interface GatewayInternals {
+            entries: Map<string, { connection?: unknown; generation?: number }>;
+            startConnection: (...args: unknown[]) => unknown;
+        }
+        const internals = (gateway: QaapUserMcpGateway): GatewayInternals => gateway as unknown as GatewayInternals;
+        const countStarts = (gateway: QaapUserMcpGateway): (() => number) => {
+            let starts = 0;
+            const target = internals(gateway);
+            const original = target.startConnection.bind(gateway);
+            target.startConnection = (...args: unknown[]) => {
+                starts++;
+                return original(...args);
+            };
+            return () => starts;
+        };
+        const liveConnection = (gateway: QaapUserMcpGateway, owner: string, id: string): unknown =>
+            internals(gateway).entries.get(`${owner}\n${id}`)?.connection;
+
+        it('two concurrent non-interactive starts of one server share a single connection and a single refresh', async () => {
+            const server = addServer();
+            const first = gatewayWith();
+            await signIn(first, 'alice', server.id);
+            await first.dispose();
+            // A restart with an expired access token: every connection that starts would refresh the same rotating token.
+            fake.expireAccessTokens();
+            fake.tokenDelayMs = 120;
+
+            const second = gatewayWith({}, { registry: registryAt() });
+            const starts = countStarts(second);
+            const statuses = await Promise.all([1, 2, 3].map(() => second.ensureConnected('alice', server.id)));
+            expect(statuses.map(status => status.state)).to.deep.equal(['connected', 'connected', 'connected']);
+            expect(starts()).to.equal(1);
+            expect(fake.grants.refresh_token).to.equal(1);
+            expect(fake.refreshFailures).to.deep.equal([]);
+            // The stored credentials survived: a later start still signs in by itself.
+            expect(await gatewayWith().ensureConnected('alice', server.id)).to.include({ state: 'connected' });
+        });
+
+        it('a Connect and a non-interactive start racing for one server also share one attempt', async () => {
+            const server = addServer();
+            const first = gatewayWith();
+            await signIn(first, 'alice', server.id);
+            await first.dispose();
+
+            const second = gatewayWith({}, { registry: registryAt() });
+            const starts = countStarts(second);
+            const [ensured, connected] = await Promise.all([second.ensureConnected('alice', server.id), second.connect('alice', server.id)]);
+            expect(ensured.state).to.equal('connected');
+            expect(connected.kind).to.equal('connected');
+            expect(starts()).to.equal(1);
+            expect(fake.authorizeRequests).to.have.length(1);
+        });
+
+        it('a Disconnect with sign-out that arrives while a Connect is still closing the previous connection leaves no connection and no credentials', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            await signIn(gateway, 'alice', server.id);
+            // A stopped connection that takes a while to close, so the Connect is queued behind it.
+            const stale = liveConnection(gateway, 'alice', server.id) as { stop(): Promise<void> };
+            await stale.stop();
+            const realStop = stale.stop.bind(stale);
+            stale.stop = async () => {
+                await new Promise(resolve => setTimeout(resolve, 80));
+                await realStop();
+            };
+            const registrationsBefore = fake.registrations.length;
+            const authorizationsBefore = fake.authorizeRequests.length;
+
+            const connecting = gateway.connect('alice', server.id);
+            const signingOut = gateway.disconnect('alice', server.id, { signOut: true });
+            const [result] = await Promise.all([connecting, signingOut]);
+
+            expect(result.kind).to.equal('unavailable');
+            expect(liveConnection(gateway, 'alice', server.id)).to.equal(undefined);
+            expect(rawRows('SELECT 1 FROM user_mcp_oauth')).to.deep.equal([]);
+            expect(fake.registrations).to.have.length(registrationsBefore);
+            expect(fake.authorizeRequests).to.have.length(authorizationsBefore);
+            expect((await gateway.status('alice', server.id)).state).to.equal('needs-sign-in');
+            // Nothing is left half-started: a new Connect begins a fresh sign-in.
+            expect((await gateway.connect('alice', server.id)).kind).to.equal('authorization');
+        });
+
+        it('a Disconnect with sign-out that arrives while a non-interactive start is queued cancels it', async () => {
+            const server = addServer();
+            const first = gatewayWith();
+            await signIn(first, 'alice', server.id);
+            await first.dispose();
+
+            const requestsBefore = fake.mcpRequests;
+            const second = gatewayWith({}, { registry: registryAt() });
+            const ensuring = second.ensureConnected('alice', server.id);
+            const signingOut = second.disconnect('alice', server.id, { signOut: true });
+            const [status] = await Promise.all([ensuring, signingOut]);
+
+            expect(status.state).not.to.equal('connected');
+            expect(liveConnection(second, 'alice', server.id)).to.equal(undefined);
+            expect(rawRows('SELECT 1 FROM user_mcp_oauth')).to.deep.equal([]);
+            expect(fake.mcpRequests).to.equal(requestsBefore);
+            expect((await second.status('alice', server.id)).state).to.equal('needs-sign-in');
+        });
+
+        it('a Disconnect (without sign-out) cancels a queued start as well, and a later start works normally', async () => {
+            const server = addServer();
+            const first = gatewayWith();
+            await signIn(first, 'alice', server.id);
+            await first.dispose();
+
+            const second = gatewayWith({}, { registry: registryAt() });
+            const ensuring = second.ensureConnected('alice', server.id);
+            const disconnecting = second.disconnect('alice', server.id);
+            await Promise.all([ensuring, disconnecting]);
+            expect(liveConnection(second, 'alice', server.id)).to.equal(undefined);
+            expect((await second.ensureConnected('alice', server.id)).state).to.equal('connected');
+        });
+    });
+
     it('status helpers: safeDetail drops URL queries and control characters', () => {
         const detail: QaapUserMcpStatus['detail'] = QaapUserMcpGateway.safeDetail('Error on MCP startup: fetch https://example.com/mcp?api_key=s3cret&x=1\u0000\nfailed');
         expect(detail).to.equal('Error on MCP startup: fetch https://example.com/mcp failed');

@@ -103,8 +103,17 @@ interface GatewayEntry {
     starting?: Promise<void>;
     /** Whether the in-flight start is the user's Connect (it may still produce an authorization URL). */
     startInteractive?: boolean;
-    /** The Connect that is beginning right now; a concurrent Connect shares it instead of starting a second flow. */
-    beginning?: Promise<QaapUserMcpConnectResult>;
+    /**
+     * The start that is being PREPARED right now (stale connection closing, credentials being checked), before any
+     * connection exists. It is published synchronously, before the first `await`, and every other start joins it, so
+     * two callers can never each create a connection for one server (and refresh one rotating token twice).
+     */
+    launching?: { readonly interactive: boolean; readonly done: Promise<void>; readonly result?: Promise<QaapUserMcpConnectResult> };
+    /**
+     * Attempt counter. Disconnect, sign-out and removal increment it; a start that was prepared before that sees a
+     * different value after each of its awaits and gives up before it creates a connection or a key store.
+     */
+    generation: number;
     /** This connection's own credential store, revoked before the connection closes (see {@link QaapUserMcpKeyStore.revoke}). */
     keyStore?: QaapUserMcpKeyStore;
     /** The server was removed while a call was in flight: nothing may start on this entry any more. */
@@ -232,42 +241,68 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
      */
     async connect(ownerLogin: string, id: string): Promise<QaapUserMcpConnectResult> {
         const owner = this.owner(ownerLogin);
-        const server = this.load(owner, id);
+        let server = this.load(owner, id);
         const blocked = this.refusal(server);
         if (blocked) {
             return { kind: 'unavailable', status: blocked };
         }
         const entry = this.entryFor(owner, server);
-        entry.lastUsed = this.now();
-        if (entry.connection?.isRunning()) {
-            return { kind: 'connected', status: await this.statusOf(owner, server) };
-        }
-        const pendingUrl = entry.capture?.authorizationUrl;
-        if (pendingUrl && entry.pending && entry.pending.expiresAt > this.now() && entry.starting) {
-            return { kind: 'authorization', authorizationUrl: pendingUrl, expiresAt: entry.pending.expiresAt, status: await this.statusOf(owner, server) };
-        }
-        if (entry.starting && entry.startInteractive && entry.connection && entry.capture) {
-            // A second Connect while the first has not produced its URL yet: join it, never cancel it.
-            return this.interactiveOutcome(entry, server, entry.connection, entry.capture, entry.starting);
+        let joinedSilentStart = false;
+        for (;;) {
+            entry.lastUsed = this.now();
+            if (entry.connection?.isRunning()) {
+                return { kind: 'connected', status: await this.statusOf(owner, server) };
+            }
+            const pendingUrl = entry.capture?.authorizationUrl;
+            if (pendingUrl && entry.pending && entry.pending.expiresAt > this.now() && entry.starting) {
+                return { kind: 'authorization', authorizationUrl: pendingUrl, expiresAt: entry.pending.expiresAt, status: await this.statusOf(owner, server) };
+            }
+            if (entry.launching?.interactive && entry.launching.result) {
+                // A second Connect while the first is still being prepared: share it, never start another flow.
+                return entry.launching.result;
+            }
+            if (entry.launching) {
+                // A silent start is being prepared: let it publish its connection first.
+                await entry.launching.done;
+            } else if (entry.starting && entry.startInteractive && entry.connection && entry.capture) {
+                // A second Connect while the first has not produced its URL yet: join it, never cancel it.
+                return this.interactiveOutcome(entry, server, entry.connection, entry.capture, entry.starting);
+            } else if (entry.starting && !joinedSilentStart) {
+                // A healthy silent start (restore, agent) is not cancelled by a click: wait for it, then decide.
+                joinedSilentStart = true;
+                await Promise.race([entry.starting.catch(() => undefined), this.timeout()]);
+            } else {
+                break;
+            }
+            // Whatever happened while waiting (disconnect, edit, removal) is judged on fresh state.
+            server = this.load(owner, id);
+            if (this.entries.get(this.key(owner, id)) !== entry || this.refusal(server)) {
+                return this.connect(owner, id);
+            }
         }
         if (this.strict && !isQaapUserMcpCallbackPublic(this.callbackUrl)) {
             // The provider would redirect the authorization code to a loopback address: never start such a sign-in.
             return { kind: 'unavailable', status: this.attention(server, QaapUserMcpStatusDetail.CALLBACK_NOT_PUBLIC) };
         }
-        if (!entry.beginning) {
-            const beginning = this.beginInteractive(entry, server).finally(() => {
-                if (entry.beginning === beginning) {
-                    entry.beginning = undefined;
-                }
-            });
-            entry.beginning = beginning;
-        }
-        return entry.beginning;
+        // Published before anything is awaited: from here on every other start joins this one.
+        const result = this.beginInteractive(entry, server, entry.generation);
+        const launching = { interactive: true, result, done: result.then(() => undefined, () => undefined) };
+        entry.launching = launching;
+        void launching.done.then(() => {
+            if (entry.launching === launching) {
+                entry.launching = undefined;
+            }
+        });
+        return result;
     }
 
-    protected async beginInteractive(entry: GatewayEntry, server: QaapUserMcpServer): Promise<QaapUserMcpConnectResult> {
+    protected async beginInteractive(entry: GatewayEntry, server: QaapUserMcpServer, generation: number): Promise<QaapUserMcpConnectResult> {
         // A stale attempt (expired sign-in, failed start) is cancelled before the new one starts.
         await this.closeConnection(entry);
+        if (this.launchCancelled(entry, generation)) {
+            // A Disconnect, sign-out or removal came in while the old connection was closing: this Connect is void.
+            return { kind: 'unavailable', status: await this.statusOf(entry.owner, server) };
+        }
         entry.closedForIdle = false;
         entry.signInExpired = false;
 
@@ -323,20 +358,51 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
             // The user is signing in: never start a second flow next to it.
             return this.statusOf(owner, server);
         }
-        if (!entry.starting) {
-            if (server.oauth && !await this.hasUsableTokens(owner, server)) {
-                return this.statusOf(owner, server);
+        if (!entry.launching && !entry.starting) {
+            // Published before anything is awaited: every concurrent caller joins this one attempt.
+            const launching = { interactive: false, done: this.launchSilently(entry, server, entry.generation) };
+            entry.launching = launching;
+            void launching.done.then(() => {
+                if (entry.launching === launching) {
+                    entry.launching = undefined;
+                }
+            });
+        }
+        await Promise.race([
+            (async () => {
+                await entry.launching?.done;
+                await entry.starting?.catch(() => undefined);
+            })(),
+            this.timeout(),
+        ]);
+        return this.statusOf(owner, server);
+    }
+
+    /** Prepares and starts a silent connection. Never rejects; gives up whenever the attempt was invalidated meanwhile. */
+    protected async launchSilently(entry: GatewayEntry, server: QaapUserMcpServer, generation: number): Promise<void> {
+        try {
+            if (server.oauth && !await this.hasUsableTokens(entry.owner, server)) {
+                return;
             }
-            if (entry.lastFailureAt !== undefined && this.now() - entry.lastFailureAt < FAILURE_BACKOFF_MS) {
-                return this.statusOf(owner, server);
+            if (this.launchCancelled(entry, generation)
+                || (entry.lastFailureAt !== undefined && this.now() - entry.lastFailureAt < FAILURE_BACKOFF_MS)) {
+                return;
             }
             await this.closeConnection(entry);
+            if (this.launchCancelled(entry, generation)) {
+                return;
+            }
             entry.closedForIdle = false;
             entry.signInExpired = false;
             this.startConnection(entry, server, false);
+        } catch (error) {
+            console.warn(`[qaap-user-mcp] could not start server ${entry.id}: ${QaapUserMcpGateway.describeError(error)}`);
         }
-        await Promise.race([entry.starting?.catch(() => undefined), this.timeout()]);
-        return this.statusOf(owner, server);
+    }
+
+    /** Whether the attempt that read `generation` was invalidated (disconnect, sign-out, removal, edit, shutdown). */
+    protected launchCancelled(entry: GatewayEntry, generation: number): boolean {
+        return this.disposed || !!entry.removed || entry.generation !== generation || this.entries.get(this.key(entry.owner, entry.id)) !== entry;
     }
 
     /** Stops the session and any pending sign-in; `signOut` also deletes the stored OAuth credentials. */
@@ -345,6 +411,8 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         const server = this.load(owner, id);
         const entry = this.entries.get(this.key(owner, id));
         if (entry) {
+            // First, synchronously: a start that is still being prepared must not create a connection afterwards.
+            entry.generation++;
             entry.pending = undefined;
             entry.signInExpired = false;
             entry.lastFailureAt = undefined;
@@ -366,6 +434,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         if (entry) {
             this.entries.delete(this.key(owner, id));
             entry.removed = true;
+            entry.generation++;
             entry.pending = undefined;
             await this.closeConnection(entry);
         }
@@ -534,7 +603,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
             entry = undefined;
         }
         if (!entry) {
-            entry = { owner, id: server.id, fingerprint, lastUsed: this.now(), inFlight: 0 };
+            entry = { owner, id: server.id, fingerprint, lastUsed: this.now(), inFlight: 0, generation: 0 };
             this.entries.set(key, entry);
         }
         return entry;
@@ -547,6 +616,10 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
     } {
         if (entry.removed) {
             throw new QaapUserMcpRegistryError('not-found', 'User MCP server not found');
+        }
+        if (entry.connection) {
+            // Every caller closes the previous connection first; two live connections would refresh one token twice.
+            throw new Error('A connection is already live for this server');
         }
         const capture = new QaapUserMcpAuthorizationCapture(this.callbackUrl, this.strict);
         const keyStore = new QaapUserMcpKeyStore(this.registry, entry.owner);

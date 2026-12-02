@@ -6,15 +6,56 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response } from '@theia/core/shared/express';
+import { nls } from '@theia/core/lib/common/nls';
 import { json } from 'body-parser';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 import { QAAP_USER_MCP_API_PATH, QaapUserMcpStatusEvent } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
-import { QaapUserMcpGateway, QaapUserMcpGatewayError } from './qaap-user-mcp-gateway';
-import { QaapUserMcpRegistryError } from './qaap-user-mcp-registry';
+import { QaapUserMcpGateway, QaapUserMcpGatewayError, QaapUserMcpGatewayErrorCode } from './qaap-user-mcp-gateway';
+import { QaapUserMcpRegistryError, QaapUserMcpRegistryErrorCode } from './qaap-user-mcp-registry';
 
 const SERVER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEARTBEAT_MS = 25_000;
+
+/**
+ * The user-facing text of every refusal, localized (`theia/qaap-cloud-workspace/userMcp/<key>`). The `code` that
+ * travels next to it (`user-mcp-<code>`) is the stable contract for programs; the text is only for the person.
+ * The registry's and the gateway's own messages are never passed through: they are for logs and tests, can name
+ * fields or hosts, and are not localized.
+ */
+namespace QaapUserMcpMessages {
+    export const signIn = (): string => nls.localize('theia/qaap-cloud-workspace/userMcp/signInFirst', 'Sign in first.');
+    export const apiToken = (): string => nls.localize('theia/qaap-cloud-workspace/userMcp/apiTokenRefused',
+        'API tokens cannot manage MCP servers; sign in with the browser.');
+    export const crossSite = (): string => nls.localize('theia/qaap-cloud-workspace/userMcp/crossSiteRefused', 'Cross-site request refused.');
+    export const jsonRequired = (): string => nls.localize('theia/qaap-cloud-workspace/userMcp/jsonRequired', 'Send the request as application/json.');
+    export const unknownServer = (): string => nls.localize('theia/qaap-cloud-workspace/userMcp/unknownServer', 'Unknown MCP server.');
+
+    export function registry(code: QaapUserMcpRegistryErrorCode): string {
+        switch (code) {
+            case 'not-found':
+                return unknownServer();
+            case 'invalid-owner':
+                return signIn();
+            case 'invalid-alias':
+                return nls.localize('theia/qaap-cloud-workspace/userMcp/invalidAlias', 'The alias must be 1–8 lower-case letters or digits.');
+            case 'alias-taken':
+                return nls.localize('theia/qaap-cloud-workspace/userMcp/aliasTaken', 'Another MCP server already uses this alias.');
+            case 'confirmation-required':
+                return nls.localize('theia/qaap-cloud-workspace/userMcp/confirmationRequired',
+                    'Changing the server URL requires entering its headers and OAuth settings again.');
+            case 'invalid-input':
+            default:
+                return nls.localize('theia/qaap-cloud-workspace/userMcp/invalidInput', 'The MCP server settings are not valid.');
+        }
+    }
+
+    export function gateway(code: QaapUserMcpGatewayErrorCode): string {
+        return code === 'forbidden'
+            ? nls.localize('theia/qaap-cloud-workspace/userMcp/forbidden', 'This workspace cannot use MCP servers of another user.')
+            : nls.localize('theia/qaap-cloud-workspace/userMcp/notConnected', 'The MCP server is not connected.');
+    }
+}
 
 /**
  * The browser's door to the user MCP gateway (`${QAAP_USER_MCP_API_PATH}`), served by the backend that runs the
@@ -144,11 +185,11 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
         } catch (error) {
             if (error instanceof QaapUserMcpRegistryError) {
                 const status = error.code === 'not-found' ? 404 : error.code === 'invalid-owner' ? 401 : 400;
-                res.status(status).json({ error: error.message, code: `user-mcp-${error.code}` });
+                res.status(status).json({ error: QaapUserMcpMessages.registry(error.code), code: `user-mcp-${error.code}` });
                 return;
             }
             if (error instanceof QaapUserMcpGatewayError) {
-                res.status(error.code === 'forbidden' ? 403 : 409).json({ error: error.message, code: `user-mcp-${error.code}` });
+                res.status(error.code === 'forbidden' ? 403 : 409).json({ error: QaapUserMcpMessages.gateway(error.code), code: `user-mcp-${error.code}` });
                 return;
             }
             throw error;
@@ -162,7 +203,7 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
     protected requireId(req: Request, res: Response): string | undefined {
         const id = req.params.id;
         if (typeof id !== 'string' || !SERVER_ID_PATTERN.test(id)) {
-            res.status(404).json({ error: 'Unknown MCP server.', code: 'user-mcp-not-found' });
+            res.status(404).json({ error: QaapUserMcpMessages.unknownServer(), code: 'user-mcp-not-found' });
             return undefined;
         }
         return id;
@@ -172,22 +213,22 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
     protected requireOwner(req: Request, res: Response, mutation: boolean): string | undefined {
         const context = this.auth.authenticate(req);
         if (context.kind === 'unauthorized') {
-            res.status(401).json({ error: 'Sign in first.' });
+            res.status(401).json({ error: QaapUserMcpMessages.signIn(), code: 'user-mcp-unauthorized' });
             return undefined;
         }
         if (context.kind === 'authenticated' && context.apiTokenId) {
-            res.status(403).json({ error: 'API tokens cannot manage MCP servers; sign in with the browser.' });
+            res.status(403).json({ error: QaapUserMcpMessages.apiToken(), code: 'user-mcp-api-token' });
             return undefined;
         }
         if (mutation) {
             // `same-site` is refused too: sibling subdomains (previews of user apps) send the session cookie.
             const fetchSite = req.headers['sec-fetch-site'];
             if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-                res.status(403).json({ error: 'Cross-site request refused.' });
+                res.status(403).json({ error: QaapUserMcpMessages.crossSite(), code: 'user-mcp-cross-site' });
                 return undefined;
             }
             if (req.method !== 'DELETE' && fetchSite === undefined && !/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
-                res.status(415).json({ error: 'Send the request as application/json.' });
+                res.status(415).json({ error: QaapUserMcpMessages.jsonRequired(), code: 'user-mcp-json-required' });
                 return undefined;
             }
         }

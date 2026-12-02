@@ -8,6 +8,7 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import * as express from '@theia/core/shared/express';
 import { Emitter } from '@theia/core/lib/common/event';
+import { nls } from '@theia/core/lib/common/nls';
 import {
     QAAP_USER_MCP_API_PATH,
     QaapUserMcpConnectResult,
@@ -188,7 +189,7 @@ describe('QaapUserMcpEndpoint', () => {
             nextError = new QaapUserMcpRegistryError('not-found', 'User MCP server not found');
             const missing = await request('POST', `/${ID}/connect`, { body: {} });
             expect(missing.status).to.equal(404);
-            expect(await missing.json()).to.deep.equal({ error: 'User MCP server not found', code: 'user-mcp-not-found' });
+            expect(await missing.json()).to.deep.equal({ error: 'Unknown MCP server.', code: 'user-mcp-not-found' });
 
             nextError = new QaapUserMcpGatewayError('forbidden', 'This gateway serves a single user');
             const forbidden = await request('GET', '');
@@ -201,6 +202,62 @@ describe('QaapUserMcpEndpoint', () => {
             const response = await request('GET', '');
             expect(response.status).to.equal(500);
             expect(await response.text()).not.to.contain('secret');
+        });
+    });
+
+    describe('localization', () => {
+        const PREFIX = 'theia/qaap-cloud-workspace/userMcp/';
+        let previous: typeof nls.localization;
+        beforeEach(() => {
+            previous = nls.localization;
+            // Every key under the endpoint's prefix is "translated": a message that bypasses nls.localize stays English.
+            nls.localization = {
+                languageId: 'xx',
+                translations: new Proxy({} as Record<string, string>, {
+                    get: (_target, key) => typeof key === 'string' && key.startsWith(PREFIX) ? `translated:${key.slice(PREFIX.length)}` : undefined,
+                }),
+            };
+        });
+        afterEach(() => {
+            nls.localization = previous;
+        });
+
+        const expectTranslated = async (response: Response, status: number, code: string): Promise<void> => {
+            expect(response.status).to.equal(status);
+            const body = await response.json() as { error: string; code: string };
+            expect(body.error, JSON.stringify(body)).to.match(/^translated:[A-Za-z0-9]+$/);
+            expect(body.code).to.equal(code);
+        };
+
+        it('answers every refusal of the endpoint in the user\'s language, with a stable code', async () => {
+            await expectTranslated(await request('GET', '', { session: null }), 401, 'user-mcp-unauthorized');
+            await expectTranslated(await request('GET', '', { session: 'token-alice' }), 403, 'user-mcp-api-token');
+            await expectTranslated(await request('POST', `/${ID}/connect`, { headers: { 'Sec-Fetch-Site': 'cross-site' }, body: {} }), 403, 'user-mcp-cross-site');
+            await expectTranslated(await request('POST', `/${ID}/connect`, { headers: { 'Content-Type': 'text/plain' }, body: 'x' }), 415, 'user-mcp-json-required');
+            await expectTranslated(await request('POST', '/not-an-id/connect', { body: {} }), 404, 'user-mcp-not-found');
+        });
+
+        it('answers the registry and gateway errors in the user\'s language, keeping their codes', async () => {
+            const cases: Array<[Error, number, string]> = [
+                [new QaapUserMcpRegistryError('not-found', 'User MCP server not found'), 404, 'user-mcp-not-found'],
+                [new QaapUserMcpRegistryError('invalid-owner', 'needs an owner'), 401, 'user-mcp-invalid-owner'],
+                [new QaapUserMcpRegistryError('invalid-input', 'raw english detail'), 400, 'user-mcp-invalid-input'],
+                [new QaapUserMcpRegistryError('invalid-alias', 'raw english detail'), 400, 'user-mcp-invalid-alias'],
+                [new QaapUserMcpRegistryError('alias-taken', 'raw english detail'), 400, 'user-mcp-alias-taken'],
+                [new QaapUserMcpRegistryError('confirmation-required', 'raw english detail'), 400, 'user-mcp-confirmation-required'],
+                [new QaapUserMcpGatewayError('forbidden', 'raw english detail'), 403, 'user-mcp-forbidden'],
+                [new QaapUserMcpGatewayError('not-connected', 'raw english detail'), 409, 'user-mcp-not-connected'],
+            ];
+            for (const [error, status, code] of cases) {
+                nextError = error;
+                await expectTranslated(await request('GET', ''), status, code);
+            }
+        });
+
+        it('keeps the English default without a translation', async () => {
+            nls.localization = undefined;
+            const response = await request('GET', '', { session: null });
+            expect(await response.json()).to.deep.equal({ error: 'Sign in first.', code: 'user-mcp-unauthorized' });
         });
     });
 
