@@ -396,10 +396,10 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - E (exponer a agentes vía qaaq) y H (stdio) siguen fuera.
 - Pendiente de verificar en staging: Fo extremo a extremo (egress 401 y no 403, callback, SQLite solo `qaapenc:`, reinicio por script seguro sigue Connected).
 
-**Oleada de la pasarela MCP (estado 2 dic)**
-- Fusionadas en master: #629 (allowlist de `mcp.api.wajo.ai`), #630 (PR A, stdio rechazado en hosted/tenant), #631 (PR C, registry y key store sellados), #632 (PR G, egress dinámico por tenant).
-- En revisión: PR D #635 (rama `feat/user-mcp-gateway`) y esta PR de documentación, apilada encima.
+**Oleada de la pasarela MCP (estado 2 dic, tarde)**
+- Fusionadas en master: #629 (allowlist de `mcp.api.wajo.ai`), #630 (PR A, stdio rechazado en hosted/tenant), #631 (PR C, registry y key store sellados), #632 (PR G, egress dinámico por tenant) y #635 (PR D, pasarela y OAuth hosted).
+- En curso: PR E #638 (herramientas `u_<alias>__<tool>` para los agentes vía `qaaq`), PR F #639 (Settings → MCP y adjuntar en el composer) y esta PR de documentación.
+- E2E en staging (rama `integration/user-mcp-dec2`, 2 dic): alta de fo, OAuth con Wajo y Connected (5 herramientas, sigue Connected tras reiniciar el tenant). En una conversación nueva con fo adjunto, OpenCode llama a `u_fo__ask_fo`, pide aprobación y Fo responde.
 - Documento: `doc/qaap-user-mcp-gateway.md`. La regla de los harnesses está actualizada en `doc/qaap-github-token-boundary.md`.
-- Pendiente: **E** (exponer herramientas a los agentes vía `qaaq`, no empezada), **F** (UI de Settings → MCP y adjuntar en el composer, no empezada), **H** (stdio vía gateway, después de E y F).
-- Hasta E, ningún harness recibe herramientas de servidores MCP de usuario.
+- Pendiente: **H** (stdio vía gateway). La tarjeta de aprobación aún no muestra los argumentos de la llamada.
 - Limitación conocida: el `MCPServer` de upstream registra `serverUrl` en el log (`packages/ai-mcp/src/node/mcp-server.ts`); un 403 de Squid a una dirección privada se reporta como `egress-blocked`.
