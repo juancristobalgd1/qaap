@@ -12,6 +12,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { resolveTranscriptStreamingActivityFromSegments } from '../common/qaap-transcript-streaming-activity';
 import { resolveTranscriptStreamHealth } from '../common/qaap-transcript-stream-health';
+import { isTurnUserDecisionPending } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 import {
     resolveTranscriptActivityTimelineSummaryText,
 } from '../common/qaap-transcript-activity-timeline-summary';
@@ -323,6 +324,7 @@ export function resolveTranscriptStreamingActivityExtracted(ctx: MobileProjectsT
             lastTransportEventAtMs: ctx.host.transcriptLastTransportEventAt,
             segments,
             verifying: conv.turnPhase?.kind === 'verifying',
+            awaitingUserDecision: isTurnUserDecisionPending(),
         }).slowFirstOutput;
         return resolveTranscriptStreamingActivityFromSegments(segments, {
             stalled: options?.stalled,
