@@ -411,6 +411,14 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - E (exponer a agentes vía qaaq) y H (stdio) siguen fuera.
 - Pendiente de verificar en staging: Fo extremo a extremo (egress 401 y no 403, callback, SQLite solo `qaapenc:`, reinicio por script seguro sigue Connected).
 
+**Oleada de la pasarela MCP (estado 2 dic, tarde)**
+- Fusionadas en master: #629 (allowlist de `mcp.api.wajo.ai`), #630 (PR A, stdio rechazado en hosted/tenant), #631 (PR C, registry y key store sellados), #632 (PR G, egress dinámico por tenant) y #635 (PR D, pasarela y OAuth hosted).
+- En curso: PR E #638 (herramientas `u_<alias>__<tool>` para los agentes vía `qaaq`), PR F #639 (Settings → MCP y adjuntar en el composer) y esta PR de documentación.
+- E2E en staging (rama `integration/user-mcp-dec2`, 2 dic): alta de fo, OAuth con Wajo y Connected (5 herramientas, sigue Connected tras reiniciar el tenant). En una conversación nueva con fo adjunto, OpenCode llama a `u_fo__ask_fo`, pide aprobación y Fo responde.
+- Documento: `doc/qaap-user-mcp-gateway.md`. La regla de los harnesses está actualizada en `doc/qaap-github-token-boundary.md`.
+- Pendiente: **H** (stdio vía gateway). La tarjeta de aprobación aún no muestra los argumentos de la llamada.
+- Limitación conocida: el `MCPServer` de upstream registra `serverUrl` en el log (`packages/ai-mcp/src/node/mcp-server.ts`); un 403 de Squid a una dirección privada se reporta como `egress-blocked`.
+
 ## 2026-12-02 — Pasarela MCP de usuario, PR F (UI; rama feat/user-mcp-ui, apilada sobre #635)
 
 **Hecho**
