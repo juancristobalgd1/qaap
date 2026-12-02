@@ -13,10 +13,10 @@
  *
  * So the open is split in two. The code path of an explicit open (`openConversationSummary`) files a request
  * for that conversation; the composer mount consumes it once and focuses the textarea if it is still safe.
- * A request that no mount consumes within {@link TASK_OPEN_FOCUS_REQUEST_TTL_MS} is dropped, so a remount long
+ * A request that no mount consumes within {@link TASK_OPEN_FOCUS_REQUEST_TTL_MS} (the conversation may load from the network between the click and the mount) is dropped, so a remount long
  * after the open cannot claim it.
  */
-export const TASK_OPEN_FOCUS_REQUEST_TTL_MS = 3000;
+export const TASK_OPEN_FOCUS_REQUEST_TTL_MS = 8000;
 
 const COMPOSER_INPUT_SELECTOR = '.theia-mobile-projects-sticky-composer-input';
 
@@ -69,10 +69,17 @@ function isOtherEditableField(element: Element, input: HTMLTextAreaElement): boo
     return element !== input && element.matches(EDITABLE_SELECTOR);
 }
 
-/** Whether the focus sits in a dialog that does not contain the composer (the task sheet itself is a dialog on mobile). */
+/**
+ * The Work Hub sessions sidebar. It is `role="dialog" aria-modal="true"` for the narrow overlay, but on desktop it
+ * is a persistent panel next to the task: opening a task from its list must move the focus to the composer even
+ * though the panel stays visible. (This helper never runs on a narrow viewport, where the overlay does block.)
+ */
+const PERSISTENT_PANEL_SELECTOR = '.theia-mobile-work-hub-sessions-sidebar';
+
+/** Whether the focus sits in a blocking dialog that does not contain the composer (the task sheet itself is a dialog on mobile). */
 function isInForeignDialog(element: Element, input: HTMLTextAreaElement): boolean {
     const dialog = element.closest(DIALOG_SELECTOR);
-    return !!dialog && !dialog.contains(input);
+    return !!dialog && !dialog.contains(input) && !dialog.matches(PERSISTENT_PANEL_SELECTOR);
 }
 
 /**

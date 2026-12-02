@@ -101,6 +101,38 @@ describe('qaap-task-open-composer-focus', () => {
             expect(document.activeElement).to.equal(confirm);
         });
 
+        it('focuses the composer when the desktop sessions sidebar (aria-modal) stays open with the focus on a row', () => {
+            const sidebar = document.createElement('div');
+            sidebar.className = 'theia-mobile-work-hub-sessions-sidebar theia-mod-visible';
+            sidebar.setAttribute('role', 'dialog');
+            sidebar.setAttribute('aria-modal', 'true');
+            sidebar.setAttribute('aria-label', 'Sessions and projects');
+            const row = document.createElement('button');
+            row.className = 'theia-mobile-projects-task-item';
+            sidebar.append(row);
+            document.body.append(sidebar);
+            row.focus();
+            expect(document.activeElement).to.equal(row);
+            const { host, input } = mountComposer();
+
+            expect(focusTaskComposerOnOpen(host, desktop)).to.be.true;
+            expect(document.activeElement).to.equal(input);
+        });
+
+        it('still leaves the sessions sidebar search field alone', () => {
+            const sidebar = document.createElement('div');
+            sidebar.className = 'theia-mobile-work-hub-sessions-sidebar';
+            sidebar.setAttribute('role', 'dialog');
+            const search = document.createElement('input');
+            sidebar.append(search);
+            document.body.append(sidebar);
+            search.focus();
+            const { host } = mountComposer();
+
+            expect(focusTaskComposerOnOpen(host, desktop)).to.be.false;
+            expect(document.activeElement).to.equal(search);
+        });
+
         it('does not focus while a Theia dialog is open, even with the focus on <body>', () => {
             const shade = document.createElement('div');
             shade.className = 'theia-dialog-shade';
@@ -151,6 +183,36 @@ describe('qaap-task-open-composer-focus', () => {
             document.body.append(host);
 
             expect(focusTaskComposerOnOpen(host, desktop)).to.be.false;
+        });
+    });
+
+    describe('desktop sidebar click path', () => {
+        it('claims the open when the mount starts, then focuses the late composer although the clicked row was replaced meanwhile', () => {
+            const sidebar = document.createElement('div');
+            sidebar.className = 'theia-mobile-work-hub-sessions-sidebar theia-mod-visible';
+            sidebar.setAttribute('role', 'dialog');
+            sidebar.setAttribute('aria-modal', 'true');
+            const list = document.createElement('div');
+            const row = document.createElement('button');
+            row.className = 'theia-mobile-projects-task-item';
+            list.append(row);
+            sidebar.append(list);
+            document.body.append(sidebar);
+
+            // The click: the row takes the focus, the open files its request.
+            row.focus();
+            requestTaskComposerFocusOnOpen('task-a', 1000);
+            // The composer mount starts (claims the request) well after the click: still inside the TTL.
+            const claimed = consumeTaskComposerFocusRequest('task-a', 1000 + TASK_OPEN_FOCUS_REQUEST_TTL_MS - 1);
+            expect(claimed).to.be.true;
+            // The sidebar list refresh replaces the rows: the focus falls back to <body> while the mount awaits.
+            list.replaceChildren(document.createElement('button'));
+            expect(document.activeElement).to.equal(document.body);
+            // The composer lands, and the sidebar is still open.
+            const { host, input } = mountComposer();
+
+            expect(focusTaskComposerOnOpen(host, desktop)).to.be.true;
+            expect(document.activeElement).to.equal(input);
         });
     });
 

@@ -70,13 +70,15 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined,
         resolveTranscriptComposerHarnessSelection(ctx.host, summary.id),
     );
+    // Claimed before any await below: the prefs hydration can take seconds, which must not expire the open.
+    const focusOnOpen = consumeTaskComposerFocusRequest(summary.id);
     if (composerStable) {
         syncPendingHarnessSwitch();
         ctx.syncTranscriptComposerQuickActionsVisibility(host, summary);
         ctx.host.transcriptComposerSendRefresh?.();
         ctx.refreshComposerActivityStack();
         // Re-opening the task that is already mounted still is an explicit open.
-        if (consumeTaskComposerFocusRequest(summary.id)) {
+        if (focusOnOpen) {
             focusTaskComposerOnOpen(host, matchesMobileNarrowViewport);
         }
         return;
@@ -394,7 +396,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     }
     // Only the mount right after the user opened this task focuses it (see qaap-task-open-composer-focus.ts);
     // a background remount finds no request and leaves the focus alone.
-    if (consumeTaskComposerFocusRequest(summary.id)) {
+    if (focusOnOpen) {
         focusTaskComposerOnOpen(host, matchesMobileNarrowViewport);
     }
 }
