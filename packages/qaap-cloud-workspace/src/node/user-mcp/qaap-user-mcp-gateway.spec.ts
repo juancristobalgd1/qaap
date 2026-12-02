@@ -158,7 +158,12 @@ describe('QaapUserMcpGateway', function (): void {
             await waitFor(async () => (await gateway.status('alice', server.id)).state === 'connected', 'the server to connect');
 
             expect(fake.grants.authorization_code).to.equal(1);
-            expect(await gateway.listTools('alice', server.id)).to.deep.equal([{ name: 'echo', description: 'Echoes the text back', readOnlyHint: true }]);
+            expect(await gateway.listTools('alice', server.id)).to.deep.equal([{
+                name: 'echo',
+                description: 'Echoes the text back',
+                readOnlyHint: true,
+                inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+            }]);
             const called = await gateway.callTool('alice', server.id, 'echo', { text: 'hello' });
             expect(called.content).to.deep.equal([{ type: 'text', text: 'echo: hello' }]);
             expect((await gateway.status('alice', server.id)).toolCount).to.equal(1);
@@ -169,6 +174,34 @@ describe('QaapUserMcpGateway', function (): void {
             for (const secret of ['code_challenge', result.authorizationUrl, authorization.searchParams.get('state')!, 'access-', 'refresh-']) {
                 expect(eventText).not.to.contain(secret);
             }
+        });
+
+        it('runs a bounded call: a deadline and an abort signal reach the request', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            await signIn(gateway, 'alice', server.id);
+            const bounded = await gateway.callTool('alice', server.id, 'echo', { text: 'bounded' }, { timeoutMs: 5_000 });
+            expect(bounded.content).to.deep.equal([{ type: 'text', text: 'echo: bounded' }]);
+
+            const controller = new AbortController();
+            controller.abort();
+            let rejected = false;
+            await gateway.callTool('alice', server.id, 'echo', { text: 'never' }, { signal: controller.signal, timeoutMs: 5_000 }).catch(() => { rejected = true; });
+            expect(rejected, 'an aborted call is not sent as if nothing happened').to.equal(true);
+            // The session stays usable after an aborted call.
+            const after = await gateway.callTool('alice', server.id, 'echo', { text: 'after' }, { timeoutMs: 5_000 });
+            expect(after.content).to.deep.equal([{ type: 'text', text: 'echo: after' }]);
+        });
+
+        it('maps aliases to servers and keeps conversation attachments of this owner only', async () => {
+            const server = addServer();
+            const other = registry.create('alice', { alias: 'other', name: 'Other', target: 'https://example.com/other' });
+            const gateway = gatewayWith();
+            expect([...gateway.aliasMap('alice')].sort()).to.deep.equal([['fake', server.id], ['other', other.id]].sort());
+            expect(gateway.setAttachments('alice', 'conv-1', [server.id])).to.deep.equal([server.id]);
+            expect(gateway.getAttachments('alice', 'conv-1')).to.deep.equal([server.id]);
+            expect(() => gateway.aliasMap('bob')).to.not.throw();   // not a tenant gateway: a different owner simply has no servers
+            expect([...gateway.aliasMap('bob')]).to.deep.equal([]);
         });
 
         it('stores the tokens sealed, nothing in clear', async () => {

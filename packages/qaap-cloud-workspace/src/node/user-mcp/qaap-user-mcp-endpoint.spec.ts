@@ -30,6 +30,7 @@ describe('QaapUserMcpEndpoint', () => {
     let events: Emitter<QaapUserMcpStatusChange>;
     let securityEvents: Array<{ event: string; detail: Record<string, unknown> }>;
     let nextError: Error | undefined;
+    let attachments: Map<string, string[]>;
 
     const sessionHeader = 'x-test-session';
     const authenticate = (req: express.Request): QaapGithubAuthContext => {
@@ -61,6 +62,17 @@ describe('QaapUserMcpEndpoint', () => {
             return status('disconnected');
         },
         async remove(owner: string, id: string): Promise<boolean> { calls.push({ method: 'remove', owner, id }); maybeFail(); return id === ID; },
+        getAttachments(owner: string, conversationId: string): string[] {
+            calls.push({ method: 'getAttachments', owner, id: conversationId });
+            maybeFail();
+            return attachments.get(`${owner}/${conversationId}`) ?? [];
+        },
+        setAttachments(owner: string, conversationId: string, serverIds: string[]): string[] {
+            calls.push({ method: 'setAttachments', owner, id: conversationId, extra: serverIds });
+            maybeFail();
+            attachments.set(`${owner}/${conversationId}`, serverIds);
+            return serverIds;
+        },
     };
 
     const request = (method: string, path: string, init: { headers?: Record<string, string>; body?: unknown; session?: string | null } = {}): Promise<Response> => {
@@ -78,6 +90,7 @@ describe('QaapUserMcpEndpoint', () => {
         calls = [];
         securityEvents = [];
         nextError = undefined;
+        attachments = new Map();
         events = new Emitter<QaapUserMcpStatusChange>();
         const endpoint = new QaapUserMcpEndpoint();
         Object.assign(endpoint, {
@@ -151,6 +164,54 @@ describe('QaapUserMcpEndpoint', () => {
             expect((await request('POST', `/${id}/connect`, { body: {} })).status, id).to.equal(404);
         }
         expect(calls).to.deep.equal([]);
+    });
+
+    describe('conversation attachments (which servers a conversation uses)', () => {
+        const OTHER_ID = '99999999-2222-4333-8444-555555555555';
+
+        it('reads and replaces the servers of a conversation for the session\'s owner only', async () => {
+            expect(await (await request('GET', '/conversations/conv-1')).json()).to.deep.equal({ serverIds: [] });
+            const put = await request('PUT', '/conversations/conv-1', { body: { serverIds: [ID, OTHER_ID] } });
+            expect(put.status).to.equal(200);
+            expect(put.headers.get('cache-control')).to.equal('no-store');
+            expect(await put.json()).to.deep.equal({ serverIds: [ID, OTHER_ID] });
+            expect(await (await request('GET', '/conversations/conv-1')).json()).to.deep.equal({ serverIds: [ID, OTHER_ID] });
+            // Another user's conversation of the same id is separate.
+            expect(await (await request('GET', '/conversations/conv-1', { session: 'bob' })).json()).to.deep.equal({ serverIds: [] });
+            expect(calls.filter(call => call.method === 'setAttachments').map(call => call.owner)).to.deep.equal(['alice']);
+            expect(securityEvents.map(entry => entry.event)).to.deep.equal(['user_mcp_attach']);
+            expect(securityEvents[0].detail).to.deep.include({ userLogin: 'alice', conversationId: 'conv-1', serverCount: 2 });
+        });
+
+        it('takes the owner from the session, and a conversation named like a route is still a conversation', async () => {
+            await request('PUT', '/conversations/status?owner=bob', { session: 'alice', body: { serverIds: [ID], owner: 'bob' } });
+            expect(calls.map(call => call.owner)).to.deep.equal(['alice']);
+            expect(calls[0]).to.deep.include({ method: 'setAttachments', id: 'status' });
+        });
+
+        it('refuses malformed bodies with 400 and touches nothing', async () => {
+            for (const body of [{}, { serverIds: 'x' }, { serverIds: [1] }, { serverIds: ['not-an-id'] }, { serverIds: [ID, '../x'] }, { serverIds: null }]) {
+                expect((await request('PUT', '/conversations/conv-1', { body })).status, JSON.stringify(body)).to.equal(400);
+            }
+            expect(calls).to.deep.equal([]);
+        });
+
+        it('maps the registry\'s refusals (unknown server, invalid conversation id) to their statuses', async () => {
+            nextError = new QaapUserMcpRegistryError('not-found', 'User MCP server not found');
+            expect((await request('PUT', '/conversations/conv-1', { body: { serverIds: [ID] } })).status).to.equal(404);
+            nextError = new QaapUserMcpRegistryError('invalid-input', 'The conversation id is not valid');
+            expect((await request('PUT', '/conversations/conv-1', { body: { serverIds: [ID] } })).status).to.equal(400);
+        });
+
+        it('needs a session, refuses a personal API token and applies the CSRF bar to the PUT', async () => {
+            expect((await request('GET', '/conversations/conv-1', { session: null })).status).to.equal(401);
+            expect((await request('PUT', '/conversations/conv-1', { session: null, body: { serverIds: [] } })).status).to.equal(401);
+            expect((await request('GET', '/conversations/conv-1', { session: 'token-alice' })).status).to.equal(403);
+            expect((await request('PUT', '/conversations/conv-1', { session: 'token-alice', body: { serverIds: [] } })).status).to.equal(403);
+            expect((await request('PUT', '/conversations/conv-1', { headers: { 'Sec-Fetch-Site': 'cross-site' }, body: { serverIds: [] } })).status).to.equal(403);
+            expect((await request('PUT', '/conversations/conv-1', { headers: { 'Sec-Fetch-Site': 'same-site' }, body: { serverIds: [] } })).status).to.equal(403);
+            expect(calls).to.deep.equal([]);
+        });
     });
 
     describe('CSRF', () => {

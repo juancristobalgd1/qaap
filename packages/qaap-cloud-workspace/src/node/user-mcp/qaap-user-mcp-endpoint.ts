@@ -10,7 +10,12 @@ import { nls } from '@theia/core/lib/common/nls';
 import { json } from 'body-parser';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
-import { QAAP_USER_MCP_API_PATH, QaapUserMcpStatusEvent } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import {
+    QAAP_USER_MCP_API_PATH,
+    QAAP_USER_MCP_CONVERSATIONS_ROUTE,
+    QaapUserMcpAttachments,
+    QaapUserMcpStatusEvent,
+} from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpGateway, QaapUserMcpGatewayError, QaapUserMcpGatewayErrorCode } from './qaap-user-mcp-gateway';
 import { QaapUserMcpRegistryError, QaapUserMcpRegistryErrorCode } from './qaap-user-mcp-registry';
 
@@ -88,6 +93,11 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
         app.use(base, json({ limit: '16kb' }));
         app.get(base, QaapAsyncRoute.wrap('qaap-user-mcp-list', (req, res) => this.handleList(req, res)));
         app.get(`${base}/events`, (req, res) => this.handleEvents(req, res));
+        // Before the `/:id/...` routes: a conversation may be called anything, including `status`.
+        app.get(`${base}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/:conversationId`,
+            QaapAsyncRoute.wrap('qaap-user-mcp-attachments', (req, res) => this.handleGetAttachments(req, res)));
+        app.put(`${base}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/:conversationId`,
+            QaapAsyncRoute.wrap('qaap-user-mcp-attach', (req, res) => this.handlePutAttachments(req, res)));
         app.get(`${base}/:id/status`, QaapAsyncRoute.wrap('qaap-user-mcp-status', (req, res) => this.handleStatus(req, res)));
         app.post(`${base}/:id/connect`, QaapAsyncRoute.wrap('qaap-user-mcp-connect', (req, res) => this.handleConnect(req, res)));
         app.post(`${base}/:id/disconnect`, QaapAsyncRoute.wrap('qaap-user-mcp-disconnect', (req, res) => this.handleDisconnect(req, res)));
@@ -99,6 +109,36 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
         if (owner) {
             await this.answer(res, async () => this.send(res, 200, await this.gateway.list(owner)));
         }
+    }
+
+    /** The servers attached to a conversation (the composer toggle); the agent turn of that conversation exposes them. */
+    protected async handleGetAttachments(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, false);
+        if (owner) {
+            await this.answer(res, async () => {
+                const attachments: QaapUserMcpAttachments = { serverIds: this.gateway.getAttachments(owner, String(req.params.conversationId)) };
+                this.send(res, 200, attachments);
+            });
+        }
+    }
+
+    protected async handlePutAttachments(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, true);
+        if (!owner) {
+            return;
+        }
+        const serverIds = (req.body as { serverIds?: unknown } | undefined)?.serverIds;
+        if (!Array.isArray(serverIds) || serverIds.some(id => typeof id !== 'string' || !SERVER_ID_PATTERN.test(id))) {
+            res.status(400).json({ error: QaapUserMcpMessages.registry('invalid-input'), code: 'user-mcp-invalid-input' });
+            return;
+        }
+        await this.answer(res, async () => {
+            const conversationId = String(req.params.conversationId);
+            const attached = this.gateway.setAttachments(owner, conversationId, serverIds as string[]);
+            this.auth.logSecurityEvent('user_mcp_attach', { userLogin: owner, conversationId, serverCount: attached.length });
+            const attachments: QaapUserMcpAttachments = { serverIds: attached };
+            this.send(res, 200, attachments);
+        });
     }
 
     protected async handleStatus(req: Request, res: Response): Promise<void> {

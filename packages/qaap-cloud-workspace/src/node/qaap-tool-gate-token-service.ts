@@ -12,10 +12,14 @@ import { QAAP_AGENT_DELEGATION_MAX_DEPTH } from '../common/qaap-agent-delegation
  * agent-delegation routes, and is granted only to tasks that may delegate (parents at depth 0).
  */
 /**
- * `gate`: the harness's tool gate token. `delegate` / `preview`: the per-task Qaap MCP server's token (agent
- * delegation, agent preview tools); one MCP token carries whichever of these two the turn gets, never `gate`.
+ * `gate`: the harness's tool gate token. `delegate` / `preview` / `mcp`: the per-task Qaap MCP server's token (agent
+ * delegation, agent preview tools, the user's own MCP servers); one MCP token carries whichever of these the turn
+ * gets, never `gate`.
  */
-export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'git' | 'bg';
+export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'mcp' | 'git' | 'bg';
+
+/** The scopes the per-task Qaap MCP token can carry. */
+export type QaapAgentMcpTokenScope = 'delegate' | 'preview' | 'mcp';
 
 /** What a gate token stands for. The server reads it from here, never from a request body. */
 export interface QaapToolGateTokenGrant {
@@ -151,19 +155,19 @@ export class QaapToolGateTokenService {
     }
 
     /**
-     * Issues (or replaces) the task's Qaap MCP token holding `scopes` (`delegate` and/or `preview`, never `gate`), with
-     * a fresh random server name. `delegate` is dropped at depth ≥ max (children never delegate); undefined when no
-     * scope is left. It replaces the task's previous MCP token, like {@link issueDelegation}.
+     * Issues (or replaces) the task's Qaap MCP token holding `scopes` (`delegate`, `preview` and/or `mcp`, never
+     * `gate`), with a fresh random server name. `delegate` is dropped at depth ≥ max (children never delegate);
+     * undefined when no scope is left. It replaces the task's previous MCP token, like {@link issueDelegation}.
      */
     issueAgentMcp(
         taskId: string,
         owner: string | undefined,
         workspace: string,
-        scopes: readonly ('delegate' | 'preview')[],
+        scopes: readonly QaapAgentMcpTokenScope[],
         delegationDepth: number = 0,
     ): QaapDelegationGrantIssued | undefined {
         const depthOk = Number.isInteger(delegationDepth) && delegationDepth >= 0 && delegationDepth < QAAP_AGENT_DELEGATION_MAX_DEPTH;
-        const granted = [...new Set(scopes)].filter(scope => scope === 'preview' || (scope === 'delegate' && depthOk));
+        const granted = [...new Set(scopes)].filter(scope => scope === 'preview' || scope === 'mcp' || (scope === 'delegate' && depthOk));
         if (granted.length === 0) {
             return undefined;
         }

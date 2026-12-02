@@ -11,6 +11,7 @@ import { MCPOAuthCallbackService, MCP_OAUTH_CALLBACK_TIMEOUT } from '@theia/ai-m
 import { deriveCredentialScope, mcpOAuthAccount, MCP_OAUTH_KEYSTORE_SERVICE, parseStoredTokens } from '@theia/ai-mcp/lib/node/mcp-oauth-keystore';
 import { isQaapTenantBackendMode, QAAP_TENANT_LOGIN_ENV } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
+    QAAP_USER_MCP_MAX_ATTACHED_SERVERS,
     QaapUserMcpConnectionState,
     QaapUserMcpConnectResult,
     QaapUserMcpGatewayService,
@@ -42,6 +43,15 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const FAILURE_BACKOFF_MS = 30_000;
 const RESTORE_CONCURRENCY = 4;
 const MAX_DETAIL_LENGTH = 200;
+
+/** A tool of a connected server as {@link QaapUserMcpGateway.listTools} reports it. */
+export interface QaapUserMcpListedTool {
+    readonly name: string;
+    readonly description?: string;
+    readonly readOnlyHint?: boolean;
+    /** The server's own JSON Schema; untrusted text, to be cleaned before a model sees it. */
+    readonly inputSchema?: unknown;
+}
 
 export type QaapUserMcpGatewayErrorCode = 'forbidden' | 'not-connected';
 
@@ -448,7 +458,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
     // ---- tools -----------------------------------------------------------------------------------------------
 
     /** The tools of a connected server (connecting it without interaction first). */
-    async listTools(ownerLogin: string, id: string): Promise<Array<{ name: string; description?: string; readOnlyHint?: boolean }>> {
+    async listTools(ownerLogin: string, id: string): Promise<QaapUserMcpListedTool[]> {
         const entry = await this.requireConnected(ownerLogin, id);
         const { tools } = await this.run(entry, () => entry.connection!.getTools());
         entry.toolCount = tools.length;
@@ -456,13 +466,41 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
             name: tool.name,
             description: tool.description,
             readOnlyHint: tool.annotations?.readOnlyHint,
+            inputSchema: tool.inputSchema,
         }));
     }
 
-    /** Calls a tool of a connected server. The arguments are data for the server; nothing here interprets them. */
-    async callTool(ownerLogin: string, id: string, toolName: string, args: Record<string, unknown>): ReturnType<QaapUserMcpConnection['callTool']> {
+    /**
+     * Calls a tool of a connected server. The arguments are data for the server; nothing here interprets them.
+     * With `options` the call gets a deadline and an abort signal that reach the request (the agent endpoint's).
+     */
+    async callTool(
+        ownerLogin: string,
+        id: string,
+        toolName: string,
+        args: Record<string, unknown>,
+        options?: { readonly signal?: AbortSignal; readonly timeoutMs: number },
+    ): ReturnType<QaapUserMcpConnection['callTool']> {
         const entry = await this.requireConnected(ownerLogin, id);
-        return this.run(entry, () => entry.connection!.callTool(toolName, JSON.stringify(args ?? {})));
+        return this.run(entry, () => options
+            ? entry.connection!.callToolBounded(toolName, args ?? {}, options)
+            : entry.connection!.callTool(toolName, JSON.stringify(args ?? {})));
+    }
+
+    /** Ids of the servers the owner attached to a conversation. */
+    getAttachments(ownerLogin: string, conversationId: string): string[] {
+        return this.registry.getAttachments(this.owner(ownerLogin), conversationId);
+    }
+
+    /** Replaces the servers attached to a conversation (the composer toggle); see {@link QaapUserMcpRegistry.setAttachments}. */
+    setAttachments(ownerLogin: string, conversationId: string, serverIds: readonly string[]): string[] {
+        return this.registry.setAttachments(this.owner(ownerLogin), conversationId, serverIds, QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
+    }
+
+    /** `alias → server id` of the owner's servers: the map behind the `u_<alias>__<tool>` names agents see. */
+    aliasMap(ownerLogin: string): ReadonlyMap<string, string> {
+        const owner = this.owner(ownerLogin);
+        return new Map(this.registry.list(owner).map(server => [server.alias, server.id]));
     }
 
     // ---- restore and idle ------------------------------------------------------------------------------------

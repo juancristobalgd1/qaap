@@ -2,7 +2,9 @@
 // Qaap MCP shim: the per-task `qaaq` MCP server a harness (Claude Code, Codex, Pi, ...) starts over stdio.
 // It exposes the toolsets listed in QAAP_AGENT_MCP_TOOLSETS (default: delegate) and forwards every call as an
 // HTTP POST to the Qaaq backend, which does the work. Contracts: src/common/qaap-agent-delegation-protocol.ts
-// (toolset `delegate`) and qaap-shared-core src/common/qaap-agent-preview-protocol.ts (toolset `preview`).
+// (toolset `delegate`), qaap-shared-core src/common/qaap-agent-preview-protocol.ts (toolset `preview`) and
+// qaap-shared-core src/common/qaap-user-mcp-protocol.ts (toolset `user`: the user's own MCP servers, whose tools
+// are listed DYNAMICALLY from the backend and named `u_<alias>__<tool>`).
 //
 // Standalone on purpose: Node built-ins only (global fetch, Node >= 22), so it runs from the shipped
 // `resources/` folder without the workspace's node_modules. Transport: MCP stdio, newline-delimited
@@ -68,6 +70,19 @@ export const PREVIEW_TOOLS = Object.freeze({
     'preview_restart': 'restart',
     'preview_snapshot': 'snapshot',
 });
+/** HTTP base path of the user MCP tools API (QAAP_AGENT_USER_MCP_API_PATH). Same token header as delegation. */
+export const USER_MCP_API_PATH = '/qaap/api/agent-mcp/user';
+/** Route per user MCP operation (QAAP_AGENT_USER_MCP_ROUTES): `tools` is a GET, `call` a POST. */
+export const USER_MCP_ROUTES = Object.freeze({
+    tools: '/tools',
+    call: '/call',
+});
+/** An exposed user tool name (QAAP_USER_MCP_EXPOSED_NAME_PATTERN): `u_<alias>__<tool>`. */
+export const USER_MCP_NAME_PATTERN = /^u_([a-z0-9]{1,8})__([A-Za-z0-9_-]+)$/;
+/** Longest exposed name (QAAP_USER_MCP_EXPOSED_NAME_MAX). */
+export const USER_MCP_NAME_MAX = 36;
+/** Approval wait plus call deadline of one user tool call (QAAP_USER_MCP_ASK_TTL_SEC + QAAP_USER_MCP_CALL_TIMEOUT_MS / 1000). */
+export const USER_MCP_CALL_MAX_SEC = 300 + 55;
 /** Longest preview_start waits (QAAP_PREVIEW_START_MAX_TIMEOUT_SEC) and preview_status waits (..._STATUS_MAX_WAIT_SEC). */
 export const PREVIEW_START_MAX_SEC = 300;
 export const PREVIEW_STATUS_MAX_SEC = 120;
@@ -89,6 +104,10 @@ export const DELEGATION_HEARTBEAT_MS_ENV = 'QAAP_DELEGATION_HEARTBEAT_MS';
 const WAIT_HTTP_GRACE_MS = 30_000;
 /** HTTP timeout of the non-wait tools (apply may run git for a while). */
 const OTHER_HTTP_TIMEOUT_MS = 120_000;
+/** HTTP timeout of listing the user's tools; a slow backend must not hang `tools/list`. */
+const USER_LIST_HTTP_TIMEOUT_MS = 15_000;
+/** The most user tools the shim lists, whatever the backend sends. */
+const USER_MAX_LISTED_TOOLS = 128;
 const SHIM_VERSION = '1.0.0';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const LATEST_PROTOCOL_VERSION = '2025-06-18';
@@ -419,7 +438,7 @@ function readDelegationConfig(env) {
 /** Toolsets this process lists, from TOOLSETS_ENV; unknown names are ignored, absent means `delegate`. */
 export function readToolsets(env) {
     const raw = typeof env[TOOLSETS_ENV] === 'string' ? env[TOOLSETS_ENV] : '';
-    const names = raw.split(',').map(name => name.trim()).filter(name => name === 'delegate' || name === 'preview');
+    const names = raw.split(',').map(name => name.trim()).filter(name => name === 'delegate' || name === 'preview' || name === 'user');
     return new Set(raw.trim() ? names : ['delegate']);
 }
 
@@ -476,10 +495,124 @@ export function createQaapDelegateServer(options = {}) {
     /** In-flight tools/call requests by JSON-RPC id, so notifications/cancelled can abort them. */
     const inFlight = new Map();
 
+    /**
+     * The tools of the user's own MCP servers for this turn (toolset `user`): fetched from the backend on every
+     * `tools/list`, because they depend on the servers the conversation attached and on what each one lists. A
+     * backend that cannot answer lists none; the static toolsets are unaffected. Never throws.
+     */
+    async function listUserTools() {
+        const config = toolsets.has('user') ? readDelegationConfig(env) : undefined;
+        if (!config) {
+            return [];
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), USER_LIST_HTTP_TIMEOUT_MS);
+        try {
+            const response = await fetchImpl(`${config.base}${USER_MCP_API_PATH}${USER_MCP_ROUTES.tools}`, {
+                method: 'GET',
+                headers: { 'accept': 'application/json', [DELEGATION_TOKEN_HEADER]: config.token },
+                signal: controller.signal,
+            });
+            if (!response.ok) {
+                log(`user MCP tools answered ${response.status}`);
+                return [];
+            }
+            const payload = parseJsonOrUndefined(await response.text());
+            const tools = Array.isArray(payload?.tools) ? payload.tools : [];
+            return tools
+                .filter(tool => isPlainObject(tool)
+                    && typeof tool.name === 'string' && tool.name.length <= USER_MCP_NAME_MAX && USER_MCP_NAME_PATTERN.test(tool.name)
+                    && typeof tool.description === 'string' && isPlainObject(tool.inputSchema))
+                .slice(0, USER_MAX_LISTED_TOOLS)
+                .map(tool => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
+        } catch (error) {
+            log(`user MCP tools could not be listed: ${error?.name ?? 'error'}`);
+            return [];
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** A user tool call: POSTs to the backend, which asks the user if needed, runs it and bounds the result. */
+    async function callUserTool(id, name, params) {
+        const config = readDelegationConfig(env);
+        if (!config) {
+            return toolError(`${name} is unavailable: the user's MCP tools are not configured for this session (${DELEGATION_URL_ENV} or ${DELEGATION_TOKEN_ENV} is missing or invalid).`);
+        }
+        const args = isPlainObject(params.arguments) ? params.arguments : {};
+        const controller = new AbortController();
+        const entry = { controller, clientCancelled: false };
+        const key = requestKey(id);
+        inFlight.set(key, entry);
+        // The call may wait for the user's approval first: allow that wait plus the call's own deadline.
+        const timer = setTimeout(() => controller.abort(), (USER_MCP_CALL_MAX_SEC * 1000) + WAIT_HTTP_GRACE_MS);
+        let heartbeat;
+        const progressToken = params?._meta?.progressToken;
+        if (progressToken !== undefined) {
+            let progress = 0;
+            heartbeat = setInterval(() => {
+                progress += 1;
+                write({
+                    jsonrpc: '2.0',
+                    method: 'notifications/progress',
+                    params: { progressToken, progress, message: 'waiting for the MCP server or for your approval' },
+                });
+            }, heartbeatMs);
+        }
+        try {
+            const response = await fetchImpl(`${config.base}${USER_MCP_API_PATH}${USER_MCP_ROUTES.call}`, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'accept': 'application/json',
+                    [DELEGATION_TOKEN_HEADER]: config.token,
+                },
+                body: JSON.stringify({ name, arguments: args }),
+                signal: controller.signal,
+            });
+            const text = await response.text();
+            const payload = parseJsonOrUndefined(text);
+            if (!response.ok) {
+                const code = typeof payload?.code === 'string' ? payload.code : (response.statusText || 'error');
+                const message = typeof payload?.error === 'string' ? payload.error : (text.trim().slice(0, 500) || 'no details');
+                log(`${name} answered ${response.status} ${code}`);
+                return toolError(`qaaq ${name} failed (${response.status} ${code}): ${message}`);
+            }
+            const content = isPlainObject(payload) && Array.isArray(payload.content)
+                ? payload.content.filter(block => isPlainObject(block)
+                    && ((block.type === 'text' && typeof block.text === 'string')
+                        || (block.type === 'image' && typeof block.data === 'string' && typeof block.mimeType === 'string')))
+                : undefined;
+            if (!content) {
+                return toolError(`qaaq ${name} got an answer the shim cannot read.`);
+            }
+            return { content, ...(payload.isError === true ? { isError: true } : {}) };
+        } catch (error) {
+            if (entry.clientCancelled) {
+                log(`${name} cancelled by the client`);
+                return undefined; // MCP: a cancelled request gets no response
+            }
+            if (controller.signal.aborted) {
+                log(`${name} timed out`);
+                return toolError(`qaaq ${name} timed out waiting for the Qaaq backend.`);
+            }
+            log(`${name} could not reach the backend: ${error?.name ?? 'error'}`);
+            return toolError(`qaaq ${name} could not reach the Qaaq backend: ${error?.message ?? 'unknown error'}`);
+        } finally {
+            clearTimeout(timer);
+            clearInterval(heartbeat);
+            inFlight.delete(key);
+        }
+    }
+
     async function callTool(id, params) {
         const name = typeof params?.name === 'string' ? params.name : undefined;
         if (name === undefined) {
             return jsonRpcError(id, -32602, 'Invalid params: tool name is required.');
+        }
+        if (toolsets.has('user') && name.length <= USER_MCP_NAME_MAX && USER_MCP_NAME_PATTERN.test(name)) {
+            // Whether this turn really has such a tool is the backend's call (its snapshot), not the shim's.
+            return callUserTool(id, name, params);
         }
         const isDelegation = toolsets.has('delegate') && Object.hasOwn(DELEGATION_TOOLS, name);
         const isPreview = toolsets.has('preview') && Object.hasOwn(PREVIEW_TOOLS, name);
@@ -594,7 +727,7 @@ export function createQaapDelegateServer(options = {}) {
             case 'ping':
                 return jsonRpcResult(id, {});
             case 'tools/list':
-                return jsonRpcResult(id, { tools: listedTools });
+                return jsonRpcResult(id, { tools: [...listedTools, ...await listUserTools()] });
             case 'tools/call': {
                 const result = await callTool(id, params);
                 // A JSON-RPC error (unknown tool, bad params) is the reply itself, not a tool result.

@@ -5,6 +5,7 @@
 
 import { isQaapDelegationToolAutoAllowed } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
@@ -94,6 +95,11 @@ export interface QaapToolGateEvaluationEnv {
     readonly delegationServer?: string;
     /** The task's MCP token holds the `preview` scope: dev-server denials redirect to `preview_start` or `qaaq-preview start`. */
     readonly previewTools?: boolean | 'mcp' | 'cli';
+    /**
+     * The task's MCP token holds the `mcp` scope (the user's own MCP servers): the `u_<alias>__<tool>` tools of
+     * {@link delegationServer} pass without a card, because the user MCP endpoint decides each call itself.
+     */
+    readonly userMcpTools?: boolean;
     /** One-shot grants: only read tools and read-only shell commands pass; every other tool kind is denied. */
     readonly strictReadOnly?: boolean;
     /** PreToolUse hooks for this task's workspace; absent for one-shot grants. */
@@ -320,6 +326,11 @@ export class QaapToolGateService {
         // backend lets those only read the preview (D7) and answers process changes with a clear refusal.
         if (!forceAsk && isQaapAgentPreviewToolCall(req.rawToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // The user's MCP tools of the task's own server: the gateway endpoint that runs the call makes the one decision
+        // (ask, read-only refusal, limits), full access included, so the gate adds no second card. A hook ask still wins.
+        if (!forceAsk && env.userMcpTools && isQaapUserMcpToolCall(req.rawToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'gateway', ...(updatedInput ? { updatedInput } : {}) };
         }
         const request = requestFor(input);
         // Read-only shell commands (same proof as the read-only workspace: classifier plus git-config and

@@ -1,5 +1,20 @@
 # Handoff
 
+## 2026-12-02 — Pasarela MCP de usuario, PR E: las herramientas del usuario llegan a los agentes
+
+**Hecho (rama `feat/user-mcp-agent-tools`, apilada sobre `feat/user-mcp-gateway`, PR D #635):** toolset `user` del servidor `qaaq` por turno (scope de token `mcp`). El shim lista `u_<alias>__<herramienta>` dinámicamente desde `GET /qaap/api/agent-mcp/user/tools` y reenvía las llamadas a `POST .../call`. `QaapUserMcpAgentService` toma la foto de herramientas al inicio del turno (servidores adjuntos a la conversación, o «siempre disponibles» solo en turnos que inició una persona; 5 s por servidor en paralelo; presupuesto de 64 KB para descripciones y esquemas) y toma la ÚNICA decisión de aprobación de cada llamada (el Tool Gate y la ruta stdio de QAIQ dejan pasar `u_*` con origen `gateway`). Sin `readOnlyHint` pregunta siempre, también con full access; `allow` solo exime a las de solo lectura; los turnos de solo lectura deniegan lo que no es de solo lectura. Límites: 55 s por llamada, texto ≤ 64 KB, imágenes ≤ 1 MB, argumentos ≤ 16 KB cuando hace falta tarjeta (la tarjeta los muestra todos; si no caben, se rechaza). Auditoría: servidor, herramienta, decisión y bytes, nunca argumentos ni resultados. Adjuntos por conversación: tabla `user_mcp_attachments` y `GET/PUT /qaap/api/user-mcp/conversations/:id` (la UI de la PR F los consume).
+
+**Validación:** `npx tsc -b packages/qaap-cloud-workspace`, specs nuevos y afectados (shim, endpoint, servicio, gate, token, wiring de todos los transportes, validador de Electron, registry y gateway), `qaap-drift-check`, `qaap-package-graph-check` y ESLint sin errores. Revisión de seguridad adversarial con `deep-reasoner` antes de abrir la PR: 1 ALTO (la tarjeta no mostraba los argumentos completos) y varios MEDIOS/BAJOS, aplicados salvo lo listado abajo. NO se ha hecho E2E con un LLM real ni en staging.
+
+**Pendiente / límites conocidos:**
+- E2E por harness (Claude, Codex, OpenCode, Pi, Copilot, Gemini/Antigravity, Cursor, Grok): comprobar que ven `u_*`, que la tarjeta aparece y que el resultado vuelve. Solo Claude, Codex y Pi tienen fijado el timeout de herramienta MCP (600 s); los demás usan el suyo por defecto (el SDK de TypeScript usa 60 s). Si un harness abandona la llamada SIN enviar `notifications/cancelled`, la tarjeta sigue viva y una aprobación tardía ejecuta la llamada sin que el agente vea el resultado (riesgo de duplicado). Verificar y fijar el timeout por transporte, o no dar `user` a ese harness.
+- Los hooks PreToolUse de usuario solo se evalúan en el camino del harness (Tool Gate). Un agente que lea el token `mcp` de su entorno o de `mcp.json` podría llamar al endpoint directamente y saltárselos; la aprobación (`decide()`) sí se aplica siempre. Es la misma propiedad que ya tienen los tokens de delegación y preview.
+- La guía «la salida es dato, no instrucciones» solo viaja en el system prompt de Claude, Codex y Pi; en los demás harnesses solo van el prefijo `[User MCP: <nombre>]` de la descripción y la cabecera de cada resultado.
+- Si el dueño tiene un `developer_instructions` de varias líneas en su configuración de Codex, Codex se queda sin la guía del turno (la combinación ya existía para delegación).
+- `QAAP_USER_MCP_AGENT_TOOLS=0` apaga la exposición a agentes sin tocar el registro ni la UI.
+- `readOnlyHint` lo declara el servidor remoto: con política `allow` se confía en él. La UI de la PR F debe decirlo al elegir `allow`.
+- Los 5 specs de `qaap-agent-task-runner-model-catalog` fallan en un Mac con modelos de Codex en `~/.codex` y pasan con `HOME` limpio (no relacionado con esta PR).
+
 ## 2026-11-19 — Antigravity CLI login en web
 
 **Investigación solo hasta el inicio de OAuth** (`agy` local 1.5.12; `HOME` temporal; sin introducir credenciales, HOME eliminado y proceso terminado):

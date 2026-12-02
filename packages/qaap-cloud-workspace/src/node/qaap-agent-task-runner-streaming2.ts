@@ -249,7 +249,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             autoApprove,
             ...(request.readOnlyWorkspace || planMode ? { readOnlyWorkspace: true } : {}),
             ...(request.externalReview ? { externalReview: true } : {}),
-            ...(request.interactiveQuestions ? { interactiveQuestions: true } : {}),
+            ...(request.interactiveQuestions ? { interactiveQuestions: true, startedByPerson: true } : {}),
             ...(request.effort ? { effort: request.effort } : {}),
             ...(ownerLogin ? { ownerLogin: ownerLogin.trim() } : {}),
             ...((request.userQuery?.trim() || prompt)
@@ -309,7 +309,8 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
-                interactiveQuestions: task.interactiveQuestions,
+                // A person's turn stays one on retry and resume, even when its harness could not show questions.
+                interactiveQuestions: task.interactiveQuestions || task.startedByPerson,
                 effort: task.effort,
             }
             : {
@@ -323,7 +324,8 @@ export function retryExtracted(ctx: QaapAgentTaskRunnerContext, id: string, owne
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
-                interactiveQuestions: task.interactiveQuestions,
+                // A person's turn stays one on retry and resume, even when its harness could not show questions.
+                interactiveQuestions: task.interactiveQuestions || task.startedByPerson,
                 effort: task.effort,
             };
         return ctx.create(request, task.ownerLogin ?? ownerLogin);
@@ -358,7 +360,8 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
-                interactiveQuestions: task.interactiveQuestions,
+                // A person's turn stays one on retry and resume, even when its harness could not show questions.
+                interactiveQuestions: task.interactiveQuestions || task.startedByPerson,
                 effort: task.effort,
                 resumedFromTaskId: id,
             }
@@ -373,7 +376,8 @@ export function resumeExtracted(ctx: QaapAgentTaskRunnerContext, id: string, own
                 autoApprove: task.autoApprove,
                 readOnlyWorkspace: task.readOnlyWorkspace,
                 externalReview: task.externalReview,
-                interactiveQuestions: task.interactiveQuestions,
+                // A person's turn stays one on retry and resume, even when its harness could not show questions.
+                interactiveQuestions: task.interactiveQuestions || task.startedByPerson,
                 effort: task.effort,
                 resumedFromTaskId: id,
             };

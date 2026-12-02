@@ -97,8 +97,11 @@ export const QAAP_AGENT_PREVIEW_TOOLS: Readonly<Record<string, QaapAgentPreviewO
 /** Operations that never change a process: allowed in plan mode, read-only turns and delegated children. */
 export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOperation> = new Set(['status', 'logs', 'snapshot']);
 
-/** Name of the toolset in `QAAP_AGENT_MCP_TOOLSETS` (the shim's env) and in the runner's wiring. */
-export type QaapAgentMcpToolset = 'delegate' | 'preview';
+/**
+ * Name of the toolset in `QAAP_AGENT_MCP_TOOLSETS` (the shim's env) and in the runner's wiring. `user` lists the
+ * tools of the user's own MCP servers (`u_<alias>__<tool>`, `qaap-user-mcp-protocol.ts`); its token scope is `mcp`.
+ */
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'user';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 

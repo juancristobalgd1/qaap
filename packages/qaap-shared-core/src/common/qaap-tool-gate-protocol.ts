@@ -23,8 +23,12 @@ export interface QaapToolGateRequest {
     harnessCallId?: string;
 }
 
+/**
+ * Who made the decision. `gateway`: the user MCP gateway endpoint, which decides (and asks the user) itself, so the
+ * gate lets the call through without a second approval.
+ */
 export type QaapToolGateSource =
-    'read-only' | 'destructive-guard' | 'dev-server-guard' | 'hook' | 'policy' | 'user' | 'ttl' | 'gate-error';
+    'read-only' | 'destructive-guard' | 'dev-server-guard' | 'hook' | 'policy' | 'user' | 'ttl' | 'gate-error' | 'gateway';
 
 export type QaapToolGateDecision =
     /**

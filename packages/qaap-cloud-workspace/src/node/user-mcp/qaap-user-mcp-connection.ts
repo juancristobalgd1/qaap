@@ -5,6 +5,7 @@
 
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransportOptions } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { CallToolResult, CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { isRemoteMCPServerDescription, MCPServerDescription, MCPServerStatus } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { MCPServer } from '@theia/ai-mcp/lib/node/mcp-server';
 import { MCPOAuthClientProvider } from '@theia/ai-mcp/lib/node/mcp-oauth-client-provider';
@@ -38,6 +39,22 @@ export class QaapUserMcpConnection extends MCPServer {
                 throw error;
             }
         };
+    }
+
+    /**
+     * Calls a tool with a deadline and an abort signal that reach the SDK request (upstream's `callTool` has
+     * neither). The arguments are data for the server; nothing here interprets them.
+     */
+    async callToolBounded(
+        toolName: string,
+        args: Record<string, unknown>,
+        options: { readonly signal?: AbortSignal; readonly timeoutMs: number },
+    ): Promise<CallToolResult> {
+        return this.client.callTool(
+            { name: toolName, arguments: args },
+            CallToolResultSchema,
+            { signal: options.signal, timeout: options.timeoutMs, maxTotalTimeout: options.timeoutMs },
+        ) as Promise<CallToolResult>;
     }
 
     /** The host the egress proxy refused during the last start or call, if any. */

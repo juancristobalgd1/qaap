@@ -172,6 +172,150 @@ export interface QaapUserMcpGatewayService {
     remove(id: string): Promise<boolean>;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Agent side ("PR E"): the user's tools reach an agent through the per-task `qaaq` MCP server
+// ---------------------------------------------------------------------------------------------
+
+/** HTTP base path of the token-authenticated user-tools API (called by the per-task MCP shim, never by a browser). */
+export const QAAP_AGENT_USER_MCP_API_PATH = '/qaap/api/agent-mcp/user';
+
+/** Route (relative to {@link QAAP_AGENT_USER_MCP_API_PATH}) of each operation. `tools` is a `GET`, `call` a `POST` with a JSON body. */
+export const QAAP_AGENT_USER_MCP_ROUTES = { tools: '/tools', call: '/call' } as const;
+
+/** Backend switch: `0` keeps the user's MCP tools out of agent turns (the registry and the Settings UI keep working). */
+export const QAAP_USER_MCP_AGENT_TOOLS_ENV = 'QAAP_USER_MCP_AGENT_TOOLS';
+
+/** Prefix of every user tool name an agent sees: `u_<alias>__<tool>`. */
+export const QAAP_USER_MCP_TOOL_PREFIX = 'u_';
+
+/**
+ * Longest exposed tool name. Harnesses show a tool as `mcp__qaaq_<16hex>__<name>`, which is 28 characters before
+ * the name, and the strictest provider limit on a whole tool name is 64.
+ */
+export const QAAP_USER_MCP_EXPOSED_NAME_MAX = 36;
+
+/** An exposed user tool name: `u_<alias>__<tool>` over the characters every harness accepts. */
+export const QAAP_USER_MCP_EXPOSED_NAME_PATTERN = /^u_([a-z0-9]{1,8})__([A-Za-z0-9_-]+)$/;
+
+/** Time a server gets, at the start of a turn, to connect and list its tools before the turn goes on without it. */
+export const QAAP_USER_MCP_TURN_CONNECT_BUDGET_MS = 5_000;
+/** One tool call is cut off after this long (the approval wait is not part of it). */
+export const QAAP_USER_MCP_CALL_TIMEOUT_MS = 55_000;
+/** Text of a tool result is cut to this many UTF-8 bytes, with a marker. */
+export const QAAP_USER_MCP_RESULT_TEXT_MAX_BYTES = 64 * 1024;
+/** An image of a tool result larger than this many bytes (decoded) is replaced by a note. */
+export const QAAP_USER_MCP_RESULT_IMAGE_MAX_BYTES = 1024 * 1024;
+/** A tool description is cut to this many UTF-8 bytes. */
+export const QAAP_USER_MCP_DESCRIPTION_MAX_BYTES = 1024;
+/** How long the user has to answer the approval card of a tool call. */
+export const QAAP_USER_MCP_ASK_TTL_SEC = 300;
+/**
+ * Most bytes of arguments a call may carry when it needs the user's approval: the card shows ALL of them, so a call
+ * with more is refused instead of being approved on a truncated view.
+ */
+export const QAAP_USER_MCP_APPROVAL_ARGUMENTS_MAX_BYTES = 16 * 1024;
+/** Most bytes of tool descriptions and schemas one turn lists in all (the model's context is not free). */
+export const QAAP_USER_MCP_TURN_LIST_BUDGET_BYTES = 64 * 1024;
+/** Most bytes of one tool's input schema; a bigger one becomes a permissive object schema. */
+export const QAAP_USER_MCP_SCHEMA_MAX_BYTES = 4 * 1024;
+/** An approval card of a user MCP tool call starts its tool name with this, followed by the server name and `] <tool>`. */
+export const QAAP_USER_MCP_APPROVAL_PREFIX = '[User MCP: ';
+
+/**
+ * The detail an approval card shows for the arguments of a user MCP tool call: ALL of them, pretty-printed, with every
+ * character that could hide text (bidirectional overrides, zero-width marks, line separators) written out as
+ * `\uXXXX`, so what the user reads is what runs. JSON already escapes control characters.
+ */
+export function formatQaapUserMcpApprovalDetail(args: unknown): string {
+    // eslint-disable-next-line no-control-regex
+    const hidden = /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g;
+    return JSON.stringify(args ?? {}, undefined, 2).replace(hidden, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/** The harness spellings of a tool of the task's own server (see `qaapAgentPreviewMcpOperation`, which this mirrors). */
+const QAAP_USER_MCP_SERVER_NAME_PATTERN = /^qaaq_[0-9a-f]{16}$/;
+
+/**
+ * The exposed name (`u_<alias>__<tool>`) of a tool call a harness reports as `mcp__<server>__<name>`,
+ * `mcp_<server>_<name>`, `<server>_<name>`, `<server>-<name>` or `<server>/<name>`, where `<server>` is EXACTLY the
+ * task's own per-turn server. `undefined` for anything else (another server, a preview or delegation tool).
+ */
+export function qaapUserMcpExposedName(toolName: string | undefined, serverName: string | undefined): string | undefined {
+    const name = toolName?.trim() ?? '';
+    if (!serverName || !QAAP_USER_MCP_SERVER_NAME_PATTERN.test(serverName)) {
+        return undefined;
+    }
+    for (const prefix of [`mcp__${serverName}__`, `mcp_${serverName}_`, `${serverName}_`, `${serverName}-`, `${serverName}/`]) {
+        const exposed = name.startsWith(prefix) ? name.slice(prefix.length) : undefined;
+        if (exposed !== undefined && exposed.length <= QAAP_USER_MCP_EXPOSED_NAME_MAX && QAAP_USER_MCP_EXPOSED_NAME_PATTERN.test(exposed)) {
+            return exposed;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * True when `toolName` is a user MCP tool of the task's own `qaaq` server. The Tool Gate then answers `allow`
+ * (origin `gateway`) without a card: the endpoint that runs the call makes the one and only approval decision.
+ */
+export function isQaapUserMcpToolCall(toolName: string | undefined, serverName: string | undefined): boolean {
+    return qaapUserMcpExposedName(toolName, serverName) !== undefined;
+}
+
+/** A tool as the shim lists it. No annotations: a remote server's own `readOnlyHint` must never reach the harness. */
+export interface QaapAgentUserMcpTool {
+    readonly name: string;
+    readonly description: string;
+    readonly inputSchema: Readonly<Record<string, unknown>>;
+}
+
+/** Answer of `GET ${QAAP_AGENT_USER_MCP_API_PATH}/tools`: the turn's snapshot. */
+export interface QaapAgentUserMcpToolsResponse {
+    readonly tools: readonly QaapAgentUserMcpTool[];
+}
+
+/** Body of `POST ${QAAP_AGENT_USER_MCP_API_PATH}/call`. */
+export interface QaapAgentUserMcpCallRequest {
+    readonly name: string;
+    readonly arguments?: Readonly<Record<string, unknown>>;
+}
+
+/** One block of a tool result as the shim relays it (text or image only). */
+export type QaapAgentUserMcpContent =
+    | { readonly type: 'text'; readonly text: string }
+    | { readonly type: 'image'; readonly data: string; readonly mimeType: string };
+
+/** Answer of `POST ${QAAP_AGENT_USER_MCP_API_PATH}/call`. A refusal or a tool failure is `isError`, not an HTTP error. */
+export interface QaapAgentUserMcpCallResponse {
+    readonly content: readonly QaapAgentUserMcpContent[];
+    readonly isError?: boolean;
+}
+
+export type QaapAgentUserMcpErrorCode = 'unauthorized' | 'forbidden' | 'invalid-request' | 'not-found' | 'internal';
+
+export const QAAP_AGENT_USER_MCP_ERROR_STATUS: Readonly<Record<QaapAgentUserMcpErrorCode, number>> = {
+    'unauthorized': 401,
+    'forbidden': 403,
+    'invalid-request': 400,
+    'not-found': 404,
+    'internal': 500,
+};
+
+// ---------------------------------------------------------------------------------------------
+// Attachments: which servers a conversation uses (the composer toggle; consumed by the UI, PR F)
+// ---------------------------------------------------------------------------------------------
+
+/** `GET` / `PUT ${QAAP_USER_MCP_API_PATH}/conversations/:conversationId`: the servers attached to a conversation. */
+export const QAAP_USER_MCP_CONVERSATIONS_ROUTE = '/conversations';
+
+/** Body of the attachments `PUT` and answer of the `GET`. `serverIds` are registry ids; unknown ids are refused. */
+export interface QaapUserMcpAttachments {
+    readonly serverIds: readonly string[];
+}
+
+/** Most servers one conversation may attach. */
+export const QAAP_USER_MCP_MAX_ATTACHED_SERVERS = 16;
+
 /** Browser-safe view: header and env values and the OAuth client secret are replaced by presence flags. */
 export interface QaapUserMcpServerSummary {
     readonly id: string;
