@@ -3,13 +3,14 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChildProcess, execFile, spawn, spawnSync } from 'child_process';
+import { ChildProcess, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
+import { signalAgentProcess } from './qaap-agent-process-signal';
 
 /** Result of checking that an OpenCode binary loads the Qaap gate plugin and fires `tool.execute.before`. */
 export interface QaapOpencodeGateProbeVerdict {
@@ -20,6 +21,10 @@ export interface QaapOpencodeGateProbeVerdict {
 }
 
 const PROBE_TIMEOUT_MS = 60_000;
+/** `opencode --version` takes ~2 s on an idle tenant; at turn start the box is busy, and 5 s was not enough. */
+const VERSION_TIMEOUT_MS = 30_000;
+/** The guarded read of the probe file is one `node -e` start-up. */
+const AGENT_READ_TIMEOUT_MS = 30_000;
 const FAILED_VERDICT_TTL_MS = 60_000;
 const VERSION_CACHE_TTL_MS = 5 * 60_000;
 const MAX_PROBE_FILE_BYTES = 64 * 1024;
@@ -108,6 +113,13 @@ export class QaapOpencodeGateProbe {
             running = this.runProbe(key, pluginPath, env, command, drop)
                 .catch(error => ({ ok: false, key, reason: `The gate probe failed (${error instanceof Error ? error.message : String(error)}).` }))
                 .then(verdict => {
+                    // One line per fresh probe in the backend log, so a deploy can be checked without a task log.
+                    const line = `[qaap-tool-gate] OpenCode gate probe ${verdict.ok ? 'ok' : 'failed'} (${key.split('|').slice(0, 2).join(' ')}): ${verdict.reason}`;
+                    if (verdict.ok) {
+                        console.info(line);
+                    } else {
+                        console.warn(line);
+                    }
                     this.verdicts.set(key, { verdict, at: Date.now() });
                     this.inflight.delete(key);
                     return verdict;
@@ -134,14 +146,16 @@ export class QaapOpencodeGateProbe {
     protected async readVersion(command: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<string> {
         const sandbox = this.createSandbox(drop);
         try {
-            return await new Promise<string>((resolve, reject) => {
-                execFile(command, ['--version'], {
-                    env: this.buildVersionEnv(env, sandbox.agentDir),
-                    cwd: path.parse(os.tmpdir()).root,
-                    timeout: 5_000,
-                    ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
-                }, (error, stdout) => error ? reject(error) : resolve(stdout.trim()));
-            });
+            const result = await this.runBounded(command, ['--version'], {
+                env: this.buildVersionEnv(env, sandbox.agentDir),
+                cwd: path.parse(os.tmpdir()).root,
+                timeoutMs: VERSION_TIMEOUT_MS,
+                maxStdoutBytes: 4096,
+            }, drop);
+            if (result.failure || result.code !== 0) {
+                throw new Error(result.failure ?? `exited with ${result.code ?? 'a signal'}`);
+            }
+            return result.stdout.trim();
         } finally {
             await this.removeSandbox(sandbox, drop);
         }
@@ -158,7 +172,7 @@ export class QaapOpencodeGateProbe {
         const llm = await this.startFakeProvider();
         try {
             const failure = await this.runChild(command, sandbox.agentDir, this.buildProbeEnv(env, sandbox.agentDir, pluginPath, probeFile, llm.port), drop);
-            const seen = this.readProbeFile(probeFile, drop);
+            const seen = await this.readProbeFile(probeFile, drop);
             if (!seen.includes('config')) {
                 return { ok: false, key, reason: `This OpenCode did not load the Qaap gate plugin${failure ? ` (${failure})` : ''}.` };
             }
@@ -293,36 +307,82 @@ export class QaapOpencodeGateProbe {
     }
 
     /** Runs the probe child to completion; returns why it did not run cleanly (spawn error, timeout), if it did not. */
-    protected runChild(command: string, cwd: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<string | undefined> {
-        return new Promise<string | undefined>(resolve => {
-            const spec = this.buildProbeSpawn(command, cwd, drop);
+    protected async runChild(command: string, cwd: string, env: NodeJS.ProcessEnv, drop?: { uid: number; gid: number }): Promise<string | undefined> {
+        const spec = this.buildProbeSpawn(command, cwd, drop);
+        return (await this.runBounded(spec.file, spec.args, { env, cwd: spec.cwd, timeoutMs: PROBE_TIMEOUT_MS }, drop)).failure;
+    }
+
+    /**
+     * Every child of the probe goes through here. It resolves only once the child exited (or never started), so the
+     * sandbox is never removed under a running OpenCode. A timeout kills it as the agent when this process may not:
+     * a tenant root has no CAP_KILL, and Node's own `timeout` option then fails with `kill EPERM` and leaves it running.
+     */
+    protected runBounded(file: string, args: string[], options: {
+        readonly env: NodeJS.ProcessEnv;
+        readonly cwd: string;
+        readonly timeoutMs: number;
+        readonly maxStdoutBytes?: number;
+    }, drop?: { uid: number; gid: number }): Promise<{ code?: number; stdout: string; failure?: string }> {
+        return new Promise(resolve => {
             let failure: string | undefined;
-            const child = spawn(spec.file, spec.args, {
-                cwd: spec.cwd, env, stdio: 'ignore', ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
+            let stdout = '';
+            let child: ChildProcess;
+            try {
+                child = spawn(file, args, {
+                    cwd: options.cwd, env: options.env, stdio: ['ignore', options.maxStdoutBytes ? 'pipe' : 'ignore', 'ignore'],
+                    ...(drop ? { uid: drop.uid, gid: drop.gid } : {}),
+                });
+            } catch (error) {
+                resolve({ stdout, failure: `could not start: ${error instanceof Error ? error.message : String(error)}` });
+                return;
+            }
+            child.stdout?.setEncoding('utf8');
+            child.stdout?.on('data', (chunk: string) => {
+                if (stdout.length + chunk.length > (options.maxStdoutBytes ?? 0)) {
+                    failure ??= 'printed too much';
+                    this.killChild(child, drop);
+                    return;
+                }
+                stdout += chunk;
             });
             const timer = setTimeout(() => {
-                failure = `timed out after ${PROBE_TIMEOUT_MS / 1000} s`;
+                failure ??= `timed out after ${options.timeoutMs / 1000} s`;
                 this.killChild(child, drop);
-            }, PROBE_TIMEOUT_MS);
-            child.once('exit', () => { clearTimeout(timer); resolve(failure); });
+            }, options.timeoutMs);
+            let settled = false;
+            const finish = (exitCode: number | null): void => { // eslint-disable-line no-null/no-null
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    child.stdout?.destroy();
+                    resolve({ code: exitCode ?? undefined, stdout, failure });
+                }
+            };
+            child.once('close', code => finish(code));
+            // A grandchild holding stdout open must not keep the probe waiting once the child itself is gone.
+            child.once('exit', code => setTimeout(() => finish(code), 1_000).unref?.());
             child.once('error', error => {
                 // A failed kill also lands here; only a failed spawn ends the run (the child never started).
                 if (child.pid === undefined) {
                     clearTimeout(timer);
-                    resolve(`could not start: ${error.message}`);
+                    resolve({ stdout, failure: `could not start: ${error.message}` });
                 }
             });
         });
     }
 
-    /** Kills a timed-out probe child. With a drop the kill runs as the agent: a tenant root has no CAP_KILL. */
+    /** SIGKILL for a probe child; on EPERM (a tenant root has no CAP_KILL) the signal is relayed as the agent uid. */
     protected killChild(child: ChildProcess, drop?: { uid: number; gid: number }): void {
-        if (!drop || child.pid === undefined) {
+        if (child.pid === undefined || typeof child.exitCode === 'number' || typeof child.signalCode === 'string') {
+            return;
+        }
+        if (!drop) {
             child.kill('SIGKILL');
             return;
         }
-        const killer = spawn('kill', ['-KILL', String(child.pid)], { stdio: 'ignore', uid: drop.uid, gid: drop.gid, cwd: path.parse(os.tmpdir()).root });
-        killer.once('error', () => child.kill('SIGKILL'));
+        if (signalAgentProcess(child.pid, 'SIGKILL', drop) === 'failed') {
+            console.warn(`[qaap-tool-gate] could not kill the OpenCode probe child pid=${child.pid}`);
+        }
     }
 
     /**
@@ -330,7 +390,7 @@ export class QaapOpencodeGateProbe {
      * only if it is a regular single-link file, capped in size. With a drop a child running as the agent reads it:
      * a tenant root without CAP_DAC_OVERRIDE cannot enter the agent's 0700 directory.
      */
-    protected readProbeFile(file: string, drop?: { uid: number; gid: number }): string[] {
+    protected async readProbeFile(file: string, drop?: { uid: number; gid: number }): Promise<string[]> {
         if (drop) {
             return this.readProbeFileAsAgent(file, drop);
         }
@@ -352,15 +412,14 @@ export class QaapOpencodeGateProbe {
     }
 
     /** Same guarded read as {@link readProbeFile}, in a child running as the agent; overridable for tests. */
-    protected readProbeFileAsAgent(file: string, drop: { uid: number; gid: number }): string[] {
-        const result = spawnSync(process.execPath, ['-e', AGENT_READ_PROBE_FILE_SCRIPT, file, String(MAX_PROBE_FILE_BYTES)], {
-            uid: drop.uid, gid: drop.gid, cwd: path.parse(os.tmpdir()).root, timeout: 30_000,
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, encoding: 'utf8', maxBuffer: MAX_PROBE_FILE_BYTES + 1024,
-        });
-        if (result.status !== 0 || typeof result.stdout !== 'string' || result.stdout.length > MAX_PROBE_FILE_BYTES) {
-            return [];
-        }
-        return result.stdout.split('\n');
+    protected async readProbeFileAsAgent(file: string, drop: { uid: number; gid: number }): Promise<string[]> {
+        const result = await this.runBounded(process.execPath, ['-e', AGENT_READ_PROBE_FILE_SCRIPT, file, String(MAX_PROBE_FILE_BYTES)], {
+            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+            cwd: path.parse(os.tmpdir()).root,
+            timeoutMs: AGENT_READ_TIMEOUT_MS,
+            maxStdoutBytes: MAX_PROBE_FILE_BYTES,
+        }, drop);
+        return result.code === 0 && !result.failure ? result.stdout.split('\n') : [];
     }
 
     /**

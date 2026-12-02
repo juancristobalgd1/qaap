@@ -89,9 +89,11 @@ export class QaapToolGateEndpoint implements BackendApplicationContribution {
         // The token is inherited by everything the agent runs; only the plugin holds the one-time nonce.
         const nonce = req.header(QAAP_TOOL_GATE_ARM_NONCE_HEADER);
         if (!this.tokens.arm(grant.taskId, nonce)) {
+            console.warn(`[qaap-tool-gate] arm refused task=${grant.taskId} (missing, reused or wrong nonce)`);
             res.status(403).json({ ok: false });
             return;
         }
+        console.info(`[qaap-tool-gate] harness plugin armed task=${grant.taskId}`);
         res.json({ ok: true });
     }
 

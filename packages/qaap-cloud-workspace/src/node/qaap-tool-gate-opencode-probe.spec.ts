@@ -7,6 +7,8 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as sinon from 'sinon';
+import * as agentProcessSignal from './qaap-agent-process-signal';
 import { QaapOpencodeGateProbe, type QaapOpencodeGateProbeVerdict } from './qaap-tool-gate-opencode-probe';
 import { resolveQaapToolGateOpencodePluginPath } from './qaap-tool-gate-opencode-adapter';
 
@@ -288,8 +290,14 @@ describe('QaapOpencodeGateProbe', () => {
             run(command: string, cwd: string, drop?: { uid: number; gid: number }): Promise<string | undefined> {
                 return this.runChild(command, cwd, { PATH: process.env.PATH ?? '/usr/bin:/bin' }, drop);
             }
-            read(file: string, drop?: { uid: number; gid: number }): string[] {
+            read(file: string, drop?: { uid: number; gid: number }): Promise<string[]> {
                 return this.readProbeFile(file, drop);
+            }
+            version(command: string, drop?: { uid: number; gid: number }): Promise<string> {
+                return this.readVersion(command, { PATH: process.env.PATH ?? '/usr/bin:/bin' }, drop);
+            }
+            bounded(file: string, args: string[], timeoutMs: number, drop?: { uid: number; gid: number }): ReturnType<QaapOpencodeGateProbe['runBounded']> {
+                return this.runBounded(file, args, { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, cwd: '/', timeoutMs, maxStdoutBytes: 1024 }, drop);
             }
             env(agentDir: string): NodeJS.ProcessEnv {
                 return this.buildProbeEnv({ PATH: '/usr/bin' }, agentDir, '/plugin/qaap-tool-gate-opencode.mjs', path.join(agentDir, 'probe.log'), 4321);
@@ -339,16 +347,16 @@ describe('QaapOpencodeGateProbe', () => {
             expect(failure).to.match(/^could not start: /);
         });
 
-        it('with a drop reads the agent-owned probe file in a child running as the agent', function (): void {
+        it('with a drop reads the agent-owned probe file in a child running as the agent', async function (): Promise<void> {
             if (process.platform === 'win32' || typeof process.getuid !== 'function') {
                 this.skip();
             }
             const file = path.join(dir, 'probe.log');
             fs.writeFileSync(file, 'config\nbefore:bash\n');
-            expect(new SpawnProbe().read(file, ownDrop())).to.deep.equal(['config', 'before:bash', '']);
+            expect(await new SpawnProbe().read(file, ownDrop())).to.deep.equal(['config', 'before:bash', '']);
         });
 
-        it('the agent-side read refuses links, hard-linked and oversized files', function (): void {
+        it('the agent-side read refuses links, hard-linked and oversized files', async function (): Promise<void> {
             if (process.platform === 'win32' || typeof process.getuid !== 'function') {
                 this.skip();
             }
@@ -357,14 +365,69 @@ describe('QaapOpencodeGateProbe', () => {
             fs.writeFileSync(target, 'config\nbefore:bash\n');
             const link = path.join(dir, 'link.log');
             fs.symlinkSync(target, link);
-            expect(probe.read(link, ownDrop())).to.deep.equal([]);
+            expect(await probe.read(link, ownDrop())).to.deep.equal([]);
             const hard = path.join(dir, 'hard.log');
             fs.linkSync(target, hard);
-            expect(probe.read(hard, ownDrop())).to.deep.equal([]);
+            expect(await probe.read(hard, ownDrop())).to.deep.equal([]);
             const big = path.join(dir, 'big.log');
             fs.writeFileSync(big, 'config\n'.repeat(20_000));
-            expect(probe.read(big, ownDrop())).to.deep.equal([]);
-            expect(probe.read(path.join(dir, 'missing.log'), ownDrop())).to.deep.equal([]);
+            expect(await probe.read(big, ownDrop())).to.deep.equal([]);
+            expect(await probe.read(path.join(dir, 'missing.log'), ownDrop())).to.deep.equal([]);
+        });
+
+        afterEach(() => sinon.restore());
+
+        it('reads the OpenCode version as the agent from / and trims it', async function (): Promise<void> {
+            if (process.platform === 'win32' || typeof process.getuid !== 'function') {
+                this.skip();
+            }
+            const fake = path.join(dir, 'fake-opencode');
+            fs.writeFileSync(fake, '#!/bin/sh\n[ "$1" = --version ] && echo " 1.18.28 "\n', { mode: 0o755 });
+            expect(await new SpawnProbe().version(fake, ownDrop())).to.equal('1.18.28');
+        });
+
+        it('a failing --version rejects with the reason instead of a bare exit', async function (): Promise<void> {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const fake = path.join(dir, 'fake-opencode');
+            fs.writeFileSync(fake, '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+            let error: Error | undefined;
+            await new SpawnProbe().version(fake).catch(e => { error = e; });
+            expect(error?.message).to.equal('exited with 7');
+        });
+
+        it('a timed-out child is killed and the run resolves only after it exited', async function (): Promise<void> {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const result = await new SpawnProbe().bounded('/bin/sleep', ['30'], 200);
+            expect(result.failure).to.equal('timed out after 0.2 s');
+            expect(result.code).to.equal(undefined);
+        });
+
+        it('with a drop the timeout kill goes through the agent signal relay (a tenant root has no CAP_KILL)', async function (): Promise<void> {
+            if (process.platform === 'win32' || typeof process.getuid !== 'function') {
+                this.skip();
+            }
+            const relay = sinon.stub(agentProcessSignal, 'signalAgentProcess').callsFake((pid: number, signal: NodeJS.Signals) => {
+                process.kill(pid, signal);
+                return 'sent';
+            });
+            const drop = ownDrop();
+            const result = await new SpawnProbe().bounded('/bin/sleep', ['30'], 200, drop);
+            expect(result.failure).to.equal('timed out after 0.2 s');
+            expect(relay.calledOnce).to.equal(true);
+            expect(relay.firstCall.args[1]).to.equal('SIGKILL');
+            expect(relay.firstCall.args[2]).to.deep.equal(drop);
+        });
+
+        it('a child that prints more than the cap is killed and reported', async function (): Promise<void> {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const result = await new SpawnProbe().bounded('/bin/sh', ['-c', 'yes x | head -c 100000; sleep 30'], 10_000);
+            expect(result.failure).to.equal('printed too much');
         });
 
         it('keeps OpenCode offline for npm so its plugin dependency install cannot stall the probe', () => {
