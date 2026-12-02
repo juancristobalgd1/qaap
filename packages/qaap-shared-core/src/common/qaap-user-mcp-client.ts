@@ -6,8 +6,10 @@
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import {
     QAAP_USER_MCP_API_PATH,
+    QAAP_USER_MCP_CONVERSATIONS_ROUTE,
     QAAP_USER_MCP_MIGRATE_PATH,
     QAAP_USER_MCP_PROBE_PATH,
+    QaapUserMcpAttachments,
     QaapUserMcpConnectResult,
     QaapUserMcpCreateRequest,
     QaapUserMcpMigrationResult,
@@ -78,6 +80,16 @@ export class QaapUserMcpClient {
     /** Imports the legacy `ai-features.mcp.mcpServers` entries into the registry and cleans them from the settings (idempotent). */
     async migrate(): Promise<QaapUserMcpMigrationResult> {
         return this.send<QaapUserMcpMigrationResult>('POST', QAAP_USER_MCP_MIGRATE_PATH, {});
+    }
+
+    /** The servers attached to a conversation (needs the agent-side routes of PR E; rejects on a backend without them). */
+    async getAttachments(conversationId: string): Promise<QaapUserMcpAttachments> {
+        return this.send<QaapUserMcpAttachments>('GET', `${QAAP_USER_MCP_API_PATH}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/${encodeURIComponent(conversationId)}`);
+    }
+
+    /** Replaces the servers attached to a conversation (needs the agent-side routes of PR E). */
+    async putAttachments(conversationId: string, serverIds: readonly string[]): Promise<QaapUserMcpAttachments> {
+        return this.send<QaapUserMcpAttachments>('PUT', `${QAAP_USER_MCP_API_PATH}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/${encodeURIComponent(conversationId)}`, { serverIds });
     }
 
     /**

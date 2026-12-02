@@ -380,6 +380,18 @@ export interface QaapUserMcpMigrationResult {
 }
 
 /**
+ * Attachments: which servers a conversation uses (the composer toggle). Same names and shapes as the agent side
+ * (PR E, `feat/user-mcp-agent-tools`) defines them, so the two merge without a conflict of meaning.
+ */
+/** `GET` / `PUT ${QAAP_USER_MCP_API_PATH}/conversations/:conversationId`: the servers attached to a conversation. */
+export const QAAP_USER_MCP_CONVERSATIONS_ROUTE = '/conversations';
+
+/** Body of the attachments `PUT` and answer of the `GET`. `serverIds` are registry ids; unknown ids are refused. */
+export interface QaapUserMcpAttachments {
+    readonly serverIds: readonly string[];
+}
+
+/**
  * Minimal contract for "this conversation uses these user MCP servers" (the composer toggle). A conversation is
  * identified by an opaque scope key; the agent side (PR E) reads {@link QAAP_USER_MCP_SERVER_IDS_FIELD} from the
  * turn request. Only registry ids travel: never URLs, names or credentials.

@@ -19,6 +19,8 @@ export interface MobileUserMcpAttachContext {
     readonly attachments: Pick<QaapUserMcpAttachmentStore, 'isAttached' | 'setAttached' | 'idsFor' | 'prune'>;
     readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
     readonly scope: string;
+    /** Tells the backend which servers a conversation uses after a switch changed (best effort; see `QaapUserMcpClient.putAttachments`). */
+    readonly syncAttachments?: (scope: string, serverIds: readonly string[]) => void;
     /** Opens Settings → MCP, where servers are added, allowed and removed. */
     readonly openSettings?: () => void | Promise<void>;
 }
@@ -147,6 +149,7 @@ function createAttachSwitch(
             toggle.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED);
             return;
         }
+        context.syncAttachments?.(context.scope, context.attachments.idsFor(context.scope));
         rerender();
     });
     return toggle;

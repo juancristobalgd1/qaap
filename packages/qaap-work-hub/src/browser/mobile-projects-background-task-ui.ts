@@ -54,6 +54,7 @@ import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/br
 import type { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import type { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
+import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 
@@ -636,6 +637,10 @@ export class MobileProjectsBackgroundTaskUi {
             this.pendingCreate = undefined;
         }
         QaapUserMcpAttachmentStore.shared.adoptDraft(project.id, conversation.id);
+        if (userMcpServerIds.length > 0) {
+            // Best effort: the agent side reads a conversation's attachments from the backend when it has the route.
+            void QaapUserMcpService.shared.client.putAttachments(conversation.id, userMcpServerIds).catch(() => undefined);
+        }
         if (conversation.worktreeBranch && options.isolation !== 'worktree') {
             // The server isolated the thread because another one is active on this repository.
             MobileSnackbar.show(

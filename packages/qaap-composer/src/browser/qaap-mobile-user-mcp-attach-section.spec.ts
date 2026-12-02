@@ -105,6 +105,16 @@ describe('composer MCP menu: user MCP servers', () => {
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
     });
 
+    it('tells the backend which servers the conversation uses after each switch', () => {
+        const views = [view(1, 'connected')];
+        const ctx = context(views);
+        const synced: Array<[string, readonly string[]]> = [];
+        const container = render(views, { ...ctx, syncAttachments: (scope, ids) => { synced.push([scope, [...ids]]); } });
+        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        expect(synced).to.deep.equal([[SCOPE, [id(1)]], [SCOPE, []]]);
+    });
+
     it('another conversation does not see the switch', () => {
         const views = [view(1, 'connected')];
         const ctx = context(views);

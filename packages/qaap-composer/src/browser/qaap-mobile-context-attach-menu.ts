@@ -694,6 +694,14 @@ export async function pickMobileContextVariable(
                 attachments: QaapUserMcpAttachmentStore.shared,
                 connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
                 scope: handlers.userMcpScope,
+                syncAttachments: (scope, serverIds) => {
+                    const prefix = 'conversation:';
+                    if (scope.startsWith(prefix)) {
+                        // The agent side reads the attachments of a conversation from the backend; a backend without
+                        // that route just keeps the ids the turn carries (`userMcpServerIds`).
+                        void QaapUserMcpService.shared.client.putAttachments(scope.slice(prefix.length), serverIds).catch(() => undefined);
+                    }
+                },
                 openSettings: mcpOptions.openMcpSettings,
             },
         }
