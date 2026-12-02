@@ -395,3 +395,11 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - Un callback abierto sin sesión (otro navegador) cae en el control plane y muestra "Unknown or expired OAuth state".
 - E (exponer a agentes vía qaaq) y H (stdio) siguen fuera.
 - Pendiente de verificar en staging: Fo extremo a extremo (egress 401 y no 403, callback, SQLite solo `qaapenc:`, reinicio por script seguro sigue Connected).
+
+**Oleada de la pasarela MCP (estado 2 dic)**
+- Fusionadas en master: #629 (allowlist de `mcp.api.wajo.ai`), #630 (PR A, stdio rechazado en hosted/tenant), #631 (PR C, registry y key store sellados), #632 (PR G, egress dinámico por tenant).
+- En revisión: PR D #635 (rama `feat/user-mcp-gateway`) y esta PR de documentación, apilada encima.
+- Documento: `doc/qaap-user-mcp-gateway.md`. La regla de los harnesses está actualizada en `doc/qaap-github-token-boundary.md`.
+- Pendiente: **E** (exponer herramientas a los agentes vía `qaaq`, no empezada), **F** (UI de Settings → MCP y adjuntar en el composer, no empezada), **H** (stdio vía gateway, después de E y F).
+- Hasta E, ningún harness recibe herramientas de servidores MCP de usuario.
+- Limitación conocida: el `MCPServer` de upstream registra `serverUrl` en el log (`packages/ai-mcp/src/node/mcp-server.ts`); un 403 de Squid a una dirección privada se reporta como `egress-blocked`.
