@@ -46,6 +46,10 @@ services:
       QAAP_BACKEND_PER_TENANT: "1"
       QAAP_TENANT_CONTAINER_ISOLATION: "1"
       QAAP_TENANT_NETWORK_MODE: isolated-bridge
+      # Same egress as production: each tenant goes through its own Squid allowlist proxy (stg-qaap-egress-*).
+      # Without it a staging tenant has no HTTPS_PROXY, so anything that refuses to leave without the proxy (the
+      # user MCP gateway) cannot be tested here. The image is the one production builds on the same daemon.
+      QAAP_TENANT_EGRESS_PROXY_IMAGE: qaap-tenant-egress:current
       QAAP_DOCKER_ROOTLESS: "1"
       DOCKER_HOST: unix:///run/user/1000/docker.sock
       QAAP_DOCKER_NODES: '[{"id":"default","dockerHost":"unix:///run/user/1000/docker.sock","advertiseHost":"172.18.0.1","publishHostIp":"127.0.0.1"}]'
