@@ -334,7 +334,8 @@ export const QAAP_USER_MCP_MIGRATE_PATH = `${QAAP_USER_MCP_API_PATH}/migrate`;
 export type QaapUserMcpProbeResult =
     | { readonly kind: 'open'; readonly host: string }
     | { readonly kind: 'oauth'; readonly host: string }
-    | { readonly kind: 'egress-blocked'; readonly host: string }
+    /** `advertised`: `host` is not the address that was probed; a redirect named it. The UI must say so before it offers to allow it. */
+    | { readonly kind: 'egress-blocked'; readonly host: string; readonly advertised?: boolean }
     | { readonly kind: 'unreachable'; readonly host: string; readonly detail: string }
     | { readonly kind: 'invalid-url' };
 

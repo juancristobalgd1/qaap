@@ -198,7 +198,10 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
                 this.gateway.assertServesOwner(owner);
                 const result = this.migration.run(owner);
                 if (result.imported > 0 || result.alreadyImported > 0 || result.failed > 0) {
-                    this.auth.logSecurityEvent('user_mcp_migrate', { userLogin: owner, ...result });
+                    // Counts only: the names are the person's own text and stay out of the log.
+                    this.auth.logSecurityEvent('user_mcp_migrate', {
+                        userLogin: owner, imported: result.imported, alreadyImported: result.alreadyImported, kept: result.kept, failed: result.failed,
+                    });
                 }
                 this.send(res, 200, result);
             });

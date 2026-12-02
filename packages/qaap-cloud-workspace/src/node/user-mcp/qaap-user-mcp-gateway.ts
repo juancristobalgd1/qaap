@@ -184,8 +184,8 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.callbackUrl = options.callbackUrl ?? resolveQaapUserMcpCallbackUrl();
         this.strict = options.strict ?? isQaapHostedOrTenantBackendRuntime();
         this.guard = options.guard ?? new QaapUserMcpEgressGuard({ strict: this.strict, fetch: options.fetch });
-        this.prober = new QaapUserMcpProbe(this.guard);
         this.requireProxy = options.requireProxy ?? (this.strict && !QaapUserMcpGateway.proxyConfigured());
+        this.prober = new QaapUserMcpProbe(this.guard, () => this.requireProxy);
         this.idleMs = options.idleMs ?? QaapUserMcpGateway.envIdleMs() ?? DEFAULT_IDLE_MS;
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.now = options.now ?? Date.now;

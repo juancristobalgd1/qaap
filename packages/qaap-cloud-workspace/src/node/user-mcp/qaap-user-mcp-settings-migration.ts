@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -77,7 +78,7 @@ export class QaapUserMcpSettingsMigration {
         // Kept entries are counted once even when both files list them.
         const keptNames = new Set<string>();
         const movedNames = new Set<string>();
-        for (const file of this.settingsFiles(owner)) {
+        for (const file of this.settingsFiles(owner, ownerLogin)) {
             const outcome = this.migrateFile(owner, file);
             totals.imported += outcome.imported;
             totals.alreadyImported += outcome.alreadyImported;
@@ -89,12 +90,21 @@ export class QaapUserMcpSettingsMigration {
     }
 
     /** The files that may hold the owner's preference, most specific first. */
-    protected settingsFiles(owner: string): string[] {
-        const files = [resolveUserSettingsFilePath(owner, this.homeDir)];
+    protected settingsFiles(owner: string, ownerLogin: string): string[] {
+        // The per-user file is written under the login as the session spelled it; the registry key is its lower-case
+        // form. On a case-sensitive file system `Alice` and `alice` are two directories, so both are looked at.
+        const files = [...new Set([ownerLogin.trim(), owner].map(login => resolveUserSettingsFilePath(login, this.homeDir)))];
         if (this.ownsSharedSettings(owner)) {
             files.push(path.join(this.homeDir, '.theia', 'settings.json'));
         }
-        return files.filter(file => fs.existsSync(file));
+        // A symbolic link is never followed: it could point a root-owned rewrite at any file of the container.
+        return files.filter(file => {
+            try {
+                return fs.lstatSync(file).isFile();
+            } catch {
+                return false;
+            }
+        });
     }
 
     /** `~/.theia/settings.json` is the owner's own only in a per-tenant backend of that login or outside a hosted backend. */
@@ -207,7 +217,7 @@ export class QaapUserMcpSettingsMigration {
         }
         return {
             alias: '',
-            name: name.trim().slice(0, MAX_NAME_LENGTH),
+            name: name.slice(0, MAX_NAME_LENGTH).trim(),
             transport: 'http',
             target: entry.serverUrl as string,
             headers,
@@ -227,7 +237,7 @@ export class QaapUserMcpSettingsMigration {
         }
         return {
             alias: '',
-            name: name.trim().slice(0, MAX_NAME_LENGTH),
+            name: name.slice(0, MAX_NAME_LENGTH).trim(),
             transport: 'stdio',
             // A display form only: the gateway does not run local servers yet (they need the launcher of a later change).
             target: [entry.command as string, ...(args as string[])].join(' '),
@@ -264,13 +274,22 @@ export class QaapUserMcpSettingsMigration {
         if (remaining && typeof remaining === 'object' && Object.keys(remaining).length === 0) {
             edited = applyEdits(edited, modify(edited, [QAAP_USER_MCP_LEGACY_SETTING], undefined, { formattingOptions }));
         }
-        const tmpPath = `${file}.${process.pid}.tmp`;
-        fs.writeFileSync(tmpPath, edited, { mode: 0o600 });
-        fs.renameSync(tmpPath, file);
+        // A random temporary name created exclusively and without following links: a planted `<file>.<pid>.tmp`
+        // symlink (the pid is guessable) must not redirect this write to another file. The mode is set at creation.
+        const tmpPath = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+        const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
+        const descriptor = fs.openSync(tmpPath, flags, 0o600);
         try {
-            fs.chmodSync(file, 0o600);
-        } catch {
-            // Best effort: the rewrite itself is what matters.
+            fs.writeSync(descriptor, edited);
+            fs.fsyncSync(descriptor);
+        } finally {
+            fs.closeSync(descriptor);
+        }
+        try {
+            fs.renameSync(tmpPath, file);
+        } catch (error) {
+            fs.rmSync(tmpPath, { force: true });
+            throw error;
         }
     }
 

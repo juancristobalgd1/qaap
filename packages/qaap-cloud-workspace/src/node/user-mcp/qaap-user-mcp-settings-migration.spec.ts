@@ -190,6 +190,64 @@ describe('QaapUserMcpSettingsMigration', () => {
         expect(fs.readFileSync(userFile(), 'utf8')).to.equal(broken);
     });
 
+    it('never follows a symbolic link: neither reads nor rewrites a settings file that is one', () => {
+        const target = path.join(home, 'elsewhere.json');
+        fs.writeFileSync(target, `{ "${QAAP_USER_MCP_LEGACY_SETTING}": { "wajo": { "serverUrl": "https://mcp.api.wajo.ai/fo", "serverAuthToken": "${SECRET}" } } }`);
+        fs.mkdirSync(path.dirname(userFile()), { recursive: true });
+        fs.symlinkSync(target, userFile());
+
+        const result = migration().run('alice');
+
+        expect(result).to.deep.include({ imported: 0, alreadyImported: 0, failed: 0 });
+        expect(registry.list('alice')).to.deep.equal([]);
+        expect(fs.readFileSync(target, 'utf8')).to.include(SECRET);
+        expect(fs.lstatSync(userFile()).isSymbolicLink()).to.equal(true);
+    });
+
+    it('does not write through a planted temporary file name', () => {
+        write(userFile(), legacy);
+        const victim = path.join(home, 'victim.txt');
+        fs.writeFileSync(victim, 'untouched');
+        // The old scheme wrote to `<file>.<pid>.tmp`: plant a link at that predictable name.
+        fs.symlinkSync(victim, `${userFile()}.${process.pid}.tmp`);
+
+        migration().run('alice');
+
+        expect(fs.readFileSync(victim, 'utf8')).to.equal('untouched');
+        expect(fs.readFileSync(userFile(), 'utf8')).to.not.include(SECRET);
+        expect(fs.readdirSync(path.dirname(userFile())).filter(name => name.endsWith('.tmp') && !name.includes(String(process.pid)))).to.deep.equal([]);
+    });
+
+    it('leaves the settings file owner-only (0600)', () => {
+        write(userFile(), legacy);
+        migration().run('alice');
+        expect(fs.statSync(userFile()).mode & 0o777).to.equal(0o600);
+    });
+
+    it('finds the per-user file under the login as the session spelled it, not only in lower case', () => {
+        const mixed = resolveUserSettingsFilePath('Alice', home);
+        fs.mkdirSync(path.dirname(mixed), { recursive: true });
+        fs.writeFileSync(mixed, `{ "${QAAP_USER_MCP_LEGACY_SETTING}": { "wajo": { "serverUrl": "https://mcp.api.wajo.ai/fo", "serverAuthToken": "${SECRET}" } } }`);
+
+        const result = migration().run('Alice');
+
+        expect(result.imported).to.equal(1);
+        expect(fs.readFileSync(mixed, 'utf8')).to.not.include(SECRET);
+        expect(registry.list('alice').map(server => server.name)).to.deep.equal(['wajo']);
+    });
+
+    it('trims a name after cutting it, so a retry matches the stored entry and creates no duplicate', () => {
+        const long = `${'n'.repeat(99)} tail`;
+        write(userFile(), `{ "${QAAP_USER_MCP_LEGACY_SETTING}": { "${long}": { "serverUrl": "https://mcp.example.com/x" } } }`);
+        migration().run('alice');
+        write(userFile(), `{ "${QAAP_USER_MCP_LEGACY_SETTING}": { "${long}": { "serverUrl": "https://mcp.example.com/x" } } }`);
+
+        const rerun = migration().run('alice');
+
+        expect(rerun.alreadyImported).to.equal(1);
+        expect(registry.list('alice')).to.have.length(1);
+    });
+
     it('does not return anything about an entry beyond counts and the names the person chose', () => {
         write(userFile(), legacy);
         const serialized = JSON.stringify(migration().run('alice'));

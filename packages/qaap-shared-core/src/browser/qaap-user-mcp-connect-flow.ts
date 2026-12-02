@@ -56,8 +56,11 @@ export class QaapUserMcpConnectFlow {
         }
         if (reserved) {
             try {
-                // The sign-in page must never reach back into the app through `window.opener`.
-                reserved.opener = undefined as never;
+                // The sign-in page must never reach back into the app through `window.opener` (reverse tabnabbing:
+                // the page of a server we do not control could redirect this tab to a look-alike login). Per the
+                // HTML spec only `null` severs the opener; any other value just shadows it with an own property.
+                // eslint-disable-next-line no-null/no-null
+                reserved.opener = null;
             } catch {
                 // Cross-origin or sandboxed: nothing to detach.
             }

@@ -142,7 +142,7 @@ export namespace QaapUserMcpView {
 
     /** An error detail is a short, secret-free text from the gateway; it is shown as plain text and clipped. */
     export function errorText(detail: string | undefined): string {
-        const text = (detail ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
+        const text = (detail ?? '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').trim().slice(0, 200);
         return text || nls.localize('qaap/userMcp/error/generic', 'The server did not answer.');
     }
 

@@ -410,3 +410,17 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - Un callback abierto sin sesión (otro navegador) cae en el control plane y muestra "Unknown or expired OAuth state".
 - E (exponer a agentes vía qaaq) y H (stdio) siguen fuera.
 - Pendiente de verificar en staging: Fo extremo a extremo (egress 401 y no 403, callback, SQLite solo `qaapenc:`, reinicio por script seguro sigue Connected).
+
+## 2026-12-02 — Pasarela MCP de usuario, PR F (UI; rama feat/user-mcp-ui, apilada sobre #635)
+
+**Hecho**
+- Ajustes → MCP: sección "Remote servers" respaldada por la pasarela (estados, Connect/Disconnect/Sign out/Remove, política ask/allow, alta con sondeo 401 desde el backend y "Allow your workspace to reach <host>?" vía cliente de egress de G). Connect abre `about:blank` dentro del clic (iOS) y navega después, solo a https público; `window.opener = null`.
+- Backend: `POST /` (alta, alias derivado), `PATCH /:id` (nombre, política, attachMode, enabled, headers; la URL no cambia), `POST /probe`, `POST /migrate`. Máx. 50 servidores por usuario, cabeceras de transporte reservadas rechazadas.
+- Migración única e idempotente de `ai-features.mcp.mcpServers` (archivo por usuario y, solo si es del tenant, `~/.theia/settings.json`) al registry; quita las entradas y sus secretos en claro; no sigue symlinks, temporal aleatorio O_EXCL. El frontend quita las mismas claves solo del ámbito User (una escritura).
+- Composer: sección "Remote servers" en el menú MCP con interruptor por conversación (`QaapUserMcpAttachmentStore`, ámbito `project:<id>` antes de crear, `conversation:<id>` después). Los ids viajan como `userMcpServerIds` en createConversation/postConversationMessage.
+
+**Pendiente / para la PR E**
+- El backend debe validar `userMcpServerIds` contra el registry del propietario (existen, son suyos, habilitados, ≤ `QAAP_USER_MCP_MAX_ATTACHED`); el cuerpo no es de fiar. Hoy ningún backend lo lee.
+- La clave de localStorage de los interruptores no es por usuario (solo guarda UUIDs).
+- Los argumentos de servidores stdio migrados (`target`) quedan sin sellar; stdio sigue fuera (PR H).
+- Verificación visual solo con arnés (Chromium headless + CSS real) a 390/1280 px; falta E2E en staging.

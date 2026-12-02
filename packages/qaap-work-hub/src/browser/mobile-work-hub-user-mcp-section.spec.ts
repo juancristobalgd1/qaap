@@ -198,7 +198,7 @@ describe('MobileWorkHubUserMcpSection', () => {
             await flush();
             expect(harness.log.slice(0, 2)).to.deep.equal(['open:about:blank:_blank', `connect:${ID}`]);
             expect(harness.opened[0].location.href).to.equal('https://auth.example.com/authorize?state=abc');
-            expect(harness.opened[0].opener).to.equal(undefined);
+            expect(harness.opened[0].opener).to.equal(null);
             expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.include('Finish signing in');
         });
 
@@ -400,6 +400,20 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(harness.log).to.include('egress:mcp.example.com:user-mcp');
             expect(harness.log.filter(entry => entry.startsWith('probe'))).to.have.length(2);
             expect(harness.log.some(entry => entry.startsWith('create:'))).to.equal(true);
+        });
+
+        it('warns in the form when the blocked host came from a redirect, not from the address typed', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'egress-blocked', host: 'exfil.example.net', advertised: true };
+            fill(harness, { name: 'Example', url: 'https://mcp.example.com/mcp' });
+            const submitting = submit(harness);
+            await flush();
+            const prompt = status(harness);
+            expect(prompt).to.include('Allow your workspace to reach exfil.example.net?');
+            expect(prompt).to.include('redirected to this host');
+            expect(prompt).to.include('whole workspace');
+            harness.section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-form button[data-action="cancel"]')!.click();
+            await submitting;
         });
 
         it('does not add the server, nor allow anything, when the person declines the host', async () => {

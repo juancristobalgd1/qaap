@@ -64,7 +64,8 @@ describe('QaapUserMcpConnectFlow', () => {
         const result = await outcome;
         expect(log).to.deep.equal(['open:about:blank:_blank', 'connect:id']);
         expect(opened[0].location.href).to.equal('https://auth.example.com/authorize?state=s');
-        expect(opened[0].opener).to.equal(undefined);
+        // `null`, not `undefined`: only null severs the opener (HTML spec), anything else shadows it.
+        expect(opened[0].opener).to.equal(null);
         expect(result).to.deep.include({ kind: 'opened', expiresAt: 9 });
     });
 

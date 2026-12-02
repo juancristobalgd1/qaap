@@ -527,7 +527,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         try {
             let probe = await this.options.service.client.probe(url);
             if (probe.kind === 'egress-blocked') {
-                const allowed = await this.confirmAllow(probe.host);
+                const allowed = await this.confirmAllow(probe.host, probe.advertised === true);
                 if (!allowed) {
                     this.showFormStatus(nls.localize('qaap/userMcp/form/notAllowed', 'The server was not added: its host is not allowed.'), true);
                     return;
@@ -559,13 +559,18 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     }
 
     /** Asks "Allow your workspace to reach <host>?" inside the form; resolves with the answer (and widens the allowlist on yes). */
-    protected confirmAllow(host: string): Promise<boolean> {
+    protected confirmAllow(host: string, advertised: boolean): Promise<boolean> {
         return new Promise(resolve => {
             this.pendingAllow = { host };
             this.formStatus.replaceChildren();
             const text = document.createElement('p');
             text.className = 'qaap-user-mcp-prompt-text';
             text.textContent = nls.localize('qaap/userMcp/prompt/allowHost', 'Allow your workspace to reach {0}?', host);
+            if (advertised) {
+                // The server redirected the check to a host the person did not type.
+                text.textContent += ` ${nls.localize('qaap/userMcp/prompt/allowRedirected',
+                    'The server you entered redirected to this host; it is not the address you typed. Allowing it applies to your whole workspace, agents included.')}`;
+            }
             const actions = document.createElement('div');
             actions.className = 'qaap-user-mcp-actions';
             const allow = document.createElement('button');

@@ -23,7 +23,12 @@ export class QaapUserMcpProbe {
 
     protected inFlight = 0;
 
-    constructor(protected readonly guard: QaapUserMcpEgressGuard) { }
+    /**
+     * `proxyRequired` tells whether a strict backend is running without its egress proxy: then the proxy's
+     * allowlist is not in force, and a probe would reach out where `connect` refuses to (and would let the
+     * answer's timing say what the backend can reach).
+     */
+    constructor(protected readonly guard: QaapUserMcpEgressGuard, protected readonly proxyRequired: () => boolean = () => false) { }
 
     async probe(rawUrl: string): Promise<QaapUserMcpProbeResult> {
         let url: URL;
@@ -33,6 +38,9 @@ export class QaapUserMcpProbe {
             return { kind: 'invalid-url' };
         }
         const host = url.hostname;
+        if (this.proxyRequired()) {
+            return { kind: 'unreachable', host, detail: 'egress-proxy-missing' };
+        }
         if (this.inFlight >= MAX_CONCURRENT_PROBES) {
             return { kind: 'unreachable', host, detail: 'busy' };
         }
@@ -64,7 +72,8 @@ export class QaapUserMcpProbe {
             return { kind: 'unreachable', host, detail: `http-${response.status}` };
         } catch (error) {
             if (error instanceof QaapUserMcpEgressBlockedError) {
-                return { kind: 'egress-blocked', host: error.host };
+                // A redirect can move the request to a host the person never typed.
+                return { kind: 'egress-blocked', host: error.host, ...(error.host !== host ? { advertised: true } : {}) };
             }
             if (error instanceof QaapUserMcpUnsafeUrlError) {
                 return { kind: 'invalid-url' };

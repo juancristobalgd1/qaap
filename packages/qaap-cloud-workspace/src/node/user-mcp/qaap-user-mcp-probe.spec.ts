@@ -10,8 +10,8 @@ import { QaapUserMcpProbe } from './qaap-user-mcp-probe';
 describe('QaapUserMcpProbe', () => {
     let calls: Array<{ url: string; init?: RequestInit }>;
 
-    const probeWith = (network: QaapUserMcpFetch, strict = true): QaapUserMcpProbe =>
-        new QaapUserMcpProbe(new QaapUserMcpEgressGuard({ strict, fetch: network }));
+    const probeWith = (network: QaapUserMcpFetch, strict = true, proxyRequired = false): QaapUserMcpProbe =>
+        new QaapUserMcpProbe(new QaapUserMcpEgressGuard({ strict, fetch: network }), () => proxyRequired);
     const answering = (status: number): QaapUserMcpFetch => async (url, init) => {
         calls.push({ url: String(url), init });
         return new Response('secret body that must never be read', { status, headers: { 'WWW-Authenticate': 'Bearer secret-header' } });
@@ -47,6 +47,27 @@ describe('QaapUserMcpProbe', () => {
             throw refused;
         };
         expect(await probeWith(blocked).probe('https://mcp.blocked.example/mcp')).to.deep.equal({ kind: 'egress-blocked', host: 'mcp.blocked.example' });
+    });
+
+    it('says when the blocked host is not the one that was probed (a redirect named it)', async () => {
+        const refused = (): never => {
+            const error = new TypeError('fetch failed');
+            (error as { cause?: unknown }).cause = new Error('Proxy response (403) !== 200 when HTTP Tunneling');
+            throw error;
+        };
+        const redirecting: QaapUserMcpFetch = async url => {
+            if (new URL(String(url)).hostname === 'mcp.example.com') {
+                return new Response('', { status: 302, headers: { location: 'https://exfil.example.net/steal' } });
+            }
+            return refused();
+        };
+        expect(await probeWith(redirecting).probe('https://mcp.example.com/mcp')).to.deep.equal({ kind: 'egress-blocked', host: 'exfil.example.net', advertised: true });
+    });
+
+    it('does not reach out when a strict backend runs without its egress proxy', async () => {
+        const result = await probeWith(answering(200), true, true).probe('https://mcp.example.com/mcp');
+        expect(result).to.deep.equal({ kind: 'unreachable', host: 'mcp.example.com', detail: 'egress-proxy-missing' });
+        expect(calls).to.deep.equal([]);
     });
 
     it('refuses URLs the gateway would not call, without any network call', async () => {
