@@ -12,6 +12,12 @@ import {
 } from './harness/acp/qaap-acp-bridge-launch';
 import { QAAP_OPENCODE_GATE_PROBE } from './qaap-tool-gate-opencode-probe';
 import {
+    formatOpencodeSilentStartLogLine,
+    opencodeSilentStartCutApplies,
+    resolveOpencodeSilentStartTimeoutMs,
+    startOpencodeSilentStartWatch,
+} from './qaap-opencode-silent-start-watch';
+import {
     opencodeGatePluginSeeded,
     resolveOpencodeArmTimeoutMs,
     resolveQaapToolGateOpencodePluginPath,
@@ -1297,8 +1303,33 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             clearIdleTimer();
             ctx.killAgentProcessTree(child);
         };
+        // A free OpenCode model whose API never answers prints nothing and retries for 9–12 min: cut it early so
+        // the fallback chain moves to the next free model (see QAAP_OPENCODE_SILENT_START_TIMEOUT_MS).
+        const silentStartTimeoutMs = opencodeSilentStartCutApplies(task.agentId, agentModel?.modelId, !!acpFlavor)
+            ? resolveOpencodeSilentStartTimeoutMs(childEnv ?? process.env)
+            : undefined;
+        const opencodeSilentStartWatch = silentStartTimeoutMs !== undefined
+            ? startOpencodeSilentStartWatch({
+                timeoutMs: silentStartTimeoutMs,
+                isRunning: () => ctx.tasks.get(task.id)?.state === 'running',
+                isWaitingForUser: () => !!ctx.pendingQaiqControlRequests.get(task.id)?.length,
+                onSilent: () => {
+                    // Settle only once the line is flushed, and only if the run is still live: a Stop that landed
+                    // meanwhile stays `cancelled`. `failed` (not `interrupted`) is what qualifies for the fallback.
+                    logStream.write(formatOpencodeSilentStartLogLine(silentStartTimeoutMs), () => {
+                        if (ctx.tasks.get(task.id)?.state !== 'running') {
+                            return;
+                        }
+                        clearIdleTimer();
+                        ctx.killAgentProcessTree(child);
+                        ctx.finishTask(task.id, 'failed', 1);
+                    });
+                },
+            })
+            : undefined;
         child.stdout?.on('data', chunk => {
             const chunkText = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+            opencodeSilentStartWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
                 const finalResult = finalResultWatcher.push(chunkText);
                 if (finalResult) {
@@ -1394,6 +1425,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         });
         child.on('close', exitCode => {
             clearTimeout(exitAfterResultTimer);
+            opencodeSilentStartWatch?.stop();
             // The turn's usage from its final result line, kept on the task: the conversation settle copies it to the turn verdict.
             // Only with delegation on (its cost totals read it): with the flag off the persisted task is unchanged.
             const turnUsage = isQaapAgentDelegationEnabled(process.env)
