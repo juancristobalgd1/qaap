@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type * as Dockerode from 'dockerode';
@@ -11,6 +12,8 @@ import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { qaapTenantCgroupParent } from './qaap-tenant-runtime';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
+import { QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
+import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 
 /**
  * Mirrors the internal `QaapTenantMountSet` shape (not exported from the production module).
@@ -35,7 +38,7 @@ interface QaapDockerOrchestratorTestAccess {
     readonly tenantBackendEnsurePromises: Map<string, Promise<unknown>>;
     tenantMountsForRoot(hostPath: string): QaapTenantMountSet;
     toContainerPath(hostPath: string, tenantRootHostPath?: string): string;
-    dockerMountSource(hostPath: string, kind: 'repos' | 'worktrees' | 'parallel' | 'tenant-config'): string;
+    dockerMountSource(hostPath: string, kind: 'repos' | 'worktrees' | 'parallel' | 'tenant-config' | 'tenant-egress'): string;
     tenantContainerMatches(inspect: Dockerode.ContainerInspectInfo, mounts: QaapTenantMountSet, networkMode: string): boolean;
     buildTenantEnvironmentArgs(environment?: NodeJS.ProcessEnv, inheritByName?: boolean): string[];
     getTenantNetworkMode(ownerLogin?: string): string;
@@ -58,6 +61,8 @@ interface QaapDockerOrchestratorTestAccess {
     tenantEgressProxyNameFor(ownerLogin?: string): string;
     tenantEgressProxyMatches(inspect: Dockerode.ContainerInspectInfo, ownerLogin: string, tenantNetwork: string, image: string): boolean;
     tenantEgressProxyImageIsCurrent(docker: Dockerode, inspect: Dockerode.ContainerInspectInfo, image: string): Promise<boolean>;
+    ensureTenantEgressProxyAttached(docker: Dockerode, networkName: string, ownerLogin?: string): Promise<void>;
+    reloadTenantEgressProxy(ownerLogin: string): Promise<boolean>;
     ensureTenantNetwork(docker: Dockerode, networkName: string, ownerLogin?: string): Promise<void>;
     destroyTenantRuntime(ownerLogin: string): Promise<void>;
     verifiedDockerNodesForTenant(ownerLogin?: string): Promise<readonly { config: { id: string }; docker: Dockerode }[]>;
@@ -152,6 +157,7 @@ function createFakeTenantBackendDocker(): {
     readonly networks: ReadonlyMap<string, FakeNetworkInfo>;
     readonly networkDisconnects: Array<{ readonly networkName: string; readonly containerName: string }>;
     readonly networkConnections: Array<{ readonly networkName: string; readonly containerName: string; readonly container: FakeBackendContainerInfo }>;
+    readonly kills: Array<{ readonly name: string; readonly signal: string | undefined }>;
     seedManagedBackend(name: string, networkName: string, ports: FakePortBinding[] | null): () => boolean;
     detachContainerFromNetwork(containerName: string, networkName: string): void;
     attachContainerToNetwork(containerName: string, networkName: string): void;
@@ -164,6 +170,7 @@ function createFakeTenantBackendDocker(): {
     const networkDisconnects: Array<{ readonly networkName: string; readonly containerName: string }> = [];
     const networkConnections: Array<{ readonly networkName: string; readonly containerName: string; readonly container: FakeBackendContainerInfo }> = [];
     const networkCreateConflicts = new Set<string>();
+    const kills: Array<{ readonly name: string; readonly signal: string | undefined }> = [];
     const missing = (): never => { throw Object.assign(new Error('no such object'), { statusCode: 404 }); };
 
     const containerHandle = (name: string): Record<string, unknown> => {
@@ -176,6 +183,7 @@ function createFakeTenantBackendDocker(): {
             start: async (): Promise<void> => { info.State.Running = true; },
             pause: async (): Promise<void> => { info.State.Paused = true; },
             unpause: async (): Promise<void> => { info.State.Paused = false; },
+            kill: async (options?: { signal?: string }): Promise<void> => { kills.push({ name, signal: options?.signal }); },
             remove: async (): Promise<void> => { containers.delete(name); },
         };
     };
@@ -295,6 +303,7 @@ function createFakeTenantBackendDocker(): {
         networks,
         networkDisconnects,
         networkConnections,
+        kills,
         seedManagedBackend: (name, networkName, ports): (() => boolean) => {
             containers.set(name, {
                 Id: 'stale-backend-id',
@@ -340,6 +349,9 @@ const ENV_KEYS = [
     'QAAP_DOCKER_REMOTE_REPOS_ROOT',
     'QAAP_DOCKER_REMOTE_WORKTREES_ROOT',
     'QAAP_DOCKER_REMOTE_PARALLEL_ROOT',
+    'QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT',
+    'QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT',
+    'QAAP_TENANT_EGRESS_DATA_ROOT',
     'QAAP_DOCKER_NODES',
     'QAAP_DOCKER_PUBLISH_HOST_IP',
     'QAAP_TENANT_NETWORK_MODE',
@@ -370,15 +382,21 @@ type EnvKey = typeof ENV_KEYS[number];
 describe('QaapDockerOrchestrator', () => {
 
     let snapshot: Partial<Record<EnvKey, string | undefined>>;
+    let egressDataRoot: string;
 
     beforeEach(() => {
         snapshot = {};
         for (const key of ENV_KEYS) {
             snapshot[key] = process.env[key];
         }
+        // Per-tenant Squid allowlists and their SQLite file land here, never in the developer's ~/.qaap.
+        egressDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-egress-spec-'));
+        process.env.QAAP_TENANT_EGRESS_DATA_ROOT = egressDataRoot;
     });
 
     afterEach(() => {
+        QaapSqliteConnectionRegistry.shared.closeUnder(egressDataRoot);
+        fs.rmSync(egressDataRoot, { recursive: true, force: true });
         for (const key of ENV_KEYS) {
             const value = snapshot[key];
             if (value === undefined) {
@@ -1558,6 +1576,65 @@ describe('QaapDockerOrchestrator', () => {
             }
         });
 
+        it('mounts the tenant allowlist directory read-only, outside every tenant root, and signals Squid with HUP', async () => {
+            const usersRoot = configureDirectEgressEnvironment();
+            process.env.QAAP_TENANT_EGRESS_PROXY_IMAGE = 'qaap-tenant-egress:release';
+            const fakeDocker = createFakeTenantBackendDocker();
+            const orchestrator = createOrchestratorWithFakeDocker(fakeDocker.docker);
+            await ensureTenant(orchestrator, path.join(usersRoot, 'alice'), 'alice');
+
+            const proxyName = orchestrator.tenantEgressProxyNameFor('alice');
+            const proxy = fakeDocker.created.find(container => container.name === proxyName);
+            const allowlist = new QaapTenantEgressAllowlist();
+            const directory = allowlist.directoryFor('alice');
+            // A DIRECTORY mounted read-only: a rename of domains.txt stays visible, and Squid cannot write.
+            expect((proxy?.options.HostConfig as { Binds?: string[] }).Binds).to.deep.equal([`${directory}:/etc/squid/tenant:ro`]);
+            expect(proxy?.info.Mounts).to.deep.equal([{ Source: directory, Destination: '/etc/squid/tenant', RW: false }]);
+            expect(fs.statSync(directory).isDirectory()).to.equal(true);
+            // The source is outside every tree a tenant can write.
+            const tenantRoots = [process.env.QAAP_TENANT_CONFIG_ROOT!, process.env.QAAP_REPOS_ROOT!, path.dirname(usersRoot), os.tmpdir() + '/qaap-worktrees', os.tmpdir() + '/qaap-parallel'];
+            for (const root of tenantRoots) {
+                expect(path.relative(root, directory).startsWith('..'), root).to.equal(true);
+            }
+            // Born with the sentinel only, so Squid always parses a non-empty ACL file.
+            expect(fs.readFileSync(path.join(directory, 'domains.txt'), 'utf8')).to.equal('.invalid\n');
+            // The proxy that was just created is current, so ensuring again keeps it.
+            const createdBefore = fakeDocker.created.length;
+            await orchestrator.ensureTenantEgressProxyAttached(fakeDocker.docker, orchestrator.getTenantNetworkMode('alice'), 'alice');
+            expect(fakeDocker.created.length).to.equal(createdBefore);
+
+            // After the control plane rewrites the file, Squid is told to read it again.
+            allowlist.add('alice', 'mcp.example.com', 'mcp');
+            await allowlist.materialize('alice');
+            expect(await orchestrator.reloadTenantEgressProxy('alice')).to.equal(true);
+            expect(fakeDocker.kills).to.deep.equal([{ name: proxyName, signal: 'HUP' }]);
+            expect(fs.readFileSync(path.join(directory, 'domains.txt'), 'utf8')).to.equal('.invalid\nmcp.example.com\n');
+
+            // Nothing to signal when the proxy does not exist or is stopped (it reads the file when it starts).
+            proxy!.info.State.Running = false;
+            expect(await orchestrator.reloadTenantEgressProxy('alice')).to.equal(false);
+            expect(await orchestrator.reloadTenantEgressProxy('nobody')).to.equal(false);
+            expect(fakeDocker.kills).to.have.length(1);
+            delete process.env.QAAP_TENANT_EGRESS_PROXY_IMAGE;
+            expect(await orchestrator.reloadTenantEgressProxy('alice')).to.equal(false);
+        });
+
+        it('maps the allowlist directory for a remote Docker node next to the tenant config root, or from its own setting', () => {
+            const orchestrator = access(new QaapDockerOrchestrator());
+            process.env.QAAP_TENANT_CONFIG_ROOT = path.join(egressDataRoot, 'users');
+            const directory = new QaapTenantEgressAllowlist().directoryFor('alice');
+            const leaf = path.basename(directory);
+            expect(orchestrator.dockerMountSource(directory, 'tenant-egress')).to.equal(directory);
+            process.env.QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT = '/opt/qaap-runtime/auth/users';
+            expect(orchestrator.dockerMountSource(directory, 'tenant-egress')).to.equal(`/opt/qaap-runtime/auth/egress/${leaf}`);
+            process.env.QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT = '/srv/squid';
+            expect(orchestrator.dockerMountSource(directory, 'tenant-egress')).to.equal(`/srv/squid/${leaf}`);
+            delete process.env.QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT;
+            // Without the default layout the sibling cannot be derived: fail instead of mounting a guess.
+            process.env.QAAP_TENANT_CONFIG_ROOT = path.join(egressDataRoot, 'nested', 'users');
+            expect(() => orchestrator.dockerMountSource(directory, 'tenant-egress')).to.throw('QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT');
+        });
+
         it('disconnects an existing worker and backend from direct egress when the allowlist proxy is enabled', async () => {
             const usersRoot = configureDirectEgressEnvironment();
             const fakeDocker = createFakeTenantBackendDocker();
@@ -2067,6 +2144,11 @@ describe('QaapDockerOrchestrator', () => {
                     Tmpfs: { '/tmp': 'rw,noexec,nosuid,nodev,size=16m' },
                     Privileged: false,
                 },
+                Mounts: [{
+                    Source: orchestrator.dockerMountSource(new QaapTenantEgressAllowlist().directoryFor('alice'), 'tenant-egress'),
+                    Destination: '/etc/squid/tenant',
+                    RW: false,
+                }],
                 NetworkSettings: {
                     Networks: {
                         'qaap-tenant-egress-uplink': {},
@@ -2075,6 +2157,24 @@ describe('QaapDockerOrchestrator', () => {
                 },
             } as unknown as Dockerode.ContainerInspectInfo;
             expect(orchestrator.tenantEgressProxyMatches(inspect, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(true);
+            // A proxy from before the per-tenant allowlist has no such mount: it is recreated once on deploy.
+            const withoutMounts = { ...inspect, Mounts: [] } as unknown as Dockerode.ContainerInspectInfo;
+            expect(orchestrator.tenantEgressProxyMatches(withoutMounts, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(false);
+            // The /tmp tmpfs listed next to it (some Docker versions do) does not make the proxy stale; a second
+            // host mount does.
+            const egressMount = (inspect as unknown as { Mounts: Array<Record<string, unknown>> }).Mounts[0];
+            const withTmpfs = { ...inspect, Mounts: [egressMount, { Type: 'tmpfs', Source: '', Destination: '/tmp', RW: true }] } as unknown as Dockerode.ContainerInspectInfo;
+            expect(orchestrator.tenantEgressProxyMatches(withTmpfs, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(true);
+            const withExtraBind = { ...inspect, Mounts: [egressMount, { Type: 'bind', Source: '/srv/extra', Destination: '/extra', RW: false }] } as unknown as Dockerode.ContainerInspectInfo;
+            expect(orchestrator.tenantEgressProxyMatches(withExtraBind, 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release')).to.equal(false);
+            const withMount = (overrides: Record<string, unknown>): Dockerode.ContainerInspectInfo => ({
+                ...inspect,
+                Mounts: [{ ...(inspect as unknown as { Mounts: Array<Record<string, unknown>> }).Mounts[0], ...overrides }],
+            }) as unknown as Dockerode.ContainerInspectInfo;
+            const bobSource = orchestrator.dockerMountSource(new QaapTenantEgressAllowlist().directoryFor('bob'), 'tenant-egress');
+            for (const overrides of [{ RW: true }, { Destination: '/etc/squid' }, { Source: '/elsewhere/alice' }, { Source: bobSource }]) {
+                expect(orchestrator.tenantEgressProxyMatches(withMount(overrides), 'alice', 'qaap-net-v3-alice', 'qaap-tenant-egress:release'), JSON.stringify(overrides)).to.equal(false);
+            }
             for (const unbounded of ['Memory', 'PidsLimit', 'NanoCpus']) {
                 const host = (inspect as unknown as { HostConfig: Record<string, unknown> }).HostConfig;
                 const without = { ...inspect, HostConfig: { ...host, [unbounded]: 0 } } as unknown as Dockerode.ContainerInspectInfo;

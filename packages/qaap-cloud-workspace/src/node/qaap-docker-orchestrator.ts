@@ -41,6 +41,7 @@ import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { isQaapRunscConfigured, QAAP_RUNSC_BACKEND_READY_TIMEOUT_MS, QAAP_RUNSC_PIDS_FACTOR, QAAP_RUNSC_RUNTIME_NAME, QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP, QAAP_TENANT_AGENT_GID, qaapRunscDaemonProblem, qaapTenantCgroupParent, resolveQaapTenantRuntime, type QaapDockerRuntimeInfo, type QaapTenantRuntime } from './qaap-tenant-runtime';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
+import { QAAP_TENANT_EGRESS_SQUID_DIR, QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
 import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
 import { QaapTenantResourceOverrides } from './qaap-tenant-resource-overrides';
 import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
@@ -123,6 +124,8 @@ const TENANT_WORKER_ENV_DENYLIST = new Set([
     'QAAP_DOCKER_REMOTE_WORKTREES_ROOT',
     'QAAP_DOCKER_REMOTE_PARALLEL_ROOT',
     'QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT',
+    'QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT',
+    'QAAP_TENANT_EGRESS_DATA_ROOT',
     'QAAP_ALLOW_ROOTFUL_DOCKER_SOCKET_IN_PRODUCTION',
     'QAAP_TENANT_EGRESS_PROXY_IMAGE',
     'QAAP_TENANT_RUNTIME',
@@ -243,6 +246,15 @@ export class QaapDockerOrchestrator {
     /** Plan-derived memory and CPU per owner; absent in harnesses, where the operator defaults apply. */
     @inject(QaapTenantResourceSizing) @optional()
     protected readonly tenantResourceSizing: QaapTenantResourceSizing | undefined;
+
+    /** The tenants' extra egress hosts and their directory; harnesses without the binding get a private instance. */
+    @inject(QaapTenantEgressAllowlist) @optional()
+    protected readonly injectedEgressAllowlist: QaapTenantEgressAllowlist | undefined;
+    protected fallbackEgressAllowlist: QaapTenantEgressAllowlist | undefined;
+
+    protected get tenantEgressAllowlist(): QaapTenantEgressAllowlist {
+        return this.injectedEgressAllowlist ?? (this.fallbackEgressAllowlist ??= new QaapTenantEgressAllowlist());
+    }
 
     protected docker: Dockerode | undefined;
     /** Per-node verification is needed when a tenant pool uses more than one remote daemon. */
@@ -2678,21 +2690,25 @@ export class QaapDockerOrchestrator {
      * canonical location. Explicit mappings are useful when the backend and Docker nodes use
      * different mount prefixes.
      */
-    protected dockerMountSource(hostPath: string, kind: 'repos' | 'worktrees' | 'parallel' | 'tenant-config'): string {
+    protected dockerMountSource(hostPath: string, kind: 'repos' | 'worktrees' | 'parallel' | 'tenant-config' | 'tenant-egress'): string {
         const localRoot = kind === 'repos'
             ? resolveQaapReposRoot()
             : kind === 'worktrees'
                 ? resolveQaapWorktreesRoot()
                 : kind === 'parallel'
                     ? resolveQaapParallelRoot()
-                    : resolveQaapTenantConfigRoot();
+                    : kind === 'tenant-egress'
+                        ? this.tenantEgressAllowlist.egressRoot()
+                        : resolveQaapTenantConfigRoot();
         const remoteRoot = kind === 'repos'
             ? process.env.QAAP_DOCKER_REMOTE_REPOS_ROOT?.trim()
             : kind === 'worktrees'
                 ? process.env.QAAP_DOCKER_REMOTE_WORKTREES_ROOT?.trim()
                 : kind === 'parallel'
                     ? process.env.QAAP_DOCKER_REMOTE_PARALLEL_ROOT?.trim()
-                    : process.env.QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT?.trim();
+                    : kind === 'tenant-egress'
+                        ? this.remoteTenantEgressRoot()
+                        : process.env.QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT?.trim();
         const normalizedHost = this.normalizeHostPath(hostPath);
         if (!remoteRoot) {
             return normalizedHost;
@@ -2703,12 +2719,37 @@ export class QaapDockerOrchestrator {
         }
         const normalizedRemoteRoot = remoteRoot.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
         if (!normalizedRemoteRoot.startsWith('/')) {
-            const setting = kind === 'tenant-config' ? 'TENANT_CONFIG' : kind.toUpperCase();
+            const setting = kind === 'tenant-config' ? 'TENANT_CONFIG' : kind === 'tenant-egress' ? 'TENANT_EGRESS' : kind.toUpperCase();
             throw new Error(`QAAP_DOCKER_REMOTE_${setting}_ROOT must be an absolute path on the Docker node.`);
         }
         return normalizedRemoteRoot === '/'
             ? `/${relative.replace(/\\/g, '/')}`
             : `${normalizedRemoteRoot}/${relative.replace(/\\/g, '/')}`;
+    }
+
+    /**
+     * Where the Docker node sees the control plane's `<data root>/egress`. Set it explicitly with
+     * `QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT`; otherwise, when the tenant data root is `<data root>/users` (the
+     * default layout), it is the sibling `egress` of `QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT`, because both
+     * directories sit in the same control-plane volume.
+     */
+    protected remoteTenantEgressRoot(): string | undefined {
+        const explicit = process.env.QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT?.trim();
+        if (explicit) {
+            return explicit;
+        }
+        const remoteConfig = process.env.QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT?.trim();
+        if (!remoteConfig) {
+            return undefined;
+        }
+        const localConfig = this.normalizeHostPath(resolveQaapTenantConfigRoot());
+        const localEgress = this.normalizeHostPath(this.tenantEgressAllowlist.egressRoot());
+        if (path.dirname(localConfig) !== path.dirname(localEgress)) {
+            throw new Error('Set QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT: the tenant egress directory is not next to the tenant data root.');
+        }
+        const trimmed = remoteConfig.replace(/\\/g, '/').replace(/\/+$/, '');
+        const parent = trimmed.slice(0, trimmed.lastIndexOf('/')) || '/';
+        return parent === '/' ? '/egress' : `${parent}/egress`;
     }
 
     protected normalizeDockerMountPath(hostPath: string): string {
@@ -3485,6 +3526,9 @@ export class QaapDockerOrchestrator {
             return;
         }
 
+        // The tenant's extra hosts live in a control-plane directory that must exist (with a sentinel-only
+        // domains.txt at least) before Squid starts, so the ACL file it parses is never missing.
+        const egressDirectory = await this.tenantEgressAllowlist.materialize(tenant);
         container = await docker.createContainer({
             name: proxyName,
             Image: image,
@@ -3505,6 +3549,9 @@ export class QaapDockerOrchestrator {
                 SecurityOpt: ['no-new-privileges:true'],
                 ReadonlyRootfs: true,
                 Tmpfs: { '/tmp': 'rw,noexec,nosuid,nodev,size=16m' },
+                // A DIRECTORY mount (never the file): the control plane replaces domains.txt by rename,
+                // which a single-file bind would not see. Read-only, and outside every tenant-writable tree.
+                Binds: [`${this.dockerMountSource(egressDirectory, 'tenant-egress')}:${QAAP_TENANT_EGRESS_SQUID_DIR}:ro`],
                 Memory: TENANT_EGRESS_PROXY_MEMORY,
                 PidsLimit: TENANT_EGRESS_PROXY_PIDS,
                 NanoCpus: TENANT_EGRESS_PROXY_NANO_CPUS,
@@ -3516,6 +3563,33 @@ export class QaapDockerOrchestrator {
             EndpointConfig: { Aliases: [QAAP_TENANT_EGRESS_PROXY_ALIAS] },
         });
         await container.start();
+    }
+
+    /**
+     * Makes the tenant's Squid re-read its extra hosts after the control plane rewrote `domains.txt`.
+     * Squid runs as PID 1 (`-N`), where SIGHUP means "reconfigure": the ACL files are read again and
+     * in-flight connections are untouched. A proxy that is not running (or not created yet) needs nothing: it
+     * reads the file when it starts.
+     */
+    async reloadTenantEgressProxy(ownerLogin: string): Promise<boolean> {
+        if (!process.env.QAAP_TENANT_EGRESS_PROXY_IMAGE?.trim()) {
+            return false;
+        }
+        const docker = await this.getDocker(ownerLogin);
+        try {
+            const container = docker.getContainer(this.tenantEgressProxyNameFor(ownerLogin));
+            const inspect = await container.inspect();
+            if (!this.isManagedTenantEgressProxyFor(inspect, ownerLogin) || !inspect.State?.Running) {
+                return false;
+            }
+            await container.kill({ signal: 'HUP' });
+            return true;
+        } catch (error) {
+            if (this.isDockerNotFound(error)) {
+                return false;
+            }
+            throw error;
+        }
     }
 
     protected isManagedTenantEgressProxyFor(inspect: Dockerode.ContainerInspectInfo, ownerLogin: string): boolean {
@@ -3615,11 +3689,22 @@ export class QaapDockerOrchestrator {
                 PidMode?: string;
                 IpcMode?: string;
             };
+            Mounts?: Array<{ Type?: string; Source?: string; Destination?: string; RW?: boolean }>;
             NetworkSettings?: { Networks?: Record<string, { Aliases?: string[] } | undefined> };
         };
         const labels = raw.Config?.Labels ?? {};
         const host = raw.HostConfig ?? {};
-        return labels['com.qaap.managed'] === 'true'
+        // A proxy created before the per-tenant allowlist existed has no such mount; it is recreated once.
+        // Exactly one bind/volume mount is expected; the /tmp tmpfs is not a host path, so it does not count
+        // (some Docker versions list it in `Mounts`, which must not make every proxy look stale).
+        const mounts = (raw.Mounts ?? []).filter(mount => mount.Type !== 'tmpfs');
+        const expectedEgressSource = this.dockerMountSource(this.tenantEgressAllowlist.directoryFor(ownerLogin), 'tenant-egress');
+        const egressMountIsCurrent = mounts.length === 1
+            && mounts[0].Destination === QAAP_TENANT_EGRESS_SQUID_DIR
+            && mounts[0].RW === false
+            && this.normalizeDockerMountPath(mounts[0].Source ?? '') === this.normalizeDockerMountPath(expectedEgressSource);
+        return egressMountIsCurrent
+            && labels['com.qaap.managed'] === 'true'
             && labels['com.qaap.tenant-egress-proxy'] === 'true'
             && labels['com.qaap.tenant-login'] === ownerLogin.toLowerCase()
             && raw.Config?.Image === image

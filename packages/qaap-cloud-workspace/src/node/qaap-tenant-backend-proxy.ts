@@ -19,6 +19,7 @@ import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-sha
 import { filterQaapReservedSetCookies, QAAP_PREVIEW_ACCESS_COOKIE_NAME, stripQaapReservedCookies } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers';
 import { QAAP_DEV_PREVIEW_PREFIX, QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { QAAP_CLIENT_ERROR_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-client-error-report';
+import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import { QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
@@ -1039,6 +1040,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             || pathname === QAAP_TENANT_RUNTIME_API_PATH
             || pathname.startsWith(`${QAAP_TENANT_RUNTIME_API_PATH}/`)
             || pathname === QAAP_TENANT_UPDATE_API_PATH
+            // The user's extra egress hosts: only the browser session of the owner may change them, so this
+            // is never proxied to (nor accepted from) a tenant backend.
+            || pathname === QAAP_TENANT_EGRESS_HOSTS_PATH
             // Client failure breadcrumbs always land in the control-plane log, even while a tenant
             // backend is cold-starting, restarting, or returning errors.
             || pathname === QAAP_CLIENT_ERROR_API_PATH

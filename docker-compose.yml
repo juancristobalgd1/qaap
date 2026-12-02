@@ -319,6 +319,8 @@ services:
       QAAP_DOCKER_REMOTE_WORKTREES_ROOT: ${QAAP_DOCKER_REMOTE_WORKTREES_ROOT:-}
       QAAP_DOCKER_REMOTE_PARALLEL_ROOT: ${QAAP_DOCKER_REMOTE_PARALLEL_ROOT:-}
       QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT: ${QAAP_DOCKER_REMOTE_TENANT_CONFIG_ROOT:-}
+      # Per-tenant Squid allowlists (control-plane owned, mounted read-only into each tenant's proxy). Empty = sibling `egress` of the tenant config root.
+      QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT: ${QAAP_DOCKER_REMOTE_TENANT_EGRESS_ROOT:-}
       QAAP_DOCKER_NODES: ${QAAP_DOCKER_NODES:-}
       # The worker must use the same image so qaiq/codex/claude binaries and the non-root uid exist
       # inside the tenant container. In production set this to the immutable deployed image tag.

@@ -41,6 +41,14 @@ describe('QaapTenantBackendProxyContribution', () => {
         expect(proxy.isControlPlanePath('/services')).to.equal(false);
     });
 
+    it('serves the tenant egress allowlist API from the control plane only (never proxied to a tenant backend)', () => {
+        const proxy = createProxy() as unknown as { isControlPlanePath(url: string): boolean };
+        expect(proxy.isControlPlanePath('/qaap/api/tenant/egress/hosts')).to.equal(true);
+        expect(proxy.isControlPlanePath('/qaap/api/tenant/egress/hosts?host=mcp.example.com')).to.equal(true);
+        expect(proxy.isControlPlanePath('/qaap/api/tenant/egress/hosts/')).to.equal(false);
+        expect(proxy.isControlPlanePath('/qaap/api/tenant/egress')).to.equal(false);
+    });
+
     it('keeps Web Push subscription routes on the control-plane (keys and subscriptions never reach a tenant)', () => {
         const proxy = createProxy() as unknown as { isControlPlanePath(url: string): boolean };
         expect(proxy.isControlPlanePath('/qaap/api/cloud/push/vapid')).to.equal(true);
