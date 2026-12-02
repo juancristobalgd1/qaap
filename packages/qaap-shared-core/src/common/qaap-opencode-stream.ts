@@ -36,6 +36,8 @@ interface OpencodeStreamEvent {
     readonly parentID?: string;
     readonly parent_tool_use_id?: string;
     readonly part?: OpencodeToolPart;
+    /** `{ name, data: { message } }` of a session error (`type: "error"`), e.g. `UnknownError`. */
+    readonly error?: { readonly name?: string; readonly data?: { readonly message?: string }; readonly message?: string };
 }
 
 /** Matches OpenCode default (non-json) CLI tool lines, e.g. `→ Read path` or `$ npm test`. */
@@ -138,9 +140,28 @@ export class QaapOpencodeStreamAccumulator {
             case 'tool_use':
                 this.consumeToolPart(envelope.part);
                 break;
+            case 'error':
+                this.appendErrorNotice(envelope.error);
+                break;
             default:
                 break;
         }
+    }
+
+    /**
+     * A session error (`{"type":"error","error":{"name":"UnknownError","data":{"message":"Unexpected server error …"}}}`)
+     * becomes the same `**Error:**` notice the Codex and QAIQ parsers append, so a turn that only carried the error
+     * reads as having no answer and the model-fallback decision can see why it failed (`opencode run` exits 0 after it).
+     */
+    protected appendErrorNotice(error: OpencodeStreamEvent['error']): void {
+        const message = (error?.data?.message ?? error?.message)?.trim();
+        const name = error?.name?.trim();
+        if (!message && !name) {
+            return;
+        }
+        // The error name is kept for UnknownError, the one the fallback keys on, even when the message does not say it.
+        const text = name === 'UnknownError' && !message?.includes(name) ? `${name}: ${message ?? ''}`.trim() : (message ?? name ?? '');
+        this.appendText(`\n\n**Error:** ${text}`);
     }
 
     protected captureUsage(envelope: OpencodeStreamEvent): void {

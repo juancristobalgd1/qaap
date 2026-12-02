@@ -12,6 +12,31 @@ import {
 
 describe('QaapOpencodeStreamAccumulator', () => {
 
+    it('turns a session error event into an **Error:** notice so a turn that only failed reads as unanswered', () => {
+        const acc = new QaapOpencodeStreamAccumulator();
+        acc.push('{"type":"error","timestamp":1,"sessionID":"ses_1","error":{"name":"UnknownError","data":{"message":"Unexpected server error err_ded1d204"}}}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            { type: 'text', content: '\n\n**Error:** UnknownError: Unexpected server error err_ded1d204' },
+        ]);
+    });
+
+    it('does not repeat the name when the message carries it, keeps it otherwise, and ignores an empty error', () => {
+        const named = new QaapOpencodeStreamAccumulator();
+        named.push('{"type":"error","error":{"name":"UnknownError","data":{"message":"UnknownError: boom"}}}\n');
+        expect(named.getSegments()).to.deep.equal([{ type: 'text', content: '\n\n**Error:** UnknownError: boom' }]);
+        const other = new QaapOpencodeStreamAccumulator();
+        other.push('{"type":"error","error":{"name":"APIError","data":{"message":"Rate limited"}}}\n');
+        expect(other.getSegments()).to.deep.equal([{ type: 'text', content: '\n\n**Error:** Rate limited' }]);
+    });
+
+    it('keeps the UnknownError name when the message does not carry it, and ignores an empty error', () => {
+        const acc = new QaapOpencodeStreamAccumulator();
+        acc.push('{"type":"error","error":{"name":"UnknownError","data":{"message":"Provider returned error"}}}\n{"type":"error"}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            { type: 'text', content: '\n\n**Error:** UnknownError: Provider returned error' },
+        ]);
+    });
+
     it('parses tool_use and text JSON events', () => {
         const acc = new QaapOpencodeStreamAccumulator();
         acc.push([
