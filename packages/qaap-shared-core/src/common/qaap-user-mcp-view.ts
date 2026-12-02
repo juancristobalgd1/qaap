@@ -61,7 +61,8 @@ export namespace QaapUserMcpView {
                     detail: status.detail === QaapUserMcpStatusDetail.AWAITING_SIGN_IN
                         ? nls.localize('qaap/userMcp/awaitingSignIn', 'Finish signing in on the page that opened, then come back.')
                         : undefined,
-                    actions: ['disconnect', 'remove'],
+                    // Connect again hands out the page that is still valid (a lost tab, a blocked window).
+                    actions: status.detail === QaapUserMcpStatusDetail.AWAITING_SIGN_IN ? ['connect', 'disconnect', 'remove'] : ['disconnect', 'remove'],
                     attachable: false,
                 };
             case 'needs-sign-in':
@@ -69,7 +70,7 @@ export namespace QaapUserMcpView {
                     label: nls.localize('qaap/userMcp/state/needsSignIn', 'Needs sign-in'),
                     tone: 'warning',
                     detail: status.detail === QaapUserMcpStatusDetail.SIGN_IN_EXPIRED
-                        ? nls.localize('qaap/userMcp/signInExpired', 'The sign-in page expired. Connect again.')
+                        ? nls.localize('qaap/userMcp/signInExpired', 'Sign-in expired — try again.')
                         : undefined,
                     actions: ['connect', ...signOut, 'remove'],
                     attachable: false,

@@ -152,6 +152,12 @@ export interface QaapUserMcpServerView {
 
 export interface QaapUserMcpServerList {
     readonly servers: readonly QaapUserMcpServerView[];
+    /**
+     * Whether this backend can run local (command) MCP servers. `false` on a hosted or per-tenant backend (qaaq.dev),
+     * where only remote servers work, so the UI hides the upstream "Add MCP Server" (command) and registry buttons.
+     * Absent from an older backend: treated as `true`.
+     */
+    readonly localServers?: boolean;
 }
 
 /** Body of a status event on `GET ${QAAP_USER_MCP_API_PATH}/events` (server-sent events, event name `status`). */

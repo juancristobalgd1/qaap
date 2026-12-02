@@ -66,6 +66,7 @@ export interface MobileProjectsStickyComposerContextHost {
     openAiConfigurationSheet?: (tabId?: string) => Promise<void>;
     transcriptOpenSummary?: QaapAgentConversationSummaryDTO;
     transcriptComposerSummary?: QaapAgentConversationSummaryDTO;
+    transcriptComposerProject?: MobileProjectEntry;
     transcriptStickyComposerUi: MobileProjectsTranscriptStickyComposerUi;
     stickyComposerRenderUi: import('./mobile-projects-sticky-composer-render-ui').MobileProjectsStickyComposerRenderUi;
     stickyComposerAgentsUi: import('./mobile-projects-sticky-composer-agents-ui').MobileProjectsStickyComposerAgentsUi;
@@ -135,10 +136,10 @@ export class MobileProjectsStickyComposerContextUi {
         };
     }
     createTranscriptComposerAttachHandlers(uploadTargetDir?: URI): MobileComposerAttachHandlers {
-        const conversationId = this.host.transcriptComposerSummary?.id;
         return {
             uploadTargetDir,
-            userMcpScope: conversationId ? QaapUserMcpAttachmentStore.conversationScope(conversationId) : undefined,
+            // A conversation that does not exist yet (the idle Agents shell, a new chat) keeps its switches in the project scope.
+            userMcpScope: QaapUserMcpAttachmentStore.composerScope(this.host.transcriptComposerProject?.id, this.host.transcriptComposerSummary),
             insertComposerSkill: skillName => {
                 this.insertComposerSkillInDraft(
                     skillName,

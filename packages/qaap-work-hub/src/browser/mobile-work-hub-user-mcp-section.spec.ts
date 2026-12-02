@@ -56,7 +56,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         buttonsOf(row?: Element): string[];
     }
 
-    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean } = {}): Harness {
+    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean; localServers?: boolean } = {}): Harness {
         let views = initial;
         const log: string[] = [];
         const opened: Harness['opened'] = [];
@@ -98,6 +98,7 @@ describe('MobileWorkHubUserMcpSection', () => {
             getViews: () => views,
             isLoaded: () => options.loaded !== false,
             hasLoadFailed: () => options.loadFailed === true,
+            supportsLocalServers: () => options.localServers !== false,
             ensureReady: async () => undefined,
             refresh: async () => { log.push('refresh'); },
             retainLive: () => Disposable.NULL,
@@ -227,6 +228,40 @@ describe('MobileWorkHubUserMcpSection', () => {
             harness.rowButton('connect').click();
             await flush();
             expect(harness.section.node.querySelector('a')).to.equal(null);
+        });
+    });
+
+    describe('live state', () => {
+        it('hides the upstream command-server buttons where only remote servers work, and shows them elsewhere', () => {
+            const panel = document.createElement('div');
+            document.body.append(panel);
+            const hosted = createHarness([], { localServers: false });
+            panel.append(hosted.section.node);
+            hosted.section.render();
+            expect(panel.classList.contains('theia-mod-no-local-mcp')).to.equal(true);
+            panel.replaceChildren();
+
+            const local = createHarness([], { localServers: true });
+            panel.append(local.section.node);
+            local.section.render();
+            expect(panel.classList.contains('theia-mod-no-local-mcp')).to.equal(false);
+        });
+
+        it('an expired sign-in shows "Sign-in expired — try again." with Connect, and drops the old "finish signing in" note', async () => {
+            const harness = createHarness([view('needs-sign-in')]);
+            harness.connectResult.current = {
+                kind: 'authorization', authorizationUrl: 'https://auth.example.com/authorize', expiresAt: 10,
+                status: { id: ID, state: 'connecting', detail: 'awaiting-sign-in', updatedAt: 2 },
+            };
+            harness.rowButton('connect').click();
+            await flush();
+            expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.include('Finish signing in');
+
+            harness.setViews([view('needs-sign-in', { status: { detail: 'sign-in-expired' } })]);
+
+            expect(harness.section.node.querySelector('.qaap-user-mcp-notice')).to.equal(null);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-detail')!.textContent).to.equal('Sign-in expired — try again.');
+            expect(harness.buttonsOf()).to.include('connect');
         });
     });
 

@@ -16,7 +16,7 @@ import {
 import { QaapUserMcpRowAction, QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
 
 export interface MobileWorkHubUserMcpSectionOptions {
-    readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed' | 'isLoaded'> & {
+    readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed' | 'isLoaded' | 'supportsLocalServers'> & {
         readonly client: Pick<QaapUserMcpService['client'], 'create' | 'update' | 'remove' | 'disconnect' | 'probe'>;
     };
     readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
@@ -65,7 +65,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     /** A prompt open on a row, by server id. */
     protected readonly prompts = new Map<string, RowPrompt>();
     /** A line of feedback under a row (the sign-in link a blocked window needs, a failed action), by server id. */
-    protected readonly notices = new Map<string, { readonly text: string; readonly href?: string }>();
+    protected readonly notices = new Map<string, { readonly text: string; readonly href?: string; readonly signIn?: boolean }>();
     protected readonly busy = new Set<string>();
     protected pendingAllow: { readonly host: string } | undefined;
     protected adding = false;
@@ -155,6 +155,9 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     render(): void {
         this.list.replaceChildren();
         const { service } = this.options;
+        // Where only remote servers work, the upstream widget's "Add MCP Server" (command) and registry buttons would
+        // mislead: the panel's class lets the stylesheet hide them (see qaap-user-mcp.css).
+        this.node.parentElement?.classList.toggle('theia-mod-no-local-mcp', service.isLoaded() && !service.supportsLocalServers());
         const views = service.getViews();
         if (!service.isLoaded()) {
             const skeleton = document.createElement('div');
@@ -180,6 +183,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     protected createRow(view: QaapUserMcpServerView): HTMLElement {
         const { server } = view;
         const presentation = QaapUserMcpView.present(view);
+        // A note about a sign-in that is over (connected, or the page expired) must not outlive it.
+        if (this.notices.get(server.id)?.signIn && (view.status.state === 'connected' || view.status.detail === 'sign-in-expired')) {
+            this.notices.delete(server.id);
+        }
         const row = document.createElement('article');
         row.className = 'qaap-user-mcp-row';
         row.dataset.serverId = server.id;
@@ -422,10 +429,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         void outcome.then(result => {
             switch (result.kind) {
                 case 'opened':
-                    this.finishAction(id, nls.localize('qaap/userMcp/signInOpened', 'Finish signing in on the page that opened.'));
+                    this.finishAction(id, nls.localize('qaap/userMcp/signInOpened', 'Finish signing in on the page that opened.'), undefined, true);
                     break;
                 case 'blocked':
-                    this.finishAction(id, nls.localize('qaap/userMcp/signInBlocked', 'Your browser blocked the sign-in window.'), result.authorizationUrl);
+                    this.finishAction(id, nls.localize('qaap/userMcp/signInBlocked', 'Your browser blocked the sign-in window.'), result.authorizationUrl, true);
                     break;
                 case 'unavailable':
                     this.finishAction(id, undefined);
@@ -472,10 +479,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         this.finishAction(id, problem);
     }
 
-    protected finishAction(id: string, text: string | undefined, href?: string): void {
+    protected finishAction(id: string, text: string | undefined, href?: string, signIn = false): void {
         this.busy.delete(id);
         if (text) {
-            this.notices.set(id, { text, href });
+            this.notices.set(id, { text, href, ...(signIn ? { signIn: true } : {}) });
         }
         this.render();
         void this.options.service.refresh();

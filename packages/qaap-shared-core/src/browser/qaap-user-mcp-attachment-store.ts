@@ -5,7 +5,11 @@
 
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { injectable } from '@theia/core/shared/inversify';
+import { QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID } from '../common/qaap-agents-hub-landing';
 import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS } from '../common/qaap-user-mcp-protocol';
+
+/** Ids of a new chat that has no conversation on the backend yet (see `isPendingNewChatSummary`). */
+const PENDING_NEW_CHAT_ID_PREFIX = 'pending-new-chat-';
 
 const STORAGE_KEY = 'qaap.user-mcp.attached';
 const MAX_SCOPES = 200;
@@ -29,6 +33,23 @@ export class QaapUserMcpAttachmentStore {
     /** Scope of the composer of a project that has no conversation yet. */
     static projectScope(projectId: string): string {
         return `project:${projectId}`;
+    }
+
+    /**
+     * The scope of a composer showing `conversation`. A conversation the backend knows owns its attachments; a
+     * placeholder that stands for "no conversation yet" (the Agents tab's idle shell, a pending new chat) and a chat
+     * that lives only in the browser do not exist on the backend, so their switches stay in the project's local
+     * scope and travel with the create request. `undefined` when there is not even a project to keep them in.
+     */
+    static composerScope(projectId: string | undefined, conversation: { readonly id: string; readonly source?: string } | undefined): string | undefined {
+        const backendConversation = !!conversation
+            && conversation.id !== QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID
+            && !conversation.id.startsWith(PENDING_NEW_CHAT_ID_PREFIX)
+            && conversation.source !== 'theia-chat';
+        if (backendConversation) {
+            return QaapUserMcpAttachmentStore.conversationScope(conversation.id);
+        }
+        return projectId ? QaapUserMcpAttachmentStore.projectScope(projectId) : undefined;
     }
 
     static conversationScope(conversationId: string): string {

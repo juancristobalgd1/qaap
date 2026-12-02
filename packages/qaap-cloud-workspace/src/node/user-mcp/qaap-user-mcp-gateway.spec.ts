@@ -988,6 +988,11 @@ describe('QaapUserMcpGateway', function (): void {
             expect(registry.list('alice')).to.deep.equal([]);
         });
 
+        it('tells the UI whether local (command) servers can run here: not on a hosted or tenant backend', async () => {
+            expect((await gatewayWith({ strict: false }).list('alice')).localServers).to.equal(true);
+            expect((await gatewayWith({ strict: true, tenantLogin: 'alice', requireProxy: false }).list('alice')).localServers).to.equal(false);
+        });
+
         it('never stores a local server through this path', async () => {
             const gateway = gatewayWith();
             const created = await gateway.create('alice', { name: 'Local', target: fake.mcpUrl, transport: 'stdio' });

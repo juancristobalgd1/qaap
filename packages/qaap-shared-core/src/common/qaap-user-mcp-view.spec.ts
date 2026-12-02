@@ -48,6 +48,18 @@ describe('QaapUserMcpView.present', () => {
         expect(presentation.detail).to.not.match(/[\u202a-\u202e\u2066-\u2069]/);
     });
 
+    it('an expired sign-in says so and offers Connect again', () => {
+        const presentation = QaapUserMcpView.present(view('needs-sign-in', { detail: QaapUserMcpStatusDetail.SIGN_IN_EXPIRED }));
+        expect(presentation.detail).to.equal('Sign-in expired — try again.');
+        expect(presentation.actions).to.include('connect');
+    });
+
+    it('a sign-in that is waiting offers Connect (it hands out the page that is still valid) as well as Disconnect', () => {
+        const presentation = QaapUserMcpView.present(view('connecting', { detail: QaapUserMcpStatusDetail.AWAITING_SIGN_IN }));
+        expect(presentation.actions).to.deep.equal(['connect', 'disconnect', 'remove']);
+        expect(QaapUserMcpView.present(view('connecting')).actions).to.deep.equal(['disconnect', 'remove']);
+    });
+
     it('egress blocked: names the host and offers to allow it; says when the server asked for it', () => {
         const own = QaapUserMcpView.present(view('egress-blocked', { detail: QaapUserMcpStatusDetail.egressBlocked('mcp.api.wajo.ai'), blockedHost: 'mcp.api.wajo.ai' }));
         expect(own).to.deep.include({ label: 'Egress blocked', tone: 'error', blockedHost: 'mcp.api.wajo.ai', blockedHostAdvertised: false });
