@@ -75,6 +75,8 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
+import { QaapUserMcpCreateAttachments } from './user-mcp/qaap-user-mcp-create-attachments';
 
 const SSE_HEARTBEAT_MS = 25_000;
 /** A v2 socket that never sends `hello` is served a full `resync` after this long. */
@@ -109,6 +111,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     protected conversationHasLiveRun(conversationId: string, conv: QaapAgentConversation): boolean {
         return conv.status === 'streaming' && this.store.getActiveTaskIdsForConversation(conversationId).length > 0;
     }
+
+    @inject(QaapUserMcpGateway) @optional()
+    protected readonly userMcpGateway?: QaapUserMcpGateway;
 
     @inject(QaapBillingStore) @optional()
     protected readonly billingStore: QaapBillingStore | undefined;
@@ -827,6 +832,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 // A multi-step task starts with its read-only planning turn (roadmap H3.1).
                 ...(planTask ? { interactionModeId: 'plan', taskPlan: this.taskPlans!.createDraftPlan() } : {}),
             }, ownerLogin);
+            // Servers the composer attached before the conversation existed (ids; the registry refuses foreign ones).
+            QaapUserMcpCreateAttachments.apply(this.userMcpGateway, ownerLogin, conv.id, (body as { userMcpServerIds?: unknown }).userMcpServerIds);
             if (dedupKey) {
                 this.rememberClientRequest(dedupKey, conv.id);
             }

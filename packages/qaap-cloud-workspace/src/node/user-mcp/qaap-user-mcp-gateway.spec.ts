@@ -18,7 +18,7 @@ import { parseQaapSecretKeys, QaapSecretCipher } from '@theia/qaap-persistence/l
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapUserMcpStatus, QaapUserMcpStatusDetail } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpGateway, QaapUserMcpGatewayError, QaapUserMcpGatewayOptions, QaapUserMcpStatusChange } from './qaap-user-mcp-gateway';
-import { QaapUserMcpRegistry } from './qaap-user-mcp-registry';
+import { QaapUserMcpRegistry, QaapUserMcpRegistryError } from './qaap-user-mcp-registry';
 import { FakeOAuthMcpServer } from './test/fake-oauth-mcp-server';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
@@ -949,6 +949,103 @@ describe('QaapUserMcpGateway', function (): void {
             await Promise.all([ensuring, disconnecting]);
             expect(liveConnection(second, 'alice', server.id)).to.equal(undefined);
             expect((await second.ensureConnected('alice', server.id)).state).to.equal('connected');
+        });
+    });
+
+    describe('adding and editing servers (settings UI)', () => {
+        const liveConnection = (gateway: QaapUserMcpGateway, owner: string, id: string): unknown =>
+            (gateway as unknown as { entries: Map<string, { connection?: unknown }> }).entries.get(`${owner}\n${id}`)?.connection;
+
+        it('creates a server with a free alias derived from its name, and announces it', async () => {
+            const gateway = gatewayWith();
+            const events: QaapUserMcpStatusChange[] = [];
+            gateway.onDidChangeStatus(event => events.push(event));
+
+            const first = await gateway.create('alice', { name: 'My Server!', target: fake.mcpUrl, oauth: {} });
+            const second = await gateway.create('alice', { name: 'My Server!', target: fake.mcpUrl, oauth: {} });
+
+            expect(first.alias).to.equal('myserver');
+            // Eight characters at most: the base is cut to make room for the number.
+            expect(second.alias).to.equal('myserve2');
+            expect(second.alias).to.not.equal(first.alias);
+            expect(first).to.not.have.property('headers');
+            expect(events.map(event => event.id)).to.deep.equal([first.id, second.id]);
+            expect(events[0].status?.state).to.equal('needs-sign-in');
+        });
+
+        it('refuses a URL the gateway would never call, instead of storing a server that cannot connect', async () => {
+            const gateway = gatewayWith({ strict: true, tenantLogin: 'alice', requireProxy: false });
+            for (const target of ['http://mcp.example.com/x', 'https://127.0.0.1/x', 'https://localhost/x', 'https://internal/x']) {
+                let error: unknown;
+                try {
+                    await gateway.create('alice', { name: 'Bad', target });
+                } catch (caught) {
+                    error = caught;
+                }
+                expect(error, target).to.be.instanceOf(QaapUserMcpRegistryError);
+                expect((error as QaapUserMcpRegistryError).code, target).to.equal('url-not-allowed');
+            }
+            expect(registry.list('alice')).to.deep.equal([]);
+        });
+
+        it('tells the UI whether local (command) servers can run here: not on a hosted or tenant backend', async () => {
+            expect((await gatewayWith({ strict: false }).list('alice')).localServers).to.equal(true);
+            expect((await gatewayWith({ strict: true, tenantLogin: 'alice', requireProxy: false }).list('alice')).localServers).to.equal(false);
+        });
+
+        it('never stores a local server through this path', async () => {
+            const gateway = gatewayWith();
+            const created = await gateway.create('alice', { name: 'Local', target: fake.mcpUrl, transport: 'stdio' });
+            expect(created.transport).to.equal('http');
+        });
+
+        it('switching a server off closes its live session; switching it on lets it connect again', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            await signIn(gateway, 'alice', server.id);
+
+            const off = await gateway.update('alice', server.id, { enabled: false });
+            expect(off.enabled).to.equal(false);
+            expect((await gateway.status('alice', server.id)).state).to.equal('disabled');
+            expect(liveConnection(gateway, 'alice', server.id)).to.equal(undefined);
+
+            await gateway.update('alice', server.id, { enabled: true });
+            expect((await gateway.ensureConnected('alice', server.id)).state).to.equal('connected');
+        });
+
+        it('changing the policy keeps the session; changing the headers replaces it', async () => {
+            const server = addServer('alice', { oauth: undefined, headers: { 'X-Key': 'one' } });
+            const gateway = gatewayWith();
+            await gateway.ensureConnected('alice', server.id);
+            const before = liveConnection(gateway, 'alice', server.id);
+            expect(before).to.not.equal(undefined);
+
+            const summary = await gateway.update('alice', server.id, { policy: 'allow' });
+            expect(summary.policy).to.equal('allow');
+            expect(liveConnection(gateway, 'alice', server.id)).to.equal(before);
+
+            await gateway.update('alice', server.id, { headers: { 'X-Key': 'two' } });
+            await gateway.ensureConnected('alice', server.id);
+            expect(liveConnection(gateway, 'alice', server.id)).to.not.equal(before);
+        });
+
+        it('serves only its tenant: another owner cannot add, edit or probe', async () => {
+            const gateway = gatewayWith({ tenantLogin: 'alice' });
+            for (const operation of [
+                () => gateway.create('bob', { name: 'X', target: fake.mcpUrl }),
+                () => gateway.update('bob', '11111111-2222-4333-8444-555555555555', { policy: 'allow' }),
+                () => gateway.probe('bob', fake.mcpUrl),
+                () => Promise.resolve(gateway.assertServesOwner('bob')),
+            ]) {
+                let error: unknown;
+                try {
+                    await operation();
+                } catch (caught) {
+                    error = caught;
+                }
+                expect(error).to.be.instanceOf(QaapUserMcpGatewayError);
+                expect((error as QaapUserMcpGatewayError).code).to.equal('forbidden');
+            }
         });
     });
 

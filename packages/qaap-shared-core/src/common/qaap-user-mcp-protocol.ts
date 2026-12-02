@@ -152,6 +152,12 @@ export interface QaapUserMcpServerView {
 
 export interface QaapUserMcpServerList {
     readonly servers: readonly QaapUserMcpServerView[];
+    /**
+     * Whether this backend can run local (command) MCP servers. `false` on a hosted or per-tenant backend (qaaq.dev),
+     * where only remote servers work, so the UI hides the upstream "Add MCP Server" (command) and registry buttons.
+     * Absent from an older backend: treated as `true`.
+     */
+    readonly localServers?: boolean;
 }
 
 /** Body of a status event on `GET ${QAAP_USER_MCP_API_PATH}/events` (server-sent events, event name `status`). */
@@ -315,6 +321,77 @@ export interface QaapUserMcpAttachments {
 
 /** Most servers one conversation may attach. */
 export const QAAP_USER_MCP_MAX_ATTACHED_SERVERS = 16;
+
+/** `POST ${QAAP_USER_MCP_API_PATH}/probe`: finds out, from the backend, whether a server URL needs a sign-in. */
+export const QAAP_USER_MCP_PROBE_PATH = `${QAAP_USER_MCP_API_PATH}/probe`;
+
+/** `POST ${QAAP_USER_MCP_API_PATH}/migrate`: one-time, idempotent import of `ai-features.mcp.mcpServers`. */
+export const QAAP_USER_MCP_MIGRATE_PATH = `${QAAP_USER_MCP_API_PATH}/migrate`;
+
+/**
+ * What the backend learned by calling a server URL once (an MCP `initialize` request). The answer never carries
+ * response bodies or headers of the remote server.
+ * - `open`: the server answered without asking for credentials;
+ * - `oauth`: it answered `401`, so it needs a sign-in (OAuth) or an API key;
+ * - `egress-blocked`: the workspace's egress proxy refused `host`; the user may allow it (control plane) and probe again;
+ * - `unreachable`: the host did not answer as an MCP server (`detail` is a short code such as `http-404` or `network`);
+ * - `invalid-url`: the URL cannot be used (not https, not a public host name).
+ */
+export type QaapUserMcpProbeResult =
+    | { readonly kind: 'open'; readonly host: string }
+    | { readonly kind: 'oauth'; readonly host: string }
+    /** `advertised`: `host` is not the address that was probed; a redirect named it. The UI must say so before it offers to allow it. */
+    | { readonly kind: 'egress-blocked'; readonly host: string; readonly advertised?: boolean }
+    | { readonly kind: 'unreachable'; readonly host: string; readonly detail: string }
+    | { readonly kind: 'invalid-url' };
+
+/** Body of `POST ${QAAP_USER_MCP_API_PATH}` (adds a remote server; the alias is derived by the backend). */
+export interface QaapUserMcpCreateRequest {
+    readonly name: string;
+    readonly url: string;
+    /** Static request headers (an API key, for instance). Sealed at rest and never returned to a browser. */
+    readonly headers?: Readonly<Record<string, string>>;
+    /** `true` when the server signs in with OAuth (as {@link QaapUserMcpProbeResult} `oauth` suggests). */
+    readonly oauth?: boolean;
+    readonly policy?: QaapUserMcpPolicy;
+    readonly attachMode?: QaapUserMcpAttachMode;
+}
+
+/** Body of `PATCH ${QAAP_USER_MCP_API_PATH}/:id`. The URL cannot change: remove the server and add it again. */
+export interface QaapUserMcpUpdateRequest {
+    readonly name?: string;
+    readonly policy?: QaapUserMcpPolicy;
+    readonly attachMode?: QaapUserMcpAttachMode;
+    readonly enabled?: boolean;
+    /** Replaces every static header (`{}` clears them). */
+    readonly headers?: Readonly<Record<string, string>>;
+}
+
+/** What the one-time import of the old `ai-features.mcp.mcpServers` preference did. Counts only: nothing about the entries. */
+export interface QaapUserMcpMigrationResult {
+    /** Entries moved into the registry by this call. */
+    readonly imported: number;
+    /** Entries that were already in the registry (an earlier run) and were only cleaned out of the settings. */
+    readonly alreadyImported: number;
+    /** Entries left in the settings on purpose: GitHub's managed entry, marketplace plugins, local servers outside a hosted backend. */
+    readonly kept: number;
+    /** Entries that could not be imported (invalid for the registry) and stay in the settings. */
+    readonly failed: number;
+    /**
+     * Names (the keys the person chose) of the entries removed from the settings files. The browser drops the same
+     * keys from its in-memory preference, so a later preference change cannot write the old entries back.
+     * Names only: nothing else about an entry is ever returned.
+     */
+    readonly movedNames: readonly string[];
+}
+
+/**
+ * Field of the CREATE-conversation body: registry ids of the servers the composer attached before the conversation
+ * existed. The backend validates them against the owner's registry and stores them as that conversation's attachments
+ * (`PUT ${QAAP_USER_MCP_API_PATH}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/:id` is the authority for every later change),
+ * so the first turn already sees them. Only ids travel: never URLs, names or credentials.
+ */
+export const QAAP_USER_MCP_SERVER_IDS_FIELD = 'userMcpServerIds';
 
 /** Browser-safe view: header and env values and the OAuth client secret are replaced by presence flags. */
 export interface QaapUserMcpServerSummary {

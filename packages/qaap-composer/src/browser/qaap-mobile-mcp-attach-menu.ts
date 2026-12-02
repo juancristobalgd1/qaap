@@ -14,11 +14,21 @@ import {
     resolveMcpMarketplacePlugin,
 } from '../common/qaap-mcp-plugin-install';
 import { createMcpPluginIconElement } from '../common/qaap-mcp-plugin-icons';
+import {
+    filterUserMcpViews,
+    renderMobileUserMcpAttachSection,
+    type MobileUserMcpAttachContext,
+} from './qaap-mobile-user-mcp-attach-section';
 
 export interface MobileMcpAttachOptions {
     readonly preferenceService: PreferenceService;
     readonly mcpFrontendService?: MCPFrontendService;
     readonly openMcpSettings?: () => void | Promise<void>;
+    /**
+     * The user's remote servers (the gateway's) and where this composer keeps their per-conversation switches.
+     * Without it the menu lists only the servers of the preference (the pre-gateway behavior).
+     */
+    readonly userMcp?: MobileUserMcpAttachContext;
 }
 
 export interface MobileMcpAttachServerRow {
@@ -319,20 +329,25 @@ export function renderMobileMcpAttachView(options: RenderMobileMcpAttachViewOpti
         renderRows();
     };
 
+    const userMcp = mcpOptions.userMcp;
     const renderRows = (): void => {
         scroll.replaceChildren();
         const filtered = filterMcpAttachRows(rows, filterQuery);
+        const userViews = userMcp ? filterUserMcpViews(userMcp.service.getViews(), filterQuery) : [];
 
-        if (filtered.length === 0) {
+        if (filtered.length === 0 && userViews.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'theia-mobile-projects-sticky-composer-attach-menu-empty';
-            empty.textContent = rows.length === 0
+            empty.textContent = rows.length === 0 && !(userMcp?.service.getViews().length)
                 ? nls.localize('qaap/mobileProjects/mcpAttachEmpty', 'No MCP servers configured yet.')
                 : nls.localize('qaap/mobileProjects/mcpAttachNoMatch', 'No MCP servers match your search.');
             scroll.append(empty);
             return;
         }
 
+        if (userMcp) {
+            renderMobileUserMcpAttachSection(scroll, userViews, userMcp, renderRows);
+        }
         renderMobileMcpAttachSections(scroll, filtered, {
             mcpOptions,
             toggling,
@@ -345,6 +360,41 @@ export function renderMobileMcpAttachView(options: RenderMobileMcpAttachViewOpti
         filterQuery = search.value;
         renderRows();
     });
+
+    if (userMcp) {
+        // Live statuses while the menu is on screen (a sign-in finishing in another window turns the row on).
+        const live = userMcp.service.retainLive();
+        const change = userMcp.service.onDidChange(() => {
+            if (!menuBody.isConnected) {
+                change.dispose();
+                live.dispose();
+                return;
+            }
+            renderRows();
+        });
+        void userMcp.service.ensureReady().then(async () => {
+            if (!menuBody.isConnected) {
+                return;
+            }
+            // The backend is the authority on a conversation's attachments: take what it has before drawing the switches.
+            try {
+                const stored = await userMcp.loadAttachments?.(userMcp.scope);
+                if (stored) {
+                    userMcp.attachments.replace(userMcp.scope, stored);
+                }
+            } catch {
+                // A backend without the route: the local switches stay.
+            }
+            if (menuBody.isConnected) {
+                // Forget switches of removed servers only from a list that loaded: a failed load leaves no servers
+                // at all, and pruning against it would erase the conversation's saved attachments.
+                if (!userMcp.service.hasLoadFailed()) {
+                    userMcp.attachments.prune(userMcp.scope, new Set(userMcp.service.getViews().map(view => view.server.id)));
+                }
+                renderRows();
+            }
+        });
+    }
 
     void loadMobileMcpAttachServerRows(mcpOptions).then(loaded => {
         rows = loaded;

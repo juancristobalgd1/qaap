@@ -410,3 +410,22 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - Un callback abierto sin sesión (otro navegador) cae en el control plane y muestra "Unknown or expired OAuth state".
 - E (exponer a agentes vía qaaq) y H (stdio) siguen fuera.
 - Pendiente de verificar en staging: Fo extremo a extremo (egress 401 y no 403, callback, SQLite solo `qaapenc:`, reinicio por script seguro sigue Connected).
+
+## 2026-12-02 — Pasarela MCP de usuario, PR F (UI; rama feat/user-mcp-ui, apilada sobre #635)
+
+**Hecho**
+- Ajustes → MCP: sección "Remote servers" respaldada por la pasarela (estados, Connect/Disconnect/Sign out/Remove, política ask/allow, alta con sondeo 401 desde el backend y "Allow your workspace to reach <host>?" vía cliente de egress de G). Connect abre `about:blank` dentro del clic (iOS) y navega después, solo a https público; `window.opener = null`.
+- Backend: `POST /` (alta, alias derivado), `PATCH /:id` (nombre, política, attachMode, enabled, headers; la URL no cambia), `POST /probe`, `POST /migrate`. Máx. 50 servidores por usuario, cabeceras de transporte reservadas rechazadas.
+- Migración única e idempotente de `ai-features.mcp.mcpServers` (archivo por usuario y, solo si es del tenant, `~/.theia/settings.json`) al registry; quita las entradas y sus secretos en claro; no sigue symlinks, temporal aleatorio O_EXCL. El frontend quita las mismas claves solo del ámbito User (una escritura).
+- Composer: sección "Remote servers" en el menú MCP con interruptor por conversación. **Contrato de adjuntos unificado con E**: `PUT/GET /qaap/api/user-mcp/conversations/:id` es la autoridad (el menú lee el servidor al abrir y revierte el interruptor si el PUT falla). Solo el *primer turno* de una conversación nueva viaja en el cuerpo del create (`userMcpServerIds`): el endpoint de conversaciones lo guarda como adjuntos justo tras `store.create` y antes de cualquier await (`QaapUserMcpCreateAttachments`; el registry rechaza ids ajenos). Mantiene el ámbito `project:<id>` antes de crear y `conversation:<id>` después (`QaapUserMcpAttachmentStore`).
+
+**Pendiente / para la PR E**
+- Los ids de adjuntos se validan en el registry del propietario (`setAttachments`: un id ajeno es `not-found`/404 en el PUT; en el create se ignora con aviso, sin bloquear la conversación). Carrera teórica: el primer turno lee los adjuntos al arrancar; se guardan en el mismo tick que `store.create`, antes de que arranque la tarea.
+- La clave de localStorage de los interruptores no es por usuario (solo guarda UUIDs).
+- Los argumentos de servidores stdio migrados (`target`) quedan sin sellar; stdio sigue fuera (PR H).
+- Verificación visual solo con arnés (Chromium headless + CSS real) a 390/1280 px; falta E2E en staging.
+
+**Correcciones tras el E2E de staging (build 74d89016)**
+- Adjuntar a una conversación NUEVA: el shell idle de Agents (`__qaap_agents_hub_idle__`) y los chats `pending-new-chat-*` ya no usan la ruta PUT (el backend responde 400: la conversación no existe). Su interruptor se guarda en `project:<id>` (`QaapUserMcpAttachmentStore.composerScope`), viaja en `userMcpServerIds` del create y pasa a `conversation:<id>`.
+- El menú del composer y Ajustes → MCP se actualizan solos: `retainLive()` recarga la lista en cada apertura, al volver el foco/visibilidad y cada 3 s mientras algún servidor esté `connecting` (el SSE solo existe mientras alguien lo retiene y un proxy puede almacenarlo en búfer).
+- `GET /qaap/api/user-mcp` devuelve `localServers` (false en hosted/tenant): Ajustes oculta "Add MCP Server" y "Browse AI registry" de upstream. Sign-in caducado: "Sign-in expired — try again." con Connect; un sign-in en espera también ofrece Connect (devuelve la página aún válida).

@@ -26,6 +26,10 @@ export const QAAP_USER_MCP_DB_PATH_ENV = 'QAAP_USER_MCP_DB_PATH';
 const MAX_NAME_LENGTH = 100;
 const MAX_TARGET_LENGTH = 2048;
 const MAX_ENTRIES = 64;
+/** Servers one owner may register. */
+const MAX_SERVERS_PER_OWNER = 50;
+/** Headers that belong to the HTTP transport itself: a user value would break the connection or smuggle a request. */
+const RESERVED_HEADER_NAMES = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade', 'te', 'trailer', 'proxy-authorization', 'proxy-connection', 'keep-alive']);
 const MAX_VALUE_LENGTH = 8192;
 const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
 const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -82,6 +86,8 @@ export type QaapUserMcpRegistryErrorCode =
     | 'alias-taken'
     | 'invalid-input'
     | 'confirmation-required'
+    /** The URL is well-formed but the gateway refuses to call it (not https, not a public host name). */
+    | 'url-not-allowed'
     | 'not-found';
 
 /** Stable, secret-free error of the registry: callers branch on `code`, never on the message. */
@@ -180,6 +186,10 @@ export class QaapUserMcpRegistry {
         const id = randomUUID();
         return this.transaction(connection => {
             this.assertAliasFree(connection, owner, input.alias, undefined);
+            const count = connection.prepare('SELECT COUNT(*) AS total FROM user_mcp_servers WHERE owner = ?').get(owner) as { total?: number | bigint } | undefined;
+            if (Number(count?.total ?? 0) >= MAX_SERVERS_PER_OWNER) {
+                throw new QaapUserMcpRegistryError('invalid-input', `At most ${MAX_SERVERS_PER_OWNER} MCP servers per user`);
+            }
             connection.prepare(`
                 INSERT INTO user_mcp_servers
                     (owner, id, alias, name, transport, target, headers, env, oauth, policy, attach_mode, enabled, created_at, updated_at)
@@ -253,6 +263,29 @@ export class QaapUserMcpRegistry {
             }
             return this.requireServer(connection, owner, id);
         });
+    }
+
+    /**
+     * A free alias for a server called `seed`: its letters and digits, lower-cased, cut to 8 characters, with a
+     * number added when another server already uses it. Never throws for an unusable seed (`mcp` is the fallback).
+     */
+    suggestAlias(ownerLogin: string, seed: string): string {
+        const owner = this.owner(ownerLogin);
+        const base = (typeof seed === 'string' ? seed : '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mcp';
+        const taken = (alias: string): boolean => !!this.connection().prepare(
+            'SELECT 1 AS present FROM user_mcp_servers WHERE owner = ? AND alias = ?',
+        ).get(owner, alias);
+        if (!taken(base)) {
+            return base;
+        }
+        for (let n = 2; n < 1000; n++) {
+            const suffix = String(n);
+            const candidate = `${base.slice(0, 8 - suffix.length)}${suffix}`;
+            if (!taken(candidate)) {
+                return candidate;
+            }
+        }
+        throw new QaapUserMcpRegistryError('alias-taken', 'No free alias is left for this server name');
     }
 
     /** Deletes every stored OAuth credential of the server (sign out); the server itself stays. Returns how many were removed. */
@@ -613,7 +646,7 @@ export class QaapUserMcpRegistry {
         }
         for (const name of names) {
             const value = entries![name];
-            if (!namePattern.test(name) || typeof value !== 'string' || value.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(value)) {
+            if (!namePattern.test(name) || (namePattern === HEADER_NAME_PATTERN && RESERVED_HEADER_NAMES.has(name.toLowerCase())) || typeof value !== 'string' || value.length > MAX_VALUE_LENGTH || /[\r\n\0]/.test(value)) {
                 throw new QaapUserMcpRegistryError('invalid-input', `Invalid ${label} "${name.slice(0, 40)}"`);
             }
             result[name] = value;

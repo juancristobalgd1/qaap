@@ -151,6 +151,8 @@ describe('renderMobileMcpAttachSections', () => {
 
 describe('createMobileMcpAttachRowElement settings button', () => {
 
+    useSuiteJSDOM();
+
     const row: MobileMcpAttachServerRow = {
         slug: USER_SLUG,
         label: 'Linear',

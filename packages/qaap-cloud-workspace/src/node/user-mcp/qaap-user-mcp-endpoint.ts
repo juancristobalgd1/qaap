@@ -18,6 +18,8 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpGateway, QaapUserMcpGatewayError, QaapUserMcpGatewayErrorCode } from './qaap-user-mcp-gateway';
 import { QaapUserMcpRegistryError, QaapUserMcpRegistryErrorCode } from './qaap-user-mcp-registry';
+import { QaapUserMcpRequests } from './qaap-user-mcp-requests';
+import { QaapUserMcpSettingsMigration } from './qaap-user-mcp-settings-migration';
 
 const SERVER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEARTBEAT_MS = 25_000;
@@ -46,6 +48,9 @@ namespace QaapUserMcpMessages {
                 return nls.localize('theia/qaap-cloud-workspace/userMcp/invalidAlias', 'The alias must be 1–8 lower-case letters or digits.');
             case 'alias-taken':
                 return nls.localize('theia/qaap-cloud-workspace/userMcp/aliasTaken', 'Another MCP server already uses this alias.');
+            case 'url-not-allowed':
+                return nls.localize('theia/qaap-cloud-workspace/userMcp/urlNotAllowed',
+                    'The server URL must be an https address on a public host.');
             case 'confirmation-required':
                 return nls.localize('theia/qaap-cloud-workspace/userMcp/confirmationRequired',
                     'Changing the server URL requires entering its headers and OAuth settings again.');
@@ -88,10 +93,17 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
     @inject(QaapUserMcpGateway)
     protected readonly gateway: QaapUserMcpGateway;
 
+    @inject(QaapUserMcpSettingsMigration)
+    protected readonly migration: QaapUserMcpSettingsMigration;
+
     configure(app: Application): void {
         const base = QAAP_USER_MCP_API_PATH;
         app.use(base, json({ limit: '16kb' }));
         app.get(base, QaapAsyncRoute.wrap('qaap-user-mcp-list', (req, res) => this.handleList(req, res)));
+        app.post(base, QaapAsyncRoute.wrap('qaap-user-mcp-create', (req, res) => this.handleCreate(req, res)));
+        app.post(`${base}/probe`, QaapAsyncRoute.wrap('qaap-user-mcp-probe', (req, res) => this.handleProbe(req, res)));
+        app.post(`${base}/migrate`, QaapAsyncRoute.wrap('qaap-user-mcp-migrate', (req, res) => this.handleMigrate(req, res)));
+        app.patch(`${base}/:id`, QaapAsyncRoute.wrap('qaap-user-mcp-update', (req, res) => this.handleUpdate(req, res)));
         app.get(`${base}/events`, (req, res) => this.handleEvents(req, res));
         // Before the `/:id/...` routes: a conversation may be called anything, including `status`.
         app.get(`${base}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/:conversationId`,
@@ -139,6 +151,61 @@ export class QaapUserMcpEndpoint implements BackendApplicationContribution {
             const attachments: QaapUserMcpAttachments = { serverIds: attached };
             this.send(res, 200, attachments);
         });
+    }
+
+    protected async handleCreate(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, true);
+        if (owner) {
+            await this.answer(res, async () => {
+                const summary = await this.gateway.create(owner, QaapUserMcpRequests.create(req.body));
+                this.auth.logSecurityEvent('user_mcp_create', { userLogin: owner, serverId: summary.id });
+                this.send(res, 201, summary);
+            });
+        }
+    }
+
+    protected async handleUpdate(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, true);
+        const id = owner && this.requireId(req, res);
+        if (owner && id) {
+            await this.answer(res, async () => {
+                const summary = await this.gateway.update(owner, id, QaapUserMcpRequests.update(req.body));
+                this.auth.logSecurityEvent('user_mcp_update', { userLogin: owner, serverId: id });
+                this.send(res, 200, summary);
+            });
+        }
+    }
+
+    /** Calls the given URL once from the backend (never from the browser) to see whether it asks for a sign-in. */
+    protected async handleProbe(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, true);
+        if (owner) {
+            await this.answer(res, async () => {
+                const url = (req.body as { url?: unknown } | undefined)?.url;
+                if (typeof url !== 'string' || !url.trim() || url.length > 2048) {
+                    throw new QaapUserMcpRegistryError('invalid-input', 'A server URL is required');
+                }
+                this.send(res, 200, await this.gateway.probe(owner, url));
+            });
+        }
+    }
+
+    /** One-time import of the legacy `ai-features.mcp.mcpServers` preference; safe to call on every start. */
+    protected async handleMigrate(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, true);
+        if (owner) {
+            await this.answer(res, async () => {
+                this.gateway.assertServesOwner(owner);
+                const result = this.migration.run(owner);
+                if (result.imported > 0 || result.alreadyImported > 0 || result.failed > 0) {
+                    // Counts only: the names are the person's own text and stay out of the log.
+                    this.auth.logSecurityEvent('user_mcp_migrate', {
+                        userLogin: owner, imported: result.imported, alreadyImported: result.alreadyImported, kept: result.kept, failed: result.failed,
+                    });
+                }
+                this.send(res, 200, result);
+            });
+        }
     }
 
     protected async handleStatus(req: Request, res: Response): Promise<void> {

@@ -15,8 +15,12 @@ import {
     QaapUserMcpConnectionState,
     QaapUserMcpConnectResult,
     QaapUserMcpGatewayService,
+    QaapUserMcpProbeResult,
     QaapUserMcpServer,
+    QaapUserMcpServerInput,
     QaapUserMcpServerList,
+    QaapUserMcpServerPatch,
+    QaapUserMcpServerSummary,
     QaapUserMcpStatus,
     QaapUserMcpStatusDetail,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
@@ -24,6 +28,7 @@ import { isQaapHostedOrTenantBackendRuntime } from '../qaap-docker-control-plane
 import { QaapUserMcpConnection } from './qaap-user-mcp-connection';
 import { QaapUserMcpEgressGuard, QaapUserMcpFetch, QaapUserMcpRefreshSingleFlight } from './qaap-user-mcp-egress-guard';
 import { QaapUserMcpKeyStore } from './qaap-user-mcp-key-store';
+import { QaapUserMcpProbe } from './qaap-user-mcp-probe';
 import {
     isQaapUserMcpCallbackPublic,
     QaapUserMcpAuthorizationCapture,
@@ -159,6 +164,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
     protected readonly callbackUrl: string;
     protected readonly strict: boolean;
     protected readonly guard: QaapUserMcpEgressGuard;
+    protected readonly prober: QaapUserMcpProbe;
     protected readonly requireProxy: boolean;
     protected readonly idleMs: number;
     protected readonly connectTimeoutMs: number;
@@ -179,6 +185,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.strict = options.strict ?? isQaapHostedOrTenantBackendRuntime();
         this.guard = options.guard ?? new QaapUserMcpEgressGuard({ strict: this.strict, fetch: options.fetch });
         this.requireProxy = options.requireProxy ?? (this.strict && !QaapUserMcpGateway.proxyConfigured());
+        this.prober = new QaapUserMcpProbe(this.guard, () => this.requireProxy);
         this.idleMs = options.idleMs ?? QaapUserMcpGateway.envIdleMs() ?? DEFAULT_IDLE_MS;
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.now = options.now ?? Date.now;
@@ -212,6 +219,11 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.onDidChangeStatusEmitter.dispose();
     }
 
+    /** Throws `forbidden` unless this backend may serve `login`; returns the normalized owner. */
+    assertServesOwner(login: string): string {
+        return this.owner(login);
+    }
+
     /** The operations of this gateway for one signed-in owner. */
     forOwner(owner: string): QaapUserMcpGatewayService {
         const login = this.owner(owner);
@@ -230,6 +242,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         const owner = this.owner(ownerLogin);
         const servers = this.registry.list(owner);
         return {
+            localServers: !this.strict,
             servers: await Promise.all(servers.map(async server => ({
                 server: QaapUserMcpRegistry.summarize(server),
                 status: await this.statusOf(owner, server),
@@ -453,6 +466,56 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
             this.onDidChangeStatusEmitter.fire({ owner, id, status: undefined });
         }
         return removed;
+    }
+
+    // ---- create / update / probe -----------------------------------------------------------------------------
+
+    /**
+     * Adds a remote server. The URL must be one the gateway will actually call (`https` and a public host name in a
+     * hosted backend), so a server that could never connect is refused here instead of being stored.
+     */
+    async create(ownerLogin: string, input: Omit<QaapUserMcpServerInput, 'alias'> & { readonly alias?: string }): Promise<QaapUserMcpServerSummary> {
+        const owner = this.owner(ownerLogin);
+        this.assertCallable(input.target);
+        const alias = input.alias || this.registry.suggestAlias(owner, input.name);
+        const server = this.registry.create(owner, { ...input, alias, transport: 'http' });
+        this.onDidChangeStatusEmitter.fire({ owner, id: server.id, status: await this.statusOf(owner, server) });
+        return QaapUserMcpRegistry.summarize(server);
+    }
+
+    /**
+     * Changes a server. Name, policy, attach mode and static headers never touch the live session unless they
+     * change what it depends on (headers do: the old session is replaced); switching a server off closes it.
+     */
+    async update(ownerLogin: string, id: string, patch: QaapUserMcpServerPatch): Promise<QaapUserMcpServerSummary> {
+        const owner = this.owner(ownerLogin);
+        if (patch.target !== undefined) {
+            this.assertCallable(patch.target);
+        }
+        const server = this.registry.update(owner, id, patch);
+        if (this.entries.has(this.key(owner, id))) {
+            // A changed fingerprint closes the stale session.
+            this.entryFor(owner, server);
+        }
+        if (patch.enabled === false) {
+            await this.disconnect(owner, id);
+        }
+        this.onDidChangeStatusEmitter.fire({ owner, id, status: await this.statusOf(owner, server) });
+        return QaapUserMcpRegistry.summarize(server);
+    }
+
+    /** Calls `url` once and reports whether it needs a sign-in (see {@link QaapUserMcpProbe}). */
+    async probe(ownerLogin: string, url: string): Promise<QaapUserMcpProbeResult> {
+        this.owner(ownerLogin);
+        return this.prober.probe(url);
+    }
+
+    protected assertCallable(url: string): void {
+        try {
+            this.guard.assertAllowed(typeof url === 'string' ? url.trim() : '');
+        } catch {
+            throw new QaapUserMcpRegistryError('url-not-allowed', 'The gateway does not call this URL');
+        }
     }
 
     // ---- tools -----------------------------------------------------------------------------------------------

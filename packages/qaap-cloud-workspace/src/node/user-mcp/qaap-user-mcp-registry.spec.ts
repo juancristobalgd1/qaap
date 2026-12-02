@@ -77,6 +77,20 @@ describe('QaapUserMcpRegistry', () => {
         expect(registry.list('alice')).to.have.length(1);
     });
 
+    it('caps the servers of one owner and refuses headers that belong to the HTTP transport', () => {
+        const registry = open();
+        for (const header of ['Host', 'content-length', 'Transfer-Encoding', 'Proxy-Authorization', 'Connection']) {
+            expect(() => registry.create('alice', { alias: 'a', name: 'A', target: 'https://a.example.com/mcp', headers: { [header]: 'x' } }), header)
+                .to.throw(QaapUserMcpRegistryError);
+        }
+        for (let n = 0; n < 50; n++) {
+            registry.create('alice', { alias: `s${n}`, name: `S${n}`, target: `https://s${n}.example.com/mcp` });
+        }
+        expect(() => registry.create('alice', { alias: 'extra', name: 'Extra', target: 'https://extra.example.com/mcp' })).to.throw(/At most 50/);
+        // Another owner is not affected.
+        expect(registry.create('bob', { alias: 'ok', name: 'Ok', target: 'https://ok.example.com/mcp' }).alias).to.equal('ok');
+    });
+
     it('never stores headers, env or the client secret in plain text', () => {
         const registry = open();
         registry.create('alice', fo);

@@ -1,0 +1,225 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { nls } from '@theia/core/lib/common/nls';
+import type { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
+import type { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
+import type { QaapUserMcpClient } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-client';
+import type { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
+import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS, type QaapUserMcpServerView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
+
+/**
+ * What the composer's MCP menu needs to offer the user's remote MCP servers (the gateway's, not upstream's).
+ * `scope` is where this composer keeps its switches (see `QaapUserMcpAttachmentStore`).
+ */
+export interface MobileUserMcpAttachContext {
+    readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed'>;
+    readonly attachments: Pick<QaapUserMcpAttachmentStore, 'isAttached' | 'setAttached' | 'idsFor' | 'prune' | 'replace'>;
+    readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
+    readonly scope: string;
+    /**
+     * The backend is the authority on a conversation's attachments (`PUT /qaap/api/user-mcp/conversations/:id`).
+     * Called after a switch changed; a rejection means the backend did not take it and the switch goes back.
+     * Absent for a composer without a conversation yet (the project draft): the ids go with the create request.
+     */
+    readonly syncAttachments?: (scope: string, serverIds: readonly string[]) => Promise<unknown>;
+    /** Reads what the backend has attached to this composer's conversation, to replace the local copy. */
+    readonly loadAttachments?: (scope: string) => Promise<readonly string[] | undefined>;
+    /** Opens Settings → MCP, where servers are added, allowed and removed. */
+    readonly openSettings?: () => void | Promise<void>;
+}
+
+const CONVERSATION_SCOPE_PREFIX = 'conversation:';
+
+/**
+ * The menu's context for the composer whose switches live in `scope`.
+ *
+ * Only a conversation the backend knows has attachments there: its switches are read from and written to
+ * `GET`/`PUT /qaap/api/user-mcp/conversations/:id`. A composer with no conversation yet (the idle Agents shell, a new
+ * chat: `project:<id>`) calls nothing: its switches stay in the browser and travel with the create request, which
+ * the backend stores as the new conversation's attachments (the PUT would refuse a conversation that does not exist).
+ */
+export function createMobileUserMcpAttachContext(
+    scope: string,
+    deps: {
+        readonly service: MobileUserMcpAttachContext['service'];
+        readonly attachments: MobileUserMcpAttachContext['attachments'];
+        readonly connectFlow: MobileUserMcpAttachContext['connectFlow'];
+        readonly client: Pick<QaapUserMcpClient, 'putAttachments' | 'getAttachments'>;
+    },
+    openSettings?: () => void | Promise<void>,
+): MobileUserMcpAttachContext {
+    const conversation = scope.startsWith(CONVERSATION_SCOPE_PREFIX);
+    const conversationId = (value: string): string => value.slice(CONVERSATION_SCOPE_PREFIX.length);
+    return {
+        service: deps.service,
+        attachments: deps.attachments,
+        connectFlow: deps.connectFlow,
+        scope,
+        openSettings,
+        ...(conversation
+            ? {
+                syncAttachments: (target: string, serverIds: readonly string[]) => deps.client.putAttachments(conversationId(target), serverIds),
+                loadAttachments: async (target: string) => (await deps.client.getAttachments(conversationId(target))).serverIds,
+            }
+            : {}),
+    };
+}
+
+/** Views that match the search box (name or host, case-insensitive). */
+export function filterUserMcpViews(views: readonly QaapUserMcpServerView[], query: string): QaapUserMcpServerView[] {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+        return [...views];
+    }
+    return views.filter(view => view.server.name.toLowerCase().includes(needle)
+        || (QaapUserMcpView.hostOf(view.server.target) ?? '').toLowerCase().includes(needle));
+}
+
+/**
+ * Appends the "Remote servers" section: one row per server of the gateway with the per-conversation switch.
+ * A server that has to sign in offers a Sign in button instead of the switch (its click opens the provider's
+ * page inside the gesture, see `QaapUserMcpConnectFlow`); one that cannot connect says why.
+ * Everything that comes from a server (its name, its status text) is inserted as text, never as markup.
+ */
+export function renderMobileUserMcpAttachSection(
+    container: HTMLElement,
+    views: readonly QaapUserMcpServerView[],
+    context: MobileUserMcpAttachContext,
+    rerender: () => void,
+): void {
+    if (views.length === 0) {
+        return;
+    }
+    const heading = document.createElement('div');
+    heading.className = 'theia-mobile-mcp-attach-section-title';
+    heading.textContent = nls.localize('qaap/mobileProjects/mcpAttachRemoteSection', 'Remote servers');
+    container.append(heading);
+
+    for (const view of views) {
+        container.append(createUserMcpRow(view, context, rerender));
+    }
+}
+
+function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAttachContext, rerender: () => void): HTMLElement {
+    const presentation = QaapUserMcpView.present(view);
+    const { server } = view;
+    const attached = context.attachments.isAttached(context.scope, server.id);
+
+    const item = document.createElement('div');
+    item.className = 'theia-mobile-mcp-attach-server-row theia-mobile-mcp-attach-remote-row';
+    item.setAttribute('role', 'menuitem');
+    item.dataset.serverId = server.id;
+
+    const icon = document.createElement('span');
+    icon.className = 'theia-mobile-mcp-attach-server-icon theia-mod-generic';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = (server.name.trim().charAt(0) || '?').toUpperCase();
+    const status = document.createElement('span');
+    status.className = 'theia-mobile-mcp-attach-server-status';
+    status.classList.add(presentation.tone === 'ok' ? 'theia-mod-running' : presentation.tone === 'error' ? 'theia-mod-errored' : 'theia-mod-idle');
+    status.setAttribute('aria-hidden', 'true');
+    icon.append(status);
+
+    const text = document.createElement('span');
+    text.className = 'theia-mobile-mcp-attach-server-text';
+    const name = document.createElement('span');
+    name.className = 'theia-mobile-mcp-attach-server-name';
+    name.textContent = server.name;
+    const hint = document.createElement('span');
+    hint.className = 'theia-mobile-mcp-attach-server-hint';
+    if (presentation.tone === 'error') {
+        hint.classList.add('theia-mod-errored');
+    }
+    hint.textContent = presentation.label;
+    const hintTitle = presentation.detail;
+    if (hintTitle) {
+        hint.title = hintTitle;
+    }
+    text.append(name, hint);
+    item.append(icon, text);
+
+    if (presentation.actions.includes('connect') && view.status.state === 'needs-sign-in') {
+        item.append(createSignInButton(view, context, rerender));
+    } else {
+        item.append(createAttachSwitch(view, attached, presentation.attachable, context, rerender));
+    }
+    return item;
+}
+
+function createSignInButton(view: QaapUserMcpServerView, context: MobileUserMcpAttachContext, rerender: () => void): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'theia-mobile-mcp-attach-signin';
+    button.textContent = nls.localize('qaap/mobileProjects/mcpAttachSignIn', 'Sign in');
+    button.addEventListener('click', ev => {
+        ev.stopPropagation();
+        button.disabled = true;
+        // Synchronous: the flow reserves the sign-in window before anything is awaited (iOS popup blocking).
+        void context.connectFlow.start(view.server.id).then(outcome => {
+            if (outcome.kind === 'blocked') {
+                // The browser blocked the window: offer the (validated https) page as a link the person taps.
+                // No refresh here: it would redraw the row and remove the link.
+                button.replaceWith(createSignInLink(outcome.authorizationUrl));
+                return undefined;
+            }
+            return context.service.refresh().then(rerender);
+        }).catch(() => {
+            button.disabled = false;
+        });
+    });
+    return button;
+}
+
+function createSignInLink(href: string): HTMLAnchorElement {
+    const link = document.createElement('a');
+    link.className = 'theia-mobile-mcp-attach-signin theia-mod-link';
+    // The URL was validated by the connect flow (https, public host); the page never gets `window.opener`.
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = nls.localize('qaap/mobileProjects/mcpAttachOpenSignIn', 'Open sign-in page');
+    return link;
+}
+
+function createAttachSwitch(
+    view: QaapUserMcpServerView,
+    attached: boolean,
+    enabled: boolean,
+    context: MobileUserMcpAttachContext,
+    rerender: () => void,
+): HTMLButtonElement {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'theia-mobile-mcp-attach-toggle';
+    toggle.classList.toggle('theia-mod-on', attached);
+    toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-checked', attached ? 'true' : 'false');
+    // A server that is already attached can always be switched off, whatever state it is in.
+    toggle.disabled = !enabled && !attached;
+    toggle.title = attached
+        ? nls.localize('qaap/mobileProjects/mcpAttachRemoteDetach', 'Stop using this server in this conversation')
+        : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
+    toggle.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const before = [...context.attachments.idsFor(context.scope)];
+        const accepted = context.attachments.setAttached(context.scope, view.server.id, !attached);
+        if (!accepted && !attached) {
+            toggle.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
+            return;
+        }
+        const sync = context.syncAttachments?.(context.scope, context.attachments.idsFor(context.scope));
+        if (sync) {
+            sync.catch(() => {
+                // The backend did not take it: show what it still has.
+                context.attachments.replace(context.scope, before);
+                rerender();
+            });
+        }
+        rerender();
+    });
+    return toggle;
+}
