@@ -535,7 +535,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
                 this.showFormStatus(nls.localize('qaap/userMcp/form/checking', 'Checking the server…'), false);
                 probe = await this.options.service.client.probe(url);
             }
-            const refusal = this.probeProblem(probe);
+            const refusal = this.probeProblem(probe, !!headers);
             if (refusal) {
                 this.showFormStatus(refusal, true);
                 return;
@@ -602,18 +602,28 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         });
     }
 
-    protected probeProblem(probe: QaapUserMcpProbeResult): AddProblem | undefined {
+    /**
+     * `hasHeaders`: the person supplied explicit headers (an API key). The probe goes without credentials (they are
+     * never sent anywhere before the server is stored), and a server that wants a key may answer that with a 403
+     * as well as a 401. Then the check cannot tell more, and the server is added: the first Connect says whether
+     * the key works.
+     */
+    protected probeProblem(probe: QaapUserMcpProbeResult, hasHeaders = false): AddProblem | undefined {
         switch (probe.kind) {
             case 'open':
             case 'oauth':
                 return undefined;
+            case 'unreachable':
+                if (hasHeaders && probe.detail === 'http-403') {
+                    return undefined;
+                }
+                return nls.localize('qaap/userMcp/form/unreachable', '{0} did not answer as an MCP server.', probe.host);
             case 'egress-blocked':
                 return nls.localize('qaap/userMcp/form/stillBlocked', 'Your workspace still cannot reach {0}. Try again in a moment.', probe.host);
             case 'invalid-url':
                 return nls.localize('qaap/userMcp/form/invalidUrl', 'Use the https:// address of a public server.');
-            case 'unreachable':
             default:
-                return nls.localize('qaap/userMcp/form/unreachable', '{0} did not answer as an MCP server.', probe.kind === 'unreachable' ? probe.host : '');
+                return nls.localize('qaap/userMcp/form/unreachable', '{0} did not answer as an MCP server.', '');
         }
     }
 

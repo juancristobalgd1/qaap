@@ -44,7 +44,7 @@ describe('composer MCP menu: user MCP servers', () => {
 
     useSuiteJSDOM();
 
-    function context(views: QaapUserMcpServerView[]): MobileUserMcpAttachContext & { store: QaapUserMcpAttachmentStore; started: string[]; changes: Emitter<void> } {
+    function context(views: QaapUserMcpServerView[], options: { loadFailed?: boolean; outcome?: 'blocked' } = {}): MobileUserMcpAttachContext & { store: QaapUserMcpAttachmentStore; started: string[]; changes: Emitter<void> } {
         const store = new QaapUserMcpAttachmentStore();
         const started: string[] = [];
         const changes = new Emitter<void>();
@@ -54,13 +54,21 @@ describe('composer MCP menu: user MCP servers', () => {
             changes,
             service: {
                 getViews: () => views,
+                hasLoadFailed: () => options.loadFailed === true,
                 ensureReady: async () => undefined,
                 refresh: async () => undefined,
                 retainLive: () => Disposable.NULL,
                 onDidChange: changes.event,
             },
             attachments: store,
-            connectFlow: { start: async (serverId: string) => { started.push(serverId); return { kind: 'opened', status: views[0].status, expiresAt: 1 }; } },
+            connectFlow: {
+                start: async (serverId: string) => {
+                    started.push(serverId);
+                    return options.outcome === 'blocked'
+                        ? { kind: 'blocked', authorizationUrl: 'https://auth.example.com/authorize?state=s', status: views[0].status, expiresAt: 1 }
+                        : { kind: 'opened', status: views[0].status, expiresAt: 1 };
+                },
+            },
             scope: SCOPE,
         };
     }
@@ -186,6 +194,22 @@ describe('composer MCP menu: user MCP servers', () => {
         await flush();
     });
 
+    it('shows the sign-in page as a link when the browser blocked the window (the button does not just vanish)', async () => {
+        const views = [view(1, 'needs-sign-in')];
+        const ctx = context(views, { outcome: 'blocked' });
+        const container = render(views, ctx);
+
+        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-signin')!.click();
+        await flush();
+
+        const link = container.querySelector<HTMLAnchorElement>('a.theia-mobile-mcp-attach-signin')!;
+        expect(link.getAttribute('href')).to.equal('https://auth.example.com/authorize?state=s');
+        expect(link.rel).to.equal('noopener noreferrer');
+        expect(link.target).to.equal('_blank');
+        expect(link.textContent).to.equal('Open sign-in page');
+        expect(container.querySelector('button.theia-mobile-mcp-attach-signin')).to.equal(null);
+    });
+
     it('inserts server names as text, never as markup', () => {
         const views = [view(1, 'connected', '<img src=x onerror=alert(1)>')];
         const container = render(views, context(views));
@@ -236,6 +260,23 @@ describe('composer MCP menu: user MCP servers', () => {
             });
             await flush();
             expect(menuBody.querySelector('.theia-mobile-projects-sticky-composer-attach-menu-empty')!.textContent).to.equal('No MCP servers configured yet.');
+        });
+
+        it('keeps the saved attachments when the list of servers failed to load (no pruning against an empty list)', async () => {
+            const ctx = context([], { loadFailed: true });
+            ctx.store.setAttached(SCOPE, id(1), true);
+            const menuBody = document.createElement('div');
+            document.body.append(menuBody);
+            renderMobileMcpAttachView({
+                menuBody,
+                mcpOptions: { preferenceService: { get: () => ({}) } as never, userMcp: ctx },
+                onBack: () => undefined,
+                onCloseMenu: () => undefined,
+            });
+            await flush();
+            expect(ctx.store.idsFor(SCOPE)).to.deep.equal([id(1)]);
+            // Persisted too: a new store reads the same saved switches.
+            expect(new QaapUserMcpAttachmentStore().idsFor(SCOPE)).to.deep.equal([id(1)]);
         });
 
         it('forgets switches of servers that were removed', async () => {

@@ -386,7 +386,11 @@ export function renderMobileMcpAttachView(options: RenderMobileMcpAttachViewOpti
                 // A backend without the route: the local switches stay.
             }
             if (menuBody.isConnected) {
-                userMcp.attachments.prune(userMcp.scope, new Set(userMcp.service.getViews().map(view => view.server.id)));
+                // Forget switches of removed servers only from a list that loaded: a failed load leaves no servers
+                // at all, and pruning against it would erase the conversation's saved attachments.
+                if (!userMcp.service.hasLoadFailed()) {
+                    userMcp.attachments.prune(userMcp.scope, new Set(userMcp.service.getViews().map(view => view.server.id)));
+                }
                 renderRows();
             }
         });

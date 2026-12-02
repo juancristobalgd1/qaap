@@ -315,6 +315,12 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+.theia-mobile-mcp-attach-signin.theia-mod-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .theia-mobile-mcp-attach-signin:disabled {
   opacity: 0.5;
   cursor: default;

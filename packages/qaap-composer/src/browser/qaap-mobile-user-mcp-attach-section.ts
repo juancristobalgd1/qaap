@@ -15,7 +15,7 @@ import { QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mc
  * `scope` is where this composer keeps its switches (see `QaapUserMcpAttachmentStore`).
  */
 export interface MobileUserMcpAttachContext {
-    readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange'>;
+    readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed'>;
     readonly attachments: Pick<QaapUserMcpAttachmentStore, 'isAttached' | 'setAttached' | 'idsFor' | 'prune' | 'replace'>;
     readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
     readonly scope: string;
@@ -121,13 +121,30 @@ function createSignInButton(view: QaapUserMcpServerView, context: MobileUserMcpA
         ev.stopPropagation();
         button.disabled = true;
         // Synchronous: the flow reserves the sign-in window before anything is awaited (iOS popup blocking).
-        void context.connectFlow.start(view.server.id)
-            .catch(() => undefined)
-            .finally(() => {
-                void context.service.refresh().then(rerender);
-            });
+        void context.connectFlow.start(view.server.id).then(outcome => {
+            if (outcome.kind === 'blocked') {
+                // The browser blocked the window: offer the (validated https) page as a link the person taps.
+                // No refresh here: it would redraw the row and remove the link.
+                button.replaceWith(createSignInLink(outcome.authorizationUrl));
+                return undefined;
+            }
+            return context.service.refresh().then(rerender);
+        }).catch(() => {
+            button.disabled = false;
+        });
     });
     return button;
+}
+
+function createSignInLink(href: string): HTMLAnchorElement {
+    const link = document.createElement('a');
+    link.className = 'theia-mobile-mcp-attach-signin theia-mod-link';
+    // The URL was validated by the connect flow (https, public host); the page never gets `window.opener`.
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = nls.localize('qaap/mobileProjects/mcpAttachOpenSignIn', 'Open sign-in page');
+    return link;
 }
 
 function createAttachSwitch(

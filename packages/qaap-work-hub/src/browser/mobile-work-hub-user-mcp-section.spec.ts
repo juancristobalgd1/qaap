@@ -376,6 +376,38 @@ describe('MobileWorkHubUserMcpSection', () => {
             });
         });
 
+        it('adds an API-key server whose credential-less check answers 403, because the person supplied the key', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'unreachable', host: 'mcp.example.com', detail: 'http-403' };
+            fill(harness, { name: 'Keyed', url: 'https://mcp.example.com/mcp', headerName: 'X-Api-Key', headerValue: 'k-123' });
+            await submit(harness);
+            const create = harness.log.find(entry => entry.startsWith('create:'))!;
+            expect(JSON.parse(create.slice('create:'.length))).to.deep.equal({
+                name: 'Keyed', url: 'https://mcp.example.com/mcp', headers: { 'X-Api-Key': 'k-123' }, policy: 'ask',
+            });
+            // The check itself never carried the key: it is a URL only.
+            expect(harness.log.find(entry => entry.startsWith('probe:'))).to.equal('probe:https://mcp.example.com/mcp');
+        });
+
+        it('still refuses a 403 without a key, and any other failure even with one', async () => {
+            const withoutKey = createHarness([]);
+            withoutKey.probeResults[0] = { kind: 'unreachable', host: 'mcp.example.com', detail: 'http-403' };
+            fill(withoutKey, { name: 'X', url: 'https://mcp.example.com/mcp' });
+            await submit(withoutKey);
+            expect(withoutKey.log.some(entry => entry.startsWith('create'))).to.equal(false);
+            expect(status(withoutKey)).to.include('did not answer');
+            document.body.replaceChildren();
+
+            for (const detail of ['http-404', 'http-500', 'network', 'timeout']) {
+                const harness = createHarness([]);
+                harness.probeResults[0] = { kind: 'unreachable', host: 'mcp.example.com', detail };
+                fill(harness, { name: 'X', url: 'https://mcp.example.com/mcp', headerName: 'X-Api-Key', headerValue: 'k' });
+                await submit(harness);
+                expect(harness.log.some(entry => entry.startsWith('create')), detail).to.equal(false);
+                document.body.replaceChildren();
+            }
+        });
+
         it('creates an open server without OAuth', async () => {
             const harness = createHarness([]);
             harness.probeResults[0] = { kind: 'open', host: 'mcp.example.com' };
