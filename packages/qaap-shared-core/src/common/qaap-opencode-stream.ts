@@ -158,11 +158,13 @@ export class QaapOpencodeStreamAccumulator {
     protected appendErrorNotice(error: OpencodeStreamEvent['error']): void {
         const message = (error?.data?.message ?? error?.message)?.trim();
         const name = error?.name?.trim();
-        if (!message && !name) {
+        // Only the server-side UnknownError, the one the model fallback keys on. Other errors (a 403 for model access,
+        // credits) already reach the failure card from the raw log; drawing them as reply text would duplicate it.
+        if (name !== 'UnknownError') {
             return;
         }
-        // The error name is kept for UnknownError, the one the fallback keys on, even when the message does not say it.
-        const text = name === 'UnknownError' && !message?.includes(name) ? `${name}: ${message ?? ''}`.trim() : (message ?? name ?? '');
+        // The error name is kept even when the message does not say it.
+        const text = message?.includes(name) ? message : `${name}: ${message ?? ''}`.trim();
         // Its own segment, closed to later text: an answer OpenCode gives after recovering must stay a separate,
         // usable text segment instead of trailing the notice (the fallback strips a notice to the end of its segment).
         this.segments.push({ type: 'text', content: `**Error:** ${text}` });

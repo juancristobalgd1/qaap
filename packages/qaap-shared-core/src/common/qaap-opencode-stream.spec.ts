@@ -20,13 +20,14 @@ describe('QaapOpencodeStreamAccumulator', () => {
         ]);
     });
 
-    it('does not repeat the name when the message carries it, keeps it otherwise, and ignores an empty error', () => {
+    it('does not repeat the name when the message carries it, and draws no notice for other errors', () => {
         const named = new QaapOpencodeStreamAccumulator();
         named.push('{"type":"error","error":{"name":"UnknownError","data":{"message":"UnknownError: boom"}}}\n');
         expect(named.getSegments()).to.deep.equal([{ type: 'text', content: '**Error:** UnknownError: boom' }]);
         const other = new QaapOpencodeStreamAccumulator();
         other.push('{"type":"error","error":{"name":"APIError","data":{"message":"Rate limited"}}}\n');
-        expect(other.getSegments()).to.deep.equal([{ type: 'text', content: '**Error:** Rate limited' }]);
+        // Other errors reach the failure card from the raw log, not the reply text.
+        expect(other.getSegments()).to.deep.equal([]);
     });
 
     it('keeps the UnknownError name when the message does not carry it, and ignores an empty error', () => {
