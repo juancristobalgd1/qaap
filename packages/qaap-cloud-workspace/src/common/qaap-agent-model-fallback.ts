@@ -368,18 +368,19 @@ export function agentTurnQualifiesForModelFallback(
     if (agentTurnHasRetryableToolSupportFailure(agentMessage)) {
         return true;
     }
+    // An account-level failure (quota, a usage cap, a key the provider refuses) repeats on every model
+    // of the chain: switching model silently would spend or retry on the same account. It runs before the
+    // server-error shortcut, which would otherwise qualify `UnknownError: Insufficient balance` on a clean exit.
+    const failureKind = agentMessage ? detectAgentFailureKind(collectAgentMessageDetails(agentMessage)) : undefined;
+    if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind)) {
+        return false;
+    }
     // A server-side model error that the CLI survived (exit 0): a settled turn with no answer of its own moves on,
     // whatever state the exit code gave it. A failed turn qualifies below even when it kept partial output.
     if (agentTurnHasRetryableServerError(agentMessage) && agentTurnHasRetryableEmptyOutput(agentMessage)) {
         return true;
     }
     if (task.state !== 'failed') {
-        return false;
-    }
-    // An account-level failure (quota, a usage cap, a key the provider refuses) repeats on every model
-    // of the chain: switching model silently would spend or retry on the same account.
-    const failureKind = agentMessage ? detectAgentFailureKind(collectAgentMessageDetails(agentMessage)) : undefined;
-    if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind)) {
         return false;
     }
     return agentTurnHasRetryableEmptyOutput(agentMessage)

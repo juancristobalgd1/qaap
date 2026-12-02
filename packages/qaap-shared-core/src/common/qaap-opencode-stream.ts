@@ -53,6 +53,8 @@ export class QaapOpencodeStreamAccumulator {
 
     protected buffer = '';
     protected segments: QaapAgentMessageSegment[] = [];
+    /** Index of the segment that holds a session error notice; later text never merges into it. */
+    protected errorNoticeSegmentIndex = -1;
     protected readonly toolsById = new Map<string, number>();
     protected readonly toolParentById = new Map<string, string>();
     protected activeSubagentToolUseId: string | undefined;
@@ -161,7 +163,10 @@ export class QaapOpencodeStreamAccumulator {
         }
         // The error name is kept for UnknownError, the one the fallback keys on, even when the message does not say it.
         const text = name === 'UnknownError' && !message?.includes(name) ? `${name}: ${message ?? ''}`.trim() : (message ?? name ?? '');
-        this.appendText(`\n\n**Error:** ${text}`);
+        // Its own segment, closed to later text: an answer OpenCode gives after recovering must stay a separate,
+        // usable text segment instead of trailing the notice (the fallback strips a notice to the end of its segment).
+        this.segments.push({ type: 'text', content: `**Error:** ${text}` });
+        this.errorNoticeSegmentIndex = this.segments.length - 1;
     }
 
     protected captureUsage(envelope: OpencodeStreamEvent): void {
@@ -215,9 +220,10 @@ export class QaapOpencodeStreamAccumulator {
         if (!text) {
             return;
         }
-        const last = this.segments[this.segments.length - 1];
-        if (last?.type === 'text') {
-            this.segments[this.segments.length - 1] = { type: 'text', content: last.content + text };
+        const lastIndex = this.segments.length - 1;
+        const last = this.segments[lastIndex];
+        if (last?.type === 'text' && lastIndex !== this.errorNoticeSegmentIndex) {
+            this.segments[lastIndex] = { type: 'text', content: last.content + text };
             return;
         }
         this.segments.push({ type: 'text', content: text });

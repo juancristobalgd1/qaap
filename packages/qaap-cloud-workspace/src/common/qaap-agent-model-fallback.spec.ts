@@ -343,6 +343,18 @@ describe('qaap-agent-model-fallback', () => {
             expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed', preflightFailure: 'sign_in_required' }, evidence)).to.be.false;
         });
 
+        it('does not retry on another model when the error is the shared account (credits), even on a clean exit', () => {
+            const credits = '**Error:** UnknownError: Insufficient balance. This request is pay-as-you-go, billed to OpenCode Models credits.';
+            const evidence = { content: credits, segments: [{ type: 'text', content: credits }] };
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, evidence)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, evidence)).to.be.false;
+        });
+
+        it('keeps an answer the agent gave after recovering from the error: the turn does not move on', () => {
+            const recovered = { segments: [{ type: 'text', content: serverError.trim() }, { type: 'text', content: 'Done: fixed the bug.' }] };
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, recovered)).to.be.false;
+        });
+
         it('moves on to big-pickle before the other free models, whatever order the CLI listed them in', () => {
             const discovered = [
                 opencode('ling-3.0-flash-fin-free'),
