@@ -19,7 +19,12 @@ import {
 } from './qaap-agent-task-client';
 import { qaiqModelSupportsToolCalls } from './qaap-agent-tool-support';
 import { PI_DEFAULT_OPENROUTER_MODEL_ID, PI_OPENROUTER_PROVIDER_ID } from './qaap-pi-default-model';
-import { isOpenCodeFreeModelId, OPENCODE_FREE_MODEL_OPTIONS } from './qaap-opencode-model-catalog';
+import {
+    isOpenCodeFreeModelId,
+    OPENCODE_DEFAULT_FREE_MODEL_ID,
+    OPENCODE_FREE_MODEL_OPTIONS,
+    openCodeFreeModelTrustRank,
+} from './qaap-opencode-model-catalog';
 
 export type QaapAgentModelSelection = QaapCreateAgentTaskQaiqModel;
 
@@ -221,9 +226,19 @@ export function staticFreeSendDefault(agentId: string | undefined): QaapQaiqMode
         return { provider: 'openai', vendor: PI_OPENROUTER_PROVIDER_ID, modelId, label: PI_DEFAULT_OPENROUTER_MODEL_ID };
     }
     if (normalized === 'opencode') {
-        return OPENCODE_FREE_MODEL_OPTIONS[0];
+        // The trusted free model, not the first entry of a static list that drifts from what OpenCode serves.
+        return OPENCODE_FREE_MODEL_OPTIONS.find(option => option.modelId === OPENCODE_DEFAULT_FREE_MODEL_ID)
+            ?? OPENCODE_FREE_MODEL_OPTIONS[0];
     }
     return undefined;
+}
+
+/**
+ * Free models in the order a default or a fallback should try them: the trusted ones first
+ * ({@link openCodeFreeModelTrustRank}), then the rest in their catalog order (the sort is stable).
+ */
+export function orderFreeModelsByTrust<T extends { readonly modelId: string }>(models: readonly T[]): T[] {
+    return [...models].sort((left, right) => openCodeFreeModelTrustRank(left.modelId) - openCodeFreeModelTrustRank(right.modelId));
 }
 
 function readStoredAgentModelRecord(cwd: string | undefined, agentId: string | undefined): StoredAgentModelRecord | undefined {
@@ -346,10 +361,12 @@ export function resolveStoredAgentModelForSubmit(
 }
 
 /**
- * Composer default: the QAIQ/Pi default free model first, then any other free model. Never a paid model:
- * a catalog without a usable free entry yields `undefined`, so the caller moves on to another harness or
- * leaves the choice to the user. Entries the account cannot run (`available === false`, e.g.
- * `unavailableReason: 'plan'`) are skipped as well.
+ * Composer default: the QAIQ/Pi default free model first, then the trusted OpenCode free model (`big-pickle`), then
+ * the other free models in catalog order. Never a paid model: a catalog without a usable free entry yields
+ * `undefined`, so the caller moves on to another harness or leaves the choice to the user. A paid default would
+ * be unusable for a user without a session (paid models are locked, `available === false`) and would spend a
+ * signed-in user's credits without them choosing it; the paid-send confirmation exists for deliberate picks only.
+ * Entries the account cannot run (`available === false`, e.g. `unavailableReason: 'plan'`) are skipped as well.
  */
 export function pickDefaultAgentModel(
     models: readonly QaapQaiqModelOption[],
@@ -360,7 +377,7 @@ export function pickDefaultAgentModel(
         modelId: model.modelId,
     }));
     return usableFree.find(model => model.modelId === OPENROUTER_DEFAULT_FREE_MODELS[0])
-        ?? usableFree[0];
+        ?? orderFreeModelsByTrust(usableFree)[0];
 }
 
 /**
@@ -412,7 +429,11 @@ export function ensureStoredAgentModel(
     if (existing && (models.length === 0 || models.some(model => isSameAgentModel(existing.model, model)))) {
         // A paid default the user never chose (seeded before free-first defaults) yields to a free model.
         const yieldsToFree = !existing.userChosen && !isFreeAgentModel(existing.model) && isFreeAgentModel(picked);
-        if (!yieldsToFree) {
+        // Likewise a free default seeded before the trusted model was preferred (whichever the CLI listed first,
+        // e.g. one that now fails server-side) yields to the trusted free model, but a user's own pick never does.
+        const yieldsToTrusted = !existing.userChosen && !!picked
+            && openCodeFreeModelTrustRank(picked.modelId) < openCodeFreeModelTrustRank(existing.model.modelId);
+        if (!yieldsToFree && !yieldsToTrusted) {
             return existing.model;
         }
     }

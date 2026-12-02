@@ -52,6 +52,7 @@ import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGE
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
 import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
+import { createOpencodeSessionErrorWatcher } from './qaap-opencode-fatal-error';
 import { removeStaleOpencodeSnapshotLocks } from './qaap-opencode-snapshot-lock';
 import { type AgentProcessSignalOutcome, signalAgentProcessTree } from './qaap-agent-process-signal';
 // Extracted from qaap-agent-task-runner.ts
@@ -1277,6 +1278,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const opencodeFinalStepWatcher = !finalResultWatcher && requestedAdapter.spawnQuirks.watchesFatalStderr && !acpFlavor
             ? new QaapOpencodeFinalStepWatcher()
             : undefined;
+        // OpenCode prints its server-side model error (`UnknownError`) and exits 0: only its output shows the failure.
+        // One watcher per stream, so a partial stdout line is never joined with stderr.
+        const opencodeStdoutErrorWatcher = requestedAdapter.spawnQuirks.watchesFatalStderr && !acpFlavor
+            ? createOpencodeSessionErrorWatcher()
+            : undefined;
+        const opencodeStderrErrorWatcher = opencodeStdoutErrorWatcher ? createOpencodeSessionErrorWatcher() : undefined;
         let exitAfterResultTimer: ReturnType<typeof setTimeout> | undefined;
         let endedAfterResult: QaapAgentFinalResult | undefined;
         // agy without a usable session waits 60 s for a pasted code: stop it on its first sign-in wait line.
@@ -1330,6 +1337,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             logStream.write(chunk);
             ctx.fireOutput(task.id, chunk);
             piProviderErrorWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+            opencodeStdoutErrorWatcher?.push(chunkText);
             if (ctx.qaiqStdioTasks.has(task.id)) {
                 scanStdioApprovalChunk(chunk);
             }
@@ -1346,6 +1354,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             logStream.write(chunk);
             ctx.fireOutput(task.id, chunk);
             stopOnAgySignInWait(chunk);
+            opencodeStderrErrorWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             const fatalError = opencodeFatalWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             if (fatalError !== undefined && ctx.tasks.get(task.id)?.state === 'running') {
                 logStream.write(`\n[qaap] OpenCode reported: ${fatalError}\n`);
@@ -1421,7 +1430,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             }
             // A Pi provider error is a failed turn even though the process exited 0.
             const piProviderError = piProviderErrorWatcher?.finalError();
-            const turnFailed = code !== 0 || piProviderError !== undefined;
+            // Likewise OpenCode's server-side model error: the task settles `failed`, so the fallback chain can move on.
+            const opencodeServerError = opencodeStdoutErrorWatcher?.finalError() ?? opencodeStderrErrorWatcher?.finalError();
+            const turnFailed = code !== 0 || piProviderError !== undefined || opencodeServerError !== undefined;
             const settledExitCode = code === 0 && turnFailed ? 1 : code ?? undefined;
             if (isPiProviderSignInRefusal(piProviderError)) {
                 // The provider refused Pi's own sign-in (or key): every model of Pi runs on it, so no

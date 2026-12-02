@@ -18,6 +18,7 @@ import {
     scopedAgentModelStorageKey,
     seedDisplayedAgentModel,
     setAgentModelStorageUserLogin,
+    staticFreeSendDefault,
     writeStoredAgentModel,
 } from './qaap-agent-model-selection';
 import { OPENCLAUDE_AGENT_ID, QAIQ_AGENT_ID, SHELL_AGENT_ID, THEIA_CODER_AGENT_ID } from './qaap-agent-task-client';
@@ -240,6 +241,54 @@ describe('qaap-agent-model-selection', () => {
         expect(ensureStoredAgentModel(cwd, QAIQ_AGENT_ID, [paid, free])?.modelId).to.equal(OPENROUTER_DEFAULT_FREE_MODELS[0]);
         writeStoredAgentModel(cwd, QAIQ_AGENT_ID, paid);
         expect(ensureStoredAgentModel(cwd, QAIQ_AGENT_ID, [paid, free])?.modelId).to.equal('openai/gpt-5');
+    });
+
+    describe('OpenCode default prefers the trusted free model', () => {
+        const opencode = (id: string, extra: { available?: boolean } = {}) => ({
+            provider: 'openai' as const, vendor: 'opencode', modelId: `opencode/${id}`, label: id, ...extra,
+        });
+        // Dec 2026: the CLI listed ling first; it failed server-side in ~8 s while big-pickle answered.
+        const liveCatalog = [
+            opencode('ling-3.0-flash-fin-free'),
+            opencode('mimo-v2.5-free'),
+            opencode('big-pickle'),
+            opencode('nemotron-3.5-lightning-free'),
+            opencode('claude-sonnet-5'),
+        ];
+
+        it('picks big-pickle even when the live catalog lists other free models before it', () => {
+            expect(pickDefaultAgentModel(liveCatalog)?.modelId).to.equal('opencode/big-pickle');
+        });
+
+        it('without big-pickle, picks the first free model of the live catalog, never a paid one', () => {
+            const withoutPickle = liveCatalog.filter(model => model.modelId !== 'opencode/big-pickle');
+            expect(pickDefaultAgentModel(withoutPickle)?.modelId).to.equal('opencode/ling-3.0-flash-fin-free');
+            expect(pickDefaultAgentModel([opencode('claude-sonnet-5'), opencode('gpt-5')])).to.equal(undefined);
+            // Signed in (paid entries selectable) there is still no paid default: nothing the user chose would be spent.
+            expect(pickDefaultAgentModel([opencode('gpt-5', { available: true })])).to.equal(undefined);
+        });
+
+        it('skips a free model the account cannot run and keeps the trusted order for the rest', () => {
+            expect(pickDefaultAgentModel([
+                opencode('big-pickle', { available: false }),
+                opencode('mimo-v2.5-free'),
+            ])?.modelId).to.equal('opencode/mimo-v2.5-free');
+        });
+
+        it('seeds big-pickle on the first send and offline', () => {
+            expect(ensureStoredAgentModel('/repo-oc', 'opencode', liveCatalog)?.modelId).to.equal('opencode/big-pickle');
+            expect(staticFreeSendDefault('opencode')?.modelId).to.equal('opencode/big-pickle');
+        });
+
+        it('moves a default seeded on another free model to big-pickle, but keeps the user\'s own pick', () => {
+            const cwd = '/repo-oc-heal';
+            const key = scopedAgentModelStorageKey(cwd, 'opencode');
+            // Seeded by an older build (no userChosen marker): whatever the CLI listed first.
+            storage.set(key, JSON.stringify({ provider: 'openai', vendor: 'opencode', modelId: 'opencode/ling-3.0-flash-fin-free' }));
+            expect(ensureStoredAgentModel(cwd, 'opencode', liveCatalog)?.modelId).to.equal('opencode/big-pickle');
+            writeStoredAgentModel(cwd, 'opencode', liveCatalog[0]);
+            expect(ensureStoredAgentModel(cwd, 'opencode', liveCatalog)?.modelId).to.equal('opencode/ling-3.0-flash-fin-free');
+        });
     });
 
     it('scopes stored model picks per authenticated user', () => {
