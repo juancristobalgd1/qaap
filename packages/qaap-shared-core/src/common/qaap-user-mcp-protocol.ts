@@ -69,6 +69,109 @@ export interface QaapUserMcpServerInput {
 /** Fields that may change after creation (the transport is fixed). Fields left `undefined` keep their value. */
 export type QaapUserMcpServerPatch = Partial<Omit<QaapUserMcpServerInput, 'transport'>>;
 
+/** Base path of the gateway API served by the backend that runs the user's workspace (never by the control plane). */
+export const QAAP_USER_MCP_API_PATH = '/qaap/api/user-mcp';
+
+/**
+ * Where a user MCP server stands, as the gateway reports it:
+ * - `connected`: the gateway holds a live session and listed the tools;
+ * - `connecting`: a start is in flight (including the wait for the user to finish the sign-in page);
+ * - `needs-sign-in`: OAuth tokens are missing, revoked or the sign-in expired; only an explicit Connect fixes it;
+ * - `disconnected`: ready, but not running (never started, idle disconnect or an explicit disconnect);
+ * - `error`: the server could not be reached or answered with a failure (`detail` is a short, secret-free reason);
+ * - `egress-blocked`: the workspace's egress proxy refused a host the server needs (`detail` is `egress-blocked:<host>`);
+ * - `needs-attention`: the entry cannot start as stored (unreadable secrets, unsupported transport, invalid OAuth settings);
+ * - `disabled`: switched off by the user.
+ */
+export type QaapUserMcpConnectionState =
+    | 'connected'
+    | 'connecting'
+    | 'needs-sign-in'
+    | 'disconnected'
+    | 'error'
+    | 'egress-blocked'
+    | 'needs-attention'
+    | 'disabled';
+
+/** Stable `detail` codes of {@link QaapUserMcpStatus}; the browser localizes them. */
+export namespace QaapUserMcpStatusDetail {
+    export const SECRETS_UNREADABLE = 'secrets-unreadable';
+    export const LOCAL_UNSUPPORTED = 'qaap-mcp/local-unsupported';
+    export const INVALID_CONFIG = 'invalid-config';
+    export const SIGN_IN_EXPIRED = 'sign-in-expired';
+    export const AWAITING_SIGN_IN = 'awaiting-sign-in';
+    /** The backend has no public https callback URL for OAuth (`QAAP_OAUTH_PUBLIC_URL`), so a sign-in cannot complete. */
+    export const CALLBACK_NOT_PUBLIC = 'callback-not-public';
+    /** A hosted backend without its egress proxy: the gateway does not reach out without the proxy's allowlist. */
+    export const EGRESS_PROXY_MISSING = 'egress-proxy-missing';
+    export const IDLE = 'idle';
+    export const EGRESS_BLOCKED_PREFIX = 'egress-blocked:';
+
+    export function egressBlocked(host: string): string {
+        return `${EGRESS_BLOCKED_PREFIX}${host}`;
+    }
+
+    /** The blocked host of an `egress-blocked:<host>` detail, or `undefined` for any other detail. */
+    export function blockedHost(detail: string | undefined): string | undefined {
+        return detail?.startsWith(EGRESS_BLOCKED_PREFIX) ? detail.slice(EGRESS_BLOCKED_PREFIX.length) || undefined : undefined;
+    }
+}
+
+export interface QaapUserMcpStatus {
+    readonly id: string;
+    readonly state: QaapUserMcpConnectionState;
+    /** A {@link QaapUserMcpStatusDetail} code or a short error text; never a URL with a query, a token or a header value. */
+    readonly detail?: string;
+    /** Set with `egress-blocked`: the exact host the proxy refused. */
+    readonly blockedHost?: string;
+    /**
+     * Set with `egress-blocked` when the refused host is neither the server's own address nor its configured
+     * authorization server: the REMOTE SERVER named it (discovery metadata, a redirect). A UI must say so before
+     * it offers to allow the host, because the allowlist applies to the whole workspace, agents included.
+     */
+    readonly blockedHostAdvertised?: boolean;
+    /** Number of tools listed by the last successful start. */
+    readonly toolCount?: number;
+    readonly updatedAt: number;
+}
+
+/** What `connect` returns: the gateway never opens a browser, the caller does. */
+export type QaapUserMcpConnectResult =
+    /** Already connected (or connected without asking: stored credentials were enough). */
+    | { readonly kind: 'connected'; readonly status: QaapUserMcpStatus }
+    /** The user must open `authorizationUrl` (https) and approve; the gateway finishes by itself once the callback arrives. */
+    | { readonly kind: 'authorization'; readonly authorizationUrl: string; readonly expiresAt: number; readonly status: QaapUserMcpStatus }
+    /** The server cannot be connected now; `status` says why. */
+    | { readonly kind: 'unavailable'; readonly status: QaapUserMcpStatus };
+
+/** A server of the registry together with its live status. */
+export interface QaapUserMcpServerView {
+    readonly server: QaapUserMcpServerSummary;
+    readonly status: QaapUserMcpStatus;
+}
+
+export interface QaapUserMcpServerList {
+    readonly servers: readonly QaapUserMcpServerView[];
+}
+
+/** Body of a status event on `GET ${QAAP_USER_MCP_API_PATH}/events` (server-sent events, event name `status`). */
+export interface QaapUserMcpStatusEvent {
+    readonly id: string;
+    /** `undefined` once the server was removed. */
+    readonly status?: QaapUserMcpStatus;
+}
+
+/** Operations of the gateway for one signed-in owner; the HTTP API and in-process callers share it. */
+export interface QaapUserMcpGatewayService {
+    list(): Promise<QaapUserMcpServerList>;
+    status(id: string): Promise<QaapUserMcpStatus>;
+    /** Interactive start: resolves with the authorization URL when the user has to sign in. */
+    connect(id: string): Promise<QaapUserMcpConnectResult>;
+    /** Stops the session and any pending sign-in. With `signOut`, also deletes the stored OAuth credentials. */
+    disconnect(id: string, options?: { readonly signOut?: boolean }): Promise<QaapUserMcpStatus>;
+    remove(id: string): Promise<boolean>;
+}
+
 /** Browser-safe view: header and env values and the OAuth client secret are replaced by presence flags. */
 export interface QaapUserMcpServerSummary {
     readonly id: string;

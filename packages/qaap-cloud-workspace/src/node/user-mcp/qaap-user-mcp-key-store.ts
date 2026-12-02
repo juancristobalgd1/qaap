@@ -17,27 +17,40 @@ import { QaapUserMcpOAuthTable, QaapUserMcpRegistry, QaapUserMcpRegistryError } 
  * be replayed under another user, server, service or account.
  *
  * One instance serves one owner; it never reads or lists another owner's rows.
+ *
+ * An instance can be {@link revoke revoked}: from then on it neither reads nor writes. The gateway gives each live
+ * connection its own instance and revokes it before closing the connection, so a token request that was already
+ * in flight when the user signed out cannot write its answer back afterwards.
  */
 export class QaapUserMcpKeyStore implements KeyStoreService {
 
     protected readonly owner: string;
     protected readonly table: QaapUserMcpOAuthTable;
+    protected revoked = false;
 
     constructor(registry: QaapUserMcpRegistry, ownerLogin: string) {
         this.owner = QaapUserMcpRegistry.normalizeOwner(ownerLogin);
         this.table = registry.oauthTable();
     }
 
+    /** Irreversible: every later call is a no-op that finds nothing. */
+    revoke(): void {
+        this.revoked = true;
+    }
+
     async setPassword(service: string, account: string, password: string): Promise<void> {
+        if (this.revoked) {
+            return;
+        }
         this.table.put(this.owner, this.serverId(account), this.storeKey(service, account), password);
     }
 
     async getPassword(service: string, account: string): Promise<string | undefined> {
-        return this.table.get(this.owner, this.serverId(account), this.storeKey(service, account));
+        return this.revoked ? undefined : this.table.get(this.owner, this.serverId(account), this.storeKey(service, account));
     }
 
     async deletePassword(service: string, account: string): Promise<boolean> {
-        return this.table.delete(this.owner, this.serverId(account), this.storeKey(service, account));
+        return this.revoked ? false : this.table.delete(this.owner, this.serverId(account), this.storeKey(service, account));
     }
 
     async findPassword(service: string): Promise<string | undefined> {
@@ -46,6 +59,9 @@ export class QaapUserMcpKeyStore implements KeyStoreService {
 
     async findCredentials(service: string): Promise<Array<{ account: string; password: string }>> {
         const credentials: Array<{ account: string; password: string }> = [];
+        if (this.revoked) {
+            return credentials;
+        }
         for (const { serverId, storeKey } of this.table.keys(this.owner)) {
             const entry = this.parseStoreKey(storeKey);
             if (entry?.service !== service) {
@@ -61,6 +77,9 @@ export class QaapUserMcpKeyStore implements KeyStoreService {
 
     async keys(service: string): Promise<string[]> {
         const accounts: string[] = [];
+        if (this.revoked) {
+            return accounts;
+        }
         for (const { storeKey } of this.table.keys(this.owner)) {
             const entry = this.parseStoreKey(storeKey);
             if (entry?.service === service) {

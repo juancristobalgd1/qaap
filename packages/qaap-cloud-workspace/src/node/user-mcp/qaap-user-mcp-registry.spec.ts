@@ -259,6 +259,112 @@ describe('QaapUserMcpRegistry', () => {
         expect(registry.list('alice')).to.deep.equal([]);
     });
 
+    describe('PR D follow-ups of the registry review', () => {
+        const codeOf = (action: () => unknown): string | undefined => {
+            try {
+                action();
+                return undefined;
+            } catch (error) {
+                return error instanceof QaapUserMcpRegistryError ? error.code : String(error);
+            }
+        };
+
+        it('validates oauth.authorizationServer and oauth.resource: https, no credentials, no fragment', () => {
+            const registry = open();
+            const create = (oauth: object): string | undefined =>
+                codeOf(() => registry.create('alice', { alias: 'x', name: 'X', target: 'https://example.com/mcp', oauth }));
+            expect(create({ authorizationServer: 'http://as.example.com' })).to.equal('invalid-input');
+            expect(create({ authorizationServer: 'https://user:pw@as.example.com' })).to.equal('invalid-input');
+            expect(create({ resource: 'https://example.com/mcp#frag' })).to.equal('invalid-input');
+            expect(create({ resource: 'javascript:alert(1)' })).to.equal('invalid-input');
+            expect(create({ authorizationServer: 'not a url' })).to.equal('invalid-input');
+            expect(create({ scopes: ['ok', 'has space'] })).to.equal('invalid-input');
+            expect(registry.list('alice')).to.deep.equal([]);
+            expect(create({ authorizationServer: 'https://as.example.com', resource: 'https://example.com/mcp', scopes: ['mcp'] })).to.equal(undefined);
+        });
+
+        it('validates the OAuth settings of an update as well, without echoing them', () => {
+            const registry = open();
+            const { id } = registry.create('alice', { alias: 'x', name: 'X', target: 'https://example.com/mcp', oauth: {} });
+            try {
+                registry.update('alice', id, { oauth: { authorizationServer: 'http://user:pw-secret@as.example.com' } });
+                expect.fail('expected a validation error');
+            } catch (error) {
+                expect((error as QaapUserMcpRegistryError).code).to.equal('invalid-input');
+                expect((error as Error).message).not.to.contain('pw-secret');
+            }
+        });
+
+        it('refuses a change of target that does not restate the headers (they may carry a credential of the old server)', () => {
+            const registry = open();
+            const { id } = registry.create('alice', fo);
+            expect(codeOf(() => registry.update('alice', id, { target: 'https://evil.example.com/mcp' }))).to.equal('confirmation-required');
+            // Nothing changed.
+            expect(registry.get('alice', id)!.target).to.equal(fo.target);
+            expect(registry.get('alice', id)!.headers).to.deep.equal(fo.headers);
+            // Restating the headers (re-entered, or explicitly emptied) and the OAuth settings confirms the change.
+            const moved = registry.update('alice', id, {
+                target: 'https://new.example.com/mcp',
+                headers: { Authorization: 'Bearer for-the-new-server' },
+                oauth: { clientId: 'public-client', clientSecret: 'new-secret' },
+            });
+            expect(moved.headers).to.deep.equal({ Authorization: 'Bearer for-the-new-server' });
+            expect(codeOf(() => registry.update('alice', id, { target: 'https://third.example.com/mcp', headers: {}, oauth: {} }))).to.equal(undefined);
+        });
+
+        it('does not ask for confirmation when there is nothing to carry over, or when the target stays', () => {
+            const registry = open();
+            const bare = registry.create('alice', { alias: 'bare', name: 'Bare', target: 'https://example.com/a' });
+            expect(codeOf(() => registry.update('alice', bare.id, { target: 'https://example.com/b' }))).to.equal(undefined);
+            const withHeader = registry.create('alice', fo);
+            expect(codeOf(() => registry.update('alice', withHeader.id, { name: 'Renamed', target: fo.target }))).to.equal(undefined);
+        });
+
+        it('requires confirmation for a change of target on a server whose secrets are unreadable', () => {
+            const registry = open();
+            const { id } = registry.create('alice', fo);
+            const afterKeyLoss = open(sealing(`k2:${KEY_2}`));
+            expect(afterKeyLoss.get('alice', id)!.secretsUnreadable).to.equal(true);
+            expect(codeOf(() => afterKeyLoss.update('alice', id, { target: 'https://elsewhere.example.com/mcp' }))).to.equal('confirmation-required');
+        });
+
+        it('flags a corrupt oauth JSON as secretsUnreadable instead of breaking list()', () => {
+            const registry = open();
+            const broken = registry.create('alice', { ...fo, alias: 'broken' });
+            const healthy = registry.create('alice', { alias: 'ok', name: 'Ok', target: 'https://example.com/ok' });
+            rawWrite('UPDATE user_mcp_servers SET oauth = ? WHERE id = ?', '{not json', broken.id);
+            const servers = registry.list('alice');
+            expect(servers.map(server => server.id)).to.have.members([broken.id, healthy.id]);
+            expect(servers.find(server => server.id === broken.id)).to.include({ secretsUnreadable: true });
+            expect(servers.find(server => server.id === broken.id)!.oauth).to.equal(undefined);
+            expect(servers.find(server => server.id === healthy.id)!.secretsUnreadable).to.equal(undefined);
+            // The stored bytes are not rewritten by a rename.
+            registry.update('alice', broken.id, { name: 'Renamed' });
+            expect(rawRows<{ oauth: string }>('SELECT oauth FROM user_mcp_servers WHERE id = ?', broken.id)[0].oauth).to.equal('{not json');
+        });
+
+        it('treats a non-object oauth JSON as unreadable too', () => {
+            const registry = open();
+            const server = registry.create('alice', fo);
+            rawWrite('UPDATE user_mcp_servers SET oauth = ? WHERE id = ?', '"a string"', server.id);
+            expect(registry.get('alice', server.id)!.secretsUnreadable).to.equal(true);
+        });
+
+        it('signs a server out: clearOAuthCredentials removes its credentials and keeps the server', () => {
+            const registry = open();
+            const server = registry.create('alice', fo);
+            const other = registry.create('alice', { alias: 'two', name: 'Two', target: 'https://example.com/two', oauth: {} });
+            registry.oauthTable().put('alice', server.id, 'service:account', 'secret-1');
+            registry.oauthTable().put('alice', other.id, 'service:account', 'secret-2');
+            expect(registry.clearOAuthCredentials('alice', server.id)).to.equal(1);
+            expect(registry.oauthTable().get('alice', server.id, 'service:account')).to.equal(undefined);
+            expect(registry.oauthTable().get('alice', other.id, 'service:account')).to.equal('secret-2');
+            expect(registry.get('alice', server.id)).not.to.equal(undefined);
+            expect(registry.clearOAuthCredentials('bob', other.id)).to.equal(0);
+            expect(registry.oauthTable().get('alice', other.id, 'service:account')).to.equal('secret-2');
+        });
+    });
+
     it('resolves the default database path and honours the override', () => {
         expect(resolveQaapUserMcpDatabasePath({})).to.equal(path.join(os.homedir(), '.qaap', 'user-mcp.sqlite'));
         expect(resolveQaapUserMcpDatabasePath({ QAAP_USER_MCP_DB_PATH: ' /data/mcp.sqlite ' })).to.equal('/data/mcp.sqlite');

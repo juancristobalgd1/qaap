@@ -3,6 +3,7 @@
   "version": "1.73.0",
   "description": "Qaap cloud workspace, public preview share, deploy adapters, and mobile env UI",
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "@opentelemetry/api": "^1.9.1",
     "@theia/ai-anthropic": "1.73.0",
     "@theia/ai-chat": "1.73.0",
