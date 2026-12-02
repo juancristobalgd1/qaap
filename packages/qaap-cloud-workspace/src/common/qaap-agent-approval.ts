@@ -31,6 +31,11 @@ export interface QaapAgentApprovalRequest {
     readonly detail?: string;
     /** `kind: 'question'` only: what the agent asks, display-sanitized; render as plain text. */
     readonly questions?: readonly QaapAgentQuestion[];
+    /**
+     * The card may also be answered "Allow for this conversation" (`POST …/:id/approve-conversation`): the backend
+     * remembers the approval for the tool's server in this conversation. Set only for asks that can be remembered.
+     */
+    readonly allowConversation?: boolean;
     readonly createdAt: number;
 }
 
@@ -98,6 +103,7 @@ export function buildControlRequestApproval(
     conv: QaapAgentConversation,
     taskId: string,
     request: QaapQaiqPendingControlRequest,
+    options: { readonly allowConversation?: boolean } = {},
 ): QaapAgentApprovalRequest {
     const toolUseId = request.toolUseId ?? request.requestId;
     const toolName = request.toolName ?? 'Tool';
@@ -138,6 +144,7 @@ export function buildControlRequestApproval(
         toolUseId,
         summary,
         detail,
+        ...(options.allowConversation ? { allowConversation: true } : {}),
         createdAt: Date.now(),
     };
 }

@@ -27,6 +27,8 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
     configure(app: Application): void {
         app.get(QAAP_AGENT_APPROVAL_API_PATH, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleList(req, res)));
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve`, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleApprove(req, res)));
+        app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve-conversation`,
+            QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleApproveConversation(req, res)));
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/reject`, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleReject(req, res)));
         // Answers are short (labels plus at most a few thousand characters of free text).
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/answer`, json({ limit: '16kb' }),
@@ -72,6 +74,19 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
         }
         try {
             const result = await this.store.approve(ctx, req.params.id);
+            res.status(result.ok ? 200 : 400).json(result);
+        } catch (error) {
+            res.status(500).json({ ok: false, error: this.errorMessage(error) });
+        }
+    }
+
+    protected async handleApproveConversation(req: Request, res: Response): Promise<void> {
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        try {
+            const result = await this.store.approveConversation(ctx, req.params.id);
             res.status(result.ok ? 200 : 400).json(result);
         } catch (error) {
             res.status(500).json({ ok: false, error: this.errorMessage(error) });

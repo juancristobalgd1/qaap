@@ -44,6 +44,8 @@ export interface QaapAgentApprovalRequestDTO {
     readonly detail?: string;
     /** `kind: 'question'` only. */
     readonly questions?: readonly QaapAgentQuestionDTO[];
+    /** The backend can remember an approval of this card for the rest of the conversation ("Allow for this conversation"). */
+    readonly allowConversation?: boolean;
     readonly createdAt: number;
 }
 
@@ -114,8 +116,8 @@ export function fetchAgentApprovals(cwd?: string): Promise<QaapAgentApprovalRequ
     });
 }
 
-export async function approveAgentRequest(id: string): Promise<QaapAgentApprovalActionResponseDTO> {
-    const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}/approve`, {
+async function postAgentApprovalDecision(id: string, decision: 'approve' | 'approve-conversation' | 'reject'): Promise<QaapAgentApprovalActionResponseDTO> {
+    const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}/${decision}`, {
         method: 'POST',
         credentials: 'include',
     });
@@ -126,16 +128,17 @@ export async function approveAgentRequest(id: string): Promise<QaapAgentApproval
     return body;
 }
 
-export async function rejectAgentRequest(id: string): Promise<QaapAgentApprovalActionResponseDTO> {
-    const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}/reject`, {
-        method: 'POST',
-        credentials: 'include',
-    });
-    const body = await response.json() as QaapAgentApprovalActionResponseDTO;
-    if (!response.ok && !body.error) {
-        throw new Error(response.statusText);
-    }
-    return body;
+export function approveAgentRequest(id: string): Promise<QaapAgentApprovalActionResponseDTO> {
+    return postAgentApprovalDecision(id, 'approve');
+}
+
+/** Approve and have the backend remember it for the tool's server in this conversation (cards with `allowConversation`). */
+export function approveAgentRequestForConversation(id: string): Promise<QaapAgentApprovalActionResponseDTO> {
+    return postAgentApprovalDecision(id, 'approve-conversation');
+}
+
+export function rejectAgentRequest(id: string): Promise<QaapAgentApprovalActionResponseDTO> {
+    return postAgentApprovalDecision(id, 'reject');
 }
 
 /** Answer a `question` card: one answer per question, in order. `expired` means the turn moved on. */

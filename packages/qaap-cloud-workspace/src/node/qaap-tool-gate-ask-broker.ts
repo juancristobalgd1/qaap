@@ -6,10 +6,23 @@
 import { injectable } from '@theia/core/shared/inversify';
 import type { QaapQaiqPendingControlRequest } from '../common/qaap-qaiq-stdio-approvals';
 
-export type QaapToolGateAskOutcome = 'approve' | 'reject' | 'ttl' | 'cancelled';
+/**
+ * `approve-conversation`: approve this call AND remember the approval for the rest of the conversation. Only an ask
+ * raised with `conversationScope` can settle with it; the caller that raised the ask is who remembers it.
+ */
+export type QaapToolGateAskOutcome = 'approve' | 'approve-conversation' | 'reject' | 'ttl' | 'cancelled';
+
+/** What a user can answer a card with. */
+export type QaapToolGateAskAction = 'approve' | 'approve-conversation' | 'reject';
+
+export interface QaapToolGateAskOptions {
+    /** The ask can be approved "for this conversation" (its caller keeps that grant). */
+    readonly conversationScope?: boolean;
+}
 
 interface PendingAsk {
     readonly request: QaapQaiqPendingControlRequest;
+    readonly conversationScope: boolean;
     readonly settle: (outcome: QaapToolGateAskOutcome) => void;
 }
 
@@ -27,11 +40,11 @@ export class QaapToolGateAskBroker {
      * Wait for a human answer. Resolves `ttl` after `ttlMs` (timeout means deny) and `cancelled` when
      * `signal` aborts or the task is cancelled.
      */
-    ask(taskId: string, request: QaapQaiqPendingControlRequest, ttlMs: number, signal?: AbortSignal): Promise<QaapToolGateAskOutcome> {
+    ask(taskId: string, request: QaapQaiqPendingControlRequest, ttlMs: number, signal?: AbortSignal, options: QaapToolGateAskOptions = {}): Promise<QaapToolGateAskOutcome> {
         return new Promise<QaapToolGateAskOutcome>(resolve => {
             let done = false;
             let timer: NodeJS.Timeout | undefined;
-            const entry: PendingAsk = { request, settle: outcome => finish(outcome) };
+            const entry: PendingAsk = { request, conversationScope: options.conversationScope === true, settle: outcome => finish(outcome) };
             const finish = (outcome: QaapToolGateAskOutcome): void => {
                 if (done) {
                     return;
@@ -75,15 +88,27 @@ export class QaapToolGateAskBroker {
         return this.pending.get(taskId)?.length ?? 0;
     }
 
-    /** Answer the ask with this tool-use id (or request id). Returns false when none is pending. */
-    respond(taskId: string, action: 'approve' | 'reject', toolUseId: string | undefined): boolean {
-        const entry = (this.pending.get(taskId) ?? []).find(candidate =>
-            toolUseId !== undefined && (candidate.request.toolUseId === toolUseId || candidate.request.requestId === toolUseId));
-        if (!entry) {
+    /** Whether the pending ask with this tool-use id (or request id) can be approved for the conversation. */
+    allowsConversationScope(taskId: string, toolUseId: string | undefined): boolean {
+        return this.find(taskId, toolUseId)?.conversationScope === true;
+    }
+
+    /**
+     * Answer the ask with this tool-use id (or request id). Returns false when none is pending, or when the answer
+     * is `approve-conversation` and the ask was not raised with a conversation scope (nothing would remember it).
+     */
+    respond(taskId: string, action: QaapToolGateAskAction, toolUseId: string | undefined): boolean {
+        const entry = this.find(taskId, toolUseId);
+        if (!entry || (action === 'approve-conversation' && !entry.conversationScope)) {
             return false;
         }
         entry.settle(action);
         return true;
+    }
+
+    protected find(taskId: string, toolUseId: string | undefined): PendingAsk | undefined {
+        return (this.pending.get(taskId) ?? []).find(candidate =>
+            toolUseId !== undefined && (candidate.request.toolUseId === toolUseId || candidate.request.requestId === toolUseId));
     }
 
     /** Deny everything still waiting for a task (task ended or was cancelled). */

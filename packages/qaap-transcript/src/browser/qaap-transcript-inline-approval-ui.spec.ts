@@ -10,7 +10,11 @@ import {
     type QaapAgentApprovalRequestDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { TRANSCRIPT_APPROVAL_CARD_ALLOW_CLASS } from './qaap-transcript-approval-card-ui';
+import {
+    TRANSCRIPT_APPROVAL_CARD_ALLOW_CLASS,
+    TRANSCRIPT_APPROVAL_CARD_ALLOW_CONVERSATION_CLASS,
+    TRANSCRIPT_APPROVAL_CARD_ARGS_CLASS,
+} from './qaap-transcript-approval-card-ui';
 import {
     clearTranscriptPendingApprovalBar,
     mountTranscriptPendingApprovalBar,
@@ -58,6 +62,64 @@ describe('qaap-transcript-inline-approval-ui', () => {
         const column = composerHost.querySelector('.theia-mobile-projects-sticky-composer-column')!;
         expect(column.firstElementChild?.className).to.equal(TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS);
         expect(column.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_ALLOW_CLASS}`)?.textContent).to.equal('Allow');
+    });
+
+    describe('user MCP cards', () => {
+        const mcpPending: QaapAgentApprovalRequestDTO = {
+            ...pending,
+            toolName: '[User MCP: FO] ask_fo',
+            summary: '[User MCP: FO] ask_fo',
+            detail: JSON.stringify({ q: '<img src=x onerror="window.__pwned=1">', note: '<script>window.__pwned=1</script>' }, undefined, 2),
+            allowConversation: true,
+        };
+        const mount = (card: QaapAgentApprovalRequestDTO, onApproveConversation?: () => void): HTMLElement => {
+            const composerHost = document.createElement('div');
+            composerHost.innerHTML = '<div class="theia-mobile-projects-sticky-composer-column"></div>';
+            mountTranscriptPendingApprovalBar(composerHost, card, {
+                onApprove: () => undefined,
+                onReject: () => undefined,
+                onApproveConversation,
+            });
+            return composerHost;
+        };
+
+        it('paints the arguments as escaped text, never as markup', () => {
+            const host = mount(mcpPending);
+            const args = host.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_ARGS_CLASS}`)!;
+            expect(args.tagName).to.equal('PRE');
+            expect(args.textContent).to.equal(mcpPending.detail);
+            expect(host.querySelector('img'), 'no element created from the arguments').to.equal(null);
+            expect(host.querySelector('script')).to.equal(null);
+            expect(args.children).to.have.length(0);
+            expect((window as unknown as { __pwned?: number }).__pwned).to.equal(undefined);
+        });
+
+        it('opens short arguments and folds long ones', () => {
+            const short = mount({ ...mcpPending, detail: '{\n  "q": "hi"\n}' }).querySelector('details')!;
+            expect(short.open).to.equal(true);
+            const long = mount({ ...mcpPending, detail: JSON.stringify({ q: 'x'.repeat(2_000) }, undefined, 2) }).querySelector('details')!;
+            expect(long.open).to.equal(false);
+            expect(long.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_ARGS_CLASS}`)!.textContent!.length).to.be.greaterThan(2_000);
+        });
+
+        it('offers "Allow for this conversation" and calls its handler', () => {
+            let clicks = 0;
+            const host = mount(mcpPending, () => { clicks++; });
+            const button = host.querySelector<HTMLButtonElement>(`.${TRANSCRIPT_APPROVAL_CARD_ALLOW_CONVERSATION_CLASS}`)!;
+            expect(button.textContent).to.equal('Allow for this conversation');
+            button.click();
+            expect(clicks).to.equal(1);
+        });
+
+        it('has no such button when the backend cannot remember the approval', () => {
+            const host = mount({ ...mcpPending, allowConversation: undefined }, () => undefined);
+            expect(host.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_ALLOW_CONVERSATION_CLASS}`)).to.equal(null);
+        });
+
+        it('shows no arguments block for other tools: their detail stays in the summary', () => {
+            const host = mount({ ...pending, detail: '{"command":"rm -rf x"}' });
+            expect(host.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_ARGS_CLASS}`)).to.equal(null);
+        });
     });
 
     it('clearTranscriptPendingApprovalBar removes the host', () => {

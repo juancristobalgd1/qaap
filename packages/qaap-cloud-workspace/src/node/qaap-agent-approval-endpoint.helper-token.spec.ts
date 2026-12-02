@@ -36,7 +36,7 @@ describe('QaapAgentApprovalEndpoint rejects the agent helper token', () => {
         const endpoint = Object.create(QaapAgentApprovalEndpoint.prototype) as QaapAgentApprovalEndpoint;
         Object.assign(endpoint, {
             auth: guard,
-            store: { list: record('list'), approve: record('approve'), reject: record('reject') },
+            store: { list: record('list'), approve: record('approve'), approveConversation: record('approveConversation'), reject: record('reject') },
         });
         endpoint.configure({
             get: (path: string, handler: Handler) => routes.set(`GET ${path}`, handler),
@@ -88,9 +88,14 @@ describe('QaapAgentApprovalEndpoint rejects the agent helper token', () => {
         expect(await call(`POST ${QAAP_AGENT_APPROVAL_API_PATH}/:id/reject`)).to.equal(401);
     });
 
+    it('answers 401 on approve-conversation: an agent cannot grant itself a standing approval', async () => {
+        expect(await call(`POST ${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve-conversation`)).to.equal(401);
+    });
+
     it('never reaches the approval store', async () => {
         await call(`GET ${QAAP_AGENT_APPROVAL_API_PATH}`);
         await call(`POST ${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve`);
+        await call(`POST ${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve-conversation`);
         await call(`POST ${QAAP_AGENT_APPROVAL_API_PATH}/:id/reject`);
         expect(storeCalls).to.deep.equal([]);
     });

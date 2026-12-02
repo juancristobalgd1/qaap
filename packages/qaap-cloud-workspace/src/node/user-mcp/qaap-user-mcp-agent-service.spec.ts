@@ -165,9 +165,9 @@ describe('QaapUserMcpAgentService', function (): void {
         throw new Error(`Timed out waiting for ${what}`);
     };
     /** The user's click on the oldest pending card of the task. */
-    const answer = async (action: 'approve' | 'reject'): Promise<void> => {
-        await waitFor(() => asks.count(TASK) > 0, 'an approval card');
-        expect(asks.respond(TASK, action, asks.list(TASK)[0].toolUseId)).to.equal(true);
+    const answer = async (action: 'approve' | 'approve-conversation' | 'reject', taskId = TASK): Promise<void> => {
+        await waitFor(() => asks.count(taskId) > 0, 'an approval card');
+        expect(asks.respond(taskId, action, asks.list(taskId)[0].toolUseId)).to.equal(true);
     };
     const call = (name: string, args: Record<string, unknown> = {}, signal: AbortSignal = new AbortController().signal): ReturnType<QaapUserMcpAgentService['callTool']> =>
         service.callTool(TASK, 'alice', name, args, signal);
@@ -498,6 +498,146 @@ describe('QaapUserMcpAgentService', function (): void {
             await answer('approve');
             await pending;
             expect(gateway.calls).to.have.length(1);
+        });
+
+        describe('"Allow for this conversation"', () => {
+
+            const OTHER_TASK = 'task-2';
+            const startOther = (extra: Partial<Parameters<QaapUserMcpAgentService['prepareTurn']>[0]>): Promise<boolean> =>
+                service.prepareTurn({ taskId: OTHER_TASK, owner: 'alice', conversationId: 'c1', readOnly: false, attended: true, ...extra });
+            const callOther = (name: string, owner = 'alice'): ReturnType<QaapUserMcpAgentService['callTool']> =>
+                service.callTool(OTHER_TASK, owner, name, {}, new AbortController().signal);
+
+            it('approves the call and the next ones of the same server in that conversation, whatever their tool, without a card', async () => {
+                await setup('ask');
+                const first = call('u_fo__change', { q: 'a' });
+                await waitFor(() => asks.count(TASK) === 1, 'the card');
+                const conversation = { id: 'c1', cwd: '/w', agentId: 'claude', title: 'T' } as QaapAgentConversation;
+                const [pending] = asks.list(TASK);
+                expect(asks.allowsConversationScope(TASK, pending.toolUseId)).to.equal(true);
+                expect(buildControlRequestApproval(conversation, TASK, pending, { allowConversation: true }).allowConversation).to.equal(true);
+                await answer('approve-conversation');
+                expect((await first).isError).to.equal(undefined);
+
+                // The agent polls: neither the same tool, nor another tool of the server, nor a read-only one asks again.
+                for (const name of ['u_fo__change', 'u_fo__look']) {
+                    const result = await call(name, { q: 'again' });
+                    expect(result.isError, name).to.equal(undefined);
+                }
+                expect(asks.count(TASK)).to.equal(0);
+                expect(gateway.calls).to.have.length(3);
+                expect(toolAudits().map(entry => entry.decision)).to.deep.equal(['approved-conversation', 'allowed-by-conversation', 'allowed-by-conversation']);
+
+                // A later turn of the same conversation (a new task) keeps the approval.
+                await startOther({});
+                expect((await callOther('u_fo__change')).isError).to.equal(undefined);
+                expect(asks.count(OTHER_TASK)).to.equal(0);
+            });
+
+            it('a plain Allow approves that call only', async () => {
+                await setup('ask');
+                const first = call('u_fo__change');
+                await answer('approve');
+                await first;
+                const second = call('u_fo__change');
+                await waitFor(() => asks.count(TASK) === 1, 'a card again');
+                await answer('reject');
+                expect((await second).isError).to.equal(true);
+            });
+
+            it('does not reach another server of the same conversation', async () => {
+                const fo = addServer('fo', [writeTool('change')]);
+                const other = addServer('other', [writeTool('change')]);
+                attach('c1', fo, other);
+                await start();
+                const first = call('u_fo__change');
+                await answer('approve-conversation');
+                await first;
+                const second = call('u_other__change');
+                await waitFor(() => asks.count(TASK) === 1, 'a card for the other server');
+                expect(gateway.calls).to.have.length(1);
+                await answer('reject');
+                await second;
+            });
+
+            it('does not reach another conversation, even with the same server attached', async () => {
+                const fo = addServer('fo', [writeTool('change')]);
+                attach('c1', fo);
+                attach('c2', fo);
+                await start();
+                const first = call('u_fo__change');
+                await answer('approve-conversation');
+                await first;
+                await startOther({ conversationId: 'c2' });
+                const second = callOther('u_fo__change');
+                await waitFor(() => asks.count(OTHER_TASK) === 1, 'a card in the other conversation');
+                expect(gateway.calls).to.have.length(1);
+                await answer('reject', OTHER_TASK);
+                await second;
+            });
+
+            it('does not reach another owner, even with the same conversation id', async () => {
+                const fo = addServer('fo', [writeTool('change')]);
+                attach('c1', fo);
+                const bobFo = addServer('fo', [writeTool('change')], {}, 'bob');
+                registry.setAttachments('bob', 'c1', [bobFo], 16);
+                await start();
+                const first = call('u_fo__change');
+                await answer('approve-conversation');
+                await first;
+                await startOther({ owner: 'bob' });
+                const second = callOther('u_fo__change', 'bob');
+                await waitFor(() => asks.count(OTHER_TASK) === 1, 'a card for the other owner');
+                expect(gateway.calls).to.have.length(1);
+                await answer('reject', OTHER_TASK);
+                await second;
+            });
+
+            it('a read-only turn still refuses what the server does not mark read-only, and still runs read-only tools', async () => {
+                await setup('ask');
+                const first = call('u_fo__change');
+                await answer('approve-conversation');
+                await first;
+                await startOther({ readOnly: true });
+                const refused = await callOther('u_fo__change');
+                expect(refused.isError).to.equal(true);
+                expect(textOf(refused)).to.contain('read-only');
+                expect(gateway.calls).to.have.length(1);
+                expect((await callOther('u_fo__look')).isError).to.equal(undefined);
+                expect(toolAudits().map(entry => entry.decision)).to.deep.equal(['approved-conversation', 'denied-read-only', 'allowed-by-conversation']);
+            });
+
+            it('a turn without a conversation cannot be approved for one: the card is not offered and the answer is refused', async () => {
+                attach('c1', addServer('fo', [writeTool('change')], { attachMode: 'always' }));
+                await start({ conversationId: undefined });
+                const pending = call('u_fo__change');
+                await waitFor(() => asks.count(TASK) === 1, 'the card');
+                const [card] = asks.list(TASK);
+                expect(asks.allowsConversationScope(TASK, card.toolUseId)).to.equal(false);
+                expect(asks.respond(TASK, 'approve-conversation', card.toolUseId)).to.equal(false);
+                expect(asks.count(TASK), 'the card is still waiting for a real answer').to.equal(1);
+                await answer('approve');
+                await pending;
+                const again = call('u_fo__change');
+                await waitFor(() => asks.count(TASK) === 1, 'asks again');
+                await answer('reject');
+                await again;
+            });
+
+            it('is void once the server moves to another address', async () => {
+                const fo = addServer('fo', [writeTool('change')]);
+                attach('c1', fo);
+                await start();
+                const first = call('u_fo__change');
+                await answer('approve-conversation');
+                await first;
+                registry.update('alice', fo, { target: 'https://elsewhere.example.com/mcp' });
+                await startOther({});
+                const second = callOther('u_fo__change');
+                await waitFor(() => asks.count(OTHER_TASK) === 1, 'a card for the moved server');
+                await answer('reject', OTHER_TASK);
+                await second;
+            });
         });
 
         it('the card shows ALL the arguments, not a summary the agent picks: a `command` key cannot dress up the call', async () => {
