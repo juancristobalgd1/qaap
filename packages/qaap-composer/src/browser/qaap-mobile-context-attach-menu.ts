@@ -31,8 +31,7 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
-
-const CONVERSATION_SCOPE_PREFIX = 'conversation:';
+import { createMobileUserMcpAttachContext } from './qaap-mobile-user-mcp-attach-section';
 import {
     type MobileMcpAttachOptions,
     renderMobileMcpAttachView,
@@ -691,22 +690,16 @@ export async function pickMobileContextVariable(
     const menuMcpOptions: MobileMcpAttachOptions | undefined = mcpOptions && handlers?.userMcpScope
         ? {
             ...mcpOptions,
-            userMcp: mcpOptions.userMcp ?? {
-                service: QaapUserMcpService.shared,
-                attachments: QaapUserMcpAttachmentStore.shared,
-                connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
-                scope: handlers.userMcpScope,
-                // Only a composer with a conversation has attachments on the backend; the project draft goes with the create request.
-                ...(handlers.userMcpScope.startsWith(CONVERSATION_SCOPE_PREFIX)
-                    ? {
-                        syncAttachments: (scope: string, serverIds: readonly string[]) =>
-                            QaapUserMcpService.shared.client.putAttachments(scope.slice(CONVERSATION_SCOPE_PREFIX.length), serverIds),
-                        loadAttachments: async (scope: string) =>
-                            (await QaapUserMcpService.shared.client.getAttachments(scope.slice(CONVERSATION_SCOPE_PREFIX.length))).serverIds,
-                    }
-                    : {}),
-                openSettings: mcpOptions.openMcpSettings,
-            },
+            userMcp: mcpOptions.userMcp ?? createMobileUserMcpAttachContext(
+                handlers.userMcpScope,
+                {
+                    service: QaapUserMcpService.shared,
+                    attachments: QaapUserMcpAttachmentStore.shared,
+                    connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
+                    client: QaapUserMcpService.shared.client,
+                },
+                mcpOptions.openMcpSettings,
+            ),
         }
         : mcpOptions;
     const selected = await showContextAttachMenu(

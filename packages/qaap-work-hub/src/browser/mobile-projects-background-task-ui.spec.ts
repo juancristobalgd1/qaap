@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { writeStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { MobileProjectsBackgroundTaskUi } from './mobile-projects-background-task-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { localizeMissingCodingAgentMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
@@ -255,6 +256,31 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         expect((await createSession('auto', 'qaap/worktree/a')).snackbar).to.contain('isolated worktree');
         expect((await createSession('auto', undefined)).snackbar).to.equal(undefined);
         expect((await createSession('worktree', 'qaap/worktree/a')).snackbar).to.equal(undefined);
+    });
+
+    describe('user MCP servers attached before the conversation exists', () => {
+        const SERVER = '11111111-2222-4333-8444-555555555555';
+
+        beforeEach(() => localStorage.clear());
+        afterEach(() => localStorage.clear());
+
+        it('sends the switches of the project composer in the create and moves them to the new conversation', async () => {
+            const store = QaapUserMcpAttachmentStore.shared;
+            store.setAttached(QaapUserMcpAttachmentStore.projectScope('p'), SERVER, true);
+
+            const { body } = await createSession(undefined, undefined);
+
+            expect(body.userMcpServerIds).to.deep.equal([SERVER]);
+            expect(store.idsFor(QaapUserMcpAttachmentStore.conversationScope('conv-1'))).to.deep.equal([SERVER]);
+            expect(store.idsFor(QaapUserMcpAttachmentStore.projectScope('p'))).to.deep.equal([]);
+        });
+
+        it('sends nothing when no switch is on, and a second new conversation starts without them', async () => {
+            expect((await createSession(undefined, undefined)).body).to.not.have.property('userMcpServerIds');
+            QaapUserMcpAttachmentStore.shared.setAttached(QaapUserMcpAttachmentStore.projectScope('p'), SERVER, true);
+            await createSession(undefined, undefined);
+            expect((await createSession(undefined, undefined)).body).to.not.have.property('userMcpServerIds');
+        });
     });
 
     describe('create idempotency key', () => {

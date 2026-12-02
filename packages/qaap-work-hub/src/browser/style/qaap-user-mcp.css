@@ -43,6 +43,12 @@
   overflow: visible;
 }
 
+/* qaaq.dev runs remote servers only: the upstream "Add MCP Server" (a command) and "Browse AI registry" buttons
+   would offer what cannot work there. Set by MobileWorkHubUserMcpSection from the gateway's `localServers`. */
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-no-local-mcp .mcp-header-actions {
+  display: none;
+}
+
 /* Every server now lives in the gateway list above; the upstream "No MCP servers configured" line would contradict it. */
 .theia-mobile-work-hub-settings-embedded-widget .mcp-no-servers {
   display: none;

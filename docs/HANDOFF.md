@@ -424,3 +424,8 @@ Ideas tomadas de tryboxi (warm pool, imágenes preparadas), aplicadas a los cont
 - La clave de localStorage de los interruptores no es por usuario (solo guarda UUIDs).
 - Los argumentos de servidores stdio migrados (`target`) quedan sin sellar; stdio sigue fuera (PR H).
 - Verificación visual solo con arnés (Chromium headless + CSS real) a 390/1280 px; falta E2E en staging.
+
+**Correcciones tras el E2E de staging (build 74d89016)**
+- Adjuntar a una conversación NUEVA: el shell idle de Agents (`__qaap_agents_hub_idle__`) y los chats `pending-new-chat-*` ya no usan la ruta PUT (el backend responde 400: la conversación no existe). Su interruptor se guarda en `project:<id>` (`QaapUserMcpAttachmentStore.composerScope`), viaja en `userMcpServerIds` del create y pasa a `conversation:<id>`.
+- El menú del composer y Ajustes → MCP se actualizan solos: `retainLive()` recarga la lista en cada apertura, al volver el foco/visibilidad y cada 3 s mientras algún servidor esté `connecting` (el SSE solo existe mientras alguien lo retiene y un proxy puede almacenarlo en búfer).
+- `GET /qaap/api/user-mcp` devuelve `localServers` (false en hosted/tenant): Ajustes oculta "Add MCP Server" y "Browse AI registry" de upstream. Sign-in caducado: "Sign-in expired — try again." con Connect; un sign-in en espera también ofrece Connect (devuelve la página aún válida).

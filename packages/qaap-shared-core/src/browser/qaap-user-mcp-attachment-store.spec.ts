@@ -74,6 +74,25 @@ describe('QaapUserMcpAttachmentStore', () => {
         expect(store.idsFor('s')).to.deep.equal([]);
     });
 
+    describe('composerScope', () => {
+        it('keeps a conversation the backend knows in its own scope', () => {
+            expect(QaapUserMcpAttachmentStore.composerScope('p1', { id: 'c1' })).to.equal('conversation:c1');
+            expect(QaapUserMcpAttachmentStore.composerScope(undefined, { id: 'c1', source: 'agent' })).to.equal('conversation:c1');
+        });
+
+        it('keeps the idle Agents shell, a pending new chat and a browser-only chat in the project scope (no backend conversation yet)', () => {
+            expect(QaapUserMcpAttachmentStore.composerScope('p1', { id: '__qaap_agents_hub_idle__' })).to.equal('project:p1');
+            expect(QaapUserMcpAttachmentStore.composerScope('p1', { id: 'pending-new-chat-17' })).to.equal('project:p1');
+            expect(QaapUserMcpAttachmentStore.composerScope('p1', { id: 'c1', source: 'theia-chat' })).to.equal('project:p1');
+            expect(QaapUserMcpAttachmentStore.composerScope('p1', undefined)).to.equal('project:p1');
+        });
+
+        it('has no scope when there is neither a backend conversation nor a project', () => {
+            expect(QaapUserMcpAttachmentStore.composerScope(undefined, { id: '__qaap_agents_hub_idle__' })).to.equal(undefined);
+            expect(QaapUserMcpAttachmentStore.composerScope(undefined, undefined)).to.equal(undefined);
+        });
+    });
+
     it('forgets servers that no longer exist', () => {
         const store = new QaapUserMcpAttachmentStore();
         store.setAttached('s', id(1), true);

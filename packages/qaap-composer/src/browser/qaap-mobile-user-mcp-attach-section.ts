@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import type { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
+import type { QaapUserMcpClient } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-client';
 import type { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
 import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS, type QaapUserMcpServerView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
@@ -29,6 +30,43 @@ export interface MobileUserMcpAttachContext {
     readonly loadAttachments?: (scope: string) => Promise<readonly string[] | undefined>;
     /** Opens Settings → MCP, where servers are added, allowed and removed. */
     readonly openSettings?: () => void | Promise<void>;
+}
+
+const CONVERSATION_SCOPE_PREFIX = 'conversation:';
+
+/**
+ * The menu's context for the composer whose switches live in `scope`.
+ *
+ * Only a conversation the backend knows has attachments there: its switches are read from and written to
+ * `GET`/`PUT /qaap/api/user-mcp/conversations/:id`. A composer with no conversation yet (the idle Agents shell, a new
+ * chat: `project:<id>`) calls nothing: its switches stay in the browser and travel with the create request, which
+ * the backend stores as the new conversation's attachments (the PUT would refuse a conversation that does not exist).
+ */
+export function createMobileUserMcpAttachContext(
+    scope: string,
+    deps: {
+        readonly service: MobileUserMcpAttachContext['service'];
+        readonly attachments: MobileUserMcpAttachContext['attachments'];
+        readonly connectFlow: MobileUserMcpAttachContext['connectFlow'];
+        readonly client: Pick<QaapUserMcpClient, 'putAttachments' | 'getAttachments'>;
+    },
+    openSettings?: () => void | Promise<void>,
+): MobileUserMcpAttachContext {
+    const conversation = scope.startsWith(CONVERSATION_SCOPE_PREFIX);
+    const conversationId = (value: string): string => value.slice(CONVERSATION_SCOPE_PREFIX.length);
+    return {
+        service: deps.service,
+        attachments: deps.attachments,
+        connectFlow: deps.connectFlow,
+        scope,
+        openSettings,
+        ...(conversation
+            ? {
+                syncAttachments: (target: string, serverIds: readonly string[]) => deps.client.putAttachments(conversationId(target), serverIds),
+                loadAttachments: async (target: string) => (await deps.client.getAttachments(conversationId(target))).serverIds,
+            }
+            : {}),
+    };
 }
 
 /** Views that match the search box (name or host, case-insensitive). */

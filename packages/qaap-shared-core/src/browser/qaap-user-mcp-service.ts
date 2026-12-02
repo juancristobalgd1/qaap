@@ -25,10 +25,22 @@ export class QaapUserMcpService {
     /** The instance the app uses; plain UI classes reach the list through it. */
     static readonly shared = new QaapUserMcpService();
 
-    readonly client: QaapUserMcpClient = new QaapUserMcpClient();
+    readonly client: QaapUserMcpClient;
+
+    constructor(client: QaapUserMcpClient = new QaapUserMcpClient()) {
+        this.client = client;
+    }
+
+    /**
+     * While a server is `connecting` (a sign-in page is open somewhere), the list is read again this often. The status
+     * stream is the fast path, but a proxy may buffer it and nothing is delivered while nobody retains it, so the
+     * list must not depend on it alone.
+     */
+    protected readonly pollWhileConnectingMs: number = 3_000;
 
     protected views: QaapUserMcpServerView[] = [];
     protected loaded = false;
+    protected localServers = true;
     protected loadFailed = false;
     protected ready: Promise<void> | undefined;
     protected refreshing: Promise<void> | undefined;
@@ -49,6 +61,11 @@ export class QaapUserMcpService {
     /** `true` once a load has finished (even an empty one). */
     isLoaded(): boolean {
         return this.loaded;
+    }
+
+    /** Whether this backend runs local (command) MCP servers; `false` on qaaq.dev. `true` until a list says otherwise. */
+    supportsLocalServers(): boolean {
+        return this.localServers;
     }
 
     /** `true` when the last load failed: the backend has no gateway or the user is signed out. */
@@ -82,12 +99,20 @@ export class QaapUserMcpService {
         return this.refreshing;
     }
 
-    /** Keeps the statuses live while the returned handle is not disposed (reference counted). */
+    /**
+     * Keeps the statuses live while the returned handle is not disposed (reference counted): the status stream, a
+     * reload whenever the page comes back to the foreground (the sign-in happens in another window), and a short poll
+     * while a server is connecting. Every retain reloads the list at once, so a menu opened after a sign-in finished
+     * while it was closed (no stream was open then) never shows the old state.
+     */
     retainLive(): Disposable {
         this.liveUsers++;
         if (!this.live) {
-            this.live = this.client.subscribe(event => this.onStatusEvent(event));
+            const stream = this.client.subscribe(event => this.onStatusEvent(event));
+            const foreground = this.watchForeground(() => void this.refresh());
+            this.live = { dispose: () => { stream.dispose(); foreground.dispose(); this.stopPolling(); } };
         }
+        void this.refresh();
         let disposed = false;
         return Disposable.create(() => {
             if (disposed) {
@@ -99,6 +124,45 @@ export class QaapUserMcpService {
                 this.live = undefined;
             }
         });
+    }
+
+    /** Calls `listener` when the page becomes visible or focused again. Replaceable in tests. */
+    protected watchForeground(listener: () => void): { dispose(): void } {
+        const target = globalThis as { addEventListener?: (type: string, listener: () => void) => void; removeEventListener?: (type: string, listener: () => void) => void };
+        const doc = (globalThis as { document?: { visibilityState?: string; addEventListener?: (type: string, listener: () => void) => void; removeEventListener?: (type: string, listener: () => void) => void } }).document;
+        const onVisibility = (): void => {
+            if (doc?.visibilityState !== 'hidden') {
+                listener();
+            }
+        };
+        target.addEventListener?.('focus', listener);
+        doc?.addEventListener?.('visibilitychange', onVisibility);
+        return {
+            dispose: () => {
+                target.removeEventListener?.('focus', listener);
+                doc?.removeEventListener?.('visibilitychange', onVisibility);
+            },
+        };
+    }
+
+    protected pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Keeps one timer running while someone retains the list and a server is connecting. */
+    protected schedulePolling(): void {
+        if (this.pollTimer !== undefined || this.liveUsers === 0 || !this.views.some(view => view.status.state === 'connecting')) {
+            return;
+        }
+        this.pollTimer = setTimeout(() => {
+            this.pollTimer = undefined;
+            void this.refresh();
+        }, this.pollWhileConnectingMs);
+    }
+
+    protected stopPolling(): void {
+        if (this.pollTimer !== undefined) {
+            clearTimeout(this.pollTimer);
+            this.pollTimer = undefined;
+        }
     }
 
     protected async migrateThenRefresh(): Promise<void> {
@@ -115,13 +179,16 @@ export class QaapUserMcpService {
 
     protected async load(): Promise<void> {
         try {
-            this.views = [...(await this.client.list()).servers];
+            const list = await this.client.list();
+            this.views = [...list.servers];
+            this.localServers = list.localServers !== false;
             this.loadFailed = false;
         } catch {
             this.loadFailed = true;
         }
         this.loaded = true;
         this.onDidChangeEmitter.fire();
+        this.schedulePolling();
     }
 
     protected onStatusEvent(event: QaapUserMcpStatusEvent): void {
@@ -141,5 +208,6 @@ export class QaapUserMcpService {
         next[index] = { server: next[index].server, status: event.status };
         this.views = next;
         this.onDidChangeEmitter.fire();
+        this.schedulePolling();
     }
 }

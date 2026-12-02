@@ -242,6 +242,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         const owner = this.owner(ownerLogin);
         const servers = this.registry.list(owner);
         return {
+            localServers: !this.strict,
             servers: await Promise.all(servers.map(async server => ({
                 server: QaapUserMcpRegistry.summarize(server),
                 status: await this.statusOf(owner, server),
