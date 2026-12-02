@@ -7,7 +7,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import type { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import type { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
-import { QAAP_USER_MCP_MAX_ATTACHED, type QaapUserMcpServerView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS, type QaapUserMcpServerView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
 
 /**
@@ -16,11 +16,17 @@ import { QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mc
  */
 export interface MobileUserMcpAttachContext {
     readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange'>;
-    readonly attachments: Pick<QaapUserMcpAttachmentStore, 'isAttached' | 'setAttached' | 'idsFor' | 'prune'>;
+    readonly attachments: Pick<QaapUserMcpAttachmentStore, 'isAttached' | 'setAttached' | 'idsFor' | 'prune' | 'replace'>;
     readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
     readonly scope: string;
-    /** Tells the backend which servers a conversation uses after a switch changed (best effort; see `QaapUserMcpClient.putAttachments`). */
-    readonly syncAttachments?: (scope: string, serverIds: readonly string[]) => void;
+    /**
+     * The backend is the authority on a conversation's attachments (`PUT /qaap/api/user-mcp/conversations/:id`).
+     * Called after a switch changed; a rejection means the backend did not take it and the switch goes back.
+     * Absent for a composer without a conversation yet (the project draft): the ids go with the create request.
+     */
+    readonly syncAttachments?: (scope: string, serverIds: readonly string[]) => Promise<unknown>;
+    /** Reads what the backend has attached to this composer's conversation, to replace the local copy. */
+    readonly loadAttachments?: (scope: string) => Promise<readonly string[] | undefined>;
     /** Opens Settings → MCP, where servers are added, allowed and removed. */
     readonly openSettings?: () => void | Promise<void>;
 }
@@ -144,12 +150,20 @@ function createAttachSwitch(
         : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
     toggle.addEventListener('click', ev => {
         ev.stopPropagation();
+        const before = [...context.attachments.idsFor(context.scope)];
         const accepted = context.attachments.setAttached(context.scope, view.server.id, !attached);
         if (!accepted && !attached) {
-            toggle.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED);
+            toggle.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
             return;
         }
-        context.syncAttachments?.(context.scope, context.attachments.idsFor(context.scope));
+        const sync = context.syncAttachments?.(context.scope, context.attachments.idsFor(context.scope));
+        if (sync) {
+            sync.catch(() => {
+                // The backend did not take it: show what it still has.
+                context.attachments.replace(context.scope, before);
+                rerender();
+            });
+        }
         rerender();
     });
     return toggle;

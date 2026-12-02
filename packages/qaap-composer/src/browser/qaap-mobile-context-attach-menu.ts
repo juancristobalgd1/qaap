@@ -31,6 +31,8 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
+
+const CONVERSATION_SCOPE_PREFIX = 'conversation:';
 import {
     type MobileMcpAttachOptions,
     renderMobileMcpAttachView,
@@ -694,14 +696,15 @@ export async function pickMobileContextVariable(
                 attachments: QaapUserMcpAttachmentStore.shared,
                 connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
                 scope: handlers.userMcpScope,
-                syncAttachments: (scope, serverIds) => {
-                    const prefix = 'conversation:';
-                    if (scope.startsWith(prefix)) {
-                        // The agent side reads the attachments of a conversation from the backend; a backend without
-                        // that route just keeps the ids the turn carries (`userMcpServerIds`).
-                        void QaapUserMcpService.shared.client.putAttachments(scope.slice(prefix.length), serverIds).catch(() => undefined);
+                // Only a composer with a conversation has attachments on the backend; the project draft goes with the create request.
+                ...(handlers.userMcpScope.startsWith(CONVERSATION_SCOPE_PREFIX)
+                    ? {
+                        syncAttachments: (scope: string, serverIds: readonly string[]) =>
+                            QaapUserMcpService.shared.client.putAttachments(scope.slice(CONVERSATION_SCOPE_PREFIX.length), serverIds),
+                        loadAttachments: async (scope: string) =>
+                            (await QaapUserMcpService.shared.client.getAttachments(scope.slice(CONVERSATION_SCOPE_PREFIX.length))).serverIds,
                     }
-                },
+                    : {}),
                 openSettings: mcpOptions.openMcpSettings,
             },
         }

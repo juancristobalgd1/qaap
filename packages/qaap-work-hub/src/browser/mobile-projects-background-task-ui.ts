@@ -54,7 +54,6 @@ import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/br
 import type { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import type { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
-import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 
@@ -607,7 +606,8 @@ export class MobileProjectsBackgroundTaskUi {
         // fires, the backend may still create the conversation. A retry carrying the SAME key returns
         // that conversation instead of spawning a duplicate. Reused for the whole submit intent.
         const clientRequestId = this.createRequestIdFor(cwd, draft);
-        // The switches of the project's composer (user MCP servers); the conversation takes them over once it exists.
+        // The switches of the project's composer (user MCP servers): the backend stores them as the new conversation's
+        // attachments before its first turn; the local copy then moves to the conversation's scope.
         const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
@@ -637,10 +637,6 @@ export class MobileProjectsBackgroundTaskUi {
             this.pendingCreate = undefined;
         }
         QaapUserMcpAttachmentStore.shared.adoptDraft(project.id, conversation.id);
-        if (userMcpServerIds.length > 0) {
-            // Best effort: the agent side reads a conversation's attachments from the backend when it has the route.
-            void QaapUserMcpService.shared.client.putAttachments(conversation.id, userMcpServerIds).catch(() => undefined);
-        }
         if (conversation.worktreeBranch && options.isolation !== 'worktree') {
             // The server isolated the thread because another one is active on this repository.
             MobileSnackbar.show(

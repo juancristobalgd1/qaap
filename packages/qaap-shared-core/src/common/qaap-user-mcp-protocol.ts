@@ -380,26 +380,13 @@ export interface QaapUserMcpMigrationResult {
 }
 
 /**
- * Attachments: which servers a conversation uses (the composer toggle). Same names and shapes as the agent side
- * (PR E, `feat/user-mcp-agent-tools`) defines them, so the two merge without a conflict of meaning.
- */
-/** `GET` / `PUT ${QAAP_USER_MCP_API_PATH}/conversations/:conversationId`: the servers attached to a conversation. */
-export const QAAP_USER_MCP_CONVERSATIONS_ROUTE = '/conversations';
-
-/** Body of the attachments `PUT` and answer of the `GET`. `serverIds` are registry ids; unknown ids are refused. */
-export interface QaapUserMcpAttachments {
-    readonly serverIds: readonly string[];
-}
-
-/**
- * Minimal contract for "this conversation uses these user MCP servers" (the composer toggle). A conversation is
- * identified by an opaque scope key; the agent side (PR E) reads {@link QAAP_USER_MCP_SERVER_IDS_FIELD} from the
- * turn request. Only registry ids travel: never URLs, names or credentials.
+ * Field of the CREATE-conversation body: registry ids of the servers the composer attached before the conversation
+ * existed. The backend validates them against the owner's registry and stores them as that conversation's attachments
+ * (`PUT ${QAAP_USER_MCP_API_PATH}${QAAP_USER_MCP_CONVERSATIONS_ROUTE}/:id` is the authority for every later change),
+ * so the first turn already sees them. Only ids travel: never URLs, names or credentials.
  */
 export const QAAP_USER_MCP_SERVER_IDS_FIELD = 'userMcpServerIds';
 
-/** At most this many servers are attached to one conversation. */
-export const QAAP_USER_MCP_MAX_ATTACHED = 16;
 
 /** Browser-safe view: header and env values and the OAuth client secret are replaced by presence flags. */
 export interface QaapUserMcpServerSummary {

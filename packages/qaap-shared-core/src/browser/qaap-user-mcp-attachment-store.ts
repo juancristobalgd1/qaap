@@ -5,7 +5,7 @@
 
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { injectable } from '@theia/core/shared/inversify';
-import { QAAP_USER_MCP_MAX_ATTACHED } from '../common/qaap-user-mcp-protocol';
+import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS } from '../common/qaap-user-mcp-protocol';
 
 const STORAGE_KEY = 'qaap.user-mcp.attached';
 const MAX_SCOPES = 200;
@@ -51,7 +51,7 @@ export class QaapUserMcpAttachmentStore {
         return this.idsFor(scope).includes(serverId);
     }
 
-    /** Returns `false` when attaching would exceed {@link QAAP_USER_MCP_MAX_ATTACHED}. */
+    /** Returns `false` when attaching would exceed {@link QAAP_USER_MCP_MAX_ATTACHED_SERVERS}. */
     setAttached(scope: string, serverId: string, attached: boolean): boolean {
         this.ensureLoaded();
         if (!scope || !SERVER_ID_PATTERN.test(serverId)) {
@@ -62,12 +62,22 @@ export class QaapUserMcpAttachmentStore {
         if (attached === has) {
             return true;
         }
-        if (attached && current.length >= QAAP_USER_MCP_MAX_ATTACHED) {
+        if (attached && current.length >= QAAP_USER_MCP_MAX_ATTACHED_SERVERS) {
             return false;
         }
         const next = attached ? [...current, serverId] : current.filter(id => id !== serverId);
         this.writeScope(scope, next);
         return true;
+    }
+
+    /** Makes `ids` (as the backend reports them: it is the authority) the switches of `scope`. */
+    replace(scope: string, ids: readonly string[]): void {
+        this.ensureLoaded();
+        const valid = [...new Set(ids)].filter(id => SERVER_ID_PATTERN.test(id)).slice(0, QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
+        const current = this.scopes.get(scope) ?? [];
+        if (valid.length !== current.length || valid.some((id, index) => id !== current[index])) {
+            this.writeScope(scope, valid);
+        }
     }
 
     /**
@@ -120,7 +130,7 @@ export class QaapUserMcpAttachmentStore {
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
                 for (const [scope, ids] of Object.entries(parsed as Record<string, unknown>)) {
                     if (Array.isArray(ids)) {
-                        const valid = ids.filter((id): id is string => typeof id === 'string' && SERVER_ID_PATTERN.test(id)).slice(0, QAAP_USER_MCP_MAX_ATTACHED);
+                        const valid = ids.filter((id): id is string => typeof id === 'string' && SERVER_ID_PATTERN.test(id)).slice(0, QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
                         if (valid.length > 0) {
                             this.scopes.set(scope, valid);
                         }

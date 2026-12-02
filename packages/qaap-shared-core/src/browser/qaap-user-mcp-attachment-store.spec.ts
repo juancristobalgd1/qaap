@@ -4,12 +4,19 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { QAAP_USER_MCP_MAX_ATTACHED } from '../common/qaap-user-mcp-protocol';
+import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS } from '../common/qaap-user-mcp-protocol';
 import { QaapUserMcpAttachmentStore } from './qaap-user-mcp-attachment-store';
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 describe('QaapUserMcpAttachmentStore', () => {
+
+    beforeEach(() => {
+        // Under the package's jsdom preload the store persists to localStorage: start every test empty.
+        if (typeof localStorage !== 'undefined') {
+            localStorage.clear();
+        }
+    });
 
     it('attaches and detaches a server per scope', () => {
         const store = new QaapUserMcpAttachmentStore();
@@ -31,11 +38,11 @@ describe('QaapUserMcpAttachmentStore', () => {
 
     it('caps the servers of one conversation', () => {
         const store = new QaapUserMcpAttachmentStore();
-        for (let n = 0; n < QAAP_USER_MCP_MAX_ATTACHED; n++) {
+        for (let n = 0; n < QAAP_USER_MCP_MAX_ATTACHED_SERVERS; n++) {
             expect(store.setAttached('s', id(n), true)).to.equal(true);
         }
         expect(store.setAttached('s', id(99), true)).to.equal(false);
-        expect(store.idsFor('s')).to.have.length(QAAP_USER_MCP_MAX_ATTACHED);
+        expect(store.idsFor('s')).to.have.length(QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
     });
 
     it('lets the conversation a project\'s first message created take over the project switches', () => {
@@ -51,6 +58,20 @@ describe('QaapUserMcpAttachmentStore', () => {
         // Nothing to adopt: nothing changes.
         store.adoptDraft('p1', 'conv-2');
         expect(store.idsFor(QaapUserMcpAttachmentStore.conversationScope('conv-2'))).to.deep.equal([]);
+    });
+
+    it('replace() takes the backend\'s list as it is (deduplicated, valid ids only) and announces a real change only', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        const changed: string[] = [];
+        store.setAttached('s', id(1), true);
+        store.onDidChange(scope => changed.push(scope));
+        store.replace('s', [id(1)]);
+        expect(changed).to.deep.equal([]);
+        store.replace('s', [id(2), id(2), 'garbage', id(3)]);
+        expect(store.idsFor('s')).to.deep.equal([id(2), id(3)]);
+        expect(changed).to.deep.equal(['s']);
+        store.replace('s', []);
+        expect(store.idsFor('s')).to.deep.equal([]);
     });
 
     it('forgets servers that no longer exist', () => {

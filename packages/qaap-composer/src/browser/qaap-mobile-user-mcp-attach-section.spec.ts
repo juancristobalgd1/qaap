@@ -76,6 +76,11 @@ describe('composer MCP menu: user MCP servers', () => {
         return container;
     };
 
+    beforeEach(() => {
+        // The store keeps its switches in localStorage: one test's switches must not reach the next.
+        localStorage.clear();
+    });
+
     afterEach(() => {
         document.body.replaceChildren();
     });
@@ -109,10 +114,36 @@ describe('composer MCP menu: user MCP servers', () => {
         const views = [view(1, 'connected')];
         const ctx = context(views);
         const synced: Array<[string, readonly string[]]> = [];
-        const container = render(views, { ...ctx, syncAttachments: (scope, ids) => { synced.push([scope, [...ids]]); } });
+        const container = render(views, { ...ctx, syncAttachments: async (scope, ids) => { synced.push([scope, [...ids]]); } });
         container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
         container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
         expect(synced).to.deep.equal([[SCOPE, [id(1)]], [SCOPE, []]]);
+    });
+
+    it('puts the switch back when the backend refuses the change', async () => {
+        const views = [view(1, 'connected')];
+        const ctx = context(views);
+        const container = render(views, { ...ctx, syncAttachments: async () => { throw new Error('refused'); } });
+        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        await flush();
+        expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
+        expect(container.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('false');
+    });
+
+    it('takes the attachments the backend reports when the menu opens (the backend is the authority)', async () => {
+        const ctx = context([view(1, 'connected')]);
+        ctx.store.setAttached(SCOPE, id(7), true);
+        const menuBody = document.createElement('div');
+        document.body.append(menuBody);
+        renderMobileMcpAttachView({
+            menuBody,
+            mcpOptions: { preferenceService: { get: () => ({}) } as never, userMcp: { ...ctx, loadAttachments: async () => [id(1)] } },
+            onBack: () => undefined,
+            onCloseMenu: () => undefined,
+        });
+        await flush();
+        expect(ctx.store.idsFor(SCOPE)).to.deep.equal([id(1)]);
+        expect(menuBody.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('true');
     });
 
     it('another conversation does not see the switch', () => {

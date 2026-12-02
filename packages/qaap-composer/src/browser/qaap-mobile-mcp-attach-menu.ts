@@ -372,7 +372,19 @@ export function renderMobileMcpAttachView(options: RenderMobileMcpAttachViewOpti
             }
             renderRows();
         });
-        void userMcp.service.ensureReady().then(() => {
+        void userMcp.service.ensureReady().then(async () => {
+            if (!menuBody.isConnected) {
+                return;
+            }
+            // The backend is the authority on a conversation's attachments: take what it has before drawing the switches.
+            try {
+                const stored = await userMcp.loadAttachments?.(userMcp.scope);
+                if (stored) {
+                    userMcp.attachments.replace(userMcp.scope, stored);
+                }
+            } catch {
+                // A backend without the route: the local switches stay.
+            }
             if (menuBody.isConnected) {
                 userMcp.attachments.prune(userMcp.scope, new Set(userMcp.service.getViews().map(view => view.server.id)));
                 renderRows();
