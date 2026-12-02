@@ -41,6 +41,7 @@ import {
     buildQaapDelegationMcpConfig,
     currentQaapDelegationMcpConfigOptions,
     buildQaapAgentMcpGuidance,
+    qaapOpencodeDelegationRefusal,
     releaseQaapDelegationMcpConfigFile,
     resolveQaapDelegationPlacement,
     writeQaapDelegationMcpConfigFile,
@@ -836,6 +837,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             await ctx.prepareUserMcpTurn?.(task);
             delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
             let delegationPlacement: QaapDelegationPlacement | undefined;
+            // Why the turn lost its Qaap MCP server below, for the one-line notice of a turn that had user MCP tools.
+            const hadUserMcpTools = delegation?.toolsets?.includes('user') === true;
+            let delegationDropReason = 'unknown';
             if (delegation) {
                 // A re-spawn of the same task (retry, resume) starts from clean delegation directories.
                 releaseQaapDelegationMcpConfigFile(task.id);
@@ -847,6 +851,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 } catch (error) {
                     console.warn(`[qaap-delegation] the turn runs without delegation: ${error instanceof Error ? error.message : String(error)}`);
                     delegation = undefined;
+                    delegationDropReason = 'placement-failed';
                     delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
                     delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
                     releaseQaapDelegationMcpConfigFile(task.id);
@@ -856,14 +861,17 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     const file = writeQaapDelegationMcpConfigFile(task.id, buildQaapDelegationMcpConfig(delegationPlacement.options, delegation), owner, 'mcp.json', delegationPlacement.baseDir);
                     spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance));
                 } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
-                    if (opencodeGatePluginSeeded(childEnv)) {
-                        // Only next to the armed gate plugin: without it OpenCode's own rules refuse the tools anyway.
-                        // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
-                        if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
-                            delegation = undefined;
-                        }
-                    } else {
+                    // Delegation and preview only next to the armed gate plugin: without it OpenCode's own rules refuse the tools
+                    // anyway. A turn that carries ONLY the user's MCP tools does not need it: their endpoint makes the one approval
+                    // decision itself, so a failed plugin probe must not take them away.
+                    const opencodeRefusal = qaapOpencodeDelegationRefusal(delegation.toolsets, opencodeGatePluginSeeded(childEnv));
+                    if (opencodeRefusal) {
                         delegation = undefined;
+                        delegationDropReason = opencodeRefusal;
+                    } else if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
+                        // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
+                        delegation = undefined;
+                        delegationDropReason = 'opencode-token-file-failed';
                     }
                 } else if (delegation?.transport === 'acp-stdio' && delegationPlacement) {
                     // ACP harness through the bridge: the shim goes in session/new; the token in its own 0600 file, and the
@@ -876,6 +884,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     } catch (error) {
                         console.warn(`[qaap-delegation] the turn runs without delegation: ${error instanceof Error ? error.message : String(error)}`);
                         delegation = undefined;
+                        delegationDropReason = 'acp-config-failed';
                         acpMcpServersFile = undefined;
                     }
                 } else if (delegation?.transport === 'pi-extension' && delegationPlacement) {
@@ -888,6 +897,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand = piCommand;
                     } else {
                         delegation = undefined;
+                        delegationDropReason = 'pi-gate-extension-missing';
                     }
                 } else if (delegation?.transport === 'copilot-mcp-config' && delegationPlacement) {
                     const copilotCommand = applyQaapCopilotPreviewMcp(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
@@ -895,10 +905,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand = copilotCommand;
                     } else {
                         delegation = undefined;
+                        delegationDropReason = 'copilot-config-failed';
                     }
                 } else if (delegation?.transport === 'grok-config' && delegationPlacement) {
                     if (!applyQaapGrokPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement)) {
                         delegation = undefined;
+                        delegationDropReason = 'grok-config-failed';
                     }
                 } else if (delegation?.transport === 'cursor-plugin-dir' && delegationPlacement) {
                     const cursorCommand = applyQaapCursorPreviewMcp(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
@@ -906,6 +918,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand = cursorCommand;
                     } else {
                         delegation = undefined;
+                        delegationDropReason = 'cursor-config-failed';
                     }
                 } else if (delegation?.transport === 'antigravity-mcp-config' && delegationPlacement) {
                     const isGeminiBin = /\bgemini\b/.test(spawnCommand) && !/\bagy\b/.test(spawnCommand);
@@ -914,8 +927,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         : (!isQaapHostedEnvironment() && applyQaapAgyPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement));
                     if (!wired) {
                         delegation = undefined;
+                        delegationDropReason = 'antigravity-config-failed';
                     }
                 }
+            }
+            if (hadUserMcpTools && !delegation) {
+                ctx.noteUserMcpSkipped?.(task.id, delegationDropReason);
             }
             if (!delegation) {
                 const previewCli = ctx.applyAgentPreviewCliEnv?.(childEnv, task, { fallback: true });
@@ -976,6 +993,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 if (codexGateOverlay.delegationSkipped) {
                     // The owner's shell policy could not be merged safely: no delegation this turn, and the token
                     // must not sit in Codex's environment (its shell tool would inherit it).
+                    if (delegation?.toolsets?.includes('user')) {
+                        ctx.noteUserMcpSkipped?.(task.id, 'codex-shell-policy-not-mergeable');
+                    }
                     delegation = undefined;
                     delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
                     delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
