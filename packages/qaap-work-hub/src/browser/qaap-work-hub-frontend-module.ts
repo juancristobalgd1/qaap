@@ -40,6 +40,7 @@ import '../../src/browser/style/qaap-work-hub-aux-pull-request.css';
 import '../../src/browser/style/qaap-work-hub-aux-side-chat.css';
 import '../../src/browser/style/qaap-work-hub-mobile-aux-sheet.css';
 import '../../src/browser/style/qaap-work-hub-keybindings.css';
+import '../../src/browser/style/qaap-user-mcp.css';
 import '@theia/qaap-transcript/src/browser/style/qaap-transcript-lobehub.css';
 import '@theia/qaap-agents-ui/src/browser/style/qaap-agent-setup-animations.css';
 import '@theia/ai-claude-code/src/browser/style/claude-code-tool-renderers.css';
@@ -74,6 +75,7 @@ import {
 } from '@theia/qaap-shared-core/lib/browser/qaap-bootstrap-tool-providers';
 import { QaapAgUiFrontendToolService } from '@theia/qaap-shared-core/lib/browser/qaap-ag-ui-frontend-tool-service';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
+import { QaapUserMcpMigrationContribution } from './qaap-user-mcp-migration-contribution';
 import { CommandContribution } from '@theia/core/lib/common/command';
 import { KeybindingContext, KeybindingContribution, KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import { QuickCommandService } from '@theia/core/lib/browser/quick-input/quick-command-service';
@@ -283,6 +285,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(FrontendApplicationContribution).toService(QaapWorkHubBootReplicaContribution);
     bind(QaapAgentCliUpdateContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapAgentCliUpdateContribution);
+    // One-time import of the old `ai-features.mcp.mcpServers` entries into the user MCP gateway's registry.
+    bind(QaapUserMcpMigrationContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapUserMcpMigrationContribution);
     bind(QaapAgentCliUpdateTracker).toSelf().inSingletonScope();
     bind(QaapAgentCliUpdateStatusChip).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapAgentCliUpdateStatusChip);

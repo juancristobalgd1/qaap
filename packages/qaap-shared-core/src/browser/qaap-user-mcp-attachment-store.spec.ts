@@ -1,0 +1,73 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import { QAAP_USER_MCP_MAX_ATTACHED } from '../common/qaap-user-mcp-protocol';
+import { QaapUserMcpAttachmentStore } from './qaap-user-mcp-attachment-store';
+
+const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+describe('QaapUserMcpAttachmentStore', () => {
+
+    it('attaches and detaches a server per scope', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        const scope = QaapUserMcpAttachmentStore.conversationScope('c1');
+        expect(store.setAttached(scope, id(1), true)).to.equal(true);
+        expect(store.isAttached(scope, id(1))).to.equal(true);
+        expect(store.isAttached(QaapUserMcpAttachmentStore.conversationScope('c2'), id(1))).to.equal(false);
+        store.setAttached(scope, id(1), false);
+        expect(store.idsFor(scope)).to.deep.equal([]);
+    });
+
+    it('only accepts registry ids: a URL, a name or garbage is refused', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        for (const bad of ['https://mcp.example.com', 'fo', '', '../../etc/passwd', 'not-a-uuid']) {
+            expect(store.setAttached('s', bad, true), bad).to.equal(false);
+        }
+        expect(store.idsFor('s')).to.deep.equal([]);
+    });
+
+    it('caps the servers of one conversation', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        for (let n = 0; n < QAAP_USER_MCP_MAX_ATTACHED; n++) {
+            expect(store.setAttached('s', id(n), true)).to.equal(true);
+        }
+        expect(store.setAttached('s', id(99), true)).to.equal(false);
+        expect(store.idsFor('s')).to.have.length(QAAP_USER_MCP_MAX_ATTACHED);
+    });
+
+    it('lets the conversation a project\'s first message created take over the project switches', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        const draft = QaapUserMcpAttachmentStore.projectScope('p1');
+        store.setAttached(draft, id(1), true);
+        store.setAttached(draft, id(2), true);
+
+        store.adoptDraft('p1', 'conv-1');
+
+        expect(store.idsFor(QaapUserMcpAttachmentStore.conversationScope('conv-1'))).to.deep.equal([id(1), id(2)]);
+        expect(store.idsFor(draft)).to.deep.equal([]);
+        // Nothing to adopt: nothing changes.
+        store.adoptDraft('p1', 'conv-2');
+        expect(store.idsFor(QaapUserMcpAttachmentStore.conversationScope('conv-2'))).to.deep.equal([]);
+    });
+
+    it('forgets servers that no longer exist', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        store.setAttached('s', id(1), true);
+        store.setAttached('s', id(2), true);
+        store.prune('s', new Set([id(2)]));
+        expect(store.idsFor('s')).to.deep.equal([id(2)]);
+    });
+
+    it('announces which scope changed', () => {
+        const store = new QaapUserMcpAttachmentStore();
+        const changed: string[] = [];
+        store.onDidChange(scope => changed.push(scope));
+        store.setAttached('a', id(1), true);
+        store.setAttached('a', id(1), true);
+        store.setAttached('a', id(1), false);
+        expect(changed).to.deep.equal(['a', 'a']);
+    });
+});

@@ -49,6 +49,10 @@ import type {
     MobileWorkHubSettingsSidebarOptions,
 } from './mobile-work-hub-sessions-sidebar';
 import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
+import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
+import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
+import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
+import { QaapTenantEgressClient } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
 import { resolveWorkHubAuxPanelForSettingsToggle } from './mobile-projects-execution-surface-tabs-ui';
 import type { QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
@@ -228,6 +232,7 @@ export class MobileWorkHubPreferencesSheet {
     protected embeddedSettingsRenderToken = 0;
     protected embeddedSettingsWidget: Widget | undefined;
     protected mcpServerSummary: MobileWorkHubMcpServerSummary | undefined;
+    protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
     protected settingsSidebarController: MobileWorkHubSessionsSidebar | undefined;
 
     protected readonly resolveWorkHubHost: (() => HTMLElement | undefined) | undefined;
@@ -591,6 +596,8 @@ export class MobileWorkHubPreferencesSheet {
         this.auxPanelSubscription.dispose();
         this.mcpServerSummary?.dispose();
         this.mcpServerSummary = undefined;
+        this.userMcpSection?.dispose();
+        this.userMcpSection = undefined;
         this.hide();
         this.node.remove();
     }
@@ -863,6 +870,17 @@ export class MobileWorkHubPreferencesSheet {
         panel.classList.add('theia-mobile-work-hub-settings-embedded-panel');
         this.customContentHost.replaceChildren(panel);
         if (sectionId === 'mcp') {
+            // The whole panel scrolls: the server list can be taller than the screen (see `.theia-mod-mcp`).
+            panel.classList.add('theia-mod-mcp');
+            // The user's remote servers (the gateway's) come first: states, sign-in, policy and the add form.
+            this.userMcpSection?.dispose();
+            this.userMcpSection = new MobileWorkHubUserMcpSection({
+                service: QaapUserMcpService.shared,
+                connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
+                egress: new QaapTenantEgressClient(),
+            });
+            panel.append(this.userMcpSection.node);
+            void this.userMcpSection.show();
             // Same server list as the composer "+" MCP view, above the upstream widget (add/edit/delete).
             const summary = this.getMcpServerSummary();
             if (summary) {

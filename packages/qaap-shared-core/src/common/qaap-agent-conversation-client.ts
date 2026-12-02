@@ -756,6 +756,8 @@ export interface QaapCreateConversationBody {
     readonly approvalPolicyId?: string;
     readonly toolApprovalRules?: import('./qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules;
     readonly latencyMarks?: Partial<Record<QaapTurnLatencyMark, number>>;
+    /** Registry ids of the user MCP servers the composer attached to the first turn (ids only; see `QAAP_USER_MCP_SERVER_IDS_FIELD`). */
+    readonly userMcpServerIds?: readonly string[];
     /** Defaults to `'auto'` on the server. */
     readonly isolation?: QaapAgentConversationIsolation;
     /** A remote branch name, explicit local ref, or full commit ID for an isolated task. Defaults to the remote HEAD. */
@@ -965,6 +967,8 @@ export interface QaapPostConversationMessageOptions {
     readonly approvalPolicyId?: string;
     readonly toolApprovalRules?: import('./qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules;
     readonly latencyMarks?: Partial<Record<QaapTurnLatencyMark, number>>;
+    /** Registry ids of the user MCP servers the composer attached to this conversation (ids only; see `QAAP_USER_MCP_SERVER_IDS_FIELD`). */
+    readonly userMcpServerIds?: readonly string[];
     /**
      * How to deliver this message if the conversation already has an agent running.
      * Default: `'queue'` (enqueue and process when the agent finishes).
@@ -997,6 +1001,7 @@ export async function postConversationMessage(
             approvalPolicyId: options.approvalPolicyId,
             toolApprovalRules: options.toolApprovalRules,
             latencyMarks: options.latencyMarks,
+            ...(options.userMcpServerIds?.length ? { userMcpServerIds: options.userMcpServerIds } : {}),
             deliveryMode: options.deliveryMode ?? QAAP_DEFAULT_DELIVERY_MODE,
             ...(autoApprove === false ? { autoApprove: false } : autoApprove === true ? { autoApprove: true } : {}),
         }),

@@ -47,6 +47,11 @@ export interface MobileComposerAttachHandlers {
      * empty there. Without this the file upload would throw before any chip is shown.
      */
     readonly uploadTargetDir?: URI;
+    /**
+     * Where this composer keeps its user MCP switches (`QaapUserMcpAttachmentStore` scope): the project before a
+     * conversation exists, the conversation afterwards. Without it the MCP menu offers no per-conversation switches.
+     */
+    readonly userMcpScope?: string;
 }
 
 export interface MobileComposerDeviceAttachServices {

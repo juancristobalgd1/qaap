@@ -82,6 +82,8 @@ export type QaapUserMcpRegistryErrorCode =
     | 'alias-taken'
     | 'invalid-input'
     | 'confirmation-required'
+    /** The URL is well-formed but the gateway refuses to call it (not https, not a public host name). */
+    | 'url-not-allowed'
     | 'not-found';
 
 /** Stable, secret-free error of the registry: callers branch on `code`, never on the message. */
@@ -253,6 +255,29 @@ export class QaapUserMcpRegistry {
             }
             return this.requireServer(connection, owner, id);
         });
+    }
+
+    /**
+     * A free alias for a server called `seed`: its letters and digits, lower-cased, cut to 8 characters, with a
+     * number added when another server already uses it. Never throws for an unusable seed (`mcp` is the fallback).
+     */
+    suggestAlias(ownerLogin: string, seed: string): string {
+        const owner = this.owner(ownerLogin);
+        const base = (typeof seed === 'string' ? seed : '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'mcp';
+        const taken = (alias: string): boolean => !!this.connection().prepare(
+            'SELECT 1 AS present FROM user_mcp_servers WHERE owner = ? AND alias = ?',
+        ).get(owner, alias);
+        if (!taken(base)) {
+            return base;
+        }
+        for (let n = 2; n < 1000; n++) {
+            const suffix = String(n);
+            const candidate = `${base.slice(0, 8 - suffix.length)}${suffix}`;
+            if (!taken(candidate)) {
+                return candidate;
+            }
+        }
+        throw new QaapUserMcpRegistryError('alias-taken', 'No free alias is left for this server name');
     }
 
     /** Deletes every stored OAuth credential of the server (sign out); the server itself stays. Returns how many were removed. */

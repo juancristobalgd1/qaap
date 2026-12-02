@@ -1,0 +1,427 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+
+// Modules below may touch the DOM while loading; it is removed again after the imports.
+const disableImportJSDOM = enableJSDOM();
+
+import { expect } from 'chai';
+import { Emitter } from '@theia/core/lib/common/event';
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
+import type {
+    QaapUserMcpConnectionState,
+    QaapUserMcpConnectResult,
+    QaapUserMcpProbeResult,
+    QaapUserMcpServerView,
+    QaapUserMcpStatus,
+} from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { MobileWorkHubUserMcpSection, MobileWorkHubUserMcpSectionOptions } from './mobile-work-hub-user-mcp-section';
+
+disableImportJSDOM();
+
+const ID = '11111111-2222-4333-8444-555555555555';
+
+const view = (state: QaapUserMcpConnectionState, extra: { status?: Partial<QaapUserMcpStatus>; name?: string; oauth?: boolean; policy?: 'ask' | 'allow' } = {}): QaapUserMcpServerView => ({
+    server: {
+        id: ID, alias: 'fo', name: extra.name ?? 'Fo', transport: 'http', target: 'https://mcp.api.wajo.ai/fo', headerNames: [], envNames: [],
+        ...(extra.oauth === false ? {} : { oauth: { hasClientSecret: false } }),
+        policy: extra.policy ?? 'ask', attachMode: 'conversation', enabled: true, createdAt: 1, updatedAt: 1,
+    },
+    status: { id: ID, state, updatedAt: 1, ...extra.status },
+});
+
+const flush = async (): Promise<void> => {
+    for (let round = 0; round < 5; round++) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+};
+
+describe('MobileWorkHubUserMcpSection', () => {
+
+    useSuiteJSDOM();
+
+    interface Harness {
+        section: MobileWorkHubUserMcpSection;
+        log: string[];
+        opened: Array<{ closed: boolean; location: { href: string }; opener: unknown; close(): void }>;
+        setViews(views: QaapUserMcpServerView[]): void;
+        probeResults: QaapUserMcpProbeResult[];
+        connectResult: { current: QaapUserMcpConnectResult };
+        rowButton(action: string): HTMLButtonElement;
+        buttonsOf(row?: Element): string[];
+    }
+
+    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean } = {}): Harness {
+        let views = initial;
+        const log: string[] = [];
+        const opened: Harness['opened'] = [];
+        const probeResults: QaapUserMcpProbeResult[] = [{ kind: 'oauth', host: 'mcp.example.com' }];
+        const connectResult = { current: { kind: 'connected', status: { id: ID, state: 'connected', updatedAt: 2 } } as QaapUserMcpConnectResult };
+        const changes = new Emitter<void>();
+        const win = {
+            open: (url?: string | URL, target?: string): Window | null => {
+                log.push(`open:${String(url)}:${target}`);
+                if (options.blockPopups) {
+                    return null;
+                }
+                const fake = {
+                    closed: false,
+                    opener: 'app',
+                    location: { href: String(url) },
+                    close: (): void => { fake.closed = true; },
+                };
+                opened.push(fake);
+                return fake as unknown as Window;
+            },
+        };
+        const client = {
+            connect: async (id: string): Promise<QaapUserMcpConnectResult> => { log.push(`connect:${id}`); return connectResult.current; },
+            disconnect: async (id: string, disconnectOptions?: { signOut?: boolean }): Promise<QaapUserMcpStatus> => {
+                log.push(`disconnect:${id}:${disconnectOptions?.signOut === true}`);
+                return { id, state: 'disconnected', updatedAt: 3 };
+            },
+            remove: async (id: string): Promise<boolean> => { log.push(`remove:${id}`); return true; },
+            update: async (id: string, patch: unknown): Promise<never> => { log.push(`update:${id}:${JSON.stringify(patch)}`); return {} as never; },
+            create: async (request: unknown): Promise<{ id: string }> => { log.push(`create:${JSON.stringify(request)}`); return { id: ID }; },
+            probe: async (url: string): Promise<QaapUserMcpProbeResult> => {
+                log.push(`probe:${url}`);
+                return probeResults.length > 1 ? probeResults.shift()! : probeResults[0];
+            },
+        };
+        const service = {
+            client: client as never,
+            getViews: () => views,
+            isLoaded: () => options.loaded !== false,
+            hasLoadFailed: () => options.loadFailed === true,
+            ensureReady: async () => undefined,
+            refresh: async () => { log.push('refresh'); },
+            retainLive: () => Disposable.NULL,
+            onDidChange: changes.event,
+        };
+        const sectionOptions: MobileWorkHubUserMcpSectionOptions = {
+            service,
+            connectFlow: new QaapUserMcpConnectFlow(client, win),
+            egress: { add: async (host: string, source?: string) => { log.push(`egress:${host}:${source}`); return {} as never; } },
+        };
+        const section = new MobileWorkHubUserMcpSection(sectionOptions);
+        document.body.append(section.node);
+        section.render();
+        return {
+            section, log, opened, probeResults, connectResult,
+            setViews: next => { views = next; section.render(); },
+            rowButton: action => {
+                const button = section.node.querySelector<HTMLButtonElement>(`.qaap-user-mcp-list button[data-action="${action}"]`);
+                if (!button) {
+                    throw new Error(`No ${action} button`);
+                }
+                return button;
+            },
+            buttonsOf: row => Array.from((row ?? section.node.querySelector('.qaap-user-mcp-row'))!.querySelectorAll<HTMLButtonElement>('button[data-action]')).map(button => button.dataset.action!),
+        };
+    }
+
+    afterEach(() => {
+        document.body.replaceChildren();
+    });
+
+    describe('render per state', () => {
+        const cases: Array<[QaapUserMcpConnectionState, QaapUserMcpServerView, string, string[]]> = [
+            ['connected', view('connected', { status: { toolCount: 3 } }), 'Connected', ['disconnect', 'sign-out', 'remove']],
+            ['needs-sign-in', view('needs-sign-in'), 'Needs sign-in', ['connect', 'sign-out', 'remove']],
+            ['error', view('error', { status: { detail: 'The server answered 500' } }), 'Error', ['connect', 'sign-out', 'remove']],
+            ['egress-blocked', view('egress-blocked', { status: { detail: 'egress-blocked:mcp.api.wajo.ai', blockedHost: 'mcp.api.wajo.ai' } }), 'Egress blocked', ['allow-host', 'remove']],
+            ['needs-attention', view('needs-attention', { status: { detail: 'secrets-unreadable' } }), 'Needs attention', ['remove']],
+            ['disconnected', view('disconnected'), 'Not connected', ['connect', 'sign-out', 'remove']],
+            ['disabled', view('disabled'), 'Off', ['remove']],
+        ];
+        for (const [state, serverView, label, buttons] of cases) {
+            it(`${state}: badge "${label}" and buttons ${buttons.join(', ')}`, () => {
+                const harness = createHarness([serverView]);
+                const row = harness.section.node.querySelector('.qaap-user-mcp-row')!;
+                expect(row.getAttribute('data-state')).to.equal(state);
+                expect(row.querySelector('.qaap-user-mcp-badge')!.textContent).to.equal(label);
+                expect(row.querySelector('.qaap-user-mcp-name')!.textContent).to.equal('Fo');
+                expect(row.querySelector('.qaap-user-mcp-host')!.textContent).to.equal('mcp.api.wajo.ai');
+                expect(harness.buttonsOf(row)).to.deep.equal(buttons);
+            });
+        }
+
+        it('needs attention says why in words and offers no Connect', () => {
+            const harness = createHarness([view('needs-attention', { status: { detail: 'secrets-unreadable' } })]);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('credentials can no longer be read');
+            expect(harness.section.node.querySelector('button[data-action="connect"]')).to.equal(null);
+        });
+
+        it('shows a skeleton while loading, and says so when the gateway is not available', () => {
+            expect(createHarness([], { loaded: false }).section.node.querySelector('.q-skeleton')).to.not.equal(null);
+            document.body.replaceChildren();
+            expect(createHarness([], { loadFailed: true }).section.node.querySelector('.q-empty')!.textContent).to.include('not available');
+            document.body.replaceChildren();
+            expect(createHarness([]).section.node.querySelector('.q-empty')!.textContent).to.include('No remote servers yet');
+        });
+
+        it('inserts what a server says as text, never as markup', () => {
+            const harness = createHarness([view('error', { name: '<img src=x onerror=alert(1)>', status: { detail: '<script>alert(2)</script> boom' } })]);
+            const row = harness.section.node.querySelector('.qaap-user-mcp-row')!;
+            expect(row.querySelector('img')).to.equal(null);
+            expect(row.querySelector('script')).to.equal(null);
+            expect(row.querySelector('.qaap-user-mcp-name')!.textContent).to.equal('<img src=x onerror=alert(1)>');
+            expect(row.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('<script>alert(2)</script>');
+        });
+
+        it('shows the policy of the server', () => {
+            const harness = createHarness([view('connected', { policy: 'allow' })]);
+            const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-policy-select')!;
+            expect(select.value).to.equal('allow');
+        });
+    });
+
+    describe('Connect', () => {
+        it('opens the sign-in window inside the click, before the gateway answers, then points it at the page', async () => {
+            const harness = createHarness([view('needs-sign-in')]);
+            harness.connectResult.current = {
+                kind: 'authorization', authorizationUrl: 'https://auth.example.com/authorize?state=abc', expiresAt: 10,
+                status: { id: ID, state: 'connecting', detail: 'awaiting-sign-in', updatedAt: 2 },
+            };
+
+            harness.rowButton('connect').click();
+            // Still inside the click's turn: the window exists, the gateway has not been awaited.
+            expect(harness.log).to.deep.equal(['open:about:blank:_blank']);
+            expect(harness.opened).to.have.length(1);
+            expect(harness.opened[0].location.href).to.equal('about:blank');
+
+            await flush();
+            expect(harness.log.slice(0, 2)).to.deep.equal(['open:about:blank:_blank', `connect:${ID}`]);
+            expect(harness.opened[0].location.href).to.equal('https://auth.example.com/authorize?state=abc');
+            expect(harness.opened[0].opener).to.equal(undefined);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.include('Finish signing in');
+        });
+
+        it('shows a link when the browser blocks the window, with rel=noopener', async () => {
+            const harness = createHarness([view('needs-sign-in')], { blockPopups: true });
+            harness.connectResult.current = {
+                kind: 'authorization', authorizationUrl: 'https://auth.example.com/authorize', expiresAt: 10,
+                status: { id: ID, state: 'connecting', updatedAt: 2 },
+            };
+
+            harness.rowButton('connect').click();
+            await flush();
+
+            const link = harness.section.node.querySelector<HTMLAnchorElement>('.qaap-user-mcp-notice-link')!;
+            expect(link.getAttribute('href')).to.equal('https://auth.example.com/authorize');
+            expect(link.rel).to.equal('noopener noreferrer');
+            expect(link.target).to.equal('_blank');
+        });
+
+        it('never links to a sign-in URL that is not https', async () => {
+            const harness = createHarness([view('needs-sign-in')], { blockPopups: true });
+            harness.connectResult.current = {
+                kind: 'authorization', authorizationUrl: 'javascript:alert(1)', expiresAt: 10,
+                status: { id: ID, state: 'connecting', updatedAt: 2 },
+            };
+            harness.rowButton('connect').click();
+            await flush();
+            expect(harness.section.node.querySelector('a')).to.equal(null);
+        });
+    });
+
+    describe('egress', () => {
+        it('asks before allowing the host, then allows it and connects inside the same click', async () => {
+            const harness = createHarness([view('egress-blocked', { status: { detail: 'egress-blocked:mcp.api.wajo.ai', blockedHost: 'mcp.api.wajo.ai' } })]);
+            harness.connectResult.current = {
+                kind: 'authorization', authorizationUrl: 'https://mcp.api.wajo.ai/authorize', expiresAt: 10,
+                status: { id: ID, state: 'connecting', updatedAt: 2 },
+            };
+
+            harness.rowButton('allow-host').click();
+            expect(harness.log).to.deep.equal([]);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-prompt-text')!.textContent).to.equal('Allow your workspace to reach mcp.api.wajo.ai?');
+
+            harness.rowButton('confirm').click();
+            // Inside the click: the window first, then the allow request; the gateway has not been asked yet.
+            expect(harness.log).to.deep.equal(['open:about:blank:_blank', 'egress:mcp.api.wajo.ai:user-mcp']);
+            await flush();
+            expect(harness.log.slice(0, 3)).to.deep.equal(['open:about:blank:_blank', 'egress:mcp.api.wajo.ai:user-mcp', `connect:${ID}`]);
+        });
+
+        it('says when the REMOTE SERVER asked for the host', () => {
+            const harness = createHarness([view('egress-blocked', { status: { blockedHost: 'auth.other.example', blockedHostAdvertised: true } })]);
+            harness.rowButton('allow-host').click();
+            const text = harness.section.node.querySelector('.qaap-user-mcp-prompt-text')!.textContent!;
+            expect(text).to.include('auth.other.example');
+            expect(text).to.include('The server asked for this host');
+            expect(text).to.include('whole workspace');
+        });
+
+        it('allows nothing when the person cancels', async () => {
+            const harness = createHarness([view('egress-blocked', { status: { blockedHost: 'mcp.api.wajo.ai' } })]);
+            harness.rowButton('allow-host').click();
+            harness.rowButton('cancel').click();
+            await flush();
+            expect(harness.log.filter(entry => entry.startsWith('egress'))).to.deep.equal([]);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-prompt')).to.equal(null);
+        });
+    });
+
+    describe('other row actions', () => {
+        it('Disconnect and Sign out call the gateway; Sign out and Remove ask first', async () => {
+            const harness = createHarness([view('connected')]);
+            harness.rowButton('disconnect').click();
+            await flush();
+            expect(harness.log).to.include(`disconnect:${ID}:false`);
+
+            harness.rowButton('sign-out').click();
+            expect(harness.log.filter(entry => entry.startsWith('disconnect'))).to.have.length(1);
+            harness.rowButton('confirm').click();
+            await flush();
+            expect(harness.log).to.include(`disconnect:${ID}:true`);
+
+            harness.rowButton('remove').click();
+            expect(harness.log.some(entry => entry.startsWith('remove'))).to.equal(false);
+            harness.rowButton('confirm').click();
+            await flush();
+            expect(harness.log).to.include(`remove:${ID}`);
+        });
+
+        it('changing the tool policy updates the server', async () => {
+            const harness = createHarness([view('connected')]);
+            const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-policy-select')!;
+            select.value = 'allow';
+            select.dispatchEvent(new window.Event('change'));
+            await flush();
+            expect(harness.log).to.include(`update:${ID}:{"policy":"allow"}`);
+        });
+
+        it('shows the failure of an action under the row', async () => {
+            const harness = createHarness([view('connected')]);
+            (harness.section as unknown as { options: MobileWorkHubUserMcpSectionOptions }).options.service.client.disconnect = async () => { throw new Error('Cross-site request refused.'); };
+            harness.rowButton('disconnect').click();
+            await flush();
+            expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.equal('Cross-site request refused.');
+        });
+    });
+
+    describe('add server', () => {
+        const fill = (harness: Harness, values: { name?: string; url?: string; headerName?: string; headerValue?: string }): void => {
+            const set = (selector: string, value: string | undefined): void => {
+                if (value !== undefined) {
+                    harness.section.node.querySelector<HTMLInputElement>(selector)!.value = value;
+                }
+            };
+            set('.qaap-user-mcp-name-input', values.name);
+            set('.qaap-user-mcp-url-input', values.url);
+            set('.qaap-user-mcp-header-name-input', values.headerName);
+            set('.qaap-user-mcp-header-value-input', values.headerValue);
+        };
+        const submit = async (harness: Harness): Promise<void> => {
+            harness.section.node.querySelector<HTMLFormElement>('.qaap-user-mcp-form')!.dispatchEvent(new window.Event('submit', { cancelable: true }));
+            await flush();
+        };
+        const status = (harness: Harness): string => harness.section.node.querySelector('.qaap-user-mcp-form-status')!.textContent ?? '';
+
+        it('opens from the Add server button', () => {
+            const harness = createHarness([]);
+            const form = harness.section.node.querySelector<HTMLFormElement>('.qaap-user-mcp-form')!;
+            expect(form.hidden).to.equal(true);
+            harness.section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-add')!.click();
+            expect(form.hidden).to.equal(false);
+        });
+
+        it('refuses an address that is not https, or has credentials, before asking the backend anything', async () => {
+            const harness = createHarness([]);
+            for (const url of ['http://mcp.example.com/mcp', 'ftp://mcp.example.com', 'mcp.example.com', 'https://user:pw@mcp.example.com/mcp', 'javascript:alert(1)']) {
+                fill(harness, { name: 'X', url });
+                await submit(harness);
+                expect(status(harness), url).to.not.equal('');
+            }
+            expect(harness.log).to.deep.equal([]);
+        });
+
+        it('needs a name, and both header fields or neither', async () => {
+            const harness = createHarness([]);
+            fill(harness, { name: ' ', url: 'https://mcp.example.com/mcp' });
+            await submit(harness);
+            expect(status(harness)).to.include('name');
+            fill(harness, { name: 'X', url: 'https://mcp.example.com/mcp', headerName: 'Authorization', headerValue: '' });
+            await submit(harness);
+            expect(status(harness)).to.include('both the header name');
+            expect(harness.log).to.deep.equal([]);
+        });
+
+        it('detects OAuth from a 401 probe and creates the server with OAuth', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'oauth', host: 'mcp.example.com' };
+            fill(harness, { name: 'Example', url: 'https://mcp.example.com/mcp' });
+            await submit(harness);
+            expect(harness.log.slice(0, 2)).to.deep.equal([
+                'probe:https://mcp.example.com/mcp',
+                'create:{"name":"Example","url":"https://mcp.example.com/mcp","oauth":true,"policy":"ask"}',
+            ]);
+            expect(harness.section.node.querySelector<HTMLFormElement>('.qaap-user-mcp-form')!.hidden).to.equal(true);
+        });
+
+        it('treats a 401 as an API-key server when the person supplied a header, and never sends OAuth then', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'oauth', host: 'mcp.example.com' };
+            fill(harness, { name: 'Keyed', url: 'https://mcp.example.com/mcp', headerName: 'X-Api-Key', headerValue: 'k-123' });
+            await submit(harness);
+            const create = harness.log.find(entry => entry.startsWith('create:'))!;
+            expect(JSON.parse(create.slice('create:'.length))).to.deep.equal({
+                name: 'Keyed', url: 'https://mcp.example.com/mcp', headers: { 'X-Api-Key': 'k-123' }, policy: 'ask',
+            });
+        });
+
+        it('creates an open server without OAuth', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'open', host: 'mcp.example.com' };
+            fill(harness, { name: 'Open', url: 'https://mcp.example.com/mcp' });
+            await submit(harness);
+            expect(harness.log.find(entry => entry.startsWith('create:'))).to.equal('create:{"name":"Open","url":"https://mcp.example.com/mcp","policy":"ask"}');
+        });
+
+        it('asks "Allow your workspace to reach <host>?" when the proxy refuses, allows it on yes and probes again', async () => {
+            const harness = createHarness([]);
+            harness.probeResults.splice(0, harness.probeResults.length, { kind: 'egress-blocked', host: 'mcp.example.com' }, { kind: 'oauth', host: 'mcp.example.com' });
+            fill(harness, { name: 'Example', url: 'https://mcp.example.com/mcp' });
+            const submitting = submit(harness);
+            await flush();
+
+            expect(status(harness)).to.include('Allow your workspace to reach mcp.example.com?');
+            expect(harness.log.some(entry => entry.startsWith('egress'))).to.equal(false);
+            harness.section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-form button[data-action="allow-host"]')!.click();
+            await submitting;
+            await flush();
+
+            expect(harness.log).to.include('egress:mcp.example.com:user-mcp');
+            expect(harness.log.filter(entry => entry.startsWith('probe'))).to.have.length(2);
+            expect(harness.log.some(entry => entry.startsWith('create:'))).to.equal(true);
+        });
+
+        it('does not add the server, nor allow anything, when the person declines the host', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'egress-blocked', host: 'mcp.example.com' };
+            fill(harness, { name: 'Example', url: 'https://mcp.example.com/mcp' });
+            const submitting = submit(harness);
+            await flush();
+            harness.section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-form button[data-action="cancel"]')!.click();
+            await submitting;
+            await flush();
+            expect(harness.log.some(entry => entry.startsWith('egress') || entry.startsWith('create'))).to.equal(false);
+            expect(status(harness)).to.include('not allowed');
+        });
+
+        it('reports a server that did not answer as an MCP server, without creating it', async () => {
+            const harness = createHarness([]);
+            harness.probeResults[0] = { kind: 'unreachable', host: 'mcp.example.com', detail: 'http-404' };
+            fill(harness, { name: 'Example', url: 'https://mcp.example.com/mcp' });
+            await submit(harness);
+            expect(status(harness)).to.include('did not answer');
+            expect(harness.log.some(entry => entry.startsWith('create'))).to.equal(false);
+        });
+    });
+});

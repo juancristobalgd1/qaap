@@ -49,6 +49,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { MobileProjectsTranscriptMessagesUi } from './mobile-projects-transcript-messages-ui';
 import type { MobileProjectsTranscriptLiveUi } from './mobile-projects-transcript-live-ui';
 import type { MobileProjectsTranscriptHeaderUi } from './mobile-projects-transcript-header-ui';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 
 const OPTIMISTIC_CONTEXT_COMPACTION_THRESHOLD_RATIO = 0.35;
 const OPTIMISTIC_CONTEXT_COMPACTION_ABSOLUTE_TOKENS = 25_000;
@@ -519,6 +520,7 @@ export class MobileProjectsTranscriptSubmitUi {
                     this.host.transcriptComposerToolApprovalRules,
                 ),
                 latencyMarks: this.host.conversations?.getSubmitLatencyMarks(summary.id),
+                userMcpServerIds: QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.conversationScope(summary.id)),
                 deliveryMode: options.deliveryMode ?? (options.parallel ? 'parallel' : undefined),
             });
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_end');

@@ -1,0 +1,216 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+
+// Modules below may touch the DOM while loading; it is removed again after the imports.
+const disableImportJSDOM = enableJSDOM();
+
+import { expect } from 'chai';
+import { Emitter } from '@theia/core/lib/common/event';
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
+import type { QaapUserMcpConnectionState, QaapUserMcpServerView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { renderMobileMcpAttachView } from './qaap-mobile-mcp-attach-menu';
+import {
+    filterUserMcpViews,
+    MobileUserMcpAttachContext,
+    renderMobileUserMcpAttachSection,
+} from './qaap-mobile-user-mcp-attach-section';
+
+disableImportJSDOM();
+
+const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const SCOPE = QaapUserMcpAttachmentStore.conversationScope('c1');
+
+const view = (n: number, state: QaapUserMcpConnectionState, name = `Server ${n}`, target = `https://mcp${n}.example.com/mcp`): QaapUserMcpServerView => ({
+    server: {
+        id: id(n), alias: `s${n}`, name, transport: 'http', target, headerNames: [], envNames: [],
+        policy: 'ask', attachMode: 'conversation', enabled: true, createdAt: n, updatedAt: n,
+    },
+    status: { id: id(n), state, updatedAt: 1 },
+});
+
+const flush = async (): Promise<void> => {
+    for (let round = 0; round < 4; round++) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+};
+
+describe('composer MCP menu: user MCP servers', () => {
+
+    useSuiteJSDOM();
+
+    function context(views: QaapUserMcpServerView[]): MobileUserMcpAttachContext & { store: QaapUserMcpAttachmentStore; started: string[]; changes: Emitter<void> } {
+        const store = new QaapUserMcpAttachmentStore();
+        const started: string[] = [];
+        const changes = new Emitter<void>();
+        return {
+            store,
+            started,
+            changes,
+            service: {
+                getViews: () => views,
+                ensureReady: async () => undefined,
+                refresh: async () => undefined,
+                retainLive: () => Disposable.NULL,
+                onDidChange: changes.event,
+            },
+            attachments: store,
+            connectFlow: { start: async (serverId: string) => { started.push(serverId); return { kind: 'opened', status: views[0].status, expiresAt: 1 }; } },
+            scope: SCOPE,
+        };
+    }
+
+    const render = (views: QaapUserMcpServerView[], ctx: MobileUserMcpAttachContext): HTMLElement => {
+        const container = document.createElement('div');
+        const paint = (): void => {
+            container.replaceChildren();
+            renderMobileUserMcpAttachSection(container, filterUserMcpViews(views, ''), ctx, paint);
+        };
+        paint();
+        document.body.append(container);
+        return container;
+    };
+
+    afterEach(() => {
+        document.body.replaceChildren();
+    });
+
+    it('lists the servers under "Remote servers" with their state', () => {
+        const ctx = context([view(1, 'connected'), view(2, 'error'), view(3, 'egress-blocked')]);
+        const container = render([view(1, 'connected'), view(2, 'error'), view(3, 'egress-blocked')], ctx);
+        expect(container.querySelector('.theia-mobile-mcp-attach-section-title')!.textContent).to.equal('Remote servers');
+        const rows = Array.from(container.querySelectorAll('.theia-mobile-mcp-attach-remote-row'));
+        expect(rows.map(row => row.querySelector('.theia-mobile-mcp-attach-server-name')!.textContent)).to.deep.equal(['Server 1', 'Server 2', 'Server 3']);
+        expect(rows.map(row => row.querySelector('.theia-mobile-mcp-attach-server-hint')!.textContent)).to.deep.equal(['Connected', 'Error', 'Egress blocked']);
+    });
+
+    it('the switch attaches the server to this conversation and survives a repaint', () => {
+        const views = [view(1, 'connected')];
+        const ctx = context(views);
+        const container = render(views, ctx);
+        const toggle = container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        expect(toggle.getAttribute('aria-checked')).to.equal('false');
+
+        toggle.click();
+
+        expect(ctx.store.idsFor(SCOPE)).to.deep.equal([id(1)]);
+        const repainted = container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        expect(repainted.getAttribute('aria-checked')).to.equal('true');
+        repainted.click();
+        expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
+    });
+
+    it('another conversation does not see the switch', () => {
+        const views = [view(1, 'connected')];
+        const ctx = context(views);
+        ctx.store.setAttached(QaapUserMcpAttachmentStore.conversationScope('other'), id(1), true);
+        const container = render(views, ctx);
+        expect(container.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('false');
+    });
+
+    it('a server that is blocked, in error or in need of attention cannot be switched on', () => {
+        const views = [view(1, 'error'), view(2, 'egress-blocked'), view(3, 'needs-attention'), view(4, 'disabled')];
+        const container = render(views, context(views));
+        for (const toggle of Array.from(container.querySelectorAll<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle'))) {
+            expect(toggle.disabled).to.equal(true);
+        }
+    });
+
+    it('but an attached server can always be switched off, whatever its state', () => {
+        const views = [view(1, 'error')];
+        const ctx = context(views);
+        ctx.store.setAttached(SCOPE, id(1), true);
+        const toggle = render(views, ctx).querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        expect(toggle.disabled).to.equal(false);
+        toggle.click();
+        expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
+    });
+
+    it('a server that needs a sign-in offers Sign in instead of the switch; the click reaches the gateway', async () => {
+        const views = [view(1, 'needs-sign-in')];
+        const ctx = context(views);
+        const container = render(views, ctx);
+        expect(container.querySelector('.theia-mobile-mcp-attach-toggle')).to.equal(null);
+
+        const button = container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-signin')!;
+        expect(button.textContent).to.equal('Sign in');
+        button.click();
+        // Synchronous: the flow is started inside the click so it can reserve the window.
+        expect(ctx.started).to.deep.equal([id(1)]);
+        await flush();
+    });
+
+    it('inserts server names as text, never as markup', () => {
+        const views = [view(1, 'connected', '<img src=x onerror=alert(1)>')];
+        const container = render(views, context(views));
+        expect(container.querySelector('img')).to.equal(null);
+        expect(container.querySelector('.theia-mobile-mcp-attach-server-name')!.textContent).to.equal('<img src=x onerror=alert(1)>');
+    });
+
+    it('filters by name or host', () => {
+        const views = [view(1, 'connected', 'Fo', 'https://mcp.api.wajo.ai/fo'), view(2, 'connected', 'Linear', 'https://mcp.linear.app/mcp')];
+        expect(filterUserMcpViews(views, 'wajo').map(item => item.server.name)).to.deep.equal(['Fo']);
+        expect(filterUserMcpViews(views, 'LINEAR').map(item => item.server.name)).to.deep.equal(['Linear']);
+        expect(filterUserMcpViews(views, '  ')).to.have.length(2);
+    });
+
+    it('renders nothing when there are no remote servers', () => {
+        const container = render([], context([]));
+        expect(container.children).to.have.length(0);
+    });
+
+    describe('inside the MCP menu', () => {
+        it('shows the remote servers above the preference servers, and the empty text only when both are empty', async () => {
+            const views = [view(1, 'connected')];
+            const ctx = context(views);
+            const menuBody = document.createElement('div');
+            document.body.append(menuBody);
+            renderMobileMcpAttachView({
+                menuBody,
+                mcpOptions: { preferenceService: { get: () => ({}) } as never, userMcp: ctx },
+                onBack: () => undefined,
+                onCloseMenu: () => undefined,
+            });
+            await flush();
+
+            expect(menuBody.querySelector('.theia-mobile-mcp-attach-remote-row')).to.not.equal(null);
+            expect(menuBody.querySelector('.theia-mobile-projects-sticky-composer-attach-menu-empty')).to.equal(null);
+            expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
+        });
+
+        it('says there are no servers when neither the gateway nor the preference has one', async () => {
+            const ctx = context([]);
+            const menuBody = document.createElement('div');
+            document.body.append(menuBody);
+            renderMobileMcpAttachView({
+                menuBody,
+                mcpOptions: { preferenceService: { get: () => ({}) } as never, userMcp: ctx },
+                onBack: () => undefined,
+                onCloseMenu: () => undefined,
+            });
+            await flush();
+            expect(menuBody.querySelector('.theia-mobile-projects-sticky-composer-attach-menu-empty')!.textContent).to.equal('No MCP servers configured yet.');
+        });
+
+        it('forgets switches of servers that were removed', async () => {
+            const ctx = context([view(1, 'connected')]);
+            ctx.store.setAttached(SCOPE, id(1), true);
+            ctx.store.setAttached(SCOPE, id(9), true);
+            const menuBody = document.createElement('div');
+            document.body.append(menuBody);
+            renderMobileMcpAttachView({
+                menuBody,
+                mcpOptions: { preferenceService: { get: () => ({}) } as never, userMcp: ctx },
+                onBack: () => undefined,
+                onCloseMenu: () => undefined,
+            });
+            await flush();
+            expect(ctx.store.idsFor(SCOPE)).to.deep.equal([id(1)]);
+        });
+    });
+});
