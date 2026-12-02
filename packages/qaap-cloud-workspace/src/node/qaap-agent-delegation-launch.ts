@@ -711,6 +711,21 @@ export function qaapOpencodeDelegationRefusal(toolsets: readonly QaapAgentMcpToo
 }
 
 /**
+ * The toolsets OpenCode can carry this turn: all of them next to a loaded gate plugin; without it, only the user's MCP
+ * tools (their endpoint makes the approval decision itself), with delegation and preview dropped instead of taking the
+ * user's tools down with them. `undefined` when nothing is left to wire (see {@link qaapOpencodeDelegationRefusal}).
+ */
+export function qaapOpencodeToolsetsForGatePlugin(
+    toolsets: readonly QaapAgentMcpToolset[] | undefined,
+    gatePluginSeeded: boolean,
+): readonly QaapAgentMcpToolset[] | undefined | 'all' {
+    if (gatePluginSeeded) {
+        return 'all';
+    }
+    return toolsets?.includes('user') ? ['user'] : undefined;
+}
+
+/**
  * Appends the delegation flags to a Claude-style command. `--mcp-config` takes a variadic list, so it goes
  * LAST (after the prompt argument, if any) where it cannot swallow a positional argument. `mcpConfigFile` is a
  * path: the config itself (with the token) never appears on the command line.

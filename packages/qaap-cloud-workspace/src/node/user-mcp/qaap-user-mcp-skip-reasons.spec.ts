@@ -15,7 +15,7 @@ import type { QaapAgentTask } from '../../common/qaap-agent-task';
 import { QAAP_USER_MCP_AGENT_TOOLS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { opencodeGatePluginSeeded } from '../qaap-tool-gate-opencode-adapter';
 import { QAAP_OPENCODE_GATE_PROBE } from '../qaap-tool-gate-opencode-probe';
-import { applyQaapOpencodeDelegation, qaapOpencodeDelegationRefusal } from '../qaap-agent-delegation-launch';
+import { applyQaapOpencodeDelegation, qaapOpencodeDelegationRefusal, qaapOpencodeToolsetsForGatePlugin } from '../qaap-agent-delegation-launch';
 import { QaapAgentTaskRunner } from '../qaap-agent-task-runner';
 import { QaapToolGateTokenService } from '../qaap-tool-gate-token-service';
 import type { QaapUserMcpAgentService } from './qaap-user-mcp-agent-service';
@@ -209,6 +209,16 @@ describe('turns that lose the user MCP toolset say why', () => {
                 expect(qaapOpencodeDelegationRefusal(toolsets, true), JSON.stringify(toolsets)).to.equal(undefined);
             }
             expect(qaapOpencodeDelegationRefusal(['user'], false)).to.equal(undefined);
+        });
+
+        it('without the plugin keeps the user tools of a mixed turn and drops delegation and preview (production: delegation on)', () => {
+            expect(qaapOpencodeToolsetsForGatePlugin(['delegate', 'preview', 'user'], false)).to.deep.equal(['user']);
+            expect(qaapOpencodeToolsetsForGatePlugin(['delegate', 'user'], false)).to.deep.equal(['user']);
+            expect(qaapOpencodeToolsetsForGatePlugin(['user'], false)).to.deep.equal(['user']);
+            expect(qaapOpencodeToolsetsForGatePlugin(['delegate', 'preview'], false)).to.equal(undefined);
+            expect(qaapOpencodeToolsetsForGatePlugin(undefined, false)).to.equal(undefined);
+            expect(qaapOpencodeToolsetsForGatePlugin(['delegate', 'preview', 'user'], true)).to.equal('all');
+            expect(qaapOpencodeToolsetsForGatePlugin(undefined, true)).to.equal('all');
         });
 
         it('with the plugin loaded the turn is wired as before (plugin seeded)', () => {

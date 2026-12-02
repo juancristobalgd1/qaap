@@ -47,7 +47,7 @@ import {
     buildQaapDelegationMcpConfig,
     currentQaapDelegationMcpConfigOptions,
     buildQaapAgentMcpGuidance,
-    qaapOpencodeDelegationRefusal,
+    qaapOpencodeToolsetsForGatePlugin,
     releaseQaapDelegationMcpConfigFile,
     resolveQaapDelegationPlacement,
     writeQaapDelegationMcpConfigFile,
@@ -871,14 +871,20 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     // Delegation and preview only next to the armed gate plugin: without it OpenCode's own rules refuse the tools
                     // anyway. A turn that carries ONLY the user's MCP tools does not need it: their endpoint makes the one approval
                     // decision itself, so a failed plugin probe must not take them away.
-                    const opencodeRefusal = qaapOpencodeDelegationRefusal(delegation.toolsets, opencodeGatePluginSeeded(childEnv));
-                    if (opencodeRefusal) {
+                    // Without the plugin, a turn that also carries delegation or preview keeps only the user's tools.
+                    const opencodeToolsets = qaapOpencodeToolsetsForGatePlugin(delegation.toolsets, opencodeGatePluginSeeded(childEnv));
+                    if (opencodeToolsets === undefined) {
                         delegation = undefined;
-                        delegationDropReason = opencodeRefusal;
-                    } else if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
-                        // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
-                        delegation = undefined;
-                        delegationDropReason = 'opencode-token-file-failed';
+                        delegationDropReason = 'opencode-gate-plugin-not-loaded';
+                    } else {
+                        if (opencodeToolsets !== 'all') {
+                            delegation = { ...delegation, toolsets: opencodeToolsets };
+                        }
+                        if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
+                            // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
+                            delegation = undefined;
+                            delegationDropReason = 'opencode-token-file-failed';
+                        }
                     }
                 } else if (delegation?.transport === 'acp-stdio' && delegationPlacement) {
                     // ACP harness through the bridge: the shim goes in session/new; the token in its own 0600 file, and the
