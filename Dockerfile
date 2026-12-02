@@ -117,6 +117,8 @@ RUN mkdir /app-out \
 # in /usr/local, ahead of the distro git on PATH. The source tarball is checked against the sha256 that
 # kernel.org publishes in https://mirrors.edge.kernel.org/pub/software/scm/git/sha256sums.asc; bump both together.
 # (The code also has a fallback for an older git: qaap-git-tree-merger.ts.)
+# NO_OPENSSL: git then uses its own SHA-1 (sha1dc) and SHA-256; OpenSSL would only serve imap-send, and the
+# slim base has no libssl headers. HTTPS still goes through libcurl (gnutls).
 FROM node:22.23.3-bookworm-slim@sha256:1b3abbc0bf2421c8733f58c6fd7bbb961a960f37e05ed7369eccd1fbb0edcc84 AS git-build
 ARG GIT_VERSION=2.56.1
 ARG GIT_SHA256=f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
@@ -127,8 +129,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -fsSL -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
     && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/git.tar.xz -C /tmp \
-    && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 \
-    && make -C "/tmp/git-${GIT_VERSION}" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 DESTDIR=/opt/git-install install \
+    && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 NO_OPENSSL=1 \
+    && make -C "/tmp/git-${GIT_VERSION}" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 NO_OPENSSL=1 DESTDIR=/opt/git-install install \
     && echo "${GIT_VERSION}" > /opt/git-install/usr/local/share/qaap-git-version \
     && /opt/git-install/usr/local/bin/git --version
 
