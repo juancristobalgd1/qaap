@@ -110,6 +110,28 @@ RUN mkdir /app-out \
         -cf - . \
     | tar -C /app-out -xf -
 
+# --- git >= 2.40 --------------------------------------------------------------
+# The task pull request and plan fan-out services merge trees with `git merge-tree --write-tree --merge-base`,
+# which needs git 2.40. Debian bookworm ships 2.39.5 and bookworm-backports does not carry git, so the runtime
+# gets a pinned upstream release built here, on the runtime's own base (same glibc and libcurl), and installed
+# in /usr/local, ahead of the distro git on PATH. The source tarball is checked against the sha256 that
+# kernel.org publishes in https://mirrors.edge.kernel.org/pub/software/scm/git/sha256sums.asc; bump both together.
+# (The code also has a fallback for an older git: qaap-git-tree-merger.ts.)
+FROM node:22.23.3-bookworm-slim@sha256:1b3abbc0bf2421c8733f58c6fd7bbb961a960f37e05ed7369eccd1fbb0edcc84 AS git-build
+ARG GIT_VERSION=2.56.1
+ARG GIT_SHA256=f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential ca-certificates curl xz-utils perl \
+        libcurl4-gnutls-dev libexpat1-dev zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+    && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
+    && tar -xJf /tmp/git.tar.xz -C /tmp \
+    && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 \
+    && make -C "/tmp/git-${GIT_VERSION}" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 DESTDIR=/opt/git-install install \
+    && echo "${GIT_VERSION}" > /opt/git-install/usr/local/share/qaap-git-version \
+    && /opt/git-install/usr/local/bin/git --version
+
 # --- Runtime -----------------------------------------------------------------
 # Python 3.12.15 (slim bookworm), multi-arch index digest.
 FROM python:3.12.15-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 AS python-runtime
@@ -190,6 +212,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && gemini --version \
     && python3 -c "import tarfile; assert hasattr(tarfile, 'data_filter')"
 RUN setpriv --version >/dev/null && setfacl --version >/dev/null
+
+# git from the git-build stage shadows the distro's 2.39 (/usr/bin/git stays for its package dependencies). Fail the
+# build if it is not the one on PATH or lacks `merge-tree --merge-base`: a worker that cannot build the task branch
+# must never reach a VPS (the task pull request would silently never open).
+COPY --from=git-build /opt/git-install/ /
+RUN test "$(command -v git)" = /usr/local/bin/git \
+    && test "$(git --version)" = "git version $(cat /usr/local/share/qaap-git-version)" \
+    && { git merge-tree -h 2>&1 || true; } | grep -q 'merge-base'
 
 # Fetch and verify the reviewed commit itself, rather than using its SHA only as a cache key.
 ARG CACHE_BUST=unpinned
