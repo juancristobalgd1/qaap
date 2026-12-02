@@ -185,7 +185,11 @@ headers `X-MCP-Readonly: true` and `X-MCP-Lockdown: true`.
   token, the endpoint refusal is reported as a policy or OAuth-app restriction, not as a sign-in prompt.
   `/user` is checked at most once per token every 5 minutes (keyed by a SHA-256 of the token).
 - **Single owner:** a tenant backend serves one owner; its owner-token cache is the only source.
-- **Never to harness CLIs:** Theia MCP servers are not exported to `.mcp.json` or to any agent CLI.
+- **Never to harness CLIs:** Theia MCP servers are not exported to `.mcp.json` or to any agent CLI. The rule
+  is now broader and stated as: **agents receive tools, never credentials.** A user's own MCP server (for example
+  Fo) reaches agents only as tools through the user MCP gateway, never as a token, header or config file; see
+  [`qaap-user-mcp-gateway.md`](qaap-user-mcp-gateway.md). That path is PR E and is not built yet, so today no
+  harness receives any user MCP tool.
 - **Egress:** `.githubcopilot.com` is already on the tenant egress allowlist; nothing changed there.
 - **Status to the frontend:** `QaapGithubMcpStatusService` (RPC `/services/qaap-github-mcp-status`, per
   connection) answers `available`, `source`, `mode` and `rejectedByPolicy` only; the value is copied field by
@@ -206,6 +210,11 @@ headers `X-MCP-Readonly: true` and `X-MCP-Lockdown: true`.
   (Claude Code, Codex, OpenCode, …) never receive Theia MCP servers, and the Theia GitHub chat agent is not offered
   in the composer. Nothing starts it at boot; it only starts if a Theia GitHub turn asks for it. Re-evaluate before
   wiring it to any harness, and keep the rules above when doing so.
+- **Harness MCP rule, updated (2026-12-02):** the harness rule above still holds for the managed GitHub server and
+  for the GitHub token. For user MCP servers the rule is "agents receive tools through the gateway, never
+  credentials": the gateway keeps every session and token, and any agent-facing exposure goes through Qaap's
+  endpoint with a per-call policy decision. Details and the pending steps (E, F, H) are in
+  [`qaap-user-mcp-gateway.md`](qaap-user-mcp-gateway.md).
 - **Token-less legacy server never starts (backend):** besides the frontend filter and the settings migration, the
   connection's MCP manager refuses any local description that runs `@modelcontextprotocol/server-github` (any name,
   pinned version, or the `mcp-server-github` binary) without `GITHUB_PERSONAL_ACCESS_TOKEN` in its `env` or the
