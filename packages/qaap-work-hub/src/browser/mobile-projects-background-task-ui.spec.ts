@@ -18,6 +18,7 @@ import { localizeMissingCodingAgentMessage } from '@theia/qaap-shared-core/lib/c
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
 import { clearRememberedDirtyWorkspaceChoice } from './mobile-projects-workspace-dirty-dialog';
+import { isTurnUserDecisionPending } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 
 disableImportJSDOM();
 
@@ -380,14 +381,16 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         it('re-seeds the stream progress clock before retrying after the dirty-workspace dialog', async () => {
             const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
             let seeded = 0;
+            let pendingAtSeed: boolean | undefined;
             (ui as unknown as { host: { transcriptLiveUi?: { seedTranscriptSemanticProgressClock: () => void } } }).host.transcriptLiveUi = {
-                seedTranscriptSemanticProgressClock: () => { seeded++; },
+                seedTranscriptSemanticProgressClock: () => { seeded++; pendingAtSeed = isTurnUserDecisionPending(); },
             };
             const decision = ui as unknown as {
                 askDirtyWorkspaceChoice: () => Promise<'continueHere'>;
                 createWithDirtyWorkspaceDecision: (project: MobileProjectEntry, cwd: string, draft: string, options: { selectedAgentId?: string }) => Promise<unknown>;
             };
-            decision.askDirtyWorkspaceChoice = async () => 'continueHere';
+            let pendingWhileAsking: boolean | undefined;
+            decision.askDirtyWorkspaceChoice = async () => { pendingWhileAsking = isTurnUserDecisionPending(); return 'continueHere'; };
             let calls = 0;
             const originalFetch = globalThis.fetch;
             globalThis.fetch = (async () => {
@@ -403,6 +406,16 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 globalThis.fetch = originalFetch;
             }
             expect(seeded).to.equal(1);
+            // The no-progress watchdog is held while the card is open, and runs again from the seeded clock once the agent starts.
+            expect(pendingWhileAsking).to.equal(true);
+            expect(pendingAtSeed).to.equal(false);
+            expect(isTurnUserDecisionPending()).to.equal(false);
+        });
+
+        it('does not leave the watchdog held after Cancel', async () => {
+            const { result } = await submitOnDirtyTree(undefined);
+            expect(result).to.equal(undefined);
+            expect(isTurnUserDecisionPending()).to.equal(false);
         });
 
         it('creates no task when Stop is pressed while the dialog is open, even if the user then chooses Continue here', async () => {

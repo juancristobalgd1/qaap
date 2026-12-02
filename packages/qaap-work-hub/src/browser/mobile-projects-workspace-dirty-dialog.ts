@@ -5,6 +5,7 @@
 
 import { AbstractDialog, DialogProps } from '@theia/core/lib/browser/dialogs';
 import { nls } from '@theia/core/lib/common/nls';
+import { beginTurnUserDecisionWait } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 import { QaapDirtyWorkspaceError, type QaapAgentConversationIsolation } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
 /** What the user chose for a task that would share a dirty working tree. */
@@ -146,7 +147,16 @@ export async function retryAfterDirtyWorkspace<T>(
     cwd?: string,
 ): Promise<T | undefined> {
     const remembered = readRememberedDirtyWorkspaceChoice(cwd);
-    const choice = remembered ?? await ask(error.files, error.total);
+    let choice = remembered;
+    if (!choice) {
+        // The turn waits for the user, not for the agent: keep the no-progress watchdog quiet meanwhile.
+        const endWait = beginTurnUserDecisionWait();
+        try {
+            choice = await ask(error.files, error.total);
+        } finally {
+            endWait();
+        }
+    }
     if (!choice) {
         return undefined;
     }

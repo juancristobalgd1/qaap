@@ -79,6 +79,7 @@ describe('user MCP tools on the per-task qaaq server', () => {
         hasTurn: () => hasTurn,
         guidance: () => GUIDANCE,
         release: (taskId: string) => { released.push(taskId); },
+        hasAttachments: () => false,
         prepareTurn: async (request: PreparedTurn) => {
             if (prepareFails) {
                 throw new Error('boom');

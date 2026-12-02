@@ -104,6 +104,23 @@ export const OPENCODE_PAID_MODEL_OPTIONS: readonly QaapQaiqModelOption[] = [
 ];
 
 /**
+ * The OpenCode free model Qaap prefers as a default: `big-pickle` is OpenCode's long-standing free model and the one
+ * that kept answering while the `*-free` experiments around it came and went (Dec 2026: `ling-3.0-flash-fin-free` and
+ * `mimo-v2.5-free` failed with `UnknownError` in ~8 s, `big-pickle` answered). The live catalog lists free models in
+ * CLI order, so without this preference the default was whichever one the CLI happened to print first.
+ */
+export const OPENCODE_DEFAULT_FREE_MODEL_ID = 'opencode/big-pickle';
+
+/**
+ * Trust rank of an OpenCode free model for default and fallback ordering: `0` for the model Qaap trusts
+ * ({@link OPENCODE_DEFAULT_FREE_MODEL_ID}), `1` for every other model. A stable sort by this rank keeps the
+ * catalog order of everything else, so a model OpenCode adds tomorrow is still tried after the trusted one.
+ */
+export function openCodeFreeModelTrustRank(modelId: string | undefined): number {
+    return modelId?.trim().toLowerCase() === OPENCODE_DEFAULT_FREE_MODEL_ID ? 0 : 1;
+}
+
+/**
  * OpenCode models that are free to use without a paid plan: ids ending in `-free`, plus `big-pickle`.
  * Any model id that is not recognized as free is treated as paid, so the lock fails closed.
  */

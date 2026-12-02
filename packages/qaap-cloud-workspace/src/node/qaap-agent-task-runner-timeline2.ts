@@ -12,6 +12,12 @@ import {
 } from './harness/acp/qaap-acp-bridge-launch';
 import { QAAP_OPENCODE_GATE_PROBE } from './qaap-tool-gate-opencode-probe';
 import {
+    formatOpencodeSilentStartLogLine,
+    opencodeSilentStartCutApplies,
+    resolveOpencodeSilentStartTimeoutMs,
+    startOpencodeSilentStartWatch,
+} from './qaap-opencode-silent-start-watch';
+import {
     opencodeGatePluginSeeded,
     resolveOpencodeArmTimeoutMs,
     resolveQaapToolGateOpencodePluginPath,
@@ -41,6 +47,7 @@ import {
     buildQaapDelegationMcpConfig,
     currentQaapDelegationMcpConfigOptions,
     buildQaapAgentMcpGuidance,
+    qaapOpencodeDelegationRefusal,
     releaseQaapDelegationMcpConfigFile,
     resolveQaapDelegationPlacement,
     writeQaapDelegationMcpConfigFile,
@@ -52,6 +59,7 @@ import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGE
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
 import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
+import { createOpencodeSessionErrorWatcher } from './qaap-opencode-fatal-error';
 import { removeStaleOpencodeSnapshotLocks } from './qaap-opencode-snapshot-lock';
 import { type AgentProcessSignalOutcome, signalAgentProcessTree } from './qaap-agent-process-signal';
 // Extracted from qaap-agent-task-runner.ts
@@ -836,6 +844,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             await ctx.prepareUserMcpTurn?.(task);
             delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
             let delegationPlacement: QaapDelegationPlacement | undefined;
+            // Why the turn lost its Qaap MCP server below, for the one-line notice of a turn that had user MCP tools.
+            const hadUserMcpTools = delegation?.toolsets?.includes('user') === true;
+            let delegationDropReason = 'unknown';
             if (delegation) {
                 // A re-spawn of the same task (retry, resume) starts from clean delegation directories.
                 releaseQaapDelegationMcpConfigFile(task.id);
@@ -847,6 +858,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 } catch (error) {
                     console.warn(`[qaap-delegation] the turn runs without delegation: ${error instanceof Error ? error.message : String(error)}`);
                     delegation = undefined;
+                    delegationDropReason = 'placement-failed';
                     delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
                     delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
                     releaseQaapDelegationMcpConfigFile(task.id);
@@ -856,14 +868,17 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     const file = writeQaapDelegationMcpConfigFile(task.id, buildQaapDelegationMcpConfig(delegationPlacement.options, delegation), owner, 'mcp.json', delegationPlacement.baseDir);
                     spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance));
                 } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
-                    if (opencodeGatePluginSeeded(childEnv)) {
-                        // Only next to the armed gate plugin: without it OpenCode's own rules refuse the tools anyway.
-                        // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
-                        if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
-                            delegation = undefined;
-                        }
-                    } else {
+                    // Delegation and preview only next to the armed gate plugin: without it OpenCode's own rules refuse the tools
+                    // anyway. A turn that carries ONLY the user's MCP tools does not need it: their endpoint makes the one approval
+                    // decision itself, so a failed plugin probe must not take them away.
+                    const opencodeRefusal = qaapOpencodeDelegationRefusal(delegation.toolsets, opencodeGatePluginSeeded(childEnv));
+                    if (opencodeRefusal) {
                         delegation = undefined;
+                        delegationDropReason = opencodeRefusal;
+                    } else if (!applyQaapOpencodeDelegation(childEnv, task.id, delegation, owner, writeQaapDelegationTokenFile, delegationPlacement)) {
+                        // The token goes to a private 0600 file; the inline config (inherited by OpenCode's bash and MCP servers) holds only its path.
+                        delegation = undefined;
+                        delegationDropReason = 'opencode-token-file-failed';
                     }
                 } else if (delegation?.transport === 'acp-stdio' && delegationPlacement) {
                     // ACP harness through the bridge: the shim goes in session/new; the token in its own 0600 file, and the
@@ -876,6 +891,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     } catch (error) {
                         console.warn(`[qaap-delegation] the turn runs without delegation: ${error instanceof Error ? error.message : String(error)}`);
                         delegation = undefined;
+                        delegationDropReason = 'acp-config-failed';
                         acpMcpServersFile = undefined;
                     }
                 } else if (delegation?.transport === 'pi-extension' && delegationPlacement) {
@@ -888,6 +904,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand = piCommand;
                     } else {
                         delegation = undefined;
+                        delegationDropReason = 'pi-gate-extension-missing';
                     }
                 } else if (delegation?.transport === 'copilot-mcp-config' && delegationPlacement) {
                     const copilotCommand = applyQaapCopilotPreviewMcp(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
@@ -895,10 +912,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand = copilotCommand;
                     } else {
                         delegation = undefined;
+                        delegationDropReason = 'copilot-config-failed';
                     }
                 } else if (delegation?.transport === 'grok-config' && delegationPlacement) {
                     if (!applyQaapGrokPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement)) {
                         delegation = undefined;
+                        delegationDropReason = 'grok-config-failed';
                     }
                 } else if (delegation?.transport === 'cursor-plugin-dir' && delegationPlacement) {
                     const cursorCommand = applyQaapCursorPreviewMcp(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
@@ -906,6 +925,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand = cursorCommand;
                     } else {
                         delegation = undefined;
+                        delegationDropReason = 'cursor-config-failed';
                     }
                 } else if (delegation?.transport === 'antigravity-mcp-config' && delegationPlacement) {
                     const isGeminiBin = /\bgemini\b/.test(spawnCommand) && !/\bagy\b/.test(spawnCommand);
@@ -914,8 +934,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         : (!isQaapHostedEnvironment() && applyQaapAgyPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement));
                     if (!wired) {
                         delegation = undefined;
+                        delegationDropReason = 'antigravity-config-failed';
                     }
                 }
+            }
+            if (hadUserMcpTools && !delegation) {
+                ctx.noteUserMcpSkipped?.(task.id, delegationDropReason);
             }
             if (!delegation) {
                 const previewCli = ctx.applyAgentPreviewCliEnv?.(childEnv, task, { fallback: true });
@@ -976,6 +1000,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 if (codexGateOverlay.delegationSkipped) {
                     // The owner's shell policy could not be merged safely: no delegation this turn, and the token
                     // must not sit in Codex's environment (its shell tool would inherit it).
+                    if (delegation?.toolsets?.includes('user')) {
+                        ctx.noteUserMcpSkipped?.(task.id, 'codex-shell-policy-not-mergeable');
+                    }
                     delegation = undefined;
                     delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
                     delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
@@ -1280,6 +1307,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const opencodeFinalStepWatcher = !finalResultWatcher && requestedAdapter.spawnQuirks.watchesFatalStderr && !acpFlavor
             ? new QaapOpencodeFinalStepWatcher()
             : undefined;
+        // OpenCode prints its server-side model error (`UnknownError`) and exits 0: only its output shows the failure.
+        // One watcher per stream, so a partial stdout line is never joined with stderr.
+        const opencodeStdoutErrorWatcher = requestedAdapter.spawnQuirks.watchesFatalStderr && !acpFlavor
+            ? createOpencodeSessionErrorWatcher()
+            : undefined;
+        const opencodeStderrErrorWatcher = opencodeStdoutErrorWatcher ? createOpencodeSessionErrorWatcher() : undefined;
         let exitAfterResultTimer: ReturnType<typeof setTimeout> | undefined;
         let endedAfterResult: QaapAgentFinalResult | undefined;
         // agy without a usable session waits 60 s for a pasted code: stop it on its first sign-in wait line.
@@ -1293,8 +1326,33 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             clearIdleTimer();
             ctx.killAgentProcessTree(child);
         };
+        // A free OpenCode model whose API never answers prints nothing and retries for 9–12 min: cut it early so
+        // the fallback chain moves to the next free model (see QAAP_OPENCODE_SILENT_START_TIMEOUT_MS).
+        const silentStartTimeoutMs = opencodeSilentStartCutApplies(task.agentId, agentModel?.modelId, !!acpFlavor)
+            ? resolveOpencodeSilentStartTimeoutMs(childEnv ?? process.env)
+            : undefined;
+        const opencodeSilentStartWatch = silentStartTimeoutMs !== undefined
+            ? startOpencodeSilentStartWatch({
+                timeoutMs: silentStartTimeoutMs,
+                isRunning: () => ctx.tasks.get(task.id)?.state === 'running',
+                isWaitingForUser: () => !!ctx.pendingQaiqControlRequests.get(task.id)?.length,
+                onSilent: () => {
+                    // Settle only once the line is flushed, and only if the run is still live: a Stop that landed
+                    // meanwhile stays `cancelled`. `failed` (not `interrupted`) is what qualifies for the fallback.
+                    logStream.write(formatOpencodeSilentStartLogLine(silentStartTimeoutMs), () => {
+                        if (ctx.tasks.get(task.id)?.state !== 'running') {
+                            return;
+                        }
+                        clearIdleTimer();
+                        ctx.killAgentProcessTree(child);
+                        ctx.finishTask(task.id, 'failed', 1);
+                    });
+                },
+            })
+            : undefined;
         child.stdout?.on('data', chunk => {
             const chunkText = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+            opencodeSilentStartWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
                 const finalResult = finalResultWatcher.push(chunkText);
                 if (finalResult) {
@@ -1333,6 +1391,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             logStream.write(chunk);
             ctx.fireOutput(task.id, chunk);
             piProviderErrorWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+            opencodeStdoutErrorWatcher?.push(chunkText);
             if (ctx.qaiqStdioTasks.has(task.id)) {
                 scanStdioApprovalChunk(chunk);
             }
@@ -1349,6 +1408,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             logStream.write(chunk);
             ctx.fireOutput(task.id, chunk);
             stopOnAgySignInWait(chunk);
+            opencodeStderrErrorWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             const fatalError = opencodeFatalWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             if (fatalError !== undefined && ctx.tasks.get(task.id)?.state === 'running') {
                 logStream.write(`\n[qaap] OpenCode reported: ${fatalError}\n`);
@@ -1388,6 +1448,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         });
         child.on('close', exitCode => {
             clearTimeout(exitAfterResultTimer);
+            opencodeSilentStartWatch?.stop();
             // The turn's usage from its final result line, kept on the task: the conversation settle copies it to the turn verdict.
             // Only with delegation on (its cost totals read it): with the flag off the persisted task is unchanged.
             const turnUsage = isQaapAgentDelegationEnabled(process.env)
@@ -1424,7 +1485,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             }
             // A Pi provider error is a failed turn even though the process exited 0.
             const piProviderError = piProviderErrorWatcher?.finalError();
-            const turnFailed = code !== 0 || piProviderError !== undefined;
+            // Likewise OpenCode's server-side model error: the task settles `failed`, so the fallback chain can move on.
+            const opencodeServerError = opencodeStdoutErrorWatcher?.finalError() ?? opencodeStderrErrorWatcher?.finalError();
+            const turnFailed = code !== 0 || piProviderError !== undefined || opencodeServerError !== undefined;
             const settledExitCode = code === 0 && turnFailed ? 1 : code ?? undefined;
             if (isPiProviderSignInRefusal(piProviderError)) {
                 // The provider refused Pi's own sign-in (or key): every model of Pi runs on it, so no

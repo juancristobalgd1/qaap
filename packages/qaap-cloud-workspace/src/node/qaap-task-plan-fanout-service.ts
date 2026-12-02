@@ -28,6 +28,7 @@ import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnOutcome, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import type { QaapGitRunResult } from './qaap-agent-conversation-store-git';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
+import { QaapGitTreeMerger } from './qaap-git-tree-merger';
 
 /** `QAAP_TASK_FANOUT`: `off` never plans, `auto` plans explicit and clearly multi-step requests, `on` plans every eligible task. */
 export type QaapTaskFanOutMode = 'off' | 'auto' | 'on';
@@ -714,15 +715,12 @@ export class QaapTaskPlanFanOutService implements BackendApplicationContribution
                 continue;
             }
             const base = (await this.git(cwd, ['merge-base', subtask.headSha, 'HEAD'])).trim();
-            const merged = await this.store.mutatingGit(cwd, ['merge-tree', '--write-tree', `--merge-base=${base}`, ours, subtask.headSha]);
-            if (merged.status !== 0) {
-                if (merged.status === 1) {
-                    conflicts.add(subtask.id);
-                    continue;
-                }
-                throw new Error(`git merge-tree failed: ${merged.stderr.trim().slice(0, 300)}`);
+            const merged = await this.treeMerger.merge(cwd, base, ours, subtask.headSha);
+            if (merged.kind === 'conflict') {
+                conflicts.add(subtask.id);
+                continue;
             }
-            tree = merged.stdout.split('\n')[0].trim();
+            tree = merged.tree;
             ours = (await this.git(cwd, [...GIT_IDENTITY, 'commit-tree', tree, '-p', ours, '-m', `qaap: merge subtask ${subtask.title}`.slice(0, 200)])).trim();
         }
         return { tree, conflicts };
@@ -778,6 +776,12 @@ export class QaapTaskPlanFanOutService implements BackendApplicationContribution
         }
         return next;
     }
+
+    /** Three-way tree merges that also work on git < 2.40 (no `merge-tree --merge-base`); the support probe is cached. */
+    protected readonly treeMerger = new QaapGitTreeMerger(
+        (cwd, args, env, timeoutMs, input) => this.store.mutatingGit(cwd, args, env, timeoutMs, input),
+        (cwd, args, env, timeoutMs) => this.store.mutatingGitBuffer(cwd, args, timeoutMs, env),
+    );
 
     protected async git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
         const result: QaapGitRunResult = await this.store.mutatingGit(cwd, args, env);

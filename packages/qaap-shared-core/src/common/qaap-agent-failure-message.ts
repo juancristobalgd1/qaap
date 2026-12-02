@@ -512,6 +512,12 @@ const CLI_PROVIDER_ERROR_LINE = /^(?:api\s+error\b|unexpected\s+status\b|http\/?
 /** Line the task runner writes when it kills a run that stopped producing output. */
 const RUNNER_IDLE_TIMEOUT_LINE = /\[qaap\] task timed out after (\d+)s without output\./;
 
+/**
+ * Line the task runner writes when a free OpenCode model printed no event at all and the run was cut so the
+ * next free model can take the turn (see `qaap-opencode-silent-start-watch.ts`).
+ */
+const RUNNER_FREE_MODEL_SILENT_LINE = /^\[qaap\] The free model did not respond within (\d+)s\b/m;
+
 /** Persisted (English, backend-locale) forms of {@link localizeAgentTurnTimeoutMessage}. */
 const STORED_IDLE_TIMEOUT = /^Timed out after (\d+) minutes without output\./;
 const STORED_MAX_DURATION = /^Timed out at the (\d+)-minute task limit\./;
@@ -1841,6 +1847,14 @@ export function resolveAgentTurnFailureMessage(
     }
     if (isGeminiIneligibleTierText(agentFailureEvidenceText(evidence) || log)) {
         return localizeGeminiIneligibleTierMessage();
+    }
+    const freeModelSilent = RUNNER_FREE_MODEL_SILENT_LINE.exec(evidence.plainLines.join('\n'));
+    if (freeModelSilent) {
+        return nls.localize(
+            'qaap/agentFailure/freeModelSilent',
+            'The free model did not respond within {0}s — trying another free model.',
+            freeModelSilent[1],
+        );
     }
     let kind: QaapAgentFailureKind | undefined;
     const idleTimeout = RUNNER_IDLE_TIMEOUT_LINE.exec(evidence.plainLines.join('\n'));

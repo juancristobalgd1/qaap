@@ -8,6 +8,10 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { QaapDirtyWorkspaceError } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import {
+    isTurnUserDecisionPending,
+    resetTurnUserDecisionWait,
+} from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import {
     clearRememberedDirtyWorkspaceChoice,
@@ -38,6 +42,62 @@ describe('QaapDirtyWorkspaceDialog', () => {
 
     describe('retryAfterDirtyWorkspace', () => {
         const error = new QaapDirtyWorkspaceError('dirty', ['README.md'], 1);
+
+        describe('no-progress watchdog while the card is open', () => {
+            beforeEach(() => resetTurnUserDecisionWait());
+            afterEach(() => resetTurnUserDecisionWait());
+
+            it('marks the turn as waiting for the user while the dialog is open and not any more when the agent is started', async () => {
+                let release!: (choice: 'continueHere') => void;
+                const pendingDuringAsk: boolean[] = [];
+                const pendingDuringRetry: boolean[] = [];
+                const ask = (): Promise<'continueHere'> => new Promise(resolve => {
+                    pendingDuringAsk.push(isTurnUserDecisionPending());
+                    release = resolve;
+                });
+                const resultPromise = retryAfterDirtyWorkspace(error, async () => {
+                    pendingDuringRetry.push(isTurnUserDecisionPending());
+                    return 'created';
+                }, ask, '/repo/wait');
+                await Promise.resolve();
+
+                expect(isTurnUserDecisionPending()).to.equal(true);
+                release('continueHere');
+                expect(await resultPromise).to.equal('created');
+
+                expect(pendingDuringAsk).to.deep.equal([true]);
+                // By the time the agent is started for real the wait is over.
+                expect(pendingDuringRetry).to.deep.equal([false]);
+                expect(isTurnUserDecisionPending()).to.equal(false);
+            });
+
+            it('releases the wait when the user cancels', async () => {
+                await retryAfterDirtyWorkspace(error, async () => 'created', async () => {
+                    expect(isTurnUserDecisionPending()).to.equal(true);
+                    return undefined;
+                }, '/repo/cancel-wait');
+                expect(isTurnUserDecisionPending()).to.equal(false);
+            });
+
+            it('releases the wait when the dialog throws', async () => {
+                let thrown: unknown;
+                try {
+                    await retryAfterDirtyWorkspace(error, async () => 'created', async () => { throw new Error('dialog failed'); }, '/repo/throw-wait');
+                } catch (e) {
+                    thrown = e;
+                }
+                expect((thrown as Error).message).to.equal('dialog failed');
+                expect(isTurnUserDecisionPending()).to.equal(false);
+            });
+
+            it('does not wait at all when the choice is remembered for the session', async () => {
+                await retryAfterDirtyWorkspace(error, async () => 'created', async () => 'continueHere', '/repo/remembered-wait');
+                const pending: boolean[] = [];
+                await retryAfterDirtyWorkspace(error, async () => 'created', async () => { pending.push(true); return 'startClean'; }, '/repo/remembered-wait');
+                expect(pending).to.deep.equal([]);
+                expect(isTurnUserDecisionPending()).to.equal(false);
+            });
+        });
 
         it('retries in a worktree on Start clean', async () => {
             const seen: unknown[] = [];
