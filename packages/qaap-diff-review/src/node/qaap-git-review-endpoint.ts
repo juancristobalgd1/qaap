@@ -79,6 +79,9 @@ function killProcessGroup(child: { readonly pid?: number; kill(signal: NodeJS.Si
 /** A read of the task's changes may reuse a worktree snapshot taken this recently (the Changes list debounces). */
 const TASK_SNAPSHOT_REUSE_MS = 1000;
 
+/** How many commits of a file's history {@link QaapGitReviewEndpoint.baselineMatchesEarlierHead} compares the baseline with. */
+const TASK_BASELINE_HISTORY_COMMITS = 20;
+
 /** A task commit refused because a file had uncommitted changes before the task started and the task changed it too. */
 class QaapGitBaselineConflictError extends Error {
     constructor(readonly file: string) {
@@ -1013,7 +1016,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 this.lsTreeEntry(root, tree, file),
             ]);
             const sameAsHead = (a: { sha: string } | undefined, b: { sha: string } | undefined): boolean => a?.sha === b?.sha;
-            if (!sameAsHead(baseEntry, headEntry) && !sameAsHead(taskEntry, headEntry)) {
+            if (!sameAsHead(baseEntry, headEntry) && !sameAsHead(taskEntry, headEntry)
+                && !(headCommit && await this.baselineMatchesEarlierHead(root, headCommit, file, baseEntry))) {
                 throw new QaapGitBaselineConflictError(file);
             }
         }
@@ -1023,6 +1027,38 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             throw new Error('Nothing to commit: the task changes are already in HEAD.');
         }
         return { newTree, paths, headCommit };
+    }
+
+    /**
+     * Whether the baseline's version of `file` is one that HEAD's own history held. Then the baseline differing
+     * from HEAD is not pre-task dirt: HEAD moved on after the baseline (the agent ran `git commit` mid-task, then
+     * edited the file again), and the task's change since then can still be committed. Real pre-task dirt is an
+     * uncommitted version no commit ever held. Looks at the last {@link TASK_BASELINE_HISTORY_COMMITS} commits that
+     * touched the file and the state before each (absent counts: a file the task created and the agent committed).
+     * A user who reverted the file by hand to an older committed version before the task is read as clean: the
+     * commit then carries that revert too, and nothing is lost.
+     */
+    protected async baselineMatchesEarlierHead(root: string, headCommit: string, file: string, baseEntry: { readonly sha: string } | undefined): Promise<boolean> {
+        const listed = await this.git(root, ['--literal-pathspecs', 'rev-list', '--parents', '-n', String(TASK_BASELINE_HISTORY_COMMITS), headCommit, '--', file]);
+        const versions = new Set<string>();
+        for (const line of listed.split('\n')) {
+            const [commit, ...parents] = line.trim().split(/\s+/).filter(Boolean);
+            if (!commit) {
+                continue;
+            }
+            if (parents.length === 0) {
+                versions.add(''); // the file did not exist before the root commit
+            }
+            versions.add(commit);
+            parents.forEach(parent => versions.add(parent));
+        }
+        for (const version of versions) {
+            const entry = version ? await this.lsTreeEntry(root, version, file) : undefined;
+            if (entry?.sha === baseEntry?.sha) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

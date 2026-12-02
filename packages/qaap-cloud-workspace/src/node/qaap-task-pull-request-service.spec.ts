@@ -15,7 +15,7 @@ import { QaapGithubOwnerTokenCache } from '@theia/qaap-shared-core/lib/node/qaap
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapConversationCheckpoint } from '../common/qaap-agent-conversation';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import { QAAP_TASK_PR_ATTENTION_LABEL, QAAP_TASK_PR_EVIDENCE_START } from '../common/qaap-task-pull-request-body';
-import { runGitAsync } from './qaap-agent-conversation-store-git';
+import { runGitAsync, runGitBufferAsync } from './qaap-agent-conversation-store-git';
 import { recordTurnVerdict } from './qaap-agent-conversation-store-activity2';
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import {
@@ -139,6 +139,8 @@ class SpecTaskPullRequestService extends QaapTaskPullRequestService {
                 runSerializedGit: <T>(_cwd: string, job: () => Promise<T>) => job(),
                 mutatingGit: (cwd: string, args: string[], env?: NodeJS.ProcessEnv, _timeoutMs?: number, input?: string | Buffer) =>
                     runGitAsync('git', args, { cwd, env: { ...GIT_ENV, ...env }, timeoutMs: 30_000, ...(input !== undefined ? { input } : {}) }),
+                mutatingGitBuffer: (cwd: string, args: string[], _timeoutMs?: number, env?: NodeJS.ProcessEnv) =>
+                    runGitBufferAsync('git', args, { cwd, env: { ...GIT_ENV, ...env }, timeoutMs: 30_000 }),
                 recordTaskPullRequest: (id: string, pr: QaapTaskPullRequest, options?: QaapTaskPullRequestRecordOptions) => {
                     fake.records.push({ pr, options });
                     fake.conv = { ...fake.conv, taskPullRequest: pr };

@@ -323,6 +323,18 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   PR service; `qaap-task-plan-fanout-service.spec.ts` fakes the store. Run it locally after
   `npm run build:browser`.
 
+### 16b. The runtime image carries git >= 2.40
+
+- **Rule:** the runtime stage of the `Dockerfile` installs the pinned upstream git built in its `git-build` stage
+  into `/usr/local` (sha256 checked) and fails the build unless `command -v git` is that binary and
+  `git merge-tree -h` lists `merge-base`. Debian bookworm only has git 2.39.5 and bookworm-backports does not carry
+  git. `QaapGitTreeMerger` (`qaap-git-tree-merger.ts`) also falls back to an index-based merge when the git on PATH
+  is older, so a stale image degrades instead of breaking.
+- **Why:** on qaaq.dev the tenant backend's git 2.39.5 answered `unknown option --merge-base`: the task PR was never
+  built and the "Allow PRs" banner never showed. Specs that touch it (`qaap-git-tree-merger.spec.ts`,
+  `qaap-task-*`) run git: add the `ci:full` label. To exercise the old-git path locally, build git 2.39.5 from
+  source into a scratch prefix and put it first on `PATH` and `GIT_EXEC_PATH`.
+
 ## Scheduled health checks
 
 ### 17. Default free OpenRouter models (`qaap-openrouter-model-health.yml`)
