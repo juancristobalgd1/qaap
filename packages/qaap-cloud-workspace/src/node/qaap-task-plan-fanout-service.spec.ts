@@ -88,8 +88,8 @@ class FakeStore {
         this.cancelled.push(id);
         return this.conversations.get(id);
     }
-    mutatingGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): ReturnType<typeof runGitAsync> {
-        return runGitAsync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env ?? process.env, timeoutMs: 30_000 });
+    mutatingGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv, _timeoutMs?: number, input?: string | Buffer): ReturnType<typeof runGitAsync> {
+        return runGitAsync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env ?? process.env, timeoutMs: 30_000, ...(input !== undefined ? { input } : {}) });
     }
     runSerializedGit<T>(_cwd: string, job: () => Promise<T>): Promise<T> {
         return job();

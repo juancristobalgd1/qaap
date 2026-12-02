@@ -256,13 +256,9 @@ describe('qaap-git-review-endpoint task baseline', function (): void {
 
         // The task edits the same file again.
         fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\nthree\n');
-        const head = git(['rev-parse', 'HEAD']);
 
-        // The original baseline (what the composer used to resend) reads the file as pre-task dirt: 409, the bug.
-        const stale = fakeRes();
-        await endpoint.commitForTest({ body: { action: 'commit', message: 'second task commit', baseCommit } }, stale);
-        expect(stale.statusCode).to.equal(409);
-        expect(git(['rev-parse', 'HEAD'])).to.equal(head);
+        // (The original baseline no longer reads this file as pre-task dirt either: the version it holds is one HEAD's history
+        // held. The advanced baseline is still what keeps the next commit to just the new task change.)
 
         // The refreshed baseline commits only the new task change.
         const second = fakeRes();
@@ -275,6 +271,68 @@ describe('qaap-git-review-endpoint task baseline', function (): void {
         // The task's changes since the refreshed baseline are now empty.
         const remaining = await endpoint.changedSinceBaselineForTest(repo, (second.body as { baseCommit: string }).baseCommit);
         expect(remaining).to.deep.equal([]);
+    });
+
+    it('commit with a baseline takes a file the agent committed itself and then edited again: HEAD moved, that is not pre-task dirt', async () => {
+        const baseCommit = await snapshotBaseline();
+        endpoint.repoRootForTest = repo;
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\n');
+        git(['add', '--', 'a.ts']);
+        git(['commit', '-qm', 'agent commit']);
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\nthree\n');
+        const res = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'task work', baseCommit } }, res);
+        expect(res.statusCode, JSON.stringify(res.body)).to.equal(200);
+        expect(git(['show', 'HEAD:a.ts'])).to.equal('one\ntwo\nthree');
+        expect(git(['show', '--name-only', '--format=', 'HEAD']).split('\n').filter(Boolean)).to.deep.equal(['a.ts']);
+        // The pre-task dirt is still only in the worktree.
+        expect(git(['status', '--porcelain'])).to.contain('README.md');
+    });
+
+    it('commit with a baseline takes a file the agent created, committed and edited again', async () => {
+        const baseCommit = await snapshotBaseline();
+        endpoint.repoRootForTest = repo;
+        fs.writeFileSync(path.join(repo, 'made.ts'), 'v1\n');
+        git(['add', '--', 'made.ts']);
+        git(['commit', '-qm', 'agent creates made.ts']);
+        fs.writeFileSync(path.join(repo, 'made.ts'), 'v1\nv2\n');
+        const res = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'task work', baseCommit } }, res);
+        expect(res.statusCode, JSON.stringify(res.body)).to.equal(200);
+        expect(git(['show', 'HEAD:made.ts'])).to.equal('v1\nv2');
+    });
+
+    it('commit with a baseline still refuses (409) real pre-task dirt after HEAD moved on, and makes no commit', async () => {
+        const baseCommit = await snapshotBaseline();
+        endpoint.repoRootForTest = repo;
+        // The agent commits an unrelated file, so HEAD moves, then edits the file that had user dirt before the task.
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\n');
+        git(['add', '--', 'a.ts']);
+        git(['commit', '-qm', 'agent commit']);
+        fs.writeFileSync(path.join(repo, 'README.md'), 'task edit on top of user dirt\n');
+        const head = git(['rev-parse', 'HEAD']);
+        const res = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'task work', baseCommit } }, res);
+        expect(res.statusCode).to.equal(409);
+        expect(git(['rev-parse', 'HEAD'])).to.equal(head);
+    });
+
+    it('a user commit, then an agent commit of the same file, then a further edit, still commits with the advanced baseline', async () => {
+        const baseCommit = await snapshotBaseline();
+        endpoint.repoRootForTest = repo;
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\n');
+        const first = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'first task commit', baseCommit } }, first);
+        expect(first.statusCode, JSON.stringify(first.body)).to.equal(200);
+        const nextBase = (first.body as { baseCommit: string }).baseCommit;
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\nthree\n');
+        git(['add', '--', 'a.ts']);
+        git(['commit', '-qm', 'agent commit']);
+        fs.writeFileSync(path.join(repo, 'a.ts'), 'one\ntwo\nthree\nfour\n');
+        const second = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'second task commit', baseCommit: nextBase } }, second);
+        expect(second.statusCode, JSON.stringify(second.body)).to.equal(200);
+        expect(git(['show', 'HEAD:a.ts'])).to.equal('one\ntwo\nthree\nfour');
     });
 
     it('the per-file diff compares the baseline with the worktree: a file untracked before the task shows its task edit, not a deletion', async () => {

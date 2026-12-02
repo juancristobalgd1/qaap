@@ -56,6 +56,7 @@ import { VISUAL_EVIDENCE_DIR } from './qaap-agent-conversation-store-constants';
 import { runGitAsync, type QaapGitRunResult } from './qaap-agent-conversation-store-git';
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consent-store';
+import { QaapGitTreeMerger } from './qaap-git-tree-merger';
 
 /** Default quiet period before a settled conversation is turned into (or pushed to) its pull request. */
 export const QAAP_TASK_PR_DEFAULT_DEBOUNCE_MS = 10_000;
@@ -673,7 +674,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     /**
      * Replays `turns` onto the branch tip (or the remote base branch the first time): for each turn,
-     * `merge-tree --merge-base=<pre> <tip> <post>` keeps exactly what that turn changed. Returns
+     * a three-way tree merge (`merge-tree --merge-base=<pre> <tip> <post>`) keeps exactly what that turn changed. Returns
      * `undefined` when no turn changed anything and the branch does not exist yet.
      */
     protected async buildBranchHead(conv: QaapAgentConversation, state: QaapTaskPullRequest, turns: readonly QaapTaskTurn[], startTip?: string): Promise<{
@@ -698,15 +699,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     lastUserMessageId = turn.userMessage.id;
                     continue;
                 }
-                const merged = await this.git(cwd, ['merge-tree', '--write-tree', `--merge-base=${turn.pre.commit}`, tip, turn.post.commit]);
-                if (merged.status === 1) {
-                    conflict = this.conflictSummary(merged.stdout);
+                const merged = await this.treeMerger.merge(cwd, turn.pre.commit, tip, turn.post.commit);
+                if (merged.kind === 'conflict') {
+                    conflict = this.conflictSummary(merged.conflicts);
                     break;
                 }
-                const mergedTree = merged.stdout.split('\n')[0]?.trim();
-                if (merged.status !== 0 || !/^[0-9a-f]{40,64}$/.test(mergedTree ?? '')) {
-                    throw new Error(`git merge-tree failed: ${(merged.stderr || merged.stdout).trim().slice(0, 300)}`);
-                }
+                const mergedTree = merged.tree;
                 // Qaap's own `.qaap/` files (`.qaap/preview.json`…) never reach the pull request: the branch keeps its own.
                 const tree = await this.withQaapOwnFilesOf(cwd, tip, mergedTree);
                 if (!(await this.sameTree(cwd, tip, tree))) {
@@ -800,10 +798,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         return stem && prompt.startsWith(stem) ? undefined : title;
     }
 
-    protected conflictSummary(stdout: string): string {
-        const files = stdout.split('\n').slice(1)
-            .map(line => /^CONFLICT \([^)]*\): .* in (.+)$/.exec(line.trim())?.[1] ?? /^\d+ [0-9a-f]+ \d\t(.+)$/.exec(line)?.[1])
-            .filter((file): file is string => !!file);
+    protected conflictSummary(files: readonly string[]): string {
         const unique = [...new Set(files)].slice(0, 10);
         return unique.length ? unique.join(', ') : 'merge conflict';
     }
@@ -1115,6 +1110,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const owner = path.basename(path.dirname(remote));
         return { owner, repo, localRemote: remote };
     }
+
+    /** Three-way tree merges that also work on git < 2.40 (no `merge-tree --merge-base`); the support probe is cached. */
+    protected readonly treeMerger = new QaapGitTreeMerger((cwd, args, env, timeoutMs, input) => this.store.mutatingGit(cwd, args, env, timeoutMs, input));
 
     /** Git in the project checkout, as the tenant (the store's hardened runner). */
     protected git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<QaapGitRunResult> {
