@@ -42,15 +42,23 @@ describe('QaapGitTreeMerger', function (): void {
         }
         return result.stdout.trim();
     };
+    /** Exec bits to record in the next commit, by file. `chmod` is not enough: on Windows core.fileMode is false and the bit never reaches the index. */
+    let execBits = new Map<string, boolean>();
     const write = (file: string, content: string | Buffer, mode?: number): void => {
         fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
         fs.writeFileSync(path.join(repo, file), content);
         if (mode !== undefined) {
             fs.chmodSync(path.join(repo, file), mode);
+            execBits.set(file, (mode & 0o111) !== 0);
         }
     };
     const commit = (message: string): string => {
         git('add', '-A');
+        // `update-index --chmod` sets the mode in the index whatever core.fileMode says.
+        for (const [file, executable] of execBits) {
+            git('update-index', executable ? '--chmod=+x' : '--chmod=-x', '--', file);
+        }
+        execBits = new Map<string, boolean>();
         git('commit', '-qm', message, '--allow-empty');
         return git('rev-parse', 'HEAD');
     };
@@ -72,6 +80,7 @@ describe('QaapGitTreeMerger', function (): void {
     const lines = (...numbers: number[]): string => numbers.map(n => `line ${n}\n`).join('');
 
     beforeEach(() => {
+        execBits = new Map<string, boolean>();
         repo = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-tree-merger-'));
         git('init', '-q');
         git('checkout', '-q', '-b', 'main');

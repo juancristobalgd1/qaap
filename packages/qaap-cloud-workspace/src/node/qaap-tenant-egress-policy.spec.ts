@@ -60,7 +60,8 @@ describe('tenant egress proxy deployment policy', () => {
     });
 
     it('ships a sentinel-only default tenant list so a proxy without the per-tenant mount still parses', () => {
-        const defaults = fs.readFileSync(path.join(configRoot, 'tenant-domains.default.txt'), 'utf8');
+        // A Windows checkout may turn LF into CRLF; the image copy is LF (see .gitattributes), the content is what matters.
+        const defaults = fs.readFileSync(path.join(configRoot, 'tenant-domains.default.txt'), 'utf8').replace(/\r\n/g, '\n');
         expect(defaults).to.equal('.invalid\n');
         expect(dockerfile).to.include('COPY tenant-domains.default.txt /etc/squid/tenant/domains.txt');
         // The parse check runs after the default exists, in the same image the mount shadows at runtime.
