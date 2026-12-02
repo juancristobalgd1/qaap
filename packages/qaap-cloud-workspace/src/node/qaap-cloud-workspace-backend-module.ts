@@ -48,6 +48,8 @@ import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
 import { QaapAgentHookEndpoint } from './qaap-agent-hook-endpoint';
 import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endpoint';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
+import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
+import { QaapUserMcpAgentService } from './user-mcp/qaap-user-mcp-agent-service';
 import { QaapUserMcpEndpoint } from './user-mcp/qaap-user-mcp-endpoint';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
 import { QaapUserMcpRegistry } from './user-mcp/qaap-user-mcp-registry';
@@ -502,6 +504,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapUserMcpGateway);
     bind(QaapUserMcpEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUserMcpEndpoint);
+    // The user's MCP tools for agent turns (toolset `user`): the per-turn snapshot and policy, and the shim's HTTP door.
+    bind(QaapUserMcpAgentService).toSelf().inSingletonScope();
+    bind(QaapUserMcpAgentEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapUserMcpAgentEndpoint);
     bind(QaapAgentPostToolUseHookBridge).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPostToolUseHookBridge);
     bind(QaapWorkHubRoutineStore).toSelf().inSingletonScope();

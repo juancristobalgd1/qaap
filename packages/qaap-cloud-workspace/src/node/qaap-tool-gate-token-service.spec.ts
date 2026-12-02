@@ -225,4 +225,33 @@ describe('QaapToolGateTokenService.issueAgentMcp', () => {
         expect(tokens.issueAgentMcp('t2', 'alice', '/w', ['delegate'], 99)).to.equal(undefined);
         expect(tokens.issueAgentMcp('t2', 'alice', '/w', [])).to.equal(undefined);
     });
+
+    it('carries the mcp scope (the user\'s own MCP servers) next to the others, and keeps it at any depth', () => {
+        const tokens = new QaapToolGateTokenService();
+        const all = tokens.issueAgentMcp('t1', 'alice', '/w', ['delegate', 'preview', 'mcp'])!;
+        const granted = tokens.authorize(all.token, 'mcp');
+        expect(granted.ok && granted.grant.scopes).to.deep.equal(['delegate', 'preview', 'mcp']);
+        expect(tokens.hasScope('t1', 'mcp')).to.equal(true);
+        const only = tokens.issueAgentMcp('t2', 'alice', '/w', ['mcp'])!;
+        expect(tokens.authorize(only.token, 'mcp').ok).to.equal(true);
+        expect(tokens.authorize(only.token, 'preview').ok).to.equal(false);
+        expect(tokens.authorize(only.token, 'delegate').ok).to.equal(false);
+        expect(tokens.hasScope('t2', 'preview')).to.equal(false);
+        expect(tokens.resolve(only.token), 'an MCP token never authenticates the gate').to.equal(undefined);
+        // Children keep the scope: the endpoint decides per call, and a child only ever gets read tools it asks for.
+        const child = tokens.issueAgentMcp('t3', 'alice', '/w', ['delegate', 'mcp'], 99)!;
+        const childGrant = tokens.authorize(child.token, 'mcp');
+        expect(childGrant.ok && childGrant.grant.scopes).to.deep.equal(['mcp']);
+    });
+
+    it('a token without the mcp scope never opens it, and revoking the task revokes it', () => {
+        const tokens = new QaapToolGateTokenService();
+        const preview = tokens.issueAgentMcp('t1', 'alice', '/w', ['preview'])!;
+        expect(tokens.authorize(preview.token, 'mcp')).to.deep.equal({ ok: false, reason: 'scope' });
+        expect(tokens.authorize(tokens.issue('t2', 'alice', '/w'), 'mcp')).to.deep.equal({ ok: false, reason: 'scope' });
+        const mcp = tokens.issueAgentMcp('t3', 'alice', '/w', ['mcp'])!;
+        expect(tokens.authorize(mcp.token, 'mcp', { expectedOwner: 'bob' })).to.deep.equal({ ok: false, reason: 'owner' });
+        tokens.revoke('t3');
+        expect(tokens.authorize(mcp.token, 'mcp')).to.deep.equal({ ok: false, reason: 'invalid' });
+    });
 });

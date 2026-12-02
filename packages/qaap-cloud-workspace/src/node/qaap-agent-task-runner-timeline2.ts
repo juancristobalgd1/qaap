@@ -832,6 +832,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             // Only the harness process gets gate credentials: issuing a token revokes the previous one.
             ctx.applyToolGateEnv(childEnv, task, { acpBridge: acpFlavor !== undefined });
             // Delegation / preview MCP (flag-gated): a separate token and a per-task server name.
+            // The user's own MCP servers: connect the attached ones (5 s each) and snapshot their tools for this turn.
+            await ctx.prepareUserMcpTurn?.(task);
             delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
             let delegationPlacement: QaapDelegationPlacement | undefined;
             if (delegation) {
@@ -852,7 +854,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 if (delegation?.transport === 'claude-mcp-config' && delegationPlacement) {
                     // The config (with the token) goes to a private 0600 file; only its path is on the command line.
                     const file = writeQaapDelegationMcpConfigFile(task.id, buildQaapDelegationMcpConfig(delegationPlacement.options, delegation), owner, 'mcp.json', delegationPlacement.baseDir);
-                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets));
+                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance));
                 } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
                     if (opencodeGatePluginSeeded(childEnv)) {
                         // Only next to the armed gate plugin: without it OpenCode's own rules refuse the tools anyway.
@@ -964,7 +966,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                             delegationMcp: {
                                 ...(delegationPlacement?.options ?? currentQaapDelegationMcpConfigOptions()),
                                 serverName: delegation.mcpServerName,
-                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets),
+                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance),
                                 ...(delegation.toolsets ? { toolsets: delegation.toolsets } : {}),
                             },
                         }
@@ -1175,6 +1177,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                             autoApproveReadOnlyShell: readAutoApproveReadOnlyShell(),
                             allowSubagentTools: harnessAdapter.spawnQuirks.allowsSubagentTools,
                             ...(delegation ? { delegationServer: delegation.mcpServerName } : {}),
+                            ...(delegation?.toolsets?.includes('user') ? { userMcpTools: true } : {}),
                             cwd: task.cwd,
                             checkGitExecConfig: () => ctx.checkGitExecConfig(task.cwd),
                             checkPathsInsideCwd: paths => ctx.checkShellPathsInsideCwd(task.cwd, paths),

@@ -11,6 +11,7 @@ import { commandUsesDefaultToolSet, parseQaiqCoreTools } from './qaap-qaiq-tool-
 import type { QaapQaiqPendingControlRequest } from './qaap-qaiq-stdio-approvals';
 import { isQaapDelegationToolAutoAllowed } from './qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 
 const VERIFICATION_SUBAGENT_TYPE = 'verification';
 
@@ -66,6 +67,8 @@ export interface QaapQaiqControlAutoOptions {
      * PreToolUse hooks were already screened before this evaluation (`preToolUseHookGate`), so a hook deny wins.
      */
     readonly delegationServer?: string;
+    /** The turn has the `user` toolset (the user's MCP servers): its `u_<alias>__<tool>` tools of {@link delegationServer} pass without a card. */
+    readonly userMcpTools?: boolean;
 }
 
 const NETWORK_TOOL_NAMES = new Set(['WebSearch', 'WebFetch', 'Fetch']);
@@ -125,7 +128,9 @@ export function resolveQaiqControlRequestAutoDecision(
         return { action: 'deny' };
     }
     if (isQaapDelegationToolAutoAllowed(request.toolName, options.delegationServer, autoApprove)
-        || isQaapAgentPreviewToolCall(request.toolName, options.delegationServer)) {
+        || isQaapAgentPreviewToolCall(request.toolName, options.delegationServer)
+        // The user's MCP tools: the gateway endpoint that runs the call asks the user itself (one decision, no second card).
+        || (options.userMcpTools === true && isQaapUserMcpToolCall(request.toolName, options.delegationServer))) {
         return { action: 'allow' };
     }
     const readOnly = classifyReadOnlyShellRequest(command, request, options);

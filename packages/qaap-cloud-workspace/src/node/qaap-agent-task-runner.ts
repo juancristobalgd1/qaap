@@ -59,6 +59,8 @@ import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-br
 import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { QAAP_USER_MCP_AGENT_TOOLS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { QaapUserMcpAgentService, resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-service';
 import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
 import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
 import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapDelegationMcpConfigFile, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
@@ -2201,6 +2203,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     @inject(QaapToolGateAskBroker) @optional()
     public readonly toolGateAsks: QaapToolGateAskBroker | undefined;
 
+    /** The user's own MCP servers for a turn (toolset `user`); optional for bare test harnesses. */
+    @inject(QaapUserMcpAgentService) @optional()
+    public readonly userMcpAgent: QaapUserMcpAgentService | undefined;
+
     /** @see QaapTenantSpawnService.enforceIsolationPolicy — throws to fail the spawn when refused. */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public enforceAgentIsolationPolicy(): void {
@@ -2561,9 +2567,11 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         const wantsDelegate = this.wantsAgentDelegation(task);
         const wantsPreview = this.wantsAgentPreviewTools(task);
+        const wantsUser = this.wantsUserMcpTools(task);
         const toolsets: QaapAgentMcpToolset[] = [
             ...(wantsDelegate ? ['delegate' as const] : []),
             ...(wantsPreview ? ['preview' as const] : []),
+            ...(wantsUser ? ['user' as const] : []),
         ];
         if (toolsets.length === 0) {
             return undefined;
@@ -2582,7 +2590,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return undefined;
         }
         const origin = this.resolveAgentReachableOrigin(task.cwd);
-        const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, toolsets, 0) : undefined;
+        // The `user` toolset's token scope is `mcp`.
+        const scopes = toolsets.map(toolset => toolset === 'user' ? 'mcp' as const : toolset);
+        const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, scopes, 0) : undefined;
         if (!origin || !issued) {
             return undefined;
         }
@@ -2596,14 +2606,53 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             env.MCP_TOOL_TIMEOUT = String(QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS);
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
-        const wiringToolsets = toolsets.includes('preview') ? { toolsets } : {};
+        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('user') ? { toolsets } : {};
+        const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         return {
             transport: transport as QaapDelegationWiring['transport'],
             mcpServerName: issued.mcpServerName,
             url: origin,
             token: issued.token,
             ...wiringToolsets,
+            ...(userMcpGuidance ? { userMcpGuidance } : {}),
         };
+    }
+
+    /**
+     * Snapshots the user's MCP tools for this turn: connects the servers attached to its conversation (or marked
+     * always available) with a short budget each and lists their tools. Call it before {@link applyAgentDelegationEnv};
+     * a turn without attached servers (or a delegated child, which never gets them) keeps no snapshot and no `user`
+     * toolset. Never throws: whatever goes wrong, the turn starts without the tools.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    async prepareUserMcpTurn(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'readOnlyWorkspace' | 'delegationRole'>): Promise<void> {
+        if (!this.userMcpAgent) {
+            return;
+        }
+        this.userMcpAgent.release(task.id);
+        const owner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
+        if (!owner || task.delegationRole === 'child' || process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV]?.trim() === '0') {
+            return;
+        }
+        try {
+            await this.userMcpAgent.prepareTurn({
+                taskId: task.id,
+                owner,
+                conversationId: this.conversationIdForTask?.(task.id),
+                readOnly: task.readOnlyWorkspace === true,
+            });
+        } catch (error) {
+            console.warn(`[qaap-user-mcp] the turn of task ${task.id} starts without the user's MCP tools: ${error instanceof Error ? error.name : 'error'}`);
+        }
+    }
+
+    /** Whether this turn exposes the user's MCP tools: it has a snapshot (an attached server) and a place for the shim. */
+    protected wantsUserMcpTools(task: QaapAgentDelegationTaskFields): boolean {
+        if (!this.userMcpAgent?.hasTurn(task.id) || task.delegationRole === 'child') {
+            return false;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        return !sandbox || !!sandbox.sharedRoot;
     }
 
     /**
@@ -2810,6 +2859,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const task = finishTaskExtracted(this, id, state, exitCode);
         // The gate token dies with the task, and anything still waiting on a human is denied.
         this.toolGateTokens?.revoke(id);
+        this.userMcpAgent?.release(id);
         releaseQaapDelegationMcpConfigFile(id);
         this.toolGateAsks?.cancelTask(id);
         this.releaseTenantOperation(id);
