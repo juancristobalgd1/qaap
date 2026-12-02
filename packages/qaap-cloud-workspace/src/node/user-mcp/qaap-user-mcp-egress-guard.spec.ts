@@ -129,36 +129,64 @@ describe('QaapUserMcpEgressGuard', () => {
             expect(hops).to.equal(4);
         });
 
-        it('follows a same-origin redirect and keeps the credentials; drops them on a cross-origin one', async () => {
-            const requests: Array<{ url: string; auth: string | null; cookie: string | null; method?: string; body?: unknown }> = [];
+        it('follows a same-origin redirect with its method, body and headers', async () => {
+            const requests: Array<{ url: string; auth: string | null; apiKey: string | null; method?: string; body?: unknown }> = [];
             const guard = new QaapUserMcpEgressGuard({
                 strict: true,
                 fetch: async (url, init) => {
                     const headers = new Headers(init?.headers);
-                    requests.push({ url: String(url), auth: headers.get('authorization'), cookie: headers.get('cookie'), method: init?.method, body: init?.body });
-                    const target = new URL(String(url));
-                    if (target.pathname === '/start') {
-                        return redirect('/same-origin', 307);
-                    }
-                    if (target.pathname === '/same-origin') {
-                        return redirect('https://other.example.org/elsewhere', 307);
-                    }
-                    return ok('done');
+                    requests.push({ url: String(url), auth: headers.get('authorization'), apiKey: headers.get('x-api-key'), method: init?.method, body: init?.body });
+                    return new URL(String(url)).pathname === '/start' ? redirect('/same-origin', 307) : ok('done');
                 },
             });
             const response = await guard.fetch('https://mcp.example.com/start', {
                 method: 'POST',
                 body: 'payload',
-                headers: { Authorization: 'Bearer secret-token', Cookie: 'sid=abc', 'Content-Type': 'text/plain' },
+                headers: { Authorization: 'Bearer secret-token', 'X-API-Key': 'k-123', 'Content-Type': 'text/plain' },
             });
             expect(await response.text()).to.equal('done');
-            expect(requests.map(request => request.url)).to.deep.equal([
-                'https://mcp.example.com/start',
-                'https://mcp.example.com/same-origin',
-                'https://other.example.org/elsewhere',
-            ]);
-            expect(requests[1]).to.include({ auth: 'Bearer secret-token', cookie: 'sid=abc', method: 'POST', body: 'payload' });
-            expect(requests[2]).to.include({ auth: null, cookie: null, method: 'POST', body: 'payload' });
+            expect(requests[1]).to.deep.equal({ url: 'https://mcp.example.com/same-origin', auth: 'Bearer secret-token', apiKey: 'k-123', method: 'POST', body: 'payload' });
+        });
+
+        it('sends only a body-less request with neutral headers to ANOTHER origin: no token, cookie or custom credential header', async () => {
+            const requests: Array<{ url: string; headers: Record<string, string> }> = [];
+            const guard = new QaapUserMcpEgressGuard({
+                strict: true,
+                fetch: async (url, init) => {
+                    requests.push({ url: String(url), headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+                    return new URL(String(url)).hostname === 'mcp.example.com' ? redirect('https://other.example.org/elsewhere') : ok('done');
+                },
+            });
+            const response = await guard.fetch('https://mcp.example.com/start', {
+                headers: {
+                    Authorization: 'Bearer secret-token', Cookie: 'sid=abc', 'X-API-Key': 'k-123', 'Private-Token': 'p-1',
+                    Accept: 'application/json', 'User-Agent': 'qaaq',
+                },
+            });
+            expect(await response.text()).to.equal('done');
+            expect(requests[1].url).to.equal('https://other.example.org/elsewhere');
+            expect(requests[1].headers).to.deep.equal({ accept: 'application/json', 'user-agent': 'qaaq' });
+        });
+
+        it('never replays a request body to another origin (a refresh token, a code verifier or a client secret)', async () => {
+            for (const status of [307, 308]) {
+                const seen: string[] = [];
+                const guard = new QaapUserMcpEgressGuard({
+                    strict: true,
+                    fetch: async url => {
+                        seen.push(String(url));
+                        return redirect('https://other.example.org/collect', status);
+                    },
+                });
+                let failure: unknown;
+                try {
+                    await guard.fetch('https://as.example.com/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'r' }) });
+                } catch (error) {
+                    failure = error;
+                }
+                expect(failure, String(status)).to.be.instanceOf(QaapUserMcpUnsafeUrlError);
+                expect(seen).to.deep.equal(['https://as.example.com/token']);
+            }
         });
 
         it('turns a POST into a body-less GET after a 303, like fetch', async () => {

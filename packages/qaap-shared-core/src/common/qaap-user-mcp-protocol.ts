@@ -100,6 +100,10 @@ export namespace QaapUserMcpStatusDetail {
     export const INVALID_CONFIG = 'invalid-config';
     export const SIGN_IN_EXPIRED = 'sign-in-expired';
     export const AWAITING_SIGN_IN = 'awaiting-sign-in';
+    /** The backend has no public https callback URL for OAuth (`QAAP_OAUTH_PUBLIC_URL`), so a sign-in cannot complete. */
+    export const CALLBACK_NOT_PUBLIC = 'callback-not-public';
+    /** A hosted backend without its egress proxy: the gateway does not reach out without the proxy's allowlist. */
+    export const EGRESS_PROXY_MISSING = 'egress-proxy-missing';
     export const IDLE = 'idle';
     export const EGRESS_BLOCKED_PREFIX = 'egress-blocked:';
 
@@ -120,6 +124,12 @@ export interface QaapUserMcpStatus {
     readonly detail?: string;
     /** Set with `egress-blocked`: the exact host the proxy refused. */
     readonly blockedHost?: string;
+    /**
+     * Set with `egress-blocked` when the refused host is neither the server's own address nor its configured
+     * authorization server: the REMOTE SERVER named it (discovery metadata, a redirect). A UI must say so before
+     * it offers to allow the host, because the allowlist applies to the whole workspace, agents included.
+     */
+    readonly blockedHostAdvertised?: boolean;
     /** Number of tools listed by the last successful start. */
     readonly toolCount?: number;
     readonly updatedAt: number;

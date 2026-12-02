@@ -437,6 +437,8 @@ describe('QaapUserMcpGateway', function (): void {
             const status = result.status;
             expect(status).to.include({ state: 'egress-blocked', detail: 'egress-blocked:blocked.example.com', blockedHost: 'blocked.example.com' });
             expect(QaapUserMcpStatusDetail.blockedHost(status.detail)).to.equal('blocked.example.com');
+            // The server's own address is the user's choice, not something the remote side advertised.
+            expect(status.blockedHostAdvertised).to.equal(undefined);
             expect(new Set(calledHosts)).to.deep.equal(new Set(['blocked.example.com']));
             expect((await gateway.list('alice')).servers[0].status.state).to.equal('egress-blocked');
         });
@@ -464,6 +466,8 @@ describe('QaapUserMcpGateway', function (): void {
             const result = await gateway.connect('alice', server.id);
             expect(result.kind).to.equal('unavailable');
             expect(result.status).to.include({ state: 'egress-blocked', blockedHost: asHost, detail: `egress-blocked:${asHost}` });
+            // The host was named by the remote server's metadata, not configured: a UI must say so before offering to allow it.
+            expect(result.status.blockedHostAdvertised).to.equal(true);
             expect(fake.authorizeRequests).to.have.length(0);
         });
 
@@ -510,6 +514,9 @@ describe('QaapUserMcpGateway', function (): void {
             const resourceUrl = 'https://mcp.example.com/mcp';
             const gateway = gatewayWith({
                 strict: true,
+                tenantLogin: 'alice',
+                requireProxy: false,
+                callbackUrl: 'https://qaaq.dev/mcp/oauth/callback',
                 fetch: async url => {
                     const target = new URL(String(url));
                     hosts.push(target.hostname);
@@ -675,6 +682,123 @@ describe('QaapUserMcpGateway', function (): void {
                 await gateway.dispose();
                 await other.stop();
             }
+        });
+    });
+
+    describe('hardening from the security review', () => {
+        const strictOptions = (extra: Partial<QaapUserMcpGatewayOptions> = {}): Partial<QaapUserMcpGatewayOptions> => ({
+            strict: true,
+            tenantLogin: 'alice',
+            requireProxy: false,
+            callbackUrl: 'https://qaaq.dev/mcp/oauth/callback',
+            ...extra,
+        });
+
+        it('a hosted process that is not a per-tenant backend refuses every owner (its callback table is shared between users)', async () => {
+            const alice = addServer('alice');
+            const calls: string[] = [];
+            const gateway = gatewayWith({ strict: true, requireProxy: false, fetch: async url => { calls.push(String(url)); return new Response('', { status: 500 }); } });
+            for (const call of [
+                () => gateway.list('alice'),
+                () => gateway.status('alice', alice.id),
+                () => gateway.connect('alice', alice.id),
+                () => gateway.ensureConnected('alice', alice.id),
+                () => Promise.resolve(gateway.forOwner('alice')),
+            ]) {
+                let failure: unknown;
+                try {
+                    await call();
+                } catch (error) {
+                    failure = error;
+                }
+                expect((failure as QaapUserMcpGatewayError).code).to.equal('forbidden');
+            }
+            expect(calls).to.deep.equal([]);
+        });
+
+        it('a hosted gateway without the egress proxy does not reach out at all', async () => {
+            const server = addServer('alice', { target: 'https://mcp.example.com/mcp' });
+            const calls: string[] = [];
+            const gateway = gatewayWith(strictOptions({ requireProxy: true, fetch: async url => { calls.push(String(url)); return new Response('', { status: 500 }); } }));
+            const expected = { state: 'needs-attention', detail: QaapUserMcpStatusDetail.EGRESS_PROXY_MISSING };
+            expect(await gateway.status('alice', server.id)).to.include(expected);
+            expect((await gateway.connect('alice', server.id)).status).to.include(expected);
+            expect(await gateway.ensureConnected('alice', server.id)).to.include(expected);
+            expect(calls).to.deep.equal([]);
+        });
+
+        it('never starts a sign-in whose callback is not public (the code would go to the user\'s own machine)', async () => {
+            const server = addServer('alice', { target: 'https://mcp.example.com/mcp' });
+            const calls: string[] = [];
+            for (const callbackUrl of ['http://127.0.0.1:4873/mcp/oauth/callback', 'http://qaaq.dev/mcp/oauth/callback']) {
+                const gateway = gatewayWith(strictOptions({ callbackUrl, fetch: async url => { calls.push(String(url)); return new Response('', { status: 500 }); } }));
+                const result = await gateway.connect('alice', server.id);
+                expect(result.kind, callbackUrl).to.equal('unavailable');
+                expect(result.status, callbackUrl).to.include({ state: 'needs-attention', detail: QaapUserMcpStatusDetail.CALLBACK_NOT_PUBLIC });
+            }
+            expect(calls).to.deep.equal([]);
+        });
+
+        it('does not start an entry with a static client secret and no explicit authorization server', async () => {
+            const server = addServer('alice', { oauth: { clientId: 'c', clientSecret: 's3cret' } });
+            const gateway = gatewayWith();
+            expect(await gateway.status('alice', server.id)).to.include({ state: 'needs-attention', detail: QaapUserMcpStatusDetail.INVALID_CONFIG });
+            expect((await gateway.connect('alice', server.id)).kind).to.equal('unavailable');
+            expect(fake.requestLog).to.deep.equal([]);
+            registry.update('alice', server.id, { oauth: { clientId: 'c', clientSecret: 's3cret', authorizationServer: fake.url.replace('http:', 'https:') } });
+            expect((await gateway.status('alice', server.id)).detail).to.equal(undefined);
+        });
+
+        it('joins a second Connect to the first one instead of cancelling it', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            const [first, second] = await Promise.all([gateway.connect('alice', server.id), gateway.connect('alice', server.id)]);
+            expect(first.kind).to.equal('authorization');
+            expect(second.kind).to.equal('authorization');
+            expect((second as { authorizationUrl: string }).authorizationUrl).to.equal((first as { authorizationUrl: string }).authorizationUrl);
+            expect(fake.registrations).to.have.length(1);
+            // The one flow is still valid.
+            const redirect = await fake.approve((first as { authorizationUrl: string }).authorizationUrl);
+            expect((await fetch(redirect)).status).to.equal(200);
+            await waitFor(async () => (await gateway.status('alice', server.id)).state === 'connected', 'the server to connect');
+        });
+
+        it('a sign-out is durable: a token refresh already in flight cannot write its answer back afterwards', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            await signIn(gateway, 'alice', server.id);
+            const tokenPosts = (): number => fake.requestLog.filter(entry => entry.method === 'POST' && entry.path === '/token').length;
+            const before = tokenPosts();
+            fake.tokenDelayMs = 400;
+            fake.expireAccessTokens();
+
+            const call = gateway.callTool('alice', server.id, 'echo', { text: 'refreshing' }).then(() => undefined, () => undefined);
+            await waitFor(() => tokenPosts() > before, 'the refresh request to reach the provider');
+            await gateway.disconnect('alice', server.id, { signOut: true });
+            await call;
+            await waitFor(() => fake.grants.refresh_token === 1, 'the provider to answer the refresh');
+            await new Promise(resolve => setTimeout(resolve, 300));
+
+            expect(rawRows('SELECT 1 FROM user_mcp_oauth')).to.deep.equal([]);
+            expect((await gateway.status('alice', server.id)).state).to.equal('needs-sign-in');
+            expect((await gateway.ensureConnected('alice', server.id)).state).to.equal('needs-sign-in');
+        });
+
+        it('removing a server while it connects leaves nothing behind', async () => {
+            const server = addServer();
+            const gateway = gatewayWith();
+            const pending = gateway.connect('alice', server.id);
+            await gateway.remove('alice', server.id);
+            await pending.catch(() => undefined);
+            expect(registry.get('alice', server.id)).to.equal(undefined);
+            expect(rawRows('SELECT 1 FROM user_mcp_oauth')).to.deep.equal([]);
+            let failure: unknown;
+            try {
+                await gateway.connect('alice', server.id);
+            } catch (error) {
+                failure = error;
+            }
+            expect((failure as { code?: string }).code).to.equal('not-found');
         });
     });
 

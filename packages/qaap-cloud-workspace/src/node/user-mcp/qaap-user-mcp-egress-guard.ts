@@ -92,7 +92,7 @@ export class QaapUserMcpEgressGuard {
             const next = this.assertAllowed(new URL(location, target));
             request = this.redirectedRequest(request, response.status);
             if (next.origin !== target.origin) {
-                request = this.withoutCredentials(request);
+                request = this.crossOriginRequest(request);
             }
             target = next;
         }
@@ -123,13 +123,25 @@ export class QaapUserMcpEgressGuard {
         return parsed;
     }
 
-    /** What `fetch` does on a cross-origin redirect: the bearer token and cookies of one origin never go to another. */
-    protected withoutCredentials(request: RequestInit): RequestInit {
-        const headers = new Headers(request.headers);
-        headers.delete('authorization');
-        headers.delete('proxy-authorization');
-        headers.delete('cookie');
-        return { ...request, headers };
+    /**
+     * What may follow a redirect to ANOTHER origin. Stricter than `fetch`, which only drops `Authorization` and
+     * cookies: the user's own headers (`X-API-Key`, `Private-Token`, ...) are credentials of the first origin
+     * too, and a request body (a refresh token, a code verifier, a client secret) must never be replayed to a
+     * host that the first server chose. So only a body-less request goes on, carrying a short list of neutral headers.
+     */
+    protected crossOriginRequest(request: RequestInit): RequestInit {
+        if (request.body !== undefined && request.body !== null) {
+            throw new QaapUserMcpUnsafeUrlError('a request with a body was redirected to another origin');
+        }
+        const neutral = new Headers();
+        const original = new Headers(request.headers);
+        for (const name of ['accept', 'accept-language', 'user-agent', 'mcp-protocol-version']) {
+            const value = original.get(name);
+            if (value !== null) {
+                neutral.set(name, value);
+            }
+        }
+        return { ...request, headers: neutral };
     }
 
     /** Method and body of the request that follows a redirect, as `fetch` itself would choose them. */

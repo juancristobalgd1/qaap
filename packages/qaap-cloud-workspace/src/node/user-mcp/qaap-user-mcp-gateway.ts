@@ -24,6 +24,7 @@ import { QaapUserMcpConnection } from './qaap-user-mcp-connection';
 import { QaapUserMcpEgressGuard, QaapUserMcpFetch, QaapUserMcpRefreshSingleFlight } from './qaap-user-mcp-egress-guard';
 import { QaapUserMcpKeyStore } from './qaap-user-mcp-key-store';
 import {
+    isQaapUserMcpCallbackPublic,
     QaapUserMcpAuthorizationCapture,
     QaapUserMcpOAuthClientProviderFactory,
     resolveQaapUserMcpCallbackUrl,
@@ -63,6 +64,12 @@ export interface QaapUserMcpGatewayOptions {
     /** The network call under the guard; `globalThis.fetch` unless a test replaces it. */
     readonly fetch?: QaapUserMcpFetch;
     readonly guard?: QaapUserMcpEgressGuard;
+    /**
+     * Strict gateways refuse to reach out unless the egress proxy is configured (`HTTPS_PROXY`): the proxy's
+     * allowlist and private-destination denials are what actually bound the network, the guard only explains.
+     * Default: required when strict and the environment has no proxy.
+     */
+    readonly requireProxy?: boolean;
     /** Idle time after which a live session is closed. Default 15 minutes (or `QAAP_USER_MCP_IDLE_MS`). */
     readonly idleMs?: number;
     /** How long `connect` / `ensureConnected` wait for an outcome before answering "still connecting". */
@@ -94,6 +101,14 @@ interface GatewayEntry {
     signInExpired?: boolean;
     /** The in-flight start; later callers join it instead of starting another one (the per-server mutex). */
     starting?: Promise<void>;
+    /** Whether the in-flight start is the user's Connect (it may still produce an authorization URL). */
+    startInteractive?: boolean;
+    /** The Connect that is beginning right now; a concurrent Connect shares it instead of starting a second flow. */
+    beginning?: Promise<QaapUserMcpConnectResult>;
+    /** This connection's own credential store, revoked before the connection closes (see {@link QaapUserMcpKeyStore.revoke}). */
+    keyStore?: QaapUserMcpKeyStore;
+    /** The server was removed while a call was in flight: nothing may start on this entry any more. */
+    removed?: boolean;
     lastUsed: number;
     inFlight: number;
     toolCount?: number;
@@ -125,6 +140,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
     protected readonly callbackUrl: string;
     protected readonly strict: boolean;
     protected readonly guard: QaapUserMcpEgressGuard;
+    protected readonly requireProxy: boolean;
     protected readonly idleMs: number;
     protected readonly connectTimeoutMs: number;
     protected readonly now: () => number;
@@ -143,6 +159,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.callbackUrl = options.callbackUrl ?? resolveQaapUserMcpCallbackUrl();
         this.strict = options.strict ?? isQaapHostedOrTenantBackendRuntime();
         this.guard = options.guard ?? new QaapUserMcpEgressGuard({ strict: this.strict, fetch: options.fetch });
+        this.requireProxy = options.requireProxy ?? (this.strict && !QaapUserMcpGateway.proxyConfigured());
         this.idleMs = options.idleMs ?? QaapUserMcpGateway.envIdleMs() ?? DEFAULT_IDLE_MS;
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.now = options.now ?? Date.now;
@@ -229,23 +246,59 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         if (pendingUrl && entry.pending && entry.pending.expiresAt > this.now() && entry.starting) {
             return { kind: 'authorization', authorizationUrl: pendingUrl, expiresAt: entry.pending.expiresAt, status: await this.statusOf(owner, server) };
         }
+        if (entry.starting && entry.startInteractive && entry.connection && entry.capture) {
+            // A second Connect while the first has not produced its URL yet: join it, never cancel it.
+            return this.interactiveOutcome(entry, server, entry.connection, entry.capture, entry.starting);
+        }
+        if (this.strict && !isQaapUserMcpCallbackPublic(this.callbackUrl)) {
+            // The provider would redirect the authorization code to a loopback address: never start such a sign-in.
+            return { kind: 'unavailable', status: this.attention(server, QaapUserMcpStatusDetail.CALLBACK_NOT_PUBLIC) };
+        }
+        if (!entry.beginning) {
+            const beginning = this.beginInteractive(entry, server).finally(() => {
+                if (entry.beginning === beginning) {
+                    entry.beginning = undefined;
+                }
+            });
+            entry.beginning = beginning;
+        }
+        return entry.beginning;
+    }
+
+    protected async beginInteractive(entry: GatewayEntry, server: QaapUserMcpServer): Promise<QaapUserMcpConnectResult> {
         // A stale attempt (expired sign-in, failed start) is cancelled before the new one starts.
         await this.closeConnection(entry);
         entry.closedForIdle = false;
         entry.signInExpired = false;
 
         const { connection, capture, started } = this.startConnection(entry, server, true);
+        return this.interactiveOutcome(entry, server, connection, capture, started);
+    }
+
+    /** What the user's Connect answers: the sign-in URL, "connected", or why the server is not available. */
+    protected async interactiveOutcome(
+        entry: GatewayEntry,
+        server: QaapUserMcpServer,
+        connection: QaapUserMcpConnection,
+        capture: QaapUserMcpAuthorizationCapture,
+        started: Promise<void>,
+    ): Promise<QaapUserMcpConnectResult> {
         const outcome = await Promise.race([
             capture.whenCaptured().then(url => ({ kind: 'url' as const, url })),
             started.then(() => ({ kind: 'settled' as const })),
             this.timeout(),
         ]);
         if (outcome.kind === 'url') {
-            entry.pending = { expiresAt: this.now() + MCP_OAUTH_CALLBACK_TIMEOUT };
+            entry.pending ??= { expiresAt: this.now() + MCP_OAUTH_CALLBACK_TIMEOUT };
             await this.emitIfChanged(entry, server);
-            return { kind: 'authorization', authorizationUrl: outcome.url, expiresAt: entry.pending.expiresAt, status: await this.statusOf(owner, server) };
+            return {
+                kind: 'authorization',
+                authorizationUrl: outcome.url,
+                expiresAt: entry.pending.expiresAt,
+                status: await this.statusOf(entry.owner, server),
+            };
         }
-        const status = await this.statusOf(owner, server);
+        const status = await this.statusOf(entry.owner, server);
         return connection.isRunning() ? { kind: 'connected', status } : { kind: 'unavailable', status };
     }
 
@@ -312,6 +365,7 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         const entry = this.entries.get(this.key(owner, id));
         if (entry) {
             this.entries.delete(this.key(owner, id));
+            entry.removed = true;
             entry.pending = undefined;
             await this.closeConnection(entry);
         }
@@ -382,6 +436,11 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
 
     protected owner(login: string): string {
         const owner = QaapUserMcpRegistry.normalizeOwner(login);
+        if (this.strict && !this.tenantLogin) {
+            // A hosted process that serves several users shares one OAuth callback table: a sign-in started by one
+            // user could be completed by another's authorization code. Only a per-tenant backend keeps them apart.
+            throw new QaapUserMcpGatewayError('forbidden', 'User MCP servers run in the per-tenant backend only');
+        }
         if (this.tenantLogin && owner !== this.tenantLogin) {
             throw new QaapUserMcpGatewayError('forbidden', 'This gateway serves a single user');
         }
@@ -400,6 +459,10 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         return server;
     }
 
+    protected attention(server: QaapUserMcpServer, detail: string): QaapUserMcpStatus {
+        return { id: server.id, state: 'needs-attention', detail, updatedAt: this.now() };
+    }
+
     /** The status that keeps a server from starting at all, or `undefined` when it may start. */
     protected refusal(server: QaapUserMcpServer): QaapUserMcpStatus | undefined {
         const status = (state: QaapUserMcpConnectionState, detail?: string): QaapUserMcpStatus =>
@@ -412,6 +475,13 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         }
         if (server.secretsUnreadable) {
             return status('needs-attention', QaapUserMcpStatusDetail.SECRETS_UNREADABLE);
+        }
+        if (this.requireProxy) {
+            return status('needs-attention', QaapUserMcpStatusDetail.EGRESS_PROXY_MISSING);
+        }
+        // A static client secret would otherwise go to whichever authorization server the remote server advertises.
+        if (server.oauth?.clientSecret && !server.oauth.authorizationServer) {
+            return status('needs-attention', QaapUserMcpStatusDetail.INVALID_CONFIG);
         }
         // Rows written by an older build or edited on disk skip the registry's own validation: check again.
         for (const value of [server.oauth?.authorizationServer, server.oauth?.resource]) {
@@ -475,9 +545,13 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         readonly capture: QaapUserMcpAuthorizationCapture;
         readonly started: Promise<void>;
     } {
+        if (entry.removed) {
+            throw new QaapUserMcpRegistryError('not-found', 'User MCP server not found');
+        }
         const capture = new QaapUserMcpAuthorizationCapture(this.callbackUrl, this.strict);
+        const keyStore = new QaapUserMcpKeyStore(this.registry, entry.owner);
         const factory = new QaapUserMcpOAuthClientProviderFactory({
-            keyStore: new QaapUserMcpKeyStore(this.registry, entry.owner),
+            keyStore,
             callbackService: this.callbackService,
             capture,
         });
@@ -488,6 +562,8 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         );
         entry.connection = connection;
         entry.capture = capture;
+        entry.keyStore = keyStore;
+        entry.startInteractive = interactive;
         entry.statusSubscription = connection.onDidUpdateStatus(() => void this.emitIfChanged(entry, server));
         this.ensureSweeper();
         const started = connection.start({ interactive }).then(
@@ -561,11 +637,16 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
 
     protected async closeConnection(entry: GatewayEntry): Promise<void> {
         const connection = entry.connection;
+        // First: a token request already in flight must not write its answer back once this connection is closed
+        // (sign out, idle close, edit, removal). The next connection gets a store of its own.
+        entry.keyStore?.revoke();
+        entry.keyStore = undefined;
         entry.statusSubscription?.dispose();
         entry.statusSubscription = undefined;
         entry.connection = undefined;
         entry.capture = undefined;
         entry.starting = undefined;
+        entry.startInteractive = undefined;
         entry.toolCount = undefined;
         if (connection) {
             try {
@@ -603,7 +684,13 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         }
         const blockedHost = connection.getEgressBlockedHost();
         if (blockedHost && !connection.isRunning()) {
-            return make('egress-blocked', QaapUserMcpStatusDetail.egressBlocked(blockedHost), { blockedHost });
+            // Own address or configured authorization server: the user's choice. Any other host was named by the remote server.
+            const configured = new Set([server.target, server.oauth?.authorizationServer, server.oauth?.resource]
+                .map(url => QaapUserMcpGateway.hostnameOf(url)).filter((host): host is string => !!host));
+            return make('egress-blocked', QaapUserMcpStatusDetail.egressBlocked(blockedHost), {
+                blockedHost,
+                ...(configured.has(blockedHost) ? {} : { blockedHostAdvertised: true }),
+            });
         }
         switch (connection.getStatus()) {
             case MCPServerStatus.Connected:
@@ -681,6 +768,19 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
                 console.warn(`[qaap-user-mcp] idle sweep failed: ${QaapUserMcpGateway.describeError(error)}`));
         }, Math.max(1_000, Math.min(this.idleMs / 2, 60_000)));
         this.sweeper.unref();
+    }
+
+    protected static hostnameOf(url: string | undefined): string | undefined {
+        try {
+            return url ? new URL(url).hostname : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** Whether this process sends its outbound traffic through the egress proxy (what a tenant backend is started with). */
+    protected static proxyConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+        return !!(env.HTTPS_PROXY?.trim() || env.https_proxy?.trim());
     }
 
     protected static envIdleMs(): number | undefined {

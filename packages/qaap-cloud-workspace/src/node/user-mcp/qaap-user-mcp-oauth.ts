@@ -19,13 +19,28 @@ export const QAAP_USER_MCP_OAUTH_CLIENT_NAME = 'Qaaq';
 const MAX_AUTHORIZATION_URL_LENGTH = 8192;
 
 /**
- * The redirect URI registered with every authorization server: `https://<QAAP_PUBLIC_HOST>/mcp/oauth/callback`.
+ * The redirect URI registered with every authorization server: `https://<public host>/mcp/oauth/callback`.
  * The browser lands on the public host, the control plane forwards the request to the signed-in owner's
  * backend (the session cookie is `SameSite=Lax`, so it travels on this top-level GET) and the upstream
- * callback route there hands the `state` to the waiting flow. Without `QAAP_PUBLIC_HOST` (local development)
- * it is the loopback address of this backend.
+ * callback route there hands the `state` to the waiting flow.
+ *
+ * The public origin is `QAAP_OAUTH_PUBLIC_URL` (the explicit URL of the Qaap app; the orchestrator hands it to
+ * every tenant backend), else `QAAP_PUBLIC_HOST` (only the control plane has it). Without either (local
+ * development) it is the loopback address of this backend; {@link isQaapUserMcpCallbackPublic} tells the two apart.
  */
 export function resolveQaapUserMcpCallbackUrl(env: NodeJS.ProcessEnv = process.env): string {
+    const explicit = env.QAAP_OAUTH_PUBLIC_URL?.trim();
+    if (explicit) {
+        try {
+            const parsed = new URL(explicit);
+            const local = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+            if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && local)) {
+                return `${parsed.origin}${MCP_OAUTH_CALLBACK_PATH}`;
+            }
+        } catch {
+            // Not a URL: fall through to the host name.
+        }
+    }
     const raw = env.QAAP_PUBLIC_HOST?.trim();
     if (raw) {
         const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
@@ -43,6 +58,20 @@ export function resolveQaapUserMcpCallbackUrl(env: NodeJS.ProcessEnv = process.e
     }
     const port = Number.parseInt(env.PORT ?? '', 10);
     return `http://127.0.0.1:${Number.isInteger(port) && port > 0 ? port : 3000}${MCP_OAUTH_CALLBACK_PATH}`;
+}
+
+/**
+ * Whether a provider's redirect can reach this backend from the user's browser: an `https` URL on a host that is
+ * not loopback. A sign-in whose callback is a loopback address would send the authorization code to whatever
+ * listens on the user's own machine, so a hosted gateway refuses to start one.
+ */
+export function isQaapUserMcpCallbackPublic(callbackUrl: string): boolean {
+    try {
+        const parsed = new URL(callbackUrl);
+        return parsed.protocol === 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1' && !parsed.hostname.endsWith('.localhost');
+    } catch {
+        return false;
+    }
 }
 
 /**

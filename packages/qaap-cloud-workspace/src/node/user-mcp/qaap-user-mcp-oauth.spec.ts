@@ -12,6 +12,7 @@ import { parseQaapSecretKeys, QaapSecretCipher } from '@theia/qaap-persistence/l
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapUserMcpKeyStore } from './qaap-user-mcp-key-store';
 import {
+    isQaapUserMcpCallbackPublic,
     QAAP_USER_MCP_OAUTH_CLIENT_NAME,
     QaapUserMcpAuthorizationCapture,
     QaapUserMcpOAuthClientProviderFactory,
@@ -34,6 +35,29 @@ describe('resolveQaapUserMcpCallbackUrl', () => {
     it('keeps http only for a loopback host', () => {
         expect(resolveQaapUserMcpCallbackUrl({ QAAP_PUBLIC_HOST: 'http://localhost:3000' })).to.equal('http://localhost:3000/mcp/oauth/callback');
         expect(resolveQaapUserMcpCallbackUrl({ QAAP_PUBLIC_HOST: 'http://127.0.0.1:3000' })).to.equal('http://127.0.0.1:3000/mcp/oauth/callback');
+    });
+
+    it('prefers QAAP_OAUTH_PUBLIC_URL, which every tenant backend receives (QAAP_PUBLIC_HOST only reaches the control plane)', () => {
+        expect(resolveQaapUserMcpCallbackUrl({ QAAP_OAUTH_PUBLIC_URL: 'https://qaaq.dev' })).to.equal('https://qaaq.dev/mcp/oauth/callback');
+        expect(resolveQaapUserMcpCallbackUrl({ QAAP_OAUTH_PUBLIC_URL: 'https://staging.qaaq.dev/some/page?x=1', QAAP_PUBLIC_HOST: 'qaaq.dev' }))
+            .to.equal('https://staging.qaaq.dev/mcp/oauth/callback');
+        expect(resolveQaapUserMcpCallbackUrl({ QAAP_OAUTH_PUBLIC_URL: 'https://qaaq.dev:8443' })).to.equal('https://qaaq.dev:8443/mcp/oauth/callback');
+        expect(resolveQaapUserMcpCallbackUrl({ QAAP_OAUTH_PUBLIC_URL: 'http://localhost:3000' })).to.equal('http://localhost:3000/mcp/oauth/callback');
+    });
+
+    it('ignores an unusable QAAP_OAUTH_PUBLIC_URL (not a URL, http on a real host, other scheme) and uses the next source', () => {
+        for (const value of ['not a url', 'http://qaaq.dev', 'javascript:alert(1)', 'ftp://qaaq.dev']) {
+            expect(resolveQaapUserMcpCallbackUrl({ QAAP_OAUTH_PUBLIC_URL: value, QAAP_PUBLIC_HOST: 'qaaq.dev' }), value).to.equal('https://qaaq.dev/mcp/oauth/callback');
+            expect(resolveQaapUserMcpCallbackUrl({ QAAP_OAUTH_PUBLIC_URL: value }), value).to.equal('http://127.0.0.1:3000/mcp/oauth/callback');
+        }
+    });
+
+    it('tells a public callback from one that would send the code to the user\'s own machine', () => {
+        expect(isQaapUserMcpCallbackPublic('https://qaaq.dev/mcp/oauth/callback')).to.equal(true);
+        for (const url of ['http://127.0.0.1:4873/mcp/oauth/callback', 'http://qaaq.dev/mcp/oauth/callback', 'https://localhost/mcp/oauth/callback',
+            'https://127.0.0.1/mcp/oauth/callback', 'https://app.localhost/mcp/oauth/callback', 'nope']) {
+            expect(isQaapUserMcpCallbackPublic(url), url).to.equal(false);
+        }
     });
 
     it('falls back to the loopback address of this backend without a public host', () => {

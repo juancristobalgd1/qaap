@@ -274,4 +274,25 @@ describe('QaapUserMcpKeyStore', () => {
         expect(await store.getPassword(MCP_OAUTH_KEYSTORE_SERVICE, account(id, 'tokens'))).to.equal(TOKENS);
         expect(rawRows<{ value: string }>('SELECT value FROM user_mcp_oauth')[0].value).to.equal(TOKENS);
     });
+
+    describe('revoke', () => {
+        it('turns a store into a no-op that finds nothing, so a late write cannot undo a sign-out', async () => {
+            const registry = open();
+            const serverId = addServer(registry, 'alice', 'fo');
+            const tokens = account(serverId, 'tokens');
+            const live = new QaapUserMcpKeyStore(registry, 'alice');
+            await live.setPassword(MCP_OAUTH_KEYSTORE_SERVICE, tokens, TOKENS);
+            const stale = new QaapUserMcpKeyStore(registry, 'alice');
+            stale.revoke();
+
+            await stale.setPassword(MCP_OAUTH_KEYSTORE_SERVICE, tokens, 'late-write');
+            expect(await stale.getPassword(MCP_OAUTH_KEYSTORE_SERVICE, tokens)).to.equal(undefined);
+            expect(await stale.deletePassword(MCP_OAUTH_KEYSTORE_SERVICE, tokens)).to.equal(false);
+            expect(await stale.findCredentials(MCP_OAUTH_KEYSTORE_SERVICE)).to.deep.equal([]);
+            expect(await stale.findPassword(MCP_OAUTH_KEYSTORE_SERVICE)).to.equal(undefined);
+            expect(await stale.keys(MCP_OAUTH_KEYSTORE_SERVICE)).to.deep.equal([]);
+            // The live store still reads the original value: the revoked one never wrote or deleted anything.
+            expect(await live.getPassword(MCP_OAUTH_KEYSTORE_SERVICE, tokens)).to.equal(TOKENS);
+        });
+    });
 });
