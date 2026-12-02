@@ -309,6 +309,58 @@ describe('QaapUserMcpAgentService', function (): void {
         });
     });
 
+    describe('what a turn logs (ids and fixed codes only)', () => {
+        let lines: string[];
+        let realInfo: typeof console.info;
+        let realWarn: typeof console.warn;
+
+        beforeEach(() => {
+            lines = [];
+            realInfo = console.info;
+            realWarn = console.warn;
+            console.info = (...args: unknown[]): void => { lines.push(args.map(String).join(' ')); };
+            console.warn = (...args: unknown[]): void => { lines.push(args.map(String).join(' ')); };
+        });
+        afterEach(() => {
+            console.info = realInfo;
+            console.warn = realWarn;
+        });
+
+        it('one summary line per turn: tools, servers ready, and which servers were skipped and why', async () => {
+            service.budget = 100;
+            const ok = addServer('ok', [readTool('a'), readTool('b')], { name: 'Secret Name One' });
+            const signedOut = addServer('signed', [readTool('t')], { name: 'Secret Name Two' }, 'alice', { state: 'needs-sign-in' });
+            const hung = addServer('hung', [readTool('t')], { name: 'Secret Name Three' }, 'alice', { connectMs: Infinity });
+            attach('c1', ok, signedOut, hung);
+            await start();
+            const summary = lines.filter(line => line.includes('snapshot of'));
+            expect(summary).to.have.length(1);
+            expect(summary[0]).to.contain(`task ${TASK}: snapshot of 2 tool(s) from 1/3 server(s)`);
+            expect(summary[0]).to.contain(`${signedOut}=needs-sign-in`).and.to.contain(`${hung}=timed-out`);
+            expect(summary[0]).to.not.contain('Secret Name').and.not.contain('example.com');
+        });
+
+        it('says so when every attached server is disabled, and stays silent when nothing is attached', async () => {
+            const off = addServer('off', [readTool('a')], { enabled: false });
+            attach('c1', off);
+            expect(await start()).to.equal(false);
+            expect(lines.filter(line => line.includes('none enabled'))).to.have.length(1);
+            lines.length = 0;
+            expect(await start({ conversationId: 'nothing-attached' })).to.equal(false);
+            expect(lines).to.deep.equal([]);
+        });
+
+        it('knows whether a conversation has attachments, and treats a failure as none', () => {
+            const id = addServer('fo', [readTool('a')]);
+            attach('c1', id);
+            expect(service.hasAttachments('alice', 'c1')).to.equal(true);
+            expect(service.hasAttachments('alice', 'c2')).to.equal(false);
+            expect(service.hasAttachments('bob', 'c1')).to.equal(false);
+            Object.assign(service, { gateway: { getAttachments: () => { throw new Error('db gone'); } } });
+            expect(service.hasAttachments('alice', 'c1')).to.equal(false);
+        });
+    });
+
     describe('identity', () => {
 
         beforeEach(async () => {

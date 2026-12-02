@@ -111,6 +111,7 @@ interface TurnTool {
 }
 
 interface UnavailableServer {
+    readonly id: string;
     readonly name: string;
     /** A fixed code (a connection state, `timed-out`, `no-tools`): never text of the remote server. */
     readonly reason: string;
@@ -186,6 +187,10 @@ export class QaapUserMcpAgentService {
             return false;
         }
         if (servers.length === 0) {
+            if (attached.length > 0) {
+                // Attached, but every attached server is disabled or gone: the turn goes on without them, and says so.
+                console.warn(`[qaap-user-mcp] task ${request.taskId}: ${attached.length} attached server(s), none enabled (no snapshot)`);
+            }
             return false;
         }
         const budget = this.connectBudgetMs();
@@ -196,7 +201,7 @@ export class QaapUserMcpAgentService {
         let listedBytes = 0;
         for (const outcome of outcomes) {
             if (outcome.kind === 'unavailable') {
-                unavailable.push({ name: outcome.name, reason: outcome.reason });
+                unavailable.push({ id: outcome.id, name: outcome.name, reason: outcome.reason });
                 continue;
             }
             for (const full of outcome.tools) {
@@ -231,7 +236,20 @@ export class QaapUserMcpAgentService {
             callTimes: [],
         });
         this.prune(now);
+        // One line per turn: how many tools, and which servers were skipped and why (ids and fixed codes, never names or text).
+        const skipped = unavailable.map(entry => `${entry.id}=${entry.reason}`).join(',');
+        console.info(`[qaap-user-mcp] task ${request.taskId}: snapshot of ${tools.size} tool(s) from ${servers.length - unavailable.length}/${servers.length} server(s)`
+            + `${skipped ? `, skipped: ${skipped}` : ''}${omittedTools ? `, ${omittedTools} over budget` : ''}`);
         return true;
+    }
+
+    /** Whether the owner attached at least one server to this conversation (false on any failure). */
+    hasAttachments(owner: string, conversationId: string): boolean {
+        try {
+            return this.gateway.getAttachments(owner, conversationId).length > 0;
+        } catch {
+            return false;
+        }
     }
 
     /** Whether the task's turn exposes user tools (it has at least one attached server). */
@@ -435,15 +453,15 @@ export class QaapUserMcpAgentService {
         server: QaapUserMcpServer,
         alias: string | undefined,
         budgetMs: number,
-    ): Promise<{ kind: 'ready'; tools: TurnTool[] } | { kind: 'unavailable'; name: string; reason: string }> {
+    ): Promise<{ kind: 'ready'; tools: TurnTool[] } | { kind: 'unavailable'; id: string; name: string; reason: string }> {
         const name = displayQaapUserMcpServerName(server.name);
         if (!alias) {
-            return { kind: 'unavailable', name, reason: 'needs-attention' };
+            return { kind: 'unavailable', id: server.id, name, reason: 'needs-attention' };
         }
-        const connect = async (): Promise<{ kind: 'ready'; tools: TurnTool[] } | { kind: 'unavailable'; name: string; reason: string }> => {
+        const connect = async (): Promise<{ kind: 'ready'; tools: TurnTool[] } | { kind: 'unavailable'; id: string; name: string; reason: string }> => {
             const status = await this.gateway.ensureConnected(owner, server.id);
             if (status.state !== 'connected') {
-                return { kind: 'unavailable', name, reason: status.state };
+                return { kind: 'unavailable', id: server.id, name, reason: status.state };
             }
             const listed = await this.gateway.listTools(owner, server.id);
             const usable = listed
@@ -475,15 +493,15 @@ export class QaapUserMcpAgentService {
         try {
             return await Promise.race([
                 connect(),
-                new Promise<{ kind: 'unavailable'; name: string; reason: string }>(resolve => {
-                    timer = setTimeout(() => resolve({ kind: 'unavailable', name, reason: 'timed-out' }), budgetMs);
+                new Promise<{ kind: 'unavailable'; id: string; name: string; reason: string }>(resolve => {
+                    timer = setTimeout(() => resolve({ kind: 'unavailable', id: server.id, name, reason: 'timed-out' }), budgetMs);
                     timer.unref?.();
                 }),
             ]);
         } catch (error) {
             const detail = QaapUserMcpGateway.safeDetail(error instanceof Error ? error.message : String(error));
             console.warn(`[qaap-user-mcp] server ${server.id} is not ready for a turn: ${detail}`);
-            return { kind: 'unavailable', name, reason: 'error' };
+            return { kind: 'unavailable', id: server.id, name, reason: 'error' };
         } finally {
             clearTimeout(timer);
         }

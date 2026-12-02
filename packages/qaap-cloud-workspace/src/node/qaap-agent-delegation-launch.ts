@@ -698,6 +698,19 @@ export function applyQaapOpencodeDelegation(
 }
 
 /**
+ * Why OpenCode cannot carry this turn's Qaap MCP server, or `undefined` when it can. Delegation and preview tools are
+ * allowed by the Tool Gate, so they need OpenCode's gate plugin to have loaded (`gatePluginSeeded`); the user's MCP
+ * tools are decided by their own endpoint (approval, read-only, limits), so a turn carrying ONLY those keeps them even
+ * when the plugin probe failed.
+ */
+export function qaapOpencodeDelegationRefusal(toolsets: readonly QaapAgentMcpToolset[] | undefined, gatePluginSeeded: boolean): string | undefined {
+    if (gatePluginSeeded) {
+        return undefined;
+    }
+    return toolsets?.length === 1 && toolsets[0] === 'user' ? undefined : 'opencode-gate-plugin-not-loaded';
+}
+
+/**
  * Appends the delegation flags to a Claude-style command. `--mcp-config` takes a variadic list, so it goes
  * LAST (after the prompt argument, if any) where it cannot swallow a positional argument. `mcpConfigFile` is a
  * path: the config itself (with the token) never appears on the command line.

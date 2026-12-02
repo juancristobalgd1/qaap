@@ -2562,12 +2562,26 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * @internal Used by the extracted qaap-agent-task-runner-* modules.
      */
     applyAgentDelegationEnv(env: NodeJS.ProcessEnv, task: QaapAgentDelegationTaskFields): QaapDelegationWiring | undefined {
+        // A turn whose conversation has attached user MCP servers that ends up without them says why, once (never silently).
+        const hasUserSnapshot = !!this.userMcpAgent?.hasTurn(task.id) && task.delegationRole !== 'child';
         if (!this.toolGateTokens) {
+            if (hasUserSnapshot) {
+                this.noteUserMcpSkipped(task.id, 'no-token-service');
+            }
             return undefined;
         }
         const wantsDelegate = this.wantsAgentDelegation(task);
         const wantsPreview = this.wantsAgentPreviewTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
+        const skip = (reason: string): undefined => {
+            if (wantsUser) {
+                this.noteUserMcpSkipped(task.id, reason);
+            }
+            return undefined;
+        };
+        if (hasUserSnapshot && !wantsUser) {
+            this.noteUserMcpSkipped(task.id, 'no-sandbox-shared-root');
+        }
         const toolsets: QaapAgentMcpToolset[] = [
             ...(wantsDelegate ? ['delegate' as const] : []),
             ...(wantsPreview ? ['preview' as const] : []),
@@ -2579,7 +2593,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const capabilities = resolveQaapRuntimeHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask));
         const transport = wantsDelegate ? capabilities.delegateMcp : (capabilities.previewMcp ?? capabilities.delegateMcp);
         if (!transport || !QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
-            return undefined;
+            return skip(`no-mcp-transport:${transport ?? 'none'}`);
         }
         const requiresGateToken = transport === 'codex-config'
             || transport === 'opencode-config'
@@ -2587,14 +2601,14 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             || transport === 'acp-stdio';
         if (requiresGateToken && !env.QAAP_GATE_TOKEN) {
             // An HTTP-gated harness without its gate token runs ungated: it gets no Qaap MCP tools either.
-            return undefined;
+            return skip('no-gate-token');
         }
         const origin = this.resolveAgentReachableOrigin(task.cwd);
         // The `user` toolset's token scope is `mcp`.
         const scopes = toolsets.map(toolset => toolset === 'user' ? 'mcp' as const : toolset);
         const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, scopes, 0) : undefined;
         if (!origin || !issued) {
-            return undefined;
+            return skip(origin ? 'no-token-issued' : 'no-reachable-origin');
         }
         addAgentReachableNoProxy(env, origin);
         if (transport === 'codex-config') {
@@ -2631,14 +2645,20 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         this.userMcpAgent.release(task.id);
         const owner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
-        if (!owner || task.delegationRole === 'child' || process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV]?.trim() === '0') {
+        const conversationId = this.conversationIdForTask?.(task.id);
+        const switchedOff = process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV]?.trim() === '0';
+        if (!owner || task.delegationRole === 'child' || switchedOff) {
+            // A delegated child never gets the tools (normal, silent); a switched-off backend says so when servers are attached.
+            if (switchedOff && owner && task.delegationRole !== 'child') {
+                this.noteUserMcpSkippedWhenAttached(task.id, owner, conversationId, 'disabled-by-env');
+            }
             return;
         }
         try {
             await this.userMcpAgent.prepareTurn({
                 taskId: task.id,
                 owner,
-                conversationId: this.conversationIdForTask?.(task.id),
+                conversationId,
                 readOnly: task.readOnlyWorkspace === true,
                 // "Always available" servers go to turns a person started: never to a routine, a review or a verification
                 // that reads untrusted content. `startedByPerson` survives the start of the turn; `interactiveQuestions`
@@ -2647,6 +2667,24 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             });
         } catch (error) {
             console.warn(`[qaap-user-mcp] the turn of task ${task.id} starts without the user's MCP tools: ${error instanceof Error ? error.name : 'error'}`);
+        }
+    }
+
+    /**
+     * One line (task id and a fixed reason code; no names, no secrets) saying that a turn with attached user MCP
+     * servers starts without the `user` toolset. Silent for a turn that has no snapshot (nothing was attached).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    noteUserMcpSkipped(taskId: string, reason: string): void {
+        if (this.userMcpAgent?.hasTurn(taskId)) {
+            console.warn(`[qaap-user-mcp] task ${taskId}: servers are attached but this turn has no user tools (${reason})`);
+        }
+    }
+
+    /** Same notice for a turn that never got a snapshot, only when its conversation does have attached servers. */
+    protected noteUserMcpSkippedWhenAttached(taskId: string, owner: string | undefined, conversationId: string | undefined, reason: string): void {
+        if (owner && conversationId && this.userMcpAgent?.hasAttachments(owner, conversationId)) {
+            console.warn(`[qaap-user-mcp] task ${taskId}: servers are attached but this turn has no user tools (${reason})`);
         }
     }
 
