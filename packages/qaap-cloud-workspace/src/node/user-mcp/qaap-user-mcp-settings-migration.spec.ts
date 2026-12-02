@@ -221,7 +221,11 @@ describe('QaapUserMcpSettingsMigration', () => {
     it('leaves the settings file owner-only (0600)', () => {
         write(userFile(), legacy);
         migration().run('alice');
-        expect(fs.statSync(userFile()).mode & 0o777).to.equal(0o600);
+        expect(fs.readFileSync(userFile(), 'utf8')).to.not.include(SECRET);
+        // Windows has no POSIX permission bits (stat reports 0666 there), so the mode is only checked elsewhere.
+        if (process.platform !== 'win32') {
+            expect(fs.statSync(userFile()).mode & 0o777).to.equal(0o600);
+        }
     });
 
     it('finds the per-user file under the login as the session spelled it, not only in lower case', () => {
