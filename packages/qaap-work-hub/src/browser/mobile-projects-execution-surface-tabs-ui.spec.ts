@@ -599,6 +599,98 @@ describe('mobile-projects-execution-surface-tabs-ui', () => {
         }
     });
 
+    describe('restoring a remembered Preview tab on a surface switch', () => {
+        const project = { id: 'p-switch', name: 'Switch' } as MobileProjectEntry;
+        const summary = { id: 'conv-switch', cwd: '/srv/switch' } as MobileProjectsExecutionSurfaceTabsHost['transcriptOpenSummary'];
+        let root: HTMLElement;
+        let previewHost: HTMLElement;
+
+        beforeEach(() => {
+            root = document.createElement('div');
+            previewHost = document.createElement('div');
+            previewHost.className = 'theia-mobile-transcript-preview';
+            root.append(previewHost);
+            document.body.append(root);
+        });
+
+        afterEach(() => {
+            root.remove();
+            document.querySelectorAll('.theia-mobile-execution-surface-sidebar, .theia-mobile-execution-surface-sidebar-backdrop').forEach(element => element.remove());
+        });
+
+        function createPreviewHost(): MobileProjectsExecutionSurfaceTabsHost {
+            const host = createHost({
+                root,
+                transcriptPreviewHost: previewHost,
+                transcriptOpenProject: project,
+                transcriptOpenSummary: summary,
+            });
+            host.executionSurfaceTabByProjectId.set(project.id, 'preview');
+            return host;
+        }
+
+        it('does not mount a modal Browser drawer over the classic IDE', () => {
+            markPreferDesktopIde();
+            const host = createPreviewHost();
+            const ui = createUi(host);
+
+            ui.restoreActiveExecutionSurface(project, summary);
+
+            expect(document.querySelector('.theia-mobile-execution-surface-sidebar')).to.equal(null);
+            expect(host.executionSurfaceSidebar).to.equal(undefined);
+            expect(host.executionSurfaceTabByProjectId.get(project.id)).to.equal('messages');
+        });
+
+        it('hands back a Browser drawer that was docked in the Work Hub right panel instead of reopening it', () => {
+            markPreferDesktopIde();
+            const host = createPreviewHost();
+            const ui = createUi(host);
+            const docked = document.createElement('section');
+            docked.className = 'theia-mobile-execution-surface-sidebar qaap-mod-docked';
+            host.executionSurfaceSidebar = {
+                element: docked,
+                backdrop: document.createElement('button'),
+                content: document.createElement('div'),
+                activeHost: previewHost,
+                placeholder: document.createComment('placeholder'),
+                activeTab: 'preview',
+                project,
+                summary: summary!,
+                origin: 'transcript',
+            } as unknown as MobileProjectsExecutionSurfaceTabsHost['executionSurfaceSidebar'];
+
+            ui.restoreActiveExecutionSurface(project, summary);
+
+            expect(host.executionSurfaceSidebar).to.equal(undefined);
+            expect(document.querySelector('.theia-mobile-execution-surface-sidebar')).to.equal(null);
+            expect(host.executionSurfaceTabByProjectId.get(project.id)).to.equal('messages');
+        });
+
+        it('still restores the Browser drawer in the Work Hub (not the classic IDE)', () => {
+            const host = createPreviewHost();
+            const ui = createUi(host);
+
+            ui.restoreActiveExecutionSurface(project, summary);
+
+            expect(host.executionSurfaceTabByProjectId.get(project.id)).to.equal('preview');
+            expect(host.executionSurfaceSidebar?.activeTab).to.equal('preview');
+            expect(document.querySelector('.theia-mobile-execution-surface-sidebar')).to.exist;
+        });
+
+        it('keeps a Browser drawer the user opened in the IDE chat', () => {
+            markPreferDesktopIde();
+            const host = createPreviewHost();
+            const ui = createUi(host);
+            ui.openExecutionSurfaceSidebar('preview', project, summary!, 'transcript');
+            expect(host.executionSurfaceSidebar?.activeTab).to.equal('preview');
+
+            ui.restoreActiveExecutionSurface(project, summary);
+
+            expect(host.executionSurfaceTabByProjectId.get(project.id)).to.equal('preview');
+            expect(host.executionSurfaceSidebar?.activeTab).to.equal('preview');
+        });
+    });
+
     it('promotes the Terminal toolbar into the drawer header and restores it on close', () => {
         const project = { id: 'p-terminal-toolbar', name: 'Terminal toolbar' } as MobileProjectEntry;
         const summary = { id: 'conv-terminal-toolbar' } as MobileProjectsExecutionSurfaceTabsHost['transcriptOpenSummary'];
