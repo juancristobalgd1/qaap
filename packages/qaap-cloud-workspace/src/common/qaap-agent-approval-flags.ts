@@ -340,16 +340,19 @@ function applyCodexApprovalFlags(
     }
     if (policyId === 'approve-for-me' && rules?.shell) {
         // `--approve-for-me` reviews inside the workspace-write sandbox, so the container case uses the explicit flags.
+        // `on-request` is the only approval policy every Codex CLI we run accepts (0.163+ dropped `untrusted`, and the
+        // CLI is not probed). The Qaap Tool Gate hook approves each shell call, not Codex's own prompt.
         const flags = codexSupportsApproveForMe && !ownSandboxOff
             ? '--approve-for-me'
-            : `--sandbox ${ownSandboxOff ? 'danger-full-access' : 'workspace-write'} --ask-for-approval untrusted`;
+            : `--sandbox ${ownSandboxOff ? 'danger-full-access' : 'workspace-write'} --ask-for-approval on-request`;
         return injectAfterExecutable(next, 'codex', flags);
     }
     if (policyId === 'approve-for-me') {
-        // `--full-auto` implies the workspace-write sandbox: same approval policy, no own sandbox.
+        // Explicit form of the retired `--full-auto` (Codex 0.172 rejects it): workspace-write sandbox + on-request.
+        // Inside the task container the sandbox is off instead.
         return injectAfterExecutable(next, 'codex', ownSandboxOff
             ? '--sandbox danger-full-access --ask-for-approval on-request'
-            : '--full-auto');
+            : '--sandbox workspace-write --ask-for-approval on-request');
     }
     return next;
 }

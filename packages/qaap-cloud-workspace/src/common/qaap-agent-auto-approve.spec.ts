@@ -51,11 +51,11 @@ describe('qaap-agent-auto-approve', () => {
         expect(applyAutoApproveToCommand("claude -p 'hi'", 'claude'))
             .to.equal("claude --dangerously-skip-permissions -p 'hi'");
         expect(applyAutoApproveToCommand("codex exec 'hi'", 'codex'))
-            .to.equal("codex --full-auto exec 'hi'");
+            .to.equal("codex --sandbox workspace-write --ask-for-approval on-request exec 'hi'");
         expect(applyAutoApproveToCommand("codex exec --json 'hi'", 'codex'))
-            .to.equal("codex --full-auto exec --json 'hi'");
+            .to.equal("codex --sandbox workspace-write --ask-for-approval on-request exec --json 'hi'");
         expect(applyAutoApproveToCommand("codex -q 'hi'", 'codex'))
-            .to.equal("codex --full-auto -q 'hi'");
+            .to.equal("codex --sandbox workspace-write --ask-for-approval on-request -q 'hi'");
     });
 
     it('applyAutoApproveToCommand is idempotent', () => {
@@ -118,7 +118,7 @@ describe('qaap-agent-auto-approve', () => {
             expect(applyAutoApproveToCommand(`claude -p ${prompt}`, 'claude'))
                 .to.equal(`claude --dangerously-skip-permissions -p ${prompt}`);
             expect(applyAutoApproveToCommand(`codex exec ${prompt}`, 'codex'))
-                .to.equal(`codex --full-auto exec ${prompt}`);
+                .to.equal(`codex --sandbox workspace-write --ask-for-approval on-request exec ${prompt}`);
             expect(applyAutoApproveToCommand(`hermes chat -q ${prompt}`, 'hermes'))
                 .to.equal(`hermes --yolo chat -q ${prompt}`);
             expect(applyAutoApproveToCommand(`qwen -p ${prompt}`, 'qwen'))

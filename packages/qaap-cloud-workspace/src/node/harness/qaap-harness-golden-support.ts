@@ -201,6 +201,14 @@ export function captureCommandMatrix(): Record<string, GoldenRecord> {
                     undefined, undefined, 'agent', policy.approvalPolicyId, undefined, undefined, false, 'alice', undefined,
                 ), tempDirs);
             }
+            // approve-for-me with the shell rule off: Codex must get the explicit sandbox + on-request pair, never `--full-auto`.
+            if (agentId === 'codex') {
+                const probe: GoldenArgvPromptProbe = {};
+                out[[agentId, 'agent', 'rw', 'approve-for-me-shell-off', 'default'].join('|')] = describeCommand(agentId, SHORT_PROMPT, probe, () => buildAgentCommandExtracted(
+                    commandContext(agentId, probe), SHORT_PROMPT, agentId, true, undefined,
+                    undefined, undefined, 'agent', 'approve-for-me', { shell: false, network: false }, undefined, false, 'alice', undefined,
+                ), tempDirs);
+            }
         }
     } finally {
         for (const dir of tempDirs) {

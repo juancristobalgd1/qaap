@@ -142,7 +142,23 @@ describe('qaap-agent-approval-flags', () => {
         expect(command).not.to.include('--ask-for-approval untrusted');
     });
 
-    it('approve-for-me uses full-auto for Codex when shell is explicitly disabled', () => {
+    it('approve-for-me with shell outside the container uses on-request, never untrusted or --full-auto', () => {
+        const command = applyAgentApprovalPolicyToCommand(
+            "codex exec --json 'hi'",
+            {
+                agentId: 'codex',
+                approvalPolicyId: 'approve-for-me',
+                autoApprove: true,
+                toolApprovalRules: { shell: true, network: false },
+            },
+        );
+        expect(command).to.include('--sandbox workspace-write --ask-for-approval on-request');
+        expect(command).not.to.include('untrusted');
+        expect(command).not.to.include('--full-auto');
+        expect(command).not.to.include('--dangerously-bypass-approvals-and-sandbox');
+    });
+
+    it('approve-for-me without shell outside the container uses the explicit sandbox and on-request, never --full-auto', () => {
         const command = applyAgentApprovalPolicyToCommand(
             "codex exec --json 'hi'",
             {
@@ -152,7 +168,9 @@ describe('qaap-agent-approval-flags', () => {
                 toolApprovalRules: { shell: false, network: false },
             },
         );
-        expect(command).to.include('--full-auto');
+        expect(command).to.include('--sandbox workspace-write --ask-for-approval on-request');
+        expect(command).not.to.include('--full-auto');
+        expect(command).not.to.include('untrusted');
         expect(command).not.to.include('--dangerously-bypass-approvals-and-sandbox');
     });
 
@@ -162,12 +180,13 @@ describe('qaap-agent-approval-flags', () => {
             { agentId: 'codex', approvalPolicyId: 'approve-for-me', autoApprove: true, ...extra },
         );
 
-        it('shell approve-for-me drops workspace-write for danger-full-access', () => {
+        it('shell approve-for-me drops workspace-write for danger-full-access and uses on-request', () => {
             const command = codex({ codexOwnSandboxOff: true });
-            expect(command).to.include('--sandbox danger-full-access');
-            expect(command).to.include('--ask-for-approval untrusted');
+            expect(command).to.include('--sandbox danger-full-access --ask-for-approval on-request');
             expect(command).not.to.include('workspace-write');
             expect(command).not.to.include('--full-auto');
+            expect(command).not.to.include('untrusted');
+            expect(command).not.to.include('--dangerously-bypass-approvals-and-sandbox');
         });
 
         it('does not use --approve-for-me (it reviews inside workspace-write)', () => {
@@ -183,9 +202,12 @@ describe('qaap-agent-approval-flags', () => {
             expect(command).not.to.include('workspace-write');
         });
 
-        it('outside the container the flags are unchanged', () => {
-            expect(codex({ codexOwnSandboxOff: false })).to.include('--sandbox workspace-write --ask-for-approval untrusted');
-            expect(codex({ toolApprovalRules: { shell: false, network: false } })).to.include('--full-auto');
+        it('outside the container shell and no-shell both use workspace-write with on-request, and --approve-for-me stays when advertised', () => {
+            expect(codex({ codexOwnSandboxOff: false })).to.include('--sandbox workspace-write --ask-for-approval on-request');
+            expect(codex({ codexOwnSandboxOff: false })).not.to.include('untrusted');
+            expect(codex({ toolApprovalRules: { shell: false, network: false } }))
+                .to.include('--sandbox workspace-write --ask-for-approval on-request');
+            expect(codex({ toolApprovalRules: { shell: false, network: false } })).not.to.include('--full-auto');
             expect(codex({ codexSupportsApproveForMe: true })).to.include('--approve-for-me');
         });
 
@@ -350,9 +372,9 @@ describe('qaap-agent-approval-flags', () => {
                 + "NotebookEdit Bash-command). Do the task.'";
             const result = applyAgentApprovalPolicyToCommand(command, { agentId: 'codex', autoApprove: true });
             // Codex-specific flags must be injected right after the `codex` executable.
-            expect(result).to.match(/^codex --sandbox workspace-write --ask-for-approval untrusted\s+exec\s/);
+            expect(result).to.match(/^codex --sandbox workspace-write --ask-for-approval on-request\s+exec\s/);
             expect(result).to.include('--sandbox workspace-write');
-            expect(result).to.include('--ask-for-approval untrusted');
+            expect(result).to.include('--ask-for-approval on-request');
             // The prompt text is left untouched — it still literally contains the word "claude",
             // which is exactly why the unanchored regex used to misfire.
             expect(result).to.include('claude --permission-mode default --allowed-tools Edit Write NotebookEdit Bash-command');
