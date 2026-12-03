@@ -1,0 +1,57 @@
+# Checks the tenant egress proxy image (deploy/qaap-tenant-egress): the real squid.conf must parse, and its SSH listener
+# (port 3129) must behave against a real sshd. Squid is only ever exercised in production otherwise: the unit spec
+# (qaap-tenant-egress-squid-conf.spec.ts) re-implements the ACL rules and cannot see a mistake Squid itself would make.
+#
+# NOT a required check, so it may use `paths` on pull_request (see doc/qaap-ci-invariants.md, "SSH listener of the tenant
+# proxy"). Do not add it to the ruleset without removing the path filter first.
+name: Qaap tenant egress (Squid)
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - 'deploy/qaap-tenant-egress/**'
+      - '.github/workflows/qaap-tenant-egress-squid.yml'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'deploy/qaap-tenant-egress/**'
+      - '.github/workflows/qaap-tenant-egress-squid.yml'
+  workflow_dispatch:
+
+# A new push to a PR cancels that PR's previous run; every other run gets its own group and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  squid:
+    name: Squid parse and SSH listener smoke test
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # The very image deploy builds (same Dockerfile, same pinned base): its own build already runs `squid -k parse`.
+      - name: Build the tenant egress proxy image
+        run: docker build --tag qaap-tenant-egress:ci deploy/qaap-tenant-egress
+
+      - name: squid -k parse with the real squid.conf
+        run: |
+          docker run --rm --entrypoint squid qaap-tenant-egress:ci -v | sed -n '1p'
+          docker run --rm --user root --entrypoint squid qaap-tenant-egress:ci -k parse -f /etc/squid/squid.conf
+
+      # Squid + a real sshd on a throwaway network: right credential reaches the sshd, no credential is 407, anything
+      # outside the allowlist or on a private/platform address is 403, and the lists are re-read on SIGHUP.
+      - name: SSH listener smoke test
+        env:
+          QAAP_EGRESS_SMOKE_IMAGE: qaap-tenant-egress:ci
+          QAAP_EGRESS_SMOKE_SUFFIX: ${{ github.run_id }}
+        run: bash deploy/qaap-tenant-egress/smoke-test.sh

@@ -59,6 +59,15 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 - **Symptoms if broken:** a proxy that restarts in a loop right after deploy: `docker logs qaap-egress-<hash>` (ACL file missing or
   helper not found). Connection test answers `proxy-auth` (credential not in `ssh.htpasswd` yet, or the master secret changed: save
   or remove a server to rewrite it) or `proxy-denied` (server not in `ssh-hosts.txt`).
+- **Guard (real Squid):** `.github/workflows/qaap-tenant-egress-squid.yml` runs on changes to `deploy/qaap-tenant-egress/**` and to itself. It builds the
+  deploy image, runs `squid -k parse` with the real `squid.conf`, then `deploy/qaap-tenant-egress/smoke-test.sh`: Squid started with the
+  orchestrator's HostConfig (user `proxy`, `CapDrop ALL`, read-only root, tmpfs `/tmp`, lists as a read-only directory mount) in front of a
+  real sshd on a throwaway `203.0.113.0/24` network (a public range, because 10/8, 172.16/12 and 192.168/16 are denied by the config). It
+  requires: right credential reaches the sshd banner; no or wrong credential is 407; an unregistered name/address, another port or a non-CONNECT
+  request is 403; private, loopback, link-local and docker-bridge addresses are 403 even when listed, and so is a registered name that resolves to a
+  private address; port 22 on 3128 is 403; the lists are re-read on `SIGHUP` (add, then revoke). It is NOT a required check, which is why it may
+  filter by `paths` on `pull_request` (a required check must not, see 11); do not add it to the ruleset without removing the filter. Run it locally with
+  `bash deploy/qaap-tenant-egress/smoke-test.sh` (needs docker). The sshd is built from the same pinned `debian` base as the proxy, so it pulls no extra image.
 
 ### Tenant host loopback guard (rootless Docker, VPS)
 
