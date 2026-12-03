@@ -10,6 +10,8 @@ import { WebSocketConnectionProvider } from '@theia/core/lib/browser/messaging/w
 import { PreferenceContribution } from '@theia/core/lib/common/preferences/preference-schema';
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote-ssh-contribution';
+import { ElectronLocalWebSocketConnectionSource } from '@theia/core/lib/electron-browser/messaging/electron-local-ws-connection-source';
+import { QaapElectronLocalWebSocketConnectionSource } from './qaap-electron-local-ws-connection-source';
 import { QAAP_REMOTE_SSH_PROMPT_PATH } from '../common/qaap-remote-ssh-prompts';
 import { QaapRemoteSshPreferenceContribution } from '../common/qaap-remote-ssh-preferences';
 import { QaapRemoteSSHContribution } from './qaap-remote-ssh-contribution';
@@ -19,6 +21,9 @@ import { QaapRemoteSshPromptService } from './qaap-remote-ssh-prompt-service';
 
 export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(PreferenceContribution).toConstantValue(QaapRemoteSshPreferenceContribution);
+
+    // A remote window reaches the desktop app's local backend over a WebSocket only (the cookie-less polling is refused).
+    rebind(ElectronLocalWebSocketConnectionSource).to(QaapElectronLocalWebSocketConnectionSource).inSingletonScope();
 
     // Same contribution as upstream's (`RemoteRegistryContribution` points at it), plus connecting to a given host.
     rebind(RemoteSSHContribution).to(QaapRemoteSSHContribution).inSingletonScope();

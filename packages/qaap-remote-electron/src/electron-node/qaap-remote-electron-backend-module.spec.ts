@@ -18,6 +18,9 @@ import { RemoteSSHConnectionProviderImpl } from '@theia/remote/lib/electron-node
 import { RemoteCopyRegistryImpl } from '@theia/remote/lib/electron-node/setup/remote-copy-contribution';
 import { RemoteSetupService } from '@theia/remote/lib/electron-node/setup/remote-setup-service';
 import { expect } from 'chai';
+import electronBackendHostingModule from '@theia/core/lib/electron-node/hosting/electron-backend-hosting-module';
+import { WsRequestValidatorContribution } from '@theia/core/lib/node/ws-request-validators';
+import { QaapElectronWsOriginValidator } from './qaap-electron-ws-origin-validator';
 import qaapRemoteBackendModule, { qaapRemoteConnectionModule } from './qaap-remote-electron-backend-module';
 import { QaapRemoteCopyContribution } from './qaap-remote-copy-contribution';
 import { QaapRemoteCopyRegistry } from './qaap-remote-copy-registry';
@@ -41,6 +44,17 @@ describe('qaap remote electron backend module', () => {
         container.load(remoteBackendModule, qaapRemoteBackendModule);
         return container;
     }
+
+    it('validates the WebSocket origin with the Qaap validator when core\'s Electron hosting module is loaded', () => {
+        const container = new Container();
+        container.bind(BackendRemoteService).toConstantValue({ isRemoteServer: () => false } as BackendRemoteService);
+        container.bind(ApplicationPackage).toConstantValue({ projectPath: '/app', pck: { name: 'app', version: '1.0.0' } } as ApplicationPackage);
+        container.bind(RequestService).toConstantValue({} as RequestService);
+        container.bind(ContributionProvider).toConstantValue({ getContributions: () => [] }).whenTargetNamed(RemoteCliContribution);
+        container.load(electronBackendHostingModule, remoteBackendModule, qaapRemoteBackendModule);
+        const validators = container.getAll(WsRequestValidatorContribution);
+        expect(validators.some(validator => validator instanceof QaapElectronWsOriginValidator)).to.equal(true);
+    });
 
     it('serves Qaap\'s setup service wherever Theia\'s is injected', async () => {
         const container = createRootContainer();

@@ -7,6 +7,7 @@
     "@theia/qaap-shared-core": "1.73.0",
     "@theia/remote": "1.73.0",
     "@theia/variable-resolver": "1.73.0",
+    "socket.io-client": "^4.8.3",
     "ssh-config": "~5.0.4",
     "ssh2": "^1.17.0",
     "tslib": "^2.8.1"

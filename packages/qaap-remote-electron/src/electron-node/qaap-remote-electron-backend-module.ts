@@ -16,6 +16,8 @@ import { QaapRemoteCopyContribution } from './qaap-remote-copy-contribution';
 import { QaapRemoteCopyRegistry } from './qaap-remote-copy-registry';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
 import { QaapRemoteSetupService } from './qaap-remote-setup-service';
+import { ElectronWsOriginValidator } from '@theia/core/lib/electron-node/hosting/electron-ws-origin-validator';
+import { QaapElectronWsOriginValidator } from './qaap-electron-ws-origin-validator';
 
 /**
  * Per-connection bindings. Theia registers `RemoteSSHConnectionProviderImpl` in its own
@@ -33,7 +35,12 @@ export const qaapRemoteConnectionModule = ConnectionContainerModule.create(({ bi
     rebind(RemoteSSHConnectionProviderImpl).toService(QaapRemoteSSHConnectionProvider);
 });
 
-export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
+export default new ContainerModule((bind, _unbind, isBound, rebind) => {
+    // Lets the window of a live SSH connection open its local-services channel to this backend. Core's Electron hosting
+    // module binds the validator before this package loads; a container without it (a spec) has nothing to replace.
+    if (isBound(ElectronWsOriginValidator)) {
+        rebind(ElectronWsOriginValidator).to(QaapElectronWsOriginValidator).inSingletonScope();
+    }
     bind(QaapKnownHosts).toSelf().inSingletonScope();
     bind(QaapHostKeyVerifier).toSelf().inSingletonScope();
 
