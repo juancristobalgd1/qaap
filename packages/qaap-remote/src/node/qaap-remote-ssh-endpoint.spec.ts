@@ -32,6 +32,7 @@ import { QaapRemoteSshRegistry } from './qaap-remote-ssh-registry';
 import { QaapRemoteSshAddressGuard } from './qaap-remote-ssh-transport';
 import type { QaapRemoteSshTenantConnectRequest } from './qaap-remote-ssh-seams';
 import { QaapRemoteSshTestService } from './qaap-remote-ssh-test-service';
+import { QaapRemoteSshTestServer } from './test/qaap-remote-ssh-test-server';
 
 const KEY = Buffer.alloc(32, 5).toString('base64');
 const MISSING_ID = '11111111-2222-4333-8444-555555555555';
@@ -285,8 +286,7 @@ describe('QaapRemoteSshEndpoint', () => {
         });
 
         it('never returns an imported private key, in any response', async () => {
-            const { utils } = await import('ssh2');
-            const own = utils.generateKeyPairSync('ed25519');
+            const own = QaapRemoteSshTestServer.generateHostKey();
             const body = own.private.split('\n').slice(1, -2).join('');
             const created = await (await create({ privateKey: own.private })).text();
             const listed = await (await request('GET', '')).text();

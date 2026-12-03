@@ -10,7 +10,6 @@ import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseQaapSecretKeys, QaapSecretCipher } from '@theia/qaap-persistence/lib/node/qaap-secret-cipher';
 import { QAAP_SQLITE_SCHEMA_VERSION, QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { utils } from 'ssh2';
 import {
     QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY,
     QAAP_REMOTE_SSH_MAX_HOSTS,
@@ -22,6 +21,7 @@ import { QaapRemoteSshAddressClassifier } from './qaap-remote-ssh-address-classi
 import { QaapRemoteSshHostValidator } from './qaap-remote-ssh-host-validator';
 import { QaapRemoteSshKeyService } from './qaap-remote-ssh-key-service';
 import { QaapRemoteSshRegistry, QaapRemoteSshRegistryError, resolveQaapRemoteSshDatabasePath } from './qaap-remote-ssh-registry';
+import { QaapRemoteSshTestServer } from './test/qaap-remote-ssh-test-server';
 
 const KEY_1 = Buffer.alloc(32, 1).toString('base64');
 const KEY_2 = Buffer.alloc(32, 2).toString('base64');
@@ -132,7 +132,7 @@ describe('QaapRemoteSshRegistry', () => {
 
         it('imports a key of the user, flags it and never accepts an encrypted or public one', () => {
             const registry = open();
-            const own = utils.generateKeyPairSync('ed25519');
+            const own = QaapRemoteSshTestServer.generateHostKey();
             const record = registry.create(ALICE, input({ privateKey: own.private }));
             expect(record.importedKey).to.equal(true);
             expect(registry.summarize(record).publicKey).to.equal(own.public.split(' ').slice(0, 2).join(' '));
@@ -250,7 +250,7 @@ describe('QaapRemoteSshRegistry', () => {
 
         it('is never in a summary, a list or any JSON the endpoint can build', () => {
             const registry = open();
-            const own = utils.generateKeyPairSync('ed25519');
+            const own = QaapRemoteSshTestServer.generateHostKey();
             const record = registry.create(ALICE, input({ privateKey: own.private }));
             const privateBody = own.private.split('\n').slice(1, -2).join('');
             const serialized = JSON.stringify([registry.summarize(record), registry.summarizeList(ALICE), record]);
@@ -302,7 +302,7 @@ describe('QaapRemoteSshRegistry', () => {
             expect(regenerated.keyCreatedAt).to.equal(clock);
             expect(registry.openPrivateKey(ALICE, record.id).toString('utf8')).to.not.equal(before);
             expect(regenerated.hostKey?.fingerprint).to.equal(pin.fingerprint);
-            const own = utils.generateKeyPairSync('ed25519');
+            const own = QaapRemoteSshTestServer.generateHostKey();
             expect(registry.regenerateKey(ALICE, record.id, { privateKey: own.private }).importedKey).to.equal(true);
             expect(code(() => registry.regenerateKey(ALICE, record.id, { privateKey: 'junk' }))).to.equal('invalid-key');
             expect(code(() => registry.regenerateKey(BOB, record.id))).to.equal('not-found');
@@ -405,7 +405,7 @@ describe('QaapRemoteSshRegistry', () => {
             try {
                 database.exec(legacySchema);
                 for (const row of rows) {
-                    const own = utils.generateKeyPairSync('ed25519');
+                    const own = QaapRemoteSshTestServer.generateHostKey();
                     const pair = new QaapRemoteSshKeyService().read(own.private);
                     plain.set(row.id, pair.privateKey);
                     database.prepare(`

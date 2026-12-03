@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { utils } from 'ssh2';
 import { QaapRemoteHostKeyPolicy } from './qaap-remote-host-key';
+import { QaapRemoteSshTestServer } from './test/qaap-remote-ssh-test-server';
 
 /** `ssh-keygen` is on every Mac and Linux CI image; where it is missing the cross-check is skipped, not faked. */
 const sshKeygenAvailable = (): boolean => {
@@ -34,7 +35,7 @@ describe('QaapRemoteHostKeyPolicy', () => {
     const hostKey = (type: 'ed25519' | 'ecdsa' | 'rsa'): { blob: Buffer; publicLine: string } => {
         const pair = type === 'ecdsa'
             ? utils.generateKeyPairSync('ecdsa', { bits: 256 })
-            : type === 'rsa' ? utils.generateKeyPairSync('rsa', { bits: 2048 }) : utils.generateKeyPairSync('ed25519');
+            : type === 'rsa' ? utils.generateKeyPairSync('rsa', { bits: 2048 }) : QaapRemoteSshTestServer.generateHostKey();
         const parsed = utils.parseKey(pair.private);
         if (parsed instanceof Error) {
             throw parsed;

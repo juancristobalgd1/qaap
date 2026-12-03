@@ -16,6 +16,7 @@ import { QaapRemoteSshAddressClassifier } from './qaap-remote-ssh-address-classi
 import { QaapRemoteSshHostValidator } from './qaap-remote-ssh-host-validator';
 import { QaapRemoteSshKeyService } from './qaap-remote-ssh-key-service';
 import { QaapRemoteSshRegistry } from './qaap-remote-ssh-registry';
+import { QaapRemoteSshTestServer } from './test/qaap-remote-ssh-test-server';
 
 const ALICE = { login: 'alice', githubId: 1001 };
 const BOB = { login: 'bob', githubId: 1002 };
@@ -35,7 +36,7 @@ describe('QaapRemoteRegistryHostKeyVerifier', () => {
     });
 
     const serverKey = (): Buffer => {
-        const parsed = utils.parseKey(utils.generateKeyPairSync('ed25519').private);
+        const parsed = utils.parseKey(QaapRemoteSshTestServer.generateHostKey().private);
         if (parsed instanceof Error) {
             throw parsed;
         }

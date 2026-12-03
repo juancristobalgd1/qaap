@@ -35,9 +35,19 @@ export class QaapRemoteSshTestServer {
         readonly hostKey: { readonly private: string; readonly public: string },
     ) { }
 
+    /**
+     * A fresh ed25519 pair that `ssh2` can read back. Its generator writes about one ed25519 key in 200 in a form its
+     * own parser rejects ("Malformed OpenSSH private key"), which made the specs fail at random; production draws again
+     * the same way (`QaapRemoteSshKeyService.generate`).
+     */
     static generateHostKey(): { readonly private: string; readonly public: string } {
-        const pair = utils.generateKeyPairSync('ed25519');
-        return { private: pair.private, public: pair.public };
+        for (let attempt = 0; attempt < 20; attempt++) {
+            const pair = utils.generateKeyPairSync('ed25519');
+            if (!(utils.parseKey(pair.private) instanceof Error) && !(utils.parseKey(pair.public) instanceof Error)) {
+                return { private: pair.private, public: pair.public };
+            }
+        }
+        throw new Error('ssh2 kept generating unreadable ed25519 keys');
     }
 
     static async start(options: QaapRemoteSshTestServerOptions = {}): Promise<QaapRemoteSshTestServer> {

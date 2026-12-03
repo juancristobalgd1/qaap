@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { utils } from 'ssh2';
 import { QaapRemoteSshKeyError, QaapRemoteSshKeyService } from './qaap-remote-ssh-key-service';
+import { QaapRemoteSshTestServer } from './test/qaap-remote-ssh-test-server';
 
 describe('QaapRemoteSshKeyService', () => {
     const service = new QaapRemoteSshKeyService();
@@ -119,7 +120,7 @@ describe('QaapRemoteSshKeyService', () => {
     });
 
     it('answers invalid input, not a crash, when the parser finds no key in an OpenSSH file', () => {
-        const generated = utils.generateKeyPairSync('ed25519');
+        const generated = QaapRemoteSshTestServer.generateHostKey();
         const bytes = Buffer.from(generated.private.split('\n').slice(1, -2).join(''), 'base64');
         // After `openssh-key-v1\0` come three strings (cipher, kdf, kdf options) and then the key count: set it to 0.
         let offset = 15;
@@ -139,7 +140,7 @@ describe('QaapRemoteSshKeyService', () => {
     });
 
     it('refuses what is not a usable private key, with a reason and without echoing it', () => {
-        const generated = utils.generateKeyPairSync('ed25519');
+        const generated = QaapRemoteSshTestServer.generateHostKey();
         const check = (input: string, reason: QaapRemoteSshKeyError['reason']): void => {
             try {
                 service.read(input);
