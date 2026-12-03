@@ -157,7 +157,8 @@ chmod 0755 "$tenant"
 # Listed addresses: private ones that must stay denied however they are listed.
 publish_lists 'sshd.smoke.test evil.smoke.test' "$private_listed_ip 127.0.0.1 169.254.169.254 172.17.0.1"
 echo '.invalid' > "$tenant/domains.txt"
-printf 'qaap-ssh:{SHA}%s\n' "$(printf '%s' "$password" | openssl dgst -sha1 -binary | base64)" > "$tenant/ssh.htpasswd"
+# Same format as QaapRemoteSshProxyCredential.htpasswdLine: the plain MD5 hex digest (basic_ncsa_auth has no {SHA}).
+printf 'qaap-ssh:%s\n' "$(printf '%s' "$password" | openssl dgst -md5 -r | cut -d' ' -f1)" > "$tenant/ssh.htpasswd"
 chmod 0644 "$tenant/domains.txt" "$tenant/ssh.htpasswd"
 
 echo '== squid -k parse'

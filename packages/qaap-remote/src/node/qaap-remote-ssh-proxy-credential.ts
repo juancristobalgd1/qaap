@@ -22,8 +22,10 @@ const MIN_SECRET_LENGTH = 32;
  * master secret. Deriving means there is no new file, no new delivery channel and nothing on disk on the tenant side;
  * the control plane writes only the hash (`htpasswd` line) into the proxy's read-only mount.
  *
- * The password is 256 bits of HMAC output, so the unsalted `{SHA}` hash that `basic_ncsa_auth` understands is not
- * attackable by guessing.
+ * The password is 256 bits of HMAC output, so an unsalted hash of it is not attackable by guessing. The hash is the
+ * plain MD5 hex digest: `basic_ncsa_auth` (Squid 5.7, the proxy image) accepts only `crypt()` strings, MD5-crypt and
+ * that digest. It does NOT understand Apache's `{SHA}`: a `{SHA}` line silently refuses every login (407), which the
+ * egress CI smoke test caught. A salted `crypt()` hash would add nothing for a 256-bit random secret.
  */
 export namespace QaapRemoteSshProxyCredential {
 
@@ -39,9 +41,9 @@ export namespace QaapRemoteSshProxyCredential {
         };
     }
 
-    /** One `basic_ncsa_auth` line (`user:{SHA}base64(sha1(password))`) for the proxy's `ssh.htpasswd`. */
+    /** One `basic_ncsa_auth` line (`user:hex(md5(password))`) for the proxy's `ssh.htpasswd`. */
     export function htpasswdLine(credential: QaapRemoteSshProxyCredentialValue): string {
-        return `${credential.username}:{SHA}${createHash('sha1').update(credential.password).digest('base64')}`;
+        return `${credential.username}:${createHash('md5').update(credential.password).digest('hex')}`;
     }
 
     /** `Proxy-Authorization` header value. */

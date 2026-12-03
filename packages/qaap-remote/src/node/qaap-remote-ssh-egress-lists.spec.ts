@@ -43,7 +43,7 @@ describe('QaapRemoteSshProxyCredential', () => {
         const credential = QaapRemoteSshProxyCredential.derive(secret);
         expect(credential.password).to.not.contain(secret);
         const line = QaapRemoteSshProxyCredential.htpasswdLine(credential);
-        expect(line).to.match(/^qaap-ssh:\{SHA\}[A-Za-z0-9+/]{27}=$/);
+        expect(line).to.match(/^qaap-ssh:[0-9a-f]{32}$/);
         expect(line).to.not.contain(credential.password);
         expect(line).to.not.contain(secret);
     });
