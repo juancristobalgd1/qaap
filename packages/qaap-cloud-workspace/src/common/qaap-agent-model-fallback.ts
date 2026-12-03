@@ -285,6 +285,28 @@ export function isOpencodeServerErrorText(text: string | undefined): boolean {
 }
 
 /**
+ * The line the task runner writes when it cuts a free OpenCode run that printed no model event for the whole
+ * first-output window (`qaap-opencode-silent-start-watch.ts`). The same text is read by the failure message.
+ */
+const FREE_MODEL_STALL_LOG_LINE = /^\[qaap\] The free model did not respond within \d+s\b/m;
+
+/**
+ * True when the task log carries the silent-start cut. The CLI's stderr retry chatter that sits in the same log
+ * is not an answer, so the fallback decision must not read it as one (see {@link freeModelStallEvidence}).
+ */
+export function isOpencodeFreeModelStallLog(log: string | undefined): boolean {
+    return !!log && FREE_MODEL_STALL_LOG_LINE.test(log);
+}
+
+/**
+ * The evidence a silent-start cut gives the fallback decision: no answer at all. The backfill of the transcript
+ * reads the CLI's stderr retry lines as text, which would read a stalled turn as answered and never move on.
+ */
+export function freeModelStallEvidence(): QaapAgentModelFallbackEvidence {
+    return { content: '' };
+}
+
+/**
  * True when the turn's own text carries an OpenCode server-side model error (see {@link OPENCODE_SERVER_ERROR}).
  * Tool results are not read: a test run that prints the same words is the project's output, not the model's failure.
  */

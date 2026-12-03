@@ -24,6 +24,8 @@ import {
     agentTurnHasRetryableToolSupportFailure,
     agentTurnMayFallBackToAnotherModel,
     agentTurnQualifiesForModelFallback,
+    freeModelStallEvidence,
+    isOpencodeFreeModelStallLog,
     resolveNextFallbackAgentModel,
     type QaapAgentModelFallbackEvidence,
 } from '../common/qaap-agent-model-fallback';
@@ -193,7 +195,8 @@ export class QaapStandaloneTaskModelFallback {
         if (this.hasPreSpawnFailure(log)) {
             return false;
         }
-        const evidence = this.parseEvidence(agentId, log);
+        // A silent-start cut answered nothing: its stderr retry lines must not read as the model's output.
+        const evidence = isOpencodeFreeModelStallLog(log) ? freeModelStallEvidence() : this.parseEvidence(agentId, log);
         if (!agentTurnQualifiesForModelFallback(agentId, task, evidence)) {
             return false;
         }

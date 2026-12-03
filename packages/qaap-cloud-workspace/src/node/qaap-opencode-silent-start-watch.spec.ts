@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { resolveAgentTurnFailureMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
-import { agentTurnQualifiesForModelFallback } from '../common/qaap-agent-model-fallback';
+import { agentTurnQualifiesForModelFallback, freeModelStallEvidence, isOpencodeFreeModelStallLog } from '../common/qaap-agent-model-fallback';
 import {
     QAAP_OPENCODE_SILENT_START_TIMEOUT_ENV,
     QAAP_OPENCODE_SILENT_START_TIMEOUT_MS,
@@ -150,6 +150,27 @@ describe('OpenCode silent-start cut', () => {
         it('explains itself with a clear notice, not an account-level failure', () => {
             expect(resolveAgentTurnFailureMessage(log, { state: 'failed', agentId: 'opencode' }))
                 .to.equal('The free model did not respond within 180s — trying another free model.');
+        });
+
+        const stderrChatter = 'retrying in 30s (attempt 2)\nretrying in 60s (attempt 3)\n';
+        const stalledLog = `${stderrChatter}${log}`;
+
+        it('recognises the cut in a log that also carries the CLI retry chatter, and only that cut', () => {
+            expect(isOpencodeFreeModelStallLog(stalledLog)).to.be.true;
+            expect(isOpencodeFreeModelStallLog(stderrChatter)).to.be.false;
+            expect(isOpencodeFreeModelStallLog(undefined)).to.be.false;
+        });
+
+        it('a stalled turn qualifies for the next free model even with retry chatter in its log', () => {
+            // The backfill reads the chatter as text; the stall evidence says "no answer", which is what happened.
+            const backfilledChatter = { content: 'retrying in 30s (attempt 2)', segments: [{ type: 'text', content: 'retrying in 30s (attempt 2)' }] };
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, backfilledChatter)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, freeModelStallEvidence())).to.be.true;
+        });
+
+        it('says no other free model could take the turn once the chain is exhausted', () => {
+            expect(resolveAgentTurnFailureMessage(stalledLog, { state: 'failed', agentId: 'opencode', freeModelsExhausted: true }))
+                .to.equal('The free model did not respond within 180s, and no other free model could take the turn. Pick another model to continue.');
         });
     });
 });
