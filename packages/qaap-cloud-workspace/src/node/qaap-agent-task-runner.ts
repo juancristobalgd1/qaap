@@ -2633,6 +2633,24 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /**
+     * The note for the turn's prompt about the user's enabled MCP servers that this turn does not get (see
+     * {@link QaapUserMcpAgentService.detachedHint}). Not for a delegated child, and not while the backend has the user's
+     * tools switched off (then nothing could be switched on). `undefined` when there is none; never throws.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    userMcpDetachedHintForTask(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'delegationRole' | 'startedByPerson' | 'interactiveQuestions'>): string | undefined {
+        try {
+            const owner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
+            if (!this.userMcpAgent || !owner || task.delegationRole === 'child' || process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV]?.trim() === '0') {
+                return undefined;
+            }
+            return this.userMcpAgent.detachedHint(owner, this.conversationIdForTask?.(task.id), task.startedByPerson === true || task.interactiveQuestions === true);
+        } catch {
+            return undefined;
+        }
+    }
+
+    /**
      * Snapshots the user's MCP tools for this turn: connects the servers attached to its conversation (or marked
      * always available) with a short budget each and lists their tools. Call it before {@link applyAgentDelegationEnv};
      * a turn without attached servers (or a delegated child, which never gets them) keeps no snapshot and no `user`

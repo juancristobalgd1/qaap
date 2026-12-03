@@ -47,6 +47,8 @@ const MAX_PENDING_ASKS = 5;
 const MAX_TURNS = 256;
 /** "Allow for this conversation" grants kept at most; the oldest is dropped first (it then simply asks again). */
 const MAX_CONVERSATION_GRANTS = 512;
+/** Server names the note about detached servers lists at most (the rest are counted). */
+const MAX_DETACHED_HINT_NAMES = 10;
 /** The MCP SDK's JSON-RPC code for a request that ran past its deadline. */
 const REQUEST_TIMEOUT_CODE = -32001;
 
@@ -291,6 +293,35 @@ export class QaapUserMcpAgentService {
                 + ' If the user needs one of them, say so instead of guessing.');
         }
         return parts.join(' ');
+    }
+
+    /**
+     * The note for the model about servers the user has ENABLED that this turn does NOT receive: attached to other
+     * conversations only, or "always available" while the turn is not one a person started. Without it the model
+     * cannot tell a server the user never switched on here from one that does not exist. `undefined` when there is
+     * none. Never throws.
+     */
+    detachedHint(owner: string, conversationId: string | undefined, attended: boolean): string | undefined {
+        try {
+            const attached = conversationId ? this.gateway.getAttachments(owner, conversationId) : [];
+            const detached = this.registry.list(owner).filter(server => server.enabled
+                && !attached.includes(server.id)
+                && !(server.attachMode === 'always' && attended));
+            if (detached.length === 0) {
+                return undefined;
+            }
+            const aliasById = new Map<string, string>([...this.gateway.aliasMap(owner)].map(([alias, id]): [string, string] => [id, alias]));
+            const names = detached.slice(0, MAX_DETACHED_HINT_NAMES)
+                .map(server => sanitizeQaapUserMcpText(displayQaapUserMcpServerName(aliasById.get(server.id) ?? server.name), 64))
+                .join(', ');
+            const more = detached.length > MAX_DETACHED_HINT_NAMES ? ` and ${detached.length - MAX_DETACHED_HINT_NAMES} more` : '';
+            return `The user has MCP servers connected in Qaap that are not enabled for this conversation: ${names}${more}. `
+                + 'Their tools are not available in this turn. If the user asks you to use one of them, do not say it does not exist: '
+                + 'tell them to switch it on for this conversation (composer → Attach → MCP Servers) and send the request again, '
+                + 'or to set it to \'Every conversation I start\' in Settings → MCP servers.';
+        } catch {
+            return undefined;
+        }
     }
 
     /** Drops the snapshot of a task that ended. */

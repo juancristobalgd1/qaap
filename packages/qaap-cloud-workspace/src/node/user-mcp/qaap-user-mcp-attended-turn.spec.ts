@@ -49,6 +49,7 @@ describe('turns that count as started by a person (user MCP always-available ser
         Object.assign(runner, {
             userMcpAgent: {
                 release: () => undefined,
+                detachedHint: () => undefined,
                 prepareTurn: async (request: { taskId: string; attended: boolean }) => {
                     attendedByTask.set(request.taskId, request.attended);
                     return true;

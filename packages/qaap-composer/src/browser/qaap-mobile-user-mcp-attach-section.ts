@@ -140,12 +140,20 @@ function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAtt
         hint.title = hintTitle;
     }
     text.append(name, hint);
+    // A server "always available" (set in Settings → MCP) is on in every conversation: this switch shows it on and cannot change it.
+    const alwaysOn = server.attachMode === 'always';
+    if (alwaysOn) {
+        const subtitle = document.createElement('span');
+        subtitle.className = 'theia-mobile-mcp-attach-server-hint';
+        subtitle.textContent = nls.localize('qaap/mobileProjects/mcpAttachAlwaysOn', 'Always on (Settings)');
+        text.append(subtitle);
+    }
     item.append(icon, text);
 
     if (presentation.actions.includes('connect') && view.status.state === 'needs-sign-in') {
         item.append(createSignInButton(view, context, rerender));
     } else {
-        item.append(createAttachSwitch(view, attached, presentation.attachable, context, rerender));
+        item.append(createAttachSwitch(view, attached || alwaysOn, presentation.attachable, context, rerender, alwaysOn));
     }
     return item;
 }
@@ -191,6 +199,7 @@ function createAttachSwitch(
     enabled: boolean,
     context: MobileUserMcpAttachContext,
     rerender: () => void,
+    locked: boolean,
 ): HTMLButtonElement {
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -198,11 +207,13 @@ function createAttachSwitch(
     toggle.classList.toggle('theia-mod-on', attached);
     toggle.setAttribute('role', 'switch');
     toggle.setAttribute('aria-checked', attached ? 'true' : 'false');
-    // A server that is already attached can always be switched off, whatever state it is in.
-    toggle.disabled = !enabled && !attached;
-    toggle.title = attached
-        ? nls.localize('qaap/mobileProjects/mcpAttachRemoteDetach', 'Stop using this server in this conversation')
-        : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
+    // A server that is already attached can always be switched off, whatever state it is in; an "always on" one cannot be here.
+    toggle.disabled = locked || (!enabled && !attached);
+    toggle.title = locked
+        ? nls.localize('qaap/mobileProjects/mcpAttachAlwaysOnTitle', 'Always on in every conversation; change it in Settings → MCP')
+        : attached
+            ? nls.localize('qaap/mobileProjects/mcpAttachRemoteDetach', 'Stop using this server in this conversation')
+            : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
     toggle.addEventListener('click', ev => {
         ev.stopPropagation();
         const before = [...context.attachments.idsFor(context.scope)];

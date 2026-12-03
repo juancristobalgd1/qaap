@@ -9,6 +9,7 @@ import type { QaapUserMcpConnectFlow, QaapUserMcpConnectOutcome } from '@theia/q
 import type { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
 import type { QaapTenantEgressClient } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import {
+    QaapUserMcpAttachMode,
     QaapUserMcpPolicy,
     QaapUserMcpProbeResult,
     QaapUserMcpServerView,
@@ -227,7 +228,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         if (notice) {
             row.append(this.createNotice(notice));
         }
-        row.append(this.createPolicy(view));
+        row.append(this.createPolicy(view), this.createAvailability(view));
         return row;
     }
 
@@ -360,6 +361,32 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         return wrap;
     }
 
+    /** Where the server is switched on: only in conversations the user picks, or in every conversation they start (`always`). */
+    protected createAvailability(view: QaapUserMcpServerView): HTMLElement {
+        const wrap = document.createElement('label');
+        wrap.className = 'qaap-user-mcp-policy';
+        const text = document.createElement('span');
+        text.className = 'qaap-user-mcp-policy-label';
+        text.textContent = nls.localize('qaap/userMcp/attach/label', 'Availability');
+        const select = document.createElement('select');
+        select.className = 'qaap-user-mcp-policy-select qaap-user-mcp-attach-select';
+        const options: ReadonlyArray<readonly [QaapUserMcpAttachMode, string]> = [
+            ['conversation', nls.localize('qaap/userMcp/attach/conversation', 'Only where I switch it on')],
+            ['always', nls.localize('qaap/userMcp/attach/always', 'Every conversation I start')],
+        ];
+        for (const [value, label] of options) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            option.selected = view.server.attachMode === value;
+            select.append(option);
+        }
+        select.disabled = this.busy.has(view.server.id);
+        select.addEventListener('change', () => void this.changeAttachMode(view, select.value === 'always' ? 'always' : 'conversation'));
+        wrap.append(text, select);
+        return wrap;
+    }
+
     // ---- row actions -----------------------------------------------------------------------------------------
 
     protected onAction(action: QaapUserMcpRowAction, view: QaapUserMcpServerView, button: HTMLButtonElement): void {
@@ -463,6 +490,15 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         }
         await this.guarded(view.server.id, async () => {
             await this.options.service.client.update(view.server.id, { policy });
+        });
+    }
+
+    protected async changeAttachMode(view: QaapUserMcpServerView, attachMode: QaapUserMcpAttachMode): Promise<void> {
+        if (attachMode === view.server.attachMode) {
+            return;
+        }
+        await this.guarded(view.server.id, async () => {
+            await this.options.service.client.update(view.server.id, { attachMode });
         });
     }
 

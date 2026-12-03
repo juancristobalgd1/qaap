@@ -180,6 +180,17 @@ describe('composer MCP menu: user MCP servers', () => {
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
     });
 
+    it('a server "always available" in Settings is on in every conversation: its switch shows on, is locked and says so', () => {
+        const base = view(1, 'connected');
+        const views: QaapUserMcpServerView[] = [{ ...base, server: { ...base.server, attachMode: 'always' } }];
+        const row = render(views, context(views)).querySelector<HTMLElement>('.theia-mobile-mcp-attach-remote-row')!;
+        const toggle = row.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        expect(toggle.getAttribute('aria-checked')).to.equal('true');
+        expect(toggle.disabled).to.equal(true);
+        const hints = Array.from(row.querySelectorAll('.theia-mobile-mcp-attach-server-hint')).map(hint => hint.textContent);
+        expect(hints).to.include('Always on (Settings)');
+    });
+
     it('a server that needs a sign-in offers Sign in instead of the switch; the click reaches the gateway', async () => {
         const views = [view(1, 'needs-sign-in')];
         const ctx = context(views);

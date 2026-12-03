@@ -34,6 +34,7 @@ import { QaapAgentTaskRunner } from '../qaap-agent-task-runner';
 import { QaapCodexGateOverlayBuilder } from '../qaap-codex-gate-overlay';
 import { QaapToolGateTokenService } from '../qaap-tool-gate-token-service';
 import type { QaapUserMcpAgentService } from './qaap-user-mcp-agent-service';
+import { formatQaapUserMcpDetachedHintNote } from './qaap-user-mcp-detached-hint-note';
 
 const SERVER = 'qaaq_0123456789abcdef';
 const MCP = { nodeBin: '/usr/bin/node', shimPath: '/opt/q/qaap-delegate-mcp.mjs', electronRunAsNode: false };
@@ -252,6 +253,74 @@ describe('user MCP tools on the per-task qaaq server', () => {
             expect(buildQaapAgentMcpGuidance(['user'])).to.equal('');
             expect(buildQaapAgentMcpGuidance(['preview'], GUIDANCE)).to.equal(QAAP_AGENT_PREVIEW_GUIDANCE);
             expect(buildQaapAgentMcpGuidance()).to.equal(QAAP_AGENT_DELEGATION_GUIDANCE);
+        });
+    });
+
+    describe('the note about detached servers for the turn prompt', () => {
+        const DETACHED = 'The user has MCP servers connected in Qaap that are not enabled for this conversation: fo.';
+        let asked: Array<{ owner: string; conversationId: string | undefined; attended: boolean }>;
+        const detachedAgent = (hint: () => string | undefined = () => DETACHED): Record<string, unknown> => ({
+            userMcpAgent: {
+                detachedHint: (owner: string, conversationId: string | undefined, attended: boolean) => {
+                    asked.push({ owner, conversationId, attended });
+                    return hint();
+                },
+            },
+        });
+
+        beforeEach(() => {
+            asked = [];
+        });
+
+        it('an OpenCode turn with no Qaap toolset at all gets the note', () => {
+            hasTurn = false;
+            const hint = runner(new QaapToolGateTokenService(), detachedAgent()).userMcpDetachedHintForTask(task('opencode', 'opencode run'));
+            expect(hint).to.equal(DETACHED);
+            expect(asked).to.deep.equal([{ owner: 'alice', conversationId: undefined, attended: false }]);
+        });
+
+        it('the note becomes the turn preamble block of such a turn, and a turn with no note has no block', () => {
+            hasTurn = false;
+            const instance = runner(new QaapToolGateTokenService(), detachedAgent());
+            expect(formatQaapUserMcpDetachedHintNote(instance.userMcpDetachedHintForTask(task('opencode', 'opencode run'))))
+                .to.equal(`[Qaap note] ${DETACHED}`);
+            expect(formatQaapUserMcpDetachedHintNote(runner(new QaapToolGateTokenService()).userMcpDetachedHintForTask(task('opencode', 'opencode run'))))
+                .to.equal(undefined);
+        });
+
+        it('a delegated child never gets it', () => {
+            const hint = runner(new QaapToolGateTokenService(), detachedAgent())
+                .userMcpDetachedHintForTask(task('opencode', 'opencode run', { delegationRole: 'child' }));
+            expect(hint).to.equal(undefined);
+            expect(asked).to.deep.equal([]);
+        });
+
+        it('a backend with the user tools switched off gets no note', () => {
+            process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV] = '0';
+            expect(runner(new QaapToolGateTokenService(), detachedAgent()).userMcpDetachedHintForTask(task('opencode', 'opencode run')))
+                .to.equal(undefined);
+            expect(asked).to.deep.equal([]);
+        });
+
+        it('a turn a person started, or one that asks questions, counts as attended; a routine turn does not', () => {
+            const instance = runner(new QaapToolGateTokenService(), detachedAgent());
+            instance.userMcpDetachedHintForTask(task('opencode', 'opencode run', { startedByPerson: true }));
+            instance.userMcpDetachedHintForTask(task('opencode', 'opencode run', { interactiveQuestions: true }));
+            instance.userMcpDetachedHintForTask(task('opencode', 'opencode run'));
+            expect(asked.map(entry => entry.attended)).to.deep.equal([true, true, false]);
+        });
+
+        it('the conversation of the task is passed along', () => {
+            runner(new QaapToolGateTokenService(), detachedAgent()).userMcpDetachedHintForTask(task('claude', 'claude -p'));
+            expect(asked).to.deep.equal([{ owner: 'alice', conversationId: 'conv-7', attended: false }]);
+        });
+
+        it('a failing note is no note: the turn starts with its prompt unchanged and nothing throws', () => {
+            const instance = runner(new QaapToolGateTokenService(), detachedAgent(() => { throw new Error('boom'); }));
+            let hint: string | undefined = DETACHED;
+            expect(() => { hint = instance.userMcpDetachedHintForTask(task('opencode', 'opencode run')); }).to.not.throw();
+            expect(hint).to.equal(undefined);
+            expect(formatQaapUserMcpDetachedHintNote(hint)).to.equal(undefined);
         });
     });
 
