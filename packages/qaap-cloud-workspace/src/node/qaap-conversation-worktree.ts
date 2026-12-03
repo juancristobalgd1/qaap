@@ -5,7 +5,7 @@
 
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-endpoint';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { execFile } from 'child_process';
@@ -151,7 +151,8 @@ export class QaapConversationWorktreeService {
             });
         }
         try {
-            const project = isQaapHostedEnvironment()
+            // Per-tenant backends too: tenant git never holds the token, so the sealed fetch brings the base in.
+            const project = isQaapHostedOrTenantBackendRuntime()
                 ? await this.hostedProjects?.resolve(login, cwd, (dir, args) => this.git(dir, args))
                 : undefined;
             if (project && login) {

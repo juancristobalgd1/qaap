@@ -30,7 +30,8 @@ import {
     resolveQaapDeclaredVerificationScript,
 } from './qaap-agent-verification';
 import { QaapJobFunctionContribution, QaapJobFunctionContext, QaapJobFunctionRegistry } from './qaap-job-function-registry';
-import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapHostedOrTenantBackendRuntime } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { childProcessEnv, qaapGitReadEnv } from './qaap-child-process-env';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
 const execFileAsync = promisify(execFile);
@@ -38,6 +39,8 @@ const execFileAsync = promisify(execFile);
 /** Cap the captured diff so one huge change cannot blow up the job result. */
 const MAX_DIFF_BYTES = 256 * 1024;
 const GIT_TIMEOUT_MS = 60_000;
+/** Diffs never run repository-configured drivers (`diff.external`, textconv): those are commands from the repo config. */
+const NO_DIFF_DRIVERS = ['--no-ext-diff', '--no-textconv'] as const;
 /** Per-script wall clock for verification; the whole node is additionally bounded by the job timeout. */
 const VERIFY_SCRIPT_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_VERIFY_OUTPUT_BYTES = 64 * 1024;
@@ -68,7 +71,8 @@ export interface QaapWorkflowBaseRefInput {
 }
 
 /** Git refs only — this value reaches `git` as an argument. */
-const SAFE_GIT_REF = /^[0-9a-zA-Z._\-/]{1,255}$/;
+// Never a leading dash: the ref is a git argument and must not parse as an option (`--output=…`, `-O…`).
+const SAFE_GIT_REF = /^(?!-)[0-9a-zA-Z._\-/]{1,255}$/;
 
 const BASE_REF_INPUT_SCHEMA = {
     type: 'object',
@@ -176,7 +180,7 @@ export class QaapWorkflowJobFunctions implements QaapJobFunctionContribution {
             },
             normalizeInput: normalizeBaseRefInput,
             execute: async (context, input) => {
-                const tracked = await this.git(context, ['diff', input.baseRef ?? 'HEAD']);
+                const tracked = await this.git(context, ['diff', ...NO_DIFF_DRIVERS, input.baseRef ?? 'HEAD']);
                 const untracked = (await this.git(context, ['ls-files', '--others', '--exclude-standard']))
                     .split('\n').map(line => line.trim()).filter(Boolean);
                 // New files are absent from `git diff HEAD`; name them so the reviewer knows they
@@ -279,7 +283,8 @@ export class QaapWorkflowJobFunctions implements QaapJobFunctionContribution {
 
     /** Run one npm script; return an error summary on failure, or undefined on success. Overridable for tests. */
     protected async runVerificationScript(context: QaapJobFunctionContext, script: string): Promise<string | undefined> {
-        if (isQaapHostedEnvironment()) {
+        // A per-tenant backend is uid 0 in its container: repository-defined npm code runs as the agent uid there too.
+        if (this.runsInTenant()) {
             return this.runVerificationScriptInTenant(context, script);
         }
         try {
@@ -297,6 +302,8 @@ export class QaapWorkflowJobFunctions implements QaapJobFunctionContribution {
                 signal: context.signal,
                 timeout: VERIFY_SCRIPT_TIMEOUT_MS,
                 maxBuffer: MAX_VERIFY_OUTPUT_BYTES * 8,
+                // Repository scripts never see backend-only secrets, even in local development.
+                env: childProcessEnv(),
             });
             return undefined;
         } catch (error) {
@@ -427,7 +434,7 @@ export class QaapWorkflowJobFunctions implements QaapJobFunctionContribution {
      * still feed the file-count and sensitive-path signals.
      */
     protected async changedFiles(context: QaapJobFunctionContext, baseRef?: string): Promise<QaapReviewChangedFile[]> {
-        const numstat = await this.git(context, ['diff', '--numstat', baseRef ?? 'HEAD']);
+        const numstat = await this.git(context, ['diff', ...NO_DIFF_DRIVERS, '--numstat', baseRef ?? 'HEAD']);
         const untracked = await this.git(context, ['ls-files', '--others', '--exclude-standard']);
         return [
             ...parseGitNumstat(numstat),
@@ -439,16 +446,25 @@ export class QaapWorkflowJobFunctions implements QaapJobFunctionContribution {
     /** `execFile`, never a shell string: workflow inputs must never reach a shell. */
     protected async git(context: QaapJobFunctionContext, args: readonly string[]): Promise<string> {
         const gitArgs = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args];
-        if (isQaapHostedEnvironment()) {
+        if (this.runsInTenant()) {
             return this.gitInTenant(context, gitArgs);
         }
         const { stdout } = await execFileAsync('git', gitArgs, {
             cwd: context.cwd,
+            env: qaapGitReadEnv(),
             signal: context.signal,
             timeout: GIT_TIMEOUT_MS,
             maxBuffer: MAX_DIFF_BYTES * 4,
         });
         return stdout;
+    }
+
+    /**
+     * Whether repository code (npm scripts, git config drivers) must run through the tenant executor as the
+     * agent uid: on a hosted platform and in a per-tenant backend. Overridable in tests.
+     */
+    protected runsInTenant(): boolean {
+        return isQaapHostedOrTenantBackendRuntime();
     }
 
     /** Keep workflow git inspection behind the same tenant boundary as verification commands. */

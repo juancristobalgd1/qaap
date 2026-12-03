@@ -368,7 +368,7 @@ class SpecHostedWorktreeRegistry extends QaapHostedWorktreeRegistry {
 describe('qaap-git-review-endpoint hosted push', function (): void {
     this.timeout(20_000);
     const TOKEN = 'gho_hostedPushSpecToken';
-    const saved = { QAAP_CLOUD_MODE: process.env.QAAP_CLOUD_MODE, NODE_ENV: process.env.NODE_ENV };
+    const saved = { QAAP_CLOUD_MODE: process.env.QAAP_CLOUD_MODE, NODE_ENV: process.env.NODE_ENV, QAAP_TENANT_BACKEND_MODE: process.env.QAAP_TENANT_BACKEND_MODE };
     let base: string;
     let userRoot: string;
     let repo: string;
@@ -383,6 +383,7 @@ describe('qaap-git-review-endpoint hosted push', function (): void {
 
     beforeEach(() => {
         delete process.env.NODE_ENV;
+        delete process.env.QAAP_TENANT_BACKEND_MODE;
         process.env.QAAP_CLOUD_MODE = 'docker';
         base = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-hosted-push-endpoint-'));
         // The project's canonical clone: {reposRoot}/users/{login}/{owner}/{repo}.
@@ -414,6 +415,38 @@ describe('qaap-git-review-endpoint hosted push', function (): void {
                 process.env[key] = value;
             }
         }
+    });
+
+    it('pushes through the sealed push in a per-tenant backend too (not "hosted" by its env)', async () => {
+        process.env.QAAP_CLOUD_MODE = 'local';
+        process.env.NODE_ENV = 'development';
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new HostedPushGitReviewEndpoint(userRoot);
+        const destination = await endpoint.pushCurrentBranchForTest(repo, auth);
+
+        expect(destination).to.deep.equal({ repository: 'acme/widget', branch: 'feature/x', url: 'https://github.com/acme/widget.git' });
+        expect(endpoint.pushes.map(push => push.token)).to.deep.equal([TOKEN]);
+        expect(endpoint.agentGitCalls.some(args => args.includes('push'))).to.equal(false);
+    });
+
+    it('local development keeps a plain git push and never uses the sealed push', async () => {
+        process.env.QAAP_CLOUD_MODE = 'local';
+        process.env.NODE_ENV = 'development';
+        const endpoint = new HostedPushGitReviewEndpoint(userRoot);
+        const plainPushes: string[][] = [];
+        const recordedGit = (endpoint as unknown as { git: (root: string, args: string[]) => Promise<string> }).git.bind(endpoint);
+        Object.assign(endpoint, {
+            git: (root: string, args: string[]): Promise<string> => {
+                if (args.includes('push')) {
+                    plainPushes.push(args);
+                    return Promise.resolve('');
+                }
+                return recordedGit(root, args);
+            },
+        });
+        expect(await endpoint.pushCurrentBranchForTest(repo, auth)).to.equal(undefined);
+        expect(endpoint.pushes).to.deep.equal([]);
+        expect(plainPushes).to.deep.equal([['push', '-u', 'origin', 'feature/x']]);
     });
 
     it('pushes through the root backend: agent-uid git never pushes and never sees the token', async () => {
