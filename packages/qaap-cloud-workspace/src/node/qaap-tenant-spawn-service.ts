@@ -1071,6 +1071,23 @@ export class QaapTenantSpawnService {
     }
 
     /**
+     * Whether a process spawned through {@link wrapShellForTenant} for `cwd` runs as another identity than this
+     * process (tenant container, task sandbox, or a uid drop). Files this process creates may then be neither
+     * writable nor removable by it, and the spawn wrapper is the way to touch them. Answers `true` when the
+     * identity cannot be resolved, so callers fail on the wrapped path instead of falling back to this process.
+     */
+    runsAsAnotherIdentity(cwd: string): boolean {
+        try {
+            cwd = this.canonicalizeCwd(cwd);
+            return this.isContainerIsolationEnabled()
+                || this.taskSandboxFor(cwd) !== undefined
+                || this.resolveSpawnIdentity(cwd).uid !== undefined;
+        } catch {
+            return true;
+        }
+    }
+
+    /**
      * The live per-task sandbox (QAAP_TASK_SANDBOX, doc/qaap-task-sandbox.md) that owns `cwd`, if any:
      * direct mode, or broker mode inside a per-tenant backend. A control plane in container-per-tenant
      * mode (QAAP_CLOUD_MODE=docker) keeps the tenant worker as the boundary.

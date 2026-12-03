@@ -30,8 +30,29 @@ interface MutatingCall {
     readonly indexBytesAtCall: Buffer | undefined;
 }
 
-function storeContext(calls: MutatingCall[]): QaapAgentConversationStoreContext {
+interface TenantWrapperStub {
+    /** Every `file args…` the store asked the tenant wrapper to run (git is never wrapped here: mutatingGit is stubbed). */
+    readonly wrapped: string[];
+    /** Makes the wrapper refuse commands whose file is listed, like a tenant that cannot run them. */
+    readonly refuse: Set<string>;
+}
+
+function storeContext(calls: MutatingCall[], tenant?: TenantWrapperStub): QaapAgentConversationStoreContext {
     return {
+        tenantSpawn: {
+            runsAsAnotherIdentity: () => tenant !== undefined,
+            wrapShellForTenant: (_cwd: string, file: string, args: readonly string[]) => {
+                if (tenant === undefined) {
+                    throw new Error('the default file ops must not use the tenant wrapper');
+                }
+                tenant.wrapped.push([file, ...args].join(' '));
+                if (tenant.refuse.has(file)) {
+                    throw new Error(`tenant refuses ${file}`);
+                }
+                return { file, args: [...args] };
+            },
+            tenantHomeEnvOverlay: () => ({}),
+        },
         readGit: async (cwd: string, args: readonly string[]) => runGit(cwd, args),
         mutatingGit: async (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => {
             const indexFile = env?.GIT_INDEX_FILE;
@@ -121,6 +142,43 @@ describe('snapshotWorktreeTreeForStore seeds from the real worktree index', func
         expect(calls[0].indexBytesAtCall!.equals(fs.readFileSync(path.join(gitDir, 'index')))).to.equal(true);
         expect(seeded).to.match(/^[0-9a-f]{40}$/);
         expect(seeded).to.equal(cold);
+    });
+
+    describe('when git runs as another identity (per-tenant backend)', () => {
+        it('copies the seed index and removes the temporary files through the tenant wrapper', async () => {
+            const realIndex = path.join(repo, '.git', 'index');
+            const realBefore = fs.readFileSync(realIndex);
+            const tenant: TenantWrapperStub = { wrapped: [], refuse: new Set() };
+            const calls: MutatingCall[] = [];
+
+            const tree = await snapshotWorktreeTreeForStore(storeContext(calls, tenant), repo);
+
+            expect(tree).to.match(/^[0-9a-f]{40}$/);
+            expect(calls.map(call => call.args.slice(0, 2).join(' '))).to.deep.equal(['add -A', 'write-tree']);
+            expect(calls[0].indexBytesAtCall!.equals(realBefore)).to.equal(true);
+            const tmpIndex = calls[0].indexFile!;
+            expect(tenant.wrapped).to.deep.equal([
+                `cp -p -- ${realIndex} ${tmpIndex}`,
+                `rm -f -- ${tmpIndex} ${tmpIndex}.lock`,
+            ]);
+            expect(fs.readFileSync(realIndex).equals(realBefore)).to.equal(true);
+            expect(fs.readdirSync(path.join(repo, '.git')).filter(name => name.startsWith('qaap-ckpt-'))).to.deep.equal([]);
+            expect(tree).to.equal(await unseededTree(repo, path.join(repo, '.git')));
+        });
+
+        it('falls back to read-tree HEAD when the tenant cannot copy the index', async () => {
+            const tenant: TenantWrapperStub = { wrapped: [], refuse: new Set(['cp']) };
+            const calls: MutatingCall[] = [];
+
+            const tree = await snapshotWorktreeTreeForStore(storeContext(calls, tenant), repo);
+
+            expect(calls[0].args.slice(0, 2)).to.deep.equal(['read-tree', 'HEAD']);
+            expect(tree).to.match(/^[0-9a-f]{40}$/);
+            expectCompleteTree(tree!);
+            // The removal still goes through the wrapper; this stub refuses only `cp`, so nothing is left behind.
+            expect(tenant.wrapped.some(command => command.startsWith('rm -f -- '))).to.equal(true);
+            expect(fs.readdirSync(path.join(repo, '.git')).filter(name => name.startsWith('qaap-ckpt-'))).to.deep.equal([]);
+        });
     });
 
     it('falls back to read-tree HEAD when the real index cannot be copied', async () => {
