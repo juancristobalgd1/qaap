@@ -8,8 +8,14 @@ import { generateUuid } from '@theia/core/lib/common/uuid';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { RemoteSSHConnection, RemoteSSHConnectionProviderImpl } from '@theia/remote/lib/electron-node/ssh/remote-ssh-connection-provider';
+import { RemoteSSHConnectionProviderOptions } from '@theia/remote/lib/electron-common/remote-ssh-connection-provider';
+import { RemoteStatusReport } from '@theia/remote/lib/electron-node/remote-types';
+import * as net from 'net';
 import * as ssh2 from 'ssh2';
 import { qaapIsHostKeyAnswer, qaapTrustsHostKey, QaapRemoteSshPromptClient } from '../common/qaap-remote-ssh-prompts';
+import { QaapRemoteSshProgress, qaapSshProgressStepFromMessage } from '../common/qaap-remote-ssh-progress';
+import { QaapRemoteSSHConnection } from './qaap-remote-ssh-connection';
+import { QaapSshProgressReporter } from './qaap-remote-ssh-progress-reporter';
 import { QaapHostKeyInfo, QaapHostKeyPrompt, QaapHostKeyVerifier } from './qaap-host-key-verifier';
 import { QaapKnownHosts, QaapSshHostTarget, qaapHostKeyOptionsFromConfig, qaapSshHostKeyAlgorithms } from './qaap-known-hosts';
 
@@ -101,6 +107,59 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
             .replace(/\*/g, '(.+)') + '$');
     }
 
+    /**
+     * Theia's version (it is short), with a `report` that also tells the dialog which stage the connection is in and,
+     * while a file goes up, how far. The notification Theia shows stays: it is all a user of
+     * `SSH: Connect to Host…` sees.
+     */
+    override async establishConnection(options: RemoteSSHConnectionProviderOptions): Promise<string> {
+        const progress = await this.messageService.showProgress({
+            text: 'Remote SSH'
+        });
+        const reporter = new QaapSshProgressReporter(update => this.sendProgress(update));
+        const report: RemoteStatusReport = message => {
+            progress.report({ message });
+            const step = qaapSshProgressStepFromMessage(message);
+            if (step) {
+                reporter.step(step);
+            }
+        };
+        report('Connecting to remote system...');
+        try {
+            const remote = await this.establishSSHConnection(options.host, options.user, options.customConfigFile);
+            if (remote instanceof QaapRemoteSSHConnection) {
+                remote.uploadObserver = (step, transferred, total) => reporter.upload(step, transferred, total);
+            }
+            await this.remoteSetup.setup({
+                connection: remote,
+                report,
+                nodeDownloadTemplate: options.nodeDownloadTemplate
+            });
+            const registration = this.remoteConnectionService.register(remote);
+            const server = await this.serverProvider.getProxyServer(socket => {
+                remote.forwardOut(socket);
+            });
+            remote.onDidDisconnect(() => {
+                server.close();
+                registration.dispose();
+            });
+            const localPort = (server.address() as net.AddressInfo).port;
+            remote.localPort = localPort;
+            return localPort.toString();
+        } finally {
+            progress.cancel();
+        }
+    }
+
+    /** Fire and forget: progress must not slow the upload down, and a frontend that cannot take it must not fail the connection. */
+    protected sendProgress(update: QaapRemoteSshProgress): void {
+        try {
+            this.promptClient.reportProgress(update).catch(error => this.logger.debug('Could not report the SSH progress', error));
+        } catch (error) {
+            this.logger.debug('Could not report the SSH progress', error);
+        }
+    }
+
     override async establishSSHConnection(host: string, user: string, customConfigFile?: string): Promise<RemoteSSHConnection> {
         const deferred = new Deferred<RemoteSSHConnection>();
         const sshClient = new ssh2.Client();
@@ -157,7 +216,7 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
         sshClient
             .on('ready', async () => {
                 stopTimer();
-                const connection = new RemoteSSHConnection({
+                const connection = new QaapRemoteSSHConnection({
                     client: sshClient,
                     id: generateUuid(),
                     name: hostUrl.hostname,

@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { qaapHostKeyHostLabel, qaapTrustsHostKey, QaapHostKeyRefusal } from '../common/qaap-remote-ssh-prompts';
+import { QaapRemoteSshProgress } from '../common/qaap-remote-ssh-progress';
 import { QaapSshConfigHost, qaapSshConfigHostDetail } from '../common/qaap-ssh-config-hosts';
 import { QaapRemoteSshDialogModel, QaapRemoteSshDialogView, QaapRemoteSshFormProblem } from './qaap-remote-ssh-dialog-model';
 
@@ -34,6 +35,15 @@ export class QaapRemoteSshDialog implements Disposable {
     protected query = '';
     protected activeIndex = 0;
     protected listElement: HTMLElement | undefined;
+    /** The pieces of the "connecting" view that progress updates change in place (see {@link updateConnecting}). */
+    protected connecting: {
+        readonly target: string;
+        readonly status: HTMLElement;
+        readonly label: HTMLElement;
+        readonly detail: HTMLElement;
+        readonly targetLine: HTMLElement;
+        readonly bar: HTMLElement;
+    } | undefined;
 
     constructor(protected readonly model: QaapRemoteSshDialogModel, protected readonly doc: Document = document) {
         const root = this.root = this.doc.createElement('div');
@@ -106,7 +116,13 @@ export class QaapRemoteSshDialog implements Disposable {
             return;
         }
         const view = this.model.view;
+        if (view.kind === 'connecting' && this.connecting?.target === view.target && this.connecting.status.isConnected && this.root.dataset.view === 'connecting') {
+            // Progress arrives several times a second: update the text and the bar, so focus and what the screen reader announced stay.
+            this.updateConnecting(view);
+            return;
+        }
         this.listElement = undefined;
+        this.connecting = undefined;
         this.body.replaceChildren();
         this.root.dataset.view = view.kind;
         switch (view.kind) {
@@ -341,22 +357,95 @@ export class QaapRemoteSshDialog implements Disposable {
 
     protected renderConnecting(view: QaapRemoteSshViewOf<'connecting'>): void {
         this.title.textContent = nls.localizeByDefault('Connecting');
+        // The live region announces the stage (it changes a few times), never the percentage (it changes many times).
         const status = this.element('div', 'qaap-ssh-dialog-status');
         status.setAttribute('role', 'status');
+        status.setAttribute('aria-live', 'polite');
         const spinner = this.icon('codicon-loading');
         spinner.classList.add('codicon-modifier-spin', 'qaap-ssh-dialog-spinner');
-        status.append(spinner, this.element('span', 'qaap-ssh-dialog-status-text',
-            nls.localize('qaap/remote/ssh/connectingTo', 'Connecting to {0}…', view.target)));
+        const label = this.element('span', 'qaap-ssh-dialog-status-text');
+        const detail = this.element('span', 'qaap-ssh-dialog-status-detail');
+        detail.setAttribute('aria-hidden', 'true');
+        status.append(spinner, label, detail);
+
+        const bar = this.element('div', 'qaap-ssh-dialog-progress');
+        bar.setAttribute('role', 'progressbar');
+        bar.setAttribute('aria-valuemin', '0');
+        bar.setAttribute('aria-valuemax', '100');
+        bar.append(this.element('div', 'qaap-ssh-dialog-progress-fill'));
+        const targetLine = this.element('p', 'qaap-ssh-dialog-target', view.target);
+
         const hint = this.element('p', 'qaap-ssh-dialog-description',
-            nls.localize('qaap/remote/ssh/dialog/connectingHint', 'Checking the server\'s identity, signing in and preparing it. This can take a minute the first time.'));
+            nls.localize('qaap/remote/ssh/dialog/connectingFirstTimeHint',
+                'Qaap installs itself on the server the first time each version connects. This can take a few minutes; the next connections are quick.'));
         const actions = this.element('div', 'qaap-ssh-dialog-actions');
         const cancel = this.button(nls.localizeByDefault('Cancel'), () => {
             this.model.cancel();
             this.model.showHosts();
         });
         actions.append(cancel);
-        this.body.append(status, hint, actions);
+        this.body.append(status, bar, targetLine, hint, actions);
+        this.connecting = { target: view.target, status, label, detail, targetLine, bar };
+        this.updateConnecting(view);
         cancel.focus();
+    }
+
+    /** Shows the stage and progress of `view` in the elements {@link renderConnecting} made. */
+    protected updateConnecting(view: QaapRemoteSshViewOf<'connecting'>): void {
+        const parts = this.connecting;
+        if (!parts) {
+            return;
+        }
+        const progress = view.progress;
+        const label = this.progressLabel(view.target, progress);
+        if (parts.label.textContent !== label) {
+            parts.label.textContent = label;
+            parts.bar.setAttribute('aria-label', label);
+        }
+        parts.targetLine.hidden = !progress || progress.step === 'connecting';
+        const detail = this.progressDetail(progress);
+        parts.detail.textContent = detail;
+        const percent = progress?.percent;
+        if (percent === undefined) {
+            parts.bar.classList.add('qaap-ssh-dialog-progress-indeterminate');
+            parts.bar.removeAttribute('aria-valuenow');
+            parts.bar.removeAttribute('aria-valuetext');
+            parts.bar.style.removeProperty('--qaap-ssh-dialog-progress');
+        } else {
+            parts.bar.classList.remove('qaap-ssh-dialog-progress-indeterminate');
+            parts.bar.setAttribute('aria-valuenow', String(percent));
+            parts.bar.setAttribute('aria-valuetext', detail);
+            parts.bar.style.setProperty('--qaap-ssh-dialog-progress', `${percent}%`);
+        }
+    }
+
+    /** The localized name of the stage the connection is in. */
+    protected progressLabel(target: string, progress: QaapRemoteSshProgress | undefined): string {
+        switch (progress?.step) {
+            case 'identifying': return nls.localize('qaap/remote/ssh/dialog/stepIdentifying', 'Checking the server…');
+            case 'node': return nls.localize('qaap/remote/ssh/dialog/stepNode', 'Installing Node.js on the server…');
+            case 'packaging': return nls.localize('qaap/remote/ssh/dialog/stepPackaging', 'Packaging Qaap…');
+            case 'uploading': return nls.localize('qaap/remote/ssh/dialog/stepUploading', 'Uploading Qaap to the server…');
+            case 'starting': return nls.localize('qaap/remote/ssh/dialog/stepStarting', 'Starting Qaap on the server…');
+            default: return nls.localize('qaap/remote/ssh/connectingTo', 'Connecting to {0}…', target);
+        }
+    }
+
+    /** `63 % (51 / 81 MB)` for an upload, `42 %` for other measured stages, nothing when the stage has no measure. */
+    protected progressDetail(progress: QaapRemoteSshProgress | undefined): string {
+        if (progress?.percent === undefined) {
+            return '';
+        }
+        if (progress.step === 'uploading' && progress.transferredBytes !== undefined && progress.totalBytes) {
+            return nls.localize('qaap/remote/ssh/dialog/progressBytes', '{0} % ({1} / {2} MB)',
+                progress.percent, this.megabytes(progress.transferredBytes), this.megabytes(progress.totalBytes));
+        }
+        return nls.localize('qaap/remote/ssh/dialog/progressPercent', '{0} %', progress.percent);
+    }
+
+    protected megabytes(bytes: number): string {
+        const megabytes = bytes / (1024 * 1024);
+        return megabytes >= 10 ? String(Math.round(megabytes)) : megabytes.toFixed(1);
     }
 
     protected renderError(view: QaapRemoteSshViewOf<'error'>): void {

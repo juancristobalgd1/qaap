@@ -232,6 +232,110 @@ describe('qaap remote ssh dialog (centered "Open SSH server" dialog)', () => {
             expect(connects[0].shouldOpen()).to.equal(false);
         });
 
+        describe('progress of the connection', () => {
+            const bar = (): HTMLElement => document.querySelector<HTMLElement>('[role="progressbar"]')!;
+            const label = (): string => text('.qaap-ssh-dialog-status-text')[0];
+            const detail = (): string => text('.qaap-ssh-dialog-status-detail')[0];
+
+            it('starts with an indeterminate bar and the target', () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                expect(label()).to.equal('Connecting to deploy@prod…');
+                expect(bar().classList.contains('qaap-ssh-dialog-progress-indeterminate')).to.equal(true);
+                expect(bar().hasAttribute('aria-valuenow')).to.equal(false);
+                expect(bar().getAttribute('aria-valuemin')).to.equal('0');
+                expect(bar().getAttribute('aria-valuemax')).to.equal('100');
+            });
+
+            it('names each stage in words, indeterminate while it has no percentage', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                const stages: Array<['identifying' | 'node' | 'packaging' | 'starting', string]> = [
+                    ['identifying', 'Checking the server…'],
+                    ['node', 'Installing Node.js on the server…'],
+                    ['packaging', 'Packaging Qaap…'],
+                    ['starting', 'Starting Qaap on the server…']
+                ];
+                for (const [step, expected] of stages) {
+                    await model.reportProgress({ step });
+                    expect(label()).to.equal(expected);
+                    expect(detail()).to.equal('');
+                    expect(bar().classList.contains('qaap-ssh-dialog-progress-indeterminate')).to.equal(true);
+                    expect(bar().getAttribute('aria-label')).to.equal(expected);
+                }
+                expect(text('.qaap-ssh-dialog-target')).to.deep.equal(['deploy@prod']);
+                expect(document.querySelector<HTMLElement>('.qaap-ssh-dialog-target')!.hidden).to.equal(false);
+            });
+
+            it('shows the upload as a determinate bar with percent and megabytes', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                await model.reportProgress({ step: 'uploading', percent: 63, transferredBytes: 51 * 1024 * 1024, totalBytes: 81 * 1024 * 1024 });
+                expect(label()).to.equal('Uploading Qaap to the server…');
+                expect(detail()).to.equal('63 % (51 / 81 MB)');
+                expect(bar().classList.contains('qaap-ssh-dialog-progress-indeterminate')).to.equal(false);
+                expect(bar().getAttribute('aria-valuenow')).to.equal('63');
+                expect(bar().getAttribute('aria-valuetext')).to.equal('63 % (51 / 81 MB)');
+                expect(bar().style.getPropertyValue('--qaap-ssh-dialog-progress')).to.equal('63%');
+            });
+
+            it('shows the percentage alone for Node.js, and decimals for small files', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                await model.reportProgress({ step: 'node', percent: 42, transferredBytes: 12, totalBytes: 28 });
+                expect(label()).to.equal('Installing Node.js on the server…');
+                expect(detail()).to.equal('42 %');
+                await model.reportProgress({ step: 'uploading', percent: 50, transferredBytes: 512 * 1024, totalBytes: 1024 * 1024 });
+                expect(detail()).to.equal('50 % (0.5 / 1.0 MB)');
+            });
+
+            it('updates in place: the Cancel button keeps focus and the live region is not rebuilt', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                const status = document.querySelector('[role="status"]')!;
+                const cancel = document.querySelector<HTMLElement>('.qaap-ssh-dialog-button')!;
+                expect(document.activeElement).to.equal(cancel);
+                await model.reportProgress({ step: 'uploading', percent: 10, transferredBytes: 8, totalBytes: 80 });
+                await model.reportProgress({ step: 'uploading', percent: 11, transferredBytes: 9, totalBytes: 80 });
+                expect(document.querySelector('[role="status"]')).to.equal(status);
+                expect(document.activeElement).to.equal(cancel);
+            });
+
+            it('announces the stage politely and keeps the percentage out of the live region', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                await model.reportProgress({ step: 'uploading', percent: 30, transferredBytes: 24, totalBytes: 80 });
+                const status = document.querySelector('[role="status"]')!;
+                expect(status.getAttribute('aria-live')).to.equal('polite');
+                const detailElement = status.querySelector('.qaap-ssh-dialog-status-detail')!;
+                expect(detailElement.getAttribute('aria-hidden')).to.equal('true');
+                expect(status.querySelector('.qaap-ssh-dialog-status-text')!.textContent).to.not.contain('%');
+            });
+
+            it('Cancel still works with progress showing, and later progress of the abandoned attempt is ignored', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                await model.reportProgress({ step: 'uploading', percent: 20, transferredBytes: 16, totalBytes: 80 });
+                click('.qaap-ssh-dialog-button');
+                expect(root()!.dataset.view).to.equal('hosts');
+                await model.reportProgress({ step: 'uploading', percent: 21, transferredBytes: 17, totalBytes: 80 });
+                expect(root()!.dataset.view).to.equal('hosts');
+                expect(document.querySelector('[role="progressbar"]')).to.equal(null);
+            });
+
+            it('draws the progress again when the dialog comes back from a question', async () => {
+                create();
+                click('#qaap-ssh-dialog-row-0');
+                await model.reportProgress({ step: 'packaging' });
+                const secret = model.askInput({ title: 'Passphrase', secret: true });
+                await tick();
+                expect(document.querySelector('[role="progressbar"]')).to.equal(null);
+                model.answerSecret('pw');
+                await secret;
+                expect(label()).to.equal('Packaging Qaap…');
+            });
+        });
+
         it('closing the dialog while connecting abandons the connection too', () => {
             create();
             click('#qaap-ssh-dialog-row-0');

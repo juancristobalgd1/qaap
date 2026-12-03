@@ -110,7 +110,8 @@ describe('qaap remote ssh connection provider (host key verification, against a 
                     ui.inputs.push(request);
                     return 'a-passphrase';
                 },
-                notifyHostKeyRefused: async (refusal: QaapHostKeyRefusal) => { ui.refusals.push(refusal); }
+                notifyHostKeyRefused: async (refusal: QaapHostKeyRefusal) => { ui.refusals.push(refusal); },
+                reportProgress: async () => undefined
             }
         });
         // The container runs this after injecting; the spec assigns the fields itself.

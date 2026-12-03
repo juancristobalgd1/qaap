@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import type { CancellationToken } from '@theia/core/lib/common/cancellation';
+import type { QaapRemoteSshProgress } from './qaap-remote-ssh-progress';
 
 /** RPC path of the frontend service the backend asks (host key, passphrase, password) while it connects over SSH. */
 export const QAAP_REMOTE_SSH_PROMPT_PATH = '/services/qaap/remote-ssh-prompt';
@@ -58,6 +59,11 @@ export interface QaapRemoteSshPromptClient {
     askHostKeyConfirmation(request: QaapHostKeyConfirmationRequest, token?: CancellationToken): Promise<string | undefined>;
     /** Tells the user that the connection was refused because of its host key. */
     notifyHostKeyRefused(refusal: QaapHostKeyRefusal): Promise<void>;
+    /**
+     * Where the connection stands (checking the server, uploading, starting). The dialog shows it; with no dialog
+     * open it is dropped, because Theia's own progress notification already covers that case.
+     */
+    reportProgress(update: QaapRemoteSshProgress): Promise<void>;
 }
 
 /**

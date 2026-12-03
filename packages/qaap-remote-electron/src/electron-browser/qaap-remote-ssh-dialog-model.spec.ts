@@ -309,6 +309,73 @@ describe('qaap remote ssh dialog model', () => {
         });
     });
 
+    describe('progress', () => {
+        const connectingProgress = (): unknown => (model.view as { progress?: unknown }).progress;
+
+        it('shows the progress the backend reports in the connecting view', async () => {
+            model.chooseHost(hosts[0]);
+            expect(connectingProgress()).to.equal(undefined);
+            const views: QaapRemoteSshDialogView[] = [];
+            model.onDidChangeView(view => views.push(view));
+            await model.reportProgress({ step: 'uploading', percent: 63, transferredBytes: 51, totalBytes: 81 });
+            expect(model.view).to.deep.equal({
+                kind: 'connecting', target: 'deploy@prod',
+                progress: { step: 'uploading', percent: 63, transferredBytes: 51, totalBytes: 81 }
+            });
+            expect(views).to.have.length(1);
+        });
+
+        it('keeps the progress while a question is open and shows it again when the question is answered', async () => {
+            model.chooseHost(hosts[0]);
+            await model.reportProgress({ step: 'identifying' });
+            const secret = model.askInput({ title: 'Passphrase', secret: true });
+            await tick();
+            await model.reportProgress({ step: 'packaging' });
+            expect(kind(), 'progress does not take over a question').to.equal('secret');
+            model.answerSecret('pw');
+            await secret;
+            expect(model.view).to.deep.equal({ kind: 'connecting', target: 'deploy@prod', progress: { step: 'packaging' } });
+        });
+
+        it('ignores progress when no attempt runs', async () => {
+            await model.reportProgress({ step: 'uploading', percent: 5 });
+            expect(kind()).to.equal('hosts');
+        });
+
+        it('ignores the progress of an attempt the user cancelled', async () => {
+            model.chooseHost(hosts[0]);
+            model.cancel();
+            model.showHosts();
+            await model.reportProgress({ step: 'uploading', percent: 40 });
+            expect(kind()).to.equal('hosts');
+            model.showForm('x');
+            await model.reportProgress({ step: 'uploading', percent: 41 });
+            expect(kind()).to.equal('form');
+        });
+
+        it('ignores progress after the attempt failed or finished', async () => {
+            model.chooseHost(hosts[0]);
+            connections[0].connection.reject(new Error('boom'));
+            await tick();
+            await model.reportProgress({ step: 'starting' });
+            expect(model.view).to.deep.equal({ kind: 'error', message: 'boom' });
+            model.retry();
+            connections[1].connection.resolve();
+            await tick();
+            await model.reportProgress({ step: 'starting' });
+            expect(connected).to.equal(1);
+        });
+
+        it('starts every attempt without the progress of the previous one', async () => {
+            model.chooseHost(hosts[0]);
+            await model.reportProgress({ step: 'uploading', percent: 90 });
+            connections[0].connection.reject(new Error('lost'));
+            await tick();
+            model.retry();
+            expect(model.view).to.deep.equal({ kind: 'connecting', target: 'deploy@prod' });
+        });
+    });
+
     it('refuses questions when no attempt is running', async () => {
         expect(await model.askHostKeyConfirmation(HOST_KEY_REQUEST)).to.equal(undefined);
         expect(await model.askInput({ title: 'x', secret: true })).to.equal(undefined);

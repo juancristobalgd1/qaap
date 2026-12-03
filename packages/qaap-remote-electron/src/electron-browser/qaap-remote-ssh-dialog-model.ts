@@ -12,6 +12,7 @@ import {
     QaapHostKeyRefusal,
     QaapSshInputRequest
 } from '../common/qaap-remote-ssh-prompts';
+import { QaapRemoteSshProgress } from '../common/qaap-remote-ssh-progress';
 import { QaapSshConfigHost, qaapSshConfigHostDetail } from '../common/qaap-ssh-config-hosts';
 import { qaapParseSshHostInput, QaapSshHostInputField, QaapSshHostInputProblem } from '../common/qaap-ssh-host-input';
 import { QaapRemoteSshPromptHandler } from './qaap-remote-ssh-prompt-service';
@@ -31,7 +32,12 @@ export type QaapRemoteSshDialogView =
         readonly userNeeded: boolean;
         readonly error?: { readonly field: QaapSshHostInputField; readonly problem: QaapRemoteSshFormProblem };
     }
-    | { readonly kind: 'connecting'; readonly target: string }
+    | {
+        readonly kind: 'connecting';
+        readonly target: string;
+        /** Where the connection stands, as the backend last reported it; none until it reports. */
+        readonly progress?: QaapRemoteSshProgress;
+    }
     /** First contact with a server: its fingerprint, and the user has to type `yes` (or the fingerprint) to trust it. */
     | { readonly kind: 'hostKey'; readonly request: QaapHostKeyConfirmationRequest }
     /** Key passphrase, password or keyboard-interactive answer. */
@@ -75,6 +81,8 @@ export class QaapRemoteSshDialogModel implements QaapRemoteSshPromptHandler {
     protected attemptCount = 0;
     protected lastAttempt: { host: string; user: string } | undefined;
     protected pending: PendingPrompt | undefined;
+    /** The last progress of the active attempt; kept while a question is open so "connecting" comes back with it. */
+    protected progress: QaapRemoteSshProgress | undefined;
     protected inFlight = 0;
     protected idleWaiters: Array<() => void> = [];
 
@@ -160,6 +168,7 @@ export class QaapRemoteSshDialogModel implements QaapRemoteSshPromptHandler {
      */
     cancel(): void {
         this.activeAttempt = undefined;
+        this.progress = undefined;
         this.settlePrompt(undefined);
     }
 
@@ -211,6 +220,18 @@ export class QaapRemoteSshDialogModel implements QaapRemoteSshPromptHandler {
         }
     }
 
+    /** Progress of the connection the user waits for; the report of a cancelled, finished or failed attempt is ignored. */
+    async reportProgress(update: QaapRemoteSshProgress): Promise<void> {
+        if (this.activeAttempt === undefined || !this.lastAttempt) {
+            return;
+        }
+        this.progress = update;
+        const view = this.currentView;
+        if (view.kind === 'connecting') {
+            this.setView({ kind: 'connecting', target: view.target, progress: update });
+        }
+    }
+
     dispose(): void {
         this.cancel();
         this.onDidChangeViewEmitter.dispose();
@@ -221,6 +242,7 @@ export class QaapRemoteSshDialogModel implements QaapRemoteSshPromptHandler {
         const attempt = ++this.attemptCount;
         this.activeAttempt = attempt;
         this.lastAttempt = { host, user };
+        this.progress = undefined;
         this.setView({ kind: 'connecting', target: `${user}@${host}` });
         this.inFlight++;
         try {
@@ -272,7 +294,7 @@ export class QaapRemoteSshDialogModel implements QaapRemoteSshPromptHandler {
         this.pending = undefined;
         pending.subscription.dispose();
         if (this.currentView === pending.view && this.activeAttempt !== undefined && this.lastAttempt) {
-            this.setView({ kind: 'connecting', target: `${this.lastAttempt.user}@${this.lastAttempt.host}` });
+            this.setView({ kind: 'connecting', target: `${this.lastAttempt.user}@${this.lastAttempt.host}`, ...(this.progress && { progress: this.progress }) });
         }
         pending.resolve(answer);
     }

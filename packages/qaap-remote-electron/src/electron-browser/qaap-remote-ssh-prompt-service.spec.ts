@@ -40,7 +40,8 @@ describe('qaap remote ssh prompt service', () => {
             handler: {
                 askInput: async (input: QaapSshInputRequest) => { calls.push(`input:${input.title}`); return 'from-dialog'; },
                 askHostKeyConfirmation: async (hostKey: QaapHostKeyConfirmationRequest) => { calls.push(`hostKey:${hostKey.fingerprint}`); return 'yes'; },
-                notifyHostKeyRefused: async (refusal: QaapHostKeyRefusal) => { calls.push(`refused:${refusal.kind}`); }
+                notifyHostKeyRefused: async (refusal: QaapHostKeyRefusal) => { calls.push(`refused:${refusal.kind}`); },
+                reportProgress: async update => { calls.push(`progress:${update.step}`); }
             }
         };
     }
@@ -98,7 +99,15 @@ describe('qaap remote ssh prompt service', () => {
         expect(second.calls).to.deep.equal(['input:x']);
     });
 
-    it('exposes only the three questions to the backend', () => {
-        expect(Object.keys(service.client).sort()).to.deep.equal(['askHostKeyConfirmation', 'askInput', 'notifyHostKeyRefused']);
+    it('shows progress in the attached dialog, and drops it without one (Theia\'s notification covers that case)', async () => {
+        await service.client.reportProgress({ step: 'identifying' });
+        const { handler, calls } = recordingHandler();
+        service.attach(handler);
+        await service.client.reportProgress({ step: 'uploading', percent: 5 });
+        expect(calls).to.deep.equal(['progress:uploading']);
+    });
+
+    it('exposes only the questions and the progress to the backend', () => {
+        expect(Object.keys(service.client).sort()).to.deep.equal(['askHostKeyConfirmation', 'askInput', 'notifyHostKeyRefused', 'reportProgress']);
     });
 });

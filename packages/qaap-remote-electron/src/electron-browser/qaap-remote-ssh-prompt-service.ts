@@ -15,6 +15,7 @@ import {
     QaapRemoteSshPromptClient,
     QaapSshInputRequest
 } from '../common/qaap-remote-ssh-prompts';
+import { QaapRemoteSshProgress } from '../common/qaap-remote-ssh-progress';
 
 /** Receives the questions the SSH connection asks while the "Open SSH server" dialog is connecting. */
 export type QaapRemoteSshPromptHandler = QaapRemoteSshPromptClient;
@@ -42,7 +43,8 @@ export class QaapRemoteSshPromptService {
     readonly client: QaapRemoteSshPromptClient = {
         askInput: (request, token) => this.askInput(request, token),
         askHostKeyConfirmation: (request, token) => this.askHostKeyConfirmation(request, token),
-        notifyHostKeyRefused: refusal => this.notifyHostKeyRefused(refusal)
+        notifyHostKeyRefused: refusal => this.notifyHostKeyRefused(refusal),
+        reportProgress: update => this.reportProgress(update)
     };
 
     /** Routes the questions to `handler` until the returned disposable is disposed. */
@@ -74,6 +76,11 @@ export class QaapRemoteSshPromptService {
             return this.handler.notifyHostKeyRefused(refusal);
         }
         this.messageService.error(this.refusalMessage(refusal));
+    }
+
+    /** Only the dialog shows progress; without it Theia's own progress notification (the backend still shows it) is all there is. */
+    async reportProgress(update: QaapRemoteSshProgress): Promise<void> {
+        await this.handler?.reportProgress(update);
     }
 
     /** Like OpenSSH: nothing trusts by default, the user types `yes` or the fingerprint; anything else, Escape included, refuses. */

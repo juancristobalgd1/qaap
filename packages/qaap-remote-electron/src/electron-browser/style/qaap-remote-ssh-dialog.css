@@ -353,6 +353,73 @@
   color: var(--theia-descriptionForeground);
 }
 
+.qaap-ssh-dialog-status-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.qaap-ssh-dialog-status-detail {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--q-text-meta, 13px);
+  font-variant-numeric: tabular-nums;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-ssh-dialog-target {
+  margin: var(--q-space-4, 8px) 0 0;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-ssh-dialog-target[hidden] {
+  display: none;
+}
+
+/* Progress of the connection: determinate when the backend knows the percentage, a sliding stripe when it does not. */
+.qaap-ssh-dialog-progress {
+  position: relative;
+  height: 4px;
+  margin-bottom: var(--q-space-5, 10px);
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--theia-descriptionForeground) 25%, transparent);
+}
+
+.qaap-ssh-dialog-progress-fill {
+  width: var(--qaap-ssh-dialog-progress, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--theia-progressBar-background, var(--theia-focusBorder));
+  transition: width 0.2s ease-out;
+}
+
+.qaap-ssh-dialog-progress-indeterminate .qaap-ssh-dialog-progress-fill {
+  position: absolute;
+  width: 40%;
+  transition: none;
+  animation: qaap-ssh-dialog-progress-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes qaap-ssh-dialog-progress-slide {
+  from { left: -40%; }
+  to { left: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-ssh-dialog-progress-fill {
+    transition: none;
+  }
+
+  .qaap-ssh-dialog-progress-indeterminate .qaap-ssh-dialog-progress-fill {
+    left: 0;
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
 .qaap-ssh-dialog-status-icon {
   margin-bottom: var(--q-space-4, 8px);
   font-size: 22px;
