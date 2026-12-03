@@ -17,6 +17,7 @@ import {
     QAAP_REMOTE_SSH_API_PATH,
     QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY,
     QAAP_REMOTE_SSH_MAX_HOSTS,
+    QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY,
     QaapRemoteSshHostList,
     QaapRemoteSshHostSummary,
 } from '../common/qaap-remote-ssh-protocol';
@@ -165,6 +166,47 @@ describe('QaapRemoteSshEndpoint', () => {
         });
     });
 
+    describe('malformed bodies', () => {
+        const PASTED = '-----BEGIN OPENSSH PRIVATE KEY-----\nSUPERSECRETKEYMATERIAL';
+
+        it('400 invalid-input for a body that is not JSON, without logging it or echoing it', async () => {
+            const logged: string[] = [];
+            const originals = { error: console.error, warn: console.warn, log: console.log };
+            console.error = (...args: unknown[]) => { logged.push(args.map(String).join(' ')); };
+            console.warn = console.error;
+            console.log = console.error;
+            try {
+                const response = await fetch(base, {
+                    method: 'POST',
+                    headers: { [sessionHeader]: 'alice', 'Content-Type': 'application/json' },
+                    body: `{"privateKey": "${PASTED}`,
+                });
+                const text = await response.text();
+                expect(response.status).to.equal(400);
+                expect(JSON.parse(text)).to.deep.include({ code: 'remote-ssh-invalid-input' });
+                expect(text).to.not.contain('SUPERSECRET');
+                expect(text).to.not.contain('privateKey');
+                expect(logged.join('\n')).to.not.contain('SUPERSECRET');
+                expect(logged).to.deep.equal([]);
+            } finally {
+                Object.assign(console, originals);
+            }
+            expect(registry.list('alice')).to.have.length(0);
+        });
+
+        it('413 for a body over the limit, and authentication still comes first', async () => {
+            const tooBig = JSON.stringify({ privateKey: 'x'.repeat(40_000) });
+            const response = await fetch(base, { method: 'POST', headers: { [sessionHeader]: 'alice', 'Content-Type': 'application/json' }, body: tooBig });
+            expect(response.status).to.equal(413);
+            expect((await response.json() as { code: string }).code).to.equal('remote-ssh-invalid-input');
+            const anonymous = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{nope' });
+            expect(anonymous.status).to.equal(401);
+            delete process.env.QAAP_REMOTE_SSH;
+            const off = await fetch(base, { method: 'POST', headers: { [sessionHeader]: 'alice', 'Content-Type': 'application/json' }, body: '{nope' });
+            expect(off.status).to.equal(404);
+        });
+    });
+
     describe('servers', () => {
         it('lists nothing at first, with the limits', async () => {
             const body = await (await request('GET', '')).json() as QaapRemoteSshHostList;
@@ -242,6 +284,20 @@ describe('QaapRemoteSshEndpoint', () => {
             expect((await create({ host: 'extra.example.com' }, 'bob')).status).to.equal(201);
             const limitEvents = securityEvents.filter(entry => entry.event === 'remote.ssh.limit').map(entry => entry.detail.limit);
             expect(limitEvents).to.deep.equal(['host-limit', 'daily-limit']);
+        });
+
+        it('429 beyond the key replacements per server per day, audited as remote.ssh.limit', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            for (let index = 0; index < QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY; index++) {
+                expect((await request('POST', `/${created.id}/key`, { body: {} })).status).to.equal(200);
+            }
+            const limited = await request('POST', `/${created.id}/key`, { body: {} });
+            expect(limited.status).to.equal(429);
+            expect((await limited.json() as { code: string }).code).to.equal('remote-ssh-key-limit');
+            const events = securityEvents.filter(entry => entry.event === 'remote.ssh.limit');
+            expect(events).to.have.length(1);
+            expect(events[0].detail).to.include({ userLogin: 'alice', hostId: created.id, limit: 'key-limit' });
+            expect(securityEvents.filter(entry => entry.event === 'remote.ssh.key_regenerate')).to.have.length(QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY);
         });
 
         it('replaces the key, forgets the host key and removes the server', async () => {

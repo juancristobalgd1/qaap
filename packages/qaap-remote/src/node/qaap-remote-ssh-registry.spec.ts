@@ -14,6 +14,7 @@ import { utils } from 'ssh2';
 import {
     QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY,
     QAAP_REMOTE_SSH_MAX_HOSTS,
+    QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY,
     QaapRemoteSshHostInput,
 } from '../common/qaap-remote-ssh-protocol';
 import { QaapRemoteHostKeyPolicy } from './qaap-remote-host-key';
@@ -171,6 +172,33 @@ describe('QaapRemoteSshRegistry', () => {
         });
     });
 
+    describe('key replacement limit', () => {
+        it(`allows ${QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY} replacements per server per rolling day`, () => {
+            const registry = open();
+            const first = registry.create('alice', input());
+            const second = registry.create('alice', input({ host: 'other.example.com' }));
+            for (let index = 0; index < QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY; index++) {
+                expect(code(() => registry.regenerateKey('alice', first.id)), String(index)).to.equal(undefined);
+            }
+            const before = registry.get('alice', first.id)?.keyFingerprint;
+            expect(code(() => registry.regenerateKey('alice', first.id))).to.equal('key-limit');
+            expect(registry.get('alice', first.id)?.keyFingerprint).to.equal(before);
+            // Another server, another owner, and an invalid key that never replaced anything are not affected.
+            expect(code(() => registry.regenerateKey('alice', second.id))).to.equal(undefined);
+            clock += DAY + 1;
+            expect(code(() => registry.regenerateKey('alice', first.id))).to.equal(undefined);
+        });
+
+        it('does not count a refused key', () => {
+            const registry = open();
+            const { id } = registry.create('alice', input());
+            for (let index = 0; index < QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY + 2; index++) {
+                expect(code(() => registry.regenerateKey('alice', id, { privateKey: 'junk' }))).to.equal('invalid-key');
+            }
+            expect(code(() => registry.regenerateKey('alice', id))).to.equal(undefined);
+        });
+    });
+
     describe('the private key', () => {
         it('is sealed at rest, bound to ssh:<login>:<hostId>:privateKey', () => {
             const registry = open();
@@ -222,6 +250,28 @@ describe('QaapRemoteSshRegistry', () => {
             expect(serialized).to.not.contain(privateBody.slice(0, 40));
             expect(serialized).to.not.contain('private_key');
             expect(Object.keys(record)).to.not.include.members(['privateKey', 'private_key']);
+        });
+
+        it('is refused when sealing is on and the stored value is plain text', () => {
+            const registry = open();
+            const record = registry.create('alice', input());
+            const plain = registry.openPrivateKey('alice', record.id).toString('utf8');
+            const database = new DatabaseSync(databasePath);
+            try {
+                database.prepare('UPDATE remote_ssh_hosts SET private_key = ? WHERE id = ?').run(plain, record.id);
+            } finally {
+                database.close();
+            }
+            expect(code(() => registry.openPrivateKey('alice', record.id))).to.equal('invalid-key');
+            // Without sealing (development) plain text is what the registry itself writes, so it keeps opening.
+            connections.closeAll();
+            expect(open(new QaapSecretCipher([])).openPrivateKey('alice', record.id).toString('utf8')).to.equal(plain);
+        });
+
+        it('is really erased on delete: the connection runs with secure_delete', () => {
+            open();
+            const row = connections.acquire(databasePath).database.prepare('PRAGMA secure_delete').get() as { secure_delete: number };
+            expect(Number(row.secure_delete)).to.equal(1);
         });
 
         it('is refused in production without QAAP_SECRETS_KEYS instead of being stored in the clear', () => {

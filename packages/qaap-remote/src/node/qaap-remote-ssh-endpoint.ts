@@ -5,7 +5,7 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
-import type { Application, Request, Response } from '@theia/core/shared/express';
+import type { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
 import { nls } from '@theia/core/lib/common/nls';
 import { json } from 'body-parser';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
@@ -49,6 +49,8 @@ namespace QaapRemoteSshMessages {
                 return nls.localize('theia/qaap-remote/hostLimit', 'You can add at most {0} servers. Remove one first.', QAAP_REMOTE_SSH_MAX_HOSTS);
             case 'daily-limit':
                 return nls.localize('theia/qaap-remote/dailyLimit', 'You can add at most {0} servers per day. Try again tomorrow.', QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY);
+            case 'key-limit':
+                return nls.localize('theia/qaap-remote/keyLimit', 'This server\'s key was replaced too many times today. Try again tomorrow.');
             case 'sealing-unavailable':
                 return nls.localize('theia/qaap-remote/sealingUnavailable', 'Servers cannot be added right now. Contact support.');
             case 'invalid-host':
@@ -68,7 +70,9 @@ namespace QaapRemoteSshMessages {
  * Security model (same as the egress allowlist endpoint): only the BROWSER SESSION of the owner can touch the owner's servers.
  * - It is a control-plane path (see `isControlPlanePath` in the tenant proxy): the proxy never forwards it to a
  *   tenant backend, and a tenant backend that somehow runs this module answers 404, so a workspace (or an agent
- *   inside one) can neither list nor change the servers, and no key is ever in a tenant.
+ *   inside one) can neither list nor change the servers. No key is ever in a tenant at rest or in a response: in F2b the
+ *   control plane opens a key only inside its own connection manager, and a decrypted key reaches the tenant backend
+ *   solely in memory for the duration of a handshake (design §3.4), never through this endpoint nor on disk.
  * - The owner is always the session's login. A `login` parameter is never read.
  * - A personal API token does not count (403).
  * - Mutations carry the same CSRF bar as the other cookie-authenticated mutations (`Sec-Fetch-Site` same-origin or
@@ -93,11 +97,29 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
     configure(app: Application): void {
         const base = QAAP_REMOTE_SSH_API_PATH;
         app.use(base, json({ limit: '32kb' }));
+        app.use(base, (error: unknown, req: Request, res: Response, next: NextFunction) => this.handleBodyError(error, req, res, next));
         app.get(base, QaapAsyncRoute.wrap('qaap-remote-ssh-list', (req, res) => this.handleList(req, res)));
         app.post(base, QaapAsyncRoute.wrap('qaap-remote-ssh-create', (req, res) => this.handleCreate(req, res)));
         app.post(`${base}/:id/key`, QaapAsyncRoute.wrap('qaap-remote-ssh-key', (req, res) => this.handleRegenerateKey(req, res)));
         app.delete(`${base}/:id/host-key`, QaapAsyncRoute.wrap('qaap-remote-ssh-forget', (req, res) => this.handleForgetHostKey(req, res)));
         app.delete(`${base}/:id`, QaapAsyncRoute.wrap('qaap-remote-ssh-remove', (req, res) => this.handleRemove(req, res)));
+    }
+
+    /**
+     * A body that is not JSON (or is too large) is a 400/413 `invalid-input`, never the framework's default page. The error
+     * is neither logged nor echoed: its `.body` is the raw request text, which can be a private key being pasted.
+     * Authentication still comes first, so a caller without a session sees 401 (or 404 while the feature is off).
+     */
+    protected handleBodyError(error: unknown, req: Request, res: Response, next: NextFunction): void {
+        if (!error || typeof error !== 'object' || !('type' in error)) {
+            next(error);
+            return;
+        }
+        if (!this.requireOwner(req, res, req.method !== 'GET')) {
+            return;
+        }
+        const tooLarge = (error as { type?: unknown }).type === 'entity.too.large';
+        res.status(tooLarge ? 413 : 400).json({ error: QaapRemoteSshMessages.registry('invalid-input', ''), code: 'remote-ssh-invalid-input' });
     }
 
     protected async handleList(req: Request, res: Response): Promise<void> {
@@ -149,7 +171,15 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 throw new QaapRemoteSshRegistryError('invalid-input', 'The private key must be text');
             }
             const before = this.registry().get(owner, id);
-            const record = this.registry().regenerateKey(owner, id, { privateKey });
+            let record;
+            try {
+                record = this.registry().regenerateKey(owner, id, { privateKey });
+            } catch (error) {
+                if (error instanceof QaapRemoteSshRegistryError && error.code === 'key-limit') {
+                    this.audit.record('remote.ssh.limit', { userLogin: owner, hostId: id, limit: error.code });
+                }
+                throw error;
+            }
             this.audit.record('remote.ssh.key_regenerate', {
                 userLogin: owner, hostId: id, host: record.host, importedKey: record.importedKey,
                 previousKeyFingerprint: before?.keyFingerprint, keyFingerprint: record.keyFingerprint,
@@ -206,7 +236,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 const status = error.code === 'not-found' ? 404
                     : error.code === 'invalid-owner' ? 401
                         : error.code === 'host-exists' || error.code === 'host-key-conflict' ? 409
-                            : error.code === 'host-limit' || error.code === 'daily-limit' ? 429
+                            : error.code === 'host-limit' || error.code === 'daily-limit' || error.code === 'key-limit' ? 429
                                 : error.code === 'sealing-unavailable' ? 503
                                     : 400;
                 res.status(status).json({ error: QaapRemoteSshMessages.registry(error.code, error.message), code: `remote-ssh-${error.code}` });

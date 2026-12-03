@@ -12,6 +12,7 @@ import { QaapRemoteSshAudit, QaapRemoteSshAuditSink } from './qaap-remote-ssh-au
 import { QaapRemoteSshEndpoint } from './qaap-remote-ssh-endpoint';
 import { QaapRemoteSshHostValidator } from './qaap-remote-ssh-host-validator';
 import { QaapRemoteSshKeyService } from './qaap-remote-ssh-key-service';
+import { QaapRemoteSshPlatformAddresses } from './qaap-remote-ssh-platform-addresses';
 import { QaapRemoteSshRegistryProvider } from './qaap-remote-ssh-registry-provider';
 
 /**
@@ -20,6 +21,8 @@ import { QaapRemoteSshRegistryProvider } from './qaap-remote-ssh-registry-provid
  */
 export default new ContainerModule(bind => {
     bind(QaapRemoteSshAddressClassifier).toSelf().inSingletonScope();
+    bind(QaapRemoteSshPlatformAddresses).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapRemoteSshPlatformAddresses);
     bind(QaapRemoteSshHostValidator).toSelf().inSingletonScope();
     bind(QaapRemoteSshKeyService).toSelf().inSingletonScope();
     bind(QaapRemoteHostKeyPolicy).toSelf().inSingletonScope();

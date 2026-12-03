@@ -12,6 +12,7 @@ import {
     QAAP_REMOTE_SSH_DEFAULT_PORT,
     QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY,
     QAAP_REMOTE_SSH_MAX_HOSTS,
+    QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY,
     QAAP_REMOTE_SSH_MAX_LABEL_LENGTH,
     QAAP_REMOTE_SSH_MAX_USERNAME_LENGTH,
     QAAP_REMOTE_SSH_USERNAME_PATTERN,
@@ -68,6 +69,12 @@ const SCHEMA_SQL = `
         PRIMARY KEY (owner, id)
     );
     CREATE INDEX IF NOT EXISTS remote_ssh_creations_by_owner ON remote_ssh_creations (owner, created_at);
+    CREATE TABLE IF NOT EXISTS remote_ssh_key_regenerations (
+        owner TEXT NOT NULL,
+        host_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS remote_ssh_key_regenerations_by_host ON remote_ssh_key_regenerations (owner, host_id, created_at);
 `;
 
 /** Stable, secret-free error of the registry: callers branch on `code`, never on the message. */
@@ -237,6 +244,13 @@ export class QaapRemoteSshRegistry {
         const now = this.now();
         return this.transaction(connection => {
             this.requireRow(connection, owner, id);
+            const regenerations = this.count(connection,
+                'SELECT COUNT(*) AS total FROM remote_ssh_key_regenerations WHERE owner = ? AND host_id = ? AND created_at > ?', owner, id, now - DAY_MS);
+            if (regenerations >= QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY) {
+                throw new QaapRemoteSshRegistryError('key-limit', `At most ${QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY} key replacements per server per day`);
+            }
+            connection.prepare('DELETE FROM remote_ssh_key_regenerations WHERE owner = ? AND host_id = ? AND created_at < ?').run(owner, id, now - CREATION_RETENTION_MS);
+            connection.prepare('INSERT INTO remote_ssh_key_regenerations (owner, host_id, created_at) VALUES (?, ?, ?)').run(owner, id, now);
             connection.prepare(`
                 UPDATE remote_ssh_hosts
                 SET private_key = ?, public_key_type = ?, public_key = ?, key_fingerprint = ?, key_imported = ?, key_created_at = ?, updated_at = ?
@@ -252,8 +266,10 @@ export class QaapRemoteSshRegistry {
     /** Removes the server with its key and its confirmed fingerprint. Does not give the daily slot back. */
     remove(ownerLogin: string, id: string): boolean {
         const owner = this.owner(ownerLogin);
-        return this.transaction(connection =>
-            Number(connection.prepare('DELETE FROM remote_ssh_hosts WHERE owner = ? AND id = ?').run(owner, id).changes) > 0);
+        return this.transaction(connection => {
+            connection.prepare('DELETE FROM remote_ssh_key_regenerations WHERE owner = ? AND host_id = ?').run(owner, id);
+            return Number(connection.prepare('DELETE FROM remote_ssh_hosts WHERE owner = ? AND id = ?').run(owner, id).changes) > 0;
+        });
     }
 
     /**
@@ -307,11 +323,19 @@ export class QaapRemoteSshRegistry {
     /**
      * Opens the private key for a connection, in memory only. For the connection manager of F2b, never for an
      * endpoint: the caller must zero the buffer when the handshake is done.
+     *
+     * Known limit: `QaapSecretCipher.decrypt` only returns a `string`, so the plain key also exists once as an
+     * immutable JS string until the garbage collector frees it; zeroing the returned buffer cannot reach that copy.
+     * See `doc/qaap-remote-ssh-design.md` §3.4.
      */
     openPrivateKey(ownerLogin: string, id: string): Buffer {
         const owner = this.owner(ownerLogin);
         const row = this.requireRow(this.connection(), owner, id);
         try {
+            // With sealing on, a plain-text value is not something this registry wrote: refuse it instead of using it.
+            if (this.cipher.isEnabled() && !this.cipher.isEncrypted(row.private_key)) {
+                throw new Error('stored key is not sealed');
+            }
             return Buffer.from(this.cipher.decrypt(row.private_key, QaapRemoteSshRegistry.aad(owner, id, 'privateKey')), 'utf8');
         } catch {
             throw new QaapRemoteSshRegistryError('invalid-key', 'The stored key can no longer be opened; generate a new one');
@@ -372,6 +396,8 @@ export class QaapRemoteSshRegistry {
     protected connection(): QaapSqliteConnection {
         const connection = this.connections.acquire(this.databasePath);
         if (!this.preparedConnections.has(connection)) {
+            // Deleting a server must really overwrite its sealed key and fingerprint, not leave them in free pages.
+            connection.database.exec('PRAGMA secure_delete = ON');
             connection.database.exec(SCHEMA_SQL);
             this.preparedConnections.add(connection);
         }
@@ -431,8 +457,8 @@ export class QaapRemoteSshRegistry {
         }
     }
 
-    protected count(connection: QaapSqliteConnection, sql: string, owner: string): number {
-        const row = connection.prepare(sql).get(owner) as { total?: number | bigint } | undefined;
+    protected count(connection: QaapSqliteConnection, sql: string, ...parameters: Array<string | number>): number {
+        const row = connection.prepare(sql).get(...parameters) as { total?: number | bigint } | undefined;
         return Number(row?.total ?? 0);
     }
 

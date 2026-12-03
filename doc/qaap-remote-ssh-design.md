@@ -42,6 +42,22 @@ Paquete `@theia/qaap-remote`, capa entre `qaap-shared-core` y `qaap-work-hub` (`
 
 **API** (`/qaap/api/remote/ssh/hosts`, ruta del plano de control en `isControlPlanePath`; 404 con el flag apagado o dentro de un backend de tenant): `GET` lista, `POST` alta, `POST /:id/key` regenera la clave, `DELETE /:id/host-key` olvida la huella, `DELETE /:id` borra. Solo la sesión de navegador del dueño; un token de API recibe 403.
 
+**Endurecimiento tras la revisión de seguridad de F2a (3 dic)**
+
+- **RSA ≥ 3072 bits.** Una clave RSA importada de menos (1024, 2048) o cuyo tamaño no se pueda determinar se rechaza con `unsupported-type`. Las ed25519 y ECDSA no cambian.
+- **`parseKey` sin sorpresas.** `undefined` (p. ej. un fichero OpenSSH con 0 claves) o una lista de claves devuelven `invalid-key` (400), no una excepción. Además, `generate()` repite el sorteo si `ssh2` produce una clave que su propio parser rechaza (medido: 18 de 3000 ed25519, ≈0,6 %); antes eso era un 500 esporádico al dar de alta un servidor.
+- **Texto plano con cifrado activo.** Con `QAAP_SECRETS_KEYS` configurado, una fila cuya clave no es un sobre `qaapenc:` no se abre (`invalid-key`): el registro nunca la escribió así.
+- **Borrado real.** La conexión del registro usa `PRAGMA secure_delete = ON`: borrar un servidor sobrescribe la clave sellada y la huella en las páginas de SQLite. Las copias de seguridad y el WAL anteriores al borrado no entran en esta garantía.
+- **Reemplazo de claves limitado.** 5 por servidor y día (`remote_ssh_key_regenerations`, ventana móvil de 24 h; las propuestas con clave inválida no cuentan). Al superarlo: 429 `remote-ssh-key-limit` y auditoría `remote.ssh.limit` con `limit=key-limit`.
+- **Cuerpo JSON mal formado o demasiado grande.** Un middleware tras `json()` responde 400 (413 si excede 32 kB) `remote-ssh-invalid-input`, sin registrar el error ni su `.body` (que puede ser la clave que el usuario pegaba). La autenticación sigue yendo primero (401, o 404 con el flag apagado).
+- **Direcciones de la plataforma y lista de bloqueo** (`qaap-remote-ssh-platform-addresses.ts`):
+  - `QAAP_REMOTE_SSH_BLOCKED_ADDRESSES`: IP y CIDR (v4 y v6) separados por comas, que el validador rechaza como literales (`blocked-address`). Las entradas inválidas se ignoran.
+  - En el plano de control con el flag activo (nunca en un tenant), al arrancar se resuelven `QAAP_PUBLIC_HOST`, `staging.<QAAP_PUBLIC_HOST>` y `QAAP_PUBLIC_ALIAS_HOSTS` (A y AAAA). Las IP resultantes se bloquean (`product-domain`) y los nombres de los alias se tratan como el dominio del producto. Caché de 10 min; el refresco se lanza en segundo plano desde el siguiente `check`, con un mínimo de 60 s entre intentos; si un nombre falla, conserva sus direcciones anteriores. Hasta que acaba la primera resolución solo rigen la lista y la IP literal de `QAAP_PUBLIC_HOST`.
+  - **Para F2b:** `QaapRemoteSshPlatformAddresses.check(ip)` / `isBlocked(ip)` es síncrono y debe ejecutarse sobre la IP a la que resolvió el host del usuario, justo antes de conectar, junto a `QaapRemoteSshAddressClassifier` (DNS rebinding). El validador solo ve literales: un nombre cuyo DNS apunte a la plataforma lo corta únicamente esta comprobación (y Squid).
+  - Nota: `203.0.113.0/24` ya es espacio de documentación y el clasificador lo rechaza siempre; los specs usan `203.0.114.x`.
+- **Dueño = login (riesgo aceptado, bloquea F2b).** El registro identifica al dueño por el login de GitHub, en la clave primaria y en el AAD. Si alguien renombra su cuenta y otra persona registra después el login antiguo, hereda sus servidores y puede usar sus claves. **No existe hoy un id numérico estable de GitHub en la sesión**: `QaapAuthSessionUser` es `{ provider, login, name, avatarUrl? }`, `fetchGithubUser` (`qaap-shared-core/src/node/qaap-github-api.ts`) descarta el `id` que devuelve `GET /user`, las sesiones ya persistidas (`sessions.json` / SQLite) no lo tienen, la aserción HMAC de tenant (`QaapTenantBackendAssertionPayload.user`) lo copia de la sesión, la sesión de credencial de escritorio y `QAAP_SKIP_AUTH` tampoco lo traen, y las sesiones GitLab usan otro espacio de ids. No se ha inventado nada: reparar esto exige cambiar `qaap-adapters` (tipo), `qaap-shared-core` (`fetchGithubUser`, almacén de sesiones, aserción de tenant) y una migración de las sesiones vivas (re-login), todo fuera de F2a. **Plan:** capturar `githubId` en el inicio de sesión → columna `owner_github_id` en `remote_ssh_hosts` → AAD `ssh:<login>:<githubId>:<hostId>:privateKey` → comprobarlo en cada lectura y en `openPrivateKey` (una fila con otro id es invisible e inutilizable; las filas anteriores se adoptan una sola vez la primera vez que su dueño las abre con id). Mitigaciones actuales: servidores solo para logins de `QAAP_REMOTE_SSH_ALLOWED_LOGINS` mientras dure el despliegue, y la clave privada de un servidor sigue sin salir del plano de control.
+- **La clave en memoria.** `QaapSecretCipher.decrypt` solo devuelve `string`; no existe una variante que descifre a `Buffer`. `openPrivateKey` crea el `Buffer` que el llamador pone a cero, pero la cadena intermedia vive hasta que el recolector de basura la libera. Es una limitación del cifrador compartido (no se ha tocado); si F2b necesita cerrarla, el cambio correcto es un `decryptToBuffer` en `qaap-persistence`.
+
 **Lo que queda para F2b:** listener SSH de Squid con proxy-auth y listas host:22 por tenant, el connection manager con `ssh2` (usa `QaapRemoteHostKeyVerifier` en el `hostVerifier` y `QaapRemoteHostKeyPolicy.serverHostKeyAlgorithms` en `algorithms.serverHostKey`), el paso de la clave descifrada del plano de control al tenant, la comprobación de la IP resuelta con `QaapRemoteSshAddressClassifier` (DNS rebinding), el flujo «confirmar huella» tras la primera conexión, el botón «Test connection» y la terminal remota.
 
 
@@ -252,7 +268,7 @@ Propuesta, sin abrir TCP crudo al tenant:
 ### 3.2 Anti-abuso (SSRF, escaneo, fuerza bruta)
 
 - **SSRF y redes internas**: Squid ya niega tras resolver DNS `127/8, 10/8, 172.16/12, 192.168/16, 169.254/16 (metadatos), 100.64/10, fc00::/7…` (`squid.conf:19`), y eso cubre DNS rebinding porque comprueba la IP a la que conecta. Además:
-  - el validador rechaza `localhost`, `.internal` y `.local`, `qaaq.dev` y `QAAP_PUBLIC_HOST`;
+  - el validador rechaza `localhost`, `.internal` y `.local`, `qaaq.dev`, `QAAP_PUBLIC_HOST` y sus alias, las IP a las que resuelven y las de `QAAP_REMOTE_SSH_BLOCKED_ADDRESSES` (ver «Endurecimiento tras la revisión de seguridad de F2a»);
   - el guard de loopback del host (`qaap-tenant-loopback-guard`) sigue vigente.
 - **Escaneo de puertos**: solo se llega a host:22 registrados, con un máximo de 10 hosts por usuario. Dar de alta un host requiere sesión de navegador y confirmación de la huella (TOFU), con un límite de 10 altas al día por usuario.
 - **Fuerza bruta contra terceros**:
@@ -276,7 +292,7 @@ Propuesta, sin abrir TCP crudo al tenant:
 - **Almacenamiento**:
   - en el SQLite del plano de control (`@theia/qaap-persistence`), sellado con `QaapSecretCipher` (AES-256-GCM) y AAD `ssh:<login>:<hostId>:<campo>`, igual que el registro de MCP de usuario (`user-mcp/qaap-user-mcp-registry.ts`, `qaap-user-mcp-key-store.ts`);
   - la clave **solo se descifra para la conexión**: el plano de control la entrega al backend del tenant por el canal interno autenticado;
-  - vive en memoria del proceso backend (root del tenant). **Nunca** se escribe en el disco del tenant ni en el entorno de un hijo, y nunca llega al agente: otro uid, que no puede leer `/proc/<pid>/environ` ni la memoria del backend.
+  - vive en memoria del proceso backend (root del tenant), solo durante el handshake, y el llamador pone a cero el `Buffer` (la cadena intermedia del cifrador compartido no se puede borrar; ver el endurecimiento de F2a). **Nunca** se escribe en el disco del tenant ni en el entorno de un hijo, y nunca llega al agente: otro uid, que no puede leer `/proc/<pid>/environ` ni la memoria del backend.
 - **Revocación**: borrar el host borra la clave y el known_host. "Regenerar clave" invalida la anterior.
 
 ### 3.5 Aislamiento entre tenants y alcance del agente

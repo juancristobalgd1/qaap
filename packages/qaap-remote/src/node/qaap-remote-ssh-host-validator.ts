@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { domainToASCII } from 'node:url';
 import { QaapRemoteSshAddressClassifier } from './qaap-remote-ssh-address-classifier';
+import { QaapRemoteSshPlatformAddresses } from './qaap-remote-ssh-platform-addresses';
 
 /** Hosts under the product's own domain are never reachable from a user's server list, even by exact name. */
 const QAAP_PRODUCT_DOMAIN = 'qaaq.dev';
@@ -58,6 +59,10 @@ export class QaapRemoteSshHostValidator {
     @inject(QaapRemoteSshAddressClassifier)
     protected readonly classifier: QaapRemoteSshAddressClassifier;
 
+    /** The platform's own addresses and the operator's block list. Optional only so that bare test wiring keeps working. */
+    @inject(QaapRemoteSshPlatformAddresses) @optional()
+    protected readonly platformAddresses: QaapRemoteSshPlatformAddresses | undefined;
+
     validate(raw: unknown): QaapRemoteSshHostVerdict {
         if (typeof raw !== 'string' || !raw.trim()) {
             return this.reject('empty', 'Enter a host name or an IP address.');
@@ -75,10 +80,18 @@ export class QaapRemoteSshHostValidator {
         }
         const direct = this.classifier.classify(trimmed);
         if (direct.kind === 'public') {
-            // The platform's own address (`QAAP_PUBLIC_HOST` may be an IP) is as off limits as its name.
-            return this.isProductHost(direct.address)
-                ? this.reject('product-domain', 'This host belongs to the platform and cannot be added.')
-                : { ok: true, host: direct.address, kind: 'ip' };
+            // The platform's own address (`QAAP_PUBLIC_HOST` may be an IP, or a name that resolves to one) is as off limits as its name.
+            if (this.isProductHost(direct.address)) {
+                return this.reject('product-domain', 'This host belongs to the platform and cannot be added.');
+            }
+            const blocked = this.platformAddresses?.check(direct.address);
+            if (blocked === 'platform') {
+                return this.reject('product-domain', 'This host belongs to the platform and cannot be added.');
+            }
+            if (blocked === 'configured') {
+                return this.reject('blocked-address', 'That address is not allowed. Use the public address of your server.');
+            }
+            return { ok: true, host: direct.address, kind: 'ip' };
         }
         if (direct.kind === 'blocked') {
             return this.reject('blocked-address', 'That address is private or reserved. Use the public address of your server.');
@@ -130,6 +143,9 @@ export class QaapRemoteSshHostValidator {
         const configured = this.configuredPublicHost();
         if (configured) {
             blocked.add(configured);
+        }
+        for (const name of this.platformAddresses?.hostNames() ?? []) {
+            blocked.add(name);
         }
         for (const domain of blocked) {
             if (host === domain || host.endsWith(`.${domain}`)) {

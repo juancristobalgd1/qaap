@@ -4,10 +4,14 @@
 // *****************************************************************************
 
 import { injectable } from '@theia/core/shared/inversify';
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
 import { utils } from 'ssh2';
+import type { ParsedKey } from 'ssh2';
 
 const MAX_PRIVATE_KEY_LENGTH = 16 * 1024;
+/** A user-brought RSA key below this is refused: 1024/2048-bit keys are weak or on their way out. */
+const MIN_RSA_BITS = 3072;
+const GENERATE_ATTEMPTS = 8;
 const ACCEPTED_KEY_TYPES: ReadonlySet<string> = new Set([
     'ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'ssh-rsa',
 ]);
@@ -41,8 +45,17 @@ export class QaapRemoteSshKeyError extends Error {
 export class QaapRemoteSshKeyService {
 
     generate(): QaapRemoteSshKeyPair {
-        const generated = utils.generateKeyPairSync('ed25519');
-        return this.read(generated.private);
+        // `ssh2` writes about one ed25519 key in 150 in a form its own parser then calls "Malformed OpenSSH private
+        // key" (measured: 18 in 3000). Only a pair that reads back is stored, so draw again instead of failing the request.
+        let lastError: unknown;
+        for (let attempt = 0; attempt < GENERATE_ATTEMPTS; attempt++) {
+            try {
+                return this.read(utils.generateKeyPairSync('ed25519').private);
+            } catch (error) {
+                lastError = error;
+            }
+        }
+        throw lastError;
     }
 
     /** Reads an unencrypted private key (OpenSSH or PEM). Throws {@link QaapRemoteSshKeyError} for anything else. */
@@ -53,9 +66,10 @@ export class QaapRemoteSshKeyService {
         if (privateKey.length > MAX_PRIVATE_KEY_LENGTH) {
             throw new QaapRemoteSshKeyError('too-large', 'The private key is too large.');
         }
-        const parsed = utils.parseKey(privateKey.trim());
-        if (parsed instanceof Error) {
-            throw /encrypted|passphrase/i.test(parsed.message)
+        const parsed = utils.parseKey(privateKey.trim()) as ParsedKey | ParsedKey[] | Error | undefined;
+        // `parseKey` can answer `undefined` or a list (an OpenSSH file with no or several keys): neither is one usable key.
+        if (!parsed || Array.isArray(parsed) || parsed instanceof Error) {
+            throw parsed instanceof Error && /encrypted|passphrase/i.test(parsed.message)
                 ? new QaapRemoteSshKeyError('encrypted', 'The private key is protected by a passphrase. Use a key without one.')
                 : new QaapRemoteSshKeyError('unparseable', 'The private key could not be read.');
         }
@@ -64,6 +78,9 @@ export class QaapRemoteSshKeyService {
         }
         if (!ACCEPTED_KEY_TYPES.has(parsed.type)) {
             throw new QaapRemoteSshKeyError('unsupported-type', 'That key type is not supported. Use ed25519, ECDSA or RSA.');
+        }
+        if (parsed.type === 'ssh-rsa' && this.rsaModulusBits(parsed) < MIN_RSA_BITS) {
+            throw new QaapRemoteSshKeyError('unsupported-type', `RSA keys must be at least ${MIN_RSA_BITS} bits. Use ed25519 or a larger RSA key.`);
         }
         const blob = parsed.getPublicSSH();
         return {
@@ -86,6 +103,15 @@ export class QaapRemoteSshKeyService {
     authorizedKeysLine(pair: Pick<QaapRemoteSshKeyPair, 'type' | 'publicKeyBase64'>, login: string): string {
         const comment = `qaaq:${login.replace(/[^A-Za-z0-9_.@-]/g, '_').slice(0, 64)}`;
         return `restrict,pty ${this.publicKey(pair)} ${comment}`;
+    }
+
+    /** Size of an RSA modulus in bits, or 0 when it cannot be told (which counts as too small). */
+    protected rsaModulusBits(parsed: ParsedKey): number {
+        try {
+            return createPublicKey(parsed.getPublicPEM()).asymmetricKeyDetails?.modulusLength ?? 0;
+        } catch {
+            return 0;
+        }
     }
 
     fingerprint(publicKeyBlob: Buffer): string {

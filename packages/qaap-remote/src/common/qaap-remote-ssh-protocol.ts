@@ -30,6 +30,9 @@ export const QAAP_REMOTE_SSH_MAX_HOSTS = 10;
 /** New servers one user may add in a rolling 24 hours (deleting a server does not give the slot back). */
 export const QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY = 10;
 
+/** Times the key of one server may be replaced in a rolling 24 hours. */
+export const QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY = 5;
+
 export const QAAP_REMOTE_SSH_MAX_LABEL_LENGTH = 60;
 export const QAAP_REMOTE_SSH_MAX_USERNAME_LENGTH = 32;
 
@@ -121,6 +124,8 @@ export type QaapRemoteSshErrorCode =
     | 'host-key-conflict'
     | 'host-limit'
     | 'daily-limit'
+    /** Too many key replacements for one server today. */
+    | 'key-limit'
     | 'not-found'
     | 'sealing-unavailable';
 
