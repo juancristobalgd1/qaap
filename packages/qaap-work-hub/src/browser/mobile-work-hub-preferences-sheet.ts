@@ -95,6 +95,8 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
 
 /** The section that exists only where the server enables remote SSH servers. */
 const REMOTE_SERVERS_SECTION_ID = 'servers';
+/** How long opening Settings waits for the Servers probe before showing the sheet without it. */
+const REMOTE_SERVERS_PROBE_WAIT_MS = 1500;
 
 const EMBEDDED_AI_SETTINGS_WIDGET_IDS: Readonly<Record<string, string>> = {
     agents: 'qaap-harness-configuration-widget',
@@ -501,7 +503,12 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     async show(query?: string): Promise<void> {
-        await this.probeRemoteServers();
+        // Give the Servers probe a short head start (it normally settled when the sheet was built), but never let a
+        // slow control plane hold Settings: the Servers entry is added later if the answer arrives after this.
+        await Promise.race([
+            this.probeRemoteServers(),
+            new Promise<void>(resolve => setTimeout(resolve, REMOTE_SERVERS_PROBE_WAIT_MS)),
+        ]);
         const widget = await this.widgetManager.getOrCreateWidget<PreferencesWidget>(PreferencesWidget.ID);
         this.preferencesWidget = widget;
         const workHubHost = this.resolveWorkHubHost?.();

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { randomUUID } from 'node:crypto';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -338,7 +339,7 @@ export class QaapRemoteSshRegistry {
             }
             return Buffer.from(this.cipher.decrypt(row.private_key, QaapRemoteSshRegistry.aad(owner, id, 'privateKey')), 'utf8');
         } catch {
-            throw new QaapRemoteSshRegistryError('invalid-key', 'The stored key can no longer be opened; generate a new one');
+            throw new QaapRemoteSshRegistryError('invalid-key', nls.localize('theia/qaap-remote/storedKeyUnreadable', 'The stored key can no longer be opened; generate a new one'));
         }
     }
 

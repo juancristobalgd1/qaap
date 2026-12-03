@@ -19,12 +19,17 @@ import {
  * The feature flag is the server's: while `QAAP_REMOTE_SSH` is off every route answers 404, which
  * {@link isAvailable} reads as "do not show Servers".
  */
+/** Longest wait for the availability probe; a timeout reads as "not available". */
+const QAAP_REMOTE_SSH_PROBE_TIMEOUT_MS = 5000;
+
 export class QaapRemoteSshClient {
 
     /** `true` when the feature is on for the signed-in user. Never throws: any failure counts as "not available". */
     async isAvailable(): Promise<boolean> {
         try {
-            const response = await fetch(QAAP_REMOTE_SSH_API_PATH, { credentials: 'include', headers: { Accept: 'application/json' } });
+            // Bounded: a stalled control plane must not keep the probe (and whatever awaits it) pending forever.
+            const signal = typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(QAAP_REMOTE_SSH_PROBE_TIMEOUT_MS) : undefined;
+            const response = await fetch(QAAP_REMOTE_SSH_API_PATH, { credentials: 'include', headers: { Accept: 'application/json' }, signal });
             return response.ok;
         } catch {
             return false;

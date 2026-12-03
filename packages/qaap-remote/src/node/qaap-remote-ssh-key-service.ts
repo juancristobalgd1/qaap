@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { injectable } from '@theia/core/shared/inversify';
 import { createHash, createPublicKey } from 'node:crypto';
 import { utils } from 'ssh2';
@@ -61,26 +62,26 @@ export class QaapRemoteSshKeyService {
     /** Reads an unencrypted private key (OpenSSH or PEM). Throws {@link QaapRemoteSshKeyError} for anything else. */
     read(privateKey: string): QaapRemoteSshKeyPair {
         if (typeof privateKey !== 'string' || !privateKey.trim()) {
-            throw new QaapRemoteSshKeyError('unparseable', 'The private key is empty.');
+            throw new QaapRemoteSshKeyError('unparseable', nls.localize('theia/qaap-remote/thePrivateKeyIsEmpty', 'The private key is empty.'));
         }
         if (privateKey.length > MAX_PRIVATE_KEY_LENGTH) {
-            throw new QaapRemoteSshKeyError('too-large', 'The private key is too large.');
+            throw new QaapRemoteSshKeyError('too-large', nls.localize('theia/qaap-remote/thePrivateKeyIsTooLarge', 'The private key is too large.'));
         }
         const parsed = utils.parseKey(privateKey.trim()) as ParsedKey | ParsedKey[] | Error | undefined;
         // `parseKey` can answer `undefined` or a list (an OpenSSH file with no or several keys): neither is one usable key.
         if (!parsed || Array.isArray(parsed) || parsed instanceof Error) {
             throw parsed instanceof Error && /encrypted|passphrase/i.test(parsed.message)
-                ? new QaapRemoteSshKeyError('encrypted', 'The private key is protected by a passphrase. Use a key without one.')
-                : new QaapRemoteSshKeyError('unparseable', 'The private key could not be read.');
+                ? new QaapRemoteSshKeyError('encrypted', nls.localize('theia/qaap-remote/thePrivateKeyIsProtectedBy', 'The private key is protected by a passphrase. Use a key without one.'))
+                : new QaapRemoteSshKeyError('unparseable', nls.localize('theia/qaap-remote/thePrivateKeyCouldNotBe', 'The private key could not be read.'));
         }
         if (!parsed.isPrivateKey()) {
-            throw new QaapRemoteSshKeyError('not-private', 'That is a public key. Paste the private key.');
+            throw new QaapRemoteSshKeyError('not-private', nls.localize('theia/qaap-remote/thatIsAPublicKeyPaste', 'That is a public key. Paste the private key.'));
         }
         if (!ACCEPTED_KEY_TYPES.has(parsed.type)) {
-            throw new QaapRemoteSshKeyError('unsupported-type', 'That key type is not supported. Use ed25519, ECDSA or RSA.');
+            throw new QaapRemoteSshKeyError('unsupported-type', nls.localize('theia/qaap-remote/thatKeyTypeIsNotSupported', 'That key type is not supported. Use ed25519, ECDSA or RSA.'));
         }
         if (parsed.type === 'ssh-rsa' && this.rsaModulusBits(parsed) < MIN_RSA_BITS) {
-            throw new QaapRemoteSshKeyError('unsupported-type', `RSA keys must be at least ${MIN_RSA_BITS} bits. Use ed25519 or a larger RSA key.`);
+            throw new QaapRemoteSshKeyError('unsupported-type', nls.localize('theia/qaap-remote/rsaKeysMustBeAtLeast', 'RSA keys must be at least {0} bits. Use ed25519 or a larger RSA key.', MIN_RSA_BITS));
         }
         const blob = parsed.getPublicSSH();
         return {
