@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { QaapSqliteStore, resolveQaapSqlitePath } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapSecretCipher } from '@theia/qaap-persistence/lib/node/qaap-secret-cipher';
-import type { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { nls } from '@theia/core/lib/common';
 import { QaapBetaAccessPolicy } from './qaap-beta-access-policy';
 
@@ -95,6 +95,11 @@ export class QaapGithubSessionStore {
             throw new Error(nls.localize('qaap/beta/invitationRequired', 'This account is not invited to the Qaap beta.'));
         }
         const id = crypto.randomUUID();
+        // An id that is not a positive safe integer is never stored: the session simply has none.
+        if (data.user.githubId !== undefined && !QaapAuthSessionUser.isValidGithubId(data.user.githubId)) {
+            const { githubId: _invalid, ...user } = data.user;
+            data = { ...data, user };
+        }
         this.sessions.set(id, data);
         this.sessionCheckedAt.set(id, Date.now());
         this.missingSessions.delete(id);
@@ -109,6 +114,68 @@ export class QaapGithubSessionStore {
         }
         const session = this.resolveSession(sessionId);
         return session && this.betaAccess.allows(session.user.login) ? session : undefined;
+    }
+
+    /**
+     * Records the GitHub account id of a session created before ids were stored, and persists it. A valid id
+     * already on the session is never replaced, so a later lookup cannot rebind a session to another account.
+     * Returns whether the id was stored.
+     *
+     * The write is a compare-and-set against the shared SQLite file, never a rewrite from the in-memory copy
+     * (which may be up to {@link SESSION_SYNC_TTL_MS} stale): inside one write transaction the session is read
+     * again, and only when it still exists and still has no id is that one field written. A session that another
+     * backend process signed out in the meantime is therefore never recreated, and a token or other field changed
+     * by another process is never overwritten.
+     */
+    setSessionGithubId(sessionId: string, githubId: number): boolean {
+        if (!QaapAuthSessionUser.isValidGithubId(githubId)) {
+            return false;
+        }
+        const key = `session:${sessionId}`;
+        const pending = this.dirtyKeys.get(key);
+        if (!this.loaded || (pending !== undefined && typeof pending !== 'number')) {
+            // Without persistence, or with a local write of this session not yet flushed (it is authoritative
+            // and a sign-out would have dropped it), memory is the source of truth.
+            return this.setSessionGithubIdInMemory(sessionId, key, githubId);
+        }
+        let updated: QaapGithubStoredSession | undefined;
+        try {
+            const store = this.getSqliteStore();
+            updated = store.withTransaction(() => {
+                const persisted = this.readPersistedSession(key);
+                if (persisted === undefined || persisted === 'unavailable'
+                    || persisted.user.provider !== 'github' || QaapAuthSessionUser.isValidGithubId(persisted.user.githubId)) {
+                    return undefined;
+                }
+                const next: QaapGithubStoredSession = { ...persisted, user: { ...persisted.user, githubId } };
+                store.set(key, this.toStoredValue(key, next));
+                return next;
+            });
+        } catch (error) {
+            console.warn('[qaap-auth] Could not store the GitHub account id of a session:', error instanceof Error ? error.message : String(error));
+            return false;
+        }
+        if (!updated) {
+            // Gone, unreadable or already identified elsewhere: have the next lookup re-read the shared file.
+            this.sessionCheckedAt.delete(sessionId);
+            return false;
+        }
+        this.sessions.set(sessionId, updated);
+        this.sessionCheckedAt.set(sessionId, Date.now());
+        this.missingSessions.delete(sessionId);
+        return true;
+    }
+
+    protected setSessionGithubIdInMemory(sessionId: string, key: string, githubId: number): boolean {
+        const session = this.sessions.get(sessionId);
+        if (!session || session.user.provider !== 'github' || QaapAuthSessionUser.isValidGithubId(session.user.githubId)) {
+            return false;
+        }
+        const updated: QaapGithubStoredSession = { ...session, user: { ...session.user, githubId } };
+        this.sessions.set(sessionId, updated);
+        this.markDirty(key, updated);
+        this.schedulePersist();
+        return true;
     }
 
     /** All persisted sessions — for server-side repository access resolution only. */

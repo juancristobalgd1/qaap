@@ -10,6 +10,7 @@ import type { QaapGithubRepositorySummary } from '@theia/qaap-adapters/lib/commo
 import type { QaapGithubOAuthConfig } from './qaap-github-oauth-config';
 import {
     fetchGithubPullRequestChecks,
+    fetchGithubUser,
     fetchGithubPullRequestReviews,
     fetchGithubPullRequestTimeline,
     GithubApiError,
@@ -131,6 +132,27 @@ describe('GitHub API wrappers with a stubbed fetch', () => {
     function json(value: unknown, status = 200): Response {
         return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
     }
+
+    describe('fetchGithubUser', () => {
+        const answer = (id: unknown): void => {
+            handler = async () => json({ id, login: 'octocat', name: 'Octo', avatar_url: 'https://a/x.png' });
+        };
+
+        it('keeps the numeric account id as githubId', async () => {
+            answer(583231);
+            const user = await fetchGithubUser('tok');
+            expect(user).to.deep.equal({ provider: 'github', login: 'octocat', name: 'Octo', avatarUrl: 'https://a/x.png', githubId: 583231 });
+        });
+
+        it('rejects ids that are not positive safe integers', async () => {
+            for (const bad of [0, -1, 1.5, '583231', null, undefined, Number.MAX_SAFE_INTEGER + 2]) {
+                answer(bad);
+                const user = await fetchGithubUser('tok');
+                expect(user.login).to.equal('octocat');
+                expect('githubId' in user, String(bad)).to.equal(false);
+            }
+        });
+    });
 
     it('scans repositories with bounded parallelism and keeps repository order', async () => {
         let inFlight = 0;

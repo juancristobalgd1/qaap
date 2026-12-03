@@ -3,16 +3,16 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import type {
+import {
     QaapAuthSessionUser,
-    QaapGithubMergePullRequestResponse,
-    QaapGithubPullRequestCheck,
-    QaapGithubPullRequestFile,
-    QaapGithubPullRequestReview,
-    QaapGithubPullRequestTimelineEvent,
-    QaapGithubPullRequestLine,
-    QaapGithubPullRequestSummary,
-    QaapGithubRepositorySummary,
+    type QaapGithubMergePullRequestResponse,
+    type QaapGithubPullRequestCheck,
+    type QaapGithubPullRequestFile,
+    type QaapGithubPullRequestReview,
+    type QaapGithubPullRequestTimelineEvent,
+    type QaapGithubPullRequestLine,
+    type QaapGithubPullRequestSummary,
+    type QaapGithubRepositorySummary,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { parseGithubRepositoryApiUrl } from '@theia/qaap-adapters/lib/common/qaap-github-pull-request-search';
@@ -25,6 +25,7 @@ interface GithubTokenResponse {
 }
 
 interface GithubUserResponse {
+    id?: unknown;
     login: string;
     name?: string | null;
     avatar_url?: string;
@@ -219,11 +220,15 @@ export async function fetchGithubUser(accessToken: string): Promise<QaapAuthSess
         throw new Error(`GitHub user API failed (${response.status})`);
     }
     const user = await response.json() as GithubUserResponse;
+    // The numeric id is the only identity that survives a rename. An absent or malformed one is dropped, not
+    // guessed: consumers treat a missing id as "sign in again" (QaapAuthSessionUser.stableGithubId).
+    const githubId = QaapAuthSessionUser.isValidGithubId(user.id) ? user.id : undefined;
     return {
         provider: 'github',
         login: user.login,
         name: user.name?.trim() || user.login,
         avatarUrl: user.avatar_url,
+        ...(githubId !== undefined ? { githubId } : {}),
     };
 }
 

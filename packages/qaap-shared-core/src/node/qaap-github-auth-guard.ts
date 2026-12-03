@@ -26,6 +26,7 @@ import {
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { QAAP_AGENT_TASK_API_PATH } from '../common/qaap-agent-task-client';
 import { QaapApiTokenStore } from './qaap-api-token-store';
+import { QaapGithubSessionIdentityBackfill } from './qaap-github-session-identity-backfill';
 import { QaapGithubSessionStore, type QaapGithubStoredSession } from './qaap-github-session-store';
 import { QaapGithubOwnerTokenCache } from './qaap-github-owner-token-cache';
 import { isRealPathUnder } from './qaap-realpath-guard';
@@ -101,6 +102,10 @@ export class QaapGithubAuthGuard {
     @inject(QaapGithubOwnerTokenCache) @optional()
     protected readonly ownerTokens: QaapGithubOwnerTokenCache | undefined;
 
+    /** Fills in the GitHub account id of sessions created before it was stored (control plane only). */
+    @inject(QaapGithubSessionIdentityBackfill) @optional()
+    protected readonly identityBackfill: QaapGithubSessionIdentityBackfill | undefined;
+
     protected readonly reposRoot = resolveQaapReposRoot();
 
     // Only `req.headers` is ever read on this path (see `authenticateTenantBackend` and
@@ -115,6 +120,7 @@ export class QaapGithubAuthGuard {
         }
         const session = this.resolveGithubSession(req);
         if (session) {
+            this.identityBackfill?.schedule(session.sessionId, session.stored);
             return {
                 kind: 'authenticated',
                 session: session.stored,
@@ -125,6 +131,7 @@ export class QaapGithubAuthGuard {
         const tokenSession = this.resolveApiTokenSession(req);
         if (tokenSession) {
             this.logApiTokenUse(req, tokenSession.stored.user.login, tokenSession.tokenId);
+            this.identityBackfill?.schedule(tokenSession.sessionId, tokenSession.stored);
             return {
                 kind: 'authenticated',
                 session: tokenSession.stored,

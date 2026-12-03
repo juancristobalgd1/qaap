@@ -8,6 +8,7 @@ import {
     createQaapTenantBackendAssertion,
     verifyQaapTenantBackendAssertion,
 } from './qaap-tenant-backend-auth';
+import { QaapAuthSessionUser } from './qaap-github-api-types';
 
 describe('Qaap tenant backend assertions', () => {
     const secret = 'tenant-backend-test-secret-012345678901234567890';
@@ -33,5 +34,48 @@ describe('Qaap tenant backend assertions', () => {
         const [body, signature] = token.split('.');
         expect(verifyQaapTenantBackendAssertion(`${body}.${signature}x`, secret, 'alice', 10_001)).to.equal(undefined);
         expect(verifyQaapTenantBackendAssertion(token, 'short', 'alice', 10_001)).to.equal(undefined);
+    });
+    describe('GitHub account id', () => {
+        const withId = { ...user, githubId: 4242 };
+        const create = (u: QaapAuthSessionUser): string => createQaapTenantBackendAssertion({
+            tenantLogin: 'alice', user: u, githubAccessToken: 'github-secret',
+        }, secret, 10_000);
+        const forge = (token: string, mutate: (body: { user: Record<string, unknown> }) => void): string => {
+            const [body, signature] = token.split('.');
+            const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+            mutate(parsed);
+            return `${Buffer.from(JSON.stringify(parsed), 'utf8').toString('base64url')}.${signature}`;
+        };
+
+        it('carries githubId inside the signed payload', () => {
+            const verified = verifyQaapTenantBackendAssertion(create(withId), secret, 'alice', 10_001);
+            expect(verified?.user.githubId).to.equal(4242);
+            expect(QaapAuthSessionUser.stableGithubId(verified?.user)).to.equal(4242);
+        });
+
+        it('rejects an assertion whose githubId was changed after signing', () => {
+            const forged = forge(create(withId), body => { body.user.githubId = 1; });
+            expect(verifyQaapTenantBackendAssertion(forged, secret, 'alice', 10_001)).to.equal(undefined);
+        });
+
+        it('rejects an assertion with a githubId added after signing', () => {
+            const forged = forge(create(user), body => { body.user.githubId = 1; });
+            expect(verifyQaapTenantBackendAssertion(forged, secret, 'alice', 10_001)).to.equal(undefined);
+        });
+
+        it('works without a githubId in both directions', () => {
+            const verified = verifyQaapTenantBackendAssertion(create(user), secret, 'alice', 10_001);
+            expect(verified?.user.login).to.equal('alice');
+            expect(verified?.user.githubId).to.equal(undefined);
+            expect('githubId' in (verified?.user ?? {})).to.equal(false);
+            expect(QaapAuthSessionUser.stableGithubId(verified?.user)).to.equal(undefined);
+        });
+
+        it('drops an invalid githubId instead of carrying it', () => {
+            for (const bad of [0, -3, 1.5, Number.MAX_SAFE_INTEGER + 2, '42' as unknown as number, Number.NaN]) {
+                const verified = verifyQaapTenantBackendAssertion(create({ ...user, githubId: bad }), secret, 'alice', 10_001);
+                expect(verified?.user.githubId, String(bad)).to.equal(undefined);
+            }
+        });
     });
 });

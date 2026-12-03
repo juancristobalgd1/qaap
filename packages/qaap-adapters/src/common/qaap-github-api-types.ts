@@ -86,6 +86,36 @@ export interface QaapAuthSessionUser {
     login: string;
     name: string;
     avatarUrl?: string;
+    /**
+     * The numeric GitHub account id (`id` of `GET /user`). Unlike `login`, it never changes and is never
+     * reused by another account. Optional: sessions created before it was recorded, non-GitHub providers,
+     * skip-auth and a desktop credential without a real GitHub lookup have none. Read it through
+     * {@link QaapAuthSessionUser.stableGithubId}, never directly.
+     */
+    githubId?: number;
+}
+
+export namespace QaapAuthSessionUser {
+    /** Whether `value` is a usable GitHub account id: a positive safe integer. */
+    export function isValidGithubId(value: unknown): value is number {
+        return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+    }
+
+    /**
+     * The stable GitHub account id of `user`, or `undefined` when it is unknown or invalid.
+     *
+     * Use it to bind sensitive resources (SSH keys) to the user, not the login: a login can be renamed
+     * and later claimed by someone else. When this is `undefined` the consumer must require the user to
+     * sign in again instead of falling back to the login.
+     *
+     * The id belongs to `user`, the identity of the GitHub credential. Do not combine it with `ctx.userLogin`:
+     * on the desktop app a skip-auth request carries the user's real GitHub credential (so the id is real) while
+     * `userLogin` stays the skip-auth login that keys workspace paths, so the two name different identities.
+     * Key anything bound to the id by the id alone.
+     */
+    export function stableGithubId(user: Pick<QaapAuthSessionUser, 'provider' | 'githubId'> | undefined): number | undefined {
+        return user?.provider === 'github' && isValidGithubId(user.githubId) ? user.githubId : undefined;
+    }
 }
 
 export interface QaapAuthSessionResponse {
