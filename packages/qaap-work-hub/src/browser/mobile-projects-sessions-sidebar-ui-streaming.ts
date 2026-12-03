@@ -12,6 +12,7 @@ import { createLucideSortIcon } from '@theia/qaap-adapters/lib/browser/qaap-luci
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
+import { isQaapSshRemoteWindow } from '@theia/qaap-shared-core/lib/browser/qaap-ssh-remote-window';
 import {
     resolveSessionsSidebarInitialConversationLimit,
 } from '../common/qaap-sessions-sidebar-conversation-limit';
@@ -951,7 +952,8 @@ export function toggleSessionsSidebarAddProjectPopoverExtracted(ctx: MobileProje
             ctx.closeSessionsSidebarHeadPopovers();
             void ctx.host.onNewClick();
         });
-        if (environment.electron.is()) {
+        // Not in the window of an SSH server: a folder of this computer is not on the server; its "Open folder…" comes from the registry below.
+        if (environment.electron.is() && !isQaapSshRemoteWindow()) {
             const openLocal = document.createElement('button');
             openLocal.type = 'button';
             openLocal.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item';

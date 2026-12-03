@@ -8,11 +8,13 @@ import { Emitter } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
 import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { peekPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile-projects-open';
+import { isQaapSshRemoteWindow } from '@theia/qaap-shared-core/lib/browser/qaap-ssh-remote-window';
 import { installMobilePanelResizeDrag } from '@theia/qaap-mobile-shell/lib/browser/mobile-panel-resize-drag';
 import { isDesktopSessionsSidebarLayout, QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY } from './mobile-work-hub-sessions-sidebar';
 import {
     clampQaapWorkHubAuxPanelWidth,
     isQaapWorkHubAuxPanelSurfaceKind,
+    QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS,
     QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS,
     QaapWorkHubAuxPanelModel,
     type QaapWorkHubAuxPanelStorage,
@@ -223,7 +225,9 @@ export class QaapWorkHubAuxPanel {
             onClose: () => this.closeSideChatTab(),
         });
         this.model = new QaapWorkHubAuxPanelModel();
-        this.model.load(storage);
+        // The window of an SSH server opens with its Files and its Terminal (the server's, on the Terminal) beside the chat;
+        // everywhere else the panel starts closed.
+        this.model.load(storage, isQaapSshRemoteWindow() ? QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS : undefined);
 
         this.element = document.createElement('aside');
         this.element.className = 'qaap-work-hub-aux-panel';
@@ -557,6 +561,9 @@ export class QaapWorkHubAuxPanel {
 
     protected requestSurface(kind: QaapWorkHubAuxPanelSurfaceKind): void {
         if (!this.host.canShowSurfaces()) {
+            // No task yet to mount the view (the window just started): forget that this tab was requested, so the
+            // next header rebuild (`syncWithOpenTask`) asks again once there is one, instead of leaving it empty.
+            this.restoredTabId = undefined;
             this.render();
             return;
         }

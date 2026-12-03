@@ -9,6 +9,7 @@ import {
     QAAP_WORK_HUB_AUX_PANEL_MIN_CHAT_WIDTH,
     QAAP_WORK_HUB_AUX_PANEL_MIN_WIDTH,
     QAAP_WORK_HUB_AUX_PANEL_RECENT_LIMIT,
+    QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS,
     QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY,
     QaapWorkHubAuxPanelModel,
     type QaapWorkHubAuxPanelStorage,
@@ -187,6 +188,36 @@ describe('qaap-work-hub-aux-panel-model', () => {
         expect(model.activeTab?.kind).to.equal('preview');
         expect(model.width).to.equal(480);
         expect(model.recentlyClosed.map(entry => entry.kind)).to.deep.equal(['terminal']);
+    });
+
+    describe('first open views (the SSH server window)', () => {
+        it('opens the panel on Files and Terminal, with the Terminal active, when the tab has no snapshot', () => {
+            const model = new QaapWorkHubAuxPanelModel();
+            model.load(memoryStorage(), QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS);
+            expect(model.open).to.equal(true);
+            expect(model.tabs.map(tab => tab.kind)).to.deep.equal(['files', 'terminal']);
+            expect(model.activeTab?.kind).to.equal('terminal');
+        });
+
+        it('starts closed and empty without first open views (the local window)', () => {
+            const model = new QaapWorkHubAuxPanelModel();
+            model.load(memoryStorage());
+            expect(model.open).to.equal(false);
+            expect(model.tabs).to.have.length(0);
+        });
+
+        it('lets a stored snapshot win, so a panel the user closed stays closed after a reload', () => {
+            const storage = memoryStorage();
+            const closed = new QaapWorkHubAuxPanelModel();
+            closed.open = false;
+            closed.openView('preview');
+            closed.save(storage);
+
+            const model = new QaapWorkHubAuxPanelModel();
+            model.load(storage, QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS);
+            expect(model.open).to.equal(false);
+            expect(model.tabs.map(tab => tab.kind)).to.deep.equal(['preview']);
+        });
     });
 
     it('clamps the width between the panel minimum and the room the chat needs', () => {
