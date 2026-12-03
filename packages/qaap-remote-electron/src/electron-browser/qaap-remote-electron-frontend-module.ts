@@ -16,6 +16,10 @@ import { QAAP_REMOTE_SSH_PROMPT_PATH } from '../common/qaap-remote-ssh-prompts';
 import { QaapRemoteSshPreferenceContribution } from '../common/qaap-remote-ssh-preferences';
 import { QaapRemoteSSHContribution } from './qaap-remote-ssh-contribution';
 import { QaapRemoteAddProjectContribution } from './qaap-remote-add-project-contribution';
+import { ElectronFileDialogService } from '@theia/filesystem/lib/electron-browser/file-dialog/electron-file-dialog-service';
+import { QaapRemoteFileDialogService } from './qaap-remote-file-dialog-service';
+import { QaapRemoteHomeWorkspaceContribution } from './qaap-remote-home-workspace-contribution';
+import { QaapRemoteOpenFolderService } from './qaap-remote-open-folder-service';
 import { QaapRemoteServerPicker } from './qaap-remote-server-picker';
 import { QaapRemoteSshPromptService } from './qaap-remote-ssh-prompt-service';
 
@@ -36,6 +40,13 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     });
     // Instantiated at start (no contribution method needed) so the handler is in place before any connection.
     bind(FrontendApplicationContribution).toService(QaapRemoteSshPromptService);
+
+    // In the window of an SSH server the file dialogs browse the server, not the Mac (the native dialog is the Mac's).
+    rebind(ElectronFileDialogService).to(QaapRemoteFileDialogService).inSingletonScope();
+
+    bind(QaapRemoteOpenFolderService).toSelf().inSingletonScope();
+    bind(QaapRemoteHomeWorkspaceContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapRemoteHomeWorkspaceContribution);
 
     bind(QaapRemoteServerPicker).toSelf().inSingletonScope();
     bind(QaapRemoteAddProjectContribution).toSelf().inSingletonScope();

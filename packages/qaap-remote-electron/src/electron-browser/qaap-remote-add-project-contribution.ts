@@ -9,14 +9,21 @@ import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposa
 import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { QaapAddProjectActionRegistry, qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
+import { isQaapSshRemoteWindow } from '@theia/qaap-shared-core/lib/browser/qaap-ssh-remote-window';
 import { QAAP_REMOTE_SSH_ENABLED_PREFERENCE } from '../common/qaap-remote-ssh-preferences';
+import { QaapRemoteOpenFolderService } from './qaap-remote-open-folder-service';
 import { QaapRemoteServerPicker } from './qaap-remote-server-picker';
 
 export const QAAP_OPEN_SSH_SERVER_ACTION_ID = 'qaap.remote.ssh.openServer';
+export const QAAP_OPEN_SSH_FOLDER_ACTION_ID = 'qaap.remote.ssh.openFolder';
 
 /**
- * Adds "Open SSH server…" to the project picker's "Add" section (the Work Hub and composer menus render whatever
- * is registered in `qaap-shared-core`). It is registered only while `qaap.remote.ssh.enabled` is on.
+ * Adds the remote entries to the project picker's "Add" section (the Work Hub and composer menus render whatever
+ * is registered in `qaap-shared-core`).
+ *
+ * - In the local desktop window: "Open SSH server…", registered only while `qaap.remote.ssh.enabled` is on.
+ * - In the window of an SSH server: "Open folder…" instead, which browses the server. "Open SSH server…" is not
+ *   offered there, because a connection started from a connection would nest one server inside another.
  */
 @injectable()
 export class QaapRemoteAddProjectContribution implements FrontendApplicationContribution {
@@ -27,8 +34,14 @@ export class QaapRemoteAddProjectContribution implements FrontendApplicationCont
     @inject(QaapRemoteServerPicker)
     protected readonly picker: QaapRemoteServerPicker;
 
+    @inject(QaapRemoteOpenFolderService)
+    protected readonly openFolderService: QaapRemoteOpenFolderService;
+
     /** The registry the menus read; a field so the tests can use their own. */
     protected readonly registry: QaapAddProjectActionRegistry = qaapAddProjectActions;
+
+    /** Whether this window is the one of an SSH server; a field so the tests can set it without a URL. */
+    protected readonly remoteWindow: boolean = isQaapSshRemoteWindow();
 
     protected readonly toDispose = new DisposableCollection();
     protected registration: Disposable | undefined;
@@ -53,7 +66,17 @@ export class QaapRemoteAddProjectContribution implements FrontendApplicationCont
     }
 
     protected sync(): void {
-        if (this.isEnabled()) {
+        if (this.remoteWindow) {
+            // The window already is a server: it always offers "Open folder…", whatever the SSH preference says.
+            this.registration ??= this.registry.register({
+                id: QAAP_OPEN_SSH_FOLDER_ACTION_ID,
+                label: nls.localize('qaap/remote/ssh/openFolder', 'Open folder…'),
+                description: nls.localize('qaap/remote/ssh/openFolderDescription', 'Open a folder on the server'),
+                iconClass: 'codicon-folder-opened',
+                order: -10,
+                run: async () => { await this.openFolderService.openFolder(); }
+            });
+        } else if (this.isEnabled()) {
             this.registration ??= this.registry.register({
                 id: QAAP_OPEN_SSH_SERVER_ACTION_ID,
                 label: nls.localize('qaap/remote/ssh/openServer', 'Open SSH server…'),
