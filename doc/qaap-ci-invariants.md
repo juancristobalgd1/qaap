@@ -51,10 +51,14 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 - **Rule:** `deploy/qaap-tenant-egress/squid.conf` has a second listener, `http_port 3129 name=ssh`, that only serves `CONNECT host:22`
   to servers the owner registered (`ssh-hosts.txt` / `ssh-ips.txt` in the per-tenant directory, written by the control plane only,
   atomically), behind proxy-auth (`ssh.htpasswd`, user `qaap-ssh`; the password is derived from the tenant secret, never stored).
+  `ssh-platform-ips.txt` (same directory, control plane only) holds the platform's own addresses as literals; `deny ssh_listener platform_dst`
+  sits before every `allow`, so a registered name that resolves to the VPS (DNS rebinding) is a 403 even though the control plane only checks
+  at registration. There is no `maxconn` on purpose (per client IP over all listeners: it would block "Test connection" while the agent installs
+  packages through 3128). `private_or_special_dst` mirrors `QaapRemoteSshAddressClassifier`, documentation ranges included.
   The `ssh_listener` block must stay the FIRST `http_access` block and end in `deny ssh_listener`: nothing that arrives on 3129 may
   fall through to the 3128 rules, and no 3128 rule may name an `ssh_*` ACL (`qaap-tenant-egress-squid-conf.spec.ts`).
 - **Image change:** the first deploy with this `squid.conf` recreates every tenant proxy once (the image is no longer current). The image
-  must provide `/usr/lib/squid/basic_ncsa_auth`; the closed defaults (`ssh-*.default.*`) must stay in the `Dockerfile` or a proxy started
+  must provide `/usr/lib/squid/basic_ncsa_auth`; the closed defaults (`ssh-*.default.*`, `ssh-platform-ips.default.txt` included) must stay in the `Dockerfile` or a proxy started
   without the per-tenant mount fails `squid -k parse`.
 - **Symptoms if broken:** a proxy that restarts in a loop right after deploy: `docker logs qaap-egress-<hash>` (ACL file missing or
   helper not found). Connection test answers `proxy-auth` (credential not in `ssh.htpasswd` yet, or the master secret changed: save
@@ -62,10 +66,10 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 - **Guard (real Squid):** `.github/workflows/qaap-tenant-egress-squid.yml` runs on changes to `deploy/qaap-tenant-egress/**` and to itself. It builds the
   deploy image, runs `squid -k parse` with the real `squid.conf`, then `deploy/qaap-tenant-egress/smoke-test.sh`: Squid started with the
   orchestrator's HostConfig (user `proxy`, `CapDrop ALL`, read-only root, tmpfs `/tmp`, lists as a read-only directory mount) in front of a
-  real sshd on a throwaway `203.0.113.0/24` network (a public range, because 10/8, 172.16/12 and 192.168/16 are denied by the config). It
+  real sshd on a throwaway `11.77.0.0/24` network (a public range squid.conf does not deny, because 10/8, 172.16/12, 192.168/16 and the documentation ranges, 203.0.113.0/24 included, are denied; it only exists as a local docker bridge). It
   requires: right credential reaches the sshd banner; no or wrong credential is 407; an unregistered name/address, another port or a non-CONNECT
   request is 403; private, loopback, link-local and docker-bridge addresses are 403 even when listed, and so is a registered name that resolves to a
-  private address; port 22 on 3128 is 403; the lists are re-read on `SIGHUP` (add, then revoke). It is NOT a required check, which is why it may
+  private address; a public address that is also in `ssh-platform-ips.txt`, and a registered name resolving to it, are 403 (and work again once removed from that file and `SIGHUP`ed); port 22 on 3128 is 403; the lists are re-read on `SIGHUP` (add, then revoke). It is NOT a required check, which is why it may
   filter by `paths` on `pull_request` (a required check must not, see 11); do not add it to the ruleset without removing the filter. Run it locally with
   `bash deploy/qaap-tenant-egress/smoke-test.sh` (needs docker). The sshd is built from the same pinned `debian` base as the proxy, so it pulls no extra image.
 

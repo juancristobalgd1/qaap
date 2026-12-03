@@ -68,6 +68,23 @@ Paquete `@theia/qaap-remote`, capa entre `qaap-shared-core` y `qaap-work-hub` (`
 **Estado de F2b-1 (rama `feat/remote-ssh-f2b1-egress`):** hecho todo lo de abajo salvo la terminal remota, con el dueño atado al id de GitHub (viñeta «Dueño» de «Estado de F2a») y un workflow de CI que ejecuta el `squid.conf` real (`.github/workflows/qaap-tenant-egress-squid.yml`); detalle y cómo probarlo en `docs/HANDOFF.md`. La credencial del proxy se **deriva** del secreto del tenant en lugar de entregarse como fichero `0400` (§3.1 decía fichero): mismo modelo de amenaza, sin canal nuevo. **Lo que quedaba para F2b (histórico):** listener SSH de Squid con proxy-auth y listas host:22 por tenant, el connection manager con `ssh2` (usa `QaapRemoteHostKeyVerifier` en el `hostVerifier` y `QaapRemoteHostKeyPolicy.serverHostKeyAlgorithms` en `algorithms.serverHostKey`), el paso de la clave descifrada del plano de control al tenant, la comprobación de la IP resuelta con `QaapRemoteSshAddressClassifier` (DNS rebinding), el flujo «confirmar huella» tras la primera conexión, el botón «Test connection» y la terminal remota.
 
 
+**Endurecimiento de la salida SSH tras la revisión de seguridad de la PR #656 (hecho):**
+
+- **Direcciones de la plataforma también en Squid.** `check()` del plano de control solo corre al registrar y al hacer el test; un nombre con TTL 0 podía resolver a la IP del VPS cuando Squid lo volvía a resolver. Ahora el plano de control escribe `ssh-platform-ips.txt` en el directorio por tenant (mismo mecanismo y montaje de solo lectura que `ssh-hosts.txt`, `ssh-ips.txt` y `ssh.htpasswd`) y `squid.conf` tiene `acl platform_dst dst "/etc/squid/tenant/ssh-platform-ips.txt"` con `http_access deny ssh_listener platform_dst` antes de los `allow`. Contenido: lo que resuelven `QAAP_PUBLIC_HOST`, `staging.<él>` y `QAAP_PUBLIC_ALIAS_HOSTS`, sus literales IP y las direcciones sueltas de `QAAP_REMOTE_SSH_BLOCKED_ADDRESSES` (`QaapRemoteSshPlatformAddresses.proxyAddresses()`).
+  - Solo IP literales v4/v6, una por línea (`QaapRemoteSshEgressLists.renderPlatformAddresses`): `/`, `-`, espacios, `#`, zone id, nombres y las direcciones no especificadas (`0.0.0.0`, `::`) se rechazan con error y no se escribe nada. Primera línea: centinela `192.0.0.1`; la imagen trae un `ssh-platform-ips.default.txt` solo con el centinela para que Squid arranque sin montaje.
+  - Orden de escritura en `QaapRemoteSshEgressWriter.apply`: todo se renderiza y valida primero; después `ssh-platform-ips.txt`, las listas y, al final, la credencial (nunca se permite un servidor antes de negar la plataforma). Se regenera en cada sync y también cuando un refresco DNS de los nombres de la plataforma cambia sus direcciones (`onDidChangeAddresses`), para los tenants que este proceso ya ha tocado, con `SIGHUP`.
+  - **Límite conocido:** un rango CIDR de `QAAP_REMOTE_SSH_BLOCKED_ADDRESSES` más ancho que `/32` o `/128` no cabe en el fichero (solo literales): el plano de control lo sigue aplicando, Squid no, y el backend lo avisa en el log. Para que Squid también lo niegue hay que listar las direcciones sueltas.
+- **Sin `maxconn`.** Squid cuenta `maxconn` por IP de origen en todos los listeners y todo el tenant sale por una IP, así que el `npm install` del agente (3128) bloqueaba «Test connection». El límite real está en el tenant (una conexión por servidor) y en el plano de control (6 tests por minuto por usuario). Esto sustituye la viñeta «`maxconn` en Squid» de §3.2.
+- **`dstdomain -n`** en `ssh_hosts`: Squid no hace DNS inverso de una IP literal para ver si «es» un nombre registrado.
+- **`private_or_special_dst` alineado con `QaapRemoteSshAddressClassifier`:** añadidos 192.0.2.0/24, 198.51.100.0/24, **203.0.113.0/24**, 192.88.99.0/24, ::/128, 64:ff9b::/96, 2001::/32, 2002::/16 y ff00::/8, y además 2001:2::/48, 2001:10::/28, 2001:20::/28, 2001:db8::/32 y 3fff::/20 (los demás rangos de documentación y ORCHID del clasificador). Decisión sobre 203.0.113.0/24: se deniega, porque el clasificador ya lo rechaza siempre y dejarlo abierto en Squid sería una diferencia sin motivo. Como el smoke test usaba esa red para su sshd, ahora usa `11.77.0.0/24`: un rango público que Squid no deniega y que solo existe como bridge local de Docker (ningún paquete sale del host). El spec `qaap-tenant-egress-squid-conf.spec.ts` lee la lista de `squid.conf` y la compara con el clasificador.
+- **Smoke test (CI):** nuevos casos: una IP pública en `ssh-ips.txt` y en `ssh-platform-ips.txt` da 403; un nombre registrado que resuelve a ella da 403; al quitarla del fichero y enviar `SIGHUP` vuelve a dar 200 (la recarga relee el fichero en ambos sentidos).
+
+**Pendiente para F2b-2 (no se ha hecho):**
+
+- **Cortar sesiones al revocar.** Quitar un servidor o rotar su clave cierra el acceso nuevo (lista de Squid) pero no las sesiones SSH ya abiertas: hay que cerrarlas en el tenant y, si hace falta, matar los túneles abiertos del proxy.
+- **Reintentar el sync si falla.** Hoy un fallo al escribir las listas tras una baja solo se registra; falta reintentar con retroceso (y una reconciliación al arrancar el plano de control que reescriba los ficheros de todos los tenants, no solo los que se tocan).
+- **`QAAP_TENANT_GITHUB_ID` desde el orquestador.** El tenant solo exige que el servidor pertenezca a su cuenta si conoce su id de GitHub; el orquestador debe inyectarlo al crear el contenedor (hoy no lo hace).
+
 ---
 
 ## 0. Resumen ejecutivo
@@ -274,7 +291,7 @@ Propuesta, sin abrir TCP crudo al tenant:
 
 ### 3.2 Anti-abuso (SSRF, escaneo, fuerza bruta)
 
-- **SSRF y redes internas**: Squid ya niega tras resolver DNS `127/8, 10/8, 172.16/12, 192.168/16, 169.254/16 (metadatos), 100.64/10, fc00::/7…` (`squid.conf:19`), y eso cubre DNS rebinding porque comprueba la IP a la que conecta. Además:
+- **SSRF y redes internas**: Squid ya niega tras resolver DNS `127/8, 10/8, 172.16/12, 192.168/16, 169.254/16 (metadatos), 100.64/10, fc00::/7…` (`private_or_special_dst`) y las direcciones de la plataforma (`platform_dst`, fichero `ssh-platform-ips.txt`), y eso cubre DNS rebinding porque comprueba la IP a la que conecta. Además:
   - el validador rechaza `localhost`, `.internal` y `.local`, `qaaq.dev`, `QAAP_PUBLIC_HOST` y sus alias, las IP a las que resuelven y las de `QAAP_REMOTE_SSH_BLOCKED_ADDRESSES` (ver «Endurecimiento tras la revisión de seguridad de F2a»);
   - el guard de loopback del host (`qaap-tenant-loopback-guard`) sigue vigente.
 - **Escaneo de puertos**: solo se llega a host:22 registrados, con un máximo de 10 hosts por usuario. Dar de alta un host requiere sesión de navegador y confirmación de la huella (TOFU), con un límite de 10 altas al día por usuario.
@@ -282,7 +299,7 @@ Propuesta, sin abrir TCP crudo al tenant:
   - las contraseñas no se reintentan solas: como mucho 3 intentos de auth por conexión;
   - un circuito por host corta tras 5 fallos en una hora;
   - auditoría `remote.ssh.connect` (login, hostId, resultado, huella) en el log JSON existente (`QAAP_AUDIT_LOG_*`);
-  - `maxconn` en Squid por listener.
+  - sin `maxconn` en Squid (cuenta por IP de origen e incluye el 3128; ver «Endurecimiento de la salida SSH»): el límite está en el tenant y en el plano de control (6 tests por minuto).
 - **Reputación de IP**: todo sale con la IP del VPS. Esto debe ir en los términos de uso y conviene tener una alerta por tasa de fallos.
 
 ### 3.3 Verificación de la host key (TOFU)
