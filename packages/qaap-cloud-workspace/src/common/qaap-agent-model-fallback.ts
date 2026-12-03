@@ -11,6 +11,7 @@ import {
     agentUsesSettingsModelCatalog,
     listStaticNativeAgentModels,
 } from './qaap-agent-native-model-catalog';
+import { isOpenCodeFreeModelId } from '@theia/qaap-shared-core/lib/common/qaap-opencode-model-catalog';
 import {
     findQaiqByokProvider,
     type QaapQaiqByokProviderDescriptor,
@@ -139,13 +140,46 @@ export function buildAgentModelFallbackChain(
     return chain.slice(0, MAX_AGENT_MODEL_FALLBACK_ATTEMPTS);
 }
 
-/** Next untried model in the chain, or undefined when the chain is exhausted. */
+/**
+ * The free OpenCode model the CLI itself suggested for an id it did not find, if any is still untried: the
+ * suggestions come from the binary that runs the tasks, so they beat any catalog the backend listed (see
+ * {@link opencodeSuggestedModelIds}). Same policy as the chain: a paid pick never falls back, a suggestion is
+ * only taken when it is free, and a model confirmed tool-less is skipped.
+ */
+function untriedSuggestedOpencodeModel(
+    agentId: string,
+    current: QaapCreateAgentTaskQaiqModel | undefined,
+    triedModelKeys: ReadonlySet<string>,
+    suggestedModelIds: readonly string[] | undefined,
+): QaapCreateAgentTaskQaiqModel | undefined {
+    if (!suggestedModelIds?.length || agentId.trim().toLowerCase() !== OPENCODE_AGENT_ID || (current && !isFreeAgentModel(current))) {
+        return undefined;
+    }
+    for (const modelId of suggestedModelIds) {
+        const candidate: QaapCreateAgentTaskQaiqModel = { provider: 'openai', vendor: OPENCODE_AGENT_ID, modelId };
+        const key = agentModelKey(candidate);
+        if (key && !triedModelKeys.has(key) && isOpenCodeFreeModelId(modelId) && qaiqModelSupportsToolCalls(modelId) !== false) {
+            return candidate;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Next untried model in the chain, or undefined when the chain is exhausted. `suggestedModelIds` are the ids OpenCode
+ * proposed in its own "Model not found" error (see {@link opencodeSuggestedModelIds}); they are tried first.
+ */
 export function resolveNextFallbackAgentModel(
     agentId: string,
     current: QaapCreateAgentTaskQaiqModel | undefined,
     triedModelKeys: ReadonlySet<string>,
     discoveredModels?: readonly QaapCreateAgentTaskQaiqModel[],
+    suggestedModelIds?: readonly string[],
 ): QaapCreateAgentTaskQaiqModel | undefined {
+    const suggested = untriedSuggestedOpencodeModel(agentId, current, triedModelKeys, suggestedModelIds);
+    if (suggested) {
+        return suggested;
+    }
     const chain = buildAgentModelFallbackChain(agentId, current, discoveredModels);
     for (const model of chain) {
         const key = agentModelKey(model);
@@ -292,6 +326,41 @@ const OPENCODE_MODEL_NOT_FOUND = /\bProviderModelNotFoundError\b|\bModel not fou
  */
 export function isOpencodeServerErrorText(text: string | undefined): boolean {
     return !!text && (OPENCODE_SERVER_ERROR.test(text) || OPENCODE_MODEL_NOT_FOUND.test(text));
+}
+
+/** The suggestion list of OpenCode's "model not found" error: `… Did you mean: a, b, c?` (ends at the `?`, a quote or the line). */
+const OPENCODE_DID_YOU_MEAN = /Did you mean:\s*([^?\n"\\]+)\?/gi;
+
+/** A bare OpenCode model id as the error prints it (`mimo-v2.6-flash-free`). */
+const OPENCODE_BARE_MODEL_ID = /^[a-z0-9][a-z0-9._-]*$/i;
+
+/**
+ * The model ids OpenCode itself suggested when it answered "Model not found" (staging, 3 Dec 2026:
+ * `ProviderModelNotFoundError: Model not found: opencode/mimo-v2.5-free. Did you mean: mimo-v2.6-flash-free,
+ * deepseek-v4.1-flash-free, flint-40b-free?`), as `opencode/<id>`, in the order the CLI printed them. That list comes from the
+ * binary that runs the tasks, so it is the authority on what the gateway serves, whatever the backend's own listing
+ * says. Ids of another provider are dropped. Empty when the text has no such error. The last suggestion list wins.
+ */
+export function opencodeSuggestedModelIds(text: string | undefined): readonly string[] {
+    if (!text || !OPENCODE_MODEL_NOT_FOUND.test(text)) {
+        return [];
+    }
+    const lists = [...text.matchAll(OPENCODE_DID_YOU_MEAN)];
+    const raw = lists.length > 0 ? lists[lists.length - 1][1] : '';
+    const ids: string[] = [];
+    for (const part of raw.split(',')) {
+        const bare = part.trim().replace(/^opencode\//i, '');
+        const modelId = `opencode/${bare}`;
+        if (OPENCODE_BARE_MODEL_ID.test(bare) && !ids.some(id => id.toLowerCase() === modelId.toLowerCase())) {
+            ids.push(modelId);
+        }
+    }
+    return ids;
+}
+
+/** {@link opencodeSuggestedModelIds} for a turn's own text and tool output (a conversation turn's evidence). */
+export function agentTurnOpencodeSuggestedModelIds(agentMessage: QaapAgentModelFallbackEvidence | undefined): readonly string[] {
+    return agentMessage ? opencodeSuggestedModelIds(collectAgentMessageDetails(agentMessage)) : [];
 }
 
 /**

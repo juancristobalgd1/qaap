@@ -8,6 +8,7 @@ import { detectAgentFailureKind } from '@theia/qaap-shared-core/lib/common/qaap-
 import { QAIQ_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import {
     agentModelKey,
+    agentTurnOpencodeSuggestedModelIds,
     agentTurnHasRetryableEmptyOutput,
     agentTurnHasRetryableModelFailure,
     agentTurnHasRetryableQuotaFailure,
@@ -16,6 +17,7 @@ import {
     agentTurnQualifiesForModelFallback,
     buildAgentModelFallbackChain,
     isOpencodeServerErrorText,
+    opencodeSuggestedModelIds,
     resolveAgentModelFallbackReason,
     resolveNextFallbackAgentModel,
 } from './qaap-agent-model-fallback';
@@ -415,6 +417,82 @@ describe('qaap-agent-model-fallback', () => {
                 'opencode/flint-40b-free',
                 'opencode/hy4-flash-free',
             ]);
+        });
+
+        describe('"Did you mean" suggestions of the CLI\'s own model-not-found error', () => {
+            const DID_YOU_MEAN = 'ProviderModelNotFoundError: Model not found: opencode/mimo-v2.5-free. '
+                + 'Did you mean: mimo-v2.6-flash-free, deepseek-v4.1-flash-free, flint-40b-free?';
+
+            it('reads the suggested ids, in the CLI\'s order, as opencode/<id>', () => {
+                expect(opencodeSuggestedModelIds(DID_YOU_MEAN)).to.deep.equal([
+                    'opencode/mimo-v2.6-flash-free',
+                    'opencode/deepseek-v4.1-flash-free',
+                    'opencode/flint-40b-free',
+                ]);
+            });
+
+            it('reads them out of a JSON-escaped log line and from the last error when there are several', () => {
+                const json = '{"type":"error","error":{"name":"ProviderModelNotFoundError","message":"Model not found: opencode/a-free. Did you mean: x-free, y-free?"}}';
+                expect(opencodeSuggestedModelIds(json)).to.deep.equal(['opencode/x-free', 'opencode/y-free']);
+                const twice = `${DID_YOU_MEAN}\nretrying\nProviderModelNotFoundError: Model not found: opencode/x-free. Did you mean: z-free?`;
+                expect(opencodeSuggestedModelIds(twice)).to.deep.equal(['opencode/z-free']);
+            });
+
+            it('keeps ids that already carry the opencode/ prefix once and drops other providers\' ids', () => {
+                const text = 'ProviderModelNotFoundError: Model not found: opencode/a-free. Did you mean: opencode/b-free, b-free, anthropic/claude-x, c-free?';
+                expect(opencodeSuggestedModelIds(text)).to.deep.equal(['opencode/b-free', 'opencode/c-free']);
+            });
+
+            it('is empty without the error, without suggestions, or for text that merely says "Did you mean"', () => {
+                expect(opencodeSuggestedModelIds(undefined)).to.deep.equal([]);
+                expect(opencodeSuggestedModelIds('ProviderModelNotFoundError: Model not found: opencode/a-free.')).to.deep.equal([]);
+                expect(opencodeSuggestedModelIds('Did you mean: a-free, b-free?')).to.deep.equal([]);
+                expect(opencodeSuggestedModelIds('Model not found: acme/widget. Did you mean: a-free?')).to.deep.equal([]);
+            });
+
+            it('reads them from a conversation turn\'s text and tool-less evidence alike', () => {
+                expect(agentTurnOpencodeSuggestedModelIds({ content: `**Error:** ${DID_YOU_MEAN}` })).to.have.length(3);
+                expect(agentTurnOpencodeSuggestedModelIds({ segments: [{ type: 'text', content: DID_YOU_MEAN }] })).to.have.length(3);
+                expect(agentTurnOpencodeSuggestedModelIds(undefined)).to.deep.equal([]);
+            });
+
+            it('tries the first suggested free model before the chain, whatever the catalog says', () => {
+                const stale = [opencode('big-pickle'), opencode('ling-3.0-flash-fin-free'), opencode('mimo-v2.5-free')];
+                const tried = new Set([agentModelKey(opencode('big-pickle'))!, agentModelKey(opencode('mimo-v2.5-free'))!]);
+                const next = resolveNextFallbackAgentModel('opencode', opencode('mimo-v2.5-free'), tried, stale, opencodeSuggestedModelIds(DID_YOU_MEAN));
+                expect(next?.modelId).to.equal('opencode/mimo-v2.6-flash-free');
+                expect(next?.vendor).to.equal('opencode');
+            });
+
+            it('skips suggestions that were already tried, are paid, or are not OpenCode ids, then follows the next one', () => {
+                const tried = new Set([agentModelKey(opencode('a-free'))!, agentModelKey(opencode('b-free'))!]);
+                const next = resolveNextFallbackAgentModel('opencode', opencode('a-free'), tried, undefined,
+                    ['opencode/b-free', 'opencode/claude-opus-5-5', 'opencode/c-free', 'opencode/d-free']);
+                expect(next?.modelId).to.equal('opencode/c-free');
+            });
+
+            it('falls back to the chain when every suggestion is tried or paid', () => {
+                const tried = new Set([agentModelKey(opencode('big-pickle'))!, agentModelKey(opencode('a-free'))!]);
+                const live = [opencode('big-pickle'), opencode('hy4-flash-free')];
+                const next = resolveNextFallbackAgentModel('opencode', opencode('big-pickle'), tried, live, ['opencode/a-free', 'opencode/gpt-5']);
+                expect(next?.modelId).to.equal('opencode/hy4-flash-free');
+            });
+
+            it('without a suggestion the next model is the chain\'s, as before', () => {
+                const tried = new Set([agentModelKey(opencode('big-pickle'))!]);
+                const live = [opencode('big-pickle'), opencode('hy4-flash-free'), opencode('iceman-free')];
+                const withNone = resolveNextFallbackAgentModel('opencode', opencode('big-pickle'), tried, live, []);
+                const omitted = resolveNextFallbackAgentModel('opencode', opencode('big-pickle'), tried, live);
+                expect(withNone?.modelId).to.equal('opencode/hy4-flash-free');
+                expect(omitted).to.deep.equal(withNone);
+            });
+
+            it('never moves a paid pick to a suggestion, and never applies to another agent', () => {
+                const tried = new Set([agentModelKey(opencode('gpt-5'))!]);
+                expect(resolveNextFallbackAgentModel('opencode', opencode('gpt-5'), tried, undefined, ['opencode/a-free'])).to.equal(undefined);
+                const other = resolveNextFallbackAgentModel('codex', undefined, new Set(), undefined, ['opencode/a-free']);
+                expect(other?.modelId).to.not.equal('opencode/a-free');
+            });
         });
 
         it('moves on from a model OpenCode does not serve, whether the turn failed or exited cleanly', () => {
