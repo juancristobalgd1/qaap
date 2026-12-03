@@ -26,11 +26,11 @@ disableImportJSDOM();
 
 const ID = '11111111-2222-4333-8444-555555555555';
 
-const view = (state: QaapUserMcpConnectionState, extra: { status?: Partial<QaapUserMcpStatus>; name?: string; oauth?: boolean; policy?: 'ask' | 'allow' } = {}): QaapUserMcpServerView => ({
+const view = (state: QaapUserMcpConnectionState, extra: { status?: Partial<QaapUserMcpStatus>; name?: string; oauth?: boolean; policy?: 'ask' | 'allow'; attachMode?: 'conversation' | 'always' } = {}): QaapUserMcpServerView => ({
     server: {
         id: ID, alias: 'fo', name: extra.name ?? 'Fo', transport: 'http', target: 'https://mcp.api.wajo.ai/fo', headerNames: [], envNames: [],
         ...(extra.oauth === false ? {} : { oauth: { hasClientSecret: false } }),
-        policy: extra.policy ?? 'ask', attachMode: 'conversation', enabled: true, createdAt: 1, updatedAt: 1,
+        policy: extra.policy ?? 'ask', attachMode: extra.attachMode ?? 'conversation', enabled: true, createdAt: 1, updatedAt: 1,
     },
     status: { id: ID, state, updatedAt: 1, ...extra.status },
 });
@@ -179,6 +179,17 @@ describe('MobileWorkHubUserMcpSection', () => {
             const harness = createHarness([view('connected', { policy: 'allow' })]);
             const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-policy-select')!;
             expect(select.value).to.equal('allow');
+        });
+
+        it('shows where the server is switched on, and changing it updates the server', async () => {
+            const harness = createHarness([view('connected', { attachMode: 'always' })]);
+            const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-attach-select')!;
+            expect(select.value).to.equal('always');
+            expect(Array.from(select.options).map(option => option.value)).to.deep.equal(['conversation', 'always']);
+            select.value = 'conversation';
+            select.dispatchEvent(new window.Event('change'));
+            await flush();
+            expect(harness.log).to.include(`update:${ID}:{"attachMode":"conversation"}`);
         });
     });
 

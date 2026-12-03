@@ -60,6 +60,7 @@ describe('turns that lose the user MCP toolset say why', () => {
             hasTurn: () => hasTurn,
             guidance: () => 'guidance',
             release: () => undefined,
+            detachedHint: () => undefined,
             hasAttachments: () => attachments,
             prepareTurn: async () => true,
         } as unknown as QaapUserMcpAgentService;

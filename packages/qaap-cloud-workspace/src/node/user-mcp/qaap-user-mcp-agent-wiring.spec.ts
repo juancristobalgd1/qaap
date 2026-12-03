@@ -39,6 +39,7 @@ const SERVER = 'qaaq_0123456789abcdef';
 const MCP = { nodeBin: '/usr/bin/node', shimPath: '/opt/q/qaap-delegate-mcp.mjs', electronRunAsNode: false };
 const FLAGS = ['QAAP_AGENT_PREVIEW_TOOLS', 'QAAP_AGENT_DELEGATION', QAAP_USER_MCP_AGENT_TOOLS_ENV] as const;
 const GUIDANCE = 'Tools named u_<server>__<tool> belong to MCP servers the user connected (FO).';
+const DETACHED = 'The user has MCP servers connected in Qaap that are not enabled for this conversation: fo.';
 
 interface PreparedTurn {
     readonly taskId: string;
@@ -54,6 +55,7 @@ describe('user MCP tools on the per-task qaaq server', () => {
     let released: string[];
     let hasTurn: boolean;
     let prepareFails: boolean;
+    let detached: string | undefined;
 
     beforeEach(() => {
         for (const flag of FLAGS) {
@@ -64,6 +66,7 @@ describe('user MCP tools on the per-task qaaq server', () => {
         released = [];
         hasTurn = true;
         prepareFails = false;
+        detached = undefined;
     });
     afterEach(() => {
         for (const flag of FLAGS) {
@@ -78,6 +81,7 @@ describe('user MCP tools on the per-task qaaq server', () => {
     const userMcpAgent = (): QaapUserMcpAgentService => ({
         hasTurn: () => hasTurn,
         guidance: () => GUIDANCE,
+        detachedHint: () => detached,
         release: (taskId: string) => { released.push(taskId); },
         hasAttachments: () => false,
         prepareTurn: async (request: PreparedTurn) => {
@@ -252,6 +256,21 @@ describe('user MCP tools on the per-task qaaq server', () => {
             expect(buildQaapAgentMcpGuidance(['user'])).to.equal('');
             expect(buildQaapAgentMcpGuidance(['preview'], GUIDANCE)).to.equal(QAAP_AGENT_PREVIEW_GUIDANCE);
             expect(buildQaapAgentMcpGuidance()).to.equal(QAAP_AGENT_DELEGATION_GUIDANCE);
+        });
+
+        it('the note about detached servers goes in whatever the toolsets, after the other guidance', () => {
+            expect(buildQaapAgentMcpGuidance(['delegate'], undefined, DETACHED)).to.equal([QAAP_AGENT_DELEGATION_GUIDANCE, DETACHED].join('\n\n'));
+            expect(buildQaapAgentMcpGuidance(['user'], GUIDANCE, DETACHED)).to.equal([GUIDANCE, DETACHED].join('\n\n'));
+            expect(buildQaapAgentMcpGuidance(['user'], undefined, undefined)).to.equal('');
+        });
+
+        it('a turn without the user toolset still carries the note about the servers it does not get', () => {
+            process.env.QAAP_AGENT_PREVIEW_TOOLS = '1';
+            hasTurn = false;
+            detached = DETACHED;
+            const wiring = runner(new QaapToolGateTokenService()).applyAgentDelegationEnv({}, task('claude', 'claude -p'))!;
+            expect(wiring.toolsets).to.deep.equal(['preview']);
+            expect(wiring.userMcpDetachedHint).to.equal(DETACHED);
         });
     });
 

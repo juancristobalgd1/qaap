@@ -866,7 +866,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 if (delegation?.transport === 'claude-mcp-config' && delegationPlacement) {
                     // The config (with the token) goes to a private 0600 file; only its path is on the command line.
                     const file = writeQaapDelegationMcpConfigFile(task.id, buildQaapDelegationMcpConfig(delegationPlacement.options, delegation), owner, 'mcp.json', delegationPlacement.baseDir);
-                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance));
+                    const delegationGuidance = buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.userMcpDetachedHint);
+                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, delegationGuidance);
                 } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
                     // Delegation and preview only next to the armed gate plugin: without it OpenCode's own rules refuse the tools
                     // anyway. A turn that carries ONLY the user's MCP tools does not need it: their endpoint makes the one approval
@@ -996,7 +997,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                             delegationMcp: {
                                 ...(delegationPlacement?.options ?? currentQaapDelegationMcpConfigOptions()),
                                 serverName: delegation.mcpServerName,
-                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance),
+                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.userMcpDetachedHint),
                                 ...(delegation.toolsets ? { toolsets: delegation.toolsets } : {}),
                             },
                         }
