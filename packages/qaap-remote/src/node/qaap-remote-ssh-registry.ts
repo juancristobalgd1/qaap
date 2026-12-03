@@ -380,6 +380,11 @@ export class QaapRemoteSshRegistry {
         };
     }
 
+    // TODO(#655): the owner is still the GitHub LOGIN. PR #655 (`feat/session-github-id`) adds
+    // `QaapAuthSessionUser.stableGithubId(user)`. When it is merged: take the id from the session in the endpoint, add the
+    // `owner_github_id` column, put the id in the AAD (`ssh:<login>:<githubId>:<hostId>:<field>`), check it on every read and
+    // in `openPrivateKey`, and adopt the existing rows once. Until then a renamed-and-reclaimed login inherits its servers
+    // (accepted risk; limit the rollout with QAAP_REMOTE_SSH_ALLOWED_LOGINS). See docs/HANDOFF.md.
     /** Canonical owner key (trimmed, lower-case). Throws `invalid-owner` for an empty login. */
     static normalizeOwner(login: string): string {
         const owner = typeof login === 'string' ? login.trim().toLowerCase() : '';

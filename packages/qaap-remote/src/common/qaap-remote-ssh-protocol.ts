@@ -113,6 +113,80 @@ export interface QaapRemoteSshKeyInput {
 
 export interface QaapRemoteSshHostKeyInput extends QaapRemoteSshHostKeyPin { }
 
+/**
+ * Where a tenant backend reaches the SSH listener of its own Squid proxy (F2b-1). The host is the alias the proxy
+ * has on the tenant's private network (same alias as the 3128 listener); `deploy/qaap-tenant-egress/squid.conf`
+ * names the 3129 listener `ssh`.
+ */
+export const QAAP_REMOTE_SSH_PROXY_HOST = 'qaap-tenant-egress-proxy';
+export const QAAP_REMOTE_SSH_PROXY_PORT = 3129;
+
+/** Basic-auth user name of the SSH listener; the password is derived per tenant (see `QaapRemoteSshProxyCredential`). */
+export const QAAP_REMOTE_SSH_PROXY_USER = 'qaap-ssh';
+
+/**
+ * Control plane → tenant backend: "open an SSH connection and report". Served by the tenant backend only, under the
+ * runtime prefix (a control-plane path: the browser proxy never forwards it) and only for a request signed with the
+ * tenant-scoped secret (`QaapRemoteSshTenantRequest`).
+ */
+export const QAAP_REMOTE_SSH_TENANT_CONNECT_PATH = '/qaap/api/cloud/runtime/remote-ssh/connect';
+
+/** Header that carries the signature of a control-plane → tenant request. */
+export const QAAP_REMOTE_SSH_TENANT_REQUEST_HEADER = 'x-qaap-remote-ssh-request';
+
+/** Why a connection never reached the SSH handshake. */
+export type QaapRemoteSshUnreachableReason =
+    /** Nothing answered in time, or the connection dropped before the handshake. */
+    | 'timeout'
+    | 'refused'
+    /** The name does not resolve or the proxy could not reach the server. */
+    | 'unreachable'
+    /** The address (or one the name resolves to) is private, loopback, metadata or otherwise not public. */
+    | 'blocked-address'
+    /** The egress proxy refused the target: it is not in this tenant's server list. */
+    | 'proxy-denied'
+    /** The egress proxy refused the credential. A deployment problem, not the user's. */
+    | 'proxy-auth'
+    /** The server did not speak SSH. */
+    | 'protocol';
+
+/**
+ * How a connection test ended. `host-key-unconfirmed` and `host-key-changed` stop BEFORE authentication: no
+ * credential is offered to a server whose key nobody confirmed (or whose key is not the confirmed one).
+ */
+export type QaapRemoteSshConnectOutcome =
+    | { readonly kind: 'ok'; readonly hostKey: QaapRemoteSshHostKeyPin; readonly serverVersion?: string }
+    | { readonly kind: 'host-key-unconfirmed'; readonly hostKey: QaapRemoteSshHostKeyPin }
+    | { readonly kind: 'host-key-changed'; readonly expected: QaapRemoteSshHostKeyPin; readonly presented?: QaapRemoteSshHostKeyPin }
+    | { readonly kind: 'auth-rejected'; readonly hostKey: QaapRemoteSshHostKeyPin }
+    | { readonly kind: 'unreachable'; readonly reason: QaapRemoteSshUnreachableReason }
+    /** Five failures within an hour: the server is left alone until the oldest one is an hour old. */
+    | { readonly kind: 'circuit-open'; readonly retryAfterSeconds: number }
+    /** A connection to this server is already in progress. */
+    | { readonly kind: 'busy' };
+
+/**
+ * What `POST …/:id/test` answers (HTTP 200 for every outcome except `circuit-open`, `busy` and rate limits, which are
+ * 429). Public values only: no key material, no proxy credential.
+ */
+export type QaapRemoteSshTestResult =
+    | { readonly status: 'ok'; readonly hostKey: QaapRemoteSshHostKeyPin; readonly serverVersion?: string }
+    | {
+        readonly status: 'host-key-unconfirmed';
+        readonly hostKey: QaapRemoteSshHostKeyPin;
+        /** One-use token that binds "Confirm" to THIS fingerprint. Send it to `POST …/:id/host-key`. */
+        readonly confirmToken: string;
+        readonly expiresInSeconds: number;
+    }
+    | { readonly status: 'host-key-changed'; readonly expected: QaapRemoteSshHostKeyPin; readonly presented?: QaapRemoteSshHostKeyPin }
+    | { readonly status: 'auth-rejected'; readonly hostKey: QaapRemoteSshHostKeyPin }
+    | { readonly status: 'unreachable'; readonly reason: QaapRemoteSshUnreachableReason };
+
+/** Body of `POST …/:id/host-key`: only the token of a test. The fingerprint is whatever that test saw. */
+export interface QaapRemoteSshConfirmHostKeyInput {
+    readonly token: string;
+}
+
 /** Stable `code` of a refusal (`remote-ssh-<code>` on the wire). The text next to it is for people. */
 export type QaapRemoteSshErrorCode =
     | 'invalid-owner'
@@ -127,7 +201,13 @@ export type QaapRemoteSshErrorCode =
     /** Too many key replacements for one server today. */
     | 'key-limit'
     | 'not-found'
-    | 'sealing-unavailable';
+    | 'sealing-unavailable'
+    /** The confirmation token is unknown, used, expired or belongs to another server. Test the connection again. */
+    | 'confirmation-expired'
+    /** Too many connection attempts (circuit open, a connection in progress, or the per-minute limit). */
+    | 'too-many-attempts'
+    /** There is no way to connect from here (no per-tenant backend, or the egress proxy is not configured). */
+    | 'connect-unavailable';
 
 /**
  * Whether the feature is on for `login` in this process: `QAAP_REMOTE_SSH` is `1`/`true`, and, when

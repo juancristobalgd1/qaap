@@ -16,6 +16,13 @@ packages/qaap-cloud-workspace/src/node/qaap-push-outbox-endpoint.ts :: GET QAAP_
 # by a user session: the caller is the control plane. 401 without a valid probe, 404 outside
 # tenant-backend mode.
 
+packages/qaap-remote/src/node/qaap-remote-ssh-tenant-endpoint.ts :: POST QAAP_REMOTE_SSH_TENANT_CONNECT_PATH
+# Tenant-backend door of "open an SSH connection", called by the control plane only (F2b-1). Authenticated by an HMAC over
+# the login, a timestamp, a one-use nonce and the SHA-256 of the exact body, made with the tenant-scoped secret
+# (QaapRemoteSshTenantRequest.verify, same trust model as the push-outbox probe), not by a user session: the caller is the
+# control plane and the body holds the decrypted key. 404 outside tenant-backend mode or with QAAP_REMOTE_SSH off; 401 on a
+# bad or replayed signature. The agent has no copy of the secret.
+
 packages/qaap-shared-core/src/node/qaap-dev-preview-endpoint-render.ts :: POST QAAP_DEV_PREVIEW_CLAIM_PATH
 packages/qaap-shared-core/src/node/qaap-dev-preview-endpoint-render.ts :: POST QAAP_DEV_PREVIEW_RELEASE_PATH
 # Guard lives in an imported extracted function (handleClaimExtracted /
