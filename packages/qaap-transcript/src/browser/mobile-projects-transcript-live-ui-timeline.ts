@@ -17,7 +17,12 @@ import {
     unmarkAgentApprovalOptimisticallyResolved,
     type QaapAgentApprovalRequestDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
-import { findTranscriptToolApproval, isPendingTranscriptToolSegment, resolveTranscriptInlineApproval } from '../common/qaap-transcript-approval-inline';
+import {
+    findTranscriptToolApproval,
+    isPendingTranscriptToolSegment,
+    resolveTranscriptApprovalQueryCwd,
+    resolveTranscriptInlineApproval,
+} from '../common/qaap-transcript-approval-inline';
 import { TRANSCRIPT_APPROVAL_CARD_CLASS } from './qaap-transcript-approval-card-ui';
 import {
     clearTranscriptPendingApprovalBar,
@@ -128,9 +133,12 @@ export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTra
         const previousKey = approvalListKey(ctx.host.cachedAgentApprovals);
         let outcome: 'changed' | 'unchanged' | 'error' = 'error';
         try {
-            const approvals = await fetchAgentApprovals(ctx.host.transcriptOpenProject
-                ? ctx.host.projectsService.getProjectCwd(ctx.host.transcriptOpenProject)
-                : ctx.host.transcriptOpenSummary?.cwd);
+            // Worktree tasks run outside the project root: filter by the open conversation's cwd, not the project's.
+            const approvals = await fetchAgentApprovals(resolveTranscriptApprovalQueryCwd(
+                ctx.host.transcriptLastConv?.cwd,
+                ctx.host.transcriptOpenSummary?.cwd,
+                ctx.host.transcriptOpenProject ? ctx.host.projectsService.getProjectCwd(ctx.host.transcriptOpenProject) : undefined,
+            ));
             ctx.host.cachedAgentApprovals = approvals;
             outcome = approvalListKey(approvals) === previousKey ? 'unchanged' : 'changed';
             if (ctx.host.transcriptLastConv) {
