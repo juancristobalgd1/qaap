@@ -14,6 +14,7 @@ import { QaapHostKeyVerifier } from './qaap-host-key-verifier';
 import { QaapKnownHosts } from './qaap-known-hosts';
 import { QaapRemoteCopyContribution } from './qaap-remote-copy-contribution';
 import { QaapRemoteCopyRegistry } from './qaap-remote-copy-registry';
+import { QaapRemoteFrontendCompression } from './qaap-remote-frontend-compression';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
 import { QaapRemoteSetupService } from './qaap-remote-setup-service';
 import { ElectronWsOriginValidator } from '@theia/core/lib/electron-node/hosting/electron-ws-origin-validator';
@@ -53,6 +54,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     rebind(RemoteCopyRegistryImpl).toService(QaapRemoteCopyRegistry);
     bind(QaapRemoteCopyContribution).toSelf().inSingletonScope();
     bind(RemoteCopyContribution).toService(QaapRemoteCopyContribution);
+    // Brotli companions of lib/frontend's scripts and styles, which the remote backend serves compressed through the tunnel.
+    bind(QaapRemoteFrontendCompression).toSelf().inSingletonScope();
+    bind(RemoteCopyContribution).toService(QaapRemoteFrontendCompression);
 
     bind(ConnectionContainerModule).toConstantValue(qaapRemoteConnectionModule);
 });

@@ -23,6 +23,7 @@ import { WsRequestValidatorContribution } from '@theia/core/lib/node/ws-request-
 import { QaapElectronWsOriginValidator } from './qaap-electron-ws-origin-validator';
 import qaapRemoteBackendModule, { qaapRemoteConnectionModule } from './qaap-remote-electron-backend-module';
 import { QaapRemoteCopyContribution } from './qaap-remote-copy-contribution';
+import { QaapRemoteFrontendCompression } from './qaap-remote-frontend-compression';
 import { QaapRemoteCopyRegistry } from './qaap-remote-copy-registry';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
 import { QaapRemoteSetupService } from './qaap-remote-setup-service';
@@ -67,6 +68,11 @@ describe('qaap remote electron backend module', () => {
         const container = createRootContainer();
         expect(await container.getAsync(RemoteCopyRegistryImpl)).to.be.instanceOf(QaapRemoteCopyRegistry);
         expect((await container.getAllAsync(RemoteCopyContribution)).some(contribution => contribution instanceof QaapRemoteCopyContribution)).to.equal(true);
+    });
+
+    it('registers the frontend compression among the copy contributions', async () => {
+        const container = createRootContainer();
+        expect((await container.getAllAsync(RemoteCopyContribution)).some(contribution => contribution instanceof QaapRemoteFrontendCompression)).to.equal(true);
     });
 
     it('registers the Qaap connection module after Theia\'s, so its rebind finds Theia\'s binding', () => {
