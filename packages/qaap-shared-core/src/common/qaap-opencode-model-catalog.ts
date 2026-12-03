@@ -7,19 +7,23 @@ import type { QaapQaiqModelOption } from './qaap-agent-task-client';
 
 /**
  * Free OpenCode models (zero `cost.input` and `cost.output` in `opencode models --verbose`).
- * Generated from the CLI listing (10 models). Usable without signing in.
+ * The curated cold-start list: the free models of the live catalog on staging (3 Dec 2026, 10 models). Usable without
+ * signing in. The live catalog wins whenever the CLI has answered (see `discoveredFallbackModels`); this list is the
+ * fallback for a cold cache. `opencode/beam-free` left the catalog ("Model not found"), so it is gone from here too.
+ * The four ids without a curated name (`hy4-flash-free`, `iceman-free`, `seaglass-alpha-free`, `tidepool-alpha-free`)
+ * are labelled with their bare id, as the picker shows them.
  */
 export const OPENCODE_FREE_MODEL_OPTIONS: readonly QaapQaiqModelOption[] = [
-    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/beam-free', label: 'Beam Free' },
     { provider: 'openai', vendor: 'opencode', modelId: 'opencode/big-pickle', label: 'Big Pickle' },
     { provider: 'openai', vendor: 'opencode', modelId: 'opencode/deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash Free' },
     { provider: 'openai', vendor: 'opencode', modelId: 'opencode/flint-40b-free', label: 'Flint 40B Free' },
-    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/glm-5.3-flash-free', label: 'GLM-5.3-Flash Free' },
+    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/hy4-flash-free', label: 'hy4-flash-free' },
+    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/iceman-free', label: 'iceman-free' },
     { provider: 'openai', vendor: 'opencode', modelId: 'opencode/mimo-v2.6-flash-free', label: 'MiMo-V2.6-Flash Free' },
-    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/minimax-m3.1-flash-free', label: 'MiniMax M3.1 Flash Free' },
-    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/nemotron-3-ultra-free', label: 'Nemotron 3 Ultra Free' },
     { provider: 'openai', vendor: 'opencode', modelId: 'opencode/nemotron-3.5-lightning-free', label: 'Nemotron 3.5 Lightning Free' },
     { provider: 'openai', vendor: 'opencode', modelId: 'opencode/nemotron-3.5-super-vl-free', label: 'Nemotron 3.5 Super VL Free' },
+    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/seaglass-alpha-free', label: 'seaglass-alpha-free' },
+    { provider: 'openai', vendor: 'opencode', modelId: 'opencode/tidepool-alpha-free', label: 'tidepool-alpha-free' },
 ];
 
 /**

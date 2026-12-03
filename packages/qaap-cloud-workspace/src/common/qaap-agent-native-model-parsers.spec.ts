@@ -160,8 +160,8 @@ describe('qaap-agent-native-model-parsers', () => {
 
     describe('opencode', () => {
         it('labels listed ids with the curated name, else the id without the opencode/ prefix', () => {
-            expect(parseNativeModelOutput('opencode', 'opencode/beam-free\nopencode/claude-opus-5-5\nopencode/zz-unlisted-model').map(model => model.label))
-                .to.deep.equal(['Beam Free', 'Claude Opus 5.5', 'zz-unlisted-model']);
+            expect(parseNativeModelOutput('opencode', 'opencode/nemotron-3.5-lightning-free\nopencode/claude-opus-5-5\nopencode/zz-unlisted-model').map(model => model.label))
+                .to.deep.equal(['Nemotron 3.5 Lightning Free', 'Claude Opus 5.5', 'zz-unlisted-model']);
         });
     });
 

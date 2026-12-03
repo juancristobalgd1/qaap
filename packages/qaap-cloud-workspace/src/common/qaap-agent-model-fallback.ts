@@ -279,9 +279,43 @@ export function agentTurnHasRetryableToolSupportFailure(
  */
 const OPENCODE_SERVER_ERROR = /\bUnknownError\b|\bUnexpected server error\b/i;
 
-/** True when `text` reports OpenCode's server-side model error (see {@link OPENCODE_SERVER_ERROR}). */
+/**
+ * OpenCode's "model not found" for an id its gateway no longer serves (staging, 3 Dec 2026:
+ * `ProviderModelNotFoundError: Model not found: opencode/beam-free`). The id is wrong, not the account, so the next
+ * model of the chain can take the turn. It also reads as `model_unavailable` in the failure classifier.
+ */
+const OPENCODE_MODEL_NOT_FOUND = /\bProviderModelNotFoundError\b|\bModel not found: opencode\//i;
+
+/**
+ * True when `text` reports an OpenCode error that is about the model, not the account: its server-side model error
+ * (see {@link OPENCODE_SERVER_ERROR}) or a model id it does not serve (see {@link OPENCODE_MODEL_NOT_FOUND}).
+ */
 export function isOpencodeServerErrorText(text: string | undefined): boolean {
-    return !!text && OPENCODE_SERVER_ERROR.test(text);
+    return !!text && (OPENCODE_SERVER_ERROR.test(text) || OPENCODE_MODEL_NOT_FOUND.test(text));
+}
+
+/**
+ * OpenCode's free-tier usage limit for the model a turn asked for ("AI_APICallError: Free usage limit reached.
+ * Subscribe to OpenCode Go …"). Classified as `quota`, and read as a per-model limit by the fallback (see
+ * {@link agentTurnQualifiesForModelFallback}): on staging the next free model answered right after it.
+ */
+const OPENCODE_FREE_USAGE_LIMIT = /\bfree\s+usage\s+limit\s+reached\b/i;
+
+/** True when `text` reports OpenCode's free-tier usage limit (see {@link OPENCODE_FREE_USAGE_LIMIT}). */
+export function isOpencodeFreeUsageLimitText(text: string | undefined): boolean {
+    return !!text && OPENCODE_FREE_USAGE_LIMIT.test(text);
+}
+
+/** True when the turn's own text (not its tool results) reports OpenCode's free-tier usage limit. */
+function agentTurnHasOpencodeFreeUsageLimit(agentMessage: QaapAgentModelFallbackEvidence | undefined): boolean {
+    if (!agentMessage) {
+        return false;
+    }
+    const texts = [
+        agentMessage.content,
+        ...(agentMessage.segments ?? []).filter(segment => segment.type === 'text').map(segment => segment.content),
+    ];
+    return texts.some(text => isOpencodeFreeUsageLimitText(text));
 }
 
 /**
@@ -394,12 +428,17 @@ export function agentTurnQualifiesForModelFallback(
     // of the chain: switching model silently would spend or retry on the same account. It runs before the
     // server-error shortcut, which would otherwise qualify `UnknownError: Insufficient balance` on a clean exit.
     const failureKind = agentMessage ? detectAgentFailureKind(collectAgentMessageDetails(agentMessage)) : undefined;
-    if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind)) {
+    // OpenCode's free-tier limit is read per model: the free models are separate routes, and on staging (3 Dec 2026)
+    // the next free model answered right after DeepSeek hit it. The chain is still bounded by MAX_AGENT_MODEL_FALLBACK_ATTEMPTS.
+    const openCodeFreeLimit = turnAgentId.trim().toLowerCase() === OPENCODE_AGENT_ID && agentTurnHasOpencodeFreeUsageLimit(agentMessage);
+    if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind) && !openCodeFreeLimit) {
         return false;
     }
-    // A server-side model error that the CLI survived (exit 0): a settled turn with no answer of its own moves on,
-    // whatever state the exit code gave it. A failed turn qualifies below even when it kept partial output.
-    if (agentTurnHasRetryableServerError(agentMessage) && agentTurnHasRetryableEmptyOutput(agentMessage)) {
+    // A model-side OpenCode error (server error, or a model id it no longer serves) that the CLI survived (exit 0):
+    // a settled turn with no answer of its own moves on, whatever state the exit code gave it. A failed turn
+    // qualifies below even when it kept partial output.
+    const openCodeModelError = agentTurnHasRetryableServerError(agentMessage) || openCodeFreeLimit;
+    if (openCodeModelError && agentTurnHasRetryableEmptyOutput(agentMessage)) {
         return true;
     }
     if (task.state !== 'failed') {
@@ -407,5 +446,8 @@ export function agentTurnQualifiesForModelFallback(
     }
     return agentTurnHasRetryableEmptyOutput(agentMessage)
         || agentTurnHasRetryableModelFailure(agentMessage)
-        || agentTurnHasRetryableServerError(agentMessage);
+        || openCodeModelError;
 }
+
+/** The OpenCode agent id: its free-tier limit is per model, see {@link agentTurnQualifiesForModelFallback}. */
+const OPENCODE_AGENT_ID = 'opencode';

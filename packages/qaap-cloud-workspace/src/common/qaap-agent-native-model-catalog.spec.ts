@@ -57,17 +57,18 @@ describe('qaap-agent-native-model-catalog', () => {
         expect(listStaticNativeAgentModels('qwen').map(m => m.modelId)).to.include('qwen3-coder-plus');
         const opencodeIds = listStaticNativeAgentModels('opencode').map(m => m.modelId);
         expect(opencodeIds.slice(0, 10)).to.deep.equal([
-            'opencode/beam-free',
             'opencode/big-pickle',
             'opencode/deepseek-v4.1-flash-free',
             'opencode/flint-40b-free',
-            'opencode/glm-5.3-flash-free',
+            'opencode/hy4-flash-free',
+            'opencode/iceman-free',
             'opencode/mimo-v2.6-flash-free',
-            'opencode/minimax-m3.1-flash-free',
-            'opencode/nemotron-3-ultra-free',
             'opencode/nemotron-3.5-lightning-free',
             'opencode/nemotron-3.5-super-vl-free',
+            'opencode/seaglass-alpha-free',
+            'opencode/tidepool-alpha-free',
         ]);
+        expect(opencodeIds).to.not.include('opencode/beam-free');
         expect(opencodeIds).to.have.length(83);
         expect(opencodeIds).to.not.include('opencode/mimo-v2.5-free');
         expect(listStaticNativeAgentModels('openclaude').map(m => m.modelId)).to.deep.equal([

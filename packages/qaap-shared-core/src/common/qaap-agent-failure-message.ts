@@ -182,6 +182,8 @@ const MODEL_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
     /\bissue\s+with\s+the\s+selected\s+model\b/i,
     /\bmodel\s+(?:is\s+)?unavailable\b/i,
     /\bmodel[_\s-]?not[_\s-]?found\b/i,
+    // OpenCode's typed error for an id its gateway does not serve: `ProviderModelNotFoundError: Model not found: opencode/x`.
+    /\bProviderModelNotFoundError\b/,
     /\bmodel\s+does\s+not\s+exist\b/i,
     /\bno\s+such\s+model\b/i,
     /\bunknown\s+model\b/i,

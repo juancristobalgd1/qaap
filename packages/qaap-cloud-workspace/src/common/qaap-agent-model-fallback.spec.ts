@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { detectAgentFailureKind } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import { QAIQ_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import {
     agentModelKey,
@@ -14,6 +15,7 @@ import {
     agentTurnHasRetryableToolSupportFailure,
     agentTurnQualifiesForModelFallback,
     buildAgentModelFallbackChain,
+    isOpencodeServerErrorText,
     resolveAgentModelFallbackReason,
     resolveNextFallbackAgentModel,
 } from './qaap-agent-model-fallback';
@@ -270,10 +272,20 @@ describe('qaap-agent-model-fallback', () => {
             expect(agentTurnQualifiesForModelFallback('qaiq', { state: 'cancelled' }, undefined)).to.be.false;
         });
 
-        it('does not fall back on a failed quota turn, even with no output', () => {
+        it('falls back on OpenCode\'s free-tier limit: it is read per model, and the next free model answered on staging', () => {
             const quotaTurn = { content: 'ERROR message="stream error" small=false error.error="AI_APICallError: Free usage limit reached."' };
             expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, undefined)).to.be.true;
-            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, quotaTurn)).to.be.false;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, quotaTurn)).to.be.true;
+            // A failed turn that kept partial output still moves on, and a settled turn that only carried the notice too.
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, { content: 'Working on it.\n**Error:** AI_APICallError: Free usage limit reached.' })).to.be.true;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, { content: '**Error:** AI_APICallError: Free usage limit reached. Subscribe to OpenCode Go.' })).to.be.true;
+            // A stopped turn never swaps model.
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'cancelled' }, quotaTurn)).to.be.false;
+        });
+
+        it('keeps the free-tier limit account-level for the other agents', () => {
+            const quotaTurn = { content: 'AI_APICallError: Free usage limit reached. Subscribe to OpenCode Go to keep going.' };
+            expect(agentTurnQualifiesForModelFallback('qaiq', { state: 'failed' }, quotaTurn)).to.be.false;
         });
 
         it('does not fall back on an account-level limit: the free-model daily cap, out of credits, or the Codex plan usage cap', () => {
@@ -373,6 +385,46 @@ describe('qaap-agent-model-fallback', () => {
             const tried = new Set([agentModelKey(opencode('ling-3.0-flash-fin-free'))!]);
             expect(resolveNextFallbackAgentModel('opencode', opencode('ling-3.0-flash-fin-free'), tried, discovered)?.modelId)
                 .to.equal('opencode/big-pickle');
+        });
+    });
+
+    describe('OpenCode fallback: live catalog, models it no longer serves, the free-tier limit', () => {
+        const opencode = (id: string) => ({ provider: 'openai' as const, vendor: 'opencode', modelId: `opencode/${id}` });
+
+        it('with a live catalog, the chain only proposes free models that catalog lists', () => {
+            const live = [
+                opencode('nemotron-3.5-lightning-free'),
+                opencode('claude-opus-5-5'),
+                opencode('hy4-flash-free'),
+                opencode('big-pickle'),
+            ];
+            const chain = buildAgentModelFallbackChain('opencode', opencode('nemotron-3.5-lightning-free'), live);
+            expect(chain.map(model => model.modelId)).to.deep.equal([
+                'opencode/nemotron-3.5-lightning-free',
+                'opencode/big-pickle',
+                'opencode/hy4-flash-free',
+            ]);
+            expect(chain.map(model => model.modelId)).to.not.include('opencode/beam-free');
+        });
+
+        it('without a live catalog, the chain uses the curated free list (no beam-free)', () => {
+            const chain = buildAgentModelFallbackChain('opencode', opencode('big-pickle'));
+            expect(chain.map(model => model.modelId)).to.deep.equal([
+                'opencode/big-pickle',
+                'opencode/deepseek-v4.1-flash-free',
+                'opencode/flint-40b-free',
+                'opencode/hy4-flash-free',
+            ]);
+        });
+
+        it('moves on from a model OpenCode does not serve, whether the turn failed or exited cleanly', () => {
+            const notFound = 'ProviderModelNotFoundError: Model not found: opencode/beam-free';
+            expect(detectAgentFailureKind(notFound)).to.equal('model_unavailable');
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'failed' }, { content: notFound })).to.be.true;
+            expect(agentTurnQualifiesForModelFallback('opencode', { state: 'completed' }, { content: `**Error:** ${notFound}` })).to.be.true;
+            expect(isOpencodeServerErrorText(notFound)).to.be.true;
+            // A project's own output that mentions a missing model is not OpenCode's error.
+            expect(isOpencodeServerErrorText('Model not found: acme/widget in the test fixture')).to.be.false;
         });
     });
 

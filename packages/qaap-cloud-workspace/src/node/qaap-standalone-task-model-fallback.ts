@@ -26,6 +26,7 @@ import {
     agentTurnQualifiesForModelFallback,
     freeModelStallEvidence,
     isOpencodeFreeModelStallLog,
+    isOpencodeFreeUsageLimitText,
     resolveNextFallbackAgentModel,
     type QaapAgentModelFallbackEvidence,
 } from '../common/qaap-agent-model-fallback';
@@ -189,7 +190,9 @@ export class QaapStandaloneTaskModelFallback {
             return false;
         }
         const kind = detectAgentFailureKind(log);
-        if (kind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(kind)) {
+        // OpenCode's free-tier limit is per model (see agentTurnQualifiesForModelFallback), so it is not an account-level stop here either.
+        const openCodeFreeLimit = agentId.trim().toLowerCase() === 'opencode' && isOpencodeFreeUsageLimitText(log);
+        if (kind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(kind) && !openCodeFreeLimit) {
             return false;
         }
         if (this.hasPreSpawnFailure(log)) {
