@@ -401,3 +401,10 @@
 .qaap-ssh-dialog-key .qaap-ssh-dialog-fingerprint {
   margin-bottom: 0;
 }
+
+/* Theia's global `input:focus` outline would draw a second ring: the field's own border (or the filter box) already
+   shows focus. */
+.qaap-ssh-dialog .qaap-ssh-dialog-filter-input:focus,
+.qaap-ssh-dialog .qaap-ssh-dialog-input:focus {
+  outline: none;
+}
