@@ -728,7 +728,7 @@
     "agentId": "codex"
   },
   "codex|agent|rw|approve-for-me|default": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -742,7 +742,7 @@
     "agentId": "codex"
   },
   "codex|agent|rw|approve-for-me|model": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -m golden-model-1 -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -m golden-model-1 -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -756,7 +756,7 @@
     "agentId": "codex"
   },
   "codex|agent|rw|approve-for-me|model-effort": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -m golden-model-1 -c model_reasoning_effort=high -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -m golden-model-1 -c model_reasoning_effort=high -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -770,7 +770,7 @@
     "agentId": "codex"
   },
   "codex|agent|rw|approve-for-me|effort-only": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -c model_reasoning_effort=low -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -c model_reasoning_effort=low -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -1064,7 +1064,7 @@
     "agentId": "codex"
   },
   "codex|plan|rw|approve-for-me|default": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -1078,7 +1078,7 @@
     "agentId": "codex"
   },
   "codex|plan|rw|approve-for-me|model": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -m golden-model-1 -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -m golden-model-1 -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -1092,7 +1092,7 @@
     "agentId": "codex"
   },
   "codex|plan|rw|approve-for-me|model-effort": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -m golden-model-1 -c model_reasoning_effort=high -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -m golden-model-1 -c model_reasoning_effort=high -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {
@@ -1106,7 +1106,7 @@
     "agentId": "codex"
   },
   "codex|plan|rw|approve-for-me|effort-only": {
-    "command": "codex --sandbox workspace-write --ask-for-approval untrusted exec --json -c check_for_update_on_startup=false -c model_reasoning_effort=low -",
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -c model_reasoning_effort=low -",
     "argvPrompt": null,
     "stdinPromptMode": "plain",
     "stdinPrompt": {

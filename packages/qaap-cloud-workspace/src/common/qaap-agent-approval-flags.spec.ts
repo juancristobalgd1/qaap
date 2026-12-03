@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import {
     applyAgentApprovalPolicyToCommand,
+    codexHelpListsApprovalPolicy,
     resolveEffectiveToolApprovalRules,
     resolveOpencodePermissionEnv,
     shouldUseInteractiveAgentApprovals,
@@ -163,11 +164,23 @@ describe('qaap-agent-approval-flags', () => {
         );
 
         it('shell approve-for-me drops workspace-write for danger-full-access', () => {
-            const command = codex({ codexOwnSandboxOff: true });
-            expect(command).to.include('--sandbox danger-full-access');
-            expect(command).to.include('--ask-for-approval untrusted');
+            const command = codex({ codexOwnSandboxOff: true, codexAcceptsUntrustedApproval: true });
+            expect(command).to.include('--sandbox danger-full-access --ask-for-approval untrusted');
             expect(command).not.to.include('workspace-write');
             expect(command).not.to.include('--full-auto');
+        });
+
+        it('a Codex CLI without untrusted (0.163+) gets on-request instead, and never a bypass', () => {
+            const command = codex({ codexOwnSandboxOff: true, codexAcceptsUntrustedApproval: false });
+            expect(command).to.include('--sandbox danger-full-access --ask-for-approval on-request');
+            expect(command).not.to.include('untrusted');
+            expect(command).not.to.include('--ask-for-approval never');
+            expect(command).not.to.include('--dangerously-bypass-approvals-and-sandbox');
+        });
+
+        it('an undetected Codex CLI gets on-request too, so the flag is never one a CLI may reject', () => {
+            expect(codex({ codexOwnSandboxOff: true })).to.include('--ask-for-approval on-request');
+            expect(codex({ codexOwnSandboxOff: true })).not.to.include('untrusted');
         });
 
         it('does not use --approve-for-me (it reviews inside workspace-write)', () => {
@@ -183,8 +196,13 @@ describe('qaap-agent-approval-flags', () => {
             expect(command).not.to.include('workspace-write');
         });
 
-        it('outside the container the flags are unchanged', () => {
-            expect(codex({ codexOwnSandboxOff: false })).to.include('--sandbox workspace-write --ask-for-approval untrusted');
+        it('outside the container the legacy CLI keeps untrusted and the newer CLI gets on-request', () => {
+            expect(codex({ codexOwnSandboxOff: false, codexAcceptsUntrustedApproval: true }))
+                .to.include('--sandbox workspace-write --ask-for-approval untrusted');
+            expect(codex({ codexOwnSandboxOff: false, codexAcceptsUntrustedApproval: false }))
+                .to.include('--sandbox workspace-write --ask-for-approval on-request');
+            expect(codex({ codexOwnSandboxOff: false, codexAcceptsUntrustedApproval: false }))
+                .not.to.include('untrusted');
             expect(codex({ toolApprovalRules: { shell: false, network: false } })).to.include('--full-auto');
             expect(codex({ codexSupportsApproveForMe: true })).to.include('--approve-for-me');
         });
@@ -193,6 +211,70 @@ describe('qaap-agent-approval-flags', () => {
             const outside = codex({ approvalPolicyId: 'full-access' });
             expect(codex({ approvalPolicyId: 'full-access', codexOwnSandboxOff: true })).to.equal(outside);
             expect(outside).to.include('--dangerously-bypass-approvals-and-sandbox');
+        });
+    });
+
+    describe('codexHelpListsApprovalPolicy', () => {
+        // Copied from `codex --help` of codex-cli 0.172.0: the option lists only on-request and never.
+        const HELP_0172 = [
+            '  --add-dir <DIR>',
+            '          Additional directories that should be writable alongside the primary workspace',
+            '',
+            '  -a, --ask-for-approval <APPROVAL_POLICY>',
+            '          Configure when the model requires human approval before executing a command',
+            '',
+            '          Possible values:',
+            '          - on-request: The model decides when to ask the user for approval',
+            '          - never:      Never ask for user approval Execution failures are immediately returned to',
+            '            the model',
+            '',
+            '      --search',
+            '          Enable live web search. When enabled, the native Responses `web_search` tool is available',
+            '',
+            '      --approve-for-me',
+            '          Route approval requests through automatic review using the workspace-write sandbox',
+        ].join('\n');
+
+        it('a 0.172-style help does not list untrusted, so the flag becomes on-request', () => {
+            expect(codexHelpListsApprovalPolicy(HELP_0172, 'untrusted')).to.equal(false);
+            expect(codexHelpListsApprovalPolicy(HELP_0172, 'on-request')).to.equal(true);
+            expect(codexHelpListsApprovalPolicy(HELP_0172, 'never')).to.equal(true);
+        });
+
+        it('an older help listing untrusted as an item is detected', () => {
+            // Assumed clap layout of the pre-0.163 CLI (not captured locally): one `- value:` item per value.
+            const legacy = [
+                '  -a, --ask-for-approval <APPROVAL_POLICY>',
+                '          Possible values:',
+                '          - untrusted: Only run trusted commands without asking',
+                '          - on-failure: Ask only after a sandboxed command fails',
+                '          - on-request: The model decides when to ask',
+                '          - never: Never ask',
+                '',
+                '      --search',
+            ].join('\n');
+            expect(codexHelpListsApprovalPolicy(legacy, 'untrusted')).to.equal(true);
+        });
+
+        it('a single-line clap listing of the values is detected', () => {
+            const inline = '  -a, --ask-for-approval <APPROVAL_POLICY>  [possible values: untrusted, on-request, never]';
+            expect(codexHelpListsApprovalPolicy(inline, 'untrusted')).to.equal(true);
+        });
+
+        it('a description that only mentions the word, or another option, does not match', () => {
+            const mention = [
+                '  -a, --ask-for-approval <APPROVAL_POLICY>',
+                '          Configure when the model asks before running untrusted code',
+                '',
+                '      --search',
+                '          Some other option says - untrusted: here',
+            ].join('\n');
+            expect(codexHelpListsApprovalPolicy(mention, 'untrusted')).to.equal(false);
+        });
+
+        it('empty or unrecognized help is not a detection', () => {
+            expect(codexHelpListsApprovalPolicy('', 'untrusted')).to.equal(false);
+            expect(codexHelpListsApprovalPolicy('Usage: codex [OPTIONS]', 'untrusted')).to.equal(false);
         });
     });
 
@@ -350,9 +432,9 @@ describe('qaap-agent-approval-flags', () => {
                 + "NotebookEdit Bash-command). Do the task.'";
             const result = applyAgentApprovalPolicyToCommand(command, { agentId: 'codex', autoApprove: true });
             // Codex-specific flags must be injected right after the `codex` executable.
-            expect(result).to.match(/^codex --sandbox workspace-write --ask-for-approval untrusted\s+exec\s/);
+            expect(result).to.match(/^codex --sandbox workspace-write --ask-for-approval on-request\s+exec\s/);
             expect(result).to.include('--sandbox workspace-write');
-            expect(result).to.include('--ask-for-approval untrusted');
+            expect(result).to.include('--ask-for-approval on-request');
             // The prompt text is left untouched — it still literally contains the word "claude",
             // which is exactly why the unanchored regex used to misfire.
             expect(result).to.include('claude --permission-mode default --allowed-tools Edit Write NotebookEdit Bash-command');

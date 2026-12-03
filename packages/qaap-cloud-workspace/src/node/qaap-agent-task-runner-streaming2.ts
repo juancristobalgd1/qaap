@@ -496,6 +496,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             toolApprovalRules,
             readOnlyWorkspace,
             codexSupportsApproveForMe: detected?.codexSupportsApproveForMe,
+            codexAcceptsUntrustedApproval: detected?.codexAcceptsUntrustedApproval,
             // Seatbelt cannot nest: under the desktop task sandbox Codex runs without its own sandbox-exec.
             codexOwnSandboxOff: ctx.runsInTaskSandbox?.() === true || QaapDesktopTaskSandbox.shared.appliesTo(resolvedCwd),
         };

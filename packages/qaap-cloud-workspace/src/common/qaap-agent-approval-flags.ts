@@ -43,6 +43,12 @@ export interface QaapAgentApprovalFlagOptions {
      */
     readonly codexOwnSandboxOff?: boolean;
     /**
+     * The detected Codex CLI lists `untrusted` among its `--ask-for-approval` values. Codex 0.163 and later reject
+     * it (only `on-request` and `never` remain), so anything but a positive detection gets `on-request`.
+     * See {@link codexHelpListsApprovalPolicy}.
+     */
+    readonly codexAcceptsUntrustedApproval?: boolean;
+    /**
      * The turn must not modify its working directory (a workflow node with `isolation: 'cwd-readonly'`
      * — an explorer, a judge). Overrides every approval preset: an approval policy decides who says
      * yes to a write, read-only decides that no write is on the menu at all.
@@ -171,7 +177,14 @@ export function applyAgentApprovalPolicyToCommand(
             : applyClaudeApprovalFlags(command, policyId, rules);
     }
     if (effectiveId === 'codex') {
-        return applyCodexApprovalFlags(command, policyId, rules, options.codexSupportsApproveForMe, options.codexOwnSandboxOff);
+        return applyCodexApprovalFlags(
+            command,
+            policyId,
+            rules,
+            options.codexSupportsApproveForMe,
+            options.codexOwnSandboxOff,
+            options.codexAcceptsUntrustedApproval,
+        );
     }
     if (effectiveId === 'opencode') {
         return applyOpencodeApprovalFlags(command, policyId, rules);
@@ -327,12 +340,39 @@ function applyClaudeApprovalFlags(
     return injectAfterExecutable(next, 'claude', '--permission-mode default');
 }
 
+/**
+ * Whether a Codex CLI's `--help` text lists `policy` as a value of `--ask-for-approval`. Clap prints the values as
+ * `- value: description` items under the option (`[possible values: a, b]` inline on the option line is accepted
+ * too). Only that block counts, so a description that merely mentions the word does not match. Empty or
+ * unrecognized help returns false.
+ */
+export function codexHelpListsApprovalPolicy(help: string, policy: string): boolean {
+    const lines = help.split(/\r?\n/);
+    const start = lines.findIndex(line => /^\s*(?:-\w,\s+)?--ask-for-approval\s+</.test(line));
+    if (start < 0) {
+        return false;
+    }
+    const item = new RegExp(`^\\s*-\\s+${policy}\\s*:`);
+    const inline = new RegExp(`possible values:[^\\]]*\\b${policy}\\b`);
+    for (let index = start; index < lines.length; index++) {
+        if (index > start && /^ {2,}-{1,2}[A-Za-z]/.test(lines[index])) {
+            // The next option starts here; the values of `--ask-for-approval` are above it.
+            break;
+        }
+        if (item.test(lines[index]) || inline.test(lines[index])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function applyCodexApprovalFlags(
     command: string,
     policyId: QaapAgentApprovalPolicyId,
     rules: QaapAgentToolApprovalRules | undefined,
     codexSupportsApproveForMe: boolean | undefined,
     ownSandboxOff?: boolean,
+    codexAcceptsUntrustedApproval?: boolean,
 ): string {
     const next = stripCodexApprovalFlags(command);
     if (policyId === 'full-access' || rules?.network) {
@@ -340,9 +380,12 @@ function applyCodexApprovalFlags(
     }
     if (policyId === 'approve-for-me' && rules?.shell) {
         // `--approve-for-me` reviews inside the workspace-write sandbox, so the container case uses the explicit flags.
+        // `untrusted` (run trusted commands, ask for the rest) only exists in CLIs older than 0.163; newer ones offer
+        // `on-request`, which keeps the Qaap Tool Gate hook as the approver of every shell call (see the container branch).
+        const approvalPolicy = codexAcceptsUntrustedApproval ? 'untrusted' : 'on-request';
         const flags = codexSupportsApproveForMe && !ownSandboxOff
             ? '--approve-for-me'
-            : `--sandbox ${ownSandboxOff ? 'danger-full-access' : 'workspace-write'} --ask-for-approval untrusted`;
+            : `--sandbox ${ownSandboxOff ? 'danger-full-access' : 'workspace-write'} --ask-for-approval ${approvalPolicy}`;
         return injectAfterExecutable(next, 'codex', flags);
     }
     if (policyId === 'approve-for-me') {

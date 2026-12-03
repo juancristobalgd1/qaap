@@ -723,6 +723,7 @@ export async function improveComposerPromptExtracted(ctx: QaapAgentTaskRunnerCon
                 approvalPolicyId: 'approve-for-me',
                 autoApprove: true,
                 codexSupportsApproveForMe: detected.codexSupportsApproveForMe,
+                codexAcceptsUntrustedApproval: detected.codexAcceptsUntrustedApproval,
             },
         );
         const createdAt = Date.now();
@@ -815,6 +816,7 @@ export async function runReadOnlyOneShotPromptExtracted(ctx: QaapAgentTaskRunner
             approvalPolicyId: 'approve-for-me',
             readOnlyWorkspace: true,
             codexSupportsApproveForMe: detected.codexSupportsApproveForMe,
+            codexAcceptsUntrustedApproval: detected.codexAcceptsUntrustedApproval,
         });
         const createdAt = Date.now();
         const task: QaapAgentTask = {
