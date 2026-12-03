@@ -5,7 +5,9 @@
 
 import { expect } from 'chai';
 import * as fs from 'fs';
+import * as net from 'net';
 import * as path from 'path';
+import { QaapRemoteSshAddressClassifier } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-address-classifier';
 
 /**
  * `deploy/qaap-tenant-egress/squid.conf` cannot be parsed here (the real check is `squid -k parse` in the image build),
@@ -38,10 +40,26 @@ describe('deploy/qaap-tenant-egress/squid.conf (SSH listener)', () => {
         readonly ips?: readonly string[];
         readonly registeredHosts?: readonly string[];
         readonly registeredIps?: readonly string[];
-        readonly concurrent?: number;
+        /** The literal addresses of `ssh-platform-ips.txt`. */
+        readonly platformIps?: readonly string[];
     }
 
-    const PRIVATE = [/^10\./, /^127\./, /^169\.254\./, /^172\.(1[6-9]|2\d|3[01])\./, /^192\.168\./, /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, /^192\.0\.0\./];
+    /**
+     * `private_or_special_dst` read from the real file (continuation lines joined), so the spec cannot drift from it: a
+     * `net.BlockList` of its CIDRs is what stands in for Squid's `dst` ACL.
+     */
+    const specialRanges = ((): net.BlockList => {
+        const text = conf.replace(/\\\n/g, ' ');
+        const line = text.split('\n').map(entry => entry.trim()).find(entry => entry.startsWith('acl private_or_special_dst dst '));
+        expect(line, 'acl private_or_special_dst').to.not.equal(undefined);
+        const list = new net.BlockList();
+        for (const cidr of (line as string).split(/\s+/).slice(3)) {
+            const [base, prefix] = cidr.split('/');
+            list.addSubnet(base, Number(prefix), net.isIPv6(base) ? 'ipv6' : 'ipv4');
+        }
+        return list;
+    })();
+    const isSpecial = (ip: string): boolean => specialRanges.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4');
 
     const matches = (name: string, probe: Probe): boolean => {
         const ips = probe.ips ?? [];
@@ -50,10 +68,10 @@ describe('deploy/qaap-tenant-egress/squid.conf (SSH listener)', () => {
             case 'CONNECT': return (probe.method ?? 'CONNECT') === 'CONNECT';
             case 'ssh_port': return probe.port === 22;
             case 'ssh_auth': return probe.auth === 'good';
-            case 'ssh_maxconn': return (probe.concurrent ?? 0) > 10;
             case 'ssh_hosts': return (probe.registeredHosts ?? []).includes(probe.host);
             case 'ssh_ips': return ips.some(ip => (probe.registeredIps ?? []).includes(ip)) || (probe.registeredIps ?? []).includes(probe.host);
-            case 'private_or_special_dst': return ips.some(ip => PRIVATE.some(pattern => pattern.test(ip)));
+            case 'private_or_special_dst': return ips.some(isSpecial);
+            case 'platform_dst': return ips.some(ip => (probe.platformIps ?? []).includes(ip));
             case 'to_localhost': return ips.some(ip => /^127\./.test(ip));
             case 'Safe_ports': return probe.port === 80 || probe.port === 443;
             case 'SSL_ports': return probe.port === 443;
@@ -130,9 +148,75 @@ describe('deploy/qaap-tenant-egress/squid.conf (SSH listener)', () => {
         }
     });
 
-    it('denies the eleventh simultaneous tunnel', () => {
-        expect(decide(ssh({ concurrent: 10 }))).to.equal('allow');
-        expect(decide(ssh({ concurrent: 11 }))).to.equal('deny');
+    it('denies a registered name that resolves to a platform address (DNS rebinding with an expired TTL), among other addresses too', () => {
+        const platformIps = ['93.184.216.99', '2a00:1450::10'];
+        expect(decide(ssh({ platformIps }))).to.equal('allow');
+        expect(decide(ssh({ ips: ['93.184.216.99'], platformIps }))).to.equal('deny');
+        expect(decide(ssh({ ips: ['93.184.216.34', '93.184.216.99'], platformIps }))).to.equal('deny');
+        expect(decide(ssh({ ips: ['2a00:1450::10'], platformIps }))).to.equal('deny');
+    });
+
+    it('denies a registered public literal address that is also a platform address', () => {
+        const probe = ssh({ host: '93.184.216.99', ips: ['93.184.216.99'], registeredHosts: [], registeredIps: ['93.184.216.99'], platformIps: ['93.184.216.99'] });
+        expect(decide(probe)).to.equal('deny');
+        expect(decide({ ...probe, platformIps: [] })).to.equal('allow');
+    });
+
+    it('refuses the platform before it allows anything, and only on the SSH listener', () => {
+        const platformRule = rules.findIndex(rule => rule.acls.includes('platform_dst'));
+        expect(rules[platformRule]).to.deep.equal({ action: 'deny', acls: ['ssh_listener', 'platform_dst'] });
+        const firstAllow = rules.findIndex(rule => rule.action === 'allow');
+        expect(platformRule).to.be.greaterThan(-1).and.lessThan(firstAllow);
+        expect(rules.filter(rule => rule.acls.includes('platform_dst'))).to.have.length(1);
+    });
+
+    it('has no connection limit: Squid counts maxconn per client IP over every listener, 3128 included', () => {
+        expect(conf.split('\n').filter(line => !line.trim().startsWith('#') && /maxconn/.test(line))).to.deep.equal([]);
+        expect(rules.some(rule => rule.acls.some(acl => acl.includes('maxconn')))).to.equal(false);
+    });
+
+    it('does not reverse-resolve IP literals when matching the registered names', () => {
+        expect(lines).to.include('acl ssh_hosts dstdomain -n "/etc/squid/tenant/ssh-hosts.txt"');
+        // Every dstdomain ACL the SSH listener uses has the flag (the 3128 ACLs are not on that listener).
+        for (const line of lines.filter(entry => /^acl ssh_\S+ dstdomain /.test(entry))) {
+            expect(line, line).to.match(/ dstdomain -n /);
+        }
+    });
+
+    it('denies the same special-purpose ranges as the TypeScript address classifier', () => {
+        const classifier = new QaapRemoteSshAddressClassifier();
+        const samples = [
+            '0.0.0.1', '10.1.2.3', '100.64.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '192.0.0.8', '192.0.2.7', '192.88.99.1', '192.168.1.1',
+            '198.18.0.1', '198.19.255.254', '198.51.100.7', '203.0.113.7', '224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255',
+            '::', '::1', '64:ff9b::1.2.3.4', '2001::1', '2001:2::1', '2001:10::1', '2001:20::1', '2001:db8::1', '2002::1', '3fff::1', 'fc00::1', 'fd12::1', 'fe80::1', 'ff02::1',
+        ];
+        for (const address of samples) {
+            const verdict = classifier.classify(address);
+            expect(verdict.kind, `${address} in the classifier`).to.equal('blocked');
+            expect(isSpecial(address), `${address} in squid.conf`).to.equal(true);
+        }
+        // And what is public stays reachable, including the neighbours of the denied ranges.
+        const publicAddresses = [
+            '11.77.0.10', '93.184.216.34', '192.0.3.1', '198.51.101.1', '203.0.112.1', '203.0.114.1', '198.17.255.255', '198.20.0.1', '2606:4700::1111', '2a00:1450::10',
+        ];
+        for (const address of publicAddresses) {
+            expect(classifier.classify(address).kind, `${address} in the classifier`).to.equal('public');
+            expect(isSpecial(address), `${address} in squid.conf`).to.equal(false);
+        }
+    });
+
+    it('lists every denied range once and only as a valid CIDR', () => {
+        const text = conf.replace(/\\\n/g, ' ');
+        const line = text.split('\n').map(entry => entry.trim()).find(entry => entry.startsWith('acl private_or_special_dst dst ')) as string;
+        const cidrs = line.split(/\s+/).slice(3);
+        expect(new Set(cidrs).size).to.equal(cidrs.length);
+        for (const cidr of cidrs) {
+            const [base, prefix] = cidr.split('/');
+            expect(net.isIP(base), cidr).to.not.equal(0);
+            expect(Number(prefix), cidr).to.be.within(0, net.isIPv6(base) ? 128 : 32);
+            // Nothing that denies everything, or half the Internet, by accident.
+            expect(Number(prefix), cidr).to.be.greaterThan(net.isIPv6(base) ? 6 : 3);
+        }
     });
 
     it('does not let the HTTP listener (3128) reach SSH, with or without a credential', () => {
@@ -149,19 +233,23 @@ describe('deploy/qaap-tenant-egress/squid.conf (SSH listener)', () => {
     });
 
     it('reads the SSH lists from the per-tenant read-only directory mount', () => {
-        expect(lines).to.include('acl ssh_hosts dstdomain "/etc/squid/tenant/ssh-hosts.txt"');
+        expect(lines).to.include('acl ssh_hosts dstdomain -n "/etc/squid/tenant/ssh-hosts.txt"');
         expect(lines).to.include('acl ssh_ips dst "/etc/squid/tenant/ssh-ips.txt"');
+        expect(lines).to.include('acl platform_dst dst "/etc/squid/tenant/ssh-platform-ips.txt"');
         expect(lines).to.include('acl ssh_port port 22');
     });
 
     it('the image ships closed defaults for every file the config reads, and exposes 3129', () => {
         const dockerfile = fs.readFileSync(path.join(directory, 'Dockerfile'), 'utf8');
-        for (const file of ['ssh-hosts.default.txt', 'ssh-ips.default.txt', 'ssh.default.htpasswd']) {
+        for (const file of ['ssh-hosts.default.txt', 'ssh-ips.default.txt', 'ssh-platform-ips.default.txt', 'ssh.default.htpasswd']) {
             expect(fs.existsSync(path.join(directory, file)), file).to.equal(true);
             expect(dockerfile).to.contain(`COPY ${file} `);
         }
         expect(fs.readFileSync(path.join(directory, 'ssh-hosts.default.txt'), 'utf8')).to.equal('.invalid\n');
         expect(fs.readFileSync(path.join(directory, 'ssh-ips.default.txt'), 'utf8')).to.equal('192.0.0.1\n');
+        expect(fs.readFileSync(path.join(directory, 'ssh-platform-ips.default.txt'), 'utf8')).to.equal('192.0.0.1\n');
+        // The default platform file is closed by itself and still copied and made readable for the `proxy` user.
+        expect(dockerfile).to.contain('/etc/squid/tenant/ssh-platform-ips.txt');
         expect(fs.readFileSync(path.join(directory, 'ssh.default.htpasswd'), 'utf8')).to.equal('');
         expect(dockerfile).to.match(/EXPOSE 3128 3129/);
         expect(dockerfile).to.contain('squid -k parse');

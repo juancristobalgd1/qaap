@@ -10,20 +10,26 @@
 #   - a CONNECT to a registered server with the right credential reaches the sshd (its banner comes back);
 #   - no credential or a wrong one is a 407;
 #   - an unregistered name or address, another port, a non-CONNECT request is a 403;
-#   - a private, loopback, link-local or platform (docker bridge) address is a 403 even when it IS in the lists, and so is
+#   - a private, loopback, link-local or docker bridge address is a 403 even when it IS in the lists, and so is
 #     a registered name that resolves to a private address (DNS rebinding);
-#   - the lists are re-read on SIGHUP: an address added later works, and emptying the lists revokes access;
+#   - a platform address (ssh-platform-ips.txt: the VPS and the like) is a 403 even when it is a public address that IS in
+#     ssh-ips.txt, and so is a registered name that resolves to it (DNS rebinding with a TTL that expired);
+#   - the lists are re-read on SIGHUP: an address added later works, emptying the lists revokes access, and adding or
+#     removing a platform address takes effect;
 # and that the HTTP listener (3128) does not serve CONNECT to port 22.
 #
 # Needs: docker, python3, bash. Used by .github/workflows/qaap-tenant-egress-squid.yml; runnable locally.
 #   QAAP_EGRESS_SMOKE_IMAGE    use this already built proxy image instead of building deploy/qaap-tenant-egress
-#   QAAP_EGRESS_SMOKE_SUBNET   /24 for the test network (default 203.0.113.0/24). It must NOT be a range the proxy treats
-#                              as private (10/8, 172.16/12, 192.168/16, 100.64/10, ...), or the sshd could never be reached.
+#   QAAP_EGRESS_SMOKE_SUBNET   /24 for the test network (default 11.77.0.0/24). It must be a PUBLIC range that squid.conf does
+#                              not deny: not 10/8, 172.16/12, 192.168/16, 100.64/10, 198.18/15 and not the documentation
+#                              ranges (192.0.2/24, 198.51.100/24, 203.0.113/24: private_or_special_dst now matches the
+#                              TypeScript address classifier and denies them), or the sshd could never be reached. It is
+#                              only ever a local docker bridge: no packet addressed to it leaves the host.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 suffix="${QAAP_EGRESS_SMOKE_SUFFIX:-$$}"
-subnet="${QAAP_EGRESS_SMOKE_SUBNET:-203.0.113.0/24}"
+subnet="${QAAP_EGRESS_SMOKE_SUBNET:-11.77.0.0/24}"
 prefix="${subnet%.0/24}"
 if [ "$prefix" = "$subnet" ]; then
     echo "QAAP_EGRESS_SMOKE_SUBNET must look like a.b.c.0/24, got: $subnet" >&2
@@ -68,8 +74,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The lists the control plane writes for a tenant: both start with a sentinel (Squid refuses an empty ACL file) and are
-# replaced by rename, never edited in place. Arguments: space separated host names, space separated literal addresses.
+# The lists the control plane writes for a tenant: all start with a sentinel (Squid refuses an empty ACL file) and are
+# replaced by rename, never edited in place. Arguments: space separated host names, space separated literal addresses,
+# and (optional) space separated platform addresses (ssh-platform-ips.txt).
 publish_lists() {
     local item
     {
@@ -80,7 +87,12 @@ publish_lists() {
         echo '192.0.0.1'
         for item in $2; do echo "$item"; done
     } > "$tenant/.ssh-ips.tmp"
-    chmod 0644 "$tenant/.ssh-hosts.tmp" "$tenant/.ssh-ips.tmp"
+    {
+        echo '192.0.0.1'
+        for item in ${3:-}; do echo "$item"; done
+    } > "$tenant/.ssh-platform-ips.tmp"
+    chmod 0644 "$tenant/.ssh-hosts.tmp" "$tenant/.ssh-ips.tmp" "$tenant/.ssh-platform-ips.tmp"
+    mv "$tenant/.ssh-platform-ips.tmp" "$tenant/ssh-platform-ips.txt"
     mv "$tenant/.ssh-hosts.tmp" "$tenant/ssh-hosts.txt"
     mv "$tenant/.ssh-ips.tmp" "$tenant/ssh-ips.txt"
 }
@@ -238,6 +250,25 @@ expect 'a registered address reaches the sshd after the reload' 'status=200 bann
 attempts=1
 expect 'the private addresses are still denied after the reload' 'status=403' "$ssh_port" "$private_listed_ip:22" "$credential"
 expect 'the registered name still works' 'status=200 banner=SSH-2.0-' "$ssh_port" 'sshd.smoke.test:22' "$credential"
+
+echo '== platform addresses: refused even when public and registered'
+# sshd_ip is a PUBLIC address that is in ssh-ips.txt and that sshd.smoke.test (registered) resolves to; now it is also a
+# platform address (the VPS, say). Both ways in must close, and only the SIGHUP re-read of ssh-platform-ips.txt does it.
+publish_lists 'sshd.smoke.test evil.smoke.test' "$sshd_ip $private_listed_ip 127.0.0.1 169.254.169.254 172.17.0.1" "$sshd_ip"
+reload_proxy
+attempts=15
+expect 'a public address in ssh-ips.txt AND ssh-platform-ips.txt is a 403' 'status=403' "$ssh_port" "$sshd_ip:22" "$credential"
+expect 'a registered name that resolves to a platform address is a 403 (DNS rebinding)' 'status=403' "$ssh_port" 'sshd.smoke.test:22' "$credential"
+attempts=1
+expect 'a name that is not registered is still a 403' 'status=403' "$ssh_port" 'other.smoke.test:22' "$credential"
+# Take it out again: the same reload path must also OPEN what the file no longer lists, so the denials above come from the
+# file and not from a stale cache or a broken config.
+publish_lists 'sshd.smoke.test evil.smoke.test' "$sshd_ip $private_listed_ip 127.0.0.1 169.254.169.254 172.17.0.1" ''
+reload_proxy
+attempts=15
+expect 'once removed from ssh-platform-ips.txt the registered address works again' 'status=200 banner=SSH-2.0-' "$ssh_port" "$sshd_ip:22" "$credential"
+expect 'once removed from ssh-platform-ips.txt the registered name works again' 'status=200 banner=SSH-2.0-' "$ssh_port" 'sshd.smoke.test:22' "$credential"
+attempts=1
 
 echo '== lists are re-read on SIGHUP: revoke everything'
 publish_lists '' ''
