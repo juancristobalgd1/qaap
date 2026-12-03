@@ -196,3 +196,39 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         expect(algorithms.serverHostKey).to.equal(undefined);
     });
 });
+
+describe('QaapRemoteSSHConnectionProvider.matchSSHConfigHost', () => {
+    let dir: string;
+    const writeConfig = (text: string): string => {
+        const file = path.join(dir, 'config');
+        fs.writeFileSync(file, text);
+        return file;
+    };
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-ssh-config-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('matches a Host line with several names (ssh-config returns them as an array)', async () => {
+        const file = writeConfig('Host qaap-vps 203.0.113.7\n    HostName 203.0.113.7\n    User root\n');
+        const provider = new QaapRemoteSSHConnectionProvider();
+        for (const name of ['qaap-vps', '203.0.113.7']) {
+            const record = await provider.matchSSHConfigHost(name, undefined, file);
+            expect(record?.host, name).to.equal(name);
+            expect(record?.hostname, name).to.equal('203.0.113.7');
+            expect(record?.user, name).to.equal('root');
+        }
+    });
+
+    it('keeps the wildcard substitution of %h and the explicit port', async () => {
+        const file = writeConfig('Host dev-*\n    HostName %h.example.com\n');
+        const record = await new QaapRemoteSSHConnectionProvider().matchSSHConfigHost('dev-box:2222', undefined, file);
+        expect(record?.host).to.equal('dev-*');
+        expect(record?.hostname).to.equal('box.example.com');
+        expect(record?.port).to.equal('2222');
+    });
+});

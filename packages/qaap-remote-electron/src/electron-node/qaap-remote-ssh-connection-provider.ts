@@ -29,6 +29,48 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
     @inject(QaapKnownHosts)
     protected readonly knownHosts: QaapKnownHosts;
 
+    /**
+     * Theia's version casts `record.host` to a string, but `ssh-config` returns the patterns of a `Host` line with
+     * several names (`Host qaap-vps 203.0.113.7`) as an array, and `.replace` then throws ("host.replace is not a
+     * function"), so no host of such a line can be opened. Here the pattern that matches the requested name is used.
+     */
+    override async matchSSHConfigHost(host: string, user?: string, customConfigFile?: string): Promise<Record<string, string | string[]> | undefined> {
+        const sshConfig = await this.doGetSSHConfig(customConfigFile);
+        const [name, port] = host.trim().split(':');
+        const record: Record<string, string | string[]> = Object.fromEntries(
+            Object.entries(sshConfig.compute(name)).map(([key, value]) => [key.toLowerCase(), value as string | string[]])
+        );
+        if (record.host) {
+            const patterns = Array.isArray(record.host) ? record.host : [record.host];
+            for (const pattern of patterns) {
+                const match = name.match(QaapRemoteSSHConnectionProvider.hostPatternRegExp(pattern));
+                if (match) {
+                    record.host = pattern;
+                    if (typeof record.hostname === 'string') {
+                        record.hostname = record.hostname.replace('%h', match[1] ?? name);
+                    }
+                    break;
+                }
+            }
+            if (Array.isArray(record.host)) {
+                // No pattern matched the requested name literally: keep the first one, as a single string.
+                record.host = record.host[0] ?? name;
+            }
+            if (port) {
+                record.port = port;
+            }
+        }
+        return record;
+    }
+
+    /** The `ssh_config` host pattern as an anchored RegExp (`*` and `?` wildcards; the first `*` is captured, as upstream does). */
+    static hostPatternRegExp(pattern: string): RegExp {
+        return new RegExp('^' + pattern
+            .replace(/([^\w\*\?])/g, '\\$1')
+            .replace(/([\?]+)/g, (...m) => '(' + '.'.repeat(m[1].length) + ')')
+            .replace(/\*/g, '(.+)') + '$');
+    }
+
     override async establishSSHConnection(host: string, user: string, customConfigFile?: string): Promise<RemoteSSHConnection> {
         const deferred = new Deferred<RemoteSSHConnection>();
         const sshClient = new ssh2.Client();
