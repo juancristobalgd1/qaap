@@ -8,7 +8,9 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { QaapKnownHosts, qaapSshFingerprint, qaapSshHostKeyAlgorithms, qaapSshKeyBlobType } from './qaap-known-hosts';
+import {
+    QaapKnownHosts, QaapKnownHostsReadError, qaapHostKeyOptionsFromConfig, qaapSshFingerprint, qaapSshHostKeyAlgorithms, qaapSshKeyBlobType
+} from './qaap-known-hosts';
 import { generateQaapTestSshKey } from './test/qaap-ssh-test-keys';
 
 /** A `QaapKnownHosts` over files inside a temp directory instead of `~/.ssh`. */
@@ -55,6 +57,12 @@ describe('qaap known_hosts', () => {
             expect(qaapSshKeyBlobType(rsa.blob)).to.equal('ssh-rsa');
             expect(qaapSshKeyBlobType(Buffer.from([0, 0]))).to.equal(undefined);
             expect(qaapSshKeyBlobType(Buffer.from([0, 0, 0, 99, 1]))).to.equal(undefined);
+        });
+
+        it('gives no algorithm for key types ssh2 cannot negotiate (it throws on them)', () => {
+            expect(qaapSshHostKeyAlgorithms('sk-ssh-ed25519@openssh.com')).to.deep.equal([]);
+            expect(qaapSshHostKeyAlgorithms('sk-ecdsa-sha2-nistp256@openssh.com')).to.deep.equal([]);
+            expect(qaapSshHostKeyAlgorithms('ssh-ed25519')).to.deep.equal(['ssh-ed25519']);
         });
 
         it('maps ssh-rsa to the signature algorithms ssh2 negotiates', () => {
@@ -177,6 +185,121 @@ describe('qaap known_hosts', () => {
             const globalFile = path.join(directory, 'ssh_known_hosts');
             fs.writeFileSync(globalFile, line('example.com') + '\n');
             expect(await new TestKnownHosts(userFile, [globalFile]).lookup(target, ed.blob)).to.deep.equal({ status: 'match' });
+        });
+    });
+
+    describe('unreadable files fail closed', () => {
+        const target = { host: 'example.com', port: 22 };
+
+        it('treats a missing file as empty and moves on to the next one', async () => {
+            const globalFile = path.join(directory, 'ssh_known_hosts');
+            fs.writeFileSync(globalFile, line('example.com') + '\n');
+            expect(await new TestKnownHosts(userFile, [path.join(directory, 'missing'), globalFile]).lookup(target, ed.blob)).to.deep.equal({ status: 'match' });
+        });
+
+        it('refuses, naming the file and the error, when a file is a directory (EISDIR)', async () => {
+            fs.mkdirSync(userFile, { recursive: true });
+            let failure: unknown;
+            await new TestKnownHosts(userFile).lookup(target, ed.blob).catch(error => { failure = error; });
+            expect(failure).to.be.instanceOf(QaapKnownHostsReadError);
+            expect((failure as Error).message).to.contain(userFile);
+            expect((failure as Error).message).to.contain('EISDIR');
+        });
+
+        it('refuses when the file cannot be read (EACCES), instead of skipping it to the next file', async function (): Promise<void> {
+            if (process.platform === 'win32' || process.getuid?.() === 0) {
+                this.skip();
+            }
+            fs.mkdirSync(path.dirname(userFile), { recursive: true });
+            fs.writeFileSync(userFile, line('example.com') + '\n', { mode: 0o000 });
+            const globalFile = path.join(directory, 'ssh_known_hosts');
+            fs.writeFileSync(globalFile, line('example.com') + '\n');
+            let failure: unknown;
+            await new TestKnownHosts(userFile, [globalFile]).lookup(target, ed.blob).catch(error => { failure = error; });
+            expect(failure).to.be.instanceOf(QaapKnownHostsReadError);
+            expect((failure as Error).message).to.contain('EACCES');
+        });
+    });
+
+    describe('ssh_config options', () => {
+        it('reads HostKeyAlias, UserKnownHostsFile, GlobalKnownHostsFile and StrictHostKeyChecking yes', () => {
+            const options = qaapHostKeyOptionsFromConfig({
+                hostkeyalias: 'prod-alias',
+                userknownhostsfile: '~/.ssh/kh_a "/etc/kh_b"',
+                globalknownhostsfile: '/etc/ssh/global_kh',
+                stricthostkeychecking: 'yes'
+            }, '/home/u');
+            expect(options).to.deep.equal({
+                hostKeyAlias: 'prod-alias',
+                userKnownHostsFiles: ['/home/u/.ssh/kh_a', '/etc/kh_b'],
+                globalKnownHostsFiles: ['/etc/ssh/global_kh'],
+                strictHostKeyChecking: true
+            });
+        });
+
+        it('expands %d, treats none as no file, and ignores a directive with other % tokens', () => {
+            expect(qaapHostKeyOptionsFromConfig({ userknownhostsfile: '%d/.ssh/kh' }, '/home/u').userKnownHostsFiles).to.deep.equal(['/home/u/.ssh/kh']);
+            expect(qaapHostKeyOptionsFromConfig({ userknownhostsfile: 'none' }, '/home/u').userKnownHostsFiles).to.deep.equal([]);
+            expect(qaapHostKeyOptionsFromConfig({ userknownhostsfile: '~/.ssh/kh_%h' }, '/home/u').userKnownHostsFiles).to.equal(undefined);
+        });
+
+        it('only yes is strict; ask, accept-new, no and absent keep the prompt', () => {
+            for (const value of ['ask', 'accept-new', 'no', 'off', undefined]) {
+                expect(qaapHostKeyOptionsFromConfig(value ? { stricthostkeychecking: value } : {}).strictHostKeyChecking, String(value)).to.equal(undefined);
+            }
+            expect(qaapHostKeyOptionsFromConfig({ stricthostkeychecking: 'YES' }).strictHostKeyChecking).to.equal(true);
+        });
+
+        it('looks a host up in, and saves it to, the files the config names', async () => {
+            const custom = path.join(directory, 'custom', 'kh');
+            const globalFile = path.join(directory, 'global_kh');
+            fs.writeFileSync(globalFile, line('example.com') + '\n');
+            const knownHosts = new TestKnownHosts(userFile);
+            const target = { host: 'example.com', port: 22, userKnownHostsFiles: [custom], globalKnownHostsFiles: [globalFile] };
+            expect(await knownHosts.lookup(target, ed.blob)).to.deep.equal({ status: 'match' });
+            await knownHosts.add({ ...target, host: 'other.example.com' }, ed.blob);
+            expect(fs.readFileSync(custom, 'utf8')).to.equal(line('other.example.com') + '\n');
+            expect(fs.existsSync(userFile), 'the default file is untouched').to.equal(false);
+        });
+
+        it('reads the system file at %ProgramData%\\ssh\\ssh_known_hosts on Windows and /etc/ssh/ssh_known_hosts elsewhere', () => {
+            class DefaultFiles extends QaapKnownHosts {
+                files(): string[] {
+                    return this.getGlobalFiles();
+                }
+            }
+            const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+            const programData = process.env.ProgramData;
+            try {
+                Object.defineProperty(process, 'platform', { value: 'win32' });
+                process.env.ProgramData = 'D:\\PD';
+                expect(new DefaultFiles().files()).to.have.length(1);
+                expect(new DefaultFiles().files()[0]).to.match(/D:\\PD.ssh.ssh_known_hosts$/);
+                Object.defineProperty(process, 'platform', { value: 'linux' });
+                expect(new DefaultFiles().files()).to.deep.equal(['/etc/ssh/ssh_known_hosts']);
+            } finally {
+                Object.defineProperty(process, 'platform', platform);
+                if (programData === undefined) {
+                    delete process.env.ProgramData;
+                } else {
+                    process.env.ProgramData = programData;
+                }
+            }
+        });
+
+        it('UserKnownHostsFile none records nothing', async () => {
+            const knownHosts = new TestKnownHosts(userFile);
+            await knownHosts.add({ host: 'example.com', port: 22, userKnownHostsFiles: [] }, ed.blob);
+            expect(fs.existsSync(userFile)).to.equal(false);
+        });
+
+        it('HostKeyAlias replaces the name (and the port) in known_hosts', async () => {
+            const knownHosts = new TestKnownHosts(userFile);
+            const target = { host: '203.0.113.7', port: 2222, hostKeyAlias: 'Prod-Alias' };
+            await knownHosts.add(target, ed.blob);
+            expect(fs.readFileSync(userFile, 'utf8')).to.equal(line('prod-alias') + '\n');
+            expect(await knownHosts.lookup(target, ed.blob)).to.deep.equal({ status: 'match' });
+            expect(await knownHosts.lookup({ host: '203.0.113.7', port: 2222 }, ed.blob)).to.deep.equal({ status: 'unknown' });
         });
     });
 

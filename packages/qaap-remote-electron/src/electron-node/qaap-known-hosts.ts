@@ -34,11 +34,37 @@ export type QaapKnownHostLookup =
     /** The presented key is marked `@revoked`. */
     | { readonly status: 'revoked' };
 
-/** Where a host is looked up: the name the user typed or the config resolved, and the TCP port. */
+/**
+ * Where a host is looked up: the name the user typed or the config resolved, and the TCP port, plus the
+ * `ssh_config` options that change how OpenSSH verifies it (see {@link qaapHostKeyOptionsFromConfig}).
+ */
 export interface QaapSshHostTarget {
     readonly host: string;
     readonly port: number;
+    /** `HostKeyAlias`: the name known_hosts uses for this host instead of `host` (and no port). */
+    readonly hostKeyAlias?: string;
+    /** `UserKnownHostsFile`: where keys are read from and the first one is where they are saved. Empty: `none`. */
+    readonly userKnownHostsFiles?: readonly string[];
+    /** `GlobalKnownHostsFile`: read-only files. */
+    readonly globalKnownHostsFiles?: readonly string[];
+    /** `StrictHostKeyChecking yes`: a host that is not already known is refused, never offered for confirmation. */
+    readonly strictHostKeyChecking?: boolean;
 }
+
+/** `known_hosts` could not be read for a reason other than not existing; the key cannot be checked, so the host is refused. */
+export class QaapKnownHostsReadError extends Error {
+    constructor(readonly file: string, readonly failure: unknown) {
+        const code = (failure as NodeJS.ErrnoException | undefined)?.code;
+        super(`Cannot read ${file}${code ? ` (${code})` : ''}: ${failure instanceof Error ? failure.message : String(failure)}. `
+            + 'The host key cannot be verified, so the connection was refused. Fix the file or its permissions and try again.');
+        this.name = 'QaapKnownHostsReadError';
+    }
+}
+
+/** Key types ssh2 can negotiate for a host key (`SUPPORTED_SERVER_HOST_KEY`, ssh2 1.x). Others, e.g. `sk-ssh-ed25519@openssh.com`, make it throw. */
+const SSH2_SERVER_HOST_KEY_ALGORITHMS: ReadonlySet<string> = new Set([
+    'ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ecdsa-sha2-nistp521', 'rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa', 'ssh-dss'
+]);
 
 /** `SHA256:` fingerprint of an SSH public key blob, the way OpenSSH prints it. */
 export function qaapSshFingerprint(key: Buffer): string {
@@ -57,9 +83,59 @@ export function qaapSshKeyBlobType(key: Buffer): string | undefined {
     return key.subarray(4, 4 + length).toString('latin1');
 }
 
-/** The `ssh2` `serverHostKey` algorithm names that negotiate a host key of the given known_hosts key type. */
+/**
+ * The `ssh2` `serverHostKey` algorithm names that negotiate a host key of the given known_hosts key type.
+ * Types ssh2 does not support (security-key types, certificates) give none: passing one to ssh2 makes it throw
+ * and would block the host altogether.
+ */
 export function qaapSshHostKeyAlgorithms(keyType: string): string[] {
-    return keyType === 'ssh-rsa' ? ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'] : [keyType];
+    const algorithms = keyType === 'ssh-rsa' ? ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'] : [keyType];
+    return algorithms.filter(algorithm => SSH2_SERVER_HOST_KEY_ALGORITHMS.has(algorithm));
+}
+
+/**
+ * The host-key options of a resolved `ssh_config` record (lower-cased keys, as `matchSSHConfigHost` returns it):
+ * `HostKeyAlias`, `UserKnownHostsFile`, `GlobalKnownHostsFile` and `StrictHostKeyChecking`.
+ *
+ * Paths understand `~`, `%d` (home) and `%%`; a directive that uses any other `%` token is ignored (the default
+ * file is used). `StrictHostKeyChecking`: only `yes` is honoured (as does `true`); `no`, `off`, `accept-new` and
+ * `ask` keep the default trust-on-first-use prompt, which is never less strict than OpenSSH for a changed key.
+ */
+export function qaapHostKeyOptionsFromConfig(
+    config: Readonly<Record<string, string | string[]>> | undefined,
+    home: string = os.homedir()
+): Pick<QaapSshHostTarget, 'hostKeyAlias' | 'userKnownHostsFiles' | 'globalKnownHostsFiles' | 'strictHostKeyChecking'> {
+    const scalar = (key: string): string | undefined => {
+        const value = config?.[key];
+        const first = Array.isArray(value) ? value[0] : value;
+        return typeof first === 'string' && first.trim() ? first.trim() : undefined;
+    };
+    const files = (key: string): string[] | undefined => {
+        const value = config?.[key];
+        const raw = (Array.isArray(value) ? value : value === undefined ? [] : [value]).join(' ').trim();
+        if (!raw) {
+            return undefined;
+        }
+        const result: string[] = [];
+        for (const token of raw.split(/\s+/).map(item => item.replace(/^"(.*)"$/, '$1'))) {
+            if (token.toLowerCase() === 'none') {
+                continue;
+            }
+            if (/%[^d%]/.test(token)) {
+                return undefined;
+            }
+            const expanded = token.replace(/%d/g, home).replace(/%%/g, '%');
+            result.push(expanded === '~' ? home : expanded.startsWith('~/') ? path.join(home, expanded.slice(2)) : expanded);
+        }
+        return result;
+    };
+    const strict = scalar('stricthostkeychecking')?.toLowerCase();
+    return {
+        hostKeyAlias: scalar('hostkeyalias'),
+        userKnownHostsFiles: files('userknownhostsfile'),
+        globalKnownHostsFiles: files('globalknownhostsfile'),
+        strictHostKeyChecking: strict === 'yes' || strict === 'true' ? true : undefined
+    };
 }
 
 /**
@@ -76,9 +152,11 @@ export class QaapKnownHosts {
         return path.join(os.homedir(), '.ssh', 'known_hosts');
     }
 
-    /** System-wide files, consulted but never written. */
+    /** System-wide files, consulted but never written (`%ProgramData%/ssh/ssh_known_hosts` on Windows). */
     protected getGlobalFiles(): string[] {
-        return process.platform === 'win32' ? [] : ['/etc/ssh/ssh_known_hosts'];
+        return process.platform === 'win32'
+            ? [path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'ssh', 'ssh_known_hosts')]
+            : ['/etc/ssh/ssh_known_hosts'];
     }
 
     /** Compares the presented key with every matching entry. */
@@ -114,29 +192,42 @@ export class QaapKnownHosts {
         if (!keyType) {
             throw new Error('Cannot record a host key without a key type.');
         }
-        const file = this.getUserFile();
+        const file = (target.userKnownHostsFiles ?? [this.getUserFile()])[0];
+        if (!file) {
+            // `UserKnownHostsFile none`: nowhere to record it.
+            return;
+        }
         await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         let prefix = '';
-        try {
-            const existing = await fs.promises.readFile(file, 'utf8');
-            if (existing.length > 0 && !existing.endsWith('\n')) {
-                prefix = '\n';
-            }
-        } catch {
-            // The file does not exist yet.
+        const existing = await this.readFile(file);
+        if (existing && existing.length > 0 && !existing.endsWith('\n')) {
+            prefix = '\n';
         }
         const line = `${prefix}${QaapKnownHosts.hostField(target)} ${keyType} ${key.toString('base64')}\n`;
         await fs.promises.appendFile(file, line, { encoding: 'utf8', mode: 0o600 });
     }
 
+    /**
+     * The file's text, or `undefined` when it does not exist. Any other failure (permissions, a directory, I/O)
+     * throws: skipping an unreadable file would drop a recorded key (or a revocation) and trust the host anew.
+     */
+    protected async readFile(file: string): Promise<string | undefined> {
+        try {
+            return await fs.promises.readFile(file, 'utf8');
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                return undefined;
+            }
+            throw new QaapKnownHostsReadError(file, error);
+        }
+    }
+
     protected async entriesFor(target: QaapSshHostTarget): Promise<QaapKnownHostEntry[]> {
         const names = QaapKnownHosts.candidateNames(target);
         const entries: QaapKnownHostEntry[] = [];
-        for (const file of [this.getUserFile(), ...this.getGlobalFiles()]) {
-            let content: string;
-            try {
-                content = await fs.promises.readFile(file, 'utf8');
-            } catch {
+        for (const file of [...(target.userKnownHostsFiles ?? [this.getUserFile()]), ...(target.globalKnownHostsFiles ?? this.getGlobalFiles())]) {
+            const content = await this.readFile(file);
+            if (content === undefined) {
                 continue;
             }
             for (const entry of QaapKnownHosts.parse(content, file)) {
@@ -152,8 +243,11 @@ export class QaapKnownHosts {
 
 export namespace QaapKnownHosts {
 
-    /** How OpenSSH writes the host field: the bare name on port 22, `[name]:port` otherwise. */
+    /** How OpenSSH writes the host field: the bare name on port 22, `[name]:port` otherwise; a `HostKeyAlias` as is. */
     export function hostField(target: QaapSshHostTarget): string {
+        if (target.hostKeyAlias) {
+            return target.hostKeyAlias.toLowerCase();
+        }
         const host = normalizeHost(target.host);
         return target.port === 22 ? host : `[${host}]:${target.port}`;
     }

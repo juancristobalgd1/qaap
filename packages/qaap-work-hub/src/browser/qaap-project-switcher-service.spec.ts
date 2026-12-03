@@ -10,6 +10,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
 import { QaapProjectSwitcherService } from './qaap-project-switcher-service';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
@@ -53,6 +54,31 @@ describe('QaapProjectSwitcherService.showProjectPicker', () => {
         const { service, shown } = harness(() => Promise.reject(new Error('offline')), 1000);
         await service.showProjectPicker();
         expect(shown()).to.include('demo');
+    });
+
+    it('offers registered add-project actions (Open SSH server…) and runs the one picked; none in the browser app', async () => {
+        const { service, shown } = harness(async () => [], 1000);
+        await service.showProjectPicker();
+        expect(shown()).to.not.include('Open SSH server…');
+
+        let ran = 0;
+        const registration = qaapAddProjectActions.register({ id: 'test.ssh', label: 'Open SSH server…', iconClass: 'codicon-remote', run: () => { ran++; } });
+        try {
+            const labels: string[] = [];
+            Object.assign(service, {
+                quickInputService: {
+                    showQuickPick: async (items: Array<{ label?: string; run?: () => Promise<void> }>) => {
+                        labels.push(...items.map(item => item.label ?? ''));
+                        return items.find(item => item.label === 'Open SSH server…');
+                    },
+                },
+            });
+            await service.showProjectPicker();
+            expect(labels).to.include('Open SSH server…');
+            expect(ran).to.equal(1);
+        } finally {
+            registration.dispose();
+        }
     });
 
     it('lists the fresh repositories when they arrive in time', async () => {

@@ -9,9 +9,8 @@ import { ContainerModule } from '@theia/core/shared/inversify';
 import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote-ssh-contribution';
 import { QaapRemoteSshPreferenceContribution } from '../common/qaap-remote-ssh-preferences';
 import { QaapRemoteSSHContribution } from './qaap-remote-ssh-contribution';
-import { QaapRemoteServersContribution } from './qaap-remote-servers-contribution';
-import { QaapRemoteServersSection } from './qaap-remote-servers-section';
-import '../../src/electron-browser/style/qaap-remote-servers.css';
+import { QaapRemoteAddProjectContribution } from './qaap-remote-add-project-contribution';
+import { QaapRemoteServerPicker } from './qaap-remote-server-picker';
 
 export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(PreferenceContribution).toConstantValue(QaapRemoteSshPreferenceContribution);
@@ -20,7 +19,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     rebind(RemoteSSHContribution).to(QaapRemoteSSHContribution).inSingletonScope();
     bind(QaapRemoteSSHContribution).toService(RemoteSSHContribution);
 
-    bind(QaapRemoteServersSection).toSelf().inSingletonScope();
-    bind(QaapRemoteServersContribution).toSelf().inSingletonScope();
-    bind(FrontendApplicationContribution).toService(QaapRemoteServersContribution);
+    bind(QaapRemoteServerPicker).toSelf().inSingletonScope();
+    bind(QaapRemoteAddProjectContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapRemoteAddProjectContribution);
 });

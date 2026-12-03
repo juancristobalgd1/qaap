@@ -32,14 +32,20 @@ export namespace QaapRemoteCopyList {
     /** Repository-level helper scripts `findQaapRepositoryFile` resolves from the backend (shipped as `app/scripts/…`). */
     export const SCRIPT_FILES = ['scripts/qaap-guarded-bash.mjs'];
 
-    /** Same exclusions as the desktop installer: specs, type declarations and source maps are never read at run time. */
+    /**
+     * Same exclusions as the desktop installer: specs (`*.spec.js`, `*.slow-spec.js`, `*.ui-spec.js`, `*.spec.cjs`),
+     * type declarations and source maps are never read at run time.
+     */
     export function isRuntimeFile(relativePath: string): boolean {
-        return !/\.spec\.js$/.test(relativePath) && !/\.d\.ts$/.test(relativePath) && !/\.map$/.test(relativePath);
+        return !/\.(slow-|ui-)?spec\.c?js$/.test(relativePath) && !/\.d\.ts$/.test(relativePath) && !/\.map$/.test(relativePath);
     }
 
-    /** Folders never copied: a Qaap package's own `node_modules`, which the desktop installer also leaves out. */
-    export function isIgnoredFolder(name: string): boolean {
-        return name === 'node_modules';
+    /**
+     * Folders never copied: a Qaap package's own `node_modules`, which the desktop installer also leaves out, and
+     * the `test/` folders of `lib` (spec helpers and fixtures). `target` is the POSIX path of the folder in the remote.
+     */
+    export function isIgnoredFolder(name: string, target: string = name): boolean {
+        return name === 'node_modules' || (name === 'test' && /\/lib\//.test(`/${target}`));
     }
 }
 
@@ -47,7 +53,7 @@ export namespace QaapRemoteCopyList {
  * Copies to the remote what the Qaap backend needs next to Theia's own `lib/backend`, `lib/frontend` and
  * `lib/webview`:
  *
- * - `node_modules/@theia/qaap-STAR/package.json`, `lib/**` and `resources/**` (minus `*.spec.js`, `*.d.ts`, `*.map`),
+ * - `node_modules/@theia/qaap-STAR/package.json`, `lib/**` and `resources/**` (minus specs, `*.d.ts`, `*.map` and the `test` folders under `lib`),
  *   which the backend locates with `findQaapPackageFile` (login page, media, system skills, tool-gate hooks,
  *   sandbox helpers). On the remote they sit under `~/.<app>-remote/node_modules/@theia/…`, where the walk-up from
  *   `lib/backend` finds them;
@@ -89,8 +95,10 @@ export class QaapRemoteCopyContribution implements RemoteCopyContribution {
                 if (await this.exists(path.join(packageSource, 'package.json'))) {
                     files.push({ source: path.join(packageSource, 'package.json'), target: path.posix.join(packageTarget, 'package.json') });
                 }
+                // The package directory itself counts as an ancestor, so a link from `lib` back to it is not followed.
+                const packageReal = await fs.promises.realpath(packageSource).catch(() => packageSource);
                 for (const folder of QaapRemoteCopyList.PACKAGE_FOLDERS) {
-                    await this.walk(path.join(packageSource, folder), path.posix.join(packageTarget, folder), files);
+                    await this.walk(path.join(packageSource, folder), path.posix.join(packageTarget, folder), files, new Set([packageReal]));
                 }
             }
         }
@@ -125,25 +133,39 @@ export class QaapRemoteCopyContribution implements RemoteCopyContribution {
         }
     }
 
-    protected async walk(sourceDirectory: string, targetDirectory: string, files: QaapRemoteCopyFile[]): Promise<void> {
+    /**
+     * `ancestors` holds the real path of every directory on the way down: a symlink back to one of them (a package
+     * linked into its own `lib`, say) would otherwise be followed forever.
+     */
+    protected async walk(sourceDirectory: string, targetDirectory: string, files: QaapRemoteCopyFile[], ancestors: Set<string>): Promise<void> {
+        let real: string;
         let entries: fs.Dirent[];
         try {
+            real = await fs.promises.realpath(sourceDirectory);
+            if (ancestors.has(real)) {
+                return;
+            }
             entries = await fs.promises.readdir(sourceDirectory, { withFileTypes: true });
         } catch {
             return;
         }
-        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-            const source = path.join(sourceDirectory, entry.name);
-            const target = path.posix.join(targetDirectory, entry.name);
-            // `Dirent` does not follow symlinks; Qaap packages are symlinked into node_modules in a source checkout.
-            const stat = entry.isSymbolicLink() ? await fs.promises.stat(source).catch(() => undefined) : undefined;
-            if (entry.isDirectory() || stat?.isDirectory()) {
-                if (!QaapRemoteCopyList.isIgnoredFolder(entry.name)) {
-                    await this.walk(source, target, files);
+        ancestors.add(real);
+        try {
+            for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+                const source = path.join(sourceDirectory, entry.name);
+                const target = path.posix.join(targetDirectory, entry.name);
+                // `Dirent` does not follow symlinks; Qaap packages are symlinked into node_modules in a source checkout.
+                const stat = entry.isSymbolicLink() ? await fs.promises.stat(source).catch(() => undefined) : undefined;
+                if (entry.isDirectory() || stat?.isDirectory()) {
+                    if (!QaapRemoteCopyList.isIgnoredFolder(entry.name, target)) {
+                        await this.walk(source, target, files, ancestors);
+                    }
+                } else if ((entry.isFile() || stat?.isFile()) && QaapRemoteCopyList.isRuntimeFile(target)) {
+                    files.push({ source, target });
                 }
-            } else if ((entry.isFile() || stat?.isFile()) && QaapRemoteCopyList.isRuntimeFile(target)) {
-                files.push({ source, target });
             }
+        } finally {
+            ancestors.delete(real);
         }
     }
 

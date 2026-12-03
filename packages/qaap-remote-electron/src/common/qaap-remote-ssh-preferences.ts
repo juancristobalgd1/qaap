@@ -6,7 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { PreferenceContribution, PreferenceSchema } from '@theia/core/lib/common/preferences/preference-schema';
 
-/** Shows the SSH "Servers" section in the Work Hub sidebar of the desktop app. */
+/** Shows "Open SSH server…" in the project picker of the desktop app. */
 export const QAAP_REMOTE_SSH_ENABLED_PREFERENCE = 'qaap.remote.ssh.enabled';
 
 export const QaapRemoteSshPreferenceSchema: PreferenceSchema = {
@@ -16,7 +16,7 @@ export const QaapRemoteSshPreferenceSchema: PreferenceSchema = {
             default: true,
             description: nls.localize(
                 'qaap/remote/ssh/enabled',
-                'List the hosts of your SSH config under Servers in the Work Hub sidebar, with a button that opens each one in a new window. Desktop app only.'
+                'Show "Open SSH server…" in the project picker, which lists the hosts of your SSH config and opens the chosen one in a new window. Desktop app only.'
             )
         }
     }

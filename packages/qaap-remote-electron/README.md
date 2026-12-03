@@ -6,7 +6,7 @@ qaaq.dev (hosted SSH is another package, `qaap-remote`).
 
 How it works: Theia uploads Node.js and the whole backend to the server, starts the backend there and the window then
 talks to that backend through an SSH tunnel (model A in the design). This package changes four things around it and
-adds one UI entry.
+adds one UI entry (in the project picker).
 
 | Upstream behaviour | What this package does | Where |
 |---|---|---|
@@ -14,21 +14,34 @@ adds one UI entry.
 | Starts the remote backend with `--hostname=0.0.0.0` and no authentication | `--hostname=127.0.0.1` (the SSH `direct-tcpip` tunnel only needs loopback); port regex adjusted | `qaap-remote-setup-service.ts` |
 | Copies only `package.json` and `lib/{backend,frontend,webview}` | Also copies the Qaap packages' runtime files | `qaap-remote-copy-contribution.ts`, `qaap-remote-copy-registry.ts` |
 | Fails late (after uploading Node) on a platform without native dependencies | Fails first, with the reason | `qaap-remote-setup-service.ts` |
-| `SSH: Connect to Host…` is a command palette entry | "Servers" section in the Work Hub sidebar | `qaap-remote-servers-*.ts` |
+| `SSH: Connect to Host…` is a command palette entry | **Open SSH server…** in the project picker's "Add" section | `qaap-remote-add-project-contribution.ts`, `qaap-remote-server-picker.ts` |
 
 ## Host key verification
 
 `QaapRemoteSSHConnectionProvider` subclasses Theia's `RemoteSSHConnectionProviderImpl` and passes `ssh2` a `hostVerifier`.
 
-- Known key (in `~/.ssh/known_hosts` or `/etc/ssh/ssh_known_hosts`): connects silently. Plain, `[host]:port`,
-  wildcard, `!negated` and hashed (`|1|`, `HashKnownHosts`) entries are understood; `@revoked` blocks a key.
-- Unknown host: a QuickInput shows `SHA256:…` (what `ssh-keygen -lf` prints) and asks
-  "Are you sure you want to continue connecting?". Yes appends a line to `~/.ssh/known_hosts` (creating `~/.ssh` 0700 and the
-  file 0600). No (or Escape) cancels.
-- Known host, new key type: asked again, naming the key types already known. The handshake prefers the key types already
-  recorded, so a server offering several key types is checked against the one the user trusted.
+- Known key (in `~/.ssh/known_hosts` or the system file: `/etc/ssh/ssh_known_hosts`, `%ProgramData%\ssh\ssh_known_hosts` on Windows):
+  connects silently. Plain, `[host]:port`, wildcard, `!negated` and hashed (`|1|`, `HashKnownHosts`) entries are understood;
+  `@revoked` blocks a key.
+- Unknown host: an input box shows the `SHA256:…` fingerprint (what `ssh-keygen -lf` prints) and asks
+  "Are you sure you want to continue connecting?". As in OpenSSH, nothing trusts by default: the user must **type `yes`** or paste the
+  fingerprint; Enter on an empty box, `no`, Escape or anything else cancels. `yes` appends a line to `~/.ssh/known_hosts`
+  (creating `~/.ssh` 0700 and the file 0600).
+- Known host, new key type: asked again with an explicit man-in-the-middle warning, naming the key types already known. The handshake
+  prefers the key types already recorded (only those ssh2 can negotiate: a `sk-ssh-ed25519@openssh.com` line is ignored for that purpose,
+  it does not block the host), so a server offering several key types is checked against the one the user trusted.
 - **Changed key: refused**, with an OpenSSH-style warning naming both fingerprints. There is no "accept anyway":
   remove the old line with `ssh-keygen -R <host>` and connect again.
+- **Fail closed:** a `known_hosts` file that exists but cannot be read (EACCES, EISDIR, EIO…) refuses the connection with a message that
+  names the file; only a missing file (ENOENT) counts as empty.
+- Timing: ssh2's 20 s `readyTimeout` would also run while the user reads the question, so it is disabled and replaced by an own 20 s
+  timer for the TCP/handshake/authentication phases that pauses during the question (which has its own 5-minute limit). If the
+  connection closes, fails or times out while the question is open, the question is cancelled and nothing is written to `known_hosts`.
+- `ssh_config` options honoured for the check: `UserKnownHostsFile` (read; the first file receives new keys; `none` records nothing),
+  `GlobalKnownHostsFile`, `HostKeyAlias` and `StrictHostKeyChecking yes` (an unknown host or a new key type is refused without asking).
+  Paths understand `~`, `%d` and `%%`; a directive using any other `%` token is ignored (the default file is used).
+  Not implemented: `StrictHostKeyChecking accept-new`/`no` (they keep the prompt, which is never laxer than OpenSSH for a changed key),
+  `CheckHostIP`, `VerifyHostKeyDNS`, `@cert-authority` lines, and `known_hosts2`.
 
 The provider is rebound in a `ConnectionContainerModule` of this package (`qaapRemoteConnectionModule`): upstream binds
 `RemoteSSHConnectionProviderImpl` per frontend connection (it needs that connection's QuickInput), and Theia's own
@@ -41,8 +54,10 @@ The provider is rebound in a `ConnectionContainerModule` of this package (`qaapR
 `QaapRemoteCopyContribution` adds, next to Theia's `package.json` and `lib/{backend,frontend,webview}`:
 
 1. `node_modules/@theia/qaap-*/package.json`
-2. `node_modules/@theia/qaap-*/lib/**` and `node_modules/@theia/qaap-*/resources/**`, minus `*.spec.js`, `*.d.ts`, `*.map` and
-   a package's own `node_modules/` (the same selection as `files:` in `examples/electron/electron-builder.yml`; keep them in sync)
+2. `node_modules/@theia/qaap-*/lib/**` and `node_modules/@theia/qaap-*/resources/**`, minus specs (`*.spec.js`, `*.slow-spec.js`, `*.ui-spec.js`,
+   `*.spec.cjs`), `*.d.ts`, `*.map`, a package's own `node_modules/` and the `test/` folders under `lib/` (the installer's `files:` in
+   `examples/electron/electron-builder.yml` is the base; this list is a subset of it, keep them in step). Symlinks are followed, but a link
+   back to a directory the walk is already inside of (including the package itself) is not, so a loop cannot hang the copy
 3. `scripts/qaap-guarded-bash.mjs` (resolved at run time by `findQaapRepositoryFile`)
 
 These are what `findQaapPackageFile` / `findQaapRepositoryFile` look up on the backend (login page, media, system skills,
@@ -84,24 +99,28 @@ Proposal to unblock arm64 (and to own the asset instead of depending on Theia's 
    `https://github.com/juancristobalgd1/qaap/releases/download/desktop-v<app version>/…` and drop the platform check.
    The app version (`applicationPackage.pck.version`) differs from `THEIA_VERSION`, so Theia's URL builder cannot be reused as is.
 
-## "Servers" section in the Work Hub (desktop)
+## "Open SSH server…" in the project picker (desktop)
 
-Lists the hosts of the SSH config file (`remote.ssh.configFile`, `~/.ssh/config` by default; `Host *` and patterns are skipped)
-with a **Connect** button that runs Theia's connect flow for that host (host key check, setup, then a **new window**
-through `windowService.openNewDefaultWindow`). With no hosts, a `q-empty` block offers `SSH: Connect to Host…`
-(Theia's command `remote.ssh.connect`). Authentication is what OpenSSH would use: the user's config, `ssh-agent` and local keys.
+The project picker (the "Project <name>" popover of the composer, with Project / Branch / Run in tabs) has an **Add** section:
+New local project, Open local project, New GitHub repository, Add repository. In the desktop app this package adds **Open SSH server…**
+(codicon `remote`) there. It opens a QuickPick with the hosts of the SSH config file (`remote.ssh.configFile`, `~/.ssh/config` by
+default; `Host *` and patterns are skipped; alias plus `user@hostname` as description) and a last **Other host…** that runs Theia's own
+`SSH: Connect to Host…` (command `remote.ssh.connect`). Choosing a host runs Theia's connect flow for it (host key check, setup, then a
+**new window**), with a progress entry while it connects; failures are notifications. Authentication is what OpenSSH would use: the
+user's config, `ssh-agent` and local keys.
 
-- Preference `qaap.remote.ssh.enabled` (default `true`); off hides the section. Only loaded in Electron
-  (`frontendElectron` / `backendElectron`).
-- Why not call `remote.ssh.connect` for each row: that command always prompts for the host and takes no arguments, so rows use
-  `QaapRemoteSSHContribution.connectToConfigHostEntry` (a subclass of Theia's `RemoteSSHContribution`, rebound), which calls
-  the same `sendSSHConnect` / `openRemote`.
-- Layering: `qaap-work-hub` cannot depend on this package. The contract lives in `qaap-shared-core`
-  (`QaapWorkHubSidebarSection`, `qaapWorkHubSidebarSections` registry); the Work Hub sidebar renders whatever is registered
-  below the task list (`mobile-work-hub-sidebar-sections-host.ts`), and this package registers `QaapRemoteServersSection`
-  on start. The registry is a module-level instance because the sidebar is a plain DOM class created outside the DI container.
-- Styling: `q-space-*` / `q-text-*` tokens, `q-empty` and `q-skeleton` primitives, `theia-mobile-tasks-inbox-section-label`
-  for the heading (`style/qaap-remote-servers.css`). Strings use `nls.localize` in English.
+- Preference `qaap.remote.ssh.enabled` (default `true`); off removes the entry (it is registered and unregistered as the preference changes).
+  Only loaded in Electron (`frontendElectron` / `backendElectron`), so the browser app has no entry and no extra DOM.
+- Why not call `remote.ssh.connect` for each host: that command always prompts for the host and takes no arguments, so a chosen host uses
+  `QaapRemoteSSHContribution.connectToConfigHostEntry` (a subclass of Theia's `RemoteSSHContribution`, rebound), which calls the same
+  `sendSSHConnect` / `openRemote`.
+- Layering: `qaap-composer` and `qaap-work-hub` cannot depend on this package. The contract lives in `qaap-shared-core`
+  (`QaapAddProjectAction`: id, label, optional description, `iconClass`, optional `order`, `run()`; registry `qaapAddProjectActions`).
+  `QaapRemoteAddProjectContribution` registers the action on start. The registry is a module-level instance because those menus are
+  plain DOM classes created outside the DI container. Every "add a project" menu reads it: the composer's project picker
+  (`mobile-projects-sticky-composer-workspace-ui.ts`), the project switcher QuickPick (`qaap-project-switcher-service.ts`), the Work Hub
+  sidebar `+` menu (`mobile-projects-sessions-sidebar-ui-streaming.ts`) and the footer of the "Add repository" dialog
+  (`mobile-open-repository-dialog.ts`).
 
 ## How the desktop app loads it
 
@@ -113,21 +132,27 @@ No file under upstream packages or `examples/` changed.
 ## Tests
 
 ```
-npx tsc -b packages/qaap-remote-electron packages/qaap-work-hub
+npx tsc -b packages/qaap-remote-electron packages/qaap-composer packages/qaap-work-hub
 npx mocha --config configs/mocharc.yml \
-  packages/qaap-remote-electron/lib/*/*.spec.js \
-  packages/qaap-shared-core/lib/browser/qaap-work-hub-sidebar-sections.spec.js \
-  packages/qaap-work-hub/lib/browser/mobile-work-hub-sidebar-sections-host.spec.js
+  'packages/qaap-remote-electron/lib/**/*.spec.js' \
+  packages/qaap-shared-core/lib/browser/qaap-add-project-actions.spec.js \
+  packages/qaap-composer/lib/browser/mobile-projects-sticky-composer-workspace-ui.spec.js \
+  packages/qaap-work-hub/lib/browser/qaap-project-switcher-service.spec.js \
+  packages/qaap-work-hub/lib/browser/mobile-projects-sessions-sidebar-head-popover.spec.js
 ```
 
 - `qaap-remote-ssh-connection-provider.spec.ts` runs the real provider against an in-process `ssh2` server: unknown host asks with
-  the fingerprint, trusting records the key, known key is silent, declining and a changed key refuse (a changed key is never offered for confirmation).
+  the fingerprint, only `yes`/the fingerprint trust and record the key, known key is silent, a changed key refuses (never offered for
+  confirmation), a slow answer does not hit the handshake timeout, an unanswered or dropped connection cancels the question and records
+  nothing, `ssh_config` host-key options apply.
 - `qaap-known-hosts.spec.ts` / `qaap-host-key-verifier.spec.ts`: parser, matching, lookup, verdicts. The `known_hosts` lines and the
   fingerprint were also cross-checked with OpenSSH's `ssh-keygen -F/-l` (plain and `-H` hashed).
 - `qaap-remote-setup-service.spec.ts`: start arguments (`--hostname=127.0.0.1`), port regex, platform check.
 - `qaap-remote-copy-*.spec.ts`: file selection (installed app and source checkout) and the real `RemoteCopyService` tarball.
 - `qaap-remote-electron-backend-module.spec.ts`: Theia's module plus this one in an Inversify container (rebinds, order, per-connection provider).
-- `qaap-ssh-config-hosts.spec.ts`, `qaap-remote-servers-section.spec.ts` (jsdom): the Servers section.
+- `qaap-ssh-config-hosts.spec.ts`, `qaap-remote-server-picker.spec.ts`, `qaap-remote-add-project-contribution.spec.ts`: the host list, the
+  QuickPick (hosts, "Other host…", connect with progress) and the registration (preference-gated). The menus' own specs check that they
+  show a registered action and nothing when none is registered.
 
 ## E2E recipe (not run when this was written: the Docker daemon was off)
 
@@ -167,7 +192,7 @@ printf 'Host qaap-e2e\n  HostName 127.0.0.1\n  Port 2223\n  User qaap\n  Identit
 Then run the desktop app from source (`cd examples/electron && npm run start`, after `npm run build:browser`-equivalent
 electron build) and check, in this order:
 
-1. Work Hub sidebar → **Servers** lists `qaap-e2e`; Connect → fingerprint prompt → trust → progress "Installing application on remote…" → new window.
+1. Project picker → Add → **Open SSH server…** lists `qaap-e2e`; choose it → fingerprint prompt (type `yes`) → progress "Installing application on remote…" → new window.
 2. On the server: `docker exec qaap-ubuntu-sshd ss -ltnp | grep node` shows `127.0.0.1:<port>` and **not** `0.0.0.0:<port>`.
 3. `docker exec qaap-ubuntu-sshd find /home/qaap/.*-remote/node_modules/@theia -maxdepth 1 -name 'qaap-*'` lists the Qaap packages.
 4. In the remote window: open `/home/qaap`, open a terminal (node-pty), edit a file and see the explorer update (file watcher), search in files (ripgrep).

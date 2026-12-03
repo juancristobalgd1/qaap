@@ -87,6 +87,47 @@ describe('qaap remote copy contribution', () => {
             ]);
         });
 
+        it('leaves out slow/ui specs, .spec.cjs and the test/ folders of lib, but keeps a test folder elsewhere', async () => {
+            const pkg = path.join(project, 'node_modules/@theia/qaap-adapters');
+            write(path.join(pkg, 'package.json'));
+            write(path.join(pkg, 'lib/a.js'));
+            write(path.join(pkg, 'lib/a.slow-spec.js'));
+            write(path.join(pkg, 'lib/a.ui-spec.js'));
+            write(path.join(pkg, 'lib/a.spec.cjs'));
+            write(path.join(pkg, 'lib/browser/test/qaap-jsdom-suite.js'));
+            write(path.join(pkg, 'lib/node/test/fixtures/data.json'));
+            write(path.join(pkg, 'resources/test/keep.json'));
+            expect(await targets()).to.deep.equal([
+                'node_modules/@theia/qaap-adapters/package.json',
+                'node_modules/@theia/qaap-adapters/lib/a.js',
+                'node_modules/@theia/qaap-adapters/resources/test/keep.json'
+            ]);
+        });
+
+        it('does not loop on a symlink that points back to a directory it is inside of', async () => {
+            const pkg = path.join(project, 'node_modules/@theia/qaap-adapters');
+            write(path.join(pkg, 'package.json'));
+            write(path.join(pkg, 'lib/a.js'));
+            fs.symlinkSync(path.join(pkg, 'lib'), path.join(pkg, 'lib/self'), 'dir');
+            fs.symlinkSync(pkg, path.join(pkg, 'lib/up'), 'dir');
+            expect(await targets()).to.deep.equal([
+                'node_modules/@theia/qaap-adapters/package.json',
+                'node_modules/@theia/qaap-adapters/lib/a.js'
+            ]);
+        });
+
+        it('still copies a directory that is linked from two places (a link is not a loop)', async () => {
+            const pkg = path.join(project, 'node_modules/@theia/qaap-adapters');
+            write(path.join(pkg, 'package.json'));
+            write(path.join(pkg, 'lib/shared/b.js'));
+            fs.symlinkSync(path.join(pkg, 'lib/shared'), path.join(pkg, 'lib/alias'), 'dir');
+            expect(await targets()).to.deep.equal([
+                'node_modules/@theia/qaap-adapters/package.json',
+                'node_modules/@theia/qaap-adapters/lib/alias/b.js',
+                'node_modules/@theia/qaap-adapters/lib/shared/b.js'
+            ]);
+        });
+
         it('ships the guarded-bash script beside the application', async () => {
             write(path.join(project, 'node_modules/@theia/qaap-adapters/package.json'));
             write(path.join(project, 'scripts/qaap-guarded-bash.mjs'));
@@ -158,5 +199,10 @@ describe('qaap remote copy contribution', () => {
         expect(QaapRemoteCopyList.isRuntimeFile('lib/a.spec.js')).to.equal(false);
         expect(QaapRemoteCopyList.isRuntimeFile('lib/a.d.ts')).to.equal(false);
         expect(QaapRemoteCopyList.isRuntimeFile('lib/a.js.map')).to.equal(false);
+        expect(QaapRemoteCopyList.isRuntimeFile('lib/a.slow-spec.js')).to.equal(false);
+        expect(QaapRemoteCopyList.isRuntimeFile('lib/a.ui-spec.js')).to.equal(false);
+        expect(QaapRemoteCopyList.isRuntimeFile('lib/a.spec.cjs')).to.equal(false);
+        expect(QaapRemoteCopyList.isIgnoredFolder('test', 'node_modules/@theia/qaap-x/lib/browser/test')).to.equal(true);
+        expect(QaapRemoteCopyList.isIgnoredFolder('test', 'node_modules/@theia/qaap-x/resources/test')).to.equal(false);
     });
 });

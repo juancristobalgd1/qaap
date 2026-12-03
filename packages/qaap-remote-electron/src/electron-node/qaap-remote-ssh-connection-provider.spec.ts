@@ -9,6 +9,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import * as ssh2 from 'ssh2';
+import { CancellationToken } from '@theia/core/lib/common/cancellation';
 import { QaapHostKeyVerifier } from './qaap-host-key-verifier';
 import { QaapKnownHosts, qaapSshFingerprint } from './qaap-known-hosts';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
@@ -28,17 +29,19 @@ class TestKnownHosts extends QaapKnownHosts {
 
 /** What the provider shows the user; lets a spec script the answers. */
 interface UiLog {
-    picks: Array<{ title?: string; placeholder?: string; items: Array<{ id?: string; label: string; description?: string }> }>;
+    inputs: Array<{ title?: string; prompt?: string; placeHolder?: string; validate?: (value: string) => Promise<unknown> | undefined }>;
     errors: string[];
 }
 
 /** An in-process SSH server (real protocol, real handshake) that accepts any client and answers `echo hello`. */
 class TestSshServer {
     protected server: ssh2.Server;
+    protected readonly clients: ssh2.Connection[] = [];
     port = 0;
 
     constructor(readonly hostKey: QaapTestSshKey) {
         this.server = new ssh2.Server({ hostKeys: [hostKey.privatePem] }, client => {
+            this.clients.push(client);
             client.on('error', () => undefined);
             client.on('authentication', ctx => ctx.accept());
             client.on('ready', () => {
@@ -60,7 +63,13 @@ class TestSshServer {
         this.port = (this.server.address() as net.AddressInfo).port;
     }
 
+    /** Drops every connection, as a network failure would. */
+    dropConnections(): void {
+        this.clients.forEach(client => client.end());
+    }
+
     async close(): Promise<void> {
+        this.dropConnections();
         await new Promise<void>(resolve => this.server.close(() => resolve()));
     }
 }
@@ -70,7 +79,9 @@ describe('qaap remote ssh connection provider (host key verification, against a 
     let directory: string;
     let userFile: string;
     let ui: UiLog;
-    let trust: boolean;
+    /** The answer typed at the host-key question; a function so a spec can delay it or never answer. */
+    let answer: (token: CancellationToken | undefined) => Promise<string | undefined>;
+    let tokenCancelled: boolean;
     let server: TestSshServer | undefined;
     const hostKey = generateQaapTestSshKey('ed25519');
     const otherKey = generateQaapTestSshKey('ed25519');
@@ -87,9 +98,10 @@ describe('qaap remote ssh connection provider (host key verification, against a 
             identityFileCollector: { gatherIdentityFiles: async () => [] },
             logger: { info: () => undefined },
             quickInputService: {
-                showQuickPick: async (items: UiLog['picks'][number]['items'], options: { title?: string; placeholder?: string }) => {
-                    ui.picks.push({ title: options.title, placeholder: options.placeholder, items });
-                    return trust ? items.find(item => item.id === 'trust') : items.find(item => item.id === 'cancel');
+                input: async (options: UiLog['inputs'][number] & { validateInput?: UiLog['inputs'][number]['validate'] }, token?: CancellationToken) => {
+                    ui.inputs.push({ title: options.title, prompt: options.prompt, placeHolder: options.placeHolder, validate: options.validateInput });
+                    token?.onCancellationRequested(() => { tokenCancelled = true; });
+                    return answer(token);
                 }
             },
             messageService: { error: (message: string) => { ui.errors.push(message); } }
@@ -111,8 +123,9 @@ describe('qaap remote ssh connection provider (host key verification, against a 
     beforeEach(() => {
         directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-ssh-provider-'));
         userFile = path.join(directory, 'known_hosts');
-        ui = { picks: [], errors: [] };
-        trust = true;
+        ui = { inputs: [], errors: [] };
+        tokenCancelled = false;
+        answer = async () => 'yes';
     });
 
     afterEach(async () => {
@@ -121,18 +134,164 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         fs.rmSync(directory, { recursive: true, force: true });
     });
 
-    it('asks about an unknown host with its SHA256 fingerprint, connects when trusted and records the key', async () => {
+    it('asks about an unknown host with its SHA256 fingerprint, connects when "yes" is typed and records the key', async () => {
         const { port } = await startServer(hostKey);
         const connection = await connect(createProvider(), port);
         connection.dispose();
 
-        expect(ui.picks).to.have.length(1);
-        expect(ui.picks[0].title).to.equal('Are you sure you want to continue connecting?');
-        const fingerprint = qaapSshFingerprint(hostKey.blob);
-        expect(ui.picks[0].items.find(item => item.id === 'trust')?.description).to.contain(fingerprint);
-        expect(ui.picks[0].placeholder).to.contain(`127.0.0.1:${port}`);
+        expect(ui.inputs).to.have.length(1);
+        expect(ui.inputs[0].title).to.equal('Are you sure you want to continue connecting?');
+        expect(ui.inputs[0].prompt).to.contain(qaapSshFingerprint(hostKey.blob));
+        expect(ui.inputs[0].prompt).to.contain(`127.0.0.1:${port}`);
+        expect(ui.inputs[0].prompt).to.contain('Type "yes"');
         const saved = fs.readFileSync(userFile, 'utf8');
         expect(saved).to.equal(`[127.0.0.1]:${port} ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
+    });
+
+    it('trusts the fingerprint pasted as the answer, with or without its SHA256: prefix', async () => {
+        const { port } = await startServer(hostKey);
+        answer = async () => qaapSshFingerprint(hostKey.blob).replace('SHA256:', '');
+        (await connect(createProvider(), port)).dispose();
+        expect(fs.existsSync(userFile)).to.equal(true);
+    });
+
+    for (const refused of [undefined, '', 'no', 'y', 'ok', 'yes please', 'SHA256:nope']) {
+        it(`does not trust on ${JSON.stringify(refused)} (Enter on an empty box, Escape or anything but yes/the fingerprint)`, async () => {
+            answer = async () => refused;
+            const { port } = await startServer(hostKey);
+            let failure: Error | undefined;
+            try {
+                (await connect(createProvider(), port)).dispose();
+            } catch (error) {
+                failure = error as Error;
+            }
+            expect(failure?.message).to.contain('was not trusted');
+            expect(fs.existsSync(userFile)).to.equal(false);
+        });
+    }
+
+    it('only lets yes, no or the fingerprint through the input validation', async () => {
+        const { port } = await startServer(hostKey);
+        (await connect(createProvider(), port)).dispose();
+        const validate = ui.inputs[0].validate!;
+        expect(await validate('yes')).to.equal(undefined);
+        expect(await validate(' YES ')).to.equal(undefined);
+        expect(await validate('no')).to.equal(undefined);
+        expect(await validate(qaapSshFingerprint(hostKey.blob))).to.equal(undefined);
+        expect(await validate('')).to.be.a('string');
+        expect(await validate('maybe')).to.be.a('string');
+    });
+
+    it('warns explicitly about a man-in-the-middle when the host is known with another key type', async () => {
+        const { port } = await startServer(hostKey);
+        const rsa = generateQaapTestSshKey('rsa');
+        fs.writeFileSync(userFile, `[127.0.0.1]:${port} ${rsa.keyType} ${rsa.blob.toString('base64')}\n`);
+        (await connect(createProvider(), port)).dispose();
+        expect(ui.inputs[0].prompt).to.contain('WARNING');
+        expect(ui.inputs[0].prompt).to.contain('man-in-the-middle');
+        expect(ui.inputs[0].prompt).to.contain('ssh-rsa');
+    });
+
+    it('does not cut the connection while the user takes longer than the handshake timeout to answer', async () => {
+        const { port } = await startServer(hostKey);
+        const provider = createProvider() as unknown as { handshakeTimeoutMs: number };
+        provider.handshakeTimeoutMs = 150;
+        answer = () => new Promise(resolve => setTimeout(() => resolve('yes'), 500));
+        (await connect(provider as unknown as QaapRemoteSSHConnectionProvider, port)).dispose();
+        expect(fs.existsSync(userFile)).to.equal(true);
+    });
+
+    it('gives up, closes the question and records nothing when it is never answered', async () => {
+        const { port } = await startServer(hostKey);
+        const provider = createProvider() as unknown as { hostKeyConfirmationTimeoutMs: number };
+        provider.hostKeyConfirmationTimeoutMs = 150;
+        answer = token => new Promise(resolve => token?.onCancellationRequested(() => resolve(undefined)));
+        let failure: Error | undefined;
+        try {
+            (await connect(provider as unknown as QaapRemoteSSHConnectionProvider, port)).dispose();
+        } catch (error) {
+            failure = error as Error;
+        }
+        expect(failure?.message).to.contain('Timed out waiting for the host key');
+        expect(tokenCancelled).to.equal(true);
+        expect(fs.existsSync(userFile)).to.equal(false);
+    });
+
+    it('closes the question and records nothing when the connection drops while it is open', async () => {
+        const started = await startServer(hostKey);
+        let resolveAnswer: (value: string) => void = () => undefined;
+        answer = token => {
+            token?.onCancellationRequested(() => undefined);
+            return new Promise(resolve => { resolveAnswer = resolve; });
+        };
+        const attempt = connect(createProvider(), started.port).then(() => undefined, error => error as Error);
+        while (ui.inputs.length === 0) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+        started.dropConnections();
+        const failure = await attempt;
+        expect(failure, 'the attempt fails').to.be.instanceOf(Error);
+        expect(tokenCancelled, 'the open question is cancelled').to.equal(true);
+        // The user answers "yes" to a question nobody can see any more: nothing is trusted.
+        resolveAnswer('yes');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(fs.existsSync(userFile)).to.equal(false);
+    });
+
+    it('still connects when known_hosts has a key type ssh2 cannot negotiate (it must not block the host)', async () => {
+        const { port } = await startServer(hostKey);
+        // sk-ssh-ed25519@openssh.com: key type, 32-byte key, application string.
+        const field = (value: Buffer): Buffer => Buffer.concat([Buffer.from([0, 0, 0, value.length]), value]);
+        const blob = Buffer.concat([field(Buffer.from('sk-ssh-ed25519@openssh.com')), field(Buffer.alloc(32, 7)), field(Buffer.from('ssh:'))]);
+        fs.writeFileSync(userFile, `[127.0.0.1]:${port} sk-ssh-ed25519@openssh.com ${blob.toString('base64')}\n`);
+        const provider = createProvider();
+        const algorithms = await (provider as unknown as {
+            getAlgorithms(target: { host: string; port: number }, compress: boolean): Promise<ssh2.Algorithms>;
+        }).getAlgorithms({ host: '127.0.0.1', port }, false);
+        expect(algorithms.serverHostKey).to.equal(undefined);
+        (await connect(provider, port)).dispose();
+    });
+
+    it('connects again with ssh2\'s defaults when ssh2 rejects the preferred host key list', () => {
+        const calls: Array<ssh2.ConnectConfig> = [];
+        const client = {
+            connect: (config: ssh2.ConnectConfig) => {
+                calls.push(config);
+                if (calls.length === 1) {
+                    throw new Error('Unsupported algorithm');
+                }
+            }
+        };
+        (createProvider() as unknown as { connectClient(c: unknown, config: ssh2.ConnectConfig): void }).connectClient(client, {
+            host: 'h', algorithms: { compress: ['zlib'], serverHostKey: { prepend: ['ssh-ed25519'] } as never }
+        });
+        expect(calls).to.have.length(2);
+        expect(calls[1].algorithms).to.deep.equal({ compress: ['zlib'] });
+    });
+
+    it('hands the host-key options of ssh_config to the check (StrictHostKeyChecking yes refuses an unknown host without asking)', async () => {
+        const { port } = await startServer(hostKey);
+        const file = path.join(directory, 'config');
+        fs.writeFileSync(file, `Host strict-box\n  HostName 127.0.0.1\n  Port ${port}\n  StrictHostKeyChecking yes\n`);
+        let failure: Error | undefined;
+        try {
+            (await createProvider().establishSSHConnection('strict-box', 'tester', file)).dispose();
+        } catch (error) {
+            failure = error as Error;
+        }
+        expect(failure?.message).to.contain('StrictHostKeyChecking');
+        expect(ui.inputs).to.have.length(0);
+    });
+
+    it('verifies against UserKnownHostsFile and HostKeyAlias from ssh_config', async () => {
+        const { port } = await startServer(hostKey);
+        const custom = path.join(directory, 'custom_known_hosts');
+        fs.writeFileSync(custom, `prod-alias ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
+        const file = path.join(directory, 'config');
+        fs.writeFileSync(file, `Host aliased\n  HostName 127.0.0.1\n  Port ${port}\n  HostKeyAlias prod-alias\n  UserKnownHostsFile ${custom}\n`);
+        (await createProvider().establishSSHConnection('aliased', 'tester', file)).dispose();
+        expect(ui.inputs, 'known by its alias in the custom file: no question').to.have.length(0);
+        expect(fs.existsSync(userFile)).to.equal(false);
     });
 
     it('connects without asking once the key is known', async () => {
@@ -140,21 +299,8 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         fs.writeFileSync(userFile, `[127.0.0.1]:${port} ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
         const connection = await connect(createProvider(), port);
         connection.dispose();
-        expect(ui.picks).to.have.length(0);
+        expect(ui.inputs).to.have.length(0);
         expect(ui.errors).to.have.length(0);
-    });
-
-    it('does not connect and records nothing when the user declines the fingerprint', async () => {
-        trust = false;
-        const { port } = await startServer(hostKey);
-        let failure: Error | undefined;
-        try {
-            (await connect(createProvider(), port)).dispose();
-        } catch (error) {
-            failure = error as Error;
-        }
-        expect(failure?.message).to.contain('was not trusted');
-        expect(fs.existsSync(userFile)).to.equal(false);
     });
 
     it('rejects a server whose key differs from known_hosts, with a warning and no way to accept it', async () => {
@@ -169,7 +315,7 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         }
         expect(failure?.message).to.contain('REMOTE HOST IDENTIFICATION HAS CHANGED');
         expect(failure?.message).to.contain(qaapSshFingerprint(otherKey.blob));
-        expect(ui.picks, 'a changed key must not even be offered for confirmation').to.have.length(0);
+        expect(ui.inputs, 'a changed key must not even be offered for confirmation').to.have.length(0);
         expect(ui.errors).to.have.length(1);
         expect(ui.errors[0]).to.contain('REMOTE HOST IDENTIFICATION HAS CHANGED');
         expect(ui.errors[0]).to.contain(qaapSshFingerprint(hostKey.blob));

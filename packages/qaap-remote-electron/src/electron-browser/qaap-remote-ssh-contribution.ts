@@ -9,14 +9,14 @@ import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote
 import { QaapSshConfigHost } from '../common/qaap-ssh-config-hosts';
 
 /**
- * Theia's `SSH: Connect to Host…` always asks for the host. The Work Hub "Servers" section already knows which
- * host the user picked, so it connects to it directly, through the same `sendSSHConnect` / `openRemote` path as
+ * Theia's `SSH: Connect to Host…` always asks for the host. The "Open SSH server…" picker already knows which
+ * host the user chose, so it connects to it directly, through the same `sendSSHConnect` / `openRemote` path as
  * the command (host-key check, setup and window handling included).
  */
 @injectable()
 export class QaapRemoteSSHContribution extends RemoteSSHContribution {
 
-    /** The id of Theia's own `SSH: Connect to Host…` command, which the Servers section offers when no host is configured. */
+    /** The id of Theia's own `SSH: Connect to Host…` command, which the picker offers as "Other host…". */
     static readonly CONNECT_COMMAND_ID = 'remote.ssh.connect';
 
     /** Connects to a host of the SSH config and opens it in a new window; failures are reported as notifications. */

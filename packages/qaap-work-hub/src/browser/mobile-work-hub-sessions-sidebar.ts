@@ -23,8 +23,6 @@ import { ensurePullRequestsSurfaceCss } from './ensure-pull-requests-surface-css
 import { TASK_TITLE_OVERFLOW_CLASS } from './mobile-projects-task-title-marquee';
 import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
 import { UsageDialog } from './usage-dialog';
-import { qaapWorkHubSidebarSections } from '@theia/qaap-shared-core/lib/browser/qaap-work-hub-sidebar-sections';
-import { MobileWorkHubSidebarSectionsHost } from './mobile-work-hub-sidebar-sections-host';
 
 export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-sessions-sidebar-open';
 
@@ -177,7 +175,6 @@ export class MobileWorkHubSessionsSidebar {
     protected backendUpdatePolling = false;
     protected readonly scrollHost: HTMLElement;
     protected readonly listHost: HTMLElement;
-    protected readonly extraSections: MobileWorkHubSidebarSectionsHost;
     protected settingsOptions: MobileWorkHubSettingsSidebarOptions | undefined;
     protected readonly resizeHandle: HTMLElement;
     /** rAF-throttled: `updateProjectsHeading` measures every group, so run it at most once per frame. */
@@ -462,9 +459,7 @@ export class MobileWorkHubSessionsSidebar {
         this.scrollHost.addEventListener('touchcancel', this.onListTouchEnd, { capture: true, passive: true });
         this.listHost = document.createElement('div');
         this.listHost.className = 'theia-mobile-work-hub-sessions-sidebar-list';
-        // Blocks other packages register (e.g. the desktop "Servers" section) follow the task list.
-        this.extraSections = new MobileWorkHubSidebarSectionsHost(qaapWorkHubSidebarSections);
-        this.scrollHost.append(this.listHost, this.extraSections.element);
+        this.scrollHost.append(this.listHost);
         // Re-evaluate the bottom fade when the list re-renders or the sidebar resizes.
         const fadeObserverCtor = this.scrollHost.ownerDocument.defaultView?.ResizeObserver;
         if (fadeObserverCtor) {

@@ -1,7 +1,7 @@
 {
   "name": "@theia/qaap-remote-electron",
   "version": "1.73.0",
-  "description": "Qaap desktop Remote-SSH: hardens Theia's SSH remote (host-key verification, loopback-only remote backend, Qaap files copied to the remote) and adds a Servers section to the Work Hub sidebar",
+  "description": "Qaap desktop Remote-SSH: hardens Theia's SSH remote (host-key verification, loopback-only remote backend, Qaap files copied to the remote) and adds \"Open SSH server…\" to the project picker",
   "dependencies": {
     "@theia/core": "1.73.0",
     "@theia/qaap-shared-core": "1.73.0",

@@ -11,8 +11,6 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { Emitter } from '@theia/core/lib/common/event';
-import { Disposable } from '@theia/core/lib/common/disposable';
-import { qaapWorkHubSidebarSections } from '@theia/qaap-shared-core/lib/browser/qaap-work-hub-sidebar-sections';
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import {
     MobileWorkHubSessionsSidebar,
@@ -76,34 +74,6 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         markSessionsSidebarDismissHintSeen();
         expect(storage.get(QAAP_SESSIONS_SIDEBAR_DISMISS_HINT_KEY)).to.equal('1');
         expect(hasSeenSessionsSidebarDismissHint()).to.equal(true);
-    });
-
-    it('renders the sections other packages register below the task list, inside the scroll area', () => {
-        const registration = qaapWorkHubSidebarSections.register({
-            id: 'spec.servers',
-            mount: host => {
-                host.textContent = 'Servers';
-                return Disposable.NULL;
-            },
-        });
-        try {
-            const sidebar = new MobileWorkHubSessionsSidebar({
-                renderSessionList: () => undefined,
-                onNewChat: () => undefined,
-                onClose: () => undefined,
-            });
-            document.body.append(sidebar.node);
-            const scroll = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-scroll')!;
-            const children = Array.from(scroll.children);
-            expect(children.map(child => child.className)).to.deep.equal([
-                'theia-mobile-work-hub-sessions-sidebar-list',
-                'theia-mobile-work-hub-sessions-sidebar-sections',
-            ]);
-            const section = scroll.querySelector<HTMLElement>('[data-qaap-sidebar-section="spec.servers"]');
-            expect(section?.textContent).to.equal('Servers');
-        } finally {
-            registration.dispose();
-        }
     });
 
     it('keeps a wide coarse-pointer viewport in the mobile sheet layout', () => {

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { CancellationTokenSource } from '@theia/core/lib/common/cancellation';
 import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -139,11 +140,60 @@ describe('qaap host key verifier', () => {
         expect(verdict.accepted).to.equal(false);
     });
 
-    it('refuses (and says why) when the key cannot be saved', async () => {
-        // A directory where the file should be makes appendFile fail.
+    it('refuses (and says why) when the key cannot be saved', async function (): Promise<void> {
+        if (process.platform === 'win32' || process.getuid?.() === 0) {
+            this.skip();
+        }
+        // A directory that cannot be written to makes the append fail.
+        const locked = path.join(directory, 'locked');
+        fs.mkdirSync(locked, { mode: 0o500 });
+        (verifier as unknown as { knownHosts: QaapKnownHosts }).knownHosts = new TestKnownHosts(path.join(locked, 'known_hosts'));
+        try {
+            const verdict = await verifier.verify(target, known.blob, new RecordingPrompt(true));
+            expect(verdict.accepted).to.equal(false);
+            expect(verdict.reason).to.contain('Could not save the host key');
+        } finally {
+            fs.chmodSync(locked, 0o700);
+        }
+    });
+
+    it('refuses, naming the file, when known_hosts cannot be read (it must not be treated as an unknown host)', async () => {
         fs.mkdirSync(userFile);
-        const verdict = await verifier.verify(target, known.blob, new RecordingPrompt(true));
+        const prompt = new RecordingPrompt(true);
+        const verdict = await verifier.verify(target, known.blob, prompt);
         expect(verdict.accepted).to.equal(false);
-        expect(verdict.reason).to.contain('Could not save the host key');
+        expect(verdict.reason).to.contain(userFile);
+        expect(verdict.reason).to.contain('EISDIR');
+        expect(verdict.reason).to.contain('connection was refused');
+        expect(prompt.confirmations).to.have.length(0);
+    });
+
+    it('does not record the key when the connection closed while the user was deciding', async () => {
+        const source = new CancellationTokenSource();
+        const prompt = new RecordingPrompt(true);
+        prompt.confirmUnknownHost = async () => {
+            source.cancel();
+            return true;
+        };
+        const verdict = await verifier.verify(target, known.blob, prompt, source.token);
+        expect(verdict.accepted).to.equal(false);
+        expect(verdict.reason).to.contain('closed before the host key was confirmed');
+        expect(fs.existsSync(userFile)).to.equal(false);
+    });
+
+    it('with StrictHostKeyChecking yes, refuses an unknown host without asking, and a new key type too', async () => {
+        const strict = { ...target, strictHostKeyChecking: true };
+        const prompt = new RecordingPrompt(true);
+        const verdict = await verifier.verify(strict, known.blob, prompt);
+        expect(verdict.accepted).to.equal(false);
+        expect(verdict.reason).to.contain('StrictHostKeyChecking');
+        expect(prompt.confirmations).to.have.length(0);
+        expect(fs.existsSync(userFile)).to.equal(false);
+
+        fs.writeFileSync(userFile, hostLine(known));
+        expect((await verifier.verify(strict, rsa.blob, prompt)).accepted).to.equal(false);
+        expect(prompt.confirmations).to.have.length(0);
+        // A known key still connects.
+        expect((await verifier.verify(strict, known.blob, prompt)).accepted).to.equal(true);
     });
 });
