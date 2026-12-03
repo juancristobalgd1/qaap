@@ -3317,3 +3317,18 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
     --qaap-sessions-sidebar-background: #0b0908;
   }
 }
+
+/* Blocks other packages register under the task list (QaapWorkHubSidebarSection), e.g. desktop "Servers".
+ * An empty block takes no space; the pull request view owns the whole scroll area, so they step aside. */
+.theia-mobile-work-hub-sessions-sidebar-sections {
+  display: flex;
+  flex-direction: column;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-section:empty {
+  display: none;
+}
+
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-sections {
+  display: none;
+}
