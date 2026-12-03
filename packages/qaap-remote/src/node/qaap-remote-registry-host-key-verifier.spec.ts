@@ -17,6 +17,9 @@ import { QaapRemoteSshHostValidator } from './qaap-remote-ssh-host-validator';
 import { QaapRemoteSshKeyService } from './qaap-remote-ssh-key-service';
 import { QaapRemoteSshRegistry } from './qaap-remote-ssh-registry';
 
+const ALICE = { login: 'alice', githubId: 1001 };
+const BOB = { login: 'bob', githubId: 1002 };
+
 describe('QaapRemoteRegistryHostKeyVerifier', () => {
     let tmpDir: string;
     let connections: QaapSqliteConnectionRegistry;
@@ -47,21 +50,21 @@ describe('QaapRemoteRegistryHostKeyVerifier', () => {
             cipher: new QaapSecretCipher([]), connections, env: {},
         });
         const verifier = new QaapRemoteRegistryHostKeyVerifier(registry, policy);
-        const { id } = registry.create('alice', { label: 'Box', host: 'box.example.com', username: 'deploy' });
-        const target = { owner: 'alice', hostId: id };
+        const { id } = registry.create(ALICE, { label: 'Box', host: 'box.example.com', username: 'deploy' });
+        const target = { owner: 'alice', ownerGithubId: 1001, hostId: id };
         const original = serverKey();
 
         const first = await verifier.verify(target, original);
         expect(first.kind).to.equal('confirm');
         if (first.kind === 'confirm') {
-            registry.confirmHostKey('alice', id, first.presented);
+            registry.confirmHostKey(ALICE, id, first.presented);
         }
         expect((await verifier.verify(target, original)).kind).to.equal('accept');
 
         const impostor = await verifier.verify(target, serverKey());
         expect(impostor).to.include({ kind: 'reject', reason: 'changed' });
 
-        registry.forgetHostKey('alice', id);
+        registry.forgetHostKey(ALICE, id);
         expect((await verifier.verify(target, serverKey())).kind).to.equal('confirm');
     });
 
@@ -73,13 +76,31 @@ describe('QaapRemoteRegistryHostKeyVerifier', () => {
             cipher: new QaapSecretCipher([]), connections, env: {},
         });
         const verifier = new QaapRemoteRegistryHostKeyVerifier(registry, policy);
-        const { id } = registry.create('alice', { label: 'Box', host: 'box.example.com', username: 'deploy' });
+        const { id } = registry.create(ALICE, { label: 'Box', host: 'box.example.com', username: 'deploy' });
         let failure: unknown;
-        await verifier.verify({ owner: 'bob', hostId: id }, serverKey()).catch(error => { failure = error; });
+        await verifier.verify({ owner: 'bob', ownerGithubId: 1002, hostId: id }, serverKey()).catch(error => { failure = error; });
         expect(failure).to.have.property('code', 'not-found');
-        registry.remove('alice', id);
+        registry.remove(ALICE, id);
         failure = undefined;
-        await verifier.verify({ owner: 'alice', hostId: id }, serverKey()).catch(error => { failure = error; });
+        await verifier.verify({ owner: 'alice', ownerGithubId: 1001, hostId: id }, serverKey()).catch(error => { failure = error; });
         expect(failure).to.have.property('code', 'not-found');
+    });
+
+    it('fails closed without the owner id, and for the same login under another account id', async () => {
+        const validator = new QaapRemoteSshHostValidator();
+        Object.assign(validator, { classifier: new QaapRemoteSshAddressClassifier() });
+        const registry = new QaapRemoteSshRegistry({
+            validator, keys: new QaapRemoteSshKeyService(), policy, databasePath: path.join(tmpDir, 'r.sqlite'),
+            cipher: new QaapSecretCipher([]), connections, env: {},
+        });
+        const verifier = new QaapRemoteRegistryHostKeyVerifier(registry, policy);
+        const { id } = registry.create(ALICE, { label: 'Box', host: 'box.example.com', username: 'deploy' });
+        let failure: unknown;
+        await verifier.verify({ owner: 'alice', hostId: id }, serverKey()).catch(error => { failure = error; });
+        expect(failure).to.have.property('code', 'github-id-required');
+        failure = undefined;
+        await verifier.verify({ owner: 'alice', ownerGithubId: 2002, hostId: id }, serverKey()).catch(error => { failure = error; });
+        expect(failure).to.have.property('code', 'not-found');
+        expect(BOB.githubId).to.equal(1002);
     });
 });

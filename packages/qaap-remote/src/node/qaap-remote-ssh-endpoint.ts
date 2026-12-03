@@ -8,6 +8,7 @@ import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
 import { nls } from '@theia/core/lib/common/nls';
 import { json } from 'body-parser';
+import { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
@@ -19,7 +20,7 @@ import {
     QaapRemoteSshFlag,
 } from '../common/qaap-remote-ssh-protocol';
 import { QaapRemoteSshAudit } from './qaap-remote-ssh-audit';
-import { QaapRemoteSshRegistry, QaapRemoteSshRegistryError } from './qaap-remote-ssh-registry';
+import { QaapRemoteSshRegistry, QaapRemoteSshRegistryError, QaapRemoteSshResolvedOwner } from './qaap-remote-ssh-registry';
 import { QaapRemoteSshRegistryProvider } from './qaap-remote-ssh-registry-provider';
 import { QaapRemoteSshEgress } from './qaap-remote-ssh-seams';
 import { QaapRemoteSshAttemptsError, QaapRemoteSshTestService } from './qaap-remote-ssh-test-service';
@@ -31,6 +32,7 @@ namespace QaapRemoteSshMessages {
     export const signIn = (): string => nls.localize('theia/qaap-remote/signInFirst', 'Sign in first.');
     export const apiToken = (): string => nls.localize('theia/qaap-remote/apiTokenRefused', 'API tokens cannot manage servers; sign in with the browser.');
     export const crossSite = (): string => nls.localize('theia/qaap-remote/crossSiteRefused', 'Cross-site request refused.');
+    export const githubIdRequired = (): string => nls.localize('theia/qaap-remote/githubIdRequired', 'Sign out and sign in again to manage servers.');
     export const jsonRequired = (): string => nls.localize('theia/qaap-remote/jsonRequired', 'Send the request as application/json.');
 
     /**
@@ -43,6 +45,8 @@ namespace QaapRemoteSshMessages {
                 return nls.localize('theia/qaap-remote/unknownServer', 'Unknown server.');
             case 'invalid-owner':
                 return signIn();
+            case 'github-id-required':
+                return githubIdRequired();
             case 'host-exists':
                 return nls.localize('theia/qaap-remote/hostExists', 'This server is already in your list for that user name.');
             case 'host-key-conflict':
@@ -81,7 +85,10 @@ namespace QaapRemoteSshMessages {
  *   inside one) can neither list nor change the servers. No key is ever in a tenant at rest or in a response: in F2b the
  *   control plane opens a key only inside its own connection manager, and a decrypted key reaches the tenant backend
  *   solely in memory for the duration of a handshake (design §3.4), never through this endpoint nor on disk.
- * - The owner is always the session's login. A `login` parameter is never read.
+ * - The owner is always the session's login AND its numeric GitHub account id (`QaapAuthSessionUser.stableGithubId`); a
+ *   `login` or id parameter is never read. A session without the id (older, or not a GitHub one) is refused with 403
+ *   `remote-ssh-github-id-required` and sees nothing: the servers are never bound to the login alone, because a login can be
+ *   renamed and later taken by someone else.
  * - A personal API token does not count (403).
  * - Mutations carry the same CSRF bar as the other cookie-authenticated mutations (`Sec-Fetch-Site` same-origin or
  *   `none`, else a JSON content type), checked after authentication.
@@ -164,7 +171,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 });
             } catch (error) {
                 if (error instanceof QaapRemoteSshRegistryError && (error.code === 'host-limit' || error.code === 'daily-limit')) {
-                    this.audit.record('remote.ssh.limit', { userLogin: owner, limit: error.code });
+                    this.audit.record('remote.ssh.limit', { userLogin: owner.login, limit: error.code });
                 }
                 throw error;
             }
@@ -176,7 +183,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 throw this.egressFailure(error);
             }
             this.audit.record('remote.ssh.host_add', {
-                userLogin: owner, hostId: record.id, host: record.host, port: record.port, username: record.username,
+                userLogin: owner.login, hostId: record.id, host: record.host, port: record.port, username: record.username,
                 keyFingerprint: record.keyFingerprint, importedKey: record.importedKey,
             });
             this.send(res, 201, this.registry().summarize(record));
@@ -209,7 +216,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
             const record = this.tester.confirm(owner, id, (req.body as { token?: unknown } | undefined)?.token);
             await this.syncEgress(owner).catch(error => this.warnEgress(error));
             this.audit.record('remote.ssh.host_key_confirm', {
-                userLogin: owner, hostId: id, host: record.host,
+                userLogin: owner.login, hostId: id, host: record.host,
                 hostKeyAlgorithm: record.hostKey?.algorithm, hostKeyFingerprint: record.hostKey?.fingerprint,
             });
             this.send(res, 200, this.registry().summarize(record));
@@ -217,11 +224,11 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
     }
 
     /** Rewrites the tenant's proxy lists from its registered servers (add, remove and confirm all end here). */
-    protected async syncEgress(owner: string): Promise<void> {
+    protected async syncEgress(owner: QaapRemoteSshResolvedOwner): Promise<void> {
         if (!this.egress) {
             return;
         }
-        const result = await this.egress.apply(owner, this.registry().list(owner));
+        const result = await this.egress.apply(owner.login, this.registry().list(owner));
         if (!result.reloaded) {
             console.warn('[qaap-remote-ssh] the egress proxy was not signalled; it reads the new server list at its next start');
         }
@@ -253,12 +260,12 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 record = this.registry().regenerateKey(owner, id, { privateKey });
             } catch (error) {
                 if (error instanceof QaapRemoteSshRegistryError && error.code === 'key-limit') {
-                    this.audit.record('remote.ssh.limit', { userLogin: owner, hostId: id, limit: error.code });
+                    this.audit.record('remote.ssh.limit', { userLogin: owner.login, hostId: id, limit: error.code });
                 }
                 throw error;
             }
             this.audit.record('remote.ssh.key_regenerate', {
-                userLogin: owner, hostId: id, host: record.host, importedKey: record.importedKey,
+                userLogin: owner.login, hostId: id, host: record.host, importedKey: record.importedKey,
                 previousKeyFingerprint: before?.keyFingerprint, keyFingerprint: record.keyFingerprint,
             });
             this.send(res, 200, this.registry().summarize(record));
@@ -276,7 +283,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
             const record = this.registry().forgetHostKey(owner, id);
             this.tester.forget(owner, id);
             this.audit.record('remote.ssh.host_key_forget', {
-                userLogin: owner, hostId: id, host: record.host,
+                userLogin: owner.login, hostId: id, host: record.host,
                 hostKeyAlgorithm: before?.hostKey?.algorithm, hostKeyFingerprint: before?.hostKey?.fingerprint,
             });
             this.send(res, 200, this.registry().summarize(record));
@@ -297,7 +304,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 // A removal is a revocation: the proxy must stop allowing the server, so a failure is logged loudly.
                 await this.syncEgress(owner).catch(error => this.warnEgress(error));
                 this.audit.record('remote.ssh.host_remove', {
-                    userLogin: owner, hostId: id, host: before?.host, keyFingerprint: before?.keyFingerprint,
+                    userLogin: owner.login, hostId: id, host: before?.host, keyFingerprint: before?.keyFingerprint,
                 });
             }
             this.send(res, removed ? 200 : 404, { removed });
@@ -314,13 +321,7 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
             await operation();
         } catch (error) {
             if (error instanceof QaapRemoteSshRegistryError) {
-                const status = error.code === 'not-found' ? 404
-                    : error.code === 'invalid-owner' ? 401
-                        : error.code === 'host-exists' || error.code === 'host-key-conflict' ? 409
-                            : error.code === 'host-limit' || error.code === 'daily-limit' || error.code === 'key-limit' ? 429
-                                : error.code === 'sealing-unavailable' || error.code === 'connect-unavailable' ? 503
-                                    : error.code === 'too-many-attempts' ? 429
-                                        : 400;
+                const status = this.statusOf(error.code);
                 if (error instanceof QaapRemoteSshAttemptsError && error.retryAfterSeconds !== undefined) {
                     res.set('Retry-After', String(error.retryAfterSeconds));
                 }
@@ -328,6 +329,31 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 return;
             }
             throw error;
+        }
+    }
+
+    /** HTTP status of a stable registry error code. */
+    protected statusOf(code: QaapRemoteSshErrorCode): number {
+        switch (code) {
+            case 'not-found':
+                return 404;
+            case 'invalid-owner':
+                return 401;
+            case 'github-id-required':
+                return 403;
+            case 'host-exists':
+            case 'host-key-conflict':
+                return 409;
+            case 'host-limit':
+            case 'daily-limit':
+            case 'key-limit':
+            case 'too-many-attempts':
+                return 429;
+            case 'sealing-unavailable':
+            case 'connect-unavailable':
+                return 503;
+            default:
+                return 400;
         }
     }
 
@@ -345,10 +371,10 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * The login of the signed-in BROWSER session, or `undefined` after answering the request. Authentication comes
-     * first, so a caller without a session always sees 401 whatever else it sent.
+     * The login and GitHub account id of the signed-in BROWSER session, or `undefined` after answering the request.
+     * Authentication comes first, so a caller without a session always sees 401 whatever else it sent.
      */
-    protected requireOwner(req: Request, res: Response, mutation: boolean): string | undefined {
+    protected requireOwner(req: Request, res: Response, mutation: boolean): QaapRemoteSshResolvedOwner | undefined {
         if (isQaapTenantBackendMode()) {
             res.status(404).end();
             return undefined;
@@ -378,8 +404,13 @@ export class QaapRemoteSshEndpoint implements BackendApplicationContribution {
                 return undefined;
             }
         }
-        // TODO(#655): bind the owner to the numeric GitHub id (`QaapAuthSessionUser.stableGithubId(context.session.user)`), not the login.
-        // The id belongs in the registry key and the AAD, and in the request the control plane sends to the tenant. See docs/HANDOFF.md.
-        return context.userLogin;
+        // Fail closed: without the stable id the servers cannot be bound to the account, and the login is never a fallback.
+        // Only a real session can carry one (skip-auth has none), and it belongs to the session's own user.
+        const githubId = context.kind === 'authenticated' ? QaapAuthSessionUser.stableGithubId(context.session?.user) : undefined;
+        if (githubId === undefined) {
+            res.status(403).json({ error: QaapRemoteSshMessages.githubIdRequired(), code: 'remote-ssh-github-id-required' });
+            return undefined;
+        }
+        return { login: context.userLogin, githubId };
     }
 }

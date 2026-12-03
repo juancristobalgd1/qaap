@@ -15,7 +15,7 @@ describe('QaapRemoteSshTenantChannelImpl', () => {
     const SECRET = 'alice-tenant-secret-'.padEnd(64, 'q');
     const PIN = { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 3).toString('base64').replace(/=+$/, '')}` };
     const request: QaapRemoteSshTenantConnectRequest = {
-        owner: 'alice', hostId: '11111111-2222-4333-8444-555555555555', host: 'build.example.com', port: 22, username: 'deploy',
+        owner: 'alice', ownerGithubId: 1001, hostId: '11111111-2222-4333-8444-555555555555', host: 'build.example.com', port: 22, username: 'deploy',
         privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nTOP-SECRET\n-----END OPENSSH PRIVATE KEY-----\n',
     };
     let tenant: http.Server;

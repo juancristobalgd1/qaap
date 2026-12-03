@@ -9,7 +9,7 @@ import { QaapRemoteSshAudit } from './qaap-remote-ssh-audit';
 import { QaapRemoteSshCircuitBreaker } from './qaap-remote-ssh-circuit-breaker';
 import { QaapRemoteSshConfirmationTokens } from './qaap-remote-ssh-confirmation-tokens';
 import { QaapRemoteSshConnectionManagerProvider } from './qaap-remote-ssh-connection-manager-provider';
-import { QaapRemoteSshRegistry, QaapRemoteSshRegistryError, QaapRemoteSshHostRecord } from './qaap-remote-ssh-registry';
+import { QaapRemoteSshHostRecord, QaapRemoteSshOwner, QaapRemoteSshRegistry, QaapRemoteSshRegistryError } from './qaap-remote-ssh-registry';
 import { QaapRemoteSshRegistryProvider } from './qaap-remote-ssh-registry-provider';
 import { QaapRemoteSshTenantChannel, QaapRemoteSshTenantConnectRequest } from './qaap-remote-ssh-seams';
 import { QaapRemoteSshTenantConnector } from './qaap-remote-ssh-tenant-connector';
@@ -54,11 +54,12 @@ export class QaapRemoteSshTestService {
     protected readonly breaker = new QaapRemoteSshCircuitBreaker();
     protected readonly recentTests = new Map<string, number[]>();
 
-    async test(owner: string, hostId: string): Promise<QaapRemoteSshTestResult> {
+    async test(owner: QaapRemoteSshOwner, hostId: string): Promise<QaapRemoteSshTestResult> {
         const registry = this.registries.get();
-        const normalizedOwner = QaapRemoteSshRegistry.normalizeOwner(owner);
-        this.throttle(normalizedOwner);
-        const record = registry.get(normalizedOwner, hostId);
+        const normalizedLogin = QaapRemoteSshRegistry.normalizeOwner(owner?.login);
+        this.throttle(normalizedLogin);
+        // Throws `github-id-required` without an account id and finds nothing bound to another id.
+        const record = registry.get(owner, hostId);
         if (!record) {
             throw new QaapRemoteSshRegistryError('not-found', 'Remote server not found');
         }
@@ -76,10 +77,11 @@ export class QaapRemoteSshTestService {
             throw new QaapRemoteSshAttemptsError('circuit-open', retryAfterSeconds);
         }
         let outcome: QaapRemoteSshConnectOutcome;
-        const privateKey = registry.openPrivateKey(record.owner, record.id);
+        const privateKey = registry.openPrivateKey({ login: record.owner, githubId: record.ownerGithubId }, record.id);
         try {
             const request: QaapRemoteSshTenantConnectRequest = {
                 owner: record.owner,
+                ownerGithubId: record.ownerGithubId,
                 hostId: record.id,
                 host: record.host,
                 port: record.port,
@@ -102,24 +104,23 @@ export class QaapRemoteSshTestService {
      * Pins the host key a test saw. `token` is the only input: it identifies the fingerprint, and the control plane
      * took that fingerprint from a real connection. Throws `confirmation-expired` for anything else.
      */
-    confirm(owner: string, hostId: string, token: unknown): QaapRemoteSshHostRecord {
+    confirm(owner: QaapRemoteSshOwner, hostId: string, token: unknown): QaapRemoteSshHostRecord {
         const registry = this.registries.get();
-        const normalizedOwner = QaapRemoteSshRegistry.normalizeOwner(owner);
-        if (!registry.get(normalizedOwner, hostId)) {
+        if (!registry.get(owner, hostId)) {
             throw new QaapRemoteSshRegistryError('not-found', 'Remote server not found');
         }
-        const pin = this.tokens.consume(normalizedOwner, hostId, token);
+        const pin = this.tokens.consume(QaapRemoteSshRegistry.normalizeOwner(owner.login), hostId, token);
         if (!pin) {
             throw new QaapRemoteSshRegistryError('confirmation-expired', 'The fingerprint confirmation expired');
         }
-        const record = registry.confirmHostKey(normalizedOwner, hostId, pin);
+        const record = registry.confirmHostKey(owner, hostId, pin);
         this.breaker.reset(`${record.owner}/${record.id}`);
         return record;
     }
 
     /** A server was removed or its fingerprint forgotten: pending confirmations and failure history no longer apply. */
-    forget(owner: string, hostId: string): void {
-        const normalizedOwner = QaapRemoteSshRegistry.normalizeOwner(owner);
+    forget(owner: QaapRemoteSshOwner, hostId: string): void {
+        const normalizedOwner = QaapRemoteSshRegistry.normalizeOwner(owner?.login);
         this.tokens.revoke(normalizedOwner, hostId);
         this.breaker.reset(`${normalizedOwner}/${hostId}`);
     }
@@ -136,7 +137,7 @@ export class QaapRemoteSshTestService {
     protected resolveChannel(): QaapRemoteSshTenantChannel {
         if (this.managers.isDirect()) {
             // Development only: this process is its own tenant.
-            return { connect: request => this.connector.connect(request, request.owner) };
+            return { connect: request => this.connector.connect(request, request.owner, request.ownerGithubId) };
         }
         if (this.channel) {
             return this.channel;

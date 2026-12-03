@@ -29,6 +29,11 @@ export interface QaapRemoteSshEgress {
 /** What the control plane sends a tenant backend to make it connect. Never logged, never persisted. */
 export interface QaapRemoteSshTenantConnectRequest {
     readonly owner: string;
+    /**
+     * The numeric GitHub account id the server is bound to (the registry row's `owner_github_id`). It travels inside the
+     * signed body, so only the control plane can set it; the tenant refuses a request without a valid one.
+     */
+    readonly ownerGithubId: number;
     readonly hostId: string;
     readonly host: string;
     readonly port: number;

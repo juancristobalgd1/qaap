@@ -19,7 +19,7 @@ export class QaapRemoteRegistryHostKeyVerifier implements QaapRemoteHostKeyVerif
     ) { }
 
     async verify(target: QaapRemoteHostKeyTarget, rawKey: Buffer): Promise<QaapRemoteHostKeyDecision> {
-        const record = this.registry.get(target.owner, target.hostId);
+        const record = this.registry.get({ login: target.owner, githubId: target.ownerGithubId }, target.hostId);
         if (!record) {
             // A server deleted while a connection was in flight must not be reachable any more.
             throw new QaapRemoteSshRegistryError('not-found', 'Remote server not found');

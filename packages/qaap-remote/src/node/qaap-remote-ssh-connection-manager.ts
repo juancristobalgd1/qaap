@@ -21,6 +21,8 @@ export const QAAP_REMOTE_SSH_MAX_AUTH_ATTEMPTS = 3;
 export interface QaapRemoteSshConnectRequest {
     /** Normalized login of the owner. */
     readonly owner: string;
+    /** The owner's GitHub account id, handed to the host-key verifier (the registry-backed one needs it). */
+    readonly ownerGithubId?: number;
     readonly hostId: string;
     readonly host: string;
     readonly port: number;
@@ -213,7 +215,7 @@ export class QaapRemoteSshConnectionManager {
                 // Only the pinned key type once one is confirmed; the strong-first list otherwise.
                 algorithms: { serverHostKey: this.policy.serverHostKeyAlgorithms(pinned) as never },
                 hostVerifier: (rawKey: Buffer, verify: (valid: boolean) => void): void => {
-                    verifier.verify({ owner: request.owner, hostId: request.hostId }, rawKey).then(answer => {
+                    verifier.verify({ owner: request.owner, ownerGithubId: request.ownerGithubId, hostId: request.hostId }, rawKey).then(answer => {
                         decision = answer;
                         verify(answer.kind === 'accept');
                     }, () => verify(false));

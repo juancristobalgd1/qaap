@@ -190,6 +190,11 @@ export interface QaapRemoteSshConfirmHostKeyInput {
 /** Stable `code` of a refusal (`remote-ssh-<code>` on the wire). The text next to it is for people. */
 export type QaapRemoteSshErrorCode =
     | 'invalid-owner'
+    /**
+     * The session has no numeric GitHub account id (it predates the id, or it is not a GitHub session), so the servers
+     * cannot be bound to the account: the person must sign in again. Never answered with data.
+     */
+    | 'github-id-required'
     | 'invalid-input'
     | 'invalid-host'
     | 'invalid-key'

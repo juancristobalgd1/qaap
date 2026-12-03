@@ -7,6 +7,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { raw } from 'body-parser';
+import { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     isQaapTenantBackendMode,
     QAAP_TENANT_BACKEND_SECRET_ENV,
@@ -19,6 +20,9 @@ import {
 } from '../common/qaap-remote-ssh-protocol';
 import { QaapRemoteSshConnectRequestError, QaapRemoteSshTenantConnector } from './qaap-remote-ssh-tenant-connector';
 import { QaapRemoteSshReplayGuard, QaapRemoteSshTenantRequest } from './qaap-remote-ssh-tenant-request';
+
+/** Optional: the numeric GitHub id of the tenant's owner, set by whoever spawns the tenant backend. */
+export const QAAP_TENANT_GITHUB_ID_ENV = 'QAAP_TENANT_GITHUB_ID';
 
 /**
  * Tenant-backend door of "connect" (F2b-1). Only the control plane can use it:
@@ -47,6 +51,16 @@ export class QaapRemoteSshTenantEndpoint implements BackendApplicationContributi
                 }
             }),
         );
+    }
+
+    /**
+     * The GitHub account id this tenant belongs to, when the orchestrator tells it (`QAAP_TENANT_GITHUB_ID`): a connect
+     * request for another account's server is then refused here too. Without it the check is the signed request's own id,
+     * which the control plane takes from the registry row of the signed-in account.
+     */
+    protected tenantGithubId(): number | undefined {
+        const value = Number(process.env[QAAP_TENANT_GITHUB_ID_ENV]);
+        return QaapAuthSessionUser.isValidGithubId(value) ? value : undefined;
     }
 
     protected async handle(req: Request, res: Response): Promise<void> {
@@ -78,7 +92,7 @@ export class QaapRemoteSshTenantEndpoint implements BackendApplicationContributi
             body.fill(0);
         }
         try {
-            const outcome = await this.connector.connect(parsed, process.env[QAAP_TENANT_LOGIN_ENV]);
+            const outcome = await this.connector.connect(parsed, process.env[QAAP_TENANT_LOGIN_ENV], this.tenantGithubId());
             res.set('Cache-Control', 'no-store').json(outcome);
         } catch (error) {
             if (error instanceof QaapRemoteSshConnectRequestError) {

@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     QAAP_REMOTE_SSH_DEFAULT_PORT,
     QAAP_REMOTE_SSH_MAX_USERNAME_LENGTH,
@@ -44,15 +45,22 @@ export class QaapRemoteSshTenantConnector {
     @inject(QaapRemoteSshHostValidator)
     protected readonly validator: QaapRemoteSshHostValidator;
 
-    /** Throws {@link QaapRemoteSshConnectRequestError} for a malformed request; otherwise resolves with an outcome. */
-    async connect(raw: unknown, tenantLogin: string | undefined): Promise<QaapRemoteSshConnectOutcome> {
-        const request = this.parse(raw, tenantLogin);
+    /**
+     * Throws {@link QaapRemoteSshConnectRequestError} for a malformed request; otherwise resolves with an outcome.
+     *
+     * The request must carry the owner's numeric GitHub id (`ownerGithubId`, inside the signed body, set from the registry
+     * row), and when the caller knows which account the tenant belongs to (`tenantGithubId`, e.g. from the verified
+     * assertion) the two must be equal: a row bound to another account is never connected from this tenant.
+     */
+    async connect(raw: unknown, tenantLogin: string | undefined, tenantGithubId?: number): Promise<QaapRemoteSshConnectOutcome> {
+        const request = this.parse(raw, tenantLogin, tenantGithubId);
         const pin = request.hostKey ? this.policy.parsePin(request.hostKey.algorithm, request.hostKey.fingerprint) : undefined;
         if (request.hostKey && !pin) {
             throw new QaapRemoteSshConnectRequestError();
         }
         return this.managers.get().test({
             owner: request.owner.trim().toLowerCase(),
+            ownerGithubId: request.ownerGithubId,
             hostId: request.hostId,
             host: request.host,
             port: request.port,
@@ -61,15 +69,19 @@ export class QaapRemoteSshTenantConnector {
         }, new QaapRemotePinnedHostKeyVerifier(this.policy, pin), pin);
     }
 
-    protected parse(raw: unknown, tenantLogin: string | undefined): QaapRemoteSshTenantConnectRequest {
+    protected parse(raw: unknown, tenantLogin: string | undefined, tenantGithubId: number | undefined): QaapRemoteSshTenantConnectRequest {
         const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
         const owner = typeof body.owner === 'string' ? body.owner : '';
+        const ownerGithubId = body.ownerGithubId;
         const hostId = typeof body.hostId === 'string' ? body.hostId : '';
         const username = typeof body.username === 'string' ? body.username : '';
         const privateKey = typeof body.privateKey === 'string' ? body.privateKey : '';
         const verdict = this.validator.validate(body.host);
         const hostKey = body.hostKey && typeof body.hostKey === 'object' ? body.hostKey as Record<string, unknown> : undefined;
         if (!owner.trim()
+            // Fail closed: no account id (an older control plane, or a row that was never bound) means no connection.
+            || !QaapAuthSessionUser.isValidGithubId(ownerGithubId)
+            || (tenantGithubId !== undefined && ownerGithubId !== tenantGithubId)
             // A tenant only ever connects for its own owner.
             || (tenantLogin?.trim() && owner.trim().toLowerCase() !== tenantLogin.trim().toLowerCase())
             || !HOST_ID_PATTERN.test(hostId)
@@ -83,7 +95,7 @@ export class QaapRemoteSshTenantConnector {
             throw new QaapRemoteSshConnectRequestError();
         }
         return {
-            owner, hostId, host: verdict.host, port: QAAP_REMOTE_SSH_DEFAULT_PORT, username, privateKey,
+            owner, ownerGithubId, hostId, host: verdict.host, port: QAAP_REMOTE_SSH_DEFAULT_PORT, username, privateKey,
             ...(hostKey ? { hostKey: { algorithm: String(hostKey.algorithm), fingerprint: String(hostKey.fingerprint) } } : {}),
         };
     }

@@ -27,7 +27,7 @@ const PRIVATE_KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\nTOP-SECRET-KEY-MATERIA
 const PIN: QaapRemoteSshHostKeyPin = { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 7).toString('base64').replace(/=+$/, '')}` };
 
 describe('QaapRemoteSshTenantEndpoint (tenant backend side of "connect")', () => {
-    const ENV_NAMES = ['QAAP_REMOTE_SSH', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_TENANT_BACKEND_SECRET', 'QAAP_TENANT_LOGIN'];
+    const ENV_NAMES = ['QAAP_REMOTE_SSH', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_TENANT_BACKEND_SECRET', 'QAAP_TENANT_LOGIN', 'QAAP_TENANT_GITHUB_ID'];
     const saved: Record<string, string | undefined> = {};
     let server: http.Server;
     let base: string;
@@ -37,7 +37,7 @@ describe('QaapRemoteSshTenantEndpoint (tenant backend side of "connect")', () =>
     const originals = { log: console.log, info: console.info, warn: console.warn, error: console.error };
 
     const body = (overrides: Record<string, unknown> = {}): string => JSON.stringify({
-        owner: 'alice', hostId: HOST_ID, host: 'build.example.com', port: 22, username: 'deploy', privateKey: PRIVATE_KEY, ...overrides,
+        owner: 'alice', ownerGithubId: 1001, hostId: HOST_ID, host: 'build.example.com', port: 22, username: 'deploy', privateKey: PRIVATE_KEY, ...overrides,
     });
 
     const post = async (payload: string, header?: string, contentType = 'application/octet-stream'): Promise<Response> =>
@@ -108,8 +108,25 @@ describe('QaapRemoteSshTenantEndpoint (tenant backend side of "connect")', () =>
         expect(await response.json()).to.deep.equal(outcome);
         expect(received).to.have.length(1);
         expect(received[0].keyText).to.equal(PRIVATE_KEY);
-        expect(received[0].request).to.include({ owner: 'alice', hostId: HOST_ID, host: 'build.example.com', port: 22, username: 'deploy' });
+        expect(received[0].request).to.include({ owner: 'alice', ownerGithubId: 1001, hostId: HOST_ID, host: 'build.example.com', port: 22, username: 'deploy' });
         expect(received[0].pin).to.equal(undefined);
+    });
+
+    it('refuses a request without a valid owner GitHub id (fail closed) and never reaches the connection manager', async () => {
+        for (const ownerGithubId of [undefined, 0, -1, 1.5, '1001', null, Number.MAX_SAFE_INTEGER + 2]) {
+            const payload = JSON.stringify({ ...JSON.parse(body()), ownerGithubId });
+            expect((await post(payload, signed(payload))).status, String(ownerGithubId)).to.equal(400);
+        }
+        expect(received).to.have.length(0);
+    });
+
+    it('refuses a server bound to another account than the tenant\'s own when the tenant knows its account id', async () => {
+        process.env.QAAP_TENANT_GITHUB_ID = '1001';
+        const mine = body();
+        expect((await post(mine, signed(mine))).status).to.equal(200);
+        const theirs = body({ ownerGithubId: 2002 });
+        expect((await post(theirs, signed(theirs))).status).to.equal(400);
+        expect(received).to.have.length(1);
     });
 
     it('passes the confirmed host key to the per-connection verifier', async () => {
