@@ -23,6 +23,8 @@ import {
     QAAP_REMOTE_SSH_EGRESS_HTPASSWD_FILE,
     QAAP_REMOTE_SSH_EGRESS_IPS_FILE,
     QAAP_REMOTE_SSH_EGRESS_IPS_SENTINEL,
+    QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_FILE,
+    QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_SENTINEL,
 } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-egress-lists';
 
 /** Where the per-tenant directory appears inside the tenant's Squid container (a DIRECTORY mount). */
@@ -189,6 +191,7 @@ export class QaapTenantEgressAllowlist {
             [QAAP_TENANT_EGRESS_DOMAINS_FILE, `${QAAP_TENANT_EGRESS_SENTINEL}\n`],
             [QAAP_REMOTE_SSH_EGRESS_HOSTS_FILE, `${QAAP_REMOTE_SSH_EGRESS_HOSTS_SENTINEL}\n`],
             [QAAP_REMOTE_SSH_EGRESS_IPS_FILE, `${QAAP_REMOTE_SSH_EGRESS_IPS_SENTINEL}\n`],
+            [QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_FILE, `${QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_SENTINEL}\n`],
             [QAAP_REMOTE_SSH_EGRESS_HTPASSWD_FILE, ''],
         ];
         for (const [name, content] of seeds) {

@@ -28,6 +28,32 @@ describe('QaapRemoteSshEgressLists', () => {
     });
 });
 
+describe('QaapRemoteSshEgressLists.renderPlatformAddresses', () => {
+    const lists = new QaapRemoteSshEgressLists();
+
+    it('starts with the sentinel, so Squid never reads an empty ACL file', () => {
+        expect(lists.renderPlatformAddresses([])).to.equal('192.0.0.1\n');
+    });
+
+    it('writes literal v4 and v6 addresses, lower-cased, de-duplicated and sorted', () => {
+        expect(lists.renderPlatformAddresses(['93.184.216.34', '2A00:1450::10', '8.8.4.4', '93.184.216.34', '2a00:1450::10']))
+            .to.equal('192.0.0.1\n2a00:1450::10\n8.8.4.4\n93.184.216.34\n');
+    });
+
+    it('refuses everything that is not a plain address: ranges, masks, names, comments, whitespace, zone ids, the unspecified address', () => {
+        const unsafe = [
+            '10.0.0.0/8', '0.0.0.0/0', '::/0', '1.2.3.4/32', '1.2.3.4-1.2.3.9', '1.2.3.4/255.0.0.0', '1.2.3.4 5.6.7.8', '1.2.3.4\n5.6.7.8',
+            '1.2.3.4 # c', '#1.2.3.4', 'fe80::1%eth0', 'example.com', '.example.com', '*', '', ' ', '0.0.0.0', '::', '::0', '1.2.3', '1.2.3.4.5', '999.1.1.1',
+            '1.2.3.4\r', '\t1.2.3.4', '2001:db8::1/128', 'gggg::1',
+        ];
+        for (const address of unsafe) {
+            expect(() => lists.renderPlatformAddresses([address]), JSON.stringify(address)).to.throw(/not safe/);
+        }
+        expect(() => lists.renderPlatformAddresses([undefined as never])).to.throw(/not safe/);
+        expect(() => lists.renderPlatformAddresses(['8.8.8.8', '10.0.0.0/8'])).to.throw(/not safe/);
+    });
+});
+
 describe('QaapRemoteSshProxyCredential', () => {
     const secret = 'tenant-secret-'.padEnd(48, 'x');
 

@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapRemoteSshEgressLists } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-egress-lists';
+import { Emitter } from '@theia/core/lib/common/event';
 import { QaapRemoteSshProxyCredential } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-proxy-credential';
 import { QaapRemoteSshEgressWriter } from './qaap-remote-ssh-egress-writer';
 import { QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
@@ -23,6 +24,9 @@ describe('QaapRemoteSshEgressWriter', function (): void {
     let writer: QaapRemoteSshEgressWriter;
     let signalled: string[];
     let signalFails: boolean;
+    let platform: { addresses: string[]; skipped: string[] };
+    let platformChanged: Emitter<void>;
+    let resolvedWaits: number;
 
     beforeEach(() => {
         for (const key of envKeys) {
@@ -36,10 +40,18 @@ describe('QaapRemoteSshEgressWriter', function (): void {
         allowlist = new QaapTenantEgressAllowlist();
         signalled = [];
         signalFails = false;
+        platform = { addresses: ['203.0.114.10', '2a00:1450::10'], skipped: [] };
+        platformChanged = new Emitter<void>();
+        resolvedWaits = 0;
         writer = new QaapRemoteSshEgressWriter();
         Object.assign(writer, {
             allowlist,
             lists: new QaapRemoteSshEgressLists(),
+            platformAddresses: {
+                whenResolved: async () => { resolvedWaits++; },
+                proxyAddresses: () => platform,
+                onDidChangeAddresses: platformChanged.event,
+            },
             docker: {
                 getTenantBackendAssertionSecret: (login: string) => `${login.toLowerCase()}:${TENANT_SECRET}`,
                 reloadTenantEgressProxy: async (login: string) => {
@@ -72,7 +84,65 @@ describe('QaapRemoteSshEgressWriter', function (): void {
         expect(fs.readFileSync(path.join(directory, 'domains.txt'), 'utf8')).to.equal('.invalid\n');
         expect(fs.readFileSync(path.join(directory, 'ssh-hosts.txt'), 'utf8')).to.equal('.invalid\n');
         expect(fs.readFileSync(path.join(directory, 'ssh-ips.txt'), 'utf8')).to.equal('192.0.0.1\n');
+        expect(fs.readFileSync(path.join(directory, 'ssh-platform-ips.txt'), 'utf8')).to.equal('192.0.0.1\n');
         expect(fs.readFileSync(path.join(directory, 'ssh.htpasswd'), 'utf8')).to.equal('');
+    });
+
+    it('writes the platform addresses next to the lists, after waiting for the first resolution', async () => {
+        await writer.apply('alice', [{ host: 'build.example.com' }]);
+        expect(resolvedWaits).to.equal(1);
+        expect(read('alice', 'ssh-platform-ips.txt')).to.equal('192.0.0.1\n203.0.114.10\n2a00:1450::10\n');
+        // The ssh-ips.txt of the owner is untouched by them: the platform has its own file.
+        expect(read('alice', 'ssh-ips.txt')).to.equal('192.0.0.1\n');
+    });
+
+    it('writes the platform file before the lists and the credential, so a server is never allowed before the platform is refused', async () => {
+        const order: string[] = [];
+        const original = allowlist.writeProxyFile.bind(allowlist);
+        Object.assign(allowlist, {
+            writeProxyFile: (login: string, name: string, content: string) => {
+                order.push(name);
+                return original(login, name, content);
+            },
+        });
+        await writer.apply('alice', [{ host: 'build.example.com' }]);
+        expect(order).to.deep.equal(['ssh-platform-ips.txt', 'ssh-hosts.txt', 'ssh-ips.txt', 'ssh.htpasswd']);
+    });
+
+    it('a platform address that is not a plain literal writes nothing at all', async () => {
+        await writer.apply('alice', [{ host: 'good.example.com' }]);
+        platform = { addresses: ['203.0.114.10', '10.0.0.0/8'], skipped: [] };
+        let failure: Error | undefined;
+        await writer.apply('alice', [{ host: 'other.example.com' }]).catch(error => { failure = error; });
+        expect(failure?.message).to.match(/not safe/);
+        expect(read('alice', 'ssh-hosts.txt')).to.equal('.invalid\ngood.example.com\n');
+        expect(read('alice', 'ssh-platform-ips.txt')).to.equal('192.0.0.1\n203.0.114.10\n2a00:1450::10\n');
+    });
+
+    it('keeps working (sentinel-only platform file) where there is no platform address service', async () => {
+        Object.assign(writer, { platformAddresses: undefined });
+        await writer.apply('alice', [{ host: 'a.example.com' }]);
+        expect(read('alice', 'ssh-platform-ips.txt')).to.equal('192.0.0.1\n');
+        expect(read('alice', 'ssh-hosts.txt')).to.contain('a.example.com');
+    });
+
+    it('rewrites the platform file of the tenants it knows, and signals their proxies, when the platform addresses change', async () => {
+        // Inversify calls @postConstruct; there is no container here.
+        (writer as unknown as { init(): void }).init();
+        await writer.apply('Alice', [{ host: 'a.example.com' }]);
+        await writer.apply('bob', [{ host: 'b.example.com' }]);
+        signalled.length = 0;
+        platform = { addresses: ['203.0.114.77'], skipped: [] };
+        platformChanged.fire();
+        for (let attempt = 0; attempt < 50 && signalled.length < 2; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        expect(signalled.sort()).to.deep.equal(['Alice', 'bob']);
+        for (const login of ['alice', 'bob']) {
+            expect(read(login, 'ssh-platform-ips.txt'), login).to.equal('192.0.0.1\n203.0.114.77\n');
+        }
+        // Only that file: the lists and the credential stay as the last apply wrote them.
+        expect(read('alice', 'ssh-hosts.txt')).to.equal('.invalid\na.example.com\n');
     });
 
     it('writes the lists and the derived credential, and signals the proxy', async () => {

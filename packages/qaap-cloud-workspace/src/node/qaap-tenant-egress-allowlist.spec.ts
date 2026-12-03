@@ -91,7 +91,7 @@ describe('QaapTenantEgressAllowlist', function (): void {
         await allowlist.materialize('alice');
         expect(fs.statSync(path.join(directory, 'domains.txt')).ino).not.to.equal(before);
         // Only the seeded files (the SSH listener's lists and htpasswd are seeded closed), never a temporary file.
-        expect(fs.readdirSync(directory).sort()).to.deep.equal(['domains.txt', 'ssh-hosts.txt', 'ssh-ips.txt', 'ssh.htpasswd']);
+        expect(fs.readdirSync(directory).sort()).to.deep.equal(['domains.txt', 'ssh-hosts.txt', 'ssh-ips.txt', 'ssh-platform-ips.txt', 'ssh.htpasswd']);
 
         // Concurrent rewrites interleaved with reads: every read is a complete snapshot with the sentinel first.
         const writers = Array.from({ length: 12 }, (_, index) => {
@@ -105,7 +105,7 @@ describe('QaapTenantEgressAllowlist', function (): void {
         }
         await Promise.all(writers);
         // Only the seeded files (the SSH listener's lists and htpasswd are seeded closed), never a temporary file.
-        expect(fs.readdirSync(directory).sort()).to.deep.equal(['domains.txt', 'ssh-hosts.txt', 'ssh-ips.txt', 'ssh.htpasswd']);
+        expect(fs.readdirSync(directory).sort()).to.deep.equal(['domains.txt', 'ssh-hosts.txt', 'ssh-ips.txt', 'ssh-platform-ips.txt', 'ssh.htpasswd']);
         expect(domains('alice').split('\n').filter(Boolean)).to.have.length(1 + 1 + 12);
     });
 

@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { injectable } from '@theia/core/shared/inversify';
+import { Emitter, Event } from '@theia/core/lib/common/event';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import * as dns from 'node:dns';
 import * as net from 'node:net';
@@ -42,6 +43,7 @@ const LOOKUP_TIMEOUT_MS = 5000;
 @injectable()
 export class QaapRemoteSshPlatformAddresses implements BackendApplicationContribution {
 
+    protected readonly addressesChanged = new Emitter<void>();
     protected readonly resolved = new Map<string, readonly string[]>();
     protected lastAttempt = 0;
     protected lastSuccess = 0;
@@ -82,6 +84,65 @@ export class QaapRemoteSshPlatformAddresses implements BackendApplicationContrib
 
     isBlocked(address: string): boolean {
         return this.check(address) !== undefined;
+    }
+
+    /**
+     * Fires after a refresh that changed {@link proxyAddresses}. The tenant proxies enforce the same list (the
+     * `platform_dst` ACL of `deploy/qaap-tenant-egress/squid.conf`), so whoever writes their files listens to this.
+     */
+    get onDidChangeAddresses(): Event<void> {
+        return this.addressesChanged.event;
+    }
+
+    /**
+     * What the tenant proxies must refuse as a destination, as single literal addresses (what `ssh-platform-ips.txt` can
+     * hold): every address the platform's names resolved to, the platform's own IP literals and the single addresses
+     * (and `/32`, `/128` entries) of the operator block list. Sorted and de-duplicated.
+     *
+     * `skipped` are the block-list entries that are a wider CIDR: a proxy file holds literals only, so those are still
+     * enforced by the control plane ({@link check}) and not by Squid. Callers should say so loudly.
+     *
+     * After the first resolution has not finished yet this only has the literals; {@link whenResolved} waits for it.
+     */
+    proxyAddresses(): { readonly addresses: readonly string[]; readonly skipped: readonly string[] } {
+        const addresses = new Set<string>();
+        const add = (address: string): void => {
+            if (net.isIP(address)) {
+                addresses.add(address.toLowerCase());
+            }
+        };
+        for (const known of this.resolved.values()) {
+            known.forEach(add);
+        }
+        this.hostNames().filter(name => net.isIP(name)).forEach(add);
+        const skipped: string[] = [];
+        for (const entry of (process.env[QAAP_REMOTE_SSH_BLOCKED_ADDRESSES_ENV] ?? '').split(',').map(part => part.trim()).filter(Boolean)) {
+            const [base, prefixText, ...rest] = entry.split('/');
+            const family = net.isIP(base);
+            if (!family || rest.length > 0) {
+                continue;
+            }
+            if (prefixText === undefined || prefixText === (family === 6 ? '128' : '32')) {
+                add(base);
+            } else if (/^\d{1,3}$/.test(prefixText) && Number(prefixText) <= (family === 6 ? 128 : 32)) {
+                skipped.push(entry);
+            }
+        }
+        return { addresses: [...addresses].sort(), skipped };
+    }
+
+    /**
+     * Resolves once the platform names have been looked up at least once: a refresh already running is awaited and one is
+     * started when none ever ran. A lookup that failed is not retried here (it keeps the previous addresses), so a broken
+     * resolver never delays every sync by its timeout. Never rejects.
+     */
+    async whenResolved(): Promise<void> {
+        if (!QaapRemoteSshFlag.isEnabled() || isQaapTenantBackendMode()) {
+            return;
+        }
+        if (this.inFlight || this.lastAttempt === 0) {
+            await this.refresh();
+        }
     }
 
     /** Bare names (or IP literals) of the platform: `QAAP_PUBLIC_HOST`, `staging.<it>` and `QAAP_PUBLIC_ALIAS_HOSTS`. */
@@ -131,6 +192,7 @@ export class QaapRemoteSshPlatformAddresses implements BackendApplicationContrib
                 this.resolved.delete(known);
             }
         }
+        const before = this.proxyAddresses().addresses.join(',');
         await Promise.all(names.map(async name => {
             try {
                 const addresses = await this.lookup(name);
@@ -141,6 +203,9 @@ export class QaapRemoteSshPlatformAddresses implements BackendApplicationContrib
         }));
         if (!failed) {
             this.lastSuccess = Date.now();
+        }
+        if (this.proxyAddresses().addresses.join(',') !== before) {
+            this.addressesChanged.fire();
         }
     }
 

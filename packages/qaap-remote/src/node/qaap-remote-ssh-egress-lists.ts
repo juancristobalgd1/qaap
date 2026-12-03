@@ -19,6 +19,14 @@ export const QAAP_REMOTE_SSH_EGRESS_HOSTS_SENTINEL = '.invalid';
  */
 export const QAAP_REMOTE_SSH_EGRESS_IPS_SENTINEL = '192.0.0.1';
 
+/**
+ * The platform's own addresses (`platform_dst` ACL, `deny ssh_listener platform_dst`): destinations the SSH listener refuses
+ * even when a registered name resolves to them (DNS rebinding with TTL 0) or they sit in `ssh-ips.txt`.
+ */
+export const QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_FILE = 'ssh-platform-ips.txt';
+/** First line of `ssh-platform-ips.txt` (same address as the `ssh-ips.txt` sentinel; `private_or_special_dst` denies it anyway). */
+export const QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_SENTINEL = '192.0.0.1';
+
 export interface QaapRemoteSshEgressHost {
     readonly host: string;
 }
@@ -53,5 +61,25 @@ export class QaapRemoteSshEgressLists {
             hosts: `${[QAAP_REMOTE_SSH_EGRESS_HOSTS_SENTINEL, ...[...names].sort()].join('\n')}\n`,
             ips: `${[QAAP_REMOTE_SSH_EGRESS_IPS_SENTINEL, ...[...addresses].sort()].join('\n')}\n`,
         };
+    }
+
+    /**
+     * Renders `ssh-platform-ips.txt`: the sentinel, then the given addresses. Pure.
+     *
+     * Only literal IPv4/IPv6 addresses are accepted, one per line. A `dst` ACL line can also be a range (`a-b`, `a/len`, a
+     * network with a mask), and a wrong one could cover far more than intended, so anything but a plain address is refused
+     * loudly: a `/`, a `-`, whitespace, `#`, a zone id, a host name, and the unspecified addresses `0.0.0.0` / `::`.
+     * Addresses are lower-cased, de-duplicated and sorted.
+     */
+    renderPlatformAddresses(addresses: readonly string[]): string {
+        const unique = new Set<string>();
+        for (const entry of addresses) {
+            const address = typeof entry === 'string' ? entry.toLowerCase() : '';
+            if (!/^[0-9a-f.:]{2,45}$/.test(address) || net.isIP(address) === 0 || /^[0.:]+$/.test(address)) {
+                throw new Error('A platform address is not safe to write into the proxy list.');
+            }
+            unique.add(address);
+        }
+        return `${[QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_SENTINEL, ...[...unique].sort()].join('\n')}\n`;
     }
 }
