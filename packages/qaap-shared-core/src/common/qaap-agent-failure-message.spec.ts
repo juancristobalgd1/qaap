@@ -129,6 +129,11 @@ describe('qaap-agent-failure-message', () => {
             .to.equal('quota');
     });
 
+    it('classifies OpenCode\'s ProviderModelNotFoundError as model_unavailable, however the message is split', () => {
+        expect(detectAgentFailureKind('ProviderModelNotFoundError: Model not found: opencode/beam-free')).to.equal('model_unavailable');
+        expect(detectAgentFailureKind('ERROR message="stream error" error.name="ProviderModelNotFoundError"')).to.equal('model_unavailable');
+    });
+
     it('does not classify prose that merely mentions a quota or billing as quota', () => {
         // Successful replies and tool output from this repo: the bare words are not a provider limit.
         expect(detectAgentFailureKind('Hola. Te explico cómo funciona el quota del plan de facturación (billing) en Airwallex.'))

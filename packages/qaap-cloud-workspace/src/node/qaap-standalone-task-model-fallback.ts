@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { discoveredFallbackModels } from './qaap-agent-model-fallback-candidates';
+import { discoveredFallbackModels, suggestedFallbackModelIds } from './qaap-agent-model-fallback-candidates';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import { detectAgentFailureKind } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
@@ -26,6 +26,7 @@ import {
     agentTurnQualifiesForModelFallback,
     freeModelStallEvidence,
     isOpencodeFreeModelStallLog,
+    isOpencodeFreeUsageLimitText,
     resolveNextFallbackAgentModel,
     type QaapAgentModelFallbackEvidence,
 } from '../common/qaap-agent-model-fallback';
@@ -131,7 +132,11 @@ export class QaapStandaloneTaskModelFallback {
             return false;
         }
         const currentModel = resolveTaskAgentModel(task);
-        const nextModel = resolveNextFallbackAgentModel(agentId, currentModel, triedModelKeys, discoveredFallbackModels(agentId, origin.ownerLogin));
+        const nextModel = resolveNextFallbackAgentModel(
+            agentId, currentModel, triedModelKeys,
+            discoveredFallbackModels(agentId, origin.ownerLogin),
+            suggestedFallbackModelIds(agentId, log),
+        );
         if (!nextModel) {
             return false;
         }
@@ -189,7 +194,9 @@ export class QaapStandaloneTaskModelFallback {
             return false;
         }
         const kind = detectAgentFailureKind(log);
-        if (kind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(kind)) {
+        // OpenCode's free-tier limit is per model (see agentTurnQualifiesForModelFallback), so it is not an account-level stop here either.
+        const openCodeFreeLimit = agentId.trim().toLowerCase() === 'opencode' && isOpencodeFreeUsageLimitText(log);
+        if (kind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(kind) && !openCodeFreeLimit) {
             return false;
         }
         if (this.hasPreSpawnFailure(log)) {

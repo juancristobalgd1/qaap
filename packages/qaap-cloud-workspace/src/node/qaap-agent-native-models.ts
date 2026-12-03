@@ -599,6 +599,11 @@ function openCodeListingEnv(agentHome?: string): { readonly env: NodeJS.ProcessE
     }
 }
 
+/** `opencode models` as the CLI answers from its cache. */
+const OPENCODE_LISTING_ARGS: readonly string[] = ['models'];
+/** `opencode models` after re-reading models.dev (the `--refresh` flag of OpenCode 1.x). */
+const OPENCODE_REFRESH_LISTING_ARGS: readonly string[] = ['models', '--refresh'];
+
 /** Pi's switches for a non-interactive run that must not wait on the network for anything but the providers. */
 const PI_QUIET_ENV: NodeJS.ProcessEnv = { PI_SKIP_VERSION_CHECK: '1', PI_TELEMETRY: '0' };
 
@@ -609,10 +614,19 @@ async function discoverNativeAgentModels(agentId: string, ownerSpawner?: NativeM
         case 'opencode': {
             // Run as the agent uid (tenant backend), OpenCode cannot write a temp dir the backend created (0700,
             // root): EACCES on `cache/opencode/bin` and an empty catalog. Its own HOME is writable.
-            const agentHome = spawner?.('opencode', ['models'])?.env?.HOME?.trim();
+            const agentHome = spawner?.('opencode', OPENCODE_REFRESH_LISTING_ARGS)?.env?.HOME?.trim();
             const listing = openCodeListingEnv(agentHome);
             try {
-                return await discoverFromCommand('opencode', ['models'], agentId, spawner, listing.env);
+                // `--refresh` re-reads models.dev before listing. The listing's private cache dir (above) is never
+                // touched by a task, and the CLI only refreshes it on a timer a short-lived `models` run does not
+                // reach, so without it the list froze at the first listing (staging, 3 Dec 2026: ids the task's own
+                // opencode answered "Model not found" for). A CLI that rejects the flag or cannot reach models.dev
+                // answers nothing: list from whatever cache it has instead of losing the catalog.
+                const refreshed = await discoverFromCommand('opencode', [...OPENCODE_REFRESH_LISTING_ARGS], agentId, spawner, listing.env);
+                if (refreshed.length > 0) {
+                    return refreshed;
+                }
+                return await discoverFromCommand('opencode', [...OPENCODE_LISTING_ARGS], agentId, spawner, listing.env);
             } finally {
                 listing.cleanup();
             }

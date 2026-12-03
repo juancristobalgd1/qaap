@@ -206,6 +206,26 @@ describe('qaap-agent-model-selection', () => {
         expect(isFreeAgentModel({ modelId: 'openai/gpt-5' })).to.be.false;
     });
 
+    it('isFreeAgentModel recognizes every OpenCode free model of the staging catalog (3 Dec 2026), new ids included', () => {
+        const stagingFree = [
+            'opencode/big-pickle',
+            'opencode/deepseek-v4.1-flash-free',
+            'opencode/flint-40b-free',
+            'opencode/hy4-flash-free',
+            'opencode/iceman-free',
+            'opencode/mimo-v2.6-flash-free',
+            'opencode/nemotron-3.5-lightning-free',
+            'opencode/nemotron-3.5-super-vl-free',
+            'opencode/seaglass-alpha-free',
+            'opencode/tidepool-alpha-free',
+        ];
+        for (const modelId of stagingFree) {
+            expect(isFreeAgentModel({ vendor: 'opencode', modelId }), modelId).to.be.true;
+            expect(isFreeAgentModel({ vendor: 'opencode', modelId: modelId.toUpperCase() }), modelId).to.be.true;
+        }
+        expect(isFreeAgentModel({ vendor: 'opencode', modelId: 'opencode/hy4-flash' })).to.be.false;
+    });
+
     it('isFreeAgentModel recognizes OpenCode free models (Beam Free) and keeps paid ones paid', () => {
         expect(isFreeAgentModel({ vendor: 'opencode', modelId: 'opencode/beam-free', label: 'Beam Free' })).to.be.true;
         // The OpenCode rule needs the vendor too: a bare `opencode/` id without it is not a free marker.

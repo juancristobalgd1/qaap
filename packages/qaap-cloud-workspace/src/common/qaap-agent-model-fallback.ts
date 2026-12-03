@@ -11,6 +11,7 @@ import {
     agentUsesSettingsModelCatalog,
     listStaticNativeAgentModels,
 } from './qaap-agent-native-model-catalog';
+import { isOpenCodeFreeModelId } from '@theia/qaap-shared-core/lib/common/qaap-opencode-model-catalog';
 import {
     findQaiqByokProvider,
     type QaapQaiqByokProviderDescriptor,
@@ -139,13 +140,46 @@ export function buildAgentModelFallbackChain(
     return chain.slice(0, MAX_AGENT_MODEL_FALLBACK_ATTEMPTS);
 }
 
-/** Next untried model in the chain, or undefined when the chain is exhausted. */
+/**
+ * The free OpenCode model the CLI itself suggested for an id it did not find, if any is still untried: the
+ * suggestions come from the binary that runs the tasks, so they beat any catalog the backend listed (see
+ * {@link opencodeSuggestedModelIds}). Same policy as the chain: a paid pick never falls back, a suggestion is
+ * only taken when it is free, and a model confirmed tool-less is skipped.
+ */
+function untriedSuggestedOpencodeModel(
+    agentId: string,
+    current: QaapCreateAgentTaskQaiqModel | undefined,
+    triedModelKeys: ReadonlySet<string>,
+    suggestedModelIds: readonly string[] | undefined,
+): QaapCreateAgentTaskQaiqModel | undefined {
+    if (!suggestedModelIds?.length || agentId.trim().toLowerCase() !== OPENCODE_AGENT_ID || (current && !isFreeAgentModel(current))) {
+        return undefined;
+    }
+    for (const modelId of suggestedModelIds) {
+        const candidate: QaapCreateAgentTaskQaiqModel = { provider: 'openai', vendor: OPENCODE_AGENT_ID, modelId };
+        const key = agentModelKey(candidate);
+        if (key && !triedModelKeys.has(key) && isOpenCodeFreeModelId(modelId) && qaiqModelSupportsToolCalls(modelId) !== false) {
+            return candidate;
+        }
+    }
+    return undefined;
+}
+
+/**
+ * Next untried model in the chain, or undefined when the chain is exhausted. `suggestedModelIds` are the ids OpenCode
+ * proposed in its own "Model not found" error (see {@link opencodeSuggestedModelIds}); they are tried first.
+ */
 export function resolveNextFallbackAgentModel(
     agentId: string,
     current: QaapCreateAgentTaskQaiqModel | undefined,
     triedModelKeys: ReadonlySet<string>,
     discoveredModels?: readonly QaapCreateAgentTaskQaiqModel[],
+    suggestedModelIds?: readonly string[],
 ): QaapCreateAgentTaskQaiqModel | undefined {
+    const suggested = untriedSuggestedOpencodeModel(agentId, current, triedModelKeys, suggestedModelIds);
+    if (suggested) {
+        return suggested;
+    }
     const chain = buildAgentModelFallbackChain(agentId, current, discoveredModels);
     for (const model of chain) {
         const key = agentModelKey(model);
@@ -279,9 +313,78 @@ export function agentTurnHasRetryableToolSupportFailure(
  */
 const OPENCODE_SERVER_ERROR = /\bUnknownError\b|\bUnexpected server error\b/i;
 
-/** True when `text` reports OpenCode's server-side model error (see {@link OPENCODE_SERVER_ERROR}). */
+/**
+ * OpenCode's "model not found" for an id its gateway no longer serves (staging, 3 Dec 2026:
+ * `ProviderModelNotFoundError: Model not found: opencode/beam-free`). The id is wrong, not the account, so the next
+ * model of the chain can take the turn. It also reads as `model_unavailable` in the failure classifier.
+ */
+const OPENCODE_MODEL_NOT_FOUND = /\bProviderModelNotFoundError\b|\bModel not found: opencode\//i;
+
+/**
+ * True when `text` reports an OpenCode error that is about the model, not the account: its server-side model error
+ * (see {@link OPENCODE_SERVER_ERROR}) or a model id it does not serve (see {@link OPENCODE_MODEL_NOT_FOUND}).
+ */
 export function isOpencodeServerErrorText(text: string | undefined): boolean {
-    return !!text && OPENCODE_SERVER_ERROR.test(text);
+    return !!text && (OPENCODE_SERVER_ERROR.test(text) || OPENCODE_MODEL_NOT_FOUND.test(text));
+}
+
+/** The suggestion list of OpenCode's "model not found" error: `… Did you mean: a, b, c?` (ends at the `?`, a quote or the line). */
+const OPENCODE_DID_YOU_MEAN = /Did you mean:\s*([^?\n"\\]+)\?/gi;
+
+/** A bare OpenCode model id as the error prints it (`mimo-v2.6-flash-free`). */
+const OPENCODE_BARE_MODEL_ID = /^[a-z0-9][a-z0-9._-]*$/i;
+
+/**
+ * The model ids OpenCode itself suggested when it answered "Model not found" (staging, 3 Dec 2026:
+ * `ProviderModelNotFoundError: Model not found: opencode/mimo-v2.5-free. Did you mean: mimo-v2.6-flash-free,
+ * deepseek-v4.1-flash-free, flint-40b-free?`), as `opencode/<id>`, in the order the CLI printed them. That list comes from the
+ * binary that runs the tasks, so it is the authority on what the gateway serves, whatever the backend's own listing
+ * says. Ids of another provider are dropped. Empty when the text has no such error. The last suggestion list wins.
+ */
+export function opencodeSuggestedModelIds(text: string | undefined): readonly string[] {
+    if (!text || !OPENCODE_MODEL_NOT_FOUND.test(text)) {
+        return [];
+    }
+    const lists = [...text.matchAll(OPENCODE_DID_YOU_MEAN)];
+    const raw = lists.length > 0 ? lists[lists.length - 1][1] : '';
+    const ids: string[] = [];
+    for (const part of raw.split(',')) {
+        const bare = part.trim().replace(/^opencode\//i, '');
+        const modelId = `opencode/${bare}`;
+        if (OPENCODE_BARE_MODEL_ID.test(bare) && !ids.some(id => id.toLowerCase() === modelId.toLowerCase())) {
+            ids.push(modelId);
+        }
+    }
+    return ids;
+}
+
+/** {@link opencodeSuggestedModelIds} for a turn's own text and tool output (a conversation turn's evidence). */
+export function agentTurnOpencodeSuggestedModelIds(agentMessage: QaapAgentModelFallbackEvidence | undefined): readonly string[] {
+    return agentMessage ? opencodeSuggestedModelIds(collectAgentMessageDetails(agentMessage)) : [];
+}
+
+/**
+ * OpenCode's free-tier usage limit for the model a turn asked for ("AI_APICallError: Free usage limit reached.
+ * Subscribe to OpenCode Go …"). Classified as `quota`, and read as a per-model limit by the fallback (see
+ * {@link agentTurnQualifiesForModelFallback}): on staging the next free model answered right after it.
+ */
+const OPENCODE_FREE_USAGE_LIMIT = /\bfree\s+usage\s+limit\s+reached\b/i;
+
+/** True when `text` reports OpenCode's free-tier usage limit (see {@link OPENCODE_FREE_USAGE_LIMIT}). */
+export function isOpencodeFreeUsageLimitText(text: string | undefined): boolean {
+    return !!text && OPENCODE_FREE_USAGE_LIMIT.test(text);
+}
+
+/** True when the turn's own text (not its tool results) reports OpenCode's free-tier usage limit. */
+function agentTurnHasOpencodeFreeUsageLimit(agentMessage: QaapAgentModelFallbackEvidence | undefined): boolean {
+    if (!agentMessage) {
+        return false;
+    }
+    const texts = [
+        agentMessage.content,
+        ...(agentMessage.segments ?? []).filter(segment => segment.type === 'text').map(segment => segment.content),
+    ];
+    return texts.some(text => isOpencodeFreeUsageLimitText(text));
 }
 
 /**
@@ -394,12 +497,17 @@ export function agentTurnQualifiesForModelFallback(
     // of the chain: switching model silently would spend or retry on the same account. It runs before the
     // server-error shortcut, which would otherwise qualify `UnknownError: Insufficient balance` on a clean exit.
     const failureKind = agentMessage ? detectAgentFailureKind(collectAgentMessageDetails(agentMessage)) : undefined;
-    if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind)) {
+    // OpenCode's free-tier limit is read per model: the free models are separate routes, and on staging (3 Dec 2026)
+    // the next free model answered right after DeepSeek hit it. The chain is still bounded by MAX_AGENT_MODEL_FALLBACK_ATTEMPTS.
+    const openCodeFreeLimit = turnAgentId.trim().toLowerCase() === OPENCODE_AGENT_ID && agentTurnHasOpencodeFreeUsageLimit(agentMessage);
+    if (failureKind && AGENT_ACCOUNT_LEVEL_FAILURE_KINDS.has(failureKind) && !openCodeFreeLimit) {
         return false;
     }
-    // A server-side model error that the CLI survived (exit 0): a settled turn with no answer of its own moves on,
-    // whatever state the exit code gave it. A failed turn qualifies below even when it kept partial output.
-    if (agentTurnHasRetryableServerError(agentMessage) && agentTurnHasRetryableEmptyOutput(agentMessage)) {
+    // A model-side OpenCode error (server error, or a model id it no longer serves) that the CLI survived (exit 0):
+    // a settled turn with no answer of its own moves on, whatever state the exit code gave it. A failed turn
+    // qualifies below even when it kept partial output.
+    const openCodeModelError = agentTurnHasRetryableServerError(agentMessage) || openCodeFreeLimit;
+    if (openCodeModelError && agentTurnHasRetryableEmptyOutput(agentMessage)) {
         return true;
     }
     if (task.state !== 'failed') {
@@ -407,5 +515,8 @@ export function agentTurnQualifiesForModelFallback(
     }
     return agentTurnHasRetryableEmptyOutput(agentMessage)
         || agentTurnHasRetryableModelFailure(agentMessage)
-        || agentTurnHasRetryableServerError(agentMessage);
+        || openCodeModelError;
 }
+
+/** The OpenCode agent id: its free-tier limit is per model, see {@link agentTurnQualifiesForModelFallback}. */
+const OPENCODE_AGENT_ID = 'opencode';

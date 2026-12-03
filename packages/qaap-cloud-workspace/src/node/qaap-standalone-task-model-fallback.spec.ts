@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { Emitter } from '@theia/core/lib/common/event';
 import type {
     QaapAgentTask,
@@ -13,6 +16,7 @@ import type {
     QaapCreateAgentTaskRequest,
 } from '../common/qaap-agent-task';
 import { MAX_AGENT_MODEL_FALLBACK_ATTEMPTS, agentModelKey, buildAgentModelFallbackChain } from '../common/qaap-agent-model-fallback';
+import { forgetNativeModelMemoryForTests, prepareNativeAgentModels, setNativeModelCatalogStoreDirForTests } from './qaap-agent-native-models';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { restorePersistedIndexExtracted } from './qaap-agent-task-runner-render2';
@@ -304,6 +308,91 @@ describe('QaapStandaloneTaskModelFallback', () => {
 
         expect(await settle(service, first.id)).to.equal(true);
         expect(runner.created).to.have.length(2);
+    });
+
+    describe('OpenCode "Model not found … Did you mean" (staging, 3 Dec 2026)', () => {
+        let sandbox: string;
+
+        /** The catalog the backend had persisted on staging: ids the task's own opencode no longer serves. */
+        const STALE_CATALOG = [
+            'opencode/big-pickle',
+            'opencode/ling-3.0-flash-fin-free',
+            'opencode/mimo-v2.5-free',
+            'opencode/muse-spark-1.2-contributor-free',
+        ];
+        const model = (id: string): QaapCreateAgentTaskQaiqModel => ({ provider: 'openai', vendor: 'opencode', modelId: `opencode/${id}` });
+        const notFound = (id: string, suggestions = 'Did you mean: mimo-v2.6-flash-free, deepseek-v4.1-flash-free, flint-40b-free?'): string =>
+            `ProviderModelNotFoundError: Model not found: opencode/${id}. ${suggestions}\n`;
+
+        beforeEach(async () => {
+            sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-standalone-fallback-'));
+            setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
+            forgetNativeModelMemoryForTests();
+            await prepareNativeAgentModels('opencode', {
+                ownerLogin: 'alice',
+                spawner: () => ({ file: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(`${STALE_CATALOG.join('\n')}\n`)})`] }),
+            });
+        });
+
+        afterEach(() => {
+            forgetNativeModelMemoryForTests();
+            fs.rmSync(sandbox, { recursive: true, force: true });
+        });
+
+        const startOn = (runner: FakeRunner, service: QaapStandaloneTaskModelFallback, id: string): QaapAgentTask =>
+            createStandalone(runner, service, { ...REQUEST, agent: 'opencode', agentModel: model(id), qaiqModel: model(id) });
+
+        it('retries on the first free id the CLI suggested, not on the stale catalog\'s next id', async () => {
+            const runner = fakeRunner();
+            const service = fallbackService(runner);
+            const first = startOn(runner, service, 'ling-3.0-flash-fin-free');
+
+            runner.finish(first.id, 'failed', notFound('ling-3.0-flash-fin-free'));
+
+            expect(await settle(service, first.id)).to.equal(true);
+            expect(runner.created[1].request.agentModel?.modelId).to.equal('opencode/mimo-v2.6-flash-free');
+            expect(runner.created[1].request.agent).to.equal('opencode');
+        });
+
+        it('keeps following the suggestions across attempts and never repeats a model', async () => {
+            const runner = fakeRunner();
+            const service = fallbackService(runner);
+            let task = startOn(runner, service, 'mimo-v2.5-free');
+            const tried: string[] = [];
+            for (let attempt = 0; attempt < 3; attempt++) {
+                runner.finish(task.id, 'failed', notFound(task.agentModel?.modelId?.replace('opencode/', '') ?? ''));
+                expect(await settle(service, task.id)).to.equal(true);
+                task = runner.tasks.get(`t${runner.created.length}`)!;
+                tried.push(task.agentModel?.modelId ?? '');
+            }
+            expect(tried).to.deep.equal([
+                'opencode/mimo-v2.6-flash-free',
+                'opencode/deepseek-v4.1-flash-free',
+                'opencode/flint-40b-free',
+            ]);
+        });
+
+        it('without a suggestion it behaves as before: the catalog\'s next free model', async () => {
+            const runner = fakeRunner();
+            const service = fallbackService(runner);
+            const first = startOn(runner, service, 'big-pickle');
+
+            runner.finish(first.id, 'failed', notFound('big-pickle', ''));
+
+            expect(await settle(service, first.id)).to.equal(true);
+            expect(runner.created[1].request.agentModel?.modelId).to.equal('opencode/ling-3.0-flash-fin-free');
+        });
+
+        it('ignores suggestions that are paid or already tried', async () => {
+            const runner = fakeRunner();
+            const service = fallbackService(runner);
+            const first = startOn(runner, service, 'mimo-v2.5-free');
+
+            runner.finish(first.id, 'failed', notFound('mimo-v2.5-free', 'Did you mean: gpt-5, mimo-v2.5-free, hy4-flash-free?'));
+
+            expect(await settle(service, first.id)).to.equal(true);
+            expect(runner.created[1].request.agentModel?.modelId).to.equal('opencode/hy4-flash-free');
+        });
     });
 
     it('does not retry a task the runner could not start (deterministic pre-spawn failure)', async () => {
