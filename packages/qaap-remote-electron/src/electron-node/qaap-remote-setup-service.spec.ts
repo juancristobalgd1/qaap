@@ -7,7 +7,7 @@ import { OS } from '@theia/core';
 import { RemotePlatform } from '@theia/core/lib/node/remote/remote-cli-contribution';
 import { expect } from 'chai';
 import { RemoteExecResult, RemoteExecTester } from '@theia/remote/lib/electron-node/remote-types';
-import { QAAP_REMOTE_BACKEND_HOSTNAME, QAAP_REMOTE_LISTENING_REGEX, QaapRemoteSetupService, qaapRemoteBackendArgs } from './qaap-remote-setup-service';
+import { QAAP_REMOTE_BACKEND_HOSTNAME, QAAP_REMOTE_LISTENING_REGEX, QaapRemoteSetupService, qaapRemoteBackendArgs, qaapRemoteBackendEnvPrefix } from './qaap-remote-setup-service';
 
 /** Exposes the protected `startApplication` and records the command the setup would run on the server. */
 class TestSetupService extends QaapRemoteSetupService {
@@ -59,7 +59,17 @@ describe('qaap remote setup service', () => {
         expect(connection.args).to.include('--remote');
         expect(connection.args).to.include('--remote-auto-shutdown');
         expect(connection.args[0]).to.equal('/home/u/.app-remote/lib/backend/main.js');
-        expect(connection.command).to.equal('cd "/home/u/.app-remote";/home/u/.app-remote/node-v22-linux-x64/bin/node');
+        expect(connection.command).to.equal('cd "/home/u/.app-remote";QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 /home/u/.app-remote/node-v22-linux-x64/bin/node');
+    });
+
+    it('starts the remote backend in the single-user desktop mode, so the remote window has no GitHub sign-in gate', async () => {
+        const connection = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+        await createService().start(connection, linux);
+        expect(connection.command).to.contain('QAAP_SKIP_AUTH=1 ');
+        expect(connection.command).to.contain('QAAP_DESKTOP=1 ');
+        // The variables go to the node process only, after the `cd`.
+        expect(connection.command.indexOf('QAAP_SKIP_AUTH')).to.be.greaterThan(connection.command.indexOf(';'));
+        expect(qaapRemoteBackendEnvPrefix({ os: OS.Type.Windows, arch: 'x64' })).to.equal('');
     });
 
     it('asks for the port of a previous connection when one is set', async () => {

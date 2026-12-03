@@ -19,6 +19,26 @@ export const QAAP_REMOTE_BACKEND_HOSTNAME = '127.0.0.1';
 /** What the remote backend prints once it listens: `Theia app listening on http://127.0.0.1:<port>.` */
 export const QAAP_REMOTE_LISTENING_REGEX = /listening on http:\/\/127\.0\.0\.1:(\d+)/;
 
+/**
+ * Environment of the remote backend: the same single-user desktop mode as the local backend of the desktop app
+ * (`scripts/qaap-start-electron.mjs`, `resolveQaapPackagedRuntimeEnvironment`). Without it the remote backend acts as a
+ * hosted web server and shows the GitHub sign-in gate in the remote window. The backend listens on the server's
+ * loopback only and is reached through the SSH tunnel, like Theia's own remote backend (which has no sign-in at all).
+ * `isSkipAuthEnabled` still refuses this when the server's shell exports `NODE_ENV=production` or a cloud mode.
+ */
+export const QAAP_REMOTE_BACKEND_ENV: Readonly<Record<string, string>> = {
+    QAAP_SKIP_AUTH: '1',
+    QAAP_DESKTOP: '1',
+};
+
+/** `NAME=value ` assignments in front of the command (POSIX shells only; the values are fixed, never user input). */
+export function qaapRemoteBackendEnvPrefix(platform: RemotePlatform): string {
+    if (platform.os === OS.Type.Windows) {
+        return '';
+    }
+    return Object.entries(QAAP_REMOTE_BACKEND_ENV).map(([name, value]) => `${name}=${value} `).join('');
+}
+
 /** The arguments Qaap starts the remote backend with, before the `RemoteCliContribution` additions. */
 export function qaapRemoteBackendArgs(port: number | undefined): string[] {
     return [`--hostname=${QAAP_REMOTE_BACKEND_HOSTNAME}`, `--port=${port ?? 0}`, '--remote'];
@@ -78,7 +98,7 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         }
         // Change to the remote application path and start a node process with the copied main.js file
         // This way, our current working directory is set as expected
-        const result = await connection.execPartial(`${prefix}cd "${remotePath}";${nodeExecutable}`,
+        const result = await connection.execPartial(`${prefix}cd "${remotePath}";${qaapRemoteBackendEnvPrefix(platform)}${nodeExecutable}`,
             stdout => QAAP_REMOTE_LISTENING_REGEX.test(stdout),
             [mainJsFile, ...args]);
 
