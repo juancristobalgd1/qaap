@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { OS } from '@theia/core';
 import { injectable } from '@theia/core/shared/inversify';
 import { RemoteCliContext, RemotePlatform } from '@theia/core/lib/node/remote/remote-cli-contribution';
@@ -29,6 +32,8 @@ export const QAAP_REMOTE_LISTENING_REGEX = /listening on http:\/\/127\.0\.0\.1:(
 export const QAAP_REMOTE_BACKEND_ENV: Readonly<Record<string, string>> = {
     QAAP_SKIP_AUTH: '1',
     QAAP_DESKTOP: '1',
+    // Lets the remote window reach the desktop app's local backend (see `QAAP_REMOTE_BACKEND_CONNECT_SOURCES`).
+    QAAP_REMOTE_BACKEND: '1',
 };
 
 /** `NAME=value ` assignments in front of the command (POSIX shells only; the values are fixed, never user input). */
@@ -58,6 +63,31 @@ export class QaapRemoteSetupService extends RemoteSetupService {
      * remote backend has no node-pty, watcher or ripgrep, so the setup stops before it uploads Node.js and the app.
      */
     protected readonly nativeDependencyPlatforms: ReadonlySet<string> = new Set(['linux-x64', 'darwin-x64', 'darwin-arm64', 'win32-x64']);
+
+    /** Build id of the local application, computed once (see {@link getRemoteAppName}). */
+    protected remoteBuildId: string | undefined;
+
+    /**
+     * Theia names the server-side folder `.<name>-<version>-remote` and uploads the application only when its `lib`
+     * folder is missing, so a new desktop build with the same version kept running the old backend on every server
+     * it had already used. Qaap adds a short id of the local backend bundle: a changed build gets a fresh folder and is
+     * uploaded again; an unchanged one reuses the folder as before.
+     */
+    protected override getRemoteAppName(): string {
+        const base = super.getRemoteAppName();
+        const buildId = this.remoteBuildId ??= this.computeRemoteBuildId();
+        return buildId ? `${base.replace(/-remote$/, '')}-${buildId}-remote` : base;
+    }
+
+    /** First 10 hex characters of SHA-256 over the size and mtime of `lib/backend/main.js`; empty when unreadable. */
+    protected computeRemoteBuildId(): string {
+        try {
+            const stat = fs.statSync(path.join(this.applicationPackage.projectPath, 'lib', 'backend', 'main.js'));
+            return crypto.createHash('sha256').update(`${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 10);
+        } catch {
+            return '';
+        }
+    }
 
     protected override async detectRemotePlatform(connection: RemoteConnection): Promise<RemotePlatform> {
         const platform = await super.detectRemotePlatform(connection);

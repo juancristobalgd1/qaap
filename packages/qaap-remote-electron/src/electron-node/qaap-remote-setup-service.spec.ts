@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { OS } from '@theia/core';
 import { RemotePlatform } from '@theia/core/lib/node/remote/remote-cli-contribution';
 import { expect } from 'chai';
@@ -11,6 +14,9 @@ import { QAAP_REMOTE_BACKEND_HOSTNAME, QAAP_REMOTE_LISTENING_REGEX, QaapRemoteSe
 
 /** Exposes the protected `startApplication` and records the command the setup would run on the server. */
 class TestSetupService extends QaapRemoteSetupService {
+    appName(): string {
+        return this.getRemoteAppName();
+    }
     start(connection: FakeConnection, platform: RemotePlatform): Promise<number> {
         return this.startApplication(connection as never, platform, '/home/u/.app-remote', '/home/u/.app-remote/node-v22-linux-x64');
     }
@@ -59,7 +65,7 @@ describe('qaap remote setup service', () => {
         expect(connection.args).to.include('--remote');
         expect(connection.args).to.include('--remote-auto-shutdown');
         expect(connection.args[0]).to.equal('/home/u/.app-remote/lib/backend/main.js');
-        expect(connection.command).to.equal('cd "/home/u/.app-remote";QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 /home/u/.app-remote/node-v22-linux-x64/bin/node');
+        expect(connection.command).to.equal('cd "/home/u/.app-remote";QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 QAAP_REMOTE_BACKEND=1 /home/u/.app-remote/node-v22-linux-x64/bin/node');
     });
 
     it('starts the remote backend in the single-user desktop mode, so the remote window has no GitHub sign-in gate', async () => {
@@ -67,6 +73,7 @@ describe('qaap remote setup service', () => {
         await createService().start(connection, linux);
         expect(connection.command).to.contain('QAAP_SKIP_AUTH=1 ');
         expect(connection.command).to.contain('QAAP_DESKTOP=1 ');
+        expect(connection.command).to.contain('QAAP_REMOTE_BACKEND=1 ');
         // The variables go to the node process only, after the `cd`.
         expect(connection.command.indexOf('QAAP_SKIP_AUTH')).to.be.greaterThan(connection.command.indexOf(';'));
         expect(qaapRemoteBackendEnvPrefix({ os: OS.Type.Windows, arch: 'x64' })).to.equal('');
@@ -135,5 +142,29 @@ describe('qaap remote setup service', () => {
         expect(QAAP_REMOTE_LISTENING_REGEX.exec('noise\nTheia app listening on http://127.0.0.1:8080.\n')?.[1]).to.equal('8080');
         expect(QAAP_REMOTE_LISTENING_REGEX.test('listening on http://[::1]:8080')).to.equal(false);
         expect(QAAP_REMOTE_LISTENING_REGEX.test('listening on http://localhost:8080')).to.equal(false);
+    });
+
+    describe('remote application folder', () => {
+        const withProject = (write: (backend: string) => void): TestSetupService => {
+            const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-remote-app-'));
+            fs.mkdirSync(path.join(projectPath, 'lib', 'backend'), { recursive: true });
+            write(path.join(projectPath, 'lib', 'backend', 'main.js'));
+            const service = createService();
+            Object.assign(service, { applicationPackage: { pck: { name: '@theia/example-electron', version: '1.73.0' }, projectPath } });
+            return service;
+        };
+
+        it('names the folder after the local build, so a new build is uploaded again', () => {
+            const first = withProject(file => fs.writeFileSync(file, 'one')).appName();
+            expect(first).to.match(/^\.?theia-example-electron-1\.73\.0-[0-9a-f]{10}-remote$/);
+            const second = withProject(file => fs.writeFileSync(file, 'a longer build')).appName();
+            expect(second).to.not.equal(first);
+        });
+
+        it('falls back to Theia\'s name when the bundle cannot be read', () => {
+            const service = createService();
+            Object.assign(service, { applicationPackage: { pck: { name: '@theia/example-electron', version: '1.73.0' }, projectPath: '/nonexistent' } });
+            expect(service.appName()).to.equal('theia-example-electron-1.73.0-remote');
+        });
     });
 });

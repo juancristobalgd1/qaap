@@ -239,4 +239,15 @@ describe('earlyMiddlewareExtracted', () => {
         expect(resolveQaapShellContentSecurityPolicy({ QAAP_CSP: "default-src 'self'" }))
             .to.equal("default-src 'self'; frame-ancestors 'none'");
     });
+
+    it('lets only a desktop remote backend connect to the desktop app\'s local backend over http://localhost', () => {
+        const hosted = resolveQaapShellContentSecurityPolicy({});
+        expect(hosted).to.not.contain('http://localhost:*; worker-src');
+        expect(hosted.split('; ').find(directive => directive.startsWith('connect-src'))).to.equal("connect-src 'self' data: blob: ws: wss: https:");
+        const remote = resolveQaapShellContentSecurityPolicy({ QAAP_REMOTE_BACKEND: '1' });
+        expect(remote.split('; ').find(directive => directive.startsWith('connect-src')))
+            .to.equal("connect-src 'self' data: blob: ws: wss: https: http://localhost:* http://127.0.0.1:*");
+        expect(remote).to.contain("frame-ancestors 'none'");
+        expect(resolveQaapShellContentSecurityPolicy({ QAAP_REMOTE_BACKEND: 'true' })).to.equal(hosted);
+    });
 });
