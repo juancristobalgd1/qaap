@@ -175,6 +175,10 @@ export class QaapRemoteSshProxyTransport implements QaapRemoteSshTransport {
                 }
                 const rest = head.subarray(end + 4);
                 cleanup();
+                // Removing our 'data' listener leaves the socket flowing, and ssh2 attaches its own only after an async
+                // crypto init: a banner arriving in between would be emitted to nobody and lost (the handshake then
+                // hangs). Pause until ssh2 calls `sock.resume()` itself.
+                socket.pause();
                 if (rest.length > 0) {
                     // The server speaks first: whatever arrived with the 200 belongs to the SSH client.
                     socket.unshift(rest);
