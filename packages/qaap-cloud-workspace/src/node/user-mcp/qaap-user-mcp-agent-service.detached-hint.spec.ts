@@ -53,6 +53,8 @@ describe('QaapUserMcpAgentService.detachedHint', function (): void {
         const hint = service.detachedHint('alice', 'c1', true);
         expect(hint).to.contain('not enabled for this conversation: fo.');
         expect(hint).to.contain('do not say it does not exist');
+        expect(hint).to.contain('(composer → Attach → MCP Servers) and send the request again');
+        expect(hint).to.contain('or to set it to \'Every conversation I start\' in Settings → MCP servers.');
     });
 
     it('says nothing about a server attached to this conversation', () => {

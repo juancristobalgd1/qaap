@@ -66,7 +66,7 @@ import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
 import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapDelegationMcpConfigFile, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
 
 /** Task fields the delegation wiring reads. */
-type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace' | 'startedByPerson' | 'interactiveQuestions'>;
+type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>;
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { QaapProjectFolderTrustStore, resolveProjectFolderTrustRoot } from './qaap-project-folder-trust-store';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
@@ -2622,13 +2622,6 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
         const wiringToolsets = toolsets.includes('preview') || toolsets.includes('user') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
-        // Servers the user enabled that this turn does not get: the agent must not take them for nonexistent. Not for a
-        // delegated child, and not while the backend has the user's tools switched off (then nothing could be switched on).
-        const userMcpOwner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
-        const userMcpDetachedHint = this.userMcpAgent && userMcpOwner && task.delegationRole !== 'child'
-            && process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV]?.trim() !== '0'
-            ? this.userMcpAgent.detachedHint(userMcpOwner, this.conversationIdForTask?.(task.id), task.startedByPerson === true || task.interactiveQuestions === true)
-            : undefined;
         return {
             transport: transport as QaapDelegationWiring['transport'],
             mcpServerName: issued.mcpServerName,
@@ -2636,8 +2629,25 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             token: issued.token,
             ...wiringToolsets,
             ...(userMcpGuidance ? { userMcpGuidance } : {}),
-            ...(userMcpDetachedHint ? { userMcpDetachedHint } : {}),
         };
+    }
+
+    /**
+     * The note for the turn's prompt about the user's enabled MCP servers that this turn does not get (see
+     * {@link QaapUserMcpAgentService.detachedHint}). Not for a delegated child, and not while the backend has the user's
+     * tools switched off (then nothing could be switched on). `undefined` when there is none; never throws.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    userMcpDetachedHintForTask(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'delegationRole' | 'startedByPerson' | 'interactiveQuestions'>): string | undefined {
+        try {
+            const owner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
+            if (!this.userMcpAgent || !owner || task.delegationRole === 'child' || process.env[QAAP_USER_MCP_AGENT_TOOLS_ENV]?.trim() === '0') {
+                return undefined;
+            }
+            return this.userMcpAgent.detachedHint(owner, this.conversationIdForTask?.(task.id), task.startedByPerson === true || task.interactiveQuestions === true);
+        } catch {
+            return undefined;
+        }
     }
 
     /**

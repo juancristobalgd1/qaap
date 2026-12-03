@@ -56,6 +56,7 @@ import {
     type QaapDelegationWiring,
 } from './qaap-agent-delegation-launch';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
+import { formatQaapUserMcpDetachedHintNote } from './user-mcp/qaap-user-mcp-detached-hint-note';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
 import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
@@ -685,13 +686,18 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 const agentModel = ctx.resolveAgentModelForRequest(request, prompt, task.ownerLogin);
                 // Every agent CLI gets its own preview port in the preamble (not the one in .qaap/preview.json).
                 const livePreviewPortHint = buildLivePreviewPortHint(ctx.reservedDevPreviewPort?.(task));
+                // The note about the user's MCP servers this turn does not get rides in the preamble, which every harness's prompt
+                // carries (argv, prompt file, stdin or plain), whatever its toolsets. It stays out of the prompt text itself, so
+                // the conversational classification of the prompt is unchanged (a greeting keeps its no-context path).
+                const detachedHintNote = formatQaapUserMcpDetachedHintNote(ctx.userMcpDetachedHintForTask?.(task));
+                const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote].filter(Boolean).join('\n\n');
                 const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
                     prompt,
                     request.agent,
                     autoApprove,
                     agentModel,
                     task.cwd,
-                    [request.contextPreamble?.trim(), livePreviewPortHint].filter(Boolean).join('\n\n'),
+                    turnPreamble,
                     request.interactionModeId,
                     request.approvalPolicyId,
                     request.toolApprovalRules,
@@ -866,8 +872,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 if (delegation?.transport === 'claude-mcp-config' && delegationPlacement) {
                     // The config (with the token) goes to a private 0600 file; only its path is on the command line.
                     const file = writeQaapDelegationMcpConfigFile(task.id, buildQaapDelegationMcpConfig(delegationPlacement.options, delegation), owner, 'mcp.json', delegationPlacement.baseDir);
-                    const delegationGuidance = buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.userMcpDetachedHint);
-                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, delegationGuidance);
+                    spawnCommand = appendQaapDelegationLaunchArgs(spawnCommand, file, quoteShellArg, buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance));
                 } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
                     // Delegation and preview only next to the armed gate plugin: without it OpenCode's own rules refuse the tools
                     // anyway. A turn that carries ONLY the user's MCP tools does not need it: their endpoint makes the one approval
@@ -997,7 +1002,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                             delegationMcp: {
                                 ...(delegationPlacement?.options ?? currentQaapDelegationMcpConfigOptions()),
                                 serverName: delegation.mcpServerName,
-                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.userMcpDetachedHint),
+                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance),
                                 ...(delegation.toolsets ? { toolsets: delegation.toolsets } : {}),
                             },
                         }

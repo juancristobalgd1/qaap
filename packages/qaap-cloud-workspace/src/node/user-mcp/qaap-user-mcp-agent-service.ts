@@ -318,7 +318,7 @@ export class QaapUserMcpAgentService {
             return `The user has MCP servers connected in Qaap that are not enabled for this conversation: ${names}${more}. `
                 + 'Their tools are not available in this turn. If the user asks you to use one of them, do not say it does not exist: '
                 + 'tell them to switch it on for this conversation (composer → Attach → MCP Servers) and send the request again, '
-                + 'or to make it available in every conversation in Settings → MCP servers.';
+                + 'or to set it to \'Every conversation I start\' in Settings → MCP servers.';
         } catch {
             return undefined;
         }

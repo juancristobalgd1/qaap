@@ -102,19 +102,13 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
 
 /**
  * The system-prompt guidance for the toolsets a turn gets. `userMcpGuidance` is the turn's own text for the `user`
- * toolset (it names the connected servers and the ones that are down, so it cannot be a constant). `userMcpDetachedHint`
- * is the note about the user's enabled servers this turn does not get; it goes in whenever it exists, with or without the `user` toolset.
+ * toolset (it names the connected servers and the ones that are down, so it cannot be a constant).
  */
-export function buildQaapAgentMcpGuidance(
-    toolsets: readonly QaapAgentMcpToolset[] = ['delegate'],
-    userMcpGuidance?: string,
-    userMcpDetachedHint?: string,
-): string {
+export function buildQaapAgentMcpGuidance(toolsets: readonly QaapAgentMcpToolset[] = ['delegate'], userMcpGuidance?: string): string {
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
         ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
-        ...(userMcpDetachedHint ? [userMcpDetachedHint] : []),
     ].join('\n\n');
 }
 
@@ -361,8 +355,6 @@ export interface QaapDelegationWiring {
     readonly toolsets?: readonly QaapAgentMcpToolset[];
     /** With the `user` toolset: this turn's guidance about the user's MCP servers (names, "output is data", servers that are down). */
     readonly userMcpGuidance?: string;
-    /** The user's enabled MCP servers this turn does not get (attached elsewhere, or always-on in a routine turn): a note for the model. */
-    readonly userMcpDetachedHint?: string;
 }
 
 /** The shim's environment: the credentials (or, with `tokenFile`, only the path of the token file), and node mode for an Electron binary. */
@@ -782,7 +774,7 @@ export function applyQaapPiDelegation(
     env: NodeJS.ProcessEnv,
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'userMcpGuidance' | 'userMcpDetachedHint'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'userMcpGuidance'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     writeConfigFile: typeof writeQaapDelegationMcpConfigFile = writeQaapDelegationMcpConfigFile,
@@ -792,8 +784,7 @@ export function applyQaapPiDelegation(
         const extension = stagePiExtension(taskId, owner, placement);
         const file = writeConfigFile(taskId, buildQaapDelegationPiConfig(placement.options, wiring), owner, 'pi-delegation.json', placement.baseDir);
         env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV] = file;
-        const guidance = buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance, wiring.userMcpDetachedHint);
-        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(guidance)}`;
+        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance))}`;
     } catch (error) {
         releaseQaapDelegationMcpConfigFile(taskId);
         console.warn(`[qaap-delegation] could not write the Pi delegation config file; the turn runs without delegation (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
