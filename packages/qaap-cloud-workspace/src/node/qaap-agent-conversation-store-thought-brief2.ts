@@ -9,6 +9,7 @@ import type { QaapAgentConversationStoreContext } from './qaap-agent-conversatio
 import { nls } from '@theia/core/lib/common/nls';
 
 import { randomUUID } from 'crypto';
+import * as path from 'path';
 
 import { QaapAgentConversation, QaapAgentMessage, QaapConversationCheckpoint, toConversationSummary } from '../common/qaap-agent-conversation';
 
@@ -401,7 +402,11 @@ export async function snapshotWorktreeTreeForStore(ctx: QaapAgentConversationSto
     if (!indexDir) {
         return undefined;
     }
-    return snapshotWorktreeTree(cwd, (gitCwd, args, env, timeoutMs) => ctx.mutatingGit(gitCwd, args, env, timeoutMs), indexDir);
+    // Seed the throwaway index from a copy of the worktree's real index (`<git dir>/index`, which is also the
+    // per-worktree index of a linked worktree): its stat cache lets `add -A` re-hash only the files that changed
+    // instead of every tracked file, which keeps the pre-turn snapshot inside its budget in large repositories.
+    // The real index is only copied, never written; when the copy fails the snapshot falls back to `read-tree HEAD`.
+    return snapshotWorktreeTree(cwd, (gitCwd, args, env, timeoutMs) => ctx.mutatingGit(gitCwd, args, env, timeoutMs), indexDir, path.join(indexDir, 'index'));
 }
 
 export async function captureCheckpointExtracted(ctx: QaapAgentConversationStoreContext, cwd: string,
