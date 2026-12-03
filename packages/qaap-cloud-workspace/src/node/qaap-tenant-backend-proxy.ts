@@ -10,7 +10,7 @@ import { WsRequestValidator } from '@theia/core/lib/node/ws-request-validators';
 import { BrowserConnectionToken, BROWSER_TOKEN_COOKIE_NAME } from '@theia/core/lib/node/hosting/browser-connection-token';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response, NextFunction } from '@theia/core/shared/express';
-import { QAAP_AUTH_API_PATH, QAAP_GITHUB_API_PATH, QAAP_HEALTH_API_PATH, QAAP_GITHUB_OAUTH_CALLBACK_PATH, QAAP_GITHUB_OAUTH_START_PATH } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { QAAP_AUTH_API_PATH, QAAP_GITHUB_API_PATH, QAAP_HEALTH_API_PATH, QAAP_GITHUB_OAUTH_CALLBACK_PATH, QAAP_GITHUB_OAUTH_START_PATH, type QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     createQaapTenantBackendAssertion,
     QAAP_TENANT_BACKEND_ASSERTION_HEADER,
@@ -287,7 +287,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         request: http.IncomingMessage,
         response: http.ServerResponse,
         userLogin: string,
-        session: { accessToken: string; user: { provider: 'github' | 'gitlab'; login: string; name: string; avatarUrl?: string } },
+        session: { accessToken: string; user: QaapAuthSessionUser },
     ): Promise<void> {
         this.activity.touch(userLogin, 'user');
         // Requests that bypass Express also bypass QaapTenantActivityContribution: keep the tenant
@@ -569,7 +569,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
 
     protected createTenantAssertion(
         tenantLogin: string,
-        session: { accessToken: string; user: { provider: 'github' | 'gitlab'; login: string; name: string; avatarUrl?: string } },
+        session: { accessToken: string; user: QaapAuthSessionUser },
     ): string {
         return createQaapTenantBackendAssertion({
             tenantLogin,
@@ -620,7 +620,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         socket: Duplex,
         head: Buffer,
         userLogin: string,
-        session: { accessToken: string; user: { provider: 'github' | 'gitlab'; login: string; name: string; avatarUrl?: string } },
+        session: { accessToken: string; user: QaapAuthSessionUser },
         originalListeners: readonly Function[],
         server: http.Server,
     ): Promise<void> {
@@ -701,7 +701,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         socket: Duplex,
         head: Buffer,
         userLogin: string,
-        session: { accessToken: string; user: { provider: 'github' | 'gitlab'; login: string; name: string; avatarUrl?: string } },
+        session: { accessToken: string; user: QaapAuthSessionUser },
         originalListeners: readonly Function[],
         server: http.Server,
     ): Promise<void> {

@@ -67,6 +67,32 @@ describe('QaapGithubSessionStore (shared SQLite file across backends)', () => {
         expect(processB.consumeOAuthState(state)).to.equal(false);
     });
 
+    it('persists the GitHub account id of a new session across processes', () => {
+        const processA = new TestGithubSessionStore().start();
+        const id = processA.createSession({ accessToken: 't', user: { ...alice.user, githubId: 77 } });
+        processA.flushPendingPersist();
+        expect(new TestGithubSessionStore().start().getSession(id)?.user.githubId).to.equal(77);
+    });
+
+    it('never stores an invalid GitHub account id', () => {
+        const store = new TestGithubSessionStore().start();
+        const id = store.createSession({ accessToken: 't', user: { ...alice.user, githubId: -5 } });
+        expect(store.getSession(id)?.user.githubId).to.equal(undefined);
+    });
+
+    it('backfills an old session once and persists it, without ever rebinding it', () => {
+        const processA = new TestGithubSessionStore().start();
+        const id = processA.createSession(alice);
+        processA.flushPendingPersist();
+        expect(processA.setSessionGithubId(id, 0)).to.equal(false);
+        expect(processA.setSessionGithubId('unknown', 5)).to.equal(false);
+        expect(processA.setSessionGithubId(id, 99)).to.equal(true);
+        processA.flushPendingPersist();
+        expect(new TestGithubSessionStore().start().getSession(id)?.user.githubId).to.equal(99);
+        expect(processA.setSessionGithubId(id, 100)).to.equal(false);
+        expect(processA.getSession(id)?.user.githubId).to.equal(99);
+    });
+
     it('rejects unknown and missing states', () => {
         const store = new TestGithubSessionStore().start();
         expect(store.consumeOAuthState(undefined)).to.equal(false);

@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { QaapSqliteStore, resolveQaapSqlitePath } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapSecretCipher } from '@theia/qaap-persistence/lib/node/qaap-secret-cipher';
-import type { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { nls } from '@theia/core/lib/common';
 import { QaapBetaAccessPolicy } from './qaap-beta-access-policy';
 
@@ -95,6 +95,11 @@ export class QaapGithubSessionStore {
             throw new Error(nls.localize('qaap/beta/invitationRequired', 'This account is not invited to the Qaap beta.'));
         }
         const id = crypto.randomUUID();
+        // An id that is not a positive safe integer is never stored: the session simply has none.
+        if (data.user.githubId !== undefined && !QaapAuthSessionUser.isValidGithubId(data.user.githubId)) {
+            const { githubId: _invalid, ...user } = data.user;
+            data = { ...data, user };
+        }
         this.sessions.set(id, data);
         this.sessionCheckedAt.set(id, Date.now());
         this.missingSessions.delete(id);
@@ -109,6 +114,27 @@ export class QaapGithubSessionStore {
         }
         const session = this.resolveSession(sessionId);
         return session && this.betaAccess.allows(session.user.login) ? session : undefined;
+    }
+
+    /**
+     * Records the GitHub account id of a session created before ids were stored, and persists it. A valid id
+     * already on the session is never replaced, so a later lookup cannot rebind a session to another account.
+     * Returns whether the id was stored.
+     */
+    setSessionGithubId(sessionId: string, githubId: number): boolean {
+        if (!QaapAuthSessionUser.isValidGithubId(githubId)) {
+            return false;
+        }
+        const session = this.resolveSession(sessionId);
+        if (!session || session.user.provider !== 'github' || QaapAuthSessionUser.isValidGithubId(session.user.githubId)) {
+            return false;
+        }
+        const updated: QaapGithubStoredSession = { ...session, user: { ...session.user, githubId } };
+        this.sessions.set(sessionId, updated);
+        this.sessionCheckedAt.set(sessionId, Date.now());
+        this.markDirty(`session:${sessionId}`, updated);
+        this.schedulePersist();
+        return true;
     }
 
     /** All persisted sessions — for server-side repository access resolution only. */

@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import * as crypto from 'crypto';
-import type { QaapAuthSessionUser } from './qaap-github-api-types';
+import { QaapAuthSessionUser } from './qaap-github-api-types';
 
 /** Header added only by the authenticated control-plane → tenant-backend proxy. */
 export const QAAP_TENANT_BACKEND_ASSERTION_HEADER = 'x-qaap-tenant-assertion';
@@ -30,6 +30,16 @@ export interface QaapTenantBackendAssertionPayload {
     /** Forwarded only over the private loopback proxy; never emitted to browser responses. */
     readonly githubAccessToken: string;
 }
+/**
+ * The user as carried by an assertion. `githubId` travels inside the signed body, so only the control plane
+ * can set it; a value that is not a positive safe integer is dropped (left `undefined`) on both ends. An
+ * assertion without it is valid: a backend of another version simply does not see the field.
+ */
+function normalizeAssertionUser(user: QaapAuthSessionUser): QaapAuthSessionUser {
+    const { githubId, ...rest } = user;
+    return QaapAuthSessionUser.isValidGithubId(githubId) ? { ...rest, githubId } : rest;
+}
+
 function encode(value: string): string {
     return Buffer.from(value, 'utf8').toString('base64url');
 }
@@ -67,7 +77,7 @@ export function createQaapTenantBackendAssertion(
         tenantLogin: payload.tenantLogin.trim(),
         issuedAt,
         expiresAt,
-        user: payload.user,
+        user: normalizeAssertionUser(payload.user),
         githubAccessToken: payload.githubAccessToken,
     };
     const encoded = encode(JSON.stringify(body));
@@ -129,7 +139,7 @@ export function verifyQaapTenantBackendAssertion(
             tenantLogin,
             issuedAt,
             expiresAt,
-            user,
+            user: normalizeAssertionUser(user),
             githubAccessToken,
         };
     } catch {
