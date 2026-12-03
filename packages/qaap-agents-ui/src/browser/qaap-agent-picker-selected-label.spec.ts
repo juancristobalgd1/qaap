@@ -16,19 +16,19 @@ describe('agent picker selected label', () => {
 
     it('shows the readable model label instead of the raw slug and the duplicated provider', () => {
         const label = formatAgentPickerSelectedLabel('OpenCode', {
-            modelId: 'opencode/beam-free',
+            modelId: 'opencode/big-pickle',
             label: undefined,
         });
-        expect(label).to.equal('OpenCode · Beam Free');
-        expect(label).to.not.contain('opencode/beam-free');
+        expect(label).to.equal('OpenCode · Big Pickle');
+        expect(label).to.not.contain('opencode/big-pickle');
         expect(label).to.not.contain('Opencode');
     });
 
     it('uses the stored catalog label when present', () => {
         expect(formatAgentPickerSelectedLabel('OpenCode', {
-            modelId: 'opencode/beam-free',
-            label: 'Beam Free',
-        })).to.equal('OpenCode · Beam Free');
+            modelId: 'opencode/big-pickle',
+            label: 'Big Pickle',
+        })).to.equal('OpenCode · Big Pickle');
     });
 
     it('drops a model segment that repeats the agent name ignoring case', () => {
