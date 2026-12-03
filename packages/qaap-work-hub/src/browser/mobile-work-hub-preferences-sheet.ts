@@ -49,9 +49,11 @@ import type {
     MobileWorkHubSettingsSidebarOptions,
 } from './mobile-work-hub-sessions-sidebar';
 import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
+import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
+import { QaapRemoteSshClient } from '@theia/qaap-remote/lib/browser/qaap-remote-ssh-client';
 import { QaapTenantEgressClient } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
 import { resolveWorkHubAuxPanelForSettingsToggle } from './mobile-projects-execution-surface-tabs-ui';
@@ -62,6 +64,7 @@ import { UsageClient } from './usage-client';
 import { computeQaapProfileInsights } from '../common/qaap-profile-insights';
 import { collectQaapActivityTimestamps } from '../common/qaap-activity-calendar';
 import {
+    WORK_HUB_SETTINGS_DEFAULT_SECTION_ID,
     isWorkHubSettingsSectionVisible,
     parseWorkHubSettingsSectionQuery,
     resolveWorkHubSettingsSectionId,
@@ -86,8 +89,14 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'agents',
     'mcp',
     'skills',
+    'servers',
     'keybindings',
 ]);
+
+/** The section that exists only where the server enables remote SSH servers. */
+const REMOTE_SERVERS_SECTION_ID = 'servers';
+/** How long opening Settings waits for the Servers probe before showing the sheet without it. */
+const REMOTE_SERVERS_PROBE_WAIT_MS = 1500;
 
 const EMBEDDED_AI_SETTINGS_WIDGET_IDS: Readonly<Record<string, string>> = {
     agents: 'qaap-harness-configuration-widget',
@@ -122,6 +131,8 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
     },
     { id: 'mcp', label: nls.localize('qaap/workHubSettings/mcp', 'MCP'), icon: 'plug', query: 'MCP' },
     { id: 'skills', label: nls.localize('qaap/workHubSettings/skills', 'Skills'), icon: 'lightbulb', query: 'Skills' },
+    // Only offered while the server answers for QAAP_REMOTE_SSH (see `remoteServersAvailable`).
+    { id: 'servers', label: nls.localize('qaap/workHubSettings/servers', 'Servers'), icon: 'remote', query: '' },
     {
         id: 'profile', label: nls.localize('qaap/workHubSettings/profile', 'Profile'), icon: 'account', query: '',
         group: nls.localize('qaap/workHubSettings/groupAccount', 'Account'),
@@ -233,6 +244,10 @@ export class MobileWorkHubPreferencesSheet {
     protected embeddedSettingsWidget: Widget | undefined;
     protected mcpServerSummary: MobileWorkHubMcpServerSummary | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
+    protected remoteServersSection: MobileWorkHubRemoteServersSection | undefined;
+    /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
+    protected remoteServersAvailable = false;
+    protected remoteServersProbe: Promise<void> | undefined;
     protected settingsSidebarController: MobileWorkHubSessionsSidebar | undefined;
 
     protected readonly resolveWorkHubHost: (() => HTMLElement | undefined) | undefined;
@@ -401,20 +416,8 @@ export class MobileWorkHubPreferencesSheet {
         settingsNav.setAttribute('aria-label', nls.localize('qaap/workHubSettings/navigationLabel', 'Work Hub settings sections'));
         this.settingsNav = settingsNav;
         settingsSectionLabel.hidden = true;
-        for (const section of this.getVisibleSettingsSections()) {
-            if (section.group) {
-                settingsNav.append(createWorkHubSettingsGroupLabel(section.group));
-            }
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'theia-mobile-work-hub-settings-nav-item';
-            item.dataset.qaapSettingsSection = section.id;
-            item.title = section.label;
-            item.setAttribute('aria-label', section.label);
-            item.innerHTML = `<span class="codicon codicon-${section.icon}" aria-hidden="true"></span><span>${section.label}</span>`;
-            item.addEventListener('click', () => { void this.selectSettingsSection(section); });
-            settingsNav.append(item);
-        }
+        this.populateSettingsNav();
+        void this.probeRemoteServers();
 
         sidebar.append(sidebarHeader, searchLabel, settingsSectionLabel, settingsNav);
 
@@ -500,6 +503,12 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     async show(query?: string): Promise<void> {
+        // Give the Servers probe a short head start (it normally settled when the sheet was built), but never let a
+        // slow control plane hold Settings: the Servers entry is added later if the answer arrives after this.
+        await Promise.race([
+            this.probeRemoteServers(),
+            new Promise<void>(resolve => setTimeout(resolve, REMOTE_SERVERS_PROBE_WAIT_MS)),
+        ]);
         const widget = await this.widgetManager.getOrCreateWidget<PreferencesWidget>(PreferencesWidget.ID);
         this.preferencesWidget = widget;
         const workHubHost = this.resolveWorkHubHost?.();
@@ -598,6 +607,8 @@ export class MobileWorkHubPreferencesSheet {
         this.mcpServerSummary = undefined;
         this.userMcpSection?.dispose();
         this.userMcpSection = undefined;
+        this.remoteServersSection?.dispose();
+        this.remoteServersSection = undefined;
         this.hide();
         this.node.remove();
     }
@@ -673,13 +684,54 @@ export class MobileWorkHubPreferencesSheet {
         return environment.electron.is();
     }
 
+    /** (Re)builds this sheet's own navigation from the sections visible now. */
+    protected populateSettingsNav(): void {
+        const settingsNav = this.settingsNav;
+        settingsNav.replaceChildren();
+        for (const section of this.getVisibleSettingsSections()) {
+            if (section.group) {
+                settingsNav.append(createWorkHubSettingsGroupLabel(section.group));
+            }
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'theia-mobile-work-hub-settings-nav-item';
+            item.dataset.qaapSettingsSection = section.id;
+            item.title = section.label;
+            item.setAttribute('aria-label', section.label);
+            item.innerHTML = `<span class="codicon codicon-${section.icon}" aria-hidden="true"></span><span>${section.label}</span>`;
+            item.addEventListener('click', () => { void this.selectSettingsSection(section); });
+            settingsNav.append(item);
+        }
+    }
+
+    /**
+     * Asks the control plane once whether remote SSH servers are enabled for this user; the answer adds the Servers
+     * section. Started when the sheet is built, so it has settled long before Settings is opened.
+     */
+    protected probeRemoteServers(): Promise<void> {
+        this.remoteServersProbe ??= this.createRemoteSshClient().isAvailable().then(available => {
+            if (available && !this.remoteServersAvailable) {
+                this.remoteServersAvailable = true;
+                this.populateSettingsNav();
+                this.updateSettingsNavigation();
+            }
+        });
+        return this.remoteServersProbe;
+    }
+
+    protected createRemoteSshClient(): QaapRemoteSshClient {
+        return new QaapRemoteSshClient();
+    }
+
     protected getVisibleSettingsSections(): readonly WorkHubSettingsSection[] {
         const desktop = this.isDesktopSettingsRuntime();
-        return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop));
+        return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop)
+            && (section.id !== REMOTE_SERVERS_SECTION_ID || this.remoteServersAvailable));
     }
 
     protected getSettingsSection(id: string): WorkHubSettingsSection {
-        const sectionId = resolveWorkHubSettingsSectionId(id, this.isDesktopSettingsRuntime());
+        const resolved = resolveWorkHubSettingsSectionId(id, this.isDesktopSettingsRuntime());
+        const sectionId = resolved === REMOTE_SERVERS_SECTION_ID && !this.remoteServersAvailable ? WORK_HUB_SETTINGS_DEFAULT_SECTION_ID : resolved;
         return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === sectionId)
             ?? WORK_HUB_SETTINGS_SECTIONS[0];
     }
@@ -935,6 +987,9 @@ export class MobileWorkHubPreferencesSheet {
             case 'mcp':
             case 'skills':
                 break;
+            case REMOTE_SERVERS_SECTION_ID:
+                this.renderRemoteServersSection();
+                break;
             case 'keybindings':
                 this.renderKeybindingsSection();
                 break;
@@ -967,6 +1022,17 @@ export class MobileWorkHubPreferencesSheet {
         await this.preferenceService?.ready;
         await this.preferencesWidget.setSearchTerm(value);
         this.scheduleLayoutSync(this.preferencesWidget);
+    }
+
+    protected renderRemoteServersSection(): void {
+        const panel = this.createCustomPanel();
+        // The whole panel scrolls, like the MCP one: the key line and the server list can be taller than the screen.
+        panel.classList.add('theia-mod-mcp');
+        this.remoteServersSection?.dispose();
+        this.remoteServersSection = new MobileWorkHubRemoteServersSection({ client: this.createRemoteSshClient() });
+        panel.append(this.remoteServersSection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.remoteServersSection.show();
     }
 
     protected renderGeneralSection(): void {

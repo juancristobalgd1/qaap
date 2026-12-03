@@ -1,0 +1,49 @@
+{
+  "name": "@theia/qaap-remote",
+  "version": "1.73.0",
+  "description": "Qaap — remote SSH servers: per-user server registry, SSH keys and host-key pinning (product layer)",
+  "dependencies": {
+    "@theia/core": "1.73.0",
+    "@theia/qaap-adapters": "1.73.0",
+    "@theia/qaap-persistence": "1.73.0",
+    "@theia/qaap-shared-core": "1.73.0",
+    "body-parser": "^1.20.6",
+    "ssh2": "^1.17.0",
+    "tslib": "^2.8.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "theiaExtensions": [
+    {
+      "backend": "lib/node/qaap-remote-backend-module"
+    }
+  ],
+  "keywords": [
+    "theia-extension"
+  ],
+  "license": "EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juancristobalgd1/theia.git"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "theiaext build",
+    "clean": "theiaext clean",
+    "compile": "theiaext compile",
+    "lint": "theiaext lint",
+    "test": "theiaext test",
+    "watch": "theiaext watch"
+  },
+  "devDependencies": {
+    "@theia/ext-scripts": "1.73.0",
+    "@types/ssh2": "^1.15.5"
+  },
+  "nyc": {
+    "extends": "../../configs/nyc.json"
+  }
+}

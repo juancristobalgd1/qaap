@@ -185,6 +185,7 @@ import { QaapFrontendStaticManifest } from './qaap-frontend-static-manifest';
 import { QaapTenantPreviewRouteTable } from './qaap-tenant-preview-route-table';
 import { QaapDockerDevPreviewUpstreamTunnel } from './qaap-docker-dev-preview-upstream-tunnel';
 import { QaapDevPreviewUpstreamTunnel } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-upstream-tunnel';
+import { QaapRemoteSshAuditSink } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-audit';
 import { QaapObservability } from './qaap-observability';
 import { isQaapHostedOrTenantBackendRuntime, isQaapHostedRuntime } from './qaap-docker-control-plane';
 import { QaapTenantProcessExecutor } from '@theia/qaap-adapters/lib/common/qaap-tenant-process';
@@ -216,6 +217,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     // onStop flushes throttled activity touches to SQLite.
     bind(BackendApplicationContribution).toService(QaapTenantRuntimeStore);
     bind(QaapObservability).toSelf().inSingletonScope();
+    // `remote.ssh.*` records of the remote server registry (qaap-remote sits below this package) go to the structured audit log.
+    bind(QaapRemoteSshAuditSink).toDynamicValue(({ container }): QaapRemoteSshAuditSink => ({
+        record: (event, fields) => container.get(QaapObservability).record(event, fields),
+    })).inSingletonScope();
     bind(QaapTenantRuntimeMetrics).toSelf().inSingletonScope();
     bind(QaapTenantActivityTracker).toSelf().inSingletonScope();
     bind(QaapTenantActivityContribution).toSelf().inSingletonScope();
