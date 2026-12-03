@@ -42,6 +42,10 @@ describe('qaap remote copy: the archive Theia uploads', () => {
         fs.mkdirSync(path.join(project, 'lib', 'backend'), { recursive: true });
         fs.writeFileSync(path.join(project, 'package.json'), '{}');
         fs.writeFileSync(path.join(project, 'lib', 'backend', 'main.js'), '//');
+        fs.writeFileSync(path.join(project, 'lib', 'backend', 'main.js.map'), '{}');
+        fs.mkdirSync(path.join(project, 'lib', 'frontend'), { recursive: true });
+        fs.writeFileSync(path.join(project, 'lib', 'frontend', 'bundle.js'), '//');
+        fs.writeFileSync(path.join(project, 'lib', 'frontend', 'bundle.js.map'), '{}');
         const real = path.join(root, 'packages', 'qaap-adapters');
         fs.mkdirSync(path.join(real, 'lib'), { recursive: true });
         fs.writeFileSync(path.join(real, 'package.json'), '{}');
@@ -60,7 +64,7 @@ describe('qaap remote copy: the archive Theia uploads', () => {
             applicationPackage,
             copyRegistry: registry,
             copyContributions: { getContributions: () => [
-                { copy: async (r: QaapRemoteCopyRegistry) => { r.file('package.json'); await r.glob('lib/backend/**/*.js'); } },
+                { copy: async (r: QaapRemoteCopyRegistry) => { r.file('package.json'); await r.glob('lib/backend/**/*'); await r.directory('lib/frontend'); } },
                 contribution
             ] }
         });
@@ -83,8 +87,10 @@ describe('qaap remote copy: the archive Theia uploads', () => {
 
         expect(uploaded).to.not.equal(undefined);
         const entries = execFileSync('tar', ['-tzf', uploaded!], { encoding: 'utf8' }).split('\n').filter(Boolean).sort();
+        // Source maps stay on the desktop: they are most of the archive and the remote window does not need them.
         expect(entries).to.deep.equal([
             'lib/backend/main.js',
+            'lib/frontend/bundle.js',
             'node_modules/@theia/qaap-adapters/lib/a.js',
             'node_modules/@theia/qaap-adapters/package.json',
             'package.json'

@@ -21,4 +21,19 @@ export class QaapRemoteCopyRegistry extends RemoteCopyRegistryImpl {
     addFile(source: string, target: string): void {
         this.files.push({ path: source, target });
     }
+
+    /**
+     * Leaves source maps out of what Theia's `glob`/`directory` register (`lib/frontend` alone has ~200 MB of them, more
+     * than half of the archive each new build uploads through the SSH connection). The remote window runs without them;
+     * stack traces still name the bundle and line.
+     */
+    override async doGlob(pattern: string, cwd: string, target?: string): Promise<void> {
+        const before = this.files.length;
+        await super.doGlob(pattern, cwd, target);
+        for (let index = this.files.length - 1; index >= before; index--) {
+            if (this.files[index].target.endsWith('.map')) {
+                this.files.splice(index, 1);
+            }
+        }
+    }
 }
