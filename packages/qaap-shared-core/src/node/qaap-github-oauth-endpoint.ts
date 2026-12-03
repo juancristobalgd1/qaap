@@ -823,9 +823,11 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (auth.kind === 'authenticated') {
             // Never include the session id: the HttpOnly cookie is the only credential,
             // and echoing the id here would hand it to any XSS.
+            // The numeric GitHub id is server-side identity (SSH key binding); no client reads it.
+            const { githubId: _githubId, ...user } = auth.session.user;
             res.json({
                 signedIn: true,
-                user: auth.session.user,
+                user,
                 ...qaapMobileEntryProbeFields(),
             });
             return;

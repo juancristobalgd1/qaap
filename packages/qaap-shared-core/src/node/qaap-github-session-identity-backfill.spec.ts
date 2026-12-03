@@ -64,6 +64,38 @@ describe('QaapGithubSessionIdentityBackfill', () => {
         expect(backfill.stored.get('s1')).to.equal(9);
     });
 
+    it('does not store the id when the token answers as another login, and backs off like any attempt', async () => {
+        const backfill = new TestBackfill();
+        const warnings: string[] = [];
+        const warn = console.warn;
+        console.warn = (...args: unknown[]) => { warnings.push(args.join(' ')); };
+        try {
+            backfill.answer = { provider: 'github', login: 'mallory', name: 'Mallory', githubId: 666 };
+            const secret = { ...old, accessToken: 'gho_secret' };
+            backfill.schedule('s1', secret, 1_000);
+            await backfill.idle();
+            expect(backfill.stored.size).to.equal(0);
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.contain('s1');
+            expect(warnings[0]).not.to.contain('gho_secret');
+            expect(warnings[0]).not.to.contain('mallory');
+            expect(warnings[0]).not.to.contain('alice');
+            backfill.schedule('s1', secret, 2_000);
+            await backfill.idle();
+            expect(backfill.lookups).to.have.length(1);
+        } finally {
+            console.warn = warn;
+        }
+    });
+
+    it('accepts a login that differs only in case', async () => {
+        const backfill = new TestBackfill();
+        backfill.answer = { provider: 'github', login: 'Alice', name: 'Alice', githubId: 321 };
+        backfill.schedule('s1', old);
+        await backfill.idle();
+        expect(backfill.stored.get('s1')).to.equal(321);
+    });
+
     it('does not store an invalid id from the lookup', async () => {
         const backfill = new TestBackfill();
         backfill.answer = { provider: 'github', login: 'alice', name: 'Alice' };

@@ -46,7 +46,7 @@ export class QaapGithubSessionIdentityBackfill {
         }
         this.rememberAttempt(sessionId, now);
         this.inFlight.add(sessionId);
-        this.backfill(sessionId, session.accessToken).catch(() => undefined).finally(() => this.inFlight.delete(sessionId));
+        this.backfill(sessionId, session.accessToken, session.user.login).catch(() => undefined).finally(() => this.inFlight.delete(sessionId));
     }
 
     /** Resolves once the lookups started so far finished; for tests. */
@@ -56,14 +56,21 @@ export class QaapGithubSessionIdentityBackfill {
         }
     }
 
-    protected async backfill(sessionId: string, accessToken: string): Promise<void> {
-        let githubId: number | undefined;
+    protected async backfill(sessionId: string, accessToken: string, expectedLogin: string): Promise<void> {
+        let user: QaapAuthSessionUser;
         try {
-            githubId = (await this.fetchUser(accessToken)).githubId;
+            user = await this.fetchUser(accessToken);
         } catch {
             return; // retried after `retryAfterMs`; the error text could carry request details, so it is not logged
         }
-        if (QaapAuthSessionUser.isValidGithubId(githubId) && this.sessions.setSessionGithubId(sessionId, githubId)) {
+        // The id is only recorded for the account the session was created for. A token that now answers as another
+        // login (a renamed account, or a login that was reassigned) must not bind this session to that account's id.
+        // The attempt stays on the normal backoff, so a mismatch is retried at most once per `retryAfterMs`.
+        if (user.login.trim().toLowerCase() !== expectedLogin.trim().toLowerCase()) {
+            console.warn(`[qaap-auth] Not recording the GitHub account id of session ${sessionId}: the token no longer belongs to the signed-in login.`);
+            return;
+        }
+        if (QaapAuthSessionUser.isValidGithubId(user.githubId) && this.sessions.setSessionGithubId(sessionId, user.githubId)) {
             this.nextAttemptAt.delete(sessionId);
         }
     }
