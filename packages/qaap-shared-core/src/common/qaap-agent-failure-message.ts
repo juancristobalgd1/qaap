@@ -1718,6 +1718,8 @@ export interface QaapAgentTurnFailureOptions {
     readonly agentMessage?: Pick<QaapAgentMessageDTO, 'segments' | 'traceEvents' | 'role' | 'content'>;
     /** Harness of the turn: a key error of a sign-in harness (every one but QAIQ) asks for sign-in. */
     readonly agentId?: string;
+    /** The silent-start cut ran and no other free model was left to take the turn. */
+    readonly freeModelsExhausted?: boolean;
 }
 
 function parseExitCodeFromToolResult(result: string | undefined): number | undefined {
@@ -1849,6 +1851,13 @@ export function resolveAgentTurnFailureMessage(
         return localizeGeminiIneligibleTierMessage();
     }
     const freeModelSilent = RUNNER_FREE_MODEL_SILENT_LINE.exec(evidence.plainLines.join('\n'));
+    if (freeModelSilent && resolvedOptions.freeModelsExhausted) {
+        return nls.localize(
+            'qaap/agentFailure/freeModelSilentExhausted',
+            'The free model did not respond within {0}s, and no other free model could take the turn. Pick another model to continue.',
+            freeModelSilent[1],
+        );
+    }
     if (freeModelSilent) {
         return nls.localize(
             'qaap/agentFailure/freeModelSilent',

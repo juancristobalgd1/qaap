@@ -41,18 +41,20 @@ export function resolveOpencodeSilentStartTimeoutMs(env: NodeJS.ProcessEnv = pro
 }
 
 /**
- * Whether a run is eligible for the cut: the OpenCode harness (not through ACP) on a free model.
- * Paid models and every other harness keep only the runner's no-output timer.
+ * Whether a run is eligible for the cut: OpenCode on a free model, either through its native `opencode run` or
+ * through the ACP bridge with the OpenCode flavor (`acpFlavor` `opencode`, the only one that runs OpenCode). Paid
+ * models, other harnesses and the other ACP flavors (Copilot, Grok, Antigravity) keep only the runner's no-output
+ * timer.
  */
 export function opencodeSilentStartCutApplies(
     agentId: string | undefined,
     modelId: string | undefined,
-    viaAcp: boolean,
+    acpFlavor: string | undefined,
 ): boolean {
-    return !viaAcp
-        && agentId?.trim().toLowerCase() === 'opencode'
+    return agentId?.trim().toLowerCase() === 'opencode'
         && !!modelId?.trim()
-        && isOpenCodeFreeModelId(modelId);
+        && isOpenCodeFreeModelId(modelId)
+        && (acpFlavor === undefined || acpFlavor === 'opencode');
 }
 
 /** The line written to the task log when the free model stayed silent (`seconds` after the spawn). */
@@ -62,29 +64,82 @@ export function formatOpencodeSilentStartLogLine(timeoutMs: number): string {
 
 /** A started watch: feed it stdout, and stop it when the process ends. */
 export interface OpencodeSilentStartWatch {
-    /** Feeds a stdout chunk. The first line that starts a JSON event disarms the watch for the rest of the run. */
+    /** Feeds a stdout chunk. The first line that shows the model answering disarms the watch for the rest of the run. */
     pushStdout(chunk: string): void;
     /** Whether an event was seen. */
     hasSeenEvent(): boolean;
     stop(): void;
 }
 
+/** What one stdout line tells the watch: the model answered, the bridge is waiting for the user, or nothing. */
+export type OpencodeStdoutLineKind = 'output' | 'waiting' | 'ignored';
+
+/** Longest head of a stdout line the watch reads: a record's type sits within its first bytes. */
+const LINE_HEAD_CHARS = 256;
+
 /**
- * Cuts a free OpenCode run that emits no JSON event at all for `timeoutMs` after the spawn.
+ * Record types of the ACP bridge's stream that only a model turn produces (see `AcpStreamTranslator` in
+ * `resources/qaap-acp-bridge.mjs`): text and reasoning deltas, tool calls, tool results, the closing result.
+ */
+const ACP_MODEL_RECORD_TYPES: ReadonlySet<string> = new Set(['stream_event', 'assistant', 'user', 'result']);
+
+/** The `type` a JSON record starts with (the bridge writes it first). */
+const RECORD_TYPE_HEAD = /^\{\s*"type"\s*:\s*"([^"]*)"/;
+
+/** The bridge's heartbeat: sent every 15 s while a permission request waits for the user. */
+const ACP_HEARTBEAT = /"subtype"\s*:\s*"qaap_heartbeat"/;
+
+/**
+ * Classifies a stdout line from its head (its first {@link LINE_HEAD_CHARS} characters), or `undefined` while the
+ * head cannot tell yet. `complete` says the line has ended, which settles every line.
+ *
+ * - Native `opencode run --format json`: any JSON line is an event and disarms the watch, as it always did. Kept on
+ *   purpose: `opencode run` prints each part once it is complete, so silence after `step_start` can be a long,
+ *   healthy generation, and cutting it at 3 minutes would kill a working answer.
+ * - ACP bridge stream: `system/init` is written the moment the bridge starts, before the agent has opened a session,
+ *   so it proves nothing. `system/qaap_heartbeat` means a permission request is pending: the wait is kept and the
+ *   timer restarts. Only the records of a turn (`stream_event`, `assistant`, `user`, `result`) disarm. Any other
+ *   record, and any line that is not JSON, is ignored.
+ */
+export function classifyOpencodeStdoutLine(head: string, complete: boolean, viaAcp: boolean): OpencodeStdoutLineKind | undefined {
+    const trimmed = head.trimStart();
+    const unlessComplete = (): OpencodeStdoutLineKind | undefined => (complete ? 'ignored' : undefined);
+    if (!trimmed.startsWith('{')) {
+        return trimmed.length > 0 ? 'ignored' : unlessComplete();
+    }
+    if (!viaAcp) {
+        return 'output';
+    }
+    const type = RECORD_TYPE_HEAD.exec(trimmed)?.[1];
+    if (type === undefined) {
+        return trimmed.length >= LINE_HEAD_CHARS ? 'ignored' : unlessComplete();
+    }
+    if (type === 'system') {
+        return ACP_HEARTBEAT.test(trimmed) ? 'waiting' : unlessComplete();
+    }
+    return ACP_MODEL_RECORD_TYPES.has(type) ? 'output' : 'ignored';
+}
+
+/**
+ * Cuts a free OpenCode run that shows no model output for `timeoutMs` after the spawn.
  *
  * - Only stdout counts: stderr is the CLI's retry logging, which is exactly what a silent run prints.
- * - One shot: once any event arrived (`step_start`, text, a tool…) the watch is gone, so later silence is left to
- *   the runner's no-output timer and the turn watchdog, which pause the turn instead of swapping the model.
+ * - One shot: once the model answered (see {@link classifyOpencodeStdoutLine}) the watch is gone, so later silence is
+ *   left to the runner's no-output timer and the turn watchdog, which pause the turn instead of swapping the model.
  * - A run that waits for an approval is waiting for the user, not for the API: the watch re-arms.
  */
 export function startOpencodeSilentStartWatch(options: {
     readonly timeoutMs: number;
+    /** The run goes through the ACP bridge: its stream-json records decide, not the native `opencode run` events. */
+    readonly viaAcp: boolean;
     readonly isRunning: () => boolean;
     readonly isWaitingForUser: () => boolean;
     readonly onSilent: () => void;
 }): OpencodeSilentStartWatch {
     let sawEvent = false;
-    let pending = '';
+    // The current stdout line: its head so far, and whether the head already decided it.
+    let head = '';
+    let decided = false;
     let timer: NodeJS.Timeout | undefined;
     const stop = (): void => {
         if (timer) {
@@ -110,20 +165,30 @@ export function startOpencodeSilentStartWatch(options: {
     arm();
     return {
         pushStdout(chunk: string): void {
-            if (sawEvent) {
-                return;
+            let rest = chunk;
+            while (!sawEvent) {
+                const newline = rest.indexOf('\n');
+                const part = newline === -1 ? rest : rest.slice(0, newline);
+                if (!decided) {
+                    head = `${head}${part}`.slice(0, LINE_HEAD_CHARS);
+                    const kind = classifyOpencodeStdoutLine(head, newline !== -1, options.viaAcp);
+                    if (kind === 'output') {
+                        sawEvent = true;
+                        stop();
+                        return;
+                    }
+                    if (kind === 'waiting') {
+                        arm();
+                    }
+                    decided = kind !== undefined;
+                }
+                if (newline === -1) {
+                    return;
+                }
+                head = '';
+                decided = false;
+                rest = rest.slice(newline + 1);
             }
-            // A partial line already tells: the CLI's stdout in `--format json` mode is one JSON event per line.
-            pending = `${pending}${chunk}`;
-            const lines = pending.split('\n');
-            if (lines.some(line => line.trimStart().startsWith('{'))) {
-                sawEvent = true;
-                pending = '';
-                stop();
-                return;
-            }
-            // Keep only the unfinished line: nothing before it can start an event later.
-            pending = lines[lines.length - 1].slice(-64);
         },
         hasSeenEvent: () => sawEvent,
         stop,

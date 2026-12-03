@@ -22,7 +22,7 @@ import type { QaapAgentTask } from '../common/qaap-agent-task';
 
 import { buildAgentMessageFromAgUiStructuredLog } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
 
-import { agentTurnHasRetryableToolSupportFailure } from '../common/qaap-agent-model-fallback';
+import { agentTurnHasRetryableToolSupportFailure, isOpencodeFreeModelStallLog } from '../common/qaap-agent-model-fallback';
 
 import { agentMessageHasStructuredTrace, isPlaceholderAgentContent, syncSettledTraceEventsOnMessage } from '@theia/qaap-transcript/lib/common/qaap-transcript-trace-lifecycle';
 
@@ -311,6 +311,8 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
                     : message),
             };
         }
+        // A free model that stayed silent (the runner's silent-start cut) answered nothing: its stderr retry lines are not an answer.
+        const freeModelStalled = isOpencodeFreeModelStallLog(log);
         // The task marker covers live refusals; the log line covers a task restored without it.
         if (!isQaiqProviderKeyMissingFailure(log) && await ctx.maybeRetryTurnWithFallback(
             conversationId,
@@ -318,7 +320,7 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
             agentMessageId,
             task,
             convForFailure,
-            agentMessageForFailure,
+            freeModelStalled && agentMessageForFailure ? { ...agentMessageForFailure, content: '', segments: [] } : agentMessageForFailure,
             turnAgentId,
             startSha,
         )) {
@@ -334,6 +336,8 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
             exitCode: task.exitCode,
             agentMessage: agentMessageForFailure,
             agentId: turnAgentId,
+            // Reached only when no next free model took the turn: say so instead of "trying another free model".
+            freeModelsExhausted: freeModelStalled,
         });
         // The provider rejected the turn's model for this owner: remember it so the picker locks it for a while.
         const rejectedModelId = log && detectAgentFailureKind(log) === 'model_unavailable'

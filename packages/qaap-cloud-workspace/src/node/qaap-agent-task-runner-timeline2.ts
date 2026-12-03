@@ -1339,13 +1339,15 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ctx.killAgentProcessTree(child);
         };
         // A free OpenCode model whose API never answers prints nothing and retries for 9–12 min: cut it early so
-        // the fallback chain moves to the next free model (see QAAP_OPENCODE_SILENT_START_TIMEOUT_MS).
-        const silentStartTimeoutMs = opencodeSilentStartCutApplies(task.agentId, agentModel?.modelId, !!acpFlavor)
+        // the fallback chain moves to the next free model (see QAAP_OPENCODE_SILENT_START_TIMEOUT_MS). Through the ACP
+        // bridge too (prod runs OpenCode that way): its init line and heartbeats are not model output.
+        const silentStartTimeoutMs = opencodeSilentStartCutApplies(task.agentId, agentModel?.modelId, acpFlavor)
             ? resolveOpencodeSilentStartTimeoutMs(childEnv ?? process.env)
             : undefined;
         const opencodeSilentStartWatch = silentStartTimeoutMs !== undefined
             ? startOpencodeSilentStartWatch({
                 timeoutMs: silentStartTimeoutMs,
+                viaAcp: !!acpFlavor,
                 isRunning: () => ctx.tasks.get(task.id)?.state === 'running',
                 isWaitingForUser: () => !!ctx.pendingQaiqControlRequests.get(task.id)?.length,
                 onSilent: () => {
