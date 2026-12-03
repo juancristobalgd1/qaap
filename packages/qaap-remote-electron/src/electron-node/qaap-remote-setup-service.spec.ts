@@ -65,7 +65,7 @@ describe('qaap remote setup service', () => {
         expect(connection.args).to.include('--remote');
         expect(connection.args).to.include('--remote-auto-shutdown');
         expect(connection.args[0]).to.equal('/home/u/.app-remote/lib/backend/main.js');
-        expect(connection.command).to.equal('cd "/home/u/.app-remote";QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 QAAP_REMOTE_BACKEND=1 /home/u/.app-remote/node-v22-linux-x64/bin/node');
+        expect(connection.command).to.equal('cd "/home/u/.app-remote";PATH="/home/u/.app-remote/node-v22-linux-x64/bin:$PATH" QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 QAAP_REMOTE_BACKEND=1 /home/u/.app-remote/node-v22-linux-x64/bin/node');
     });
 
     it('starts the remote backend in the single-user desktop mode, so the remote window has no GitHub sign-in gate', async () => {
@@ -77,6 +77,9 @@ describe('qaap remote setup service', () => {
         // The variables go to the node process only, after the `cd`.
         expect(connection.command.indexOf('QAAP_SKIP_AUTH')).to.be.greaterThan(connection.command.indexOf(';'));
         expect(qaapRemoteBackendEnvPrefix({ os: OS.Type.Windows, arch: 'x64' })).to.equal('');
+        // The uploaded Node.js (and its npm, for the agent installer) goes first on PATH; an unsafe path is left out.
+        expect(qaapRemoteBackendEnvPrefix(linux, '/home/u/.qaap-remote-node/node-v22/bin')).to.match(/^PATH="\/home\/u\/\.qaap-remote-node\/node-v22\/bin:\$PATH" /);
+        expect(qaapRemoteBackendEnvPrefix(linux, '/home/u/$(rm -rf ~)/bin')).to.not.contain('PATH=');
     });
 
     it('asks for the port of a previous connection when one is set', async () => {

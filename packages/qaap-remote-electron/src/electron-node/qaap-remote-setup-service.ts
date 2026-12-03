@@ -48,11 +48,16 @@ export const QAAP_REMOTE_BACKEND_ENV: Readonly<Record<string, string>> = {
 };
 
 /** `NAME=value ` assignments in front of the command (POSIX shells only; the values are fixed, never user input). */
-export function qaapRemoteBackendEnvPrefix(platform: RemotePlatform): string {
+export function qaapRemoteBackendEnvPrefix(platform: RemotePlatform, nodeBinDirectory?: string): string {
     if (platform.os === OS.Type.Windows) {
         return '';
     }
-    return Object.entries(QAAP_REMOTE_BACKEND_ENV).map(([name, value]) => `${name}=${value} `).join('');
+    const fixed = Object.entries(QAAP_REMOTE_BACKEND_ENV).map(([name, value]) => `${name}=${value} `).join('');
+    // The Node.js Qaap uploaded (with its npm) goes first on the backend's PATH: the server may have no Node at all,
+    // and the agent installer ("Install Codex", "Install Claude Code") runs `npm install --prefix ~/.qaap/cli`.
+    // The directory comes from the setup, which refuses paths with quotes, `$`, backquotes or backslashes.
+    const path = nodeBinDirectory && !/["'$`\\\n\r]/.test(nodeBinDirectory) ? `PATH="${nodeBinDirectory}:$PATH" ` : '';
+    return `${path}${fixed}`;
 }
 
 /** The arguments Qaap starts the remote backend with, before the `RemoteCliContribution` additions. */
@@ -283,7 +288,8 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         }
         // Change to the remote application path and start a node process with the copied main.js file
         // This way, our current working directory is set as expected
-        const result = await connection.execPartial(`${prefix}cd "${remotePath}";${qaapRemoteBackendEnvPrefix(platform)}${nodeExecutable}`,
+        const nodeBinDirectory = this.scriptService.joinPath(platform, nodeDir, 'bin');
+        const result = await connection.execPartial(`${prefix}cd "${remotePath}";${qaapRemoteBackendEnvPrefix(platform, nodeBinDirectory)}${nodeExecutable}`,
             stdout => QAAP_REMOTE_LISTENING_REGEX.test(stdout),
             [mainJsFile, ...args]);
 
