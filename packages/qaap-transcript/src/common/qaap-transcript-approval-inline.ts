@@ -34,3 +34,17 @@ export function isPendingTranscriptToolSegment(
 ): segment is Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }> {
     return segment.type === 'tool' && !segment.finished;
 }
+
+/**
+ * The cwd the transcript approval poll must ask the backend for. The backend lists approvals per
+ * conversation cwd, and a Work Hub task runs in a worktree whose cwd differs from the project root,
+ * so the open conversation's own cwd wins; the project root is only a fallback for a conversation
+ * that carries none.
+ */
+export function resolveTranscriptApprovalQueryCwd(
+    conversationCwd: string | undefined,
+    summaryCwd: string | undefined,
+    projectCwd: string | undefined,
+): string | undefined {
+    return [conversationCwd, summaryCwd, projectCwd].find(cwd => !!cwd?.trim());
+}

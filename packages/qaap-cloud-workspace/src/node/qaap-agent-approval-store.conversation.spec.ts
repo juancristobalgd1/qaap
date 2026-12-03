@@ -62,3 +62,46 @@ describe('QaapAgentApprovalStore: approve for the conversation', () => {
         await outcome;
     });
 });
+
+describe('QaapAgentApprovalStore.list: worktree task conversations', () => {
+
+    const worktree = '/tmp/qaap-worktrees/alice/task-1';
+    const projectRoot = '/workspace/repos/users/alice/alice/DOMINIQ';
+    let broker: QaapToolGateAskBroker;
+    let store: QaapAgentApprovalStore;
+
+    beforeEach(() => {
+        broker = new QaapToolGateAskBroker();
+        const conv = { id: 'c1', cwd: worktree, agentId: 'claude', title: 'T', messages: [] };
+        store = Object.create(QaapAgentApprovalStore.prototype) as QaapAgentApprovalStore;
+        Object.assign(store, {
+            gateAsks: broker,
+            auth: { ownsWorkspacePath: () => true },
+            conversationStore: {
+                whenReady: async () => undefined,
+                listAllGroupedByCwd: () => [{ cwd: worktree, conversations: [{ id: 'c1' }] }],
+                get: () => conv,
+                getActiveTaskIdForConversation: () => 'task-1',
+            },
+            taskRunner: {
+                getApprovalChannel: () => 'none',
+                detail: async () => ({ state: 'running' }),
+            },
+        });
+    });
+
+    it('lists the gate ask of a conversation running in a worktree when queried by the conversation cwd', async () => {
+        const outcome = broker.ask('task-1', request, 5_000);
+        const approvals = await store.list(ctx, worktree);
+        expect(approvals.map(item => item.conversationId)).to.deep.equal(['c1']);
+        broker.cancelTask('task-1');
+        await outcome;
+    });
+
+    it('does not list it when queried by the project root (the cwd the client used to send)', async () => {
+        const outcome = broker.ask('task-1', request, 5_000);
+        expect(await store.list(ctx, projectRoot)).to.deep.equal([]);
+        broker.cancelTask('task-1');
+        await outcome;
+    });
+});
