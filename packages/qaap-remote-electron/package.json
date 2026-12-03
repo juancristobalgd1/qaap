@@ -1,0 +1,50 @@
+{
+  "name": "@theia/qaap-remote-electron",
+  "version": "1.73.0",
+  "description": "Qaap desktop Remote-SSH: hardens Theia's SSH remote (host-key verification, loopback-only remote backend, Qaap files copied to the remote) and adds a Servers section to the Work Hub sidebar",
+  "dependencies": {
+    "@theia/core": "1.73.0",
+    "@theia/qaap-shared-core": "1.73.0",
+    "@theia/remote": "1.73.0",
+    "@theia/variable-resolver": "1.73.0",
+    "ssh-config": "~5.0.4",
+    "ssh2": "^1.17.0",
+    "tslib": "^2.8.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "theiaExtensions": [
+    {
+      "frontendElectron": "lib/electron-browser/qaap-remote-electron-frontend-module",
+      "backendElectron": "lib/electron-node/qaap-remote-electron-backend-module"
+    }
+  ],
+  "keywords": [
+    "theia-extension"
+  ],
+  "license": "EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juancristobalgd1/qaap.git"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "theiaext build",
+    "clean": "theiaext clean",
+    "compile": "theiaext compile",
+    "lint": "theiaext lint",
+    "test": "theiaext test",
+    "watch": "theiaext watch"
+  },
+  "devDependencies": {
+    "@theia/ext-scripts": "1.73.0",
+    "@types/ssh2": "^1.15.5"
+  },
+  "nyc": {
+    "extends": "../../configs/nyc.json"
+  }
+}
