@@ -186,6 +186,9 @@ import { QaapTenantPreviewRouteTable } from './qaap-tenant-preview-route-table';
 import { QaapDockerDevPreviewUpstreamTunnel } from './qaap-docker-dev-preview-upstream-tunnel';
 import { QaapDevPreviewUpstreamTunnel } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-upstream-tunnel';
 import { QaapRemoteSshAuditSink } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-audit';
+import { QaapRemoteSshEgress, QaapRemoteSshTenantChannel } from '@theia/qaap-remote/lib/node/qaap-remote-ssh-seams';
+import { QaapRemoteSshEgressWriter } from './qaap-remote-ssh-egress-writer';
+import { QaapRemoteSshTenantChannelImpl } from './qaap-remote-ssh-tenant-channel';
 import { QaapObservability } from './qaap-observability';
 import { isQaapHostedOrTenantBackendRuntime, isQaapHostedRuntime } from './qaap-docker-control-plane';
 import { QaapTenantProcessExecutor } from '@theia/qaap-adapters/lib/common/qaap-tenant-process';
@@ -221,6 +224,11 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapRemoteSshAuditSink).toDynamicValue(({ container }): QaapRemoteSshAuditSink => ({
         record: (event, fields) => container.get(QaapObservability).record(event, fields),
     })).inSingletonScope();
+    // qaap-remote sits below this package: it declares the proxy lists and the control plane -> tenant channel it needs, this package owns them.
+    bind(QaapRemoteSshEgressWriter).toSelf().inSingletonScope();
+    bind(QaapRemoteSshEgress).toService(QaapRemoteSshEgressWriter);
+    bind(QaapRemoteSshTenantChannelImpl).toSelf().inSingletonScope();
+    bind(QaapRemoteSshTenantChannel).toService(QaapRemoteSshTenantChannelImpl);
     bind(QaapTenantRuntimeMetrics).toSelf().inSingletonScope();
     bind(QaapTenantActivityTracker).toSelf().inSingletonScope();
     bind(QaapTenantActivityContribution).toSelf().inSingletonScope();

@@ -46,6 +46,20 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   `[qaap-tenant-egress]`). A proxy that restarts in a loop right after deploy usually has a mount source the Docker node cannot see.
 - **Guard:** `qaap-tenant-egress-*.spec.ts`, the mount/HUP specs in `qaap-docker-orchestrator.spec.ts` and the image's `squid -k parse`.
 
+### SSH listener of the tenant proxy (port 3129, remote servers)
+
+- **Rule:** `deploy/qaap-tenant-egress/squid.conf` has a second listener, `http_port 3129 name=ssh`, that only serves `CONNECT host:22`
+  to servers the owner registered (`ssh-hosts.txt` / `ssh-ips.txt` in the per-tenant directory, written by the control plane only,
+  atomically), behind proxy-auth (`ssh.htpasswd`, user `qaap-ssh`; the password is derived from the tenant secret, never stored).
+  The `ssh_listener` block must stay the FIRST `http_access` block and end in `deny ssh_listener`: nothing that arrives on 3129 may
+  fall through to the 3128 rules, and no 3128 rule may name an `ssh_*` ACL (`qaap-tenant-egress-squid-conf.spec.ts`).
+- **Image change:** the first deploy with this `squid.conf` recreates every tenant proxy once (the image is no longer current). The image
+  must provide `/usr/lib/squid/basic_ncsa_auth`; the closed defaults (`ssh-*.default.*`) must stay in the `Dockerfile` or a proxy started
+  without the per-tenant mount fails `squid -k parse`.
+- **Symptoms if broken:** a proxy that restarts in a loop right after deploy: `docker logs qaap-egress-<hash>` (ACL file missing or
+  helper not found). Connection test answers `proxy-auth` (credential not in `ssh.htpasswd` yet, or the master secret changed: save
+  or remove a server to rewrite it) or `proxy-denied` (server not in `ssh-hosts.txt`).
+
 ### Tenant host loopback guard (rootless Docker, VPS)
 
 - **Rule:** every VPS deploy installs and verifies the tenant host-loopback guard before switching
