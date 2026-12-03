@@ -1343,6 +1343,20 @@
     "promptFileHoldsUserPrompt": null,
     "agentId": "codex"
   },
+  "codex|agent|rw|approve-for-me-shell-off|default": {
+    "command": "codex --sandbox workspace-write --ask-for-approval on-request exec --json -c check_for_update_on_startup=false -",
+    "argvPrompt": null,
+    "stdinPromptMode": "plain",
+    "stdinPrompt": {
+      "containsUserPrompt": true,
+      "containsPiPlanInstruction": false,
+      "containsInteractionModeInstruction": false,
+      "endsWithUserPrompt": true
+    },
+    "hasPromptTempDir": false,
+    "promptFileHoldsUserPrompt": null,
+    "agentId": "codex"
+  },
   "opencode|agent|rw|request-approval|default": {
     "command": "opencode run --format json --print-logs --log-level ERROR",
     "argvPrompt": null,

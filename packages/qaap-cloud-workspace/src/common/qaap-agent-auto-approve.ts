@@ -88,6 +88,12 @@ export function commandHasAutoApproveFlags(command: string): boolean {
 }
 
 /**
+ * Codex flags for an unattended run: the workspace-write sandbox with `on-request` approvals. This is the explicit form of
+ * the retired `--full-auto` (Codex 0.172 rejects that flag). `on-request` is also what `applyCodexApprovalFlags` emits.
+ */
+const CODEX_UNATTENDED_FLAGS = '--sandbox workspace-write --ask-for-approval on-request';
+
+/**
  * Inject CLI flags so a background agent run does not block on permission prompts.
  * No-op when the command already carries an auto-approve flag.
  *
@@ -112,7 +118,7 @@ export function applyAutoApproveToCommand(command: string, agentId: string | und
         return injectAfterExecutable(command, 'claude', '--dangerously-skip-permissions');
     }
     if (id === 'codex') {
-        return injectAfterExecutable(command, 'codex', '--full-auto');
+        return injectAfterExecutable(command, 'codex', CODEX_UNATTENDED_FLAGS);
     }
     if (id === QAAP_QAIQ_AGENT_ID || id === 'openclaude') {
         return injectAfterPattern(command, /\b(qaiq|openclaude)\b/, '--dangerously-skip-permissions');
@@ -149,7 +155,7 @@ export function applyAutoApproveToCommand(command: string, agentId: string | und
         return injectAfterExecutable(command, 'claude', '--dangerously-skip-permissions');
     }
     if (/^codex\b/.test(leading)) {
-        return injectAfterExecutable(command, 'codex', '--full-auto');
+        return injectAfterExecutable(command, 'codex', CODEX_UNATTENDED_FLAGS);
     }
     if (/^(?:qaiq|openclaude)\b/.test(leading)) {
         return injectAfterPattern(command, /\b(qaiq|openclaude)\b/, '--dangerously-skip-permissions');

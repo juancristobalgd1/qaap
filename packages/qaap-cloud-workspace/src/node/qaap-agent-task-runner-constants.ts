@@ -14,8 +14,6 @@ export interface AgentCandidate {
     readonly template: string;
     /** Whether this detected Codex CLI supports its current automatic approval flag. */
     readonly codexSupportsApproveForMe?: boolean;
-    /** Whether this detected Codex CLI still accepts `--ask-for-approval untrusted` (CLIs since 0.163 do not). */
-    readonly codexAcceptsUntrustedApproval?: boolean;
 }
 
 /** Built-in QAAP coding agent (fork of OpenClaude): https://github.com/juancristobalgd1/qaiq */

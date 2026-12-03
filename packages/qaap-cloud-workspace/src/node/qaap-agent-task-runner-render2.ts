@@ -34,7 +34,6 @@ import { OPENCLAUDE_AGENT_ID, resolveQaapAgentMentionToken } from '@theia/qaap-s
 import { normalizeAntigravityCliBin, resolveAntigravityCliBin, resolveAntigravityCliTemplate } from '@theia/qaap-shared-core/lib/common/qaap-antigravity-cli';
 import { QaapHarnessModelAvailability } from '@theia/qaap-shared-core/lib/common/qaap-harness-model-availability';
 import { agentUsesSettingsModelCatalog } from '../common/qaap-agent-native-model-catalog';
-import { codexHelpListsApprovalPolicy } from '../common/qaap-agent-approval-flags';
 import { antigravityBinFor, listNativeAgentModels } from './qaap-agent-native-models';
 import { resolveAgentAccess } from './qaap-agent-access';
 import { listQaiqModelsFromPreferences } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
@@ -350,9 +349,6 @@ function registerCodexAgent(ctx: QaapAgentTaskRunnerContext, help: string, probe
             bin: 'codex',
             template: resolveQaapCodexTemplate(help),
             codexSupportsApproveForMe: !helpUnknown && /\B--approve-for-me\b/.test(help),
-            // Only a help that lists `untrusted` enables it; otherwise the flags use `on-request` (accepted by the
-            // 0.163 and 0.172 CLIs checked; 0.144.5 was not run locally).
-            codexAcceptsUntrustedApproval: !helpUnknown && codexHelpListsApprovalPolicy(help, 'untrusted'),
         });
 }
 
