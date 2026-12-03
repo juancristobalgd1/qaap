@@ -31,6 +31,7 @@ function fakeCheckpointCtx(respond: (args: string[]) => QaapGitRunResult, calls:
         readGit: async (_cwd: string, args: readonly string[]): Promise<QaapGitRunResult> => args.includes('--absolute-git-dir')
             ? { status: 0, stdout: `${path.join(os.tmpdir(), 'qaap-fake-gitdir')}\n`, stderr: '' }
             : { status: 1, stdout: '', stderr: 'unexpected read' },
+        tenantSpawn: { runsAsAnotherIdentity: () => false },
         mutatingGit: async (_cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number): Promise<QaapGitRunResult> => {
             calls.push({ args, indexFile: env?.GIT_INDEX_FILE, timeoutMs });
             // Yield so a synchronous implementation could not pass by accident.
@@ -210,6 +211,7 @@ describe('captureCheckpointExtracted (async)', () => {
             git(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init']);
             fs.writeFileSync(path.join(repo, 'b.txt'), 'untracked\n');
             const ctx = {
+                tenantSpawn: { runsAsAnotherIdentity: () => false },
                 mutatingGit: (cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number) =>
                     runGitAsync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd, env: env ?? process.env, timeoutMs: timeoutMs ?? QAAP_GIT_DEFAULT_TIMEOUT_MS }),
             } as unknown as QaapAgentConversationStoreContext;

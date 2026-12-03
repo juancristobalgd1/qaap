@@ -1072,6 +1072,30 @@ describe('QaapTenantSpawnService.spawnArgvPrepared', () => {
         }
     });
 
+    it('reports another identity for a root tenant backend and none for a non-root one', () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        delete process.env.QAAP_TENANT_BACKEND_REQUIRE_AGENT_DROP;
+        process.env.QAAP_AGENT_UID = '1001';
+        process.env.QAAP_AGENT_GID = '1001';
+        const svc = new TestTenantSpawnService();
+        svc.backendRoot = true;
+        expect(svc.runsAsAnotherIdentity(tenantCwd)).to.equal(true);
+        svc.backendRoot = false;
+        expect(svc.runsAsAnotherIdentity(tenantCwd)).to.equal(false);
+    });
+
+    it('reports another identity when the spawn identity cannot be resolved (fail closed)', () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        process.env.QAAP_TENANT_BACKEND_REQUIRE_AGENT_DROP = '1';
+        try {
+            const svc = new TestTenantSpawnService();
+            svc.backendRoot = false;
+            expect(svc.runsAsAnotherIdentity(tenantCwd)).to.equal(true);
+        } finally {
+            delete process.env.QAAP_TENANT_BACKEND_REQUIRE_AGENT_DROP;
+        }
+    });
+
     it('fails closed instead of spawning without limits in production host mode', () => {
         process.env.NODE_ENV = 'production';
         const svc = new TestTenantSpawnService();

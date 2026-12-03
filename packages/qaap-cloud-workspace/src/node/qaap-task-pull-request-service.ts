@@ -650,6 +650,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ?? previousPost;
             if (post && pre) {
                 all.push({ userMessage: user, pre, post, index });
+            } else if (post && index >= startIndex) {
+                // Never drop a finished turn silently: without a pre-turn checkpoint (its snapshot missed the
+                // budget) the turn cannot be replayed and no PR would ever be offered for it.
+                this.logSkipOnce(conv.id, `turn ${user.id} has no pre-turn checkpoint`);
             }
             previousPost = post ?? previousPost;
         }

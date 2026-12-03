@@ -30,6 +30,7 @@ function buildContext(conv: QaapAgentConversation): { ctx: QaapAgentConversation
         conversations,
         checkpointLabel: (content: string) => content,
         runSerializedGit: <T>(_cwd: string, job: () => Promise<T>): Promise<T> => job(),
+        tenantSpawn: { runsAsAnotherIdentity: () => false },
         mutatingGit: async (cwd: string, args: string[], env?: NodeJS.ProcessEnv) => git(cwd, args, env),
         readGit: (cwd: string, args: readonly string[]) => localGitRead(cwd, args),
         computeGitDiffStats: (cwd: string, startSha?: string) => computeGitDiffStats(cwd, startSha),

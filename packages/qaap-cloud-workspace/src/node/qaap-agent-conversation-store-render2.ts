@@ -93,14 +93,40 @@ function wrapMutatingGit(ctx: QaapAgentConversationStoreContext, cwd: string, ar
     if (env?.GIT_INDEX_FILE) {
         forwardedEnv.GIT_INDEX_FILE = env.GIT_INDEX_FILE;
     }
-    const wrapped = ctx.tenantSpawn.wrapShellForTenant(
+    return wrapMutatingCommand(
+        ctx,
         cwd,
         'git',
         ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
         Object.keys(forwardedEnv).length > 0 ? forwardedEnv : undefined,
+        env,
     );
+}
+
+/** Any command under the same tenant wrapper as {@link wrapMutatingGit}: the identity git runs as. */
+function wrapMutatingCommand(ctx: QaapAgentConversationStoreContext, cwd: string, file: string, args: readonly string[],
+    forwardedEnv: NodeJS.ProcessEnv | undefined, env?: NodeJS.ProcessEnv): {
+    readonly file: string;
+    readonly args: string[];
+    readonly env: NodeJS.ProcessEnv;
+} {
+    const wrapped = ctx.tenantSpawn.wrapShellForTenant(cwd, file, args, forwardedEnv);
     const runEnv = childProcessEnv({ ...(env ?? process.env), ...ctx.tenantSpawn.tenantHomeEnvOverlay(cwd) });
     return { file: wrapped.file, args: wrapped.args, env: runEnv };
+}
+
+/**
+ * Run a non-git helper (`cp`, `rm`) as the identity {@link mutatingGitExtracted} runs git as: the agent uid
+ * of a per-tenant backend, a task sandbox or a tenant container. Never rejects; failures are a non-zero status.
+ */
+export function runMutatingCommandExtracted(ctx: QaapAgentConversationStoreContext, cwd: string, file: string, args: readonly string[],
+    timeoutMs: number = QAAP_GIT_DEFAULT_TIMEOUT_MS): Promise<QaapGitRunResult> {
+    try {
+        const wrapped = wrapMutatingCommand(ctx, cwd, file, args, undefined);
+        return runGitAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer: 1024 * 1024 });
+    } catch (error) {
+        return Promise.resolve({ status: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
+    }
 }
 
 export function initExtracted(ctx: QaapAgentConversationStoreContext): void {

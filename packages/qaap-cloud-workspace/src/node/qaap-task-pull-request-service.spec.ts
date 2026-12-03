@@ -407,6 +407,38 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.records.at(-1)!.pr).to.include({ state: 'open', number: 7 });
     });
 
+    it('logs, instead of dropping silently, a finished turn whose pre-turn checkpoint is missing', async () => {
+        // The pre-turn snapshot missed its budget: only the post checkpoint exists for the first turn.
+        fs.writeFileSync(path.join(repo, 'late.txt'), 'edited in the first turn\n');
+        const post = snapshot(repo, 'u1-post', 'u1');
+        fake.conv = {
+            ...fake.conv,
+            messages: [
+                ...fake.conv.messages,
+                { id: 'u1', role: 'user', content: 'do u1', createdAt: Date.now(), taskId: 't1' },
+                { id: 'u1-reply', role: 'agent', content: 'finished u1', createdAt: Date.now(), runUserMessageId: 'u1' },
+            ],
+            checkpoints: [...(fake.conv.checkpoints ?? []), post],
+        };
+        fake.tasks = [task('t1')];
+        const outcomes: string[] = [];
+        service.onDidSync(outcome => outcomes.push(outcome.outcome));
+        const logged: string[] = [];
+        const originalInfo = console.info;
+        console.info = (...args: unknown[]): void => { logged.push(args.map(String).join(' ')); };
+        try {
+            await service.sync('c1');
+            await service.sync('c1');
+        } finally {
+            console.info = originalInfo;
+        }
+        expect(outcomes[0]).to.equal('no-changes');
+        const lines = logged.filter(line => line.includes('no pre-turn checkpoint'));
+        expect(lines, 'logged once per turn').to.have.length(1);
+        expect(lines[0]).to.contain('c1').and.to.contain('u1');
+        expect(lines[0]).not.to.contain('late.txt');
+    });
+
     it('never asks for consent (nor opens a PR) after a turn that only touched Qaap\'s own .qaap/ files', async () => {
         service.fakeConsents.allowed.clear();
         turn('u1', 't1', () => {

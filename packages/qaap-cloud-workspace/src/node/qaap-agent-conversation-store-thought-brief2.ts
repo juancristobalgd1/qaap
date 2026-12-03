@@ -9,6 +9,7 @@ import type { QaapAgentConversationStoreContext } from './qaap-agent-conversatio
 import { nls } from '@theia/core/lib/common/nls';
 
 import { randomUUID } from 'crypto';
+import * as path from 'path';
 
 import { QaapAgentConversation, QaapAgentMessage, QaapConversationCheckpoint, toConversationSummary } from '../common/qaap-agent-conversation';
 
@@ -20,6 +21,7 @@ import { QaapPersistedWorkflowRun } from './qaap-workflow-run-store';
 
 import { resolveTemporaryIndexDir, snapshotWorktreeTree } from '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff';
 import { writePendingConversationRows } from './qaap-agent-conversation-store-rows';
+import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-file-ops';
 
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 
@@ -401,7 +403,13 @@ export async function snapshotWorktreeTreeForStore(ctx: QaapAgentConversationSto
     if (!indexDir) {
         return undefined;
     }
-    return snapshotWorktreeTree(cwd, (gitCwd, args, env, timeoutMs) => ctx.mutatingGit(gitCwd, args, env, timeoutMs), indexDir);
+    // Seed the throwaway index from a copy of the worktree's real index (`<git dir>/index`, which is also the
+    // per-worktree index of a linked worktree): its stat cache lets `add -A` re-hash only the files that changed
+    // instead of every tracked file, which keeps the pre-turn snapshot inside its budget in large repositories.
+    // The real index is only copied, never written; when the copy fails the snapshot falls back to `read-tree HEAD`.
+    // In a per-tenant backend the git directory belongs to the agent uid: copy and remove through the tenant wrapper.
+    return snapshotWorktreeTree(cwd, (gitCwd, args, env, timeoutMs) => ctx.mutatingGit(gitCwd, args, env, timeoutMs), indexDir, path.join(indexDir, 'index'),
+        tenantSnapshotFileOps(ctx, cwd));
 }
 
 export async function captureCheckpointExtracted(ctx: QaapAgentConversationStoreContext, cwd: string,
