@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as ssh2 from 'ssh2';
 import { CancellationToken } from '@theia/core/lib/common/cancellation';
+import { QaapHostKeyConfirmationRequest, QaapHostKeyRefusal, QaapSshInputRequest } from '../common/qaap-remote-ssh-prompts';
 import { QaapHostKeyVerifier } from './qaap-host-key-verifier';
 import { QaapKnownHosts, qaapSshFingerprint } from './qaap-known-hosts';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
@@ -27,10 +28,11 @@ class TestKnownHosts extends QaapKnownHosts {
     }
 }
 
-/** What the provider shows the user; lets a spec script the answers. */
+/** What the provider asks the person at the frontend (the SSH dialog); lets a spec script the answers. */
 interface UiLog {
-    inputs: Array<{ title?: string; prompt?: string; placeHolder?: string; validate?: (value: string) => Promise<unknown> | undefined }>;
-    errors: string[];
+    confirmations: QaapHostKeyConfirmationRequest[];
+    refusals: QaapHostKeyRefusal[];
+    inputs: QaapSshInputRequest[];
 }
 
 /** An in-process SSH server (real protocol, real handshake) that accepts any client and answers `echo hello`. */
@@ -97,15 +99,22 @@ describe('qaap remote ssh connection provider (host key verification, against a 
             hostKeyVerifier: verifier,
             identityFileCollector: { gatherIdentityFiles: async () => [] },
             logger: { info: () => undefined },
-            quickInputService: {
-                input: async (options: UiLog['inputs'][number] & { validateInput?: UiLog['inputs'][number]['validate'] }, token?: CancellationToken) => {
-                    ui.inputs.push({ title: options.title, prompt: options.prompt, placeHolder: options.placeHolder, validate: options.validateInput });
+            quickInputService: {},
+            promptClient: {
+                askHostKeyConfirmation: async (request: QaapHostKeyConfirmationRequest, token?: CancellationToken) => {
+                    ui.confirmations.push(request);
                     token?.onCancellationRequested(() => { tokenCancelled = true; });
                     return answer(token);
-                }
-            },
-            messageService: { error: (message: string) => { ui.errors.push(message); } }
+                },
+                askInput: async (request: QaapSshInputRequest) => {
+                    ui.inputs.push(request);
+                    return 'a-passphrase';
+                },
+                notifyHostKeyRefused: async (refusal: QaapHostKeyRefusal) => { ui.refusals.push(refusal); }
+            }
         });
+        // The container runs this after injecting; the spec assigns the fields itself.
+        (provider as unknown as { initPromptRouting(): void }).initPromptRouting();
         return provider;
     }
 
@@ -123,7 +132,7 @@ describe('qaap remote ssh connection provider (host key verification, against a 
     beforeEach(() => {
         directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-ssh-provider-'));
         userFile = path.join(directory, 'known_hosts');
-        ui = { inputs: [], errors: [] };
+        ui = { confirmations: [], refusals: [], inputs: [] };
         tokenCancelled = false;
         answer = async () => 'yes';
     });
@@ -139,11 +148,10 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         const connection = await connect(createProvider(), port);
         connection.dispose();
 
-        expect(ui.inputs).to.have.length(1);
-        expect(ui.inputs[0].title).to.equal('Are you sure you want to continue connecting?');
-        expect(ui.inputs[0].prompt).to.contain(qaapSshFingerprint(hostKey.blob));
-        expect(ui.inputs[0].prompt).to.contain(`127.0.0.1:${port}`);
-        expect(ui.inputs[0].prompt).to.contain('Type "yes"');
+        expect(ui.confirmations).to.have.length(1);
+        expect(ui.confirmations[0]).to.deep.equal({
+            host: '127.0.0.1', port, keyType: hostKey.keyType, fingerprint: qaapSshFingerprint(hostKey.blob), knownKeyTypes: undefined
+        });
         const saved = fs.readFileSync(userFile, 'utf8');
         expect(saved).to.equal(`[127.0.0.1]:${port} ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
     });
@@ -170,26 +178,13 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         });
     }
 
-    it('only lets yes, no or the fingerprint through the input validation', async () => {
-        const { port } = await startServer(hostKey);
-        (await connect(createProvider(), port)).dispose();
-        const validate = ui.inputs[0].validate!;
-        expect(await validate('yes')).to.equal(undefined);
-        expect(await validate(' YES ')).to.equal(undefined);
-        expect(await validate('no')).to.equal(undefined);
-        expect(await validate(qaapSshFingerprint(hostKey.blob))).to.equal(undefined);
-        expect(await validate('')).to.be.a('string');
-        expect(await validate('maybe')).to.be.a('string');
-    });
-
-    it('warns explicitly about a man-in-the-middle when the host is known with another key type', async () => {
+    it('tells the user the host is known with another key type (the dialog warns about a man-in-the-middle)', async () => {
         const { port } = await startServer(hostKey);
         const rsa = generateQaapTestSshKey('rsa');
         fs.writeFileSync(userFile, `[127.0.0.1]:${port} ${rsa.keyType} ${rsa.blob.toString('base64')}\n`);
         (await connect(createProvider(), port)).dispose();
-        expect(ui.inputs[0].prompt).to.contain('WARNING');
-        expect(ui.inputs[0].prompt).to.contain('man-in-the-middle');
-        expect(ui.inputs[0].prompt).to.contain('ssh-rsa');
+        expect(ui.confirmations[0].knownKeyTypes, 'the question carries the key types already known, which the dialog turns into the warning').to.deep.equal(['ssh-rsa']);
+        expect(ui.confirmations[0].keyType).to.equal(hostKey.keyType);
     });
 
     it('does not cut the connection while the user takes longer than the handshake timeout to answer', async () => {
@@ -225,7 +220,7 @@ describe('qaap remote ssh connection provider (host key verification, against a 
             return new Promise(resolve => { resolveAnswer = resolve; });
         };
         const attempt = connect(createProvider(), started.port).then(() => undefined, error => error as Error);
-        while (ui.inputs.length === 0) {
+        while (ui.confirmations.length === 0) {
             await new Promise(resolve => setTimeout(resolve, 10));
         }
         started.dropConnections();
@@ -280,7 +275,7 @@ describe('qaap remote ssh connection provider (host key verification, against a 
             failure = error as Error;
         }
         expect(failure?.message).to.contain('StrictHostKeyChecking');
-        expect(ui.inputs).to.have.length(0);
+        expect(ui.confirmations).to.have.length(0);
     });
 
     it('verifies against UserKnownHostsFile and HostKeyAlias from ssh_config', async () => {
@@ -290,7 +285,7 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         const file = path.join(directory, 'config');
         fs.writeFileSync(file, `Host aliased\n  HostName 127.0.0.1\n  Port ${port}\n  HostKeyAlias prod-alias\n  UserKnownHostsFile ${custom}\n`);
         (await createProvider().establishSSHConnection('aliased', 'tester', file)).dispose();
-        expect(ui.inputs, 'known by its alias in the custom file: no question').to.have.length(0);
+        expect(ui.confirmations, 'known by its alias in the custom file: no question').to.have.length(0);
         expect(fs.existsSync(userFile)).to.equal(false);
     });
 
@@ -299,8 +294,8 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         fs.writeFileSync(userFile, `[127.0.0.1]:${port} ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
         const connection = await connect(createProvider(), port);
         connection.dispose();
-        expect(ui.inputs).to.have.length(0);
-        expect(ui.errors).to.have.length(0);
+        expect(ui.confirmations).to.have.length(0);
+        expect(ui.refusals).to.have.length(0);
     });
 
     it('rejects a server whose key differs from known_hosts, with a warning and no way to accept it', async () => {
@@ -315,10 +310,15 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         }
         expect(failure?.message).to.contain('REMOTE HOST IDENTIFICATION HAS CHANGED');
         expect(failure?.message).to.contain(qaapSshFingerprint(otherKey.blob));
-        expect(ui.inputs, 'a changed key must not even be offered for confirmation').to.have.length(0);
-        expect(ui.errors).to.have.length(1);
-        expect(ui.errors[0]).to.contain('REMOTE HOST IDENTIFICATION HAS CHANGED');
-        expect(ui.errors[0]).to.contain(qaapSshFingerprint(hostKey.blob));
+        expect(ui.confirmations, 'a changed key must not even be offered for confirmation').to.have.length(0);
+        expect(ui.refusals).to.deep.equal([{
+            kind: 'changed',
+            host: '127.0.0.1',
+            port,
+            keyType: otherKey.keyType,
+            fingerprint: qaapSshFingerprint(otherKey.blob),
+            knownFingerprints: [qaapSshFingerprint(hostKey.blob)]
+        }]);
         expect(fs.readFileSync(userFile, 'utf8')).to.equal(recorded);
     });
 
@@ -332,6 +332,50 @@ describe('qaap remote ssh connection provider (host key verification, against a 
         expect(await knownHosts.knownKeyTypes({ host: '127.0.0.1', port })).to.deep.equal(['ssh-ed25519']);
         expect(algorithms.serverHostKey).to.deep.equal({ prepend: ['ssh-ed25519'] });
         expect(algorithms.compress).to.equal(undefined);
+    });
+
+    it('sends the key passphrase, password and keyboard-interactive questions to the frontend prompt (the SSH dialog) instead of the quick input', async () => {
+        const provider = createProvider();
+        const input = (provider as unknown as {
+            quickInputService: { input(options: { title?: string; password?: boolean }, token?: CancellationToken): Promise<string | undefined> };
+        }).quickInputService.input;
+        expect(await input({ title: 'Enter passphrase for /home/me/.ssh/id_ed25519', password: true })).to.equal('a-passphrase');
+        expect(await input({ title: '(me@host) Verification code: ' })).to.equal('a-passphrase');
+        expect(ui.inputs).to.deep.equal([
+            { title: 'Enter passphrase for /home/me/.ssh/id_ed25519', secret: true },
+            { title: '(me@host) Verification code: ', secret: false }
+        ]);
+    });
+
+    it('refuses a changed key even when the frontend cannot show the warning', async () => {
+        const { port } = await startServer(otherKey);
+        fs.writeFileSync(userFile, `[127.0.0.1]:${port} ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
+        const provider = createProvider();
+        (provider as unknown as { promptClient: { notifyHostKeyRefused(): Promise<void> } }).promptClient.notifyHostKeyRefused = async () => {
+            throw new Error('frontend gone');
+        };
+        (provider as unknown as { logger: { warn(): void } }).logger.warn = () => undefined;
+        let failure: Error | undefined;
+        try {
+            (await connect(provider, port)).dispose();
+        } catch (error) {
+            failure = error as Error;
+        }
+        expect(failure?.message).to.contain('REMOTE HOST IDENTIFICATION HAS CHANGED');
+    });
+
+    it('refuses a revoked key and tells the frontend it is revoked', async () => {
+        const { port } = await startServer(hostKey);
+        fs.writeFileSync(userFile, `@revoked [127.0.0.1]:${port} ${hostKey.keyType} ${hostKey.blob.toString('base64')}\n`);
+        let failure: Error | undefined;
+        try {
+            (await connect(createProvider(), port)).dispose();
+        } catch (error) {
+            failure = error as Error;
+        }
+        expect(failure?.message).to.contain('revoked');
+        expect(ui.confirmations).to.have.length(0);
+        expect(ui.refusals.map(refusal => refusal.kind)).to.deep.equal(['revoked']);
     });
 
     it('keeps Theia\'s compression setting', async () => {

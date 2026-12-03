@@ -9,45 +9,43 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 // so no suite depends on another spec file leaving jsdom behind.
 const disableImportJSDOM = enableJSDOM();
 
+import { Disposable } from '@theia/core/lib/common/disposable';
 import { expect } from 'chai';
 import SshConfig from 'ssh-config';
-import { QaapRemoteServerPick, QaapRemoteServerPicker } from './qaap-remote-server-picker';
+import { QaapRemoteSshPromptClient } from '../common/qaap-remote-ssh-prompts';
+import { QaapRemoteServerPicker } from './qaap-remote-server-picker';
 
 disableImportJSDOM();
 
-describe('qaap remote server picker ("Open SSH server…")', () => {
+describe('qaap remote server picker ("Open SSH server…" dialog)', () => {
+
+    let disableJSDOM: (() => void) | undefined;
+    before(() => {
+        disableJSDOM = typeof document === 'undefined' ? enableJSDOM() : undefined;
+    });
+    after(() => {
+        disableJSDOM?.();
+        disableJSDOM = undefined;
+    });
 
     const config = SshConfig.parse('Host prod\n  HostName 203.0.113.7\n  User deploy\nHost *\n  ServerAliveInterval 30\nHost nouser\n  HostName n.example.com\n');
 
-    interface Shown {
-        items: Array<{ label?: string; description?: string; type?: string }>;
-        options: { title?: string };
-    }
-
-    let shown: Shown | undefined;
-    let choose: (items: Array<QaapRemoteServerPick | { type: 'separator' }>) => QaapRemoteServerPick | undefined;
-    let connected: string[];
-    let commands: string[];
-    let events: string[];
     let configReads: Array<string | undefined>;
     let configFails: boolean;
+    let connects: Array<{ host: string; user: string; shouldOpen: () => boolean; resolve: () => void; reject: (error: Error) => void }>;
+    let attached: QaapRemoteSshPromptClient[];
+    let detached: number;
+    let quickPicks: number;
 
     function createPicker(): QaapRemoteServerPicker {
-        shown = undefined;
-        connected = [];
-        commands = [];
-        events = [];
         configReads = [];
         configFails = false;
-        choose = () => undefined;
+        connects = [];
+        attached = [];
+        detached = 0;
+        quickPicks = 0;
         const picker = new QaapRemoteServerPicker();
         Object.assign(picker, {
-            quickInputService: {
-                showQuickPick: async (items: Array<QaapRemoteServerPick | { type: 'separator' }>, options: Shown['options']) => {
-                    shown = { items: items as Shown['items'], options };
-                    return choose(items);
-                }
-            },
             sshConnectionProvider: {
                 getSSHConfig: async (file?: string) => {
                     configReads.push(file);
@@ -60,75 +58,111 @@ describe('qaap remote server picker ("Open SSH server…")', () => {
             remotePreferences: { 'remote.ssh.configFile': '${env:HOME}/.ssh/config' },
             variableResolver: { resolve: async (value: string) => value.replace('${env:HOME}', '/home/u') },
             sshContribution: {
-                connectToConfigHostEntry: async (host: { alias: string }, newWindow: boolean) => {
-                    events.push('connect');
-                    connected.push(`${host.alias}:${newWindow}`);
-                    return true;
+                connectToHost: (host: string, user: string, shouldOpen: () => boolean) =>
+                    new Promise<void>((resolve, reject) => { connects.push({ host, user, shouldOpen, resolve, reject }); }),
+                findConfigUser: async () => undefined
+            },
+            promptService: {
+                attach: (handler: QaapRemoteSshPromptClient) => {
+                    attached.push(handler);
+                    return Disposable.create(() => { detached++; });
                 }
             },
-            commandService: { executeCommand: async (id: string) => { commands.push(id); } },
-            messageService: {
-                showProgress: async () => {
-                    events.push('progress');
-                    return { cancel: () => { events.push('progress-done'); } };
-                }
-            }
+            // The old QuickPick must not come back.
+            quickInputService: { showQuickPick: async () => { quickPicks++; return undefined; } }
         });
         return picker;
     }
 
-    it('lists the hosts of the resolved SSH config (alias and user@hostname), skipping patterns, then "Other host…"', async () => {
+    afterEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+    const waitForDialog = async (): Promise<HTMLElement> => {
+        for (let attempt = 0; attempt < 50 && !document.querySelector('.qaap-ssh-dialog'); attempt++) {
+            await tick();
+        }
+        return document.querySelector<HTMLElement>('.qaap-ssh-dialog')!;
+    };
+    const labels = (): string[] => Array.from(document.querySelectorAll('.qaap-ssh-dialog-row-label')).map(element => element.textContent ?? '');
+
+    it('opens a centered dialog (no quick pick) with the hosts of the resolved SSH config, skipping patterns, then "Other host…"', async () => {
         const picker = createPicker();
-        await picker.pick();
+        const picked = picker.pick();
+        const dialog = await waitForDialog();
+        expect(dialog.getAttribute('role')).to.equal('dialog');
         expect(configReads).to.deep.equal(['/home/u/.ssh/config']);
-        expect(shown!.items.map(item => item.label ?? item.type)).to.deep.equal(['prod', 'nouser', 'separator', 'Other host…']);
-        expect(shown!.items[0].description).to.equal('deploy@203.0.113.7');
-        expect(shown!.items[1].description).to.equal('n.example.com');
-        expect(shown!.options.title).to.equal('Open SSH server');
+        expect(labels()).to.deep.equal(['prod', 'nouser', 'Other host…']);
+        expect(Array.from(document.querySelectorAll('.qaap-ssh-dialog-row-detail')).map(element => element.textContent)).to.deep.equal([
+            'deploy@203.0.113.7', 'n.example.com', 'Enter a host name'
+        ]);
+        expect(quickPicks).to.equal(0);
+        document.querySelector<HTMLElement>('.qaap-ssh-dialog-close')!.click();
+        await picked;
+        expect(document.querySelector('.qaap-ssh-dialog')).to.equal(null);
     });
 
     it('offers only "Other host…" when the config cannot be read', async () => {
         const picker = createPicker();
         configFails = true;
-        await picker.pick();
-        expect(shown!.items.map(item => item.label ?? item.type)).to.deep.equal(['Other host…']);
+        const warn = console.warn;
+        console.warn = () => undefined;
+        try {
+            const picked = picker.pick();
+            await waitForDialog();
+            expect(labels()).to.deep.equal(['Other host…']);
+            document.querySelector<HTMLElement>('.qaap-ssh-dialog-close')!.click();
+            await picked;
+        } finally {
+            console.warn = warn;
+        }
     });
 
-    it('connects to the chosen host in a new window, with a progress entry that always ends', async () => {
+    it('does not stack a second dialog over the first', async () => {
         const picker = createPicker();
-        choose = items => items.find(item => (item as QaapRemoteServerPick).host?.alias === 'prod') as QaapRemoteServerPick;
-        await picker.pick();
-        expect(connected).to.deep.equal(['prod:true']);
-        expect(events).to.deep.equal(['progress', 'connect', 'progress-done']);
-        expect(commands).to.deep.equal([]);
+        const first = picker.pick();
+        const second = picker.pick();
+        expect(second).to.equal(first);
+        await waitForDialog();
+        expect(document.querySelectorAll('.qaap-ssh-dialog')).to.have.length(1);
+        document.querySelector<HTMLElement>('.qaap-ssh-dialog-close')!.click();
+        await first;
+        const third = picker.pick();
+        expect(third, 'a closed dialog can be opened again').to.not.equal(first);
+        await waitForDialog();
+        document.querySelector<HTMLElement>('.qaap-ssh-dialog-close')!.click();
+        await third;
     });
 
-    it('ends the progress entry when the connection throws', async () => {
+    it('connects the chosen host through the Qaap provider API, routes its questions to the dialog and closes when it is up', async () => {
         const picker = createPicker();
-        choose = items => items[0] as QaapRemoteServerPick;
-        (picker as unknown as { sshContribution: { connectToConfigHostEntry: () => Promise<boolean> } }).sshContribution.connectToConfigHostEntry = async () => {
-            events.push('connect');
-            throw new Error('boom');
-        };
-        let failure: unknown;
-        await picker.pick().catch(error => { failure = error; });
-        expect(failure).to.be.instanceOf(Error);
-        expect(events).to.deep.equal(['progress', 'connect', 'progress-done']);
+        const picked = picker.pick();
+        await waitForDialog();
+        expect(attached, 'the dialog answers the backend\'s questions while it is open').to.have.length(1);
+        document.querySelector<HTMLElement>('#qaap-ssh-dialog-row-0')!.click();
+        expect(connects.map(({ host, user }) => ({ host, user }))).to.deep.equal([{ host: 'prod', user: 'deploy' }]);
+        expect(connects[0].shouldOpen()).to.equal(true);
+        connects[0].resolve();
+        await picked;
+        await tick();
+        expect(document.querySelector('.qaap-ssh-dialog')).to.equal(null);
+        expect(detached, 'the quick input takes the questions again afterwards').to.equal(1);
     });
 
-    it('runs Theia\'s SSH: Connect to Host… for "Other host…"', async () => {
+    it('keeps refusing the questions of an abandoned connection until it ends, and never opens its window', async () => {
         const picker = createPicker();
-        choose = items => items.find(item => (item as QaapRemoteServerPick).other) as QaapRemoteServerPick;
-        await picker.pick();
-        expect(commands).to.deep.equal(['remote.ssh.connect']);
-        expect(connected).to.deep.equal([]);
-    });
-
-    it('does nothing when the picker is dismissed', async () => {
-        const picker = createPicker();
-        await picker.pick();
-        expect(connected).to.deep.equal([]);
-        expect(commands).to.deep.equal([]);
-        expect(events).to.deep.equal([]);
+        const picked = picker.pick();
+        await waitForDialog();
+        document.querySelector<HTMLElement>('#qaap-ssh-dialog-row-0')!.click();
+        document.querySelector<HTMLElement>('.qaap-ssh-dialog-close')!.click();
+        await picked;
+        await tick();
+        expect(detached, 'still attached: a late host-key question must not fall back to the quick input').to.equal(0);
+        expect(await attached[0].askHostKeyConfirmation({ host: 'h', port: 22, keyType: 'k', fingerprint: 'SHA256:x' })).to.equal(undefined);
+        expect(connects[0].shouldOpen()).to.equal(false);
+        connects[0].reject(new Error('refused'));
+        await tick();
+        expect(detached).to.equal(1);
     });
 });

@@ -1,0 +1,403 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0.
+ *
+ * This Source Code may also be made available under the following Secondary
+ * Licenses when the conditions for such availability set forth in the Eclipse
+ * Public License v. 2.0 are satisfied: GNU General Public License, version 2
+ * with the GNU Classpath Exception which is available at
+ * https://www.gnu.org/software/classpath/license.html.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/*-----------------------------------------------------------------------------
+| "Open SSH server" dialog of the desktop app: a centered modal, in the style of
+| the "Open repository" dialog (q-space / q-text tokens of the product theme,
+| --theia-* colors; no color of its own).
+|-----------------------------------------------------------------------------*/
+
+.qaap-ssh-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--q-space-12, 24px) var(--q-space-8, 16px);
+  box-sizing: border-box;
+}
+
+.qaap-ssh-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, black 40%, transparent);
+}
+
+@supports (backdrop-filter: blur(6px)) {
+  .qaap-ssh-dialog-backdrop {
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+}
+
+.qaap-ssh-dialog-sheet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: min(460px, 100%);
+  max-height: min(88vh, 620px);
+  overflow: hidden;
+  background: var(--theia-editor-background);
+  color: var(--theia-foreground);
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--theia-widget-shadow, black) 60%, transparent);
+  animation: qaap-ssh-dialog-in 200ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes qaap-ssh-dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-ssh-dialog-sheet {
+    animation: none;
+  }
+}
+
+.qaap-ssh-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  flex-shrink: 0;
+  padding: var(--q-space-7, 14px) var(--q-space-6, 12px) var(--q-space-4, 8px) var(--q-space-8, 16px);
+}
+
+.qaap-ssh-dialog-title {
+  margin: 0;
+  font-size: var(--q-text-body, 14px);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.qaap-ssh-dialog-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+}
+
+.qaap-ssh-dialog-close:hover,
+.qaap-ssh-dialog-close:focus-visible {
+  background: var(--theia-toolbar-hoverBackground);
+  color: var(--theia-foreground);
+  outline: none;
+}
+
+.qaap-ssh-dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--q-space-8, 16px) var(--q-space-8, 16px);
+}
+
+.qaap-ssh-dialog-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.qaap-ssh-dialog-description {
+  flex-shrink: 0;
+  margin: 0 0 var(--q-space-7, 14px);
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.45;
+  color: var(--theia-descriptionForeground);
+}
+
+/* --- host list ------------------------------------------------------------------------------------------------- */
+
+.qaap-ssh-dialog-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-4, 8px);
+  flex-shrink: 0;
+  margin-bottom: var(--q-space-6, 12px);
+  padding: 0 var(--q-space-5, 10px);
+  min-height: 34px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 6px;
+  background: var(--theia-input-background, var(--theia-editor-background));
+  color: var(--theia-input-foreground, var(--theia-foreground));
+}
+
+.qaap-ssh-dialog-filter:focus-within {
+  border-color: var(--theia-focusBorder);
+}
+
+.qaap-ssh-dialog-filter .codicon {
+  color: var(--theia-descriptionForeground);
+  font-size: 13px;
+}
+
+.qaap-ssh-dialog-filter-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--q-text-meta, 13px);
+}
+
+.qaap-ssh-dialog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 calc(var(--q-space-4, 8px) * -1);
+  padding: 0 var(--q-space-4, 8px);
+}
+
+.qaap-ssh-dialog-row {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-5, 10px);
+  min-height: 44px;
+  padding: var(--q-space-3, 6px) var(--q-space-4, 8px);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.qaap-ssh-dialog-row-active {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-ssh-dialog-row .codicon {
+  flex-shrink: 0;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-ssh-dialog-row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.qaap-ssh-dialog-row-label {
+  font-size: var(--q-text-body, 14px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-ssh-dialog-row-detail {
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-ssh-dialog-row-other {
+  margin-top: var(--q-space-2, 4px);
+  border-top: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.qaap-ssh-dialog-empty {
+  margin: 0;
+  padding: var(--q-space-6, 12px) var(--q-space-4, 8px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+/* --- forms ----------------------------------------------------------------------------------------------------- */
+
+.qaap-ssh-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-2, 4px);
+  margin-bottom: var(--q-space-7, 14px);
+}
+
+.qaap-ssh-dialog-label {
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-ssh-dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--q-space-5, 10px);
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 6px;
+  background: var(--theia-input-background, var(--theia-editor-background));
+  color: var(--theia-input-foreground, var(--theia-foreground));
+  font: inherit;
+  font-size: var(--q-text-meta, 13px);
+  outline: none;
+}
+
+.qaap-ssh-dialog-input:focus {
+  border-color: var(--theia-focusBorder);
+}
+
+.qaap-ssh-dialog-input[readonly] {
+  opacity: 0.7;
+}
+
+.qaap-ssh-dialog-input[aria-invalid="true"] {
+  border-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+}
+
+.qaap-ssh-dialog-field-error {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-errorForeground);
+}
+
+.qaap-ssh-dialog-field-error[hidden] {
+  display: none;
+}
+
+.qaap-ssh-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--q-space-4, 8px);
+  flex-shrink: 0;
+  margin-top: var(--q-space-2, 4px);
+}
+
+.qaap-ssh-dialog-button {
+  min-height: 32px;
+  padding: 0 var(--q-space-7, 14px);
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: var(--q-text-meta, 13px);
+  cursor: pointer;
+}
+
+.qaap-ssh-dialog-button:hover,
+.qaap-ssh-dialog-button:focus-visible {
+  background: var(--theia-toolbar-hoverBackground);
+  outline: none;
+}
+
+.qaap-ssh-dialog-button:focus-visible {
+  box-shadow: 0 0 0 1px var(--theia-focusBorder);
+}
+
+.qaap-ssh-dialog-button-primary {
+  border-color: transparent;
+  background: var(--theia-button-background);
+  color: var(--theia-button-foreground);
+}
+
+.qaap-ssh-dialog-button-primary:hover,
+.qaap-ssh-dialog-button-primary:focus-visible {
+  background: var(--theia-button-hoverBackground);
+}
+
+.qaap-ssh-dialog-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* --- connection states ----------------------------------------------------------------------------------------- */
+
+.qaap-ssh-dialog-status {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-5, 10px);
+  margin-bottom: var(--q-space-5, 10px);
+  font-size: var(--q-text-strong, 15px);
+}
+
+.qaap-ssh-dialog-spinner {
+  font-size: 16px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-ssh-dialog-status-icon {
+  margin-bottom: var(--q-space-4, 8px);
+  font-size: 22px;
+  color: var(--theia-errorForeground);
+}
+
+.qaap-ssh-dialog-error,
+.qaap-ssh-dialog-warning {
+  margin: 0 0 var(--q-space-7, 14px);
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.qaap-ssh-dialog-error {
+  color: var(--theia-errorForeground);
+}
+
+.qaap-ssh-dialog-warning {
+  padding: var(--q-space-5, 10px) var(--q-space-6, 12px);
+  border-left: 3px solid var(--theia-editorWarning-foreground, var(--theia-errorForeground));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--theia-editorWarning-foreground, var(--theia-errorForeground)) 10%, transparent);
+}
+
+.qaap-ssh-dialog-key {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-2, 4px);
+  margin-bottom: var(--q-space-6, 12px);
+}
+
+.qaap-ssh-dialog-fingerprint {
+  display: block;
+  margin-bottom: var(--q-space-6, 12px);
+  padding: var(--q-space-4, 8px) var(--q-space-5, 10px);
+  border-radius: 6px;
+  background: var(--theia-textCodeBlock-background, color-mix(in srgb, var(--theia-foreground) 6%, transparent));
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: var(--q-text-meta, 13px);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.qaap-ssh-dialog-key .qaap-ssh-dialog-fingerprint {
+  margin-bottom: 0;
+}

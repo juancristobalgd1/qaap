@@ -23,6 +23,7 @@ import { QaapRemoteCopyContribution } from './qaap-remote-copy-contribution';
 import { QaapRemoteCopyRegistry } from './qaap-remote-copy-registry';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
 import { QaapRemoteSetupService } from './qaap-remote-setup-service';
+import { QaapRemoteSshPromptClient } from '../common/qaap-remote-ssh-prompts';
 
 /**
  * Loads Theia's remote backend module and Qaap's the way the generated backend does (dependency first), with the
@@ -67,9 +68,15 @@ describe('qaap remote electron backend module', () => {
         connection.bind(MessageService).toConstantValue({} as MessageService);
         connection.bind(ILogger).toConstantValue({} as ILogger).whenTargetNamed('remote:RemoteSSHConnectionProviderImpl');
         connection.load(...root.getAll<never>(ConnectionContainerModule));
+        // The module binds the RPC proxy to the frontend's prompt service (`bindFrontendService`); a stub stands in for it here.
+        expect(connection.isBound(QaapRemoteSshPromptClient), 'the frontend prompt service is bound per connection').to.equal(true);
+        connection.rebind(QaapRemoteSshPromptClient).toConstantValue({ askInput: async () => 'secret' } as unknown as QaapRemoteSshPromptClient);
 
         const provider = await connection.getAsync(RemoteSSHConnectionProvider);
         expect(provider).to.be.instanceOf(QaapRemoteSSHConnectionProvider);
         expect(await connection.getAsync(RemoteSSHConnectionProviderImpl)).to.equal(provider);
+        // The upstream provider asks passphrases through `quickInputService`; it now reaches the frontend prompt (the SSH dialog).
+        const quickInput = (provider as unknown as { quickInputService: QuickInputService }).quickInputService;
+        expect(await quickInput.input({ title: 'Enter passphrase', password: true })).to.equal('secret');
     });
 });

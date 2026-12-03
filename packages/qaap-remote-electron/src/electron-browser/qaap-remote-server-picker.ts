@@ -3,33 +3,27 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { CommandService, MessageService, nls, QuickInputService, QuickPickItem, QuickPickSeparator } from '@theia/core';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { RemotePreferences } from '@theia/remote/lib/electron-common/remote-preferences';
 import { RemoteSSHConnectionProvider } from '@theia/remote/lib/electron-common/remote-ssh-connection-provider';
 import { VariableResolverService } from '@theia/variable-resolver/lib/browser';
-import { QaapSshConfigHost, qaapSshConfigHostDetail, qaapSshConfigHosts } from '../common/qaap-ssh-config-hosts';
+import { QaapSshConfigHost, qaapSshConfigHosts } from '../common/qaap-ssh-config-hosts';
+import { QaapRemoteSshDialog } from './qaap-remote-ssh-dialog';
+import { QaapRemoteSshDialogModel } from './qaap-remote-ssh-dialog-model';
+import { QaapRemoteSshPromptService } from './qaap-remote-ssh-prompt-service';
 import { QaapRemoteSSHContribution } from './qaap-remote-ssh-contribution';
 
-/** A row of the server picker: a host of the SSH config, or the "Other host…" escape. */
-export interface QaapRemoteServerPick extends QuickPickItem {
-    readonly host?: QaapSshConfigHost;
-    readonly other?: true;
-}
-
 /**
- * "Open SSH server…" of the project picker (desktop app): a QuickPick with the hosts of `~/.ssh/config`
- * (alias and `user@hostname`) and a final "Other host…" that runs Theia's own `SSH: Connect to Host…`.
- * Choosing a host opens it in a new window (Theia Remote-SSH: host-key check, setup, window). Authentication is
- * whatever OpenSSH would use: the user's config, `ssh-agent` and local keys.
+ * "Open SSH server…" of the project picker (desktop app): a centered dialog with the hosts of `~/.ssh/config`
+ * (searchable, keyboard driven) and an "Other host" form. The connection runs inside the dialog: connecting, errors
+ * with Retry, the host-key question (type `yes` or the fingerprint; a changed key is refused with nothing to accept)
+ * and key passphrases. On success the server opens in a new window (Theia Remote-SSH: setup, window).
+ * Authentication is whatever OpenSSH would use: the user's config, `ssh-agent` and local keys.
  *
- * The config is read each time the picker opens, so edits to `~/.ssh/config` show up without a restart.
+ * The config is read each time the dialog opens, so edits to `~/.ssh/config` show up without a restart.
  */
 @injectable()
 export class QaapRemoteServerPicker {
-
-    @inject(QuickInputService)
-    protected readonly quickInputService: QuickInputService;
 
     @inject(RemoteSSHConnectionProvider)
     protected readonly sshConnectionProvider: RemoteSSHConnectionProvider;
@@ -43,49 +37,37 @@ export class QaapRemoteServerPicker {
     @inject(QaapRemoteSSHContribution)
     protected readonly sshContribution: QaapRemoteSSHContribution;
 
-    @inject(CommandService)
-    protected readonly commandService: CommandService;
+    @inject(QaapRemoteSshPromptService)
+    protected readonly promptService: QaapRemoteSshPromptService;
 
-    @inject(MessageService)
-    protected readonly messageService: MessageService;
+    /** The dialog on screen, so a second request does not stack another one over it. */
+    protected current: Promise<void> | undefined;
 
-    /** Shows the picker and connects to what the user chooses. Resolves when the connection attempt is over. */
-    async pick(): Promise<void> {
-        const hosts = await this.loadHosts();
-        const selection = await this.quickInputService.showQuickPick<QaapRemoteServerPick>(this.createItems(hosts), {
-            title: nls.localize('qaap/remote/ssh/pickerTitle', 'Open SSH server'),
-            placeholder: nls.localize('qaap/remote/ssh/pickerPlaceholder', 'Select a host from your SSH config'),
-            matchOnDescription: true,
-            ignoreFocusOut: true
-        });
-        if (!selection) {
-            return;
-        }
-        if (selection.host) {
-            await this.connect(selection.host);
-        } else if (selection.other) {
-            await this.commandService.executeCommand(QaapRemoteSSHContribution.CONNECT_COMMAND_ID);
-        }
+    /** Shows the dialog. Resolves when it is closed (the server opened in its window, or the user closed it). */
+    pick(): Promise<void> {
+        this.current ??= this.show().finally(() => { this.current = undefined; });
+        return this.current;
     }
 
-    protected createItems(hosts: readonly QaapSshConfigHost[]): Array<QaapRemoteServerPick | QuickPickSeparator> {
-        const items: Array<QaapRemoteServerPick | QuickPickSeparator> = hosts.map(host => ({
-            label: host.alias,
-            description: qaapSshConfigHostDetail(host),
-            iconClasses: ['codicon', 'codicon-remote'],
-            host
-        }));
-        if (items.length > 0) {
-            items.push({ type: 'separator' });
-        }
-        items.push({
-            label: nls.localize('qaap/remote/ssh/otherHost', 'Other host…'),
-            description: nls.localize('qaap/remote/ssh/otherHostDescription', 'Enter a host name'),
-            iconClasses: ['codicon', 'codicon-add'],
-            alwaysShow: true,
-            other: true
+    protected async show(): Promise<void> {
+        const model = new QaapRemoteSshDialogModel({
+            hosts: await this.loadHosts(),
+            connect: (host, user, shouldOpen) => this.sshContribution.connectToHost(host, user, shouldOpen),
+            findConfigUser: host => this.sshContribution.findConfigUser(host)
         });
-        return items;
+        // The backend's questions (host key, passphrase) reach the dialog while its connection runs, even if the user
+        // closed the dialog meanwhile (they are then refused); afterwards the quick input takes them again.
+        const attachment = this.promptService.attach(model);
+        const dialog = new QaapRemoteSshDialog(model);
+        try {
+            await dialog.open();
+        } finally {
+            dialog.dispose();
+            void model.whenIdle().then(() => {
+                attachment.dispose();
+                model.dispose();
+            });
+        }
     }
 
     protected async loadHosts(): Promise<QaapSshConfigHost[]> {
@@ -93,21 +75,9 @@ export class QaapRemoteServerPicker {
             const configFile = await this.variableResolver.resolve(this.remotePreferences['remote.ssh.configFile']);
             return qaapSshConfigHosts(await this.sshConnectionProvider.getSSHConfig(configFile));
         } catch (error) {
-            // Without a readable config the user can still type a host ("Other host…").
-            console.warn('Could not read the SSH config for the SSH server picker', error);
+            // Without a readable config the user can still type a host ("Other host").
+            console.warn('Could not read the SSH config for the SSH server dialog', error);
             return [];
-        }
-    }
-
-    /** Opens the host in a new window, with a progress entry while it connects; failures are notifications. */
-    protected async connect(host: QaapSshConfigHost): Promise<void> {
-        const progress = await this.messageService.showProgress({
-            text: nls.localize('qaap/remote/ssh/connectingTo', 'Connecting to {0}…', host.alias)
-        });
-        try {
-            await this.sshContribution.connectToConfigHostEntry(host, true);
-        } finally {
-            progress.cancel();
         }
     }
 }

@@ -3,42 +3,38 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { nls } from '@theia/core';
 import { injectable } from '@theia/core/shared/inversify';
 import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote-ssh-contribution';
-import { QaapSshConfigHost } from '../common/qaap-ssh-config-hosts';
 
 /**
- * Theia's `SSH: Connect to Host…` always asks for the host. The "Open SSH server…" picker already knows which
- * host the user chose, so it connects to it directly, through the same `sendSSHConnect` / `openRemote` path as
- * the command (host-key check, setup and window handling included).
+ * Theia's `SSH: Connect to Host…` always asks for the host in a quick input at the top of the window. The "Open SSH
+ * server" dialog collects host and user itself, so it connects through the same `sendSSHConnect` / `openRemote`
+ * path as the command (host-key check, setup and window handling included) without any of its prompts.
  */
 @injectable()
 export class QaapRemoteSSHContribution extends RemoteSSHContribution {
 
-    /** The id of Theia's own `SSH: Connect to Host…` command, which the picker offers as "Other host…". */
-    static readonly CONNECT_COMMAND_ID = 'remote.ssh.connect';
-
-    /** Connects to a host of the SSH config and opens it in a new window; failures are reported as notifications. */
-    async connectToConfigHostEntry(host: QaapSshConfigHost, newWindow: boolean = true): Promise<boolean> {
-        let user = host.user;
-        if (!user) {
-            user = await this.quickInputService.input({
-                title: nls.localize('qaap/remote/ssh/enterUser', 'Enter the SSH user name for {0}', host.alias),
-                placeHolder: nls.localize('theia/remote/ssh/userPlaceHolder', 'E.g. hello')
-            });
-        }
-        if (!user) {
-            return false;
-        }
-        try {
-            // The alias, not the HostName: Theia resolves HostName, Port and IdentityFile from the config itself.
-            const remotePort = await this.sendSSHConnect(host.alias, user);
+    /**
+     * Connects to `host` (`name` or `name:port`; a `~/.ssh/config` alias is resolved by the backend, which takes
+     * HostName, Port and IdentityFile from the config) as `user`, and opens the server in a window unless
+     * `shouldOpen` says the user no longer wants it. Rejects with the reason when the connection fails.
+     */
+    async connectToHost(host: string, user: string, shouldOpen: () => boolean = () => true, newWindow: boolean = true): Promise<void> {
+        const remotePort = await this.sendSSHConnect(host, user);
+        if (shouldOpen()) {
             this.openRemote(remotePort, newWindow);
-            return true;
-        } catch (err) {
-            this.messageService.error(`${nls.localize('theia/remote/ssh/failure', 'Could not open SSH connection to remote.')} ${err?.message ?? String(err)}`);
-            return false;
+        }
+    }
+
+    /** The user the SSH config gives for `host`, if any (the form does not ask for what the config already knows). */
+    async findConfigUser(host: string): Promise<string | undefined> {
+        try {
+            const record = await this.sshConnectionProvider.matchSSHConfigHost(host, undefined, await this.getConfigFilePath());
+            const user = record?.user;
+            return typeof user === 'string' && user ? user : undefined;
+        } catch (error) {
+            console.warn('Could not read the SSH config for the user of a host', error);
+            return undefined;
         }
     }
 }

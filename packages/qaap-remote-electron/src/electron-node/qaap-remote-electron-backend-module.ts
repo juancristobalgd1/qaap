@@ -9,6 +9,7 @@ import { RemoteCopyContribution } from '@theia/core/lib/node/remote/remote-copy-
 import { RemoteSSHConnectionProviderImpl } from '@theia/remote/lib/electron-node/ssh/remote-ssh-connection-provider';
 import { RemoteCopyRegistryImpl } from '@theia/remote/lib/electron-node/setup/remote-copy-contribution';
 import { RemoteSetupService } from '@theia/remote/lib/electron-node/setup/remote-setup-service';
+import { QAAP_REMOTE_SSH_PROMPT_PATH, QaapRemoteSshPromptClient } from '../common/qaap-remote-ssh-prompts';
 import { QaapHostKeyVerifier } from './qaap-host-key-verifier';
 import { QaapKnownHosts } from './qaap-known-hosts';
 import { QaapRemoteCopyContribution } from './qaap-remote-copy-contribution';
@@ -22,8 +23,11 @@ import { QaapRemoteSetupService } from './qaap-remote-setup-service';
  * after it (the package is listed after `@theia/remote`) and rebinds the provider to the host-key verifying one.
  * The `ConnectionHandler` for `RemoteSSHConnectionProviderPath` upstream registers resolves
  * `RemoteSSHConnectionProvider` lazily from the connection container, so the rebind is what it serves.
+ * It also binds the frontend's prompt service, which the provider asks for host-key confirmations and passphrases.
  */
-export const qaapRemoteConnectionModule = ConnectionContainerModule.create(({ bind, rebind }) => {
+export const qaapRemoteConnectionModule = ConnectionContainerModule.create(({ bind, rebind, bindFrontendService }) => {
+    // The host-key, passphrase and password questions go to the frontend that opened the connection (the SSH dialog).
+    bindFrontendService(QAAP_REMOTE_SSH_PROMPT_PATH, QaapRemoteSshPromptClient);
     bind(QaapRemoteSSHConnectionProvider).toSelf().inSingletonScope();
     // `RemoteSSHConnectionProvider` is bound `toService(RemoteSSHConnectionProviderImpl)`, so this one rebind is enough.
     rebind(RemoteSSHConnectionProviderImpl).toService(QaapRemoteSSHConnectionProvider);

@@ -4,12 +4,12 @@
 // *****************************************************************************
 
 import { CancellationTokenSource, CancellationToken } from '@theia/core/lib/common/cancellation';
-import { nls } from '@theia/core/lib/common/nls';
 import { generateUuid } from '@theia/core/lib/common/uuid';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { RemoteSSHConnection, RemoteSSHConnectionProviderImpl } from '@theia/remote/lib/electron-node/ssh/remote-ssh-connection-provider';
 import * as ssh2 from 'ssh2';
+import { qaapIsHostKeyAnswer, qaapTrustsHostKey, QaapRemoteSshPromptClient } from '../common/qaap-remote-ssh-prompts';
 import { QaapHostKeyInfo, QaapHostKeyPrompt, QaapHostKeyVerifier } from './qaap-host-key-verifier';
 import { QaapKnownHosts, QaapSshHostTarget, qaapHostKeyOptionsFromConfig, qaapSshHostKeyAlgorithms } from './qaap-known-hosts';
 
@@ -36,8 +36,28 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
     @inject(QaapKnownHosts)
     protected readonly knownHosts: QaapKnownHosts;
 
+    /** The person at the frontend: the "Open SSH server" dialog, or quick input boxes when no dialog is open. */
+    @inject(QaapRemoteSshPromptClient)
+    protected readonly promptClient: QaapRemoteSshPromptClient;
+
     protected handshakeTimeoutMs = DEFAULT_HANDSHAKE_TIMEOUT_MS;
     protected hostKeyConfirmationTimeoutMs = DEFAULT_HOST_KEY_CONFIRMATION_TIMEOUT_MS;
+
+    /**
+     * Theia asks for key passphrases, passwords and keyboard-interactive answers through `quickInputService.input`
+     * (the frontend's quick input, over the connection). Those questions go through {@link promptClient} instead, so
+     * the dialog that started the connection can show them; with no dialog open the frontend still uses the quick input.
+     * `input` is the only member of the service the upstream provider uses.
+     */
+    @postConstruct()
+    protected initPromptRouting(): void {
+        Object.assign(this, {
+            quickInputService: {
+                input: (options?: { title?: string; password?: boolean }, token?: CancellationToken): Promise<string | undefined> =>
+                    this.promptClient.askInput({ title: options?.title ?? '', secret: !!options?.password }, token)
+            }
+        });
+    }
 
     /**
      * Theia's version casts `record.host` to a string, but `ssh-config` returns the patterns of a `Host` line with
@@ -240,57 +260,52 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
     }
 
     /**
-     * Like OpenSSH, the user has to type `yes` (or paste the fingerprint): a default button that Enter accepts would
-     * make trusting an unknown key the path of least resistance. Anything else, `no` and Escape included, refuses.
+     * Asks the person at the frontend; the answer has to be `yes` or the fingerprint (see {@link qaapTrustsHostKey}),
+     * evaluated here so that the verdict never depends on the frontend's reading of the answer.
      */
     async confirmUnknownHost(info: QaapHostKeyInfo, knownKeyTypes?: readonly string[], token?: CancellationToken): Promise<boolean> {
-        const hostLabel = this.hostLabel(info);
-        const description = knownKeyTypes?.length
-            ? `WARNING: ${hostLabel} is already known with a different key type (${knownKeyTypes.join(', ')}) but now presents a ${info.keyType} key. `
-                + 'This can be a legitimate new key, but it is also what a man-in-the-middle attack looks like: do not continue unless you can verify the fingerprint with the server\'s administrator.'
-            : `The authenticity of host ${hostLabel} can't be established.`;
-        const answer = await this.quickInputService.input({
-            title: nls.localize('qaap/remote/ssh/hostKeyTitle', 'Are you sure you want to continue connecting?'),
-            prompt: `${description} The ${info.keyType} key fingerprint is ${info.fingerprint}. `
-                + 'Compare it with `ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` on the server. '
-                + 'Type "yes" to trust this host and save its key to ~/.ssh/known_hosts, or paste the fingerprint; anything else cancels.',
-            placeHolder: nls.localize('qaap/remote/ssh/hostKeyPlaceholder', 'Type yes, or paste the fingerprint'),
-            ignoreFocusLost: true,
-            validateInput: async value => QaapRemoteSSHConnectionProvider.isHostKeyAnswer(value, info)
-                ? undefined
-                : nls.localize('qaap/remote/ssh/hostKeyAnswerHint', 'Type "yes" to continue, "no" to cancel, or paste the fingerprint.')
+        const answer = await this.promptClient.askHostKeyConfirmation({
+            host: info.target.host,
+            port: info.target.port,
+            keyType: info.keyType,
+            fingerprint: info.fingerprint,
+            knownKeyTypes: knownKeyTypes?.length ? [...knownKeyTypes] : undefined
         }, token);
-        return QaapRemoteSSHConnectionProvider.trustsHostKey(answer, info);
+        return qaapTrustsHostKey(answer, info.fingerprint);
     }
 
     /** Whether `answer` is something the host-key question accepts as an answer (`yes`, `no` or the fingerprint). */
     static isHostKeyAnswer(answer: string, info: QaapHostKeyInfo): boolean {
-        return answer.trim().toLowerCase() === 'no' || QaapRemoteSSHConnectionProvider.trustsHostKey(answer, info);
+        return qaapIsHostKeyAnswer(answer, info.fingerprint);
     }
 
     /** `yes` (any case) or the fingerprint, with or without its `SHA256:` prefix, trusts the key. Everything else does not. */
     static trustsHostKey(answer: string | undefined, info: QaapHostKeyInfo): boolean {
-        const value = answer?.trim();
-        if (!value) {
-            return false;
-        }
-        return value.toLowerCase() === 'yes' || value === info.fingerprint || `SHA256:${value}` === info.fingerprint;
+        return qaapTrustsHostKey(answer, info.fingerprint);
     }
 
     async reportChangedHostKey(info: QaapHostKeyInfo, knownFingerprints: readonly string[]): Promise<void> {
-        this.messageService.error([
-            `WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED for ${this.hostLabel(info)}!`,
-            'Someone could be eavesdropping on you right now (man-in-the-middle attack), or the host key was just changed.',
-            `The ${info.keyType} key presented is ${info.fingerprint}; known_hosts has ${knownFingerprints.join(', ')}.`,
-            'The connection was refused. If the change is expected, remove the old entry with `ssh-keygen -R <host>` and connect again.'
-        ].join(' '));
+        await this.notifyRefusal({
+            kind: 'changed',
+            host: info.target.host,
+            port: info.target.port,
+            keyType: info.keyType,
+            fingerprint: info.fingerprint,
+            knownFingerprints: [...knownFingerprints]
+        });
     }
 
     async reportRevokedHostKey(info: QaapHostKeyInfo): Promise<void> {
-        this.messageService.error(`The ${info.keyType} host key of ${this.hostLabel(info)} (${info.fingerprint}) is revoked in known_hosts. The connection was refused.`);
+        await this.notifyRefusal({ kind: 'revoked', host: info.target.host, port: info.target.port, keyType: info.keyType, fingerprint: info.fingerprint });
     }
 
-    protected hostLabel(info: QaapHostKeyInfo): string {
-        return info.target.port === DEFAULT_SSH_PORT ? info.target.host : `${info.target.host}:${info.target.port}`;
+    /** The refusal itself does not depend on the notification: if the frontend cannot show it, the connection error still carries the reason. */
+    protected async notifyRefusal(refusal: Parameters<QaapRemoteSshPromptClient['notifyHostKeyRefused']>[0]): Promise<void> {
+        try {
+            await this.promptClient.notifyHostKeyRefused(refusal);
+        } catch (error) {
+            this.logger.warn('Could not tell the user that a host key was refused', error);
+        }
     }
+
 }
