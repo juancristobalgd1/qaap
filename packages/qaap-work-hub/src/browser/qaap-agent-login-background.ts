@@ -499,6 +499,9 @@ export async function openAgentLoginDialogInBackground(
             } else if (state.phase === 'failed') {
                 if (state.reason === 'timeout' && state.tail.length === 0) {
                     console.warn('[qaap] agent login produced no output', terminalDiagnostics());
+                } else if (agyLogin) {
+                    // The dialog shows generic copy and no output tail (it can hold the OAuth state): keep the reason for support.
+                    console.warn('[qaap] agy login failed', { reason: state.reason, exitCode: state.exitCode });
                 }
                 disposeTerminal();
             }

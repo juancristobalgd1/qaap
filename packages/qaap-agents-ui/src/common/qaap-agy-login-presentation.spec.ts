@@ -65,10 +65,12 @@ describe('presentAgyLoginFailure', () => {
     type FailedState = Extract<QaapAgentLoginFlowState, { phase: 'failed' }>;
     const failed = (reason: FailedState['reason']): FailedState => ({ phase: 'failed', reason, tail: [AGY_URL, 'Select login method:'] });
 
-    it('points to Qaap Desktop, with no CLI output, when the link never appeared', () => {
+    it('says no sign-in link appeared and to run `agy` in a terminal, with no CLI output, when the link never appeared', () => {
         for (const reason of ['timeout', 'waiting-for-input', 'exited', 'rejected'] as const) {
             const shown = presentAgyLoginFailure(failed(reason), 'Antigravity');
-            expect(shown.message, reason).to.match(/Qaap desktop app/);
+            expect(shown.message, reason).to.match(/did not show a Google sign-in link/);
+            expect(shown.message, reason).to.match(/run `agy`/);
+            expect(shown.message, reason).not.to.match(/desktop app/i);
             expect(shown.tail, reason).to.deep.equal([]);
         }
     });

@@ -24,11 +24,11 @@ describe('qaap-agent-auth-login', () => {
         rememberQaapHostedRuntime(false);
     });
 
-    it('keeps Antigravity Google setup out of the tenant terminal flow', () => {
+    it('tells the user to run agy in a terminal when Antigravity shows no sign-in link', () => {
         const message = localizeAgentTenantTerminalLoginMessage('Antigravity CLI', 'agy');
-        expect(message).to.match(/Google OAuth or Google Cloud project/i);
-        expect(message).to.match(/Qaap web cannot complete/i);
-        expect(message).not.to.match(/open a terminal/i);
+        expect(message).to.match(/did not show a Google sign-in link/i);
+        expect(message).to.match(/run `agy`/i);
+        expect(message).not.to.match(/desktop app|Qaap web cannot complete/i);
     });
 
     it('extracts Codex device-auth URL and one-time code', () => {
