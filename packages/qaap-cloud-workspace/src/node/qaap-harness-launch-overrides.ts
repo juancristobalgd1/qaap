@@ -44,6 +44,25 @@ export function isQaapHarnessLaunchOverrideRuntime(env: NodeJS.ProcessEnv = proc
     return isQaapDesktopRuntime(env);
 }
 
+/**
+ * Whether this backend runs on an SSH server on behalf of a desktop app (`QAAP_REMOTE_BACKEND=1`, set only by the
+ * desktop's remote setup, which also sets `QAAP_DESKTOP=1`).
+ */
+export function isQaapRemoteBackendRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+    return env.QAAP_REMOTE_BACKEND === '1';
+}
+
+/**
+ * Whether this backend may STORE the harness environment values of Settings → Harness. Only the local desktop app: on an
+ * SSH server the keychain is not there, so the values would land in `~/.qaap/secrets` of the server's home directory,
+ * readable by that server's administrators and by any backup of it. An SSH window therefore refuses to save them (set
+ * them in the server's own environment instead); the binary path and configuration folder overrides, which hold no
+ * secret, still work there.
+ */
+export function isQaapHarnessEnvSecretRuntime(env: NodeJS.ProcessEnv = process.env): boolean {
+    return isQaapHarnessLaunchOverrideRuntime(env) && !isQaapRemoteBackendRuntime(env);
+}
+
 export type QaapHarnessPathIssue = QaapHarnessPathShapeIssue | 'missing' | 'not-a-file' | 'not-executable' | 'not-a-directory';
 
 /** Absolute path of an existing executable file. The path is only ever passed quoted to the spawn, never expanded. */

@@ -59,7 +59,9 @@ import {
     resolveQaapHarnessBaseId,
 } from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
 import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
-import { checkQaapHarnessBinaryPath, checkQaapHarnessHomeDir, isQaapHarnessLaunchOverrideRuntime } from './qaap-harness-launch-overrides';
+import {
+    checkQaapHarnessBinaryPath, checkQaapHarnessHomeDir, isQaapHarnessEnvSecretRuntime, isQaapHarnessLaunchOverrideRuntime, isQaapRemoteBackendRuntime
+} from './qaap-harness-launch-overrides';
 import type { QaapAgentTask, QaapAgentTaskCwdGroup } from '../common/qaap-agent-task';
 import { QAAP_CONTAINER_CWD_ERROR } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
@@ -674,7 +676,14 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         if (!ctx) {
             return undefined;
         }
-        if (!isQaapHarnessLaunchOverrideRuntime() || !this.harnessEnvSecrets) {
+        if (isQaapHarnessLaunchOverrideRuntime() && isQaapRemoteBackendRuntime()) {
+            res.status(404).json({
+                error: 'Harness variables are not saved on an SSH server: they would be stored unencrypted in its home directory. '
+                    + 'Set them in the server\'s own environment instead.'
+            });
+            return undefined;
+        }
+        if (!isQaapHarnessEnvSecretRuntime() || !this.harnessEnvSecrets) {
             res.status(404).json({ error: 'Harness variables are only available in the desktop app.' });
             return undefined;
         }

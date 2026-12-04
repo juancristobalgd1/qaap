@@ -11,7 +11,9 @@ import {
     applyQaapHarnessBinaryOverride,
     checkQaapHarnessBinaryPath,
     checkQaapHarnessHomeDir,
+    isQaapHarnessEnvSecretRuntime,
     isQaapHarnessLaunchOverrideRuntime,
+    isQaapRemoteBackendRuntime,
     QaapHarnessLaunchOverrideError,
     resolveQaapHarnessInstanceRoute,
     resolveQaapHarnessLaunchPlan,
@@ -46,6 +48,18 @@ describe('qaap-harness-launch-overrides', () => {
             expect(isQaapHarnessLaunchOverrideRuntime({ QAAP_DESKTOP: '1', NODE_ENV: 'production' })).to.equal(false);
             expect(isQaapHarnessLaunchOverrideRuntime({ QAAP_DESKTOP: '1', QAAP_CLOUD_MODE: 'hosted' })).to.equal(false);
             expect(isQaapHarnessLaunchOverrideRuntime({ QAAP_DESKTOP: '1', QAAP_TENANT_BACKEND_MODE: '1' })).to.equal(false);
+        });
+
+        it('stores harness environment values on the local desktop app only, never on an SSH server', () => {
+            expect(isQaapHarnessEnvSecretRuntime(DESKTOP_ENV)).to.equal(true);
+            // The SSH server's backend is started by the desktop in desktop mode, so it passes the override gate...
+            const sshServer: NodeJS.ProcessEnv = { QAAP_DESKTOP: '1', QAAP_REMOTE_BACKEND: '1' };
+            expect(isQaapHarnessLaunchOverrideRuntime(sshServer)).to.equal(true);
+            expect(isQaapRemoteBackendRuntime(sshServer)).to.equal(true);
+            // ...but would write the values unencrypted into the server's home directory, so it refuses to store them.
+            expect(isQaapHarnessEnvSecretRuntime(sshServer)).to.equal(false);
+            expect(isQaapHarnessEnvSecretRuntime({})).to.equal(false);
+            expect(isQaapRemoteBackendRuntime(DESKTOP_ENV)).to.equal(false);
         });
 
         for (const [name, env] of Object.entries<NodeJS.ProcessEnv>({
