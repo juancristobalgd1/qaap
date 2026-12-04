@@ -86,6 +86,13 @@ body.qaap-electron-macos-inset-titlebar:not(.qaap-electron-macos-fullscreen) .th
   -webkit-app-region: drag;
 }
 
+/* Work Hub with its sessions sidebar closed: the chat view is hosted in the right content panel, which then
+   spans the whole window from its left edge, so its header sits under the traffic lights like the one above.
+   (The exclusion above is for the IDE's side chat, which never reaches the left edge.) */
+body.qaap-electron-macos-inset-titlebar.theia-mobile-mod-has-work-hub-visible:not(.qaap-electron-macos-fullscreen):not(.theia-mobile-mod-sessions-sidebar-open) #theia-right-content-panel.theia-mod-has-work-hub-chat-view .theia-mobile-projects-header {
+  padding-left: 78px !important;
+  -webkit-app-region: drag;
+}
 body.qaap-electron-macos-inset-titlebar .theia-mobile-projects-header button,
 body.qaap-electron-macos-inset-titlebar .theia-mobile-projects-header input,
 body.qaap-electron-macos-inset-titlebar .theia-mobile-projects-header a {
