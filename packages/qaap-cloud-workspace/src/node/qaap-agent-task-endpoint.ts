@@ -689,8 +689,11 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         }
         if (isQaapHarnessLaunchOverrideRuntime() && isQaapRemoteBackendRuntime()) {
             res.status(404).json({
-                error: 'Harness variables are not saved on an SSH server: they would be stored unencrypted in its home directory. '
-                    + 'Set them in the server\'s own environment instead.'
+                error: nls.localize(
+                    'qaap/agentTasks/harnessEnvNotOnSshServer',
+                    'Harness variables are not saved on an SSH server: they would be stored unencrypted in its home directory. '
+                    + 'Set them in the server\'s own environment instead.',
+                ),
             });
             return undefined;
         }

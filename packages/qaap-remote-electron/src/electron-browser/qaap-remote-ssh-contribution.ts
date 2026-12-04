@@ -6,6 +6,7 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { WindowReloadOptions } from '@theia/core/lib/browser/window/window-service';
 import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote-ssh-contribution';
+import { RemoteStatusService } from '@theia/remote/lib/electron-common/remote-status-service';
 import { QAAP_REMOTE_TOKEN_QUERY_PARAMETER, QaapRemoteConnectionTokenService } from '../common/qaap-remote-connection-token-protocol';
 
 /**
@@ -18,6 +19,9 @@ export class QaapRemoteSSHContribution extends RemoteSSHContribution {
 
     @inject(QaapRemoteConnectionTokenService)
     protected readonly connectionTokens: QaapRemoteConnectionTokenService;
+
+    @inject(RemoteStatusService)
+    protected readonly remoteStatusService: RemoteStatusService;
 
     /** The token of each connection this window opened, by tunnel port, until its window is opened. */
     protected readonly pendingTokens = new Map<string, string>();
@@ -33,6 +37,10 @@ export class QaapRemoteSSHContribution extends RemoteSSHContribution {
             this.openRemote(remotePort, newWindow);
         } else {
             this.pendingTokens.delete(remotePort);
+            // Cancelled while the setup ran: no window will ever use this connection, so it is closed now (remote backend,
+            // tunnel and local proxy) instead of living until the desktop exits.
+            this.remoteStatusService.connectionClosed(Number(remotePort)).catch(error =>
+                console.warn('[qaap-remote] could not close the cancelled SSH connection:', error));
         }
     }
 

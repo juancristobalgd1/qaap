@@ -49,8 +49,50 @@ export class QaapRemoteFrontendCompression implements RemoteCopyContribution {
     protected readonly applicationPackage: ApplicationPackage;
 
     /** Where the companions are cached; overridable for specs. */
+    /**
+     * The user's own cache (`$XDG_CACHE_HOME`, else `~/.cache`), never the shared temp folder: on Linux `/tmp` is shared, and
+     * another local user could plant a `.br` there that would be uploaded and served as the SSH window's frontend.
+     */
     protected getCacheDirectory(): string {
-        return path.join(os.tmpdir(), QaapRemoteFrontendCompressionPolicy.CACHE_FOLDER);
+        const cacheHome = process.env.XDG_CACHE_HOME?.trim() && path.isAbsolute(process.env.XDG_CACHE_HOME.trim())
+            ? process.env.XDG_CACHE_HOME.trim()
+            : path.join(os.homedir(), '.cache');
+        return path.join(cacheHome, QaapRemoteFrontendCompressionPolicy.CACHE_FOLDER);
+    }
+
+    /** Creates the cache folder private to this user (0700) and refuses one that is a link, another user's, or open to others. */
+    protected async ensurePrivateCacheDirectory(directory: string): Promise<void> {
+        await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+        const stat = await fs.promises.lstat(directory);
+        if (!stat.isDirectory()) {
+            throw new Error(`The Brotli cache ${directory} is not a folder.`);
+        }
+        if (process.platform === 'win32') {
+            return;
+        }
+        if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
+            throw new Error(`The Brotli cache ${directory} belongs to another user.`);
+        }
+        if ((stat.mode & 0o077) !== 0) {
+            await fs.promises.chmod(directory, 0o700);
+        }
+    }
+
+    /** A cached companion is used only when it is this user's regular file and nobody else could have written it. */
+    protected async isTrustedCacheEntry(file: string): Promise<boolean> {
+        let stat: fs.Stats;
+        try {
+            stat = await fs.promises.lstat(file);
+        } catch {
+            return false;
+        }
+        if (!stat.isFile()) {
+            return false;
+        }
+        if (process.platform === 'win32') {
+            return true;
+        }
+        return (typeof process.getuid !== 'function' || stat.uid === process.getuid()) && (stat.mode & 0o022) === 0;
     }
 
     async copy(registry: RemoteCopyRegistry): Promise<void> {
@@ -105,14 +147,12 @@ export class QaapRemoteFrontendCompression implements RemoteCopyContribution {
         const stat = await fs.promises.stat(source);
         const key = crypto.createHash('sha256').update(`${source}:${stat.size}:${stat.mtimeMs}:${QaapRemoteFrontendCompressionPolicy.QUALITY}`).digest('hex').slice(0, 24);
         const cacheDirectory = this.getCacheDirectory();
+        await this.ensurePrivateCacheDirectory(cacheDirectory);
         const cached = path.join(cacheDirectory, `${key}${path.extname(source)}.br`);
-        try {
-            await fs.promises.access(cached, fs.constants.R_OK);
+        if (await this.isTrustedCacheEntry(cached)) {
             return cached;
-        } catch {
-            // Not cached yet.
         }
-        await fs.promises.mkdir(cacheDirectory, { recursive: true });
+        // Absent, or not trusted (a link, another user's, writable by others): compressed again and replaced by the rename.
         // Written beside the final name and renamed, so an interrupted run never leaves a short file that looks cached.
         const partial = `${cached}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.partial`;
         try {
@@ -125,7 +165,7 @@ export class QaapRemoteFrontendCompression implements RemoteCopyContribution {
                         [zlib.constants.BROTLI_PARAM_LGWIN]: 24
                     }
                 }),
-                fs.createWriteStream(partial)
+                fs.createWriteStream(partial, { mode: 0o600 })
             );
             await fs.promises.rename(partial, cached);
         } catch (error) {

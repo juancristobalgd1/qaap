@@ -106,6 +106,39 @@ describe('qaap remote frontend compression', () => {
         expect(fs.readdirSync(contribution.cacheDirectory).filter(name => name.endsWith('.partial'))).to.deep.equal([]);
     });
 
+    it('replaces a planted or group-writable cache entry with its own compression, and keeps the folder private', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        write('bundle.js', script('bundle'));
+        const first = (await register()).get('lib/frontend/bundle.js.br')!;
+        expect(fs.statSync(contribution.cacheDirectory).mode & 0o077).to.equal(0);
+        // Another writer: a payload in the cache entry, left writable by the group.
+        fs.writeFileSync(first, zlib.brotliCompressSync(Buffer.from('alert("planted")')));
+        fs.chmodSync(first, 0o664);
+
+        const second = (await register()).get('lib/frontend/bundle.js.br')!;
+
+        expect(zlib.brotliDecompressSync(fs.readFileSync(second)).toString()).to.equal(script('bundle'));
+        expect(fs.statSync(second).mode & 0o022).to.equal(0);
+    });
+
+    it('refuses a cache folder that is a link to somewhere else', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const elsewhere = path.join(path.dirname(contribution.cacheDirectory), 'elsewhere');
+        fs.mkdirSync(elsewhere, { recursive: true });
+        fs.symlinkSync(elsewhere, contribution.cacheDirectory);
+        write('bundle.js', script('bundle'));
+
+        const registered = await register();
+
+        // Not compressed (the raw file is uploaded), and nothing was written through the link.
+        expect(registered.get('lib/frontend/bundle.js.br')).to.equal(undefined);
+        expect(fs.readdirSync(elsewhere)).to.deep.equal([]);
+    });
+
     it('uploads the file uncompressed instead of failing the connection when it cannot be compressed', async () => {
         write('bundle.js', script('bundle'));
         write('other.js', script('other'));

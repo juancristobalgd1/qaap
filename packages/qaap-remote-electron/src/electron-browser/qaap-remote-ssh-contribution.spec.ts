@@ -30,8 +30,10 @@ describe('QaapRemoteSSHContribution (the token of a new SSH window)', () => {
     let reloaded: unknown[];
     let token: string | undefined;
     let asked: string[];
+    let closed: number[];
 
     beforeEach(() => {
+        closed = [];
         savedLocation = globals.location;
         globals.location = { search: '?port=3000' };
         opened = [];
@@ -51,6 +53,7 @@ describe('QaapRemoteSSHContribution (the token of a new SSH window)', () => {
             remotePreferences: {},
             getConfigFilePath: async () => undefined,
             connectionTokens: { getToken: async (port: string) => { asked.push(port); return token; } },
+            remoteStatusService: { connectionClosed: async (port: number) => { closed.push(port); } },
             windowService: {
                 openNewDefaultWindow: (options: { search?: Record<string, string>; hash?: string }) => { opened.push(options); },
                 reload: (options: unknown) => { reloaded.push(options); }
@@ -87,6 +90,15 @@ describe('QaapRemoteSSHContribution (the token of a new SSH window)', () => {
         await contribution.connectToHost('server', 'dev', () => false);
         expect(pending.size).to.equal(0);
         expect(opened).to.have.length(1);
+    });
+
+    it('closes a connection the user cancelled while it was being set up, and only that one', async () => {
+        const contribution = createContribution();
+        await contribution.connectToHost('server', 'dev');
+        expect(closed).to.deep.equal([]);
+        await contribution.connectToHost('server', 'dev', () => false);
+        // Its remote backend, tunnel and proxy would otherwise live until the desktop exits.
+        expect(closed).to.deep.equal([49613]);
     });
 
     it('does not open a window for a connection the local backend has no token for (the server would answer 401)', async () => {
