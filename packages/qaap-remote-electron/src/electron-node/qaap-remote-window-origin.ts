@@ -19,12 +19,19 @@ const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d{1,5})$/;
  * a window; its `Origin` is what tells it apart, and the browser sets that header: the page cannot choose it.
  *
  * Only these requests are the desktop's own window (everything else is treated as a remote window, which is the safe side):
- * - no `Origin` at all: not a browser page (the agents' own HTTP clients, scripts) which still needs the cookie;
+ * - no `Origin` at all AND no sign of another origin: a request that is not a cross-origin browser request (the agents' own HTTP clients and
+ *   scripts send no browser headers; the window's own GETs and navigations are `Sec-Fetch-Site: same-origin` or `none`), which still needs the cookie;
  * - `file://`: Theia's own Electron window;
  * - `http://localhost:<port>` of the very backend that answers: the window Qaap loads from its backend's origin.
  *
  * `Origin: null` is NOT the desktop's window: Qaap's windows never have it, and a page can create one at will (a sandboxed
  * `iframe`), which would otherwise be a way around the origin check.
+ *
+ * A plain GET (a script, an image, a navigation) carries no `Origin`, so "no Origin" alone would let a page of an SSH server read the
+ * local backend's pages and routes with the cookie the browser attaches. The browser also sets `Sec-Fetch-Site` on those, and a page cannot change
+ * it: `same-site` (another port of `localhost`, which is what an SSH window is) and `cross-site` make a request without `Origin` a
+ * remote window's. What stays unclassifiable is a request with neither header: it is not from a browser at all (a browser always sends
+ * `Sec-Fetch-Site` to `localhost`, a potentially trustworthy origin), so it is a program on this computer, which can read the cookie file anyway.
  */
 @injectable()
 export class QaapRemoteWindowOrigin {
@@ -46,7 +53,8 @@ export class QaapRemoteWindowOrigin {
         }
         const origin = request.headers.origin;
         if (origin === undefined) {
-            return false;
+            const site = request.headers['sec-fetch-site'];
+            return site !== undefined && site !== 'same-origin' && site !== 'none';
         }
         if (typeof origin !== 'string') {
             return true;

@@ -83,6 +83,17 @@ describe('QaapRemoteWindowOrigin', () => {
         }
     });
 
+    it('uses Sec-Fetch-Site where there is no Origin (a plain GET carries none): another port of localhost or another site is a remote window', () => {
+        const get = (site?: string): http.IncomingMessage => ({ headers: site === undefined ? {} : { 'sec-fetch-site': site }, socket: { localPort: LOCAL_PORT } } as unknown as http.IncomingMessage);
+        expect(origin().isRemoteWindowRequest(get('same-site'))).to.equal(true);
+        expect(origin().isRemoteWindowRequest(get('cross-site'))).to.equal(true);
+        expect(origin().isRemoteWindowRequest(get('weird'))).to.equal(true);
+        expect(origin().isRemoteWindowRequest(get('same-origin'))).to.equal(false);
+        expect(origin().isRemoteWindowRequest(get('none'))).to.equal(false);
+        // Not a browser at all (no Origin, no Sec-Fetch headers: the agents' processes): the cookie, or the agent's own token, speaks for it.
+        expect(origin().isRemoteWindowRequest(get())).to.equal(false);
+    });
+
     it('treats every window as unrestricted on the backend that runs ON an SSH server (its token protects it instead)', () => {
         expect(origin({ remoteServer: true }).isRemoteWindowRequest(request(`http://localhost:${TUNNEL_PORT}`))).to.equal(false);
         expect(origin({ remoteServer: true }).isRemoteWindowRequest(request('null'))).to.equal(false);
@@ -305,13 +316,16 @@ describe('QaapWebsocketEndpoint (namespaces)', () => {
 
 describe('QaapRemoteWindowHttpGuard', () => {
 
-    function run(requestOrigin: string | undefined, tunnelPorts: number[] = [TUNNEL_PORT]): { passed: boolean; status?: number; logged: string[] } {
+    interface Headers { origin?: string; site?: string; host?: string }
+
+    /** One request to the local backend, as the browser (or an agent's process) would send it; `host` defaults to the backend's own address. */
+    function run(headers: Headers, method = 'GET'): { passed: boolean; status?: number; logged: string[] } {
         const logged: string[] = [];
         const handlers: Array<(req: never, res: never, next: () => void) => void> = [];
         const guard = new QaapRemoteWindowHttpGuard();
         Object.assign(guard, {
             earlyMiddleware: { handlers },
-            windowOrigin: origin({ tunnelPorts }),
+            windowOrigin: origin({ tunnelPorts: [TUNNEL_PORT] }),
             logger: { warn: (message: string) => { logged.push(message); } }
         });
         guard.initialize();
@@ -321,22 +335,64 @@ describe('QaapRemoteWindowHttpGuard', () => {
             type: () => res,
             send: () => res
         };
-        handlers[0]({ method: 'POST', url: '/qaap/api/agent/tasks?secret=1', ...request(requestOrigin) } as never, res as never, () => { outcome.passed = true; });
+        const requestHeaders: Record<string, string> = { host: headers.host ?? `localhost:${LOCAL_PORT}` };
+        if (headers.origin !== undefined) {
+            requestHeaders.origin = headers.origin;
+        }
+        if (headers.site !== undefined) {
+            requestHeaders['sec-fetch-site'] = headers.site;
+        }
+        handlers[0]({ method, url: '/qaap/api/agent/tasks?secret=1', headers: requestHeaders, socket: { localPort: LOCAL_PORT } } as never, res as never, () => { outcome.passed = true; });
         return outcome;
     }
 
     it('refuses an HTTP request that comes from the page of a live SSH connection, without logging its route, query or body', () => {
-        const outcome = run(`http://localhost:${TUNNEL_PORT}`);
+        const outcome = run({ origin: `http://localhost:${TUNNEL_PORT}` }, 'POST');
         expect(outcome.passed).to.equal(false);
         expect(outcome.status).to.equal(403);
         expect(outcome.logged).to.have.length(1);
         expect(outcome.logged[0]).to.not.contain('secret');
     });
 
-    it('lets everything else through: the desktop\'s window, requests without origin, other local pages, a tunnel that is gone', () => {
-        for (const other of [undefined, 'file://', `http://localhost:${LOCAL_PORT}`, 'http://localhost:5173', 'http://x.webview.localhost:3000']) {
-            expect(run(other).passed, String(other)).to.equal(true);
+    it('closes by default: what used to get through is refused (a `null` origin, a forwarded port, a tunnel that is gone, any other site)', () => {
+        for (const other of ['null', 'http://localhost:5173', `http://localhost:${TUNNEL_PORT + 1}`, 'https://localhost:3000', 'http://evil.example', `http://127.0.0.1:${TUNNEL_PORT}`]) {
+            for (const method of ['GET', 'POST']) {
+                const outcome = run({ origin: other }, method);
+                expect(outcome.passed, `${method} from ${other}`).to.equal(false);
+                expect(outcome.status, `${method} from ${other}`).to.equal(403);
+            }
         }
-        expect(run(`http://localhost:${TUNNEL_PORT}`, []).passed).to.equal(true);
+    });
+
+    it('refuses a GET that has no Origin but that the browser marks as sent by another port of localhost or by another site', () => {
+        for (const site of ['same-site', 'cross-site']) {
+            const outcome = run({ site });
+            expect(outcome.passed, site).to.equal(false);
+            expect(outcome.status, site).to.equal(403);
+        }
+    });
+
+    it('also refuses it when it is addressed to 127.0.0.1 instead of localhost', () => {
+        expect(run({ origin: `http://localhost:${TUNNEL_PORT}`, host: `127.0.0.1:${LOCAL_PORT}` }, 'POST').passed).to.equal(false);
+    });
+
+    it('lets the desktop\'s own window through: its origin, file://, its own GETs and navigations', () => {
+        for (const own of [{ origin: 'file://' }, { origin: `http://localhost:${LOCAL_PORT}` }, { origin: `http://127.0.0.1:${LOCAL_PORT}` },
+            { site: 'same-origin' }, { site: 'none' }, { origin: `http://localhost:${LOCAL_PORT}`, site: 'same-origin' }]) {
+            expect(run(own).passed, JSON.stringify(own)).to.equal(true);
+            expect(run(own, 'POST').passed, `POST ${JSON.stringify(own)}`).to.equal(true);
+        }
+    });
+
+    it('lets the agents\' own processes through (the tool gate, delegation and MCP routes): they are not browsers, so they send neither header', () => {
+        expect(run({}, 'POST').passed).to.equal(true);
+        expect(run({}).passed).to.equal(true);
+    });
+
+    it('leaves requests addressed to a preview or webview host to the dev server behind it (no Electron token cookie ever goes there)', () => {
+        for (const host of [`abc123.localhost:${LOCAL_PORT}`, `x.webview.localhost:${LOCAL_PORT}`, 'qaaq.dev', `localhost:${LOCAL_PORT + 1}`]) {
+            expect(run({ origin: `http://${host}`, host }, 'POST').passed, host).to.equal(true);
+            expect(run({ site: 'same-site', host }).passed, host).to.equal(true);
+        }
     });
 });
