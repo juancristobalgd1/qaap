@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import {
+    isListedUnavailableAgent,
     listQaapComposerPickerAgents,
     type QaapAgentTaskAgentOption,
     type QaapQaiqModelOption,
@@ -177,6 +178,10 @@ export async function renderStickyComposerModelPicker(
 
     const agents = listQaapComposerPickerAgents(options.agents, options.disabledHarnessIds ?? []);
     const harnesses = agents.map(agent => ({ id: agent.id, label: agent.label }));
+    /** A session answer means the backend detected the harness (installed, maybe signed out): its models gate themselves. */
+    const isSessionKnown = (agentId: string): boolean => agents.some(
+        agent => agent.id.toLowerCase() === agentId.toLowerCase() && agent.session !== undefined,
+    );
     const pinned = options.selectedAgentId ?? harnesses[0]?.id ?? '';
     const currentModel = readStoredAgentModel(options.cwd, pinned);
 
@@ -293,6 +298,12 @@ export async function renderStickyComposerModelPicker(
                 }
                 adoptPendingComposerEffort(options.cwd, agentId, modelId);
                 options.onSelectAgent(agentId, model);
+                // A harness this backend lists but cannot run (CLI not installed, e.g. OpenCode with its Free
+                // models): the pick stays on the chip, marked not connected, and the Connect flow (install, then
+                // sign in) starts, exactly as for a locked Codex model. Never a silent switch to another harness.
+                if (isListedUnavailableAgent(agentId, agents) && !isSessionKnown(agentId)) {
+                    options.onProactiveLogin?.(agentId);
+                }
             },
             onSelectEffort: (level: QaapAgentEffortLevel) => {
                 writeComposerEffortLevel(options.cwd, effortAgentId, effortModelId, level);
