@@ -368,7 +368,7 @@ describe('Codex prompt transport', () => {
             { model_flags: '-m gpt-5.6-luna' },
         );
 
-        expect(result.command).to.equal('codex exec --json -c check_for_update_on_startup=false -m gpt-5.6-luna -');
+        expect(result.command).to.equal('codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false -m gpt-5.6-luna -');
         expect(result.stdinPrompt).to.contain('Rewrite the user prompt');
         expect(result.command).not.to.contain('the user prompt');
     });
@@ -380,7 +380,7 @@ describe('Codex prompt transport', () => {
             { model_flags: '-m gpt-5.6-luna' },
         );
 
-        expect(result).to.equal('codex exec --json -c check_for_update_on_startup=false -m gpt-5.6-luna -');
+        expect(result).to.equal('codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false -m gpt-5.6-luna -');
         expect(result).not.to.contain(prompt);
     });
 
@@ -475,7 +475,7 @@ describe('Windows-safe prompt transport', () => {
             getCodexTemplate(),
             { kind: 'plain-stdin', placeholder: 'dash' },
             { model_flags: '-m gpt-5.6-luna' },
-        )).to.equal('codex exec --json -c check_for_update_on_startup=false -m gpt-5.6-luna -');
+        )).to.equal('codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false -m gpt-5.6-luna -');
         expect(applyTemplateForPromptTransport(
             'hermes --yolo chat -Q -q {prompt}',
             { kind: 'plain-stdin', placeholder: 'dash' },

@@ -10,7 +10,7 @@ describe('qaap-builtin-agents', () => {
 
     it('uses codex exec --json for newer Codex CLI help output', () => {
         expect(resolveQaapCodexTemplate('Usage: codex [OPTIONS] [COMMAND]\n\nCommands:\n  exec  Run non-interactively'))
-            .to.equal('codex exec --json -c check_for_update_on_startup=false {model_flags} {prompt}');
+            .to.equal('codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false {model_flags} {prompt}');
     });
 
     it('uses quiet top-level mode with --json for old Codex CLI help output', () => {

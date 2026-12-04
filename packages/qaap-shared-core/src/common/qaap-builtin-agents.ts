@@ -52,7 +52,10 @@ export const QAAP_BUILTIN_AGENT_DEFINITIONS: readonly QaapBuiltinAgentDefinition
         bin: 'codex',
         sessionCheck: 'probe',
         signOut: { kind: 'cli', args: ['logout'] },
-        template: 'codex exec --json -c check_for_update_on_startup=false {model_flags} {prompt}',
+        // `--skip-git-repo-check`: the user picked the folder, and a folder Qaap does not trust is still marked
+        // `trust_level = "untrusted"` by the gate overlay; without it Codex refuses any folder that is not a git repo
+        // (a server's home over SSH, a plain folder on the desktop).
+        template: 'codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false {model_flags} {prompt}',
     },
     {
         id: 'claude',
@@ -254,7 +257,7 @@ export function resolveQaapCodexTemplate(helpText: string): string {
     const isLegacyCli = helpText.trim() !== '' && !hasExecCommand && /(^|\s)-q\b|--quiet\b/m.test(helpText);
     return isLegacyCli
         ? 'codex -q --json -c check_for_update_on_startup=false {model_flags} {prompt}'
-        : 'codex exec --json -c check_for_update_on_startup=false {model_flags} {prompt}';
+        : 'codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false {model_flags} {prompt}';
 }
 
 const QAAP_BUILTIN_AGENT_ALIASES: Readonly<Record<string, string>> = {

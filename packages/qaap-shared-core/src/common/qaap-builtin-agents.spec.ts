@@ -29,7 +29,7 @@ describe('Qaap built-in agent command templates', () => {
     });
 
     it('defaults Codex to the exec template unless help positively shows the legacy -q flag', () => {
-        const execTemplate = 'codex exec --json -c check_for_update_on_startup=false {model_flags} {prompt}';
+        const execTemplate = 'codex exec --json --skip-git-repo-check -c check_for_update_on_startup=false {model_flags} {prompt}';
         const legacyTemplate = 'codex -q --json -c check_for_update_on_startup=false {model_flags} {prompt}';
         // Empty help (e.g. a timed-out `codex --help`) must not select the legacy template.
         expect(resolveQaapCodexTemplate('')).to.equal(execTemplate);
