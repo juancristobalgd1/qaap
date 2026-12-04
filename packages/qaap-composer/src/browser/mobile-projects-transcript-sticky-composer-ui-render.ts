@@ -34,6 +34,7 @@ import {
 import { fetchQaapCurrentDevPreview, probeQaapDevPreviewPort, probeQaapIdentityPreview } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import { extractTranscriptPreviewId } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-content-ui';
 import { extractDevPreviewPortFromUrl } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
+import { normalizeQaapPreviewConversationId } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { transcriptPreviewProbeBelongsToScope } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import {
@@ -304,6 +305,31 @@ export function syncComposerPreviewAvailabilityExtracted(ctx: MobileProjectsTran
 }
 
 export async function openComposerPreviewExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, projectId: string): Promise<void> {
+        // The "View Preview" chip only renders after a backend probe verified this exact project's URL.
+        // Open the Preview drawer and mount the iframe synchronously in frame 0 while the live claim
+        // re-verifies in the background (swapping seamlessly if rotated, or falling back if stopped).
+        const optimisticUrl = ctx.verifiedComposerPreview?.projectId === projectId
+            ? ctx.verifiedComposerPreview.url
+            : undefined;
+        const openProject = ctx.host.transcriptOpenProject;
+        const summary = ctx.host.transcriptComposerSummary ?? ctx.host.transcriptOpenSummary;
+        let optimisticallyOpened = false;
+        if (optimisticUrl && openProject?.id === projectId && summary) {
+            const latestProject = { ...openProject, previewUrl: optimisticUrl };
+            ctx.host.transcriptPreviewSuppressedByUser = false;
+            ctx.host.transcriptPreviewRequestPending = false;
+            ctx.host.transcriptPreviewRequestRunning = false;
+            ctx.host.transcriptOpenProject = latestProject;
+            ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === latestProject.id
+                ? { ...candidate, previewUrl: optimisticUrl }
+                : candidate);
+            ctx.host.transcriptSurfacesUi?.stageTranscriptPreviewReadyUrl?.(
+                normalizeQaapPreviewConversationId(summary.id),
+                optimisticUrl,
+            );
+            ctx.host.executionSurfaceTabsUi.selectTranscriptTab('preview', latestProject, summary);
+            optimisticallyOpened = true;
+        }
         const opened = await openCurrentComposerPreview(
             projectId,
             () => {
@@ -314,7 +340,10 @@ export async function openComposerPreviewExtracted(ctx: MobileProjectsTranscript
                 ? probeQaapIdentityPreview(target.previewId)
                 : probeQaapDevPreviewPort(target.port!),
             url => ctx.host.transcriptOpenProject?.id === projectId
-                ? ctx.host.transcriptMessagesUi.openTranscriptPreviewUrlFromLink(url)
+                ? ctx.host.transcriptMessagesUi.openTranscriptPreviewUrlFromLink(url, {
+                    preverified: true,
+                    alreadyRevealed: optimisticallyOpened && url === optimisticUrl,
+                })
                 : Promise.resolve(false),
             undefined,
             () => fetchQaapCurrentDevPreview(

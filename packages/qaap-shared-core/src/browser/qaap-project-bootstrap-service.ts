@@ -853,7 +853,7 @@ export class QaapProjectBootstrapService {
         return openPreviewWidgetExtracted(this, url);
     }
 
-    async openPreview(url: string, isPrimary: boolean = true, options?: { auto?: boolean; silent?: boolean },): Promise<void> {
+    async openPreview(url: string, isPrimary: boolean = true, options?: { auto?: boolean; silent?: boolean; skipProbe?: boolean },): Promise<void> {
         return openPreviewExtracted(this, url, isPrimary, options);
     }
 

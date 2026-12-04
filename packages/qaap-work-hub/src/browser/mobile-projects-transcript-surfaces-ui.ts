@@ -797,8 +797,12 @@ export class MobileProjectsTranscriptSurfacesUi {
         return refreshTranscriptPreviewProjectExtracted(this, project, summary);
     }
 
-    async previewUrlMatchesProject(previewUrl: string, project: MobileProjectEntry): Promise<boolean> {
-        return previewUrlMatchesProjectExtracted(this, previewUrl, project);
+    async previewUrlMatchesProject(
+        previewUrl: string,
+        project: MobileProjectEntry,
+        prefetchedProbe?: import('@theia/qaap-shared-core/lib/common/qaap-dev-preview').QaapDevPreviewProbeResponse,
+    ): Promise<boolean> {
+        return previewUrlMatchesProjectExtracted(this, previewUrl, project, prefetchedProbe);
     }
 
     async discoverProjectDevPreviewUrl(project: MobileProjectEntry, signal?: AbortSignal): Promise<string | undefined> {

@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-04 — "View Preview" instantáneo (rama `perf/instant-view-preview`)
+
+**Hecho (árbol de trabajo, 9 ficheros en `qaap-shared-core`, `qaap-transcript`, `qaap-composer`, `qaap-work-hub`):** al pulsar "View Preview", la pestaña Preview se abre y monta el iframe en el mismo frame con la URL ya verificada por el chip (`verifiedComposerPreview`) y la marca como lista (`stageTranscriptPreviewReadyUrl`). La re-verificación sigue en segundo plano y cambia de URL si el claim rotó. Se quitan probes duplicados: `openPreview(..., { skipProbe })` tras una verificación previa, `preverified` en `openTranscriptPreviewUrlFromLink`, reutilización del probe de liveness en `previewUrlMatchesProject`. `recordProjectPreviewUrl` ya no bloquea la apertura.
+
+**Validación:** `tsc -b` limpio; drift y package-graph OK; lint 0 errores; specs de preview/transcript-surfaces/pestañas 163/163; composer 618/618. Los fallos del glob completo de shared-core/transcript/work-hub (`document is not defined`, timeouts de vistas aux) pasan aislados: contaminación entre specs, no de este cambio. `build:browser` hecho y servido en :3000.
+
+**Estado:** probado a mano por el usuario en la app de escritorio local (OK). En curso: PR → merge → deploy VPS → release `desktop-v0.1.2`.
+
 ## 2026-12-03 — SSH remoto, F2b-1: listener SSH de Squid, conexión de prueba y TOFU por REST (rama `feat/remote-ssh-f2b1-egress`, sin PR)
 
 **Hecho (sobre F2a ya fusionada, #654):**

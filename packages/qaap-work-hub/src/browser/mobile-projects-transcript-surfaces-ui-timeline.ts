@@ -654,7 +654,10 @@ function showTranscriptPreviewStatusOverlay(ctx: MobileProjectsTranscriptSurface
  */
 async function assessTranscriptPreviewLiveness(previewId: string,
         showsPage: boolean,
-        isCurrent: () => boolean,): Promise<Exclude<TranscriptPreviewLivenessVerdict, 'probe-again'> | undefined> {
+        isCurrent: () => boolean,): Promise<{
+            readonly verdict: Exclude<TranscriptPreviewLivenessVerdict, 'probe-again'>;
+            readonly probe: import('@theia/qaap-shared-core/lib/common/qaap-dev-preview').QaapDevPreviewProbeResponse;
+        } | undefined> {
         const states: QaapDevPreviewClaimState[] = [];
         for (;;) {
             const probe = await probeQaapIdentityPreview(previewId);
@@ -667,7 +670,7 @@ async function assessTranscriptPreviewLiveness(previewId: string,
                 maxProbes: TRANSCRIPT_PREVIEW_LIVENESS_MAX_PROBES,
             });
             if (verdict !== 'probe-again') {
-                return verdict;
+                return { verdict, probe };
             }
             await new Promise(resolve => window.setTimeout(resolve, TRANSCRIPT_PREVIEW_LIVENESS_PROBE_SPACING_MS));
             if (!isCurrent()) {
@@ -777,23 +780,25 @@ export async function tryMountProjectScopedPreviewExtracted(ctx: MobileProjectsT
             return;
         }
         const candidateIdentity = parseQaapPreviewUrlIdentity(candidateUrl, window.location.origin);
+        let prefetchedProbe: import('@theia/qaap-shared-core/lib/common/qaap-dev-preview').QaapDevPreviewProbeResponse | undefined;
         if (candidateIdentity) {
             // A claim that does not answer is not necessarily superseded: its dev server may be
             // booting, stopped (idle tenant, redeploy, crash) or the backend briefly unreachable.
-            const verdict = await assessTranscriptPreviewLiveness(
+            const liveness = await assessTranscriptPreviewLiveness(
                 candidateIdentity.previewId,
                 transcriptPreviewShowsPage(ctx, host),
                 () => ctx.transcriptPreviewProjectId === project.id && host.isConnected,
             );
-            if (verdict === undefined) {
+            if (liveness === undefined) {
                 return;
             }
-            if (verdict !== 'ready') {
-                await handleUnavailableTranscriptPreviewExtracted(ctx, host, project, summary, latestProject, candidateUrl, verdict);
+            if (liveness.verdict !== 'ready') {
+                await handleUnavailableTranscriptPreviewExtracted(ctx, host, project, summary, latestProject, candidateUrl, liveness.verdict);
                 return;
             }
+            prefetchedProbe = liveness.probe;
         }
-        if (!await ctx.previewUrlMatchesProject(candidateUrl, latestProject)) {
+        if (!await ctx.previewUrlMatchesProject(candidateUrl, latestProject, prefetchedProbe)) {
             // A superseded claim probes as dead even though the project has a newer live one
             // (chained runs: retry, second tab, backend restart). Swap before falling back to
             // the destructive clear-and-rediscover path, which cannot recover on hosted origins.
@@ -844,6 +849,14 @@ export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesU
         const candidateUrl = ctx.resolveTranscriptPreviewUrl(latestProject, conv)
             ?? ctx.bootstrapPreviewUrlForProject(latestProject);
         if (candidateUrl) {
+            const conversationScopeId = ctx.previewScopeId(summary);
+            const normalizedCandidate = normalizePreviewUrlForSameOrigin(candidateUrl);
+            const stagedReadyUrl = ctx.probeReadyPreviewUrl(conversationScopeId);
+            if (stagedReadyUrl && normalizePreviewUrlForSameOrigin(stagedReadyUrl) === normalizedCandidate) {
+                // Already verified for this project & conversation (e.g. View Preview click): mount
+                // the iframe synchronously in frame 0 while background verification confirms liveness.
+                ctx.mountTranscriptEmbeddedPreview(host, candidateUrl, latestProject, summary);
+            }
             void ctx.tryMountProjectScopedPreview(host, project, summary, latestProject, candidateUrl);
             return;
         }
