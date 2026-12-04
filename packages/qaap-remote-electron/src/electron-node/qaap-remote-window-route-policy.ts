@@ -16,7 +16,8 @@ import { RemoteStatusServicePath } from '@theia/remote/lib/electron-common/remot
  *
  * What the window needs, and why each is safe to give it:
  * - `/remote/status` (`RemoteStatusService`): "is my connection alive" and "close my connection", which is how the window
- *   notices that the tunnel dropped. It answers with the name and type of a connection and closes a connection.
+ *   notices that the tunnel dropped. Theia's service answers with the name and type of ANY connection and closes any connection, so
+ *   the window gets `QaapRemoteWindowStatusService` instead, pinned to the tunnel of its own connection.
  * - `/remote/port-forwarding` (`RemotePortForwardingProvider`): the Ports view forwards a port of the server to the desktop.
  *   The connection-scoped provider (`QaapRemotePortForwardingProvider`) pins it to the window's own tunnel and to loopback.
  * - `/services/keyboard` (`KeyboardLayoutProvider`): the layout of the Mac's keyboard, so that shortcuts match what is typed.

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { createServer, Server, AddressInfo, Socket } from 'net';
 import { expect } from 'chai';
 import { ForwardedPort } from '@theia/remote/lib/electron-common/remote-port-forwarding-provider';
 import { RemotePortForwardingProviderImpl } from '@theia/remote/lib/electron-node/remote-port-forwarding-provider';
@@ -14,29 +15,59 @@ const OWN_TUNNEL = 49613;
 const OTHER_TUNNEL = 49700;
 const LOCAL_PORT = 3000;
 
+interface FakeConnection {
+    localPort: number;
+    forwarded: number[];
+    disconnect(): void;
+    forwardOut(socket: unknown, port: number): void;
+    onDidDisconnect(listener: () => void): { dispose(): void };
+}
+
 /** The static list of ports Theia keeps for every connection of the backend. */
-const forwarded = RemotePortForwardingProviderImpl as unknown as { forwardedPorts: Array<{ connection: { localPort: number }; port: ForwardedPort }> };
+const forwarded = RemotePortForwardingProviderImpl as unknown as { forwardedPorts: Array<{ connection: { localPort: number }; port: ForwardedPort; server: Server }> };
+
+function fakeConnection(localPort: number): FakeConnection {
+    const listeners: Array<() => void> = [];
+    return {
+        localPort,
+        forwarded: [],
+        disconnect: () => listeners.slice().forEach(listener => listener()),
+        forwardOut(_socket: unknown, port: number): void { this.forwarded.push(port); },
+        onDidDisconnect: listener => { listeners.push(listener); return { dispose: () => undefined }; }
+    };
+}
+
+/** A port that is free right now (an unprivileged one: the provider refuses the rest for an SSH window). */
+async function freePort(): Promise<number> {
+    const probe = createServer();
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise<void>(resolve => probe.close(() => resolve()));
+    return port;
+}
+
+function isListening(port: number): Promise<boolean> {
+    return new Promise(resolve => {
+        const probe = createServer();
+        probe.once('error', () => resolve(true));
+        probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(false)));
+    });
+}
 
 describe('QaapRemotePortForwardingProvider', () => {
 
-    const base = RemotePortForwardingProviderImpl.prototype;
-    const original = { forwardPort: base.forwardPort, portRemoved: base.portRemoved };
-    let forwardCalls: Array<{ connectionPort: number; port: ForwardedPort }>;
-    let removeCalls: ForwardedPort[];
+    let connections: Record<number, FakeConnection>;
+    const opened: Server[] = [];
 
     beforeEach(() => {
         forwarded.forwardedPorts.length = 0;
-        forwardCalls = [];
-        removeCalls = [];
-        // Theia's implementation opens a real listening socket: the calls are recorded instead.
-        base.forwardPort = async (connectionPort, port) => { forwardCalls.push({ connectionPort, port }); };
-        base.portRemoved = async port => { removeCalls.push(port); };
+        connections = { [OWN_TUNNEL]: fakeConnection(OWN_TUNNEL), [OTHER_TUNNEL]: fakeConnection(OTHER_TUNNEL) };
     });
 
-    afterEach(() => {
-        base.forwardPort = original.forwardPort;
-        base.portRemoved = original.portRemoved;
+    afterEach(async () => {
+        await Promise.all(forwarded.forwardedPorts.map(info => new Promise<void>(resolve => info.server.close(() => resolve()))));
         forwarded.forwardedPorts.length = 0;
+        await Promise.all(opened.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))));
     });
 
     function mainChannel(requestOrigin: string | undefined): QaapReconnectableSocketChannel {
@@ -57,102 +88,150 @@ describe('QaapRemotePortForwardingProvider', () => {
 
     function providerFor(requestOrigin: string | undefined): QaapRemotePortForwardingProvider {
         const provider = new QaapRemotePortForwardingProvider();
-        Object.assign(provider, { mainChannel: mainChannel(requestOrigin) });
+        Object.assign(provider, {
+            mainChannel: mainChannel(requestOrigin),
+            connectionService: { getConnectionFromPort: (port: number) => connections[port] }
+        });
         return provider;
     }
 
     const sshWindow = (): QaapRemotePortForwardingProvider => providerFor(`http://localhost:${OWN_TUNNEL}`);
+    const desktopWindow = (): QaapRemotePortForwardingProvider => providerFor(`http://localhost:${LOCAL_PORT}`);
+
+    async function failureOf(action: () => Promise<unknown>): Promise<Error | undefined> {
+        try {
+            await action();
+        } catch (error) {
+            return error as Error;
+        }
+        return undefined;
+    }
 
     describe('for the window of an SSH server', () => {
 
         it('forwards a port of its own connection, on this computer\'s loopback whatever address it asks for', async () => {
             for (const address of [undefined, '0.0.0.0', '::', '192.168.1.5', 'localhost']) {
-                await sshWindow().forwardPort(OWN_TUNNEL, { port: 8080, address, label: 'dev' });
+                const port = await freePort();
+                await sshWindow().forwardPort(OWN_TUNNEL, { port, address, label: 'dev' });
+                const entry = forwarded.forwardedPorts.find(info => info.port.port === port)!;
+                expect(entry.port).to.deep.equal({ port, address: '127.0.0.1', label: 'dev' });
+                expect((entry.server.address() as AddressInfo).address, String(address)).to.equal('127.0.0.1');
             }
-            expect(forwardCalls).to.have.length(5);
-            for (const call of forwardCalls) {
-                expect(call.connectionPort).to.equal(OWN_TUNNEL);
-                expect(call.port).to.deep.equal({ port: 8080, address: '127.0.0.1', label: 'dev' });
-            }
+            expect(forwarded.forwardedPorts).to.have.length(5);
         });
 
         it('refuses to forward through another connection (it would reach the loopback of another server) or through none', async () => {
             for (const connectionPort of [OTHER_TUNNEL, LOCAL_PORT, 0, NaN, 1]) {
-                let failure: Error | undefined;
-                try {
-                    await sshWindow().forwardPort(connectionPort, { port: 8080 });
-                } catch (error) {
-                    failure = error as Error;
-                }
+                const failure = await failureOf(() => sshWindow().forwardPort(connectionPort, { port: 8080 }));
                 expect(failure?.message, String(connectionPort)).to.contain('own SSH connection');
             }
-            expect(forwardCalls).to.deep.equal([]);
+            expect(forwarded.forwardedPorts).to.deep.equal([]);
         });
 
         it('refuses privileged and invalid ports', async () => {
             for (const port of [0, 22, 80, 1023, 65536, -1, 8080.5, NaN, '8080', undefined]) {
-                let failure: Error | undefined;
-                try {
-                    await sshWindow().forwardPort(OWN_TUNNEL, { port: port as never });
-                } catch (error) {
-                    failure = error as Error;
-                }
-                expect(failure, String(port)).to.not.equal(undefined);
+                expect(await failureOf(() => sshWindow().forwardPort(OWN_TUNNEL, { port: port as never })), String(port)).to.not.equal(undefined);
             }
-            expect(forwardCalls).to.deep.equal([]);
+            expect(forwarded.forwardedPorts).to.deep.equal([]);
         });
 
         it('lists and removes only the ports of its own connection', async () => {
-            forwarded.forwardedPorts.push(
-                { connection: { localPort: OWN_TUNNEL }, port: { port: 3001 } },
-                { connection: { localPort: OTHER_TUNNEL }, port: { port: 3002 } }
-            );
-            expect(await sshWindow().getForwardedPorts()).to.deep.equal([{ port: 3001 }]);
-            await sshWindow().portRemoved({ port: 3002 });
-            expect(removeCalls, 'the port of another connection stays').to.deep.equal([]);
-            await sshWindow().portRemoved({ port: 3001 });
-            expect(removeCalls).to.deep.equal([{ port: 3001 }]);
+            const own = await freePort();
+            await sshWindow().forwardPort(OWN_TUNNEL, { port: own });
+            const other = await freePort();
+            await providerFor(`http://localhost:${OTHER_TUNNEL}`).forwardPort(OTHER_TUNNEL, { port: other });
+            expect((await sshWindow().getForwardedPorts()).map(port => port.port)).to.deep.equal([own]);
+            await sshWindow().portRemoved({ port: other });
+            expect(await isListening(other), 'the port of another connection stays open').to.equal(true);
+            await sshWindow().portRemoved({ port: own });
+            expect(await isListening(own)).to.equal(false);
+            expect(forwarded.forwardedPorts.map(info => info.port.port)).to.deep.equal([other]);
         });
 
         it('does nothing at all when its connection is not a live one (no tunnel port known)', async () => {
-            forwarded.forwardedPorts.push({ connection: { localPort: OWN_TUNNEL }, port: { port: 3001 } });
+            const open = await freePort();
+            await providerFor(`http://localhost:${OWN_TUNNEL}`).forwardPort(OWN_TUNNEL, { port: open });
             const unknown = providerFor('null');
-            let failure: Error | undefined;
-            try {
-                await unknown.forwardPort(OWN_TUNNEL, { port: 8080 });
-            } catch (error) {
-                failure = error as Error;
-            }
-            expect(failure).to.not.equal(undefined);
+            const another = await freePort();
+            expect(await failureOf(() => unknown.forwardPort(OWN_TUNNEL, { port: another }))).to.not.equal(undefined);
             expect(await unknown.getForwardedPorts()).to.deep.equal([]);
-            await unknown.portRemoved({ port: 3001 });
-            expect(forwardCalls).to.deep.equal([]);
-            expect(removeCalls).to.deep.equal([]);
+            await unknown.portRemoved({ port: open });
+            expect(await isListening(open), 'the port stays open').to.equal(true);
         });
     });
 
     describe('for the desktop\'s own window', () => {
 
         it('keeps Theia\'s behaviour: any connection, any address', async () => {
-            forwarded.forwardedPorts.push({ connection: { localPort: OTHER_TUNNEL }, port: { port: 3002 } });
-            const provider = providerFor(`http://localhost:${LOCAL_PORT}`);
-            await provider.forwardPort(OTHER_TUNNEL, { port: 80, address: '0.0.0.0' });
-            expect(forwardCalls).to.deep.equal([{ connectionPort: OTHER_TUNNEL, port: { port: 80, address: '0.0.0.0' } }]);
-            await provider.portRemoved({ port: 3002 });
-            expect(removeCalls).to.deep.equal([{ port: 3002 }]);
-            expect(await provider.getForwardedPorts()).to.have.length(1);
+            const port = await freePort();
+            await desktopWindow().forwardPort(OTHER_TUNNEL, { port, address: '127.0.0.1' });
+            expect(forwarded.forwardedPorts.map(info => info.connection.localPort)).to.deep.equal([OTHER_TUNNEL]);
+            expect(await desktopWindow().getForwardedPorts()).to.have.length(1);
+            await desktopWindow().portRemoved({ port });
+            expect(await isListening(port)).to.equal(false);
+            expect(forwarded.forwardedPorts).to.deep.equal([]);
+        });
+    });
+
+    describe('the list of forwarded ports (both kinds of window)', () => {
+
+        it('records a port only once it is listening: a busy port is an error, not an entry', async () => {
+            const taken = createServer();
+            opened.push(taken);
+            await new Promise<void>(resolve => taken.listen(0, '127.0.0.1', resolve));
+            const busy = (taken.address() as AddressInfo).port;
+            for (const provider of [sshWindow(), desktopWindow()]) {
+                const failure = await failureOf(() => provider.forwardPort(OWN_TUNNEL, { port: busy, address: '127.0.0.1' }));
+                expect(failure?.message).to.contain('EADDRINUSE');
+            }
+            expect(forwarded.forwardedPorts, 'nothing was recorded for a port that could not be opened').to.deep.equal([]);
+            expect(await sshWindow().getForwardedPorts()).to.deep.equal([]);
+        });
+
+        it('does not let a second connection take, or later close, a port the first one forwards', async () => {
+            const port = await freePort();
+            await sshWindow().forwardPort(OWN_TUNNEL, { port });
+            const failure = await failureOf(() => providerFor(`http://localhost:${OTHER_TUNNEL}`).forwardPort(OTHER_TUNNEL, { port }));
+            expect(failure?.message).to.contain('EADDRINUSE');
+            // What Theia did: the failed attempt was recorded too, and closing it closed the first one's socket.
+            await providerFor(`http://localhost:${OTHER_TUNNEL}`).portRemoved({ port });
+            expect(await isListening(port), 'the first connection\'s port is still forwarded').to.equal(true);
+            expect(forwarded.forwardedPorts).to.have.length(1);
+        });
+
+        it('closes only the ports of a connection that disconnects, not the ones another connection forwards under the same number', async () => {
+            const ownPort = await freePort();
+            await sshWindow().forwardPort(OWN_TUNNEL, { port: ownPort });
+            const otherPort = await freePort();
+            await providerFor(`http://localhost:${OTHER_TUNNEL}`).forwardPort(OTHER_TUNNEL, { port: otherPort });
+            // The same number under another connection (as Theia's `portRemoved` matched on the number alone).
+            const decoy = createServer();
+            opened.push(decoy);
+            forwarded.forwardedPorts.push({ connection: connections[OTHER_TUNNEL], port: { port: ownPort }, server: decoy });
+            connections[OWN_TUNNEL].disconnect();
+            expect(await isListening(ownPort), 'the disconnected connection\'s port is closed').to.equal(false);
+            expect(await isListening(otherPort), 'the other connection\'s port is not').to.equal(true);
+            expect(forwarded.forwardedPorts.map(info => info.server)).to.include(decoy);
+            expect(forwarded.forwardedPorts).to.have.length(2);
+        });
+
+        it('forwards the traffic through the connection that owns the port', async () => {
+            const port = await freePort();
+            await sshWindow().forwardPort(OWN_TUNNEL, { port });
+            const client = await new Promise<Socket>(resolve => {
+                const socket = new Socket();
+                socket.connect(port, '127.0.0.1', () => resolve(socket));
+            });
+            await new Promise(resolve => setTimeout(resolve, 20));
+            client.destroy();
+            expect(connections[OWN_TUNNEL].forwarded).to.deep.equal([port]);
+            expect(connections[OTHER_TUNNEL].forwarded).to.deep.equal([]);
         });
     });
 
     it('is as strict as an SSH window with a channel Qaap did not classify', async () => {
         const provider = new QaapRemotePortForwardingProvider();
-        Object.assign(provider, { mainChannel: {} });
-        let failure: Error | undefined;
-        try {
-            await provider.forwardPort(OWN_TUNNEL, { port: 8080 });
-        } catch (error) {
-            failure = error as Error;
-        }
-        expect(failure).to.not.equal(undefined);
+        Object.assign(provider, { mainChannel: {}, connectionService: { getConnectionFromPort: (port: number) => connections[port] } });
+        expect(await failureOf(() => provider.forwardPort(OWN_TUNNEL, { port: 8080 }))).to.not.equal(undefined);
     });
 });
