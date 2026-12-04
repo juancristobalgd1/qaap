@@ -74,7 +74,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-ENV NODE_OPTIONS=--max_old_space_size=4096
+ENV NODE_OPTIONS=--max_old_space_size=4096 \
+    PUPPETEER_SKIP_DOWNLOAD=true
 
 COPY scripts/qaap-npm-ci-retry.sh ./scripts/qaap-npm-ci-retry.sh
 COPY --from=manifests /manifests ./
