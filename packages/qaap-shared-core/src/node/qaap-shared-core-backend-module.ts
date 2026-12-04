@@ -32,6 +32,7 @@ import { QaapGithubWebhookListener } from './qaap-github-webhook-listener';
 import { QaapLegacyGitCredentialCleanup } from './qaap-legacy-git-credential-cleanup';
 import { QaapProjectSessionStore } from './qaap-project-session-store';
 import { QaapProductionBootGuardContribution } from './qaap-production-boot-guard';
+import { QaapRawWebSocketUpgradeGate } from './qaap-raw-websocket-upgrade-gate';
 import { QaapRepositoryRemovalContribution } from './qaap-repository-removal-contribution';
 
 export default new ContainerModule(bind => {
@@ -44,6 +45,8 @@ export default new ContainerModule(bind => {
     bind(QaapLegacyGitCredentialCleanup).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapLegacyGitCredentialCleanup);
     bind(QaapGithubAuthGuard).toSelf().inSingletonScope();
+    // Theia's WebSocket validators in front of the raw upgrade listeners of the agent streams and the dev-preview proxy.
+    bind(QaapRawWebSocketUpgradeGate).toSelf().inSingletonScope();
     bind(QaapGithubInboxHub).toSelf().inSingletonScope();
     bind(QaapGithubInboxEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapGithubInboxEndpoint);

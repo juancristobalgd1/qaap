@@ -36,6 +36,7 @@ import { QaapDefaultMessagingService } from './qaap-remote-window-messaging-serv
 import { QaapRemoteWindowOrigin } from './qaap-remote-window-origin';
 import { QaapRemoteWindowRoutePolicy } from './qaap-remote-window-route-policy';
 import { QaapWebsocketEndpoint } from './qaap-remote-window-websocket-endpoint';
+import { QaapRemoteWindowWsUpgradeValidator } from './qaap-remote-window-ws-upgrade-validator';
 
 /**
  * Per-connection bindings. Theia registers `RemoteSSHConnectionProviderImpl` in its own
@@ -82,6 +83,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     }
     bind(QaapRemoteWindowHttpGuard).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapRemoteWindowHttpGuard);
+    // The raw WebSocket upgrades of Qaap's own listeners are refused to an SSH window (only Socket.IO is open to it).
+    bind(QaapRemoteWindowWsUpgradeValidator).toSelf().inSingletonScope();
+    bind(WsRequestValidatorContribution).toService(QaapRemoteWindowWsUpgradeValidator);
 
     // The backend started ON an SSH server needs the connection token on every request; the desktop keeps the tokens.
     bind(QaapRemoteConnectionTokens).toSelf().inSingletonScope();

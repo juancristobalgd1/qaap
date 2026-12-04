@@ -45,6 +45,7 @@ import {
     QaapGithubAuthGuard,
     type QaapGithubAuthContext,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
+import { QaapRawWebSocketUpgradeGate } from '@theia/qaap-shared-core/lib/node/qaap-raw-websocket-upgrade-gate';
 import {
     QAAP_REPOSITORY_CLONE_UNAVAILABLE_CODE,
     QaapMissingCloneRecovery,
@@ -191,6 +192,10 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
+
+    /** Theia's WebSocket validators for this endpoint's raw upgrade listener (see {@link QaapRawWebSocketUpgradeGate}). */
+    @inject(QaapRawWebSocketUpgradeGate)
+    protected readonly upgradeGate: QaapRawWebSocketUpgradeGate;
 
     @inject(QaapBillingStore) @optional()
     protected readonly billingStore: QaapBillingStore | undefined;
@@ -444,8 +449,14 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             try {
                 const pathname = new URL(request.url ?? '', `http://${request.headers.host}`).pathname;
                 if (pathname === WS_PATH) {
-                    wss.handleUpgrade(request, socket as import('net').Socket, head, client => {
-                        wss.emit('connection', client, request);
+                    // Theia's WebSocket validators first (Electron token and origin, the SSH server's connection cookie, the hosted sign-in):
+                    // `auth.authenticate` below answers `skip` in the single-user desktop mode, so alone it admits any local caller.
+                    void this.upgradeGate.admit(request, socket).then(allowed => {
+                        if (allowed && !socket.destroyed) {
+                            wss.handleUpgrade(request, socket as import('net').Socket, head, client => {
+                                wss.emit('connection', client, request);
+                            });
+                        }
                     });
                 }
             } catch {

@@ -18,6 +18,7 @@ import { QAAP_DEV_PREVIEW_PREFIX, type QaapDevPreviewMemoryStatus } from '../com
 import { QAAP_PREVIEW_ACCESS_COOKIE_NAME } from './qaap-dev-preview-forward-headers';
 import { QaapDevPreviewTargetHostResolver } from './qaap-dev-preview-target-host';
 import { QaapDevPreviewUpstreamTunnel } from './qaap-dev-preview-upstream-tunnel';
+import { QaapRawWebSocketUpgradeGate } from './qaap-raw-websocket-upgrade-gate';
 import { QaapDevPreviewForwardedPorts, normalizeQaapForwardedPortOwner } from './qaap-dev-preview-forwarded-ports';
 import { isQaapDevPreviewPortBindable } from './qaap-dev-preview-port-bind-probe';
 import { findListeningProcessCwdsOnPort } from './qaap-dev-preview-port-listener';
@@ -82,6 +83,10 @@ export class QaapDevPreviewEndpoint implements BackendApplicationContribution, Q
      */
     @inject(QaapDevPreviewForwardedPorts) @optional()
     protected readonly forwardedPorts?: QaapDevPreviewForwardedPorts;
+
+    /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
+    @inject(QaapRawWebSocketUpgradeGate)
+    protected readonly upgradeGate: QaapRawWebSocketUpgradeGate;
 
     /** Runs before static file handlers; see {@link earlyMiddlewareExtracted}. Optional for tests. */
     @inject(EarlyExpressMiddleware) @optional()
@@ -326,6 +331,11 @@ export class QaapDevPreviewEndpoint implements BackendApplicationContribution, Q
     /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
     public handleWebSocketUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buffer,): void {
         handleWebSocketUpgradeExtracted(this, req, socket, head);
+    }
+
+    /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
+    public admitWebSocketUpgrade(req: http.IncomingMessage, socket: net.Socket): Promise<boolean> {
+        return this.upgradeGate.admit(req, socket);
     }
 
     /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
