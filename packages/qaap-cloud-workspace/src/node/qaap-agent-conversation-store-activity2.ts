@@ -26,7 +26,10 @@ import { agentTurnHasRetryableToolSupportFailure, isOpencodeFreeModelStallLog } 
 
 import { agentMessageHasStructuredTrace, isPlaceholderAgentContent, syncSettledTraceEventsOnMessage } from '@theia/qaap-transcript/lib/common/qaap-transcript-trace-lifecycle';
 
-import { materializeAgentMessageForApi } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
+import { materializeAgentMessageForApi, preferTraceFirstAgentMessageStorage } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
+
+const canonicalizeSettledAgentMessage = (message: QaapAgentMessage): QaapAgentMessage =>
+    preferTraceFirstAgentMessageStorage(materializeAgentMessageForApi(message));
 
 import { resolveStructuredParsedTraceEvents as resolveStructuredParsedTraceEventsHelper } from './qaap-agent-conversation-store-utils';
 
@@ -62,7 +65,7 @@ export function backfillAgentMessageFromStructuredLogExtracted(ctx: QaapAgentCon
     }
     const parsed = ctx.parseStructuredLog(agentId, log);
     if (parsed?.segments?.length || parsed?.traceEvents?.length) {
-        return materializeAgentMessageForApi({
+        return canonicalizeSettledAgentMessage({
             ...message,
             content: parsed.content || message.content,
             segments: parsed.segments,
@@ -71,7 +74,7 @@ export function backfillAgentMessageFromStructuredLogExtracted(ctx: QaapAgentCon
     }
     const replayed = buildAgentMessageFromAgUiStructuredLog(agentId, message.id, message.createdAt, log);
     if (replayed?.traceEvents?.length) {
-        return materializeAgentMessageForApi({
+        return canonicalizeSettledAgentMessage({
             ...message,
             content: replayed.content || message.content,
             traceEvents: replayed.traceEvents,
@@ -300,7 +303,7 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
         let convForFailure = withUsageBaseline;
         let agentMessageForFailure = streamingAgent;
         if (agentMessageId && log && streamingAgent?.role === 'agent' && !agentMessageHasStructuredTrace(streamingAgent)) {
-            const backfilled = materializeAgentMessageForApi(syncSettledTraceEventsOnMessage(
+            const backfilled = canonicalizeSettledAgentMessage(syncSettledTraceEventsOnMessage(
                 ctx.backfillAgentMessageFromStructuredLog(streamingAgent, turnAgentId, log),
             ));
             agentMessageForFailure = backfilled;
@@ -407,7 +410,7 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
                 const formattedContent = formatted?.content?.trim() ?? '';
                 if (formatted && (formattedSegments.length > 0
                     || (formattedContent && formattedContent !== settled.content.trim()))) {
-                    settled = materializeAgentMessageForApi({
+                    settled = canonicalizeSettledAgentMessage({
                         ...settled,
                         content: formattedContent || settled.content,
                         ...(formattedSegments.length > 0 ? {
@@ -424,14 +427,14 @@ export async function applyTaskOutcomeExtracted(ctx: QaapAgentConversationStoreC
                     turnAgentId, message.id, message.createdAt, log,
                 );
                 if (replayed?.traceEvents?.length) {
-                    settled = materializeAgentMessageForApi({
+                    settled = canonicalizeSettledAgentMessage({
                         ...settled,
                         content: replayed.content || settled.content,
                         traceEvents: replayed.traceEvents,
                     });
                 }
             }
-            return materializeAgentMessageForApi(syncSettledTraceEventsOnMessage(settled));
+            return canonicalizeSettledAgentMessage(syncSettledTraceEventsOnMessage(settled));
         });
         withReply = {
             ...withUsageBaseline,

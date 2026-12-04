@@ -29,10 +29,18 @@ export interface BackfillAgentMessageTraceResult {
     readonly changed: boolean;
 }
 
+const isUnsettledTraceEvent = (event: QaapTranscriptTraceEventDTO): boolean =>
+    (event.type === 'thought' && event.status === 'running')
+    || (event.type === 'assistant_text' && event.status === 'streaming')
+    || (event.type === 'tool_call' && (event.status === 'pending' || event.status === 'running'));
+
 /** Mark in-flight trace rows as settled after a turn completes or is recovered from disk. */
 export function settleTraceEvents(
     events: readonly QaapTranscriptTraceEventDTO[],
 ): QaapTranscriptTraceEventDTO[] {
+    if (!events.some(isUnsettledTraceEvent)) {
+        return events.slice();
+    }
     const now = Date.now();
     return events.map(event => {
         if (event.type === 'thought' && event.status === 'running') {
@@ -60,52 +68,35 @@ export function backfillAgentMessageTraceEvents(
     if (segments.length === 0 && persisted.length === 0) {
         return { message, changed: false };
     }
-    // Legacy `Error: …` echo rows are removed before any comparison, so a poisoned trace is re-saved clean.
     const existing = sanitizeQaapTraceEchoes(persisted);
-    let traceEvents = existing;
-    // A structured trace is authoritative: every writer that still produces segments writes the
-    // trace alongside them, and `materializeAgentMessageForApi` derives segments FROM the trace.
-    // Rebuilding it from those segments renumbers the AG-UI ids (`text-1` → `text-0`) under a live
-    // turn, so every later wire patch misses its event and the client transcript stops painting.
+    let traceEvents: QaapTranscriptTraceEventDTO[] = existing;
     if (segments.length > 0 && !hasStructuredTraceEvents(existing)) {
         traceEvents = mergeSegmentTraceEvents(
             existing,
             segments,
             options.streamingTail ? { streaming: true } : undefined,
         );
-    } else if (!options.streamingTail) {
-        traceEvents = settleTraceEvents(existing);
     }
-    let next: QaapAgentMessageDTO = { ...message, traceEvents };
     if (!options.streamingTail) {
-        next = compactAgentMessageTraceStorage(next);
+        traceEvents = settleTraceEvents(traceEvents);
     }
-    const changed = !traceEventsEqual(traceEvents, persisted)
-        || (next.segments?.length ?? 0) !== (message.segments?.length ?? 0);
-    if (!changed) {
+    const traceChanged = !traceEventsEqual(traceEvents, persisted);
+    const base: QaapAgentMessageDTO = traceChanged ? { ...message, traceEvents } : message;
+    const next = options.streamingTail ? base : compactAgentMessageTraceStorage(base);
+    if (!traceChanged && next === base) {
         return { message, changed: false };
     }
-    return {
-        message: next,
-        changed: true,
-    };
+    return { message: next, changed: true };
 }
 
 /** Remove duplicate legacy segments once settled traceEvents are authoritative. */
 export function compactAgentMessageTraceStorage(message: QaapAgentMessageDTO): QaapAgentMessageDTO {
-    if (message.role !== 'agent' || !(message.traceEvents?.length ?? 0) || !message.segments?.length) {
-        return message;
-    }
-    if (hasActiveQaapTraceWork(message)) {
-        return message;
-    }
-    const { segments: _segments, ...withoutSegments } = message;
-    return withoutSegments;
+    return hasActiveQaapTraceWork(message) ? message : preferTraceFirstAgentMessageStorage(message);
 }
 
 /** Drop redundant segments when traceEvents are the live structured payload (streaming or settled). */
 export function preferTraceFirstAgentMessageStorage(message: QaapAgentMessageDTO): QaapAgentMessageDTO {
-    if (message.role !== 'agent' || !(message.traceEvents?.length ?? 0) || !message.segments?.length) {
+    if (message.role !== 'agent' || !(message.traceEvents?.length ?? 0) || message.segments === undefined) {
         return message;
     }
     const { segments: _segments, ...withoutSegments } = message;
@@ -126,11 +117,8 @@ export function materializeAgentMessageForApi(message: QaapAgentMessageDTO): Qaa
     if (content && content !== message.content) {
         next = { ...next, content };
     }
-    // A structured trace is authoritative: persisted segments may still carry legacy echo rows, so the
-    // trace-derived segments (sanitized by traceEventsToSegments) replace them whenever they exist.
     const persistedCount = next.segments?.length ?? 0;
-    const useTraceSegments = trace.segments.length > 0 && (persistedCount === 0 || hasStructuredTraceEvents(message.traceEvents ?? []));
-    if (useTraceSegments) {
+    if (trace.segments.length > 0 && (persistedCount === 0 || hasStructuredTraceEvents(message.traceEvents ?? []))) {
         next = { ...next, segments: [...trace.segments] };
     }
     return keepVisualEvidenceSegment(next);
@@ -139,37 +127,26 @@ export function materializeAgentMessageForApi(message: QaapAgentMessageDTO): Qaa
 /** Trace id of the evidence block re-attached after the turn (stable, so a second pass is a no-op). */
 const QAAP_VISUAL_EVIDENCE_TRACE_ID = 'qaap-visual-evidence';
 
-/**
- * The visual evidence (or capture-failure note) is appended to a settled reply after the turn, to
- * its content and segments but not to its trace. The transcript draws the trace when there is one
- * (and the API rebuilt segments from it), so the evidence was dropped: "Screenshot not available"
- * for a capture that had landed. Keep the evidence block as the final text of both.
- */
 function keepVisualEvidenceSegment(message: QaapAgentMessageDTO): QaapAgentMessageDTO {
     const content = message.content ?? '';
     const markerAt = content.indexOf(QAAP_VISUAL_VERIFICATION_MARKER);
     if (markerAt < 0) {
         return message;
     }
-    // The block starts at its `---` divider when the store wrote one right before the marker.
     const divider = content.lastIndexOf('---', markerAt);
     const rawBlock = content.slice(divider >= 0 && !content.slice(divider + 3, markerAt).trim() ? divider : markerAt).trimEnd();
-    // The marker is a protocol token (content keeps it for the store): the transcript shows the block
-    // without it. The pending chip detects the evidence by its image, not by the marker text.
     const block = rawBlock.replace(QAAP_VISUAL_VERIFICATION_MARKER, '').replace(/\n{3,}/g, '\n\n').trimEnd();
     let next = message;
-    const traceEvents = next.traceEvents;
-    if (traceEvents?.length && !traceEvents.some(event => event.type === 'assistant_text'
+    if (next.traceEvents?.length && !next.traceEvents.some(event => event.type === 'assistant_text'
         && (event.id === QAAP_VISUAL_EVIDENCE_TRACE_ID || !!event.content?.includes(QAAP_VISUAL_VERIFICATION_MARKER)))) {
         next = {
             ...next,
-            traceEvents: [...traceEvents, { type: 'assistant_text', id: QAAP_VISUAL_EVIDENCE_TRACE_ID, content: block, status: 'completed' }],
+            traceEvents: [...next.traceEvents, { type: 'assistant_text', id: QAAP_VISUAL_EVIDENCE_TRACE_ID, content: block, status: 'completed' }],
         };
     }
-    const segments = next.segments;
-    if (segments?.length && !segments.some(segment => segment.type === 'text'
+    if (next.segments?.length && !next.segments.some(segment => segment.type === 'text'
         && (segment.content === block || !!segment.content?.includes(QAAP_VISUAL_VERIFICATION_MARKER)))) {
-        next = { ...next, segments: [...segments, { type: 'text', content: block }] };
+        next = { ...next, segments: [...next.segments, { type: 'text', content: block }] };
     }
     return next;
 }
@@ -186,41 +163,35 @@ export function materializeConversationForApiWithChanges(
         }
         return materialized;
     });
-    if (!changed) {
-        return { conversation, changed: false };
-    }
-    return {
-        conversation: { ...conversation, messages },
-        changed: true,
-    };
+    return changed ? { conversation: { ...conversation, messages }, changed: true } : { conversation, changed: false };
 }
 
 export function backfillConversationTraceEvents(
     conversation: QaapAgentConversationDTO,
 ): BackfillConversationTraceResult {
-    let changed = false;
-    const lastAgentIndex = conversation.messages.reduce(
-        (last, message, index) => message.role === 'agent' ? index : last,
-        -1,
-    );
-    const messages = conversation.messages.map((message, index) => {
-        if (message.role !== 'agent') {
-            return message;
+    const source = conversation.messages;
+    let lastAgentIndex = -1;
+    if (conversation.status === 'streaming') {
+        for (let i = source.length - 1; i >= 0; i--) {
+            if (source[i].role === 'agent') {
+                lastAgentIndex = i;
+                break;
+            }
         }
-        const streamingTail = conversation.status === 'streaming' && index === lastAgentIndex;
-        const result = backfillAgentMessageTraceEvents(message, { streamingTail });
-        if (result.changed) {
-            changed = true;
-        }
-        return result.message;
-    });
-    if (!changed) {
-        return { conversation, changed: false };
     }
-    return {
-        conversation: { ...conversation, messages },
-        changed: true,
-    };
+    let updated: QaapAgentMessageDTO[] | undefined;
+    for (let index = 0; index < source.length; index++) {
+        const message = source[index];
+        if (message.role !== 'agent') {
+            continue;
+        }
+        const result = backfillAgentMessageTraceEvents(message, { streamingTail: index === lastAgentIndex });
+        if (result.changed) {
+            updated ??= source.slice();
+            updated[index] = result.message;
+        }
+    }
+    return updated ? { conversation: { ...conversation, messages: updated }, changed: true } : { conversation, changed: false };
 }
 
 function hasStructuredTraceEvents(events: readonly QaapTranscriptTraceEventDTO[]): boolean {
@@ -231,13 +202,21 @@ function traceEventsEqual(
     left: readonly QaapTranscriptTraceEventDTO[],
     right: readonly QaapTranscriptTraceEventDTO[],
 ): boolean {
+    if (left === right) {
+        return true;
+    }
     if (left.length !== right.length) {
         return false;
     }
-    return left.every((event, index) => {
+    for (let index = 0; index < left.length; index++) {
+        const event = left[index];
         const other = right[index];
-        return event.type === other.type
-            && event.id === other.id
-            && JSON.stringify(event) === JSON.stringify(other);
-    });
+        if (event === other) {
+            continue;
+        }
+        if (event.type !== other.type || event.id !== other.id || JSON.stringify(event) !== JSON.stringify(other)) {
+            return false;
+        }
+    }
+    return true;
 }

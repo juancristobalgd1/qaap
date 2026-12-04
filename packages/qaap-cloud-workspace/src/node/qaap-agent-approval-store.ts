@@ -58,11 +58,16 @@ export class QaapAgentApprovalStore {
                 continue;
             }
             for (const summary of group.conversations) {
+                const taskId = this.conversationStore.getActiveTaskIdForConversation(summary.id);
+                // Approvals only exist for conversations with a running task; skipping idle rows
+                // avoids hydrating and materializing the entire conversation history on every poll.
+                if (!taskId) {
+                    continue;
+                }
                 const conv = this.conversationStore.get(summary.id);
                 if (!conv) {
                     continue;
                 }
-                const taskId = this.conversationStore.getActiveTaskIdForConversation(conv.id);
                 // Only advertise approvals the running process can actually answer:
                 // QAIQ stdio tasks pause on explicit control requests; legacy stdin
                 // tasks accept y/n lines for segment- or log-detected prompts; tasks
