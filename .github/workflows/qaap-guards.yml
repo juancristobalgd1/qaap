@@ -134,9 +134,6 @@ jobs:
       - name: Agent benchmark runner regression
         run: node --test scripts/qaap-agent-benchmark-runner.test.mjs
 
-      - name: Compile
-        run: npm run compile
-
       # This smoke is part of the stable required `qaap-guards` status check. Keep it small and
       # unfiltered so branch protection enforces an actual mobile browser E2E on every PR.
       - name: Compute plugins cache key
@@ -151,9 +148,15 @@ jobs:
           path: plugins
           key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
 
+      # `npm run build:browser` runs `tsc -b` over the entire browser dependency closure (all 21
+      # qaap-* + 75 upstream packages + examples/browser) in one pass, so a separate full-monorepo
+      # `npm run compile` (which also compiles electron/browser-only) is redundant here. Compile
+      # examples/playwright directly for the required mobile smoke below.
       - name: Build browser for required mobile E2E
         run: |
           npm run build:browser
+          cd examples/playwright && npm run compile
+          cd ../..
           if [[ "${{ steps.plugins-cache.outputs.cache-hit }}" != "true" ]]; then
             npm run download:plugins
           fi

@@ -134,11 +134,16 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          # PRs lint only changed packages (+ dependents) when every changed file is inside workspace
-          # directories (any change to configs/, scripts/, root manifests or eslint config runs full lint).
+          # PRs skip workspace lint on pure docs/ops changes, and lint only changed packages
+          # (+ dependents) when every changed file is inside workspace directories (any change to
+          # configs/, scripts/, root manifests or eslint config runs full lint).
           # master pushes and manual runs always run full lint.
           if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
             changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
+              echo "Docs/ops-only PR: skipping workspace lint."
+              exit 0
+            fi
             if [[ -n "${changed}" ]] && ! grep -qvE '^(packages|dev-packages|examples)/' <<< "${changed}"; then
               echo "Affected-only lint (changed: $(cut -d/ -f1-2 <<< "${changed}" | sort -u | tr '\n' ' '))"
               NX_DAEMON=false npx lerna run lint --since HEAD^1 --include-dependents --stream --concurrency 2
@@ -287,6 +292,10 @@ jobs:
           # master pushes and manual runs always run the whole suite, so nothing escapes past the merge.
           if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
             changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
+              echo "Docs/ops-only PR: skipping headless package tests."
+              exit 0
+            fi
             if [[ -n "${changed}" ]] && ! grep -qv '^packages/' <<< "${changed}"; then
               echo "Affected-only tests (changed: $(cut -d/ -f2 <<< "${changed}" | sort -u | tr '\n' ' '))"
               # Package list computed apart: lerna's --include-dependents ignores --scope and would add
