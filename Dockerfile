@@ -9,12 +9,12 @@
 # --- Layout for layer reuse ---------------------------------------------------
 # The image is rebuilt and re-pulled on every deploy, so what does not change with the Qaap sources
 # gets its own cached stage and runtime layer:
-#   manifests -> deps:           package manifests only -> `npm ci` + theia-patch + target-arch codex prune
-#   manifests -> plugins:        @theia/cli + theiaPlugins manifest -> `download:plugins` (~310 MB)
-#   manifests -> upstream-build: dev-packages + 75 upstream packages + qaap-archive -> compiled once
-#   upstream-build -> build:     Qaap packages + ai-terminal/ai-ide + examples/browser production bundle
+#   manifests -> deps:                 package manifests only -> `npm ci` + theia-patch + target-arch codex prune
+#   manifests -> upstream-build:       dev-packages + 75 upstream packages + qaap-archive -> compiled once
+#   upstream-build -> plugins:         theiaPlugins manifest -> `download:plugins` (~310 MB)
+#   upstream-build -> build:           Qaap packages + ai-terminal/ai-ide + examples/browser production bundle
 # The runtime copies node_modules (deps), /app/plugins (plugins) and /app-out (build) as three
-# layers. A commit that only touches Qaap sources hits cache on deps, plugins and upstream-build
+# layers. A commit that only touches Qaap sources hits cache on deps, upstream-build and plugins
 # (each cached on its own scope in qaap-vps-deploy.yml), compiles only the Qaap packages + browser
 # bundle, and the VPS (host and rootless tenant daemons) downloads only the slimmed build layer.
 
@@ -36,7 +36,7 @@ COPY sample-plugins ./sample-plugins
 # patches. Root postinstall and theiaPlugins* are stripped here so source/plugin-only edits do not
 # invalidate `deps`. BuildKit keys every COPY --from below on content, not timestamps, so unchanged
 # slices are cache hits even though this stage reruns on every commit.
-RUN mkdir -p /manifests /plugin-manifest /plugin-cli-src/packages /plugin-cli-src/scripts \
+RUN mkdir -p /manifests /plugin-manifest \
         /upstream-src/packages /upstream-src/scripts /qaap-src/packages \
     && { printf '%s\n' package.json package-lock.json lerna.json dev-packages/cli/patches; \
          find dev-packages packages examples -mindepth 2 -maxdepth 2 -name package.json; \
@@ -45,9 +45,6 @@ RUN mkdir -p /manifests /plugin-manifest /plugin-cli-src/packages /plugin-cli-sr
         | sort | xargs cp -r --parents -t /manifests \
     && (cd /manifests && npm pkg delete scripts.postinstall theiaPlugins theiaPluginsDir theiaPluginsExcludeIds) \
     && node -e "const fs=require('fs'), p=JSON.parse(fs.readFileSync('package.json','utf8')); fs.writeFileSync('/plugin-manifest/package.json', JSON.stringify({ name: p.name, private: true, theiaPluginsDir: p.theiaPluginsDir, theiaPlugins: p.theiaPlugins, theiaPluginsExcludeIds: p.theiaPluginsExcludeIds }, null, 2) + '\n');" \
-    && cp -a configs dev-packages /plugin-cli-src/ \
-    && cp -a packages/qaap-archive /plugin-cli-src/packages/ \
-    && cp -a scripts/compile-references.js scripts/qaap-archive-security-check.js /plugin-cli-src/scripts/ \
     && cp -a configs dev-packages /upstream-src/ \
     && cp -a scripts/compile-references.js scripts/qaap-archive-security-check.js /upstream-src/scripts/ \
     && cp -a package.json scripts examples sample-plugins /qaap-src/ \
@@ -103,20 +100,6 @@ RUN --mount=type=cache,target=/root/.npm \
          find node_modules/@openai/codex-sdk/vendor -mindepth 1 -maxdepth 1 -type d ! -name "$keep_vendor" -exec rm -rf {} +; \
        fi
 
-# --- Plugins (cached independently of Qaap sources) ----------------------------
-FROM deps AS plugins
-
-COPY --from=manifests /plugin-cli-src ./
-
-# @theia/cli bin/theia.js requires ../lib/theia (and @theia/qaap-archive); compile only that slice.
-RUN node scripts/qaap-archive-security-check.js \
-    && node scripts/compile-references.js \
-    && npx lerna run compile --scope "@theia/cli" --include-dependencies
-
-COPY --from=manifests /plugin-manifest/package.json /plugin-manifest/package.json
-RUN cd /plugin-manifest \
-    && node /app/dev-packages/cli/bin/theia.js download:plugins --rate-limit 5 --ignore-errors
-
 # --- Upstream compile (cached independently of Qaap sources) -------------------
 FROM deps AS upstream-build
 
@@ -136,6 +119,15 @@ RUN node scripts/qaap-archive-security-check.js \
         --ignore "@theia/ai-ide" \
         --ignore "@theia/example-*" \
         --ignore "@theia/playwright"
+
+# --- Plugins (cached independently of Qaap sources) ----------------------------
+# Inherits the already-compiled @theia/cli (and @theia/electron types it references) from
+# `upstream-build`, so plugins only re-download when upstream/CLI or theiaPlugins* change.
+FROM upstream-build AS plugins
+
+COPY --from=manifests /plugin-manifest/package.json /plugin-manifest/package.json
+RUN cd /plugin-manifest \
+    && node /app/dev-packages/cli/bin/theia.js download:plugins --rate-limit 5 --ignore-errors
 
 # --- Build ---------------------------------------------------------------------
 FROM upstream-build AS build
