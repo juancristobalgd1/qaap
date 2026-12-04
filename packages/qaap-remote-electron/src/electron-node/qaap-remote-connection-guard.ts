@@ -37,6 +37,14 @@ const REFUSAL_LOG_INTERVAL_MS = 60_000;
  * local backend leaves open for them). The window gets the cookie on its first request, which carries the token in the query
  * (`?qaapRemoteToken=`): the guard sets an `HttpOnly`, `SameSite=Strict` cookie and redirects to the same URL without it.
  *
+ * Cookies of `localhost` are shared by every port, so the cookie alone does not say WHICH page sent a request: the JavaScript of server B, in a
+ * window that shows server B through tunnel B, can make the browser send `ws://localhost:<tunnel A>/…` with the cookie of connection A (the cookie
+ * is `SameSite=Strict`, but another port of `localhost` is the same SITE). So every request must also be the window's own, as the browser says
+ * (it sets both headers and a page cannot change them): a WebSocket or a request that changes things must carry no `Origin` or exactly
+ * `http://<its Host>`, and `Sec-Fetch-Site`, when the browser sends it, must be `same-origin` (or `none`: the user or the desktop opening the
+ * address). `same-site` is exactly the other-port case and is refused, as is `cross-site`. A request without these headers is not a browser's
+ * (the agents' own processes, scripts) and then only the cookie, or the agent's token on its own routes, speaks for it.
+ *
  * It is fail-closed: a backend started as remote that cannot read valid credentials answers 401 to everything.
  */
 @injectable()
@@ -79,6 +87,10 @@ export class QaapRemoteConnectionGuard implements BackendApplicationContribution
         if (!this.active) {
             return true;
         }
+        if (!this.isOwnWindowRequest(request, true)) {
+            this.logRefusal('WebSocket upgrade from another origin');
+            return false;
+        }
         if (this.hasValidCookie(request)) {
             return true;
         }
@@ -87,6 +99,12 @@ export class QaapRemoteConnectionGuard implements BackendApplicationContribution
     }
 
     protected handleRequest(req: express.Request, res: express.Response, next: express.NextFunction): void {
+        if (!this.isOwnWindowRequest(req, false)) {
+            this.logRefusal('HTTP request from another origin');
+            res.status(403).type('text/plain').setHeader('Cache-Control', 'no-store');
+            res.send('Forbidden');
+            return;
+        }
         if (this.hasValidCookie(req) || this.isTokenAuthenticatedRoute(req)) {
             next();
             return;
@@ -100,6 +118,24 @@ export class QaapRemoteConnectionGuard implements BackendApplicationContribution
         this.logRefusal('HTTP request');
         res.status(401).type('text/plain').setHeader('Cache-Control', 'no-store');
         res.send('Unauthorized');
+    }
+
+    /**
+     * Whether the browser says this request comes from the page this backend served (see the class comment). Headers that are not
+     * a single plain value count against the request. Only a WebSocket upgrade and a request that changes things are held to the `Origin`
+     * rule: a plain GET carries `Origin` only for a cross-origin fetch, which `Sec-Fetch-Site` already covers.
+     */
+    protected isOwnWindowRequest(request: http.IncomingMessage, isUpgrade: boolean): boolean {
+        const site = request.headers['sec-fetch-site'];
+        if (site !== undefined && site !== 'same-origin' && site !== 'none') {
+            return false;
+        }
+        const method = request.method ?? 'GET';
+        if (!isUpgrade && (method === 'GET' || method === 'HEAD')) {
+            return true;
+        }
+        const origin = request.headers.origin;
+        return origin === undefined || origin === `http://${request.headers.host}`;
     }
 
     /** A GET or HEAD whose query carries the connection's token: the window asking for its cookie. A request that changes things never does. */

@@ -80,12 +80,12 @@ describe('QaapRemoteConnectionGuard (the backend started on an SSH server)', () 
 
     const cookieHeader = (name: string, value: string): string => `a=b; ${name}=${value}; theia-connection-token=whatever`;
 
-    function request(overrides: { method?: string; url?: string; cookie?: string; query?: Record<string, string> } = {}): http.IncomingMessage {
+    function request(overrides: { method?: string; url?: string; cookie?: string; query?: Record<string, string>; headers?: Record<string, string> } = {}): http.IncomingMessage {
         const url = overrides.url ?? '/';
         const query = overrides.query ?? Object.fromEntries(new URL(url, 'http://localhost').searchParams);
         return {
             method: overrides.method ?? 'GET', url, originalUrl: url, query,
-            headers: overrides.cookie === undefined ? {} : { cookie: overrides.cookie }
+            headers: { ...(overrides.cookie === undefined ? {} : { cookie: overrides.cookie }), ...overrides.headers }
         } as unknown as http.IncomingMessage;
     }
 
@@ -175,6 +175,111 @@ describe('QaapRemoteConnectionGuard (the backend started on an SSH server)', () 
                 headers: { authorization: `Bearer ${credentials.token}` }
             } as http.IncomingMessage;
             expect(guard.allowWsUpgrade(upgrade)).to.equal(false);
+        });
+    });
+
+    describe('a page of ANOTHER server through another tunnel (cookies of localhost are shared by every port)', () => {
+        const valid = cookieHeader(credentials.cookieName, credentials.token);
+        const ownHost = 'localhost:49613';
+
+        function upgrade(headers: Record<string, string>, guardOptions: { remote?: boolean } = {}): boolean {
+            writeCredentials();
+            const { guard } = createGuard(guardOptions);
+            return guard.allowWsUpgrade({ headers: { cookie: valid, host: ownHost, ...headers } } as http.IncomingMessage);
+        }
+
+        function http_(overrides: Parameters<typeof request>[0] = {}): { passed: boolean; response: FakeResponse } {
+            writeCredentials();
+            const { handler } = createGuard();
+            return call(handler, request({ cookie: valid, ...overrides, headers: { host: ownHost, ...overrides?.headers } }));
+        }
+
+        it('refuses a WebSocket whose Origin is another tunnel\'s page even though the browser attached the right cookie', () => {
+            expect(upgrade({ origin: 'http://localhost:49999' })).to.equal(false);
+            expect(upgrade({ origin: 'http://127.0.0.1:49613' }), 'the same port under another name is another origin').to.equal(false);
+            expect(upgrade({ origin: 'null' })).to.equal(false);
+            expect(upgrade({ origin: 'https://evil.example' })).to.equal(false);
+            expect(upgrade({ origin: 'http://localhost:49613.evil.example' })).to.equal(false);
+        });
+
+        it('refuses a WebSocket the browser marks same-site (another port of localhost) or cross-site, with the cookie attached', () => {
+            for (const site of ['same-site', 'cross-site', 'weird']) {
+                expect(upgrade({ origin: `http://${ownHost}`, 'sec-fetch-site': site }), site).to.equal(false);
+            }
+        });
+
+        it('accepts the window\'s own WebSocket: its Origin is its own address', () => {
+            expect(upgrade({ origin: `http://${ownHost}`, 'sec-fetch-site': 'same-origin' })).to.equal(true);
+            expect(upgrade({ origin: `http://${ownHost}` })).to.equal(true);
+        });
+
+        it('accepts a client that is not a browser (no Origin, no Sec-Fetch headers) with the cookie', () => {
+            expect(upgrade({})).to.equal(true);
+        });
+
+        it('still refuses a page of its own origin without the cookie', () => {
+            writeCredentials();
+            const { guard } = createGuard();
+            expect(guard.allowWsUpgrade({ headers: { host: ownHost, origin: `http://${ownHost}`, 'sec-fetch-site': 'same-origin' } } as http.IncomingMessage)).to.equal(false);
+        });
+
+        it('refuses a request that changes things when its Origin is not the backend\'s own, with the cookie attached', () => {
+            for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS']) {
+                const outcome = http_({ method, url: '/qaap/api/agent-tasks', headers: { origin: 'http://localhost:49999' } });
+                expect(outcome.passed, method).to.equal(false);
+                expect(outcome.response.statusCode, method).to.equal(403);
+            }
+            expect(http_({ method: 'POST', headers: { origin: 'null' } }).passed).to.equal(false);
+        });
+
+        it('refuses any request the browser marks same-site or cross-site, a plain GET navigation included', () => {
+            for (const site of ['same-site', 'cross-site']) {
+                for (const method of ['GET', 'HEAD', 'POST']) {
+                    const outcome = http_({ method, headers: { 'sec-fetch-site': site } });
+                    expect(outcome.passed, `${method} ${site}`).to.equal(false);
+                    expect(outcome.response.statusCode, `${method} ${site}`).to.equal(403);
+                }
+            }
+        });
+
+        it('does not hand the cookie to a first request that another site sent, even with the right token in its query', () => {
+            writeCredentials();
+            const { handler } = createGuard();
+            const outcome = call(handler, request({
+                url: `/?${QAAP_REMOTE_TOKEN_QUERY_PARAMETER}=${credentials.token}`,
+                headers: { host: ownHost, 'sec-fetch-site': 'cross-site' }
+            }));
+            expect(outcome.passed).to.equal(false);
+            expect(outcome.response.cookies).to.deep.equal([]);
+            expect(outcome.response.statusCode).to.equal(403);
+        });
+
+        it('lets the window\'s own requests through: the desktop opening the address, its scripts, its API calls and WebSockets', () => {
+            expect(http_({ headers: { 'sec-fetch-site': 'none' } }).passed, 'navigation opened by the desktop').to.equal(true);
+            expect(http_({ headers: { 'sec-fetch-site': 'same-origin' } }).passed, 'script').to.equal(true);
+            expect(http_({ method: 'POST', headers: { origin: `http://${ownHost}`, 'sec-fetch-site': 'same-origin' } }).passed, 'API call').to.equal(true);
+            expect(http_({ method: 'POST' }).passed, 'a client that sends neither header').to.equal(true);
+        });
+
+        it('hands the cookie to the first request the desktop itself opened (Sec-Fetch-Site: none)', () => {
+            writeCredentials();
+            const { handler } = createGuard();
+            const outcome = call(handler, request({
+                url: `/?port=49613&${QAAP_REMOTE_TOKEN_QUERY_PARAMETER}=${credentials.token}`,
+                headers: { host: ownHost, 'sec-fetch-site': 'none' }
+            }));
+            expect(outcome.passed).to.equal(false);
+            expect(outcome.response.cookies).to.have.length(1);
+            expect(outcome.response.redirectedTo).to.equal('/?port=49613');
+        });
+
+        it('applies to the routes the agents call with their own token too: a browser page of another origin cannot use them', () => {
+            writeCredentials();
+            const { handler } = createGuard({ toolGateRoutes: ['/qaap/api/tool-gate/decide'] });
+            const cross = call(handler, request({ method: 'POST', url: '/qaap/api/tool-gate/decide', headers: { host: ownHost, origin: 'http://localhost:49999' } }));
+            expect(cross.passed).to.equal(false);
+            const agent = call(handler, request({ method: 'POST', url: '/qaap/api/tool-gate/decide', headers: { host: ownHost } }));
+            expect(agent.passed, 'the agent\'s own process sends no Origin').to.equal(true);
         });
     });
 

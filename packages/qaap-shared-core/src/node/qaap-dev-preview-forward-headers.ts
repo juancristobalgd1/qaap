@@ -5,6 +5,7 @@
 
 import * as http from 'http';
 import { BROWSER_TOKEN_COOKIE_NAME } from '@theia/core/lib/node/hosting/browser-connection-token';
+import { ElectronSecurityToken } from '@theia/core/lib/electron-common/electron-token';
 import { QAAP_AUTH_SESSION_COOKIE } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 
 /** Capability cookie for a preview; re-exported as `QAAP_PREVIEW_ACCESS_COOKIE` by the endpoint. */
@@ -19,7 +20,15 @@ export const QAAP_RESERVED_COOKIE_NAMES: ReadonlySet<string> = new Set([
     QAAP_AUTH_SESSION_COOKIE,
     QAAP_PREVIEW_ACCESS_COOKIE_NAME,
     BROWSER_TOKEN_COOKIE_NAME,
+    // The desktop's Electron token: browsers send it to every `localhost` port, which includes a preview served on the desktop.
+    ElectronSecurityToken,
 ]);
+
+/**
+ * Reserved by prefix: the connection cookie of an SSH server's backend is named `qaap-remote-<16 hex>` per connection (cookies of `localhost` are shared
+ * by every port, so the name is what tells the connections apart). A preview of an app running on that server must not receive it either.
+ */
+export const QAAP_RESERVED_COOKIE_NAME_PREFIXES: readonly string[] = ['qaap-remote-'];
 
 /**
  * On an isolated preview host (`<hostLabel>.<QAAP_PREVIEW_BASE_DOMAIN>`, its own origin) the browser never
@@ -41,6 +50,10 @@ function reservedCookieNames(scope: QaapPreviewCookieScope | undefined): Readonl
     return scope?.isolatedHost ? QAAP_ISOLATED_HOST_RESERVED_COOKIE_NAMES : QAAP_RESERVED_COOKIE_NAMES;
 }
 
+function isReservedCookie(name: string, scope: QaapPreviewCookieScope | undefined): boolean {
+    return reservedCookieNames(scope).has(name) || QAAP_RESERVED_COOKIE_NAME_PREFIXES.some(prefix => name.startsWith(prefix));
+}
+
 /** `x-qaap-*` headers are internal control-plane / proxy markers (e.g. the tenant HMAC assertion). */
 const QAAP_INTERNAL_HEADER_PREFIX = 'x-qaap-';
 
@@ -58,7 +71,7 @@ export function stripQaapReservedCookies(cookieHeader: string | string[] | undef
     const kept = joined
         .split(';')
         .map(pair => pair.trim())
-        .filter(pair => pair.length > 0 && !reservedCookieNames(scope).has(cookieName(pair)));
+        .filter(pair => pair.length > 0 && !isReservedCookie(cookieName(pair), scope));
     return kept.length > 0 ? kept.join('; ') : undefined;
 }
 
@@ -68,7 +81,7 @@ export function filterQaapReservedSetCookies(setCookie: string | string[] | unde
         return undefined;
     }
     const entries = Array.isArray(setCookie) ? setCookie : [setCookie];
-    const kept = entries.filter(entry => !reservedCookieNames(scope).has(cookieName(entry.split(';')[0] ?? '')));
+    const kept = entries.filter(entry => !isReservedCookie(cookieName(entry.split(';')[0] ?? ''), scope));
     return kept.length > 0 ? kept : undefined;
 }
 
