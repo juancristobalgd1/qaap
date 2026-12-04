@@ -16,6 +16,14 @@ const LOOPBACK_ADDRESS = '127.0.0.1';
 /** An unprivileged port: what a window of a server may ask the desktop to listen on. */
 const MIN_FORWARDED_PORT = 1024;
 const MAX_FORWARDED_PORT = 65535;
+/** Most ports one SSH connection may have forwarded to this computer at a time, for the window of that server (a page cannot open ports without end). */
+const MAX_FORWARDS_PER_CONNECTION = 20;
+
+/** Forwards being set up (not yet listening) per connection, so that two requests that arrive together cannot both pass the limit. */
+const pendingForwards = new WeakMap<object, number>();
+
+/** What stops a connection's own `onDidDisconnect` listener once the forward it closes is gone. */
+const disconnectSubscriptions = new WeakMap<object, { dispose(): void }>();
 
 /** What limits the window that owns a connection of the provider: the tunnel port of its own SSH connection. */
 interface WindowRestriction {
@@ -71,12 +79,36 @@ export class QaapRemotePortForwardingProvider extends RemotePortForwardingProvid
         if (!connection) {
             throw new Error(`No connection found for port ${connectionPort}`);
         }
+        const inFlight = pendingForwards.get(connection) ?? 0;
+        if (restriction && this.forwardsOf(connection) + inFlight >= MAX_FORWARDS_PER_CONNECTION) {
+            throw new Error(`This SSH connection already has ${MAX_FORWARDS_PER_CONNECTION} forwarded ports; remove one first.`);
+        }
         const server = createServer(socket => connection.forwardOut(socket, request.port));
-        await this.listen(server, request);
         const info: ForwardInfo = { connection, port: request, server };
+        // The listener goes first: a connection that drops while `listen` is under way must not leave a port open that nothing will ever close. Only this
+        // connection's own forwards go away with it.
+        let disconnected = false;
+        const subscription = connection.onDidDisconnect(() => {
+            disconnected = true;
+            this.removeForward(info);
+        });
+        disconnectSubscriptions.set(info, subscription);
+        pendingForwards.set(connection, inFlight + 1);
+        try {
+            await this.listen(server, request);
+        } catch (error) {
+            this.releaseSubscription(info);
+            throw error;
+        } finally {
+            pendingForwards.set(connection, Math.max(0, (pendingForwards.get(connection) ?? 1) - 1));
+        }
+        // It dropped while listening (the listener ran when there was nothing to remove yet), or the backend forgot the connection: close what was opened.
+        if (disconnected || this.connectionService.getConnectionFromPort(connectionPort) !== connection) {
+            this.releaseSubscription(info);
+            server.close();
+            throw new Error('The SSH connection closed before the port could be forwarded.');
+        }
         RemotePortForwardingProviderImpl.forwardedPorts.push(info);
-        // Only this connection's own forwards go away with it.
-        connection.onDidDisconnect(() => this.removeForward(info));
     }
 
     override async portRemoved(forwardedPort: ForwardedPort): Promise<void> {
@@ -118,7 +150,18 @@ export class QaapRemotePortForwardingProvider extends RemotePortForwardingProvid
         if (index >= 0) {
             list.splice(index, 1);
             info.server.close();
+            this.releaseSubscription(info);
         }
+    }
+
+    protected releaseSubscription(info: ForwardInfo): void {
+        disconnectSubscriptions.get(info)?.dispose();
+        disconnectSubscriptions.delete(info);
+    }
+
+    /** How many ports `connection` has forwarded now. */
+    protected forwardsOf(connection: RemoteConnection): number {
+        return RemotePortForwardingProviderImpl.forwardedPorts.filter(info => info.connection === connection).length;
     }
 
     protected portsOf(restriction: WindowRestriction): ForwardInfo[] {

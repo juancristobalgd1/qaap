@@ -148,6 +148,76 @@ describe('QaapRemotePortForwardingProvider', () => {
             expect(forwarded.forwardedPorts.map(info => info.port.port)).to.deep.equal([other]);
         });
 
+        it('leaves no port open when the connection drops while the port is being opened (the listener is there before `listen`)', async () => {
+            const port = await freePort();
+            const provider = sshWindow();
+            const internals = provider as unknown as { listen(server: Server, forwardedPort: ForwardedPort): Promise<void> };
+            const listen = internals.listen.bind(provider);
+            // The connection goes down in the moment between the socket listening and the port being recorded.
+            internals.listen = async (server: Server, forwardedPort: ForwardedPort): Promise<void> => {
+                await listen(server, forwardedPort);
+                connections[OWN_TUNNEL].disconnect();
+            };
+            const failure = await failureOf(() => provider.forwardPort(OWN_TUNNEL, { port }));
+            expect(failure?.message).to.contain('closed');
+            expect(await isListening(port), 'the port was closed').to.equal(false);
+            expect(forwarded.forwardedPorts).to.deep.equal([]);
+        });
+
+        it('leaves no port open when the backend no longer knows the connection once the port is open', async () => {
+            const port = await freePort();
+            const provider = sshWindow();
+            let lookups = 0;
+            Object.assign(provider, { connectionService: { getConnectionFromPort: (tunnel: number) => ++lookups === 1 ? connections[tunnel] : undefined } });
+            const failure = await failureOf(() => provider.forwardPort(OWN_TUNNEL, { port }));
+            expect(failure?.message).to.contain('closed');
+            expect(await isListening(port)).to.equal(false);
+            expect(forwarded.forwardedPorts).to.deep.equal([]);
+        });
+
+        it('stops listening for a disconnect once the forward is gone, so a connection does not collect listeners', async () => {
+            const connection = connections[OWN_TUNNEL];
+            let active = 0;
+            connection.onDidDisconnect = () => {
+                active++;
+                return { dispose: () => { active--; } };
+            };
+            const port = await freePort();
+            await sshWindow().forwardPort(OWN_TUNNEL, { port });
+            expect(active).to.equal(1);
+            await sshWindow().portRemoved({ port });
+            expect(active).to.equal(0);
+            // A forward that fails to open does not leave its listener behind either.
+            const taken = createServer();
+            opened.push(taken);
+            await new Promise<void>(resolve => taken.listen(0, '127.0.0.1', resolve));
+            await failureOf(() => sshWindow().forwardPort(OWN_TUNNEL, { port: (taken.address() as AddressInfo).port }));
+            expect(active).to.equal(0);
+        });
+
+        it('limits how many ports one SSH connection may forward for its window, also when the requests arrive together', async () => {
+            const probes = Array.from({ length: 25 }, () => createServer());
+            await Promise.all(probes.map(probe => new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))));
+            const ports = probes.map(probe => (probe.address() as AddressInfo).port);
+            await Promise.all(probes.map(probe => new Promise<void>(resolve => probe.close(() => resolve()))));
+            const results = await Promise.allSettled(ports.map(port => sshWindow().forwardPort(OWN_TUNNEL, { port })));
+            expect(results.filter(result => result.status === 'fulfilled')).to.have.length(20);
+            const refused = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+            expect(refused).to.have.length(5);
+            expect(refused[0].reason.message).to.contain('20 forwarded ports');
+            expect(forwarded.forwardedPorts).to.have.length(20);
+            // Nothing is left half-open for the ones that were refused, and one that is removed frees a place.
+            const refusedPort = ports[24];
+            expect(await isListening(refusedPort)).to.equal(false);
+            await sshWindow().portRemoved({ port: ports[0] });
+            await sshWindow().forwardPort(OWN_TUNNEL, { port: refusedPort });
+            expect(forwarded.forwardedPorts).to.have.length(20);
+            // Another connection has a limit of its own.
+            const other = await freePort();
+            await providerFor(`http://localhost:${OTHER_TUNNEL}`).forwardPort(OTHER_TUNNEL, { port: other });
+            expect(forwarded.forwardedPorts).to.have.length(21);
+        });
+
         it('does nothing at all when its connection is not a live one (no tunnel port known)', async () => {
             const open = await freePort();
             await providerFor(`http://localhost:${OWN_TUNNEL}`).forwardPort(OWN_TUNNEL, { port: open });
@@ -170,6 +240,13 @@ describe('QaapRemotePortForwardingProvider', () => {
             await desktopWindow().portRemoved({ port });
             expect(await isListening(port)).to.equal(false);
             expect(forwarded.forwardedPorts).to.deep.equal([]);
+        });
+
+        it('has no limit on the ports the user forwards from it', async () => {
+            for (let count = 0; count < 22; count++) {
+                await desktopWindow().forwardPort(OTHER_TUNNEL, { port: await freePort(), address: '127.0.0.1' });
+            }
+            expect(forwarded.forwardedPorts).to.have.length(22);
         });
     });
 
