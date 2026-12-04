@@ -5,6 +5,7 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import { spawn, type ChildProcess } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as https from 'https';
 import * as os from 'os';
@@ -16,6 +17,7 @@ import {
     type QaapAgentCliUpdateResult,
     type QaapAgentCliUpdatesResponse,
 } from '@theia/qaap-agents-ui/lib/common/qaap-agent-cli-update';
+import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapProductionRuntime } from './qaap-agent-spawn-identity';
 import { stripBackendOnlyEnv } from './qaap-child-process-env';
 import { withLowCpuPriority } from './qaap-exec-file-group';
@@ -88,11 +90,90 @@ const NPM_ENV_ALLOWLIST = new RegExp('^(?:'
 /** Credential-looking keys are dropped even from the server-built storage overlay. */
 const NPM_ENV_SECRET_PATTERN = /(?:API_?KEY|TOKEN|SECRET|PASSWORD|PRIVATE_KEY|CREDENTIAL|_AUTH)/i;
 
+/** Release-archive platform keys the in-app installer understands (Linux only). */
+export type QaapReleaseArchivePlatform = 'linux-x64' | 'linux-arm64';
+
+/** One downloadable, checksummed build of a pinned release archive. */
+export interface QaapAgentCliReleaseAsset {
+    /** HTTPS URL of the `.tar.gz`. */
+    readonly url: string;
+    /** Lowercase hex sha512 of the archive, verified before anything is extracted. */
+    readonly sha512: string;
+}
+
+/** A harness shipped as a pinned release archive (one binary inside a tarball) instead of an npm package. */
+export interface QaapAgentCliReleaseArchive {
+    readonly version: string;
+    /** The single tar member to extract; it is the CLI binary. */
+    readonly member: string;
+    readonly assets: Readonly<Partial<Record<QaapReleaseArchivePlatform, QaapAgentCliReleaseAsset>>>;
+}
+
+/**
+ * Google's Antigravity CLI release. These pins must equal the `AGY_CLI_*` ARGs in the repo-root
+ * `Dockerfile` (a spec parses the Dockerfile and fails when they drift).
+ */
+export const QAAP_ANTIGRAVITY_CLI_RELEASE: QaapAgentCliReleaseArchive = {
+    version: '1.5.9',
+    member: 'antigravity',
+    assets: {
+        'linux-x64': {
+            url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-x64/cli_linux_x64.tar.gz',
+            sha512: 'd01eb13ba7750eed18907f1ae8860864371e0ad9064415e8d033d22b4bd7b9b4e4c7f962058520b452d67db1c33163d9a889d55a7dffa159596ec6cd91a87b79',
+        },
+        'linux-arm64': {
+            url: 'https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.9-4515810895593472/linux-arm/cli_linux_arm64.tar.gz',
+            sha512: '16c632a09b81f598f7652bc11180861f9d2ee4408ffa161dadc83b2010de7a9cd055e97b4b46cd01903e35c0e8bf21d8262462ba7c5f168cc6dada9ac3d522c0',
+        },
+    },
+};
+
+/** Release downloads larger than this are rejected. */
+const RELEASE_DOWNLOAD_MAX_BYTES = 300 * 1024 * 1024;
+/** Whole-download deadline for a release archive. */
+const RELEASE_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+/** Redirects followed (each must stay on https). */
+const RELEASE_DOWNLOAD_MAX_REDIRECTS = 5;
+/** Cap the extract + place step run as the agent uid. */
+const RELEASE_INSTALL_TIMEOUT_MS = 120_000;
+
+/**
+ * Runs as the agent uid (`$1` release folder parent, `$2` versioned folder, `$3` tar member, `$4` bin directory,
+ * `$5` bin name); the verified archive arrives on stdin. Extracts only the named member into a staging folder,
+ * renames it into place, then atomically swaps the bin symlink. An already-installed version only refreshes the link.
+ */
+const RELEASE_INSTALL_SCRIPT = [
+    'set -eu',
+    'umask 022',
+    'parent="$1"; folder="$2"; member="$3"; bindir="$4"; binname="$5"',
+    'dest="$parent/$folder"',
+    'stage="$parent/.stage-$folder.$$"',
+    'link="$bindir/.$binname.tmp.$$"',
+    'trap \'rm -rf "$stage" "$link"\' EXIT',
+    'mkdir -p "$parent" "$bindir"',
+    'if [ -x "$dest/$member" ]; then',
+    '  cat >/dev/null || true',
+    'else',
+    '  rm -rf "$stage"',
+    '  mkdir "$stage"',
+    '  cat > "$stage/archive.tgz"',
+    '  tar -xzf "$stage/archive.tgz" -C "$stage" --no-same-owner "$member"',
+    '  rm -f "$stage/archive.tgz"',
+    '  chmod 0755 "$stage/$member"',
+    '  rm -rf "$dest"',
+    '  mv "$stage" "$dest"',
+    'fi',
+    'ln -s "$dest/$member" "$link"',
+    'mv -f "$link" "$bindir/$binname"',
+].join('\n');
+
 interface TrackedAgentCli {
     readonly id: string;
     readonly label: string;
     readonly bins: readonly string[];
     readonly npmPackage?: string;
+    /** Pinned release binary the in-app installer can fetch on Linux when there is no npm package. */
+    readonly releaseArchive?: QaapAgentCliReleaseArchive;
     /**
      * The package only works after its own install script ran. npm runs with `--ignore-scripts`
      * for every other package. Scripts always run as the agent uid with the scrubbed env.
@@ -153,6 +234,7 @@ export const TRACKED_AGENT_CLIS: readonly TrackedAgentCli[] = [
         // image rather than an npm package, so it has no npm update path: the expected version is the image's
         // AGY_CLI_VERSION. Gemini CLI (the fallback) is no longer tracked; the community CLI needs a desktop app.
         bins: ['agy'],
+        releaseArchive: QAAP_ANTIGRAVITY_CLI_RELEASE,
         expectedVersionEnv: 'AGY_CLI_VERSION',
     },
     {
@@ -221,6 +303,12 @@ interface ResolvedNpmInstallTarget extends QaapAgentCliInstallTarget {
 /** Message for a harness whose CLI has no package this server can install. */
 export function packagelessHarnessInstallMessage(label: string): string {
     return `${label} has no installable package on this server yet. Ask your administrator to add it to the Qaap image.`;
+}
+
+/** Message for a release-archive harness on a server with no build for its platform, outside the hosted image. */
+export function unsupportedReleasePlatformInstallMessage(label: string): string {
+    return `${label} cannot be installed automatically on this platform (only Linux x64 and arm64 are supported). `
+        + 'Install it yourself and make sure it is on your PATH, then refresh.';
 }
 
 /** Harness installs are refused on a backend that runs agents in tenant worker containers. */
@@ -412,13 +500,14 @@ export class QaapAgentCliUpdateService {
 
     /** Whether this harness has a whitelisted npm package at all (independent of server policy). */
     hasInstallablePackage(agentId: string): boolean {
-        return !!TRACKED_AGENT_CLIS.find(entry => entry.id === agentId.trim().toLowerCase())?.npmPackage;
+        const tracked = TRACKED_AGENT_CLIS.find(entry => entry.id === agentId.trim().toLowerCase());
+        return !!tracked && this.hasInstallSource(tracked);
     }
 
     /** Whether this harness has a whitelisted npm package and the current server permits installs. */
     isAgentInstallSupported(agentId: string, target?: QaapAgentCliInstallTarget): boolean {
         const tracked = TRACKED_AGENT_CLIS.find(entry => entry.id === agentId.trim().toLowerCase());
-        return !!tracked?.npmPackage && this.isInstallSupportedForTarget(target);
+        return !!tracked && this.hasInstallSource(tracked) && this.isInstallSupportedForTarget(target);
     }
 
     /** Outdated CLIs only — empty when check disabled or everything is current. */
@@ -465,7 +554,17 @@ export class QaapAgentCliUpdateService {
                 ? { ok: false, id, reason: 'refused', message: packagelessHarnessInstallMessage(harness.label) }
                 : { ok: false, id, message: `Unknown agent CLI: ${agentId}` };
         }
-        if (!tracked.npmPackage) {
+        if (!tracked.npmPackage && tracked.releaseArchive && !this.resolveReleaseAsset(tracked)) {
+            return {
+                ok: false,
+                id: tracked.id,
+                reason: 'refused',
+                message: isQaapHostedEnvironment()
+                    ? packagelessHarnessInstallMessage(tracked.label)
+                    : unsupportedReleasePlatformInstallMessage(tracked.label),
+            };
+        }
+        if (!tracked.npmPackage && !tracked.releaseArchive) {
             return {
                 ok: false,
                 id: tracked.id,
@@ -510,7 +609,10 @@ export class QaapAgentCliUpdateService {
             };
         }
         // The lock is taken synchronously, before the first await, so concurrent requests see it.
-        const install = this.installLocked(tracked, tracked.npmPackage, target).finally(() => {
+        const install = (tracked.npmPackage
+            ? this.installLocked(tracked, tracked.npmPackage, target)
+            : this.installReleaseLocked(tracked, target)
+        ).finally(() => {
             this.installsInFlightByPrefix.delete(target.prefix);
         });
         this.installsInFlightByPrefix.set(target.prefix, install);
@@ -556,6 +658,166 @@ export class QaapAgentCliUpdateService {
                 ? `${tracked.label} updated to v${probed.version}`
                 : `${tracked.label} update finished`,
         };
+    }
+
+    /** Whether the harness can be installed by this service on this platform (npm package or release asset). */
+    protected hasInstallSource(tracked: TrackedAgentCli): boolean {
+        return !!tracked.npmPackage || !!this.resolveReleaseAsset(tracked);
+    }
+
+    /** Platform key of this server for release archives; `undefined` outside Linux x64/arm64. Overridable in tests. */
+    protected currentReleasePlatform(): QaapReleaseArchivePlatform | undefined {
+        if (process.platform !== 'linux') {
+            return undefined;
+        }
+        return process.arch === 'x64' ? 'linux-x64' : process.arch === 'arm64' ? 'linux-arm64' : undefined;
+    }
+
+    /** Release description of a harness. Overridable in tests. */
+    protected releaseArchiveOf(tracked: TrackedAgentCli): QaapAgentCliReleaseArchive | undefined {
+        return tracked.releaseArchive;
+    }
+
+    /** The release asset for this server, if the harness ships one for it. */
+    protected resolveReleaseAsset(tracked: TrackedAgentCli): QaapAgentCliReleaseAsset | undefined {
+        const platform = this.currentReleasePlatform();
+        return platform ? this.releaseArchiveOf(tracked)?.assets[platform] : undefined;
+    }
+
+    /** Only HTTPS release URLs are fetched. Overridable in tests (never in production). */
+    protected isAllowedReleaseUrl(url: string): boolean {
+        try {
+            return new URL(url).protocol === 'https:';
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Download a release archive over HTTPS with a size cap and a whole-request timeout. Redirects are followed
+     * manually and every hop must be https. Overridable in tests.
+     */
+    protected async fetchReleaseArchive(url: string): Promise<Buffer> {
+        const signal = AbortSignal.timeout(RELEASE_DOWNLOAD_TIMEOUT_MS);
+        let current = url;
+        for (let hop = 0; hop <= RELEASE_DOWNLOAD_MAX_REDIRECTS; hop++) {
+            if (!this.isAllowedReleaseUrl(current)) {
+                throw new Error('release download refused: not an https URL');
+            }
+            const response = await fetch(current, { redirect: 'manual', signal });
+            if (response.status >= 300 && response.status < 400) {
+                const location = response.headers.get('location');
+                await response.body?.cancel();
+                if (!location) {
+                    throw new Error(`release download redirect without location (HTTP ${response.status})`);
+                }
+                current = new URL(location, current).toString();
+                continue;
+            }
+            if (!response.ok || !response.body) {
+                await response.body?.cancel();
+                throw new Error(`release download failed (HTTP ${response.status})`);
+            }
+            const declared = Number.parseInt(response.headers.get('content-length') ?? '', 10);
+            if (Number.isFinite(declared) && declared > RELEASE_DOWNLOAD_MAX_BYTES) {
+                await response.body.cancel();
+                throw new Error('release download too large');
+            }
+            const chunks: Buffer[] = [];
+            let total = 0;
+            const reader = response.body.getReader();
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) {
+                    break;
+                }
+                total += value.byteLength;
+                if (total > RELEASE_DOWNLOAD_MAX_BYTES) {
+                    await reader.cancel();
+                    throw new Error('release download too large');
+                }
+                chunks.push(Buffer.from(value));
+            }
+            return Buffer.concat(chunks);
+        }
+        throw new Error('release download: too many redirects');
+    }
+
+    /**
+     * Install a pinned release archive into the user's CLI prefix: download, verify sha512, then extract the one
+     * named member and swap the `<prefix>/bin/<bin>` symlink as the agent uid (see {@link RELEASE_INSTALL_SCRIPT}).
+     */
+    protected async installReleaseLocked(
+        tracked: TrackedAgentCli,
+        target: ResolvedNpmInstallTarget,
+    ): Promise<QaapAgentCliUpdateResult> {
+        const release = this.releaseArchiveOf(tracked);
+        const asset = this.resolveReleaseAsset(tracked);
+        const binName = tracked.bins[0];
+        if (!release || !asset || !binName) {
+            return { ok: false, id: tracked.id, reason: 'refused', message: unsupportedReleasePlatformInstallMessage(tracked.label) };
+        }
+        const writability = await this.prepareInstallDirectoriesAsTarget(target);
+        if (writability !== 'writable') {
+            console.warn(`[qaap-cli-update] ${tracked.id} not installed: prefix ${target.prefix} is ${writability} for uid ${target.uid}.`);
+            return { ok: false, id: tracked.id, reason: 'refused', message: describeQaapCliPrefixUnwritable(tracked.label, writability) };
+        }
+        let archive: Buffer;
+        try {
+            archive = await this.fetchReleaseArchive(asset.url);
+        } catch (error) {
+            console.warn(`[qaap-cli-update] ${tracked.id} download failed: ${error instanceof Error ? error.message : String(error)}`);
+            return {
+                ok: false,
+                id: tracked.id,
+                reason: 'failed',
+                message: `${tracked.label} could not be downloaded. Check the connection and try again.`,
+            };
+        }
+        if (createHash('sha512').update(archive).digest('hex') !== asset.sha512.toLowerCase()) {
+            console.warn(`[qaap-cli-update] ${tracked.id} download failed its sha512 check; nothing was installed.`);
+            return {
+                ok: false,
+                id: tracked.id,
+                reason: 'failed',
+                message: `${tracked.label} download failed its integrity check and was not installed.`,
+            };
+        }
+        const folder = `${tracked.id}-cli-${release.version}`;
+        const scriptArgs = [
+            '/bin/sh', '-c', RELEASE_INSTALL_SCRIPT, 'qaap-agent-cli-release-install',
+            path.join(target.prefix, 'lib', 'qaap-release'), folder, release.member, target.binDirectory, binName,
+        ];
+        const dropArgs = this.dropsToTargetUid(target)
+            ? [...buildQaapSetprivDropArgs(target.uid, target.gid), '--']
+            : [];
+        const setpriv = this.dropsToTargetUid(target) ? this.resolveSetprivExecutable() : undefined;
+        if (this.dropsToTargetUid(target) && !setpriv) {
+            return { ok: false, id: tracked.id, reason: 'refused', message: 'Installation is not available with the configured tenant user on this server.' };
+        }
+        const result = await this.runBoundedProcess(
+            setpriv ?? scriptArgs[0],
+            setpriv ? [...dropArgs, ...scriptArgs] : scriptArgs.slice(1),
+            {
+                cwd: '/',
+                env: { PATH: '/usr/bin:/bin', HOME: target.home, TMPDIR: resolveQaapNpmWorkDirectories(target.prefix).tmp },
+                timeoutMs: RELEASE_INSTALL_TIMEOUT_MS,
+                input: archive,
+            },
+        );
+        if (result.error || result.status !== 0) {
+            console.warn(`[qaap-cli-update] ${tracked.id} extract into ${target.prefix} failed (status ${result.status}, signal ${result.signal}): `
+                + `${[result.error?.message, result.stderr.trim()].filter(value => !!value).join('\n').slice(-2000)}`);
+            return {
+                ok: false,
+                id: tracked.id,
+                reason: 'failed',
+                message: describeQaapNpmInstallFailure(tracked.label, result),
+            };
+        }
+        const probed = await this.probeInstalled(tracked, target);
+        const version = probed.version ?? release.version;
+        return { ok: true, id: tracked.id, installedVersion: version, message: `${tracked.label} updated to v${version}` };
     }
 
     /** Sliding-window limit on install attempts per user. */
@@ -611,6 +873,8 @@ export class QaapAgentCliUpdateService {
             readonly timeoutMs: number;
             /** A background check (not an install the user asked for): run under `nice` (see withLowCpuPriority). */
             readonly lowPriority?: boolean;
+            /** Bytes written to the child's stdin (otherwise stdin is closed). */
+            readonly input?: Buffer;
         },
     ): Promise<NpmInstallResult> {
         return new Promise<NpmInstallResult>(resolve => {
@@ -621,13 +885,18 @@ export class QaapAgentCliUpdateService {
                     cwd: options.cwd,
                     env: options.env,
                     shell: options.shell ?? false,
-                    stdio: ['ignore', 'pipe', 'pipe'],
+                    stdio: [options.input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
                     windowsHide: true,
                     detached: process.platform !== 'win32',
                 });
             } catch (error) {
                 resolve({ status: null, signal: null, stdout: '', stderr: '', error: error as Error });
                 return;
+            }
+            if (options.input) {
+                // The child may exit before reading everything (it already has the version): ignore EPIPE.
+                child.stdin?.on('error', () => undefined);
+                child.stdin?.end(options.input);
             }
             let stdout = '';
             let stderr = '';
@@ -933,7 +1202,7 @@ export class QaapAgentCliUpdateService {
                 latestVersion,
                 updateAvailable: true,
                 npmPackage: tracked.npmPackage,
-                updateSupported: !!tracked.npmPackage && this.isAgentInstallSupported(tracked.id, target),
+                updateSupported: this.isAgentInstallSupported(tracked.id, target),
             });
         }
         return { updates };
