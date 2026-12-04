@@ -685,7 +685,14 @@ describe('Antigravity release-archive install', () => {
     });
 
     afterEach(() => {
-        process.env = { ...savedEnv };
+        // Restore key by key: assigning a new object to `process.env` detaches it from the real environment, and later
+        // specs that set `process.env.TMPDIR` would no longer change what `os.tmpdir()` reads.
+        for (const key of Object.keys(process.env)) {
+            if (!(key in savedEnv)) {
+                delete process.env[key];
+            }
+        }
+        Object.assign(process.env, savedEnv);
         rmSync(root, { recursive: true, force: true });
     });
 
