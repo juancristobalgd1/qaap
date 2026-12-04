@@ -1,4 +1,5 @@
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
+import { adoptVisualEvidencePreviewIfLiveExtracted } from './mobile-projects-transcript-surfaces-ui-visual-evidence';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { normalizePreviewUrlForSameOrigin } from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
 import { resolveSavedPreviewUrlForMount, resolveTranscriptPreviewOpenUrl } from '@theia/qaap-transcript/lib/browser/qaap-transcript-preview-effective-url';
@@ -67,6 +68,14 @@ export async function syncTranscriptPreviewFromConversationExtracted(ctx: Mobile
         summary: QaapAgentConversationSummaryDTO,
         conv: QaapAgentConversationDTO,): Promise<void> {
         if (ctx.host.transcriptPreviewSuppressedByUser) {
+            return;
+        }
+        // Visual verification just loaded the app: adopt its live preview before any slower
+        // project refresh, detection or launch (no "Starting preview…" over the evidence).
+        if ((ctx.host.transcriptPreviewRequestPending
+            || ctx.host.transcriptPreviewRequestRunning
+            || !ctx.resolveTranscriptPreviewUrl(project, conv))
+            && await adoptVisualEvidencePreviewIfLiveExtracted(ctx, project, summary, conv)) {
             return;
         }
         const awaitingPreview = conversationShouldWatchDevPreview(conv, window.location.origin)

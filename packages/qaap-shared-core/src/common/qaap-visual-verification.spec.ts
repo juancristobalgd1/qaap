@@ -9,6 +9,7 @@ import {
     buildQaapVisualVerificationFailureMarkdown,
     buildQaapVisualVerificationMarkdown,
     buildQaapVisualVideoMarkdown,
+    findQaapVisualVerificationPreviewUrl,
     normalizeQaapVisualPreviewUrl,
     conversationLikelyNeedsVisualVerification,
     findQaapCaptureDirectivesInText,
@@ -181,5 +182,46 @@ describe('qaap-visual-verification', () => {
         expect(markdown).to.contain(QAAP_VISUAL_REPAIR_REQUIRED_MARKER);
         expect(markdown).to.contain('Re-enter the repair loop');
         expect(markdown).not.to.contain('Visual verification · Passed');
+    });
+
+    describe('findQaapVisualVerificationPreviewUrl', () => {
+        const passed = { status: 'passed' as const, summary: 'Preview loaded.', issues: [] };
+        const failed = { status: 'failed' as const, summary: 'Blank page.', issues: ['Nothing rendered.'] };
+        const imageUrl = '/qaap/api/agent-conversations/c1/visual-verifications/e1';
+
+        it('returns the preview link of a passed screenshot, flow or video block', () => {
+            const screenshot = buildQaapVisualVerificationMarkdown(imageUrl, passed, '/qaap-preview/abc/');
+            const flow = buildQaapVisualFlowMarkdown([{ label: '/', imageUrl, result: passed }], '/qaap-preview/def/');
+            const video = buildQaapVisualVideoMarkdown(`${imageUrl}.webm`, [{ label: '/', result: passed }], '/qaap-preview/ghi/');
+            expect(findQaapVisualVerificationPreviewUrl([{ role: 'agent', content: `Done.\n\n${screenshot}` }])).to.equal('/qaap-preview/abc/');
+            expect(findQaapVisualVerificationPreviewUrl([{ role: 'agent', content: flow }])).to.equal('/qaap-preview/def/');
+            expect(findQaapVisualVerificationPreviewUrl([{ role: 'agent', content: video }])).to.equal('/qaap-preview/ghi/');
+        });
+
+        it('reads the block from text segments', () => {
+            const block = buildQaapVisualVerificationMarkdown(imageUrl, passed, '/qaap-preview/abc/');
+            expect(findQaapVisualVerificationPreviewUrl([
+                { role: 'agent', content: 'Done.', segments: [{ type: 'text', content: block }] },
+            ])).to.equal('/qaap-preview/abc/');
+        });
+
+        it('never offers the link of a block that asks for a repair', () => {
+            const block = buildQaapVisualVerificationMarkdown(imageUrl, failed, '/qaap-preview/abc/');
+            expect(findQaapVisualVerificationPreviewUrl([{ role: 'agent', content: block }])).to.equal(undefined);
+        });
+
+        it('only trusts the newest evidence block and ignores image or foreign links', () => {
+            const older = buildQaapVisualVerificationMarkdown(imageUrl, passed, '/qaap-preview/old/');
+            const newerFailed = buildQaapVisualVerificationMarkdown(imageUrl, failed, '/qaap-preview/new/');
+            expect(findQaapVisualVerificationPreviewUrl([
+                { role: 'agent', content: older },
+                { role: 'user', content: 'again' },
+                { role: 'agent', content: newerFailed },
+            ])).to.equal(undefined);
+            expect(findQaapVisualVerificationPreviewUrl([
+                { role: 'agent', content: `${QAAP_VISUAL_VERIFICATION_MARKER}\n![shot](/qaap-preview/img/)\n[docs](https://example.com/)` },
+            ])).to.equal(undefined);
+            expect(findQaapVisualVerificationPreviewUrl([{ role: 'agent', content: 'no evidence [x](/qaap-preview/abc/)' }])).to.equal(undefined);
+        });
     });
 });
