@@ -14,6 +14,7 @@ import * as net from 'net';
 import * as ssh2 from 'ssh2';
 import { qaapIsHostKeyAnswer, qaapTrustsHostKey, QaapRemoteSshPromptClient } from '../common/qaap-remote-ssh-prompts';
 import { QaapRemoteSshProgress, qaapSshProgressStepFromMessage } from '../common/qaap-remote-ssh-progress';
+import { QaapRemoteConnectionTokens } from './qaap-remote-connection-credentials';
 import { QaapRemoteSSHConnection } from './qaap-remote-ssh-connection';
 import { QaapSshProgressReporter } from './qaap-remote-ssh-progress-reporter';
 import { QaapHostKeyInfo, QaapHostKeyPrompt, QaapHostKeyVerifier } from './qaap-host-key-verifier';
@@ -41,6 +42,10 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
 
     @inject(QaapKnownHosts)
     protected readonly knownHosts: QaapKnownHosts;
+
+    /** The credentials of each live connection's backend, by tunnel port. */
+    @inject(QaapRemoteConnectionTokens)
+    protected readonly connectionTokens: QaapRemoteConnectionTokens;
 
     /** The person at the frontend: the "Open SSH server" dialog, or quick input boxes when no dialog is open. */
     @inject(QaapRemoteSshPromptClient)
@@ -135,6 +140,12 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
                 report,
                 nodeDownloadTemplate: options.nodeDownloadTemplate
             });
+            if (!(remote instanceof QaapRemoteSSHConnection) || !remote.connectionCredentials) {
+                // The setup always makes them; a backend that nobody can authenticate to must not be opened.
+                remote.dispose();
+                throw new Error('The remote backend started without a connection token.');
+            }
+            const credentials = remote.connectionCredentials;
             const registration = this.remoteConnectionService.register(remote);
             const server = await this.serverProvider.getProxyServer(socket => {
                 remote.forwardOut(socket);
@@ -142,9 +153,12 @@ export class QaapRemoteSSHConnectionProvider extends RemoteSSHConnectionProvider
             remote.onDidDisconnect(() => {
                 server.close();
                 registration.dispose();
+                this.connectionTokens.forget(remote.localPort);
             });
             const localPort = (server.address() as net.AddressInfo).port;
             remote.localPort = localPort;
+            // The window opened for this connection asks for the token (`QaapRemoteConnectionTokenService`).
+            this.connectionTokens.register(localPort, credentials);
             return localPort.toString();
         } finally {
             progress.cancel();

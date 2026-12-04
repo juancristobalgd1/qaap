@@ -13,6 +13,9 @@ import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote
 import { ElectronLocalWebSocketConnectionSource } from '@theia/core/lib/electron-browser/messaging/electron-local-ws-connection-source';
 import { QaapElectronLocalWebSocketConnectionSource } from './qaap-electron-local-ws-connection-source';
 import { QAAP_REMOTE_SSH_PROMPT_PATH } from '../common/qaap-remote-ssh-prompts';
+import { QAAP_REMOTE_CONNECTION_TOKEN_PATH, QaapRemoteConnectionTokenService } from '../common/qaap-remote-connection-token-protocol';
+import { isQaapSshRemoteWindow } from '@theia/qaap-shared-core/lib/browser/qaap-ssh-remote-window';
+import { QaapRemoteWindowLocalServices } from './qaap-remote-window-local-services';
 import { QaapRemoteSshPreferenceContribution } from '../common/qaap-remote-ssh-preferences';
 import { QaapRemoteSSHContribution } from './qaap-remote-ssh-contribution';
 import { QaapRemoteAddProjectContribution } from './qaap-remote-add-project-contribution';
@@ -23,11 +26,20 @@ import { QaapRemoteOpenFolderService } from './qaap-remote-open-folder-service';
 import { QaapRemoteServerPicker } from './qaap-remote-server-picker';
 import { QaapRemoteSshPromptService } from './qaap-remote-ssh-prompt-service';
 
-export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
+export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     bind(PreferenceContribution).toConstantValue(QaapRemoteSshPreferenceContribution);
 
     // A remote window reaches the desktop app's local backend over a WebSocket only (the cookie-less polling is refused).
     rebind(ElectronLocalWebSocketConnectionSource).to(QaapElectronLocalWebSocketConnectionSource).inSingletonScope();
+
+    // The window of an SSH server may open only a few services of the local backend: what else it used from there is the server's.
+    if (isQaapSshRemoteWindow()) {
+        QaapRemoteWindowLocalServices.bindForRemoteWindow(isBound, rebind);
+    }
+
+    // The desktop window that connects to a server fetches the connection token from the local backend, for the server's window.
+    bind(QaapRemoteConnectionTokenService).toDynamicValue(ctx =>
+        WebSocketConnectionProvider.createProxy<QaapRemoteConnectionTokenService>(ctx.container, QAAP_REMOTE_CONNECTION_TOKEN_PATH)).inSingletonScope();
 
     // Same contribution as upstream's (`RemoteRegistryContribution` points at it), plus connecting to a given host.
     rebind(RemoteSSHContribution).to(QaapRemoteSSHContribution).inSingletonScope();

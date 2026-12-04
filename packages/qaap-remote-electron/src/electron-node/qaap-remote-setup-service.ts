@@ -11,6 +11,7 @@ import { injectable } from '@theia/core/shared/inversify';
 import { RemoteCliContext, RemotePlatform } from '@theia/core/lib/node/remote/remote-cli-contribution';
 import { RemoteConnection } from '@theia/remote/lib/electron-node/remote-types';
 import { RemoteSetupOptions, RemoteSetupResult, RemoteSetupService } from '@theia/remote/lib/electron-node/setup/remote-setup-service';
+import { QAAP_REMOTE_TOKEN_FILE_ENV, QAAP_REMOTE_TOKEN_FOLDER, QaapRemoteConnectionCredentials } from './qaap-remote-connection-credentials';
 
 /** Folder of the server's home directory that holds the Node.js installs, one per Node.js version, shared by every build. */
 export const QAAP_REMOTE_NODE_FOLDER = '.qaap-remote-node';
@@ -22,11 +23,13 @@ export const QAAP_STAGING_PREFIX = '.staging-';
 const QAAP_OK = 'QAAP_INSTALL_OK';
 /** What the existence test prints. */
 const QAAP_YES = 'QAAP_YES';
+/** A Windows server cannot be given the connection token, and a backend without it is not started. */
+export const QAAP_WINDOWS_SERVER_UNSUPPORTED = 'Qaap cannot connect to a Windows server yet: the remote backend needs a connection token that is only delivered to POSIX servers.';
 
 /**
- * Address the remote backend binds to. Theia binds `0.0.0.0` and no authentication protects the backend, so
- * anyone who can reach the server could drive its terminals and file system. The SSH tunnel
- * (`direct-tcpip` to `127.0.0.1`) is the only way in Qaap needs.
+ * Address the remote backend binds to. Theia binds `0.0.0.0`, so anyone who can reach the server could drive its terminals
+ * and file system. The SSH tunnel (`direct-tcpip` to `127.0.0.1`) is the only way in Qaap needs; on a shared server the
+ * other users can still reach the loopback port, which the connection token (`QaapRemoteConnectionGuard`) closes.
  */
 export const QAAP_REMOTE_BACKEND_HOSTNAME = '127.0.0.1';
 
@@ -47,8 +50,12 @@ export const QAAP_REMOTE_BACKEND_ENV: Readonly<Record<string, string>> = {
     QAAP_REMOTE_BACKEND: '1',
 };
 
-/** `NAME=value ` assignments in front of the command (POSIX shells only; the values are fixed, never user input). */
-export function qaapRemoteBackendEnvPrefix(platform: RemotePlatform, nodeBinDirectory?: string): string {
+/**
+ * `NAME=value ` assignments in front of the command (POSIX shells only; the values are fixed, never user input).
+ * `tokenFile` is the PATH of the file with the connection credentials: the backend reads it and deletes it. The token
+ * itself is never part of the command (a command line is readable by every user of the server).
+ */
+export function qaapRemoteBackendEnvPrefix(platform: RemotePlatform, nodeBinDirectory?: string, tokenFile?: string): string {
     if (platform.os === OS.Type.Windows) {
         return '';
     }
@@ -57,7 +64,8 @@ export function qaapRemoteBackendEnvPrefix(platform: RemotePlatform, nodeBinDire
     // and the agent installer ("Install Codex", "Install Claude Code") runs `npm install --prefix ~/.qaap/cli`.
     // The directory comes from the setup, which refuses paths with quotes, `$`, backquotes or backslashes.
     const path = nodeBinDirectory && !/["'$`\\\n\r]/.test(nodeBinDirectory) ? `PATH="${nodeBinDirectory}:$PATH" ` : '';
-    return `${path}${fixed}`;
+    const token = tokenFile ? `${QAAP_REMOTE_TOKEN_FILE_ENV}="${tokenFile}" ` : '';
+    return `${path}${fixed}${token}`;
 }
 
 /** The arguments Qaap starts the remote backend with, before the `RemoteCliContribution` additions. */
@@ -124,8 +132,8 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         // 1. Identify remote platform
         const platform = await this.detectRemotePlatform(connection);
         if (platform.os === OS.Type.Windows) {
-            // Upstream identifies the system again; it is a single cheap command.
-            return super.setup(options);
+            // Refused before anything is uploaded; `startApplication` refuses it too, as the last line of defence.
+            throw new Error(QAAP_WINDOWS_SERVER_UNSUPPORTED);
         }
         // 2. Setup home directory
         const remoteHome = await this.getRemoteHomeDirectory(connection, platform);
@@ -268,14 +276,53 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         }
     }
 
-    protected override async startApplication(connection: RemoteConnection, platform: RemotePlatform, remotePath: string, nodeDir: string): Promise<number> {
-        const nodeExecutable = this.scriptService.joinPath(platform, nodeDir, ...(platform.os === OS.Type.Windows ? ['node.exe'] : ['bin', 'node']));
-        const mainJsFile = this.scriptService.joinPath(platform, remotePath, 'lib', 'backend', 'main.js');
-        let prefix = '';
-        if (platform.os === OS.Type.Windows) {
-            // We might need to switch to PowerShell beforehand on Windows
-            prefix = this.scriptService.exec(platform) + ' ';
+    /**
+     * The credentials of the backend this setup starts: made on first use and kept on the connection, where the provider
+     * reads them to hand the token to the window it opens.
+     */
+    protected credentialsOf(connection: RemoteConnection): QaapRemoteConnectionCredentials {
+        const holder = connection as RemoteConnection & { connectionCredentials?: QaapRemoteConnectionCredentials };
+        return holder.connectionCredentials ??= QaapRemoteConnectionCredentials.create();
+    }
+
+    /**
+     * Puts the credentials in a file only the SSH user can read, and returns its path. The folder is made private (0700)
+     * BEFORE the file goes into it, so the file is never readable by another user whatever the server's umask is, and then
+     * the file itself is made 0600. The file travels over SFTP (encrypted and not a command line); the backend deletes it
+     * when it has read it.
+     */
+    protected async writeConnectionCredentials(connection: RemoteConnection, platform: RemotePlatform, remotePath: string,
+        credentials: QaapRemoteConnectionCredentials): Promise<string> {
+        const folder = this.scriptService.joinPath(platform, remotePath, QAAP_REMOTE_TOKEN_FOLDER);
+        const file = this.scriptService.joinPath(platform, folder, credentials.cookieName);
+        const [quotedFolder, quotedFile] = [folder, file].map(item => this.quoteRemotePath(item));
+        try {
+            const prepared = await connection.exec(`sh -c 'umask 077 && mkdir -p ${quotedFolder} && chmod 700 ${quotedFolder} && `
+                // Files an earlier attempt left behind (the backend deletes its own) go too.
+                + `{ find ${quotedFolder} -type f -mmin +60 -delete 2>/dev/null; echo ${QAAP_OK}; }'`);
+            if (!prepared.stdout.includes(QAAP_OK)) {
+                throw new Error(prepared.stderr.trim() || 'the private folder could not be created');
+            }
+            await connection.copy(Buffer.from(QaapRemoteConnectionCredentials.serialize(credentials), 'utf8'), file);
+            const secured = await connection.exec(`sh -c 'chmod 600 ${quotedFile} && echo ${QAAP_OK}'`);
+            if (!secured.stdout.includes(QAAP_OK)) {
+                throw new Error(secured.stderr.trim() || 'the file could not be made private');
+            }
+        } catch (error) {
+            await connection.exec(`rm -f ${quotedFile}`).catch(() => undefined);
+            throw new Error(`Qaap cannot protect the remote backend with a connection token, so it does not start it: ${error instanceof Error ? error.message : String(error)}`);
         }
+        return file;
+    }
+
+    protected override async startApplication(connection: RemoteConnection, platform: RemotePlatform, remotePath: string, nodeDir: string): Promise<number> {
+        if (platform.os === OS.Type.Windows) {
+            // The token file and the environment of the start command are POSIX; an unauthenticated backend is not an option.
+            throw new Error(QAAP_WINDOWS_SERVER_UNSUPPORTED);
+        }
+        const nodeExecutable = this.scriptService.joinPath(platform, nodeDir, 'bin', 'node');
+        const mainJsFile = this.scriptService.joinPath(platform, remotePath, 'lib', 'backend', 'main.js');
+        const tokenFile = await this.writeConnectionCredentials(connection, platform, remotePath, this.credentialsOf(connection));
         const remoteContext: RemoteCliContext = {
             platform,
             directory: remotePath
@@ -289,14 +336,20 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         // Change to the remote application path and start a node process with the copied main.js file
         // This way, our current working directory is set as expected
         const nodeBinDirectory = this.scriptService.joinPath(platform, nodeDir, 'bin');
-        const result = await connection.execPartial(`${prefix}cd "${remotePath}";${qaapRemoteBackendEnvPrefix(platform, nodeBinDirectory)}${nodeExecutable}`,
-            stdout => QAAP_REMOTE_LISTENING_REGEX.test(stdout),
-            [mainJsFile, ...args]);
+        try {
+            const result = await connection.execPartial(`cd "${remotePath}";${qaapRemoteBackendEnvPrefix(platform, nodeBinDirectory, tokenFile)}${nodeExecutable}`,
+                stdout => QAAP_REMOTE_LISTENING_REGEX.test(stdout),
+                [mainJsFile, ...args]);
 
-        const match = QAAP_REMOTE_LISTENING_REGEX.exec(result.stdout);
-        if (!match) {
-            throw new Error('Could not start remote system: ' + result.stderr);
+            const match = QAAP_REMOTE_LISTENING_REGEX.exec(result.stdout);
+            if (!match) {
+                throw new Error('Could not start remote system: ' + result.stderr);
+            }
+            return Number(match[1]);
+        } catch (error) {
+            // A backend that did not start never read (and so never deleted) the file.
+            await connection.exec(`rm -f ${this.quoteRemotePath(tokenFile)}`).catch(() => undefined);
+            throw error;
         }
-        return Number(match[1]);
     }
 }

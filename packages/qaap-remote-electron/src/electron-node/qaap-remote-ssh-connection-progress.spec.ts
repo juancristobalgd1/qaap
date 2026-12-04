@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import { QaapRemoteSshProgress } from '../common/qaap-remote-ssh-progress';
+import { QaapRemoteConnectionCredentials, QaapRemoteConnectionTokens } from './qaap-remote-connection-credentials';
 import { QaapRemoteSSHConnection } from './qaap-remote-ssh-connection';
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
 
@@ -16,6 +17,10 @@ describe('qaap remote ssh connection provider (progress to the dialog)', () => {
     let progressRejects: boolean;
     let progressThrows: boolean;
     let debugged: number;
+    let disposed: number;
+    let tokens: QaapRemoteConnectionTokens;
+    let credentials: QaapRemoteConnectionCredentials | undefined;
+    let disconnect: () => void;
     let setupBody: (report: (message: string) => void, connection: QaapRemoteSSHConnection) => Promise<void>;
 
     beforeEach(() => {
@@ -25,16 +30,27 @@ describe('qaap remote ssh connection provider (progress to the dialog)', () => {
         progressRejects = false;
         progressThrows = false;
         debugged = 0;
+        disposed = 0;
+        tokens = new QaapRemoteConnectionTokens();
+        credentials = QaapRemoteConnectionCredentials.create();
+        disconnect = () => undefined;
         setupBody = async () => undefined;
     });
 
     function createProvider(): QaapRemoteSSHConnectionProvider {
         const connection = Object.create(QaapRemoteSSHConnection.prototype) as QaapRemoteSSHConnection;
-        Object.defineProperty(connection, 'onDidDisconnect', { value: () => ({ dispose: () => undefined }) });
-        Object.assign(connection, { forwardOut: () => undefined });
+        Object.defineProperty(connection, 'onDidDisconnect', {
+            value: (listener: () => void) => {
+                disconnect = listener;
+                return { dispose: () => undefined };
+            }
+        });
+        // What the setup leaves on the connection when it has started the backend with its token.
+        Object.assign(connection, { forwardOut: () => undefined, dispose: () => { disposed++; }, connectionCredentials: credentials });
         const provider = new QaapRemoteSSHConnectionProvider();
         Object.assign(provider, {
             logger: { debug: () => { debugged++; } },
+            connectionTokens: tokens,
             promptClient: {
                 reportProgress: (update: QaapRemoteSshProgress): Promise<void> => {
                     if (progressThrows) {
@@ -105,6 +121,27 @@ describe('qaap remote ssh connection provider (progress to the dialog)', () => {
         expect(await open(createProvider())).to.equal('4242');
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(debugged).to.be.greaterThan(0);
+    });
+
+    it('keeps the token of the connection for its window while it lives, by the port of its tunnel, and drops it when it ends', async () => {
+        const port = await open(createProvider());
+        expect(port).to.equal('4242');
+        expect(tokens.get(4242)).to.deep.equal(credentials);
+        disconnect();
+        expect(tokens.get(4242)).to.equal(undefined);
+    });
+
+    it('does not open a connection whose backend was started without a token', async () => {
+        credentials = undefined;
+        let failure: Error | undefined;
+        try {
+            await open(createProvider());
+        } catch (error) {
+            failure = error as Error;
+        }
+        expect(failure?.message).to.contain('without a connection token');
+        expect(disposed, 'the connection is closed').to.equal(1);
+        expect(tokens.get(4242)).to.equal(undefined);
     });
 
     it('closes the notification when the setup fails', async () => {

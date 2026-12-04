@@ -12,7 +12,7 @@ import { execFile, execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { QAAP_INSTALLED_MARKER, QAAP_REMOTE_NODE_FOLDER, QaapRemoteSetupService } from './qaap-remote-setup-service';
+import { QAAP_INSTALLED_MARKER, QAAP_REMOTE_NODE_FOLDER, QAAP_WINDOWS_SERVER_UNSUPPORTED, QaapRemoteSetupService } from './qaap-remote-setup-service';
 
 const linux: RemotePlatform = { os: OS.Type.Linux, arch: 'x64' };
 
@@ -291,20 +291,19 @@ describe('qaap remote setup: shared Node.js and atomic installs', function (): v
         }
     });
 
-    it('keeps Theia\'s own layout on a Windows server', async () => {
+    it('refuses a Windows server before it uploads anything: its backend cannot be given the connection token', async () => {
         service.system = { os: OS.Type.Windows, arch: 'x64' };
-        // Every command "succeeds" and prints the home directory: Theia finds node and lib already there.
-        Object.assign(connection, {
-            exec: async (command: string): Promise<RemoteExecResult> => {
-                connection.commands.push(command);
-                return { stdout: 'C:\\Users\\u', stderr: '' };
-            }
-        });
 
-        const result = await setup();
+        let failure: Error | undefined;
+        try {
+            await setup();
+        } catch (error) {
+            failure = error as Error;
+        }
 
-        expect(connection.commands.some(command => command.startsWith('sh -c'))).to.equal(false);
-        expect(result.nodeDirectory).to.not.contain(QAAP_REMOTE_NODE_FOLDER);
-        expect(result.nodeDirectory).to.contain('node-v1-linux-x64');
+        expect(failure?.message).to.equal(QAAP_WINDOWS_SERVER_UNSUPPORTED);
+        expect(connection.commands).to.deep.equal([]);
+        expect(connection.copies).to.deep.equal([]);
+        expect(service.started).to.deep.equal([]);
     });
 });

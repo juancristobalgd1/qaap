@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import { RemoteSSHConnection } from '@theia/remote/lib/electron-node/ssh/remote-ssh-connection-provider';
 import { QaapRemoteSshProgressStep, qaapSshUploadStep } from '../common/qaap-remote-ssh-progress';
+import { QaapRemoteConnectionCredentials } from './qaap-remote-connection-credentials';
 
 /** The part of ssh2-sftp-client the upload needs. */
 interface QaapSftpUploader {
@@ -52,13 +53,21 @@ export class QaapRemoteSSHConnection extends RemoteSSHConnection {
     /** Set by the provider for the duration of the connection; without it the upload is silent, as in Theia. */
     uploadObserver: QaapUploadObserver | undefined;
 
+    /** The credentials of the backend the setup started on the server (see `QaapRemoteConnectionGuard`); set by the setup. */
+    connectionCredentials: QaapRemoteConnectionCredentials | undefined;
+
     protected override setupSftpClient(): ReturnType<RemoteSSHConnection['setupSftpClient']> {
         const client = super.setupSftpClient();
         sftpClients.set(this, client);
         return client;
     }
 
-    override async copy(localPath: string, remotePath: string): Promise<void> {
+    override async copy(localPath: string | Buffer | NodeJS.ReadableStream, remotePath: string): Promise<void> {
+        // Only a file on disk reports its progress; a buffer (the connection token) is small and goes up as it is.
+        if (typeof localPath !== 'string') {
+            // `RemoteConnection.copy` takes a string, a buffer or a stream, and so does SFTP's `put`; Theia's class types it narrower.
+            return super.copy(localPath as unknown as string, remotePath);
+        }
         const observer = this.uploadObserver;
         const pending = sftpClients.get(this);
         if (!observer || !pending) {

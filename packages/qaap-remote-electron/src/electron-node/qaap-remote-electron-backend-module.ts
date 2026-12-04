@@ -18,7 +18,24 @@ import { QaapRemoteFrontendCompression } from './qaap-remote-frontend-compressio
 import { QaapRemoteSSHConnectionProvider } from './qaap-remote-ssh-connection-provider';
 import { QaapRemoteSetupService } from './qaap-remote-setup-service';
 import { ElectronWsOriginValidator } from '@theia/core/lib/electron-node/hosting/electron-ws-origin-validator';
+import { BackendApplicationContribution } from '@theia/core/lib/node/backend-application';
+import { DefaultMessagingService } from '@theia/core/lib/node/messaging/default-messaging-service';
+import { ReconnectableSocketChannel } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
+import { WebsocketEndpoint } from '@theia/core/lib/node/messaging/websocket-endpoint';
+import { WsRequestValidatorContribution } from '@theia/core/lib/node/ws-request-validators';
+import { RemotePortForwardingProviderImpl } from '@theia/remote/lib/electron-node/remote-port-forwarding-provider';
+import { QAAP_REMOTE_CONNECTION_TOKEN_PATH } from '../common/qaap-remote-connection-token-protocol';
 import { QaapElectronWsOriginValidator } from './qaap-electron-ws-origin-validator';
+import { QaapRemoteConnectionGuard } from './qaap-remote-connection-guard';
+import { QaapRemoteConnectionTokens } from './qaap-remote-connection-credentials';
+import { QaapRemoteConnectionTokenServiceImpl } from './qaap-remote-connection-token-service';
+import { QaapRemotePortForwardingProvider } from './qaap-remote-port-forwarding-provider';
+import { QaapReconnectableSocketChannel } from './qaap-remote-window-channel';
+import { QaapRemoteWindowHttpGuard } from './qaap-remote-window-http-guard';
+import { QaapDefaultMessagingService } from './qaap-remote-window-messaging-service';
+import { QaapRemoteWindowOrigin } from './qaap-remote-window-origin';
+import { QaapRemoteWindowRoutePolicy } from './qaap-remote-window-route-policy';
+import { QaapWebsocketEndpoint } from './qaap-remote-window-websocket-endpoint';
 
 /**
  * Per-connection bindings. Theia registers `RemoteSSHConnectionProviderImpl` in its own
@@ -28,12 +45,17 @@ import { QaapElectronWsOriginValidator } from './qaap-electron-ws-origin-validat
  * `RemoteSSHConnectionProvider` lazily from the connection container, so the rebind is what it serves.
  * It also binds the frontend's prompt service, which the provider asks for host-key confirmations and passphrases.
  */
-export const qaapRemoteConnectionModule = ConnectionContainerModule.create(({ bind, rebind, bindFrontendService }) => {
+export const qaapRemoteConnectionModule = ConnectionContainerModule.create(({ bind, rebind, bindFrontendService, bindBackendService }) => {
     // The host-key, passphrase and password questions go to the frontend that opened the connection (the SSH dialog).
     bindFrontendService(QAAP_REMOTE_SSH_PROMPT_PATH, QaapRemoteSshPromptClient);
     bind(QaapRemoteSSHConnectionProvider).toSelf().inSingletonScope();
     // `RemoteSSHConnectionProvider` is bound `toService(RemoteSSHConnectionProviderImpl)`, so this one rebind is enough.
     rebind(RemoteSSHConnectionProviderImpl).toService(QaapRemoteSSHConnectionProvider);
+    // The window of an SSH server forwards ports of its own connection only, on this computer's loopback only.
+    rebind(RemotePortForwardingProviderImpl).to(QaapRemotePortForwardingProvider).inSingletonScope();
+    // The desktop window that opened a connection fetches its token here (the allowed list of an SSH window leaves this path out).
+    bind(QaapRemoteConnectionTokenServiceImpl).toSelf().inSingletonScope();
+    bindBackendService(QAAP_REMOTE_CONNECTION_TOKEN_PATH, QaapRemoteConnectionTokenServiceImpl);
 });
 
 export default new ContainerModule((bind, _unbind, isBound, rebind) => {
@@ -42,6 +64,30 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     if (isBound(ElectronWsOriginValidator)) {
         rebind(ElectronWsOriginValidator).to(QaapElectronWsOriginValidator).inSingletonScope();
     }
+
+    // The window of an SSH server (its JavaScript comes from the server) may open only the services in
+    // `QAAP_REMOTE_WINDOW_ALLOWED_SERVICE_PATHS` of this backend. Core's messaging module binds these before this package
+    // loads; a container without it (a spec) has nothing to filter.
+    bind(QaapRemoteWindowOrigin).toSelf().inSingletonScope();
+    bind(QaapRemoteWindowRoutePolicy).toSelf().inSingletonScope();
+    if (isBound(ReconnectableSocketChannel)) {
+        // Transient, as Theia binds it: every connection gets its own channel.
+        rebind(ReconnectableSocketChannel).to(QaapReconnectableSocketChannel);
+    }
+    if (isBound(DefaultMessagingService)) {
+        rebind(DefaultMessagingService).to(QaapDefaultMessagingService).inSingletonScope();
+    }
+    if (isBound(WebsocketEndpoint)) {
+        rebind(WebsocketEndpoint).to(QaapWebsocketEndpoint).inSingletonScope();
+    }
+    bind(QaapRemoteWindowHttpGuard).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapRemoteWindowHttpGuard);
+
+    // The backend started ON an SSH server needs the connection token on every request; the desktop keeps the tokens.
+    bind(QaapRemoteConnectionTokens).toSelf().inSingletonScope();
+    bind(QaapRemoteConnectionGuard).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapRemoteConnectionGuard);
+    bind(WsRequestValidatorContribution).toService(QaapRemoteConnectionGuard);
     bind(QaapKnownHosts).toSelf().inSingletonScope();
     bind(QaapHostKeyVerifier).toSelf().inSingletonScope();
 

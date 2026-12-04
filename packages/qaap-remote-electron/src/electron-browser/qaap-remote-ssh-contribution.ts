@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable } from '@theia/core/shared/inversify';
+import { inject, injectable } from '@theia/core/shared/inversify';
+import { WindowReloadOptions } from '@theia/core/lib/browser/window/window-service';
 import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote-ssh-contribution';
+import { QAAP_REMOTE_TOKEN_QUERY_PARAMETER, QaapRemoteConnectionTokenService } from '../common/qaap-remote-connection-token-protocol';
 
 /**
  * Theia's `SSH: Connect to Host…` always asks for the host in a quick input at the top of the window. The "Open SSH
@@ -13,6 +15,12 @@ import { RemoteSSHContribution } from '@theia/remote/lib/electron-browser/remote
  */
 @injectable()
 export class QaapRemoteSSHContribution extends RemoteSSHContribution {
+
+    @inject(QaapRemoteConnectionTokenService)
+    protected readonly connectionTokens: QaapRemoteConnectionTokenService;
+
+    /** The token of each connection this window opened, by tunnel port, until its window is opened. */
+    protected readonly pendingTokens = new Map<string, string>();
 
     /**
      * Connects to `host` (`name` or `name:port`; a `~/.ssh/config` alias is resolved by the backend, which takes
@@ -23,7 +31,47 @@ export class QaapRemoteSSHContribution extends RemoteSSHContribution {
         const remotePort = await this.sendSSHConnect(host, user);
         if (shouldOpen()) {
             this.openRemote(remotePort, newWindow);
+        } else {
+            this.pendingTokens.delete(remotePort);
         }
+    }
+
+    /** Connects as Theia does, and takes the connection token from the local backend for the window that is about to open. */
+    override async sendSSHConnect(host: string, user: string): Promise<string> {
+        const port = await super.sendSSHConnect(host, user);
+        const token = await this.connectionTokens.getToken(port);
+        if (!token) {
+            // A window opened without it would only be refused (401) by the backend on the server.
+            throw new Error('The desktop has no connection token for this SSH server.');
+        }
+        this.pendingTokens.set(port, token);
+        return port;
+    }
+
+    /**
+     * Opens the server in a NEW window, with the connection token in its address: the backend on the server hands the
+     * window its cookie on that first request and redirects to the address without the token. Theia's alternative, reloading
+     * this window onto the server, would keep this window's local page, which never makes that first request and so would
+     * never get the cookie.
+     */
+    protected override openRemote(port: string, _newWindow: boolean, workspace?: string): void {
+        const searchParams = new URLSearchParams(location.search);
+        const localPort = searchParams.get('localPort') || searchParams.get('port');
+        const options: WindowReloadOptions = {
+            search: { port }
+        };
+        if (localPort) {
+            options.search!.localPort = localPort;
+        }
+        const token = this.pendingTokens.get(port);
+        this.pendingTokens.delete(port);
+        if (token) {
+            options.search![QAAP_REMOTE_TOKEN_QUERY_PARAMETER] = token;
+        }
+        if (workspace) {
+            options.hash = workspace;
+        }
+        this.windowService.openNewDefaultWindow(options);
     }
 
     /** The user the SSH config gives for `host`, if any (the form does not ask for what the config already knows). */

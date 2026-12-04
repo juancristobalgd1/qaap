@@ -22,7 +22,13 @@
       "path": "../remote"
     },
     {
+      "path": "../userstorage"
+    },
+    {
       "path": "../variable-resolver"
+    },
+    {
+      "path": "../workspace"
     }
   ]
 }

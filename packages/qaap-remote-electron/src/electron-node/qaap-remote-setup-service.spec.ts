@@ -10,7 +10,10 @@ import { OS } from '@theia/core';
 import { RemotePlatform } from '@theia/core/lib/node/remote/remote-cli-contribution';
 import { expect } from 'chai';
 import { RemoteExecResult, RemoteExecTester } from '@theia/remote/lib/electron-node/remote-types';
-import { QAAP_REMOTE_BACKEND_HOSTNAME, QAAP_REMOTE_LISTENING_REGEX, QaapRemoteSetupService, qaapRemoteBackendArgs, qaapRemoteBackendEnvPrefix } from './qaap-remote-setup-service';
+import { QaapRemoteConnectionCredentials } from './qaap-remote-connection-credentials';
+import {
+    QAAP_REMOTE_BACKEND_HOSTNAME, QAAP_REMOTE_LISTENING_REGEX, QAAP_WINDOWS_SERVER_UNSUPPORTED, QaapRemoteSetupService, qaapRemoteBackendArgs, qaapRemoteBackendEnvPrefix
+} from './qaap-remote-setup-service';
 
 /** Exposes the protected `startApplication` and records the command the setup would run on the server. */
 class TestSetupService extends QaapRemoteSetupService {
@@ -22,14 +25,32 @@ class TestSetupService extends QaapRemoteSetupService {
     }
 }
 
+/** Records, in order, every call the setup makes to the server: the commands it runs, the files it uploads and the backend it starts. */
 class FakeConnection {
     remotePort = 0;
     command = '';
     args: string[] = [];
+    /** Every `exec` command, and every `copy`/`execPartial` in the order they happened. */
+    readonly events: string[] = [];
+    readonly commands: string[] = [];
+    readonly copies: Array<{ content: unknown; remotePath: string }> = [];
+    /** What `exec` prints; the setup looks for its OK marker in it. */
+    execStdout = 'QAAP_INSTALL_OK\n';
+    connectionCredentials: QaapRemoteConnectionCredentials | undefined;
     constructor(readonly stdout: string) { }
+    async exec(command: string): Promise<RemoteExecResult> {
+        this.commands.push(command);
+        this.events.push(`exec ${command}`);
+        return { stdout: this.execStdout, stderr: '' };
+    }
+    async copy(content: unknown, remotePath: string): Promise<void> {
+        this.copies.push({ content, remotePath });
+        this.events.push(`copy ${remotePath}`);
+    }
     async execPartial(command: string, tester: RemoteExecTester, args: string[]): Promise<RemoteExecResult> {
         this.command = command;
         this.args = args;
+        this.events.push('execPartial');
         const result = { stdout: this.stdout, stderr: this.stdout };
         // The real implementation resolves once the tester matches.
         tester(result.stdout, result.stderr);
@@ -65,7 +86,102 @@ describe('qaap remote setup service', () => {
         expect(connection.args).to.include('--remote');
         expect(connection.args).to.include('--remote-auto-shutdown');
         expect(connection.args[0]).to.equal('/home/u/.app-remote/lib/backend/main.js');
-        expect(connection.command).to.equal('cd "/home/u/.app-remote";PATH="/home/u/.app-remote/node-v22-linux-x64/bin:$PATH" QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 QAAP_REMOTE_BACKEND=1 /home/u/.app-remote/node-v22-linux-x64/bin/node');
+        expect(connection.command).to.match(new RegExp('^cd "/home/u/\\.app-remote";PATH="/home/u/\\.app-remote/node-v22-linux-x64/bin:\\$PATH" '
+            + 'QAAP_SKIP_AUTH=1 QAAP_DESKTOP=1 QAAP_REMOTE_BACKEND=1 QAAP_REMOTE_TOKEN_FILE="/home/u/\\.app-remote/\\.qaap-connection/qaap-remote-[0-9a-f]{16}" '
+            + '/home/u/\\.app-remote/node-v22-linux-x64/bin/node$'));
+    });
+
+    describe('connection token (the remote backend refuses requests without it)', () => {
+
+        const SECRET = /[0-9a-f]{64}/;
+
+        it('writes the token to a private file BEFORE the backend starts, and never puts it in a command line or the environment', async () => {
+            const connection = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+            await createService().start(connection, linux);
+
+            expect(connection.copies).to.have.length(1);
+            const credentials = QaapRemoteConnectionCredentials.parse((connection.copies[0].content as Buffer).toString('utf8'));
+            expect(credentials, 'the uploaded file holds valid credentials').to.not.equal(undefined);
+            expect(connection.connectionCredentials, 'kept on the connection, where the provider reads it').to.deep.equal(credentials);
+
+            // No command, argument or environment assignment contains the token (a command line is readable by every user of the server).
+            const everythingSent = [...connection.commands, connection.command, ...connection.args].join('\n');
+            expect(everythingSent).to.not.contain(credentials!.token);
+            expect(everythingSent).to.not.match(SECRET);
+            // It is a PATH that goes in the environment, and that file is where the backend finds the credentials.
+            const file = connection.copies[0].remotePath;
+            expect(file).to.equal(`/home/u/.app-remote/.qaap-connection/${credentials!.cookieName}`);
+            expect(connection.command).to.contain(`QAAP_REMOTE_TOKEN_FILE="${file}"`);
+        });
+
+        it('makes the folder private (0700, under umask 077) before the file goes in, and the file 0600 after, all before starting', async () => {
+            const connection = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+            await createService().start(connection, linux);
+
+            const copyAt = connection.events.findIndex(event => event.startsWith('copy '));
+            const folderAt = connection.events.findIndex(event => event.includes('umask 077') && event.includes('chmod 700 "/home/u/.app-remote/.qaap-connection"'));
+            const fileAt = connection.events.findIndex(event => event.includes('chmod 600 "/home/u/.app-remote/.qaap-connection/qaap-remote-'));
+            const startAt = connection.events.indexOf('execPartial');
+            expect(folderAt, 'the folder is made private').to.be.greaterThan(-1);
+            expect(folderAt).to.be.lessThan(copyAt);
+            expect(copyAt).to.be.lessThan(fileAt);
+            expect(fileAt).to.be.lessThan(startAt);
+        });
+
+        it('makes a new token for each connection, and keeps the same one when the same connection starts again', async () => {
+            const first = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+            const second = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+            const service = createService();
+            await service.start(first, linux);
+            await service.start(second, linux);
+            const tokens = [first, second].map(connection => QaapRemoteConnectionCredentials.parse((connection.copies[0].content as Buffer).toString('utf8'))!);
+            expect(tokens[0].token).to.not.equal(tokens[1].token);
+            expect(tokens[0].cookieName).to.not.equal(tokens[1].cookieName);
+            expect(tokens[0].token).to.match(SECRET);
+            await service.start(first, linux);
+            expect(QaapRemoteConnectionCredentials.parse((first.copies[1].content as Buffer).toString('utf8'))).to.deep.equal(tokens[0]);
+        });
+
+        it('does not start the backend when the private folder cannot be made', async () => {
+            const connection = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+            connection.execStdout = '';
+            let failure: Error | undefined;
+            try {
+                await createService().start(connection, linux);
+            } catch (error) {
+                failure = error as Error;
+            }
+            expect(failure?.message).to.contain('connection token');
+            expect(connection.events).to.not.include('execPartial');
+            expect(connection.copies).to.deep.equal([]);
+        });
+
+        it('removes the file when the backend does not start (it never read it)', async () => {
+            const connection = new FakeConnection('Theia app listening on http://0.0.0.0:41234.\n');
+            try {
+                await createService().start(connection, linux);
+            } catch {
+                // expected
+            }
+            expect(connection.commands[connection.commands.length - 1]).to.match(/^rm -f "\/home\/u\/\.app-remote\/\.qaap-connection\/qaap-remote-[0-9a-f]{16}"$/);
+        });
+
+        it('refuses a Windows server: nothing is started without the token', async () => {
+            const connection = new FakeConnection('Theia app listening on http://127.0.0.1:41234.\n');
+            let failure: Error | undefined;
+            try {
+                await createService().start(connection, { os: OS.Type.Windows, arch: 'x64' });
+            } catch (error) {
+                failure = error as Error;
+            }
+            expect(failure?.message).to.equal(QAAP_WINDOWS_SERVER_UNSUPPORTED);
+            expect(connection.events).to.deep.equal([]);
+        });
+
+        it('leaves the token file out of the prefix on Windows and without a path', () => {
+            expect(qaapRemoteBackendEnvPrefix({ os: OS.Type.Windows, arch: 'x64' }, undefined, '/x')).to.equal('');
+            expect(qaapRemoteBackendEnvPrefix(linux)).to.not.contain('QAAP_REMOTE_TOKEN_FILE');
+        });
     });
 
     it('starts the remote backend in the single-user desktop mode, so the remote window has no GitHub sign-in gate', async () => {
