@@ -45,6 +45,7 @@ import {
     QaapGithubAuthGuard,
     type QaapGithubAuthContext,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
+import { QaapRawWebSocketUpgradeGate } from '@theia/qaap-shared-core/lib/node/qaap-raw-websocket-upgrade-gate';
 import {
     QAAP_REPOSITORY_CLONE_UNAVAILABLE_CODE,
     QaapMissingCloneRecovery,
@@ -59,7 +60,9 @@ import {
     resolveQaapHarnessBaseId,
 } from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
 import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
-import { checkQaapHarnessBinaryPath, checkQaapHarnessHomeDir, isQaapHarnessLaunchOverrideRuntime } from './qaap-harness-launch-overrides';
+import {
+    checkQaapHarnessBinaryPath, checkQaapHarnessHomeDir, isQaapHarnessEnvSecretRuntime, isQaapHarnessLaunchOverrideRuntime, isQaapRemoteBackendRuntime
+} from './qaap-harness-launch-overrides';
 import type { QaapAgentTask, QaapAgentTaskCwdGroup } from '../common/qaap-agent-task';
 import { QAAP_CONTAINER_CWD_ERROR } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
@@ -189,6 +192,10 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
+
+    /** Theia's WebSocket validators for this endpoint's raw upgrade listener (see {@link QaapRawWebSocketUpgradeGate}). */
+    @inject(QaapRawWebSocketUpgradeGate)
+    protected readonly upgradeGate: QaapRawWebSocketUpgradeGate;
 
     @inject(QaapBillingStore) @optional()
     protected readonly billingStore: QaapBillingStore | undefined;
@@ -442,8 +449,14 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             try {
                 const pathname = new URL(request.url ?? '', `http://${request.headers.host}`).pathname;
                 if (pathname === WS_PATH) {
-                    wss.handleUpgrade(request, socket as import('net').Socket, head, client => {
-                        wss.emit('connection', client, request);
+                    // Theia's WebSocket validators first (Electron token and origin, the SSH server's connection cookie, the hosted sign-in):
+                    // `auth.authenticate` below answers `skip` in the single-user desktop mode, so alone it admits any local caller.
+                    void this.upgradeGate.admit(request, socket).then(allowed => {
+                        if (allowed && !socket.destroyed) {
+                            wss.handleUpgrade(request, socket as import('net').Socket, head, client => {
+                                wss.emit('connection', client, request);
+                            });
+                        }
                     });
                 }
             } catch {
@@ -674,7 +687,17 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         if (!ctx) {
             return undefined;
         }
-        if (!isQaapHarnessLaunchOverrideRuntime() || !this.harnessEnvSecrets) {
+        if (isQaapHarnessLaunchOverrideRuntime() && isQaapRemoteBackendRuntime()) {
+            res.status(404).json({
+                error: nls.localize(
+                    'qaap/agentTasks/harnessEnvNotOnSshServer',
+                    'Harness variables are not saved on an SSH server: they would be stored unencrypted in its home directory. '
+                    + 'Set them in the server\'s own environment instead.',
+                ),
+            });
+            return undefined;
+        }
+        if (!isQaapHarnessEnvSecretRuntime() || !this.harnessEnvSecrets) {
             res.status(404).json({ error: 'Harness variables are only available in the desktop app.' });
             return undefined;
         }

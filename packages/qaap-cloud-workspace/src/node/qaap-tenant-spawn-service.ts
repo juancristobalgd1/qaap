@@ -39,6 +39,7 @@ import { QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP } from './
 import { QAAP_TENANT_BACKEND_HOME, QaapTenantPersistentHome, type QaapTenantPersistentHomeAccessGrant, type QaapTenantPersistentHomeOwner } from './qaap-tenant-persistent-home';
 import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTrustedSystemExecutable } from './qaap-trusted-executable';
 import { childProcessEnv } from './qaap-child-process-env';
+import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 
 /** How the spawned process's stdio streams are wired. */
 export type QaapSpawnStdio = ('pipe' | 'ignore')[];
@@ -354,6 +355,13 @@ export class QaapTenantSpawnService {
         // split the argv at `--reuid` and fail with "exec: --reuid: not found". The container's
         // Memory/NanoCpus/PidsLimit boundary is the resource boundary for this mode.
         const tenantBackendMode = /^(1|true)$/i.test(process.env.QAAP_TENANT_BACKEND_MODE?.trim() ?? '');
+        // The desktop app's backend (`QAAP_DESKTOP=1`), also when it runs on the user's own server over SSH, works on
+        // the user's machine for the user alone, as it does on macOS where nothing is wrapped. Without systemd-run the
+        // fallback is `ulimit -v`, an address-space cap that native CLIs (Copilot's jemalloc, Bun, Go) exceed just by
+        // reserving memory: Copilot aborted at sign-in, and every terminal of the server was capped at 2 GB.
+        if (isQaapDesktopRuntime(process.env)) {
+            return false;
+        }
         return this.isLinuxResourceLimitPlatform() && !this.isContainerIsolationEnabled() && !tenantBackendMode;
     }
 

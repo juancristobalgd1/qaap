@@ -5,6 +5,8 @@
 
 import { expect } from 'chai';
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { QAAP_OPENCODE_GATE_PROBE } from './qaap-tool-gate-opencode-probe';
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
@@ -134,6 +136,23 @@ describe('qaap-tool-gate-opencode-adapter', () => {
             expect(resolveOpencodeArmTimeoutMs({})).to.equal(20_000);
             expect(resolveOpencodeArmTimeoutMs({ QAAP_GATE_ARM_TIMEOUT_SEC: '5' })).to.equal(5000);
             expect(resolveOpencodeArmTimeoutMs({ QAAP_GATE_ARM_TIMEOUT_SEC: 'x' })).to.equal(20_000);
+        });
+
+        it('waits 3 minutes while OpenCode has not installed its plugin support yet (its first run on a machine)', () => {
+            const home = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-opencode-home-'));
+            try {
+                // Fresh machine: no `@opencode-ai/plugin` in the config folder, OpenCode installs it before loading plugins.
+                expect(resolveOpencodeArmTimeoutMs({ HOME: home })).to.equal(180_000);
+                const plugin = path.join(home, '.config', 'opencode', 'node_modules', '@opencode-ai', 'plugin');
+                fs.mkdirSync(plugin, { recursive: true });
+                fs.writeFileSync(path.join(plugin, 'package.json'), '{}');
+                expect(resolveOpencodeArmTimeoutMs({ HOME: home })).to.equal(20_000);
+                // XDG_CONFIG_HOME wins over HOME, and the explicit setting wins over both.
+                expect(resolveOpencodeArmTimeoutMs({ HOME: home, XDG_CONFIG_HOME: path.join(home, 'other') })).to.equal(180_000);
+                expect(resolveOpencodeArmTimeoutMs({ HOME: home, XDG_CONFIG_HOME: path.join(home, 'other'), QAAP_GATE_ARM_TIMEOUT_SEC: '7' })).to.equal(7000);
+            } finally {
+                fs.rmSync(home, { recursive: true, force: true });
+            }
         });
     });
 

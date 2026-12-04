@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { QAAP_GIT_REVIEW_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { MobileProjectsStickyComposerWorkspaceUi, type MobileProjectsStickyComposerWorkspaceHost } from './mobile-projects-sticky-composer-workspace-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -147,6 +148,43 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         const desktopHost = createHost(projects, { desktop: true });
         new MobileProjectsStickyComposerWorkspaceUi(desktopHost).openComposerWorkspaceProjectSheet(projects[0]);
         expect(readLabels().slice(0, 3)).to.deep.equal(['New local project', 'Open local project', 'New GitHub repository']);
+    });
+
+    describe('actions other packages register (Open SSH server…)', () => {
+        const readActionLabels = (): Array<string | undefined> =>
+            [...document.body.querySelectorAll<HTMLElement>('.theia-mod-action .theia-mobile-sticky-composer-sheet-option-label')]
+                .map(label => label.textContent?.trim());
+
+        it('shows nothing extra when none is registered (the browser app)', () => {
+            const projects = [project('current', 'Current', true)];
+            new MobileProjectsStickyComposerWorkspaceUi(createHost(projects)).openComposerWorkspaceProjectSheet(projects[0]);
+            expect(readActionLabels()).to.deep.equal(['New local project', 'New GitHub repository', 'Add repository']);
+        });
+
+        it('lists a registered action last in Add, with its icon, and runs it after closing the menu', async () => {
+            const projects = [project('current', 'Current', true)];
+            const calls: string[] = [];
+            const registration = qaapAddProjectActions.register({
+                id: 'test.ssh',
+                label: 'Open SSH server…',
+                iconClass: 'codicon-remote',
+                run: () => { calls.push('run'); }
+            });
+            try {
+                const host = createHost(projects);
+                (host.stickyComposerSheetsUi as unknown as { closeStickyComposerSheets: () => void }).closeStickyComposerSheets = () => { calls.push('close'); };
+                new MobileProjectsStickyComposerWorkspaceUi(host).openComposerWorkspaceProjectSheet(projects[0]);
+                expect(readActionLabels()).to.deep.equal(['New local project', 'New GitHub repository', 'Add repository', 'Open SSH server…']);
+                const entry = [...document.body.querySelectorAll<HTMLElement>('.theia-mod-action')].find(option => option.textContent?.includes('Open SSH server…'));
+                expect(entry?.querySelector('.codicon-remote')).to.not.equal(null);
+                calls.length = 0;
+                entry!.click();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(calls).to.deep.equal(['close', 'run']);
+            } finally {
+                registration.dispose();
+            }
+        });
     });
 
     it('opens the project menu as a top popover when anchored to the Work Hub header control', () => {

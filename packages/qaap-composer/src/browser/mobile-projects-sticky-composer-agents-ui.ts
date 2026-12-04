@@ -18,6 +18,8 @@ import {
     readStoredAgent,
     readStoredAgentModel,
     reconcileStickyComposerAgent,
+    isListedUnavailableAgent,
+    type QaapReconcileAgentOptions,
     listQaapComposerPickerAgents,
     SHELL_AGENT_ID,
     THEIA_CODER_AGENT_ID,
@@ -167,12 +169,13 @@ export class MobileProjectsStickyComposerAgentsUi {
         if (current?.trim().replace(/^@/, '').toLowerCase() === SHELL_AGENT_ID) {
             return SHELL_AGENT_ID;
         }
-        const selectable = this.filterSelectableComposerAgents(this.host.stickyComposerBackendAgents);
+        // The catalog is passed whole: an explicit pick of a listed-but-unavailable harness is kept (Connect is offered).
         const resolved = this.reconcileStickyComposerPinnedAgent(
             current,
-            selectable,
+            this.host.stickyComposerBackendAgents,
             undefined,
             cwd,
+            { keepUnavailableCurrent: true },
         );
         // The hosted composer advertises @shell while the tenant agent catalog is warming.
         // Keep that fallback actionable: an empty id makes submit wait for the catalog and
@@ -337,6 +340,7 @@ export class MobileProjectsStickyComposerAgentsUi {
         agents: readonly QaapAgentTaskAgentOption[],
         defaultAgent: string | undefined,
         cwd: string | undefined,
+        options?: QaapReconcileAgentOptions,
     ): string | undefined {
         return reconcileStickyComposerAgent(
             current,
@@ -344,6 +348,7 @@ export class MobileProjectsStickyComposerAgentsUi {
             defaultAgent,
             cwd,
             !!this.getOfferableCoderAgent(),
+            options,
         );
     }
     filterSelectableComposerAgents(
@@ -401,23 +406,31 @@ export class MobileProjectsStickyComposerAgentsUi {
             this.host.stickyComposerQaiqModels = snapshot.qaiqModels;
             const resolved = this.reconcileStickyComposerPinnedAgent(
                 this.host.stickyComposerPinnedAgentId ?? readStoredAgent(cwd),
-                filteredAgents,
+                pickerAgents,
                 snapshot.defaultAgent,
                 cwd,
+                { keepUnavailableCurrent: true },
             );
+            // A kept unavailable pick is never traded for a harness with a model: it stays until Connect completes.
+            const keptUnavailable = isListedUnavailableAgent(resolved, pickerAgents);
             const agentChanged = this.host.stickyComposerPinnedAgentId !== resolved;
             this.host.stickyComposerPinnedAgentId = resolved;
             const hadModel = resolved
                 ? !!readStoredAgentModel(cwd, resolved)
                     || (this.host.stickyComposerPinnedAgentId === resolved && !!this.host.stickyComposerAgentModel)
                 : false;
-            const selection = await this.ensureStickyComposerAgentSelection(
-                resolved,
-                filteredAgents,
-                cwd,
-                snapshot.qaiqModels,
-            );
-            this.host.stickyComposerAgentModel = selection?.model;
+            const selection = keptUnavailable
+                ? undefined
+                : await this.ensureStickyComposerAgentSelection(
+                    resolved,
+                    filteredAgents,
+                    cwd,
+                    snapshot.qaiqModels,
+                );
+            // The model always belongs to the harness the chip shows.
+            this.host.stickyComposerAgentModel = keptUnavailable && resolved
+                ? readStoredAgentModel(cwd, resolved)
+                : selection?.model;
             let modelAgentChanged = false;
             if (selection && selection.agentId !== resolved) {
                 writeStoredAgent(cwd, selection.agentId);
@@ -481,7 +494,14 @@ export class MobileProjectsStickyComposerAgentsUi {
             candidate => candidate.id.trim().toLowerCase() === normalizedAgentId,
         );
         // `available: true` while signed out means the plan runs it hosted (Codex on Pro/Team): no cue.
-        return agent?.session === 'signed-out' && agent.available !== true;
+        if (!agent) {
+            return false;
+        }
+        // A listed placeholder (CLI not installed on this backend) is not connected either, once the catalog proves the
+        // backend answered (some other harness is available).
+        const undetected = agent.available === false && agent.session === undefined
+            && this.host.stickyComposerBackendAgents.some(candidate => candidate.available !== false);
+        return undetected || (agent.session === 'signed-out' && agent.available !== true);
     }
 
     /**

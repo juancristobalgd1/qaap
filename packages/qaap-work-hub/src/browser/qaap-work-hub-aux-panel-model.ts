@@ -61,6 +61,8 @@ export interface QaapWorkHubAuxPanelSnapshot {
 }
 
 export const QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY = 'qaap.workHub.auxPanel';
+/** What the panel of an SSH server window opens with the first time (the last view is the active one). */
+export const QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS: readonly QaapWorkHubAuxPanelTabKind[] = ['files', 'terminal'];
 export const QAAP_WORK_HUB_AUX_PANEL_DEFAULT_WIDTH = 480;
 export const QAAP_WORK_HUB_AUX_PANEL_MIN_WIDTH = 320;
 /** The chat column never shrinks below this while the panel is docked (not maximized). */
@@ -270,14 +272,28 @@ export class QaapWorkHubAuxPanelModel {
         }
     }
 
-    load(storage: QaapWorkHubAuxPanelStorage | undefined): void {
+    /**
+     * Restores the snapshot of this browser tab. `firstOpenViews` are the views a tab that has no snapshot yet
+     * opens with: the panel starts open on them and the last one is the active tab (the SSH window starts with
+     * Files and Terminal, on the Terminal). A snapshot, even one saying the panel is closed, wins over them, so
+     * closing the panel is remembered across reloads.
+     */
+    load(storage: QaapWorkHubAuxPanelStorage | undefined, firstOpenViews: readonly QaapWorkHubAuxPanelTabKind[] = []): void {
+        let stored = false;
         try {
             const raw = storage?.getItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY);
             if (raw) {
+                stored = true;
                 this.restore(JSON.parse(raw));
             }
         } catch {
             /* corrupt entry: keep defaults */
+        }
+        if (!stored && firstOpenViews.length > 0) {
+            this.open = true;
+            for (const kind of firstOpenViews) {
+                this.openView(kind);
+            }
         }
     }
 

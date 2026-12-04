@@ -8,6 +8,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { QuickInputService, QuickPickItem, QuickPickSeparator } from '@theia/core';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
 import { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
 
 interface QaapProjectSwitcherPick extends QuickPickItem {
@@ -95,6 +96,14 @@ export class QaapProjectSwitcherService {
                     await this.projectsService.createGithubProject();
                 },
             },
+            // Entries other packages add (the desktop app's "Open SSH server…"); none in the browser app.
+            ...qaapAddProjectActions.getActions().map(action => ({
+                label: action.label,
+                description: action.description,
+                iconClasses: ['codicon', action.iconClass],
+                alwaysShow: true,
+                run: async () => action.run(),
+            } satisfies QaapProjectSwitcherPick)),
         ];
         if (projects.length > 0) {
             items.push(

@@ -228,6 +228,64 @@ describe('mobile-projects-sticky-composer-model-picker-ui', () => {
         expect(picked).to.deep.equal([{ agentId: 'codex', modelId: 'gpt-5-6-sol' }]);
     });
 
+    describe('a harness the backend lists but cannot run (CLI not installed)', () => {
+        const freeModel = { provider: 'openai' as const, vendor: 'deepseek', modelId: 'deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash Free' };
+        const ctx = {
+            resolveModelsForAgentPickerSafe: async (agentId: string) => ({
+                models: agentId === 'opencode' ? [freeModel] : [],
+                loadFailed: false,
+            }),
+        };
+        const pickFirstOpenCodeModel = async (agents: Array<{ id: string; label: string; available: boolean; session?: 'signed-in' | 'signed-out' }>): Promise<{
+            picked: Array<{ agentId: string; modelId?: string }>;
+            logins: string[];
+        }> => {
+            const picked: Array<{ agentId: string; modelId?: string }> = [];
+            const logins: string[] = [];
+            await renderStickyComposerModelPicker(ctx, chrome, {
+                cwd: undefined,
+                agents,
+                selectedAgentId: 'claude',
+                project: undefined,
+                isMobile: false,
+                onSelectAgent: (agentId, model) => { picked.push({ agentId, modelId: model?.modelId }); },
+                onProactiveLogin: agentId => { logins.push(agentId); },
+                approval: 'approve-for-me',
+                onSelectApproval: () => undefined,
+                onRefresh: () => undefined,
+            });
+            Array.from(chrome.list.querySelectorAll<HTMLButtonElement>('.qaap-model-picker-rail-item'))
+                .find(button => button.title === 'OpenCode')?.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            chrome.list.querySelector<HTMLButtonElement>('.qaap-model-picker-row')?.click();
+            return { picked, logins };
+        };
+
+        it('keeps the pick and starts the Connect flow for a free model of an undetected harness', async () => {
+            const { picked, logins } = await pickFirstOpenCodeModel([
+                { id: 'claude', label: 'Claude Code', available: true },
+                { id: 'opencode', label: 'OpenCode', available: false },
+            ]);
+            expect(picked).to.deep.equal([{ agentId: 'opencode', modelId: 'deepseek-v4.1-flash-free' }]);
+            expect(logins).to.deep.equal(['opencode']);
+        });
+
+        it('does not start Connect for a detected harness (it answered a session) or an available one', async () => {
+            const detected = await pickFirstOpenCodeModel([
+                { id: 'claude', label: 'Claude Code', available: true },
+                { id: 'opencode', label: 'OpenCode', available: false, session: 'signed-out' },
+            ]);
+            expect(detected.picked).to.have.length(1);
+            expect(detected.logins).to.deep.equal([]);
+            const available = await pickFirstOpenCodeModel([
+                { id: 'claude', label: 'Claude Code', available: true },
+                { id: 'opencode', label: 'OpenCode', available: true },
+            ]);
+            expect(available.picked).to.have.length(1);
+            expect(available.logins).to.deep.equal([]);
+        });
+    });
+
     describe('asks harnesses for their models on demand', () => {
         const agents = [
             { id: 'pi', label: 'Pi', available: true },

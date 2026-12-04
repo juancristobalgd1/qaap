@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { isQaapNewProjectDialogOpen } from '@theia/qaap-shared-core/lib/browser/qaap-new-project-dialog';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { nls } from '@theia/core/lib/common/nls';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
@@ -270,6 +271,21 @@ export class MobileOpenRepositoryDialog {
                 nls.localize('theia/qaap-work-hub/openLocalProject', 'Open local project');
             openLocalButton.addEventListener('click', () => { void this.onOpenLocal(); });
             this.footer.append(openLocalButton);
+        }
+        // Entries other packages add (the desktop app's "Open SSH server…"); none in the browser app.
+        for (const action of qaapAddProjectActions.getActions()) {
+            const actionButton = document.createElement('button');
+            actionButton.type = 'button';
+            actionButton.className = 'theia-mobile-open-repo-create';
+            const actionIcon = document.createElement('span');
+            actionIcon.className = `codicon ${action.iconClass}`;
+            actionIcon.setAttribute('aria-hidden', 'true');
+            actionButton.append(actionIcon, ` ${action.label}`);
+            actionButton.addEventListener('click', () => {
+                this.hide();
+                void Promise.resolve().then(() => action.run()).catch(error => console.error(`Project action '${action.id}' failed`, error));
+            });
+            this.footer.append(actionButton);
         }
         this.repositoriesPanel.append(this.footer);
 

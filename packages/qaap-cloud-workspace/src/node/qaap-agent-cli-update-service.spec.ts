@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, readlinkSync } from 'node:fs';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
@@ -16,7 +19,10 @@ import {
     isInPlaceCliUpdateAllowed,
     QaapAgentCliUpdateService,
     QAAP_ALLOW_IN_PLACE_CLI_UPDATE,
+    QAAP_ANTIGRAVITY_CLI_RELEASE,
     TRACKED_AGENT_CLIS,
+    type QaapAgentCliReleaseArchive,
+    type QaapReleaseArchivePlatform,
 } from './qaap-agent-cli-update-service';
 import { resolveAgentCliPrefix, resolveAgentCliPrefixBinDirectory } from './qaap-agent-cli-prefix';
 
@@ -622,5 +628,169 @@ describe('Dockerfile tracked agent CLI coverage', () => {
         expect(dockerfile).to.include('&& copilot --version');
         expect(runtimeSmoke).to.include("'copilot'");
         expect(runtimeSmoke).to.include("spawnSync('copilot', ['--version']");
+    });
+});
+
+describe('Antigravity release-archive install', () => {
+    const uid = process.getuid?.() ?? 1000;
+    let root: string;
+    let archive: Buffer;
+    let release: QaapAgentCliReleaseArchive;
+    const savedEnv = { ...process.env };
+
+    class ReleaseProbe extends NpmUpdateResultProbe {
+        platform: QaapReleaseArchivePlatform | undefined = 'linux-x64';
+        fetched: string[] = [];
+        served: Buffer = Buffer.alloc(0);
+        failFetch = false;
+
+        protected override backendUid(): number | undefined {
+            return uid;
+        }
+
+        protected override currentReleasePlatform(): QaapReleaseArchivePlatform | undefined {
+            return this.platform;
+        }
+
+        protected override releaseArchiveOf(): QaapAgentCliReleaseArchive | undefined {
+            return release;
+        }
+
+        protected override async fetchReleaseArchive(url: string): Promise<Buffer> {
+            this.fetched.push(url);
+            if (this.failFetch) {
+                throw new Error('boom');
+            }
+            return this.served;
+        }
+    }
+
+    const sha512 = (bytes: Buffer): string => createHash('sha512').update(bytes).digest('hex');
+
+    beforeEach(() => {
+        delete process.env.QAAP_AGENT_UID;
+        process.env.NODE_ENV = 'test';
+        root = mkdtempSync(join(tmpdir(), 'qaap-agy-'));
+        const content = join(root, 'content');
+        mkdirSync(content);
+        writeFileSync(join(content, 'antigravity'), '#!/bin/sh\necho "agy 1.5.9"\n');
+        chmodSync(join(content, 'antigravity'), 0o644);
+        execFileSync('tar', ['-czf', join(root, 'agy.tar.gz'), '-C', content, 'antigravity']);
+        archive = readFileSync(join(root, 'agy.tar.gz'));
+        release = {
+            version: '9.9.9',
+            member: 'antigravity',
+            assets: { 'linux-x64': { url: 'https://example.invalid/agy.tar.gz', sha512: sha512(archive) } },
+        };
+    });
+
+    afterEach(() => {
+        // Restore key by key: assigning a new object to `process.env` detaches it from the real environment, and later
+        // specs that set `process.env.TMPDIR` would no longer change what `os.tmpdir()` reads.
+        for (const key of Object.keys(process.env)) {
+            if (!(key in savedEnv)) {
+                delete process.env[key];
+            }
+        }
+        Object.assign(process.env, savedEnv);
+        rmSync(root, { recursive: true, force: true });
+    });
+
+    function target(): QaapAgentCliInstallTarget {
+        const home = join(root, 'home');
+        mkdirSync(home, { recursive: true });
+        return { home, prefix: join(home, '.qaap', 'cli'), uid };
+    }
+
+    it('downloads, verifies, extracts the member and links <prefix>/bin/agy', async () => {
+        const service = new ReleaseProbe();
+        service.served = archive;
+        const t = target();
+        const result = await service.installUpdate('antigravity', t, { userKey: 'u' });
+        expect(result.ok, result.message).to.equal(true);
+        expect(service.fetched).to.deep.equal(['https://example.invalid/agy.tar.gz']);
+        const binary = join(t.prefix!, 'lib', 'qaap-release', 'antigravity-cli-9.9.9', 'antigravity');
+        expect(statSync(binary).mode & 0o777).to.equal(0o755);
+        const link = join(resolveAgentCliPrefixBinDirectory(t.prefix!), 'agy');
+        expect(lstatSync(link).isSymbolicLink()).to.equal(true);
+        expect(readlinkSync(link)).to.equal(binary);
+        expect(readFileSync(link, 'utf8')).to.include('agy 1.5.9');
+        expect(execFileSync(link, ['--version']).toString()).to.include('agy 1.5.9');
+        // Nothing staged is left behind.
+        const leftovers = require('node:fs').readdirSync(join(t.prefix!, 'lib', 'qaap-release')) as string[];
+        expect(leftovers).to.deep.equal(['antigravity-cli-9.9.9']);
+    });
+
+    it('is idempotent for the same version', async () => {
+        const service = new ReleaseProbe();
+        service.served = archive;
+        const t = target();
+        expect((await service.installUpdate('antigravity', t, { userKey: 'a' })).ok).to.equal(true);
+        const second = await service.installUpdate('antigravity', t, { userKey: 'b' });
+        expect(second.ok, second.message).to.equal(true);
+        const link = join(resolveAgentCliPrefixBinDirectory(t.prefix!), 'agy');
+        expect(execFileSync(link, ['--version']).toString()).to.include('agy 1.5.9');
+        const binDir = require('node:fs').readdirSync(resolveAgentCliPrefixBinDirectory(t.prefix!)) as string[];
+        expect(binDir).to.deep.equal(['agy']);
+    });
+
+    it('refuses a checksum mismatch and leaves nothing installed', async () => {
+        const service = new ReleaseProbe();
+        service.served = Buffer.concat([archive, Buffer.from('tampered')]);
+        const t = target();
+        const result = await service.installUpdate('antigravity', t, { userKey: 'u' });
+        expect(result.ok).to.equal(false);
+        expect(result.reason).to.equal('failed');
+        expect(result.message).to.match(/integrity check/);
+        expect(result.message).not.to.include(release.assets['linux-x64']!.sha512);
+        expect(existsSync(join(t.prefix!, 'lib', 'qaap-release'))).to.equal(false);
+        expect(existsSync(join(resolveAgentCliPrefixBinDirectory(t.prefix!), 'agy'))).to.equal(false);
+    });
+
+    it('reports a download failure without installing', async () => {
+        const service = new ReleaseProbe();
+        service.failFetch = true;
+        const t = target();
+        const result = await service.installUpdate('antigravity', t, { userKey: 'u' });
+        expect(result.ok).to.equal(false);
+        expect(result.reason).to.equal('failed');
+        expect(existsSync(join(t.prefix!, 'lib'))).to.equal(false);
+    });
+
+    it('refuses on a platform without a build, with self-install or hosted wording', async () => {
+        const service = new ReleaseProbe();
+        service.platform = undefined;
+        const result = await service.installUpdate('antigravity', target(), { userKey: 'u' });
+        expect(result.ok).to.equal(false);
+        expect(result.reason).to.equal('refused');
+        expect(result.message).to.match(/Install it yourself/);
+        expect(service.fetched).to.deep.equal([]);
+        expect(service.hasInstallablePackage('antigravity')).to.equal(false);
+        process.env.NODE_ENV = 'production';
+        const hosted = await service.installUpdate('antigravity', target(), { userKey: 'u' });
+        expect(hosted.message).to.match(/Ask your administrator/);
+    });
+
+    it('offers the install only where an asset exists, and only over https', () => {
+        const service = new ReleaseProbe();
+        expect(service.hasInstallablePackage('antigravity')).to.equal(true);
+        expect(service['isAllowedReleaseUrl']('https://x.example/a.tgz')).to.equal(true);
+        expect(service['isAllowedReleaseUrl']('http://x.example/a.tgz')).to.equal(false);
+        expect(service['isAllowedReleaseUrl']('file:///etc/passwd')).to.equal(false);
+    });
+});
+
+describe('Antigravity release pins match the Dockerfile', () => {
+    it('keeps AGY_CLI_* ARGs and the TS pins identical', () => {
+        const dockerfile = readFileSync(resolve(__dirname, '../../../..', 'Dockerfile'), 'utf8');
+        const arg = (name: string): string | undefined => dockerfile.match(new RegExp(`^ARG ${name}=(\\S+)$`, 'm'))?.[1];
+        const release = QAAP_ANTIGRAVITY_CLI_RELEASE;
+        expect(arg('AGY_CLI_VERSION')).to.equal(release.version);
+        expect(arg('AGY_CLI_URL_AMD64')).to.equal(release.assets['linux-x64']?.url);
+        expect(arg('AGY_CLI_SHA512_AMD64')).to.equal(release.assets['linux-x64']?.sha512);
+        expect(arg('AGY_CLI_URL_ARM64')).to.equal(release.assets['linux-arm64']?.url);
+        expect(arg('AGY_CLI_SHA512_ARM64')).to.equal(release.assets['linux-arm64']?.sha512);
+        expect(TRACKED_AGENT_CLIS.find(cli => cli.id === 'antigravity')?.releaseArchive).to.equal(release);
+        expect(TRACKED_AGENT_CLIS.find(cli => cli.id === 'antigravity')?.expectedVersionEnv).to.equal('AGY_CLI_VERSION');
     });
 });

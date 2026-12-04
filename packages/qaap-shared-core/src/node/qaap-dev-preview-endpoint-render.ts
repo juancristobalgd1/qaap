@@ -52,13 +52,25 @@ export const QAAP_SHELL_CONTENT_SECURITY_POLICY = [
 ].join('; ');
 
 /**
+ * Extra `connect-src` sources of a desktop REMOTE backend (`QAAP_REMOTE_BACKEND=1`, set only by the desktop app when
+ * it starts Qaap on an SSH server). The remote window also talks to the desktop app's own local backend
+ * (`http://localhost:<localPort>`, Theia's local-only services such as user storage), and socket.io opens that
+ * channel with HTTP polling: without these the window hangs in the `init` state. Never added for a hosted backend.
+ */
+export const QAAP_REMOTE_BACKEND_CONNECT_SOURCES = 'http://localhost:* http://127.0.0.1:*';
+
+/**
  * Resolves the shell CSP. `QAAP_CSP=off` restores the minimal anti-frame policy only; any other
  * non-empty value replaces the default verbatim, with `frame-ancestors 'none'` appended when absent.
  */
 export function resolveQaapShellContentSecurityPolicy(env: NodeJS.ProcessEnv = process.env): string {
     const override = env.QAAP_CSP?.trim() ?? '';
     if (override === '') {
-        return QAAP_SHELL_CONTENT_SECURITY_POLICY;
+        return env.QAAP_REMOTE_BACKEND === '1'
+            ? QAAP_SHELL_CONTENT_SECURITY_POLICY.replace(
+                "connect-src 'self' data: blob: ws: wss: https:",
+                `connect-src 'self' data: blob: ws: wss: https: ${QAAP_REMOTE_BACKEND_CONNECT_SOURCES}`)
+            : QAAP_SHELL_CONTENT_SECURITY_POLICY;
     }
     if (override.toLowerCase() === 'off') {
         return "frame-ancestors 'none'";

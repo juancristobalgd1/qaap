@@ -181,8 +181,19 @@ export class QaapAiChatMobileContribution extends AIChatContribution implements 
             // the widget without revealing it. The Work Hub landing is the only mobile surface.
             return this.widget;
         }
+        if (this.isWorkHubSurfaceShown() && !this.tryGetWidget()?.isVisible) {
+            // On the desktop Work Hub the chat IS the surface: Theia's toggle (Ctrl+Cmd+I) opened a second Work Hub in
+            // the right panel, full width over the real one, with its compact header under the traffic lights and
+            // above the dialogs. Opening is a no-op there; an already open panel can still be closed with it.
+            return this.widget;
+        }
         const result = await super.toggleView();
         this.scheduleMobileAiChatFullWidthUpdate();
         return result;
+    }
+
+    /** The Work Hub surface itself is on screen (not the copy the chat view hosts in the IDE). */
+    protected isWorkHubSurfaceShown(): boolean {
+        return !!document.querySelector('.theia-mobile-projects.theia-mod-visible:not(.qaap-work-hub-chat-view-panel)');
     }
 }

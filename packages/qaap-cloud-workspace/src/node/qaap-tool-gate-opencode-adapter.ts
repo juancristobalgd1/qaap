@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as fs from 'fs';
+import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { QAAP_OPENCODE_GATE_PROBE } from './qaap-tool-gate-opencode-probe';
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
@@ -89,9 +91,34 @@ export function opencodeGatePluginSeeded(env: NodeJS.ProcessEnv): boolean {
 }
 
 /** Seconds the plugin gets to report in before the spawn (`QAAP_GATE_ARM_TIMEOUT_SEC`, default 20). */
-export function resolveOpencodeArmTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+export function resolveOpencodeArmTimeoutMs(env: NodeJS.ProcessEnv = process.env, pluginSupportInstalled: (env: NodeJS.ProcessEnv) => boolean = isOpencodePluginSupportInstalled): number {
     const seconds = Number(env.QAAP_GATE_ARM_TIMEOUT_SEC);
-    return (seconds > 0 ? seconds : 20) * 1000;
+    if (seconds > 0) {
+        return seconds * 1000;
+    }
+    // On its first run with a plugin configured, OpenCode npm-installs its plugin support into its config folder before
+    // it loads any plugin. On a fresh machine that takes longer than 20 s: the run was cancelled mid-install, the install
+    // never finished, and every later run started it again (OpenCode over SSH never worked). Give that first run time.
+    return (pluginSupportInstalled(env) ? 20 : OPENCODE_FIRST_RUN_ARM_TIMEOUT_SEC) * 1000;
+}
+
+/** Deadline for the plugin to arm while OpenCode still has to install its plugin support (first run on this machine). */
+const OPENCODE_FIRST_RUN_ARM_TIMEOUT_SEC = 180;
+
+/**
+ * Whether OpenCode already installed `@opencode-ai/plugin` in the config folder the run will use
+ * (`$XDG_CONFIG_HOME/opencode`, else `$HOME/.config/opencode`). When unknown, it counts as installed (the short deadline).
+ */
+export function isOpencodePluginSupportInstalled(env: NodeJS.ProcessEnv): boolean {
+    const configHome = env.XDG_CONFIG_HOME?.trim() || (env.HOME?.trim() ? path.join(env.HOME.trim(), '.config') : undefined);
+    if (!configHome) {
+        return true;
+    }
+    try {
+        return fs.existsSync(path.join(configHome, 'opencode', 'node_modules', '@opencode-ai', 'plugin', 'package.json'));
+    } catch {
+        return true;
+    }
 }
 
 /**

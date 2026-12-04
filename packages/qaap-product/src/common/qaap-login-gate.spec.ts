@@ -58,6 +58,39 @@ describe('Qaap login gate', () => {
         expect(run.document.documentElement.classList.contains('theia-mobile-workhub-boot')).to.equal(true);
     });
 
+    describe('bundle load watchdog', () => {
+        let bundleClock: InstalledClock | undefined;
+
+        afterEach(() => {
+            bundleClock?.uninstall();
+            bundleClock = undefined;
+        });
+
+        function startWithClock(url: string): LoginGateRun {
+            return start(
+                pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,
+                url,
+                { beforeRun: window => { bundleClock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] }); } },
+            );
+        }
+
+        it('reports a bundle that has not loaded after 30 s', async () => {
+            const run = startWithClock('http://localhost:3000/');
+            await run.bundleAppended;
+            bundleClock!.tick(31_000);
+            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
+        });
+
+        it('gives a window opened on an SSH server (localPort) minutes, since its bundle comes through the tunnel', async () => {
+            const run = startWithClock('http://localhost:51473/?port=51473&localPort=51318');
+            await run.bundleAppended;
+            bundleClock!.tick(120_000);
+            expect(run.document.getElementById('qaap-startup-error')).to.equal(null);
+            bundleClock!.tick(181_000);
+            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
+        });
+    });
+
     describe('mobile boot guard watchdog (8 s)', () => {
         let guardClock: InstalledClock | undefined;
         const PLACEHOLDER_ID = 'qaap-mobile-workhub-connecting';

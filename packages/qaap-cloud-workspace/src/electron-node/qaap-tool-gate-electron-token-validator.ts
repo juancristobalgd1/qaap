@@ -46,7 +46,11 @@ export class QaapToolGateElectronTokenValidator extends ElectronTokenValidator {
         return this.isToolGateRequest(request) || super.allowRequest(request);
     }
 
-    protected isToolGateRequest(request: http.IncomingMessage): boolean {
+    /**
+     * Public so the SSH server's connection guard (`@theia/qaap-remote-electron`), which has its own cookie, leaves the same
+     * token-authenticated routes alone for the agent processes that call them without any cookie.
+     */
+    isToolGateRequest(request: http.IncomingMessage): boolean {
         const method = request.method?.toUpperCase();
         if (method !== 'GET' && method !== 'POST') {
             return false;

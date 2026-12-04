@@ -5,6 +5,7 @@
 
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import type { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
+import { LOCAL_PORT_PARAM } from '@theia/core/lib/electron-browser/messaging/electron-local-ws-connection-source';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import {
     QaapNativeBrowserService,
@@ -83,8 +84,21 @@ export class QaapNativeBrowserFrontendContribution implements FrontendApplicatio
         return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
     }
 
+    /**
+     * `true` for the window of an SSH server (Theia gives only such a window a `localPort`: the desktop's local backend it also talks to).
+     * Electron main serves that window the window chrome and nothing else (`QaapElectronMessagingContribution`): the native browser views
+     * pick the window they attach to from the id the caller sends, which a page of a server must not be able to aim at the desktop's own windows.
+     */
+    protected isRemoteServerWindow(search: string = window.location.search): boolean {
+        return new URLSearchParams(search).has(LOCAL_PORT_PARAM);
+    }
+
     @postConstruct()
     protected init(): void {
+        if (this.isRemoteServerWindow()) {
+            // No bridge: the preview chrome falls back to its `<iframe>`, as it does on web and mobile.
+            return;
+        }
         const ownerWebContentsId = this.resolveOwnerWebContentsId();
         const shellOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
 
@@ -119,7 +133,9 @@ export class QaapNativeBrowserFrontendContribution implements FrontendApplicatio
     }
 
     onStop(): void {
-        void this.service.destroyAllForOwner(this.resolveOwnerWebContentsId());
+        if (!this.isRemoteServerWindow()) {
+            void this.service.destroyAllForOwner(this.resolveOwnerWebContentsId());
+        }
         this.disposables.dispose();
     }
 }

@@ -948,3 +948,80 @@ describe('QaapAgentConversationEndpoint side chat parent authorization', () => {
         expect(h.created[0]).to.not.have.property('messageContextPreamble');
     });
 });
+
+/** An explicit harness this backend cannot run must fail the send, never silently run another CLI. */
+describe('QaapAgentConversationEndpoint unavailable harness', () => {
+
+    function buildEndpoint(known: readonly string[]): {
+        endpoint: QaapAgentConversationEndpoint;
+        calls: { post: number; create: number };
+    } {
+        const calls = { post: 0, create: 0 };
+        const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
+        Object.assign(endpoint, {
+            store: {
+                isKnownAgentId: (id: string) => known.includes(id),
+                extractAgentMentionFromUserMessage: (content: string) => {
+                    const match = /@([a-z][\w-]*)/i.exec(content);
+                    return match && known.includes(match[1]) ? match[1] : undefined;
+                },
+                get: () => undefined,
+                postUserMessage: () => { calls.post += 1; return { id: 'conv-1' }; },
+                create: () => { calls.create += 1; return { id: 'conv-1' }; },
+                taskRunner: { defaultAgentFresh: async () => 'claude', defaultAgent: () => 'claude' },
+            },
+            auth: fakeAuth(),
+            warmBilling: async () => undefined,
+            clientRequestDedup: new Map(),
+            recentTextCreates: new Map(),
+            clientRequestInFlight: new Set<string>(),
+            repoClaims: new Map<string, number>(),
+        });
+        return { endpoint, calls };
+    }
+
+    const post = (endpoint: QaapAgentConversationEndpoint, body: unknown, res: unknown): Promise<void> =>
+        (endpoint as unknown as { handlePostMessage(req: unknown, res: unknown): Promise<void> })
+            .handlePostMessage({ body, params: { id: 'conv-1' } }, res);
+
+    it('answers 409 harness_unavailable and starts nothing when the picked harness is not detected', async () => {
+        const { endpoint, calls } = buildEndpoint(['claude']);
+        const res = fakeRes();
+        await post(endpoint, { content: 'hello', agent: 'opencode' }, res);
+
+        expect(res.statusCode).to.equal(409);
+        const body = res.body as { error: string; code: string };
+        expect(body.code).to.equal('harness_unavailable');
+        expect(body.error).to.contain('is not installed or not connected');
+        expect(calls.post, 'no message added, no task started').to.equal(0);
+    });
+
+    it('still sends when the picked harness is available', async () => {
+        const { endpoint, calls } = buildEndpoint(['claude']);
+        const res = fakeRes();
+        await post(endpoint, { content: 'hello', agent: 'claude' }, res);
+
+        expect(res.statusCode).to.equal(202);
+        expect(calls.post).to.equal(1);
+    });
+
+    it('lets an @mention of an available harness win over an unavailable composer pick', async () => {
+        const { endpoint, calls } = buildEndpoint(['claude', 'codex']);
+        const res = fakeRes();
+        await post(endpoint, { content: '@codex review', agent: 'opencode' }, res);
+
+        expect(res.statusCode).to.equal(202);
+        expect(calls.post).to.equal(1);
+    });
+
+    it('rejects an unavailable harness on create without creating a conversation', async () => {
+        const { endpoint, calls } = buildEndpoint(['claude']);
+        const res = fakeRes();
+        await (endpoint as unknown as { handleCreate(req: unknown, res: unknown): Promise<void> })
+            .handleCreate({ body: { cwd: '/workspace/repos/users/alice/o/r', message: 'hi', agent: 'opencode' } }, res);
+
+        expect(res.statusCode).to.equal(409);
+        expect((res.body as { code: string }).code).to.equal('harness_unavailable');
+        expect(calls.create).to.equal(0);
+    });
+});

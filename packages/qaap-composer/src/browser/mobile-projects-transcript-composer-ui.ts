@@ -15,6 +15,7 @@ import {
     agentUsesSettingsModelCatalog,
     migrateLegacyBackendAgentId,
     readStoredAgent,
+    isListedUnavailableAgent,
     reconcileSelectedAgent,
     readStoredAgentModel,
     agentSupportsModelPicker,
@@ -312,17 +313,21 @@ export class MobileProjectsTranscriptComposerUi {
             this.host.transcriptComposerQaiqModels = snapshot.qaiqModels;
             const resolved = this.host.stickyComposerAgentsUi.reconcileStickyComposerPinnedAgent(
                 this.host.transcriptComposerPinnedAgentId ?? readStoredAgent(cwd),
-                filteredAgents,
+                pickerAgents,
                 snapshot.defaultAgent,
                 cwd,
+                { keepUnavailableCurrent: true },
             );
             const modelBefore = resolved ? this.resolveTranscriptComposerAgentModel(resolved, cwd) : undefined;
-            const selection = await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentSelection(
-                resolved,
-                filteredAgents,
-                cwd,
-                snapshot.qaiqModels,
-            );
+            // An explicit pick of a listed-but-unavailable harness stays (Connect is offered); no other harness replaces it.
+            const selection = isListedUnavailableAgent(resolved, pickerAgents)
+                ? undefined
+                : await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentSelection(
+                    resolved,
+                    filteredAgents,
+                    cwd,
+                    snapshot.qaiqModels,
+                );
             const effectiveResolved = selection?.agentId ?? resolved;
             const agentChanged = this.host.transcriptComposerPinnedAgentId !== effectiveResolved;
             const modelAfter = selection?.model
