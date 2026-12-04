@@ -270,7 +270,7 @@ export class MobileProjectsTranscriptMessagesContentUi {
             return;
         }
         try {
-            await bootstrap.openPreview(url, true);
+            await bootstrap.openPreview(url, true, { skipProbe: true });
         } catch (error) {
             console.warn('[qaap-preview] transcript link could not open the project preview', error);
         }
@@ -285,7 +285,10 @@ export class MobileProjectsTranscriptMessagesContentUi {
         return true;
     }
 
-    async openTranscriptPreviewUrlFromLink(href: string): Promise<boolean> {
+    async openTranscriptPreviewUrlFromLink(
+        href: string,
+        options?: { readonly preverified?: boolean; readonly alreadyRevealed?: boolean },
+    ): Promise<boolean> {
         const summary = this.host.transcriptComposerSummary ?? this.host.transcriptOpenSummary;
         const project = this.host.transcriptOpenProject;
         const publicOrigin = this.previewPublicOrigin();
@@ -305,45 +308,48 @@ export class MobileProjectsTranscriptMessagesContentUi {
         if (!savedPreviewUrl || !summary || !project) {
             return false;
         }
-        // The saved link may name a rotated host label: open the section's live preview as of this click.
-        const conversationId = summary.id;
-        const previewUrl = await resolveCurrentPreviewHref(savedPreviewUrl, async () => {
-            const current = await fetchQaapCurrentDevPreview([project.id], conversationId);
-            return current?.previewUrl
-                ? { previewUrl: normalizeTranscriptPreviewHref(current.previewUrl, publicOrigin) ?? current.previewUrl }
-                : undefined;
-        });
+        let verifiedUrl = savedPreviewUrl;
+        if (!options?.preverified) {
+            // The saved link may name a rotated host label: open the section's live preview as of this click.
+            const conversationId = summary.id;
+            const previewUrl = await resolveCurrentPreviewHref(savedPreviewUrl, async () => {
+                const current = await fetchQaapCurrentDevPreview([project.id], conversationId);
+                return current?.previewUrl
+                    ? { previewUrl: normalizeTranscriptPreviewHref(current.previewUrl, publicOrigin) ?? current.previewUrl }
+                    : undefined;
+            });
 
-        const port = extractDevPreviewPortFromUrl(previewUrl);
-        const previewId = extractTranscriptPreviewId(previewUrl, publicOrigin);
-        let verifiedUrl = previewUrl;
-        if (port !== undefined) {
-            const probe = await this.probePreviewPort(port);
-            if (probe.ready) {
-                verifiedUrl = normalizePreviewUrlForSameOrigin(probe.previewUrl, publicOrigin);
-            } else {
-                // The clicked port is stale more often than not: agents quote the framework's
-                // default (5173, 8080) while the allocator ran the server elsewhere, and probes on
-                // unclaimed ports fail closed. The live claim's identity URL is the authoritative
-                // target — resolve through it before giving up.
-                const claimUrl = await this.resolveClaimPreviewUrlFallback();
-                if (!claimUrl) {
-                    return this.startTranscriptPreviewFromLink(project, summary);
+            const port = extractDevPreviewPortFromUrl(previewUrl);
+            const previewId = extractTranscriptPreviewId(previewUrl, publicOrigin);
+            verifiedUrl = previewUrl;
+            if (port !== undefined) {
+                const probe = await this.probePreviewPort(port);
+                if (probe.ready) {
+                    verifiedUrl = normalizePreviewUrlForSameOrigin(probe.previewUrl, publicOrigin);
+                } else {
+                    // The clicked port is stale more often than not: agents quote the framework's
+                    // default (5173, 8080) while the allocator ran the server elsewhere, and probes on
+                    // unclaimed ports fail closed. The live claim's identity URL is the authoritative
+                    // target — resolve through it before giving up.
+                    const claimUrl = await this.resolveClaimPreviewUrlFallback();
+                    if (!claimUrl) {
+                        return this.startTranscriptPreviewFromLink(project, summary);
+                    }
+                    verifiedUrl = claimUrl;
                 }
-                verifiedUrl = claimUrl;
-            }
-        } else if (previewId) {
-            const probe = await this.probePreviewIdentity(previewId);
-            // A host label is an alias: the backend resolves it and reports the canonical id.
-            const sameIdentity = probe.previewId === previewId || isQaapIsolatedPreviewHostLabel(previewId);
-            if (!probe.ready || !sameIdentity) {
-                const claimUrl = await this.resolveClaimPreviewUrlFallback();
-                if (!claimUrl) {
-                    return this.startTranscriptPreviewFromLink(project, summary);
+            } else if (previewId) {
+                const probe = await this.probePreviewIdentity(previewId);
+                // A host label is an alias: the backend resolves it and reports the canonical id.
+                const sameIdentity = probe.previewId === previewId || isQaapIsolatedPreviewHostLabel(previewId);
+                if (!probe.ready || !sameIdentity) {
+                    const claimUrl = await this.resolveClaimPreviewUrlFallback();
+                    if (!claimUrl) {
+                        return this.startTranscriptPreviewFromLink(project, summary);
+                    }
+                    verifiedUrl = claimUrl;
+                } else {
+                    verifiedUrl = probe.previewUrl;
                 }
-                verifiedUrl = claimUrl;
-            } else {
-                verifiedUrl = probe.previewUrl;
             }
         }
         this.host.transcriptPreviewSuppressedByUser = false;
@@ -354,12 +360,15 @@ export class MobileProjectsTranscriptMessagesContentUi {
         this.host.projects = this.host.projects.map(candidate => candidate.id === latestProject.id
             ? { ...candidate, previewUrl: verifiedUrl }
             : candidate);
-        await this.host.projectsService.recordProjectPreviewUrl(latestProject, verifiedUrl).catch(() => undefined);
+        // Session persistence must never block opening the preview drawer.
+        void this.host.projectsService.recordProjectPreviewUrl(latestProject, verifiedUrl).catch(() => undefined);
 
         // The Browser tab must show the project's own preview widget (what Run app opens), not the empty tab.
         await this.openProjectPreviewWidget(verifiedUrl);
-        this.host.executionSurfaceTabsUi.selectTranscriptTab('preview', latestProject, summary);
-        MobileSnackbar.show(nls.localize('qaap/mobileProjects/previewLinkOpened', 'Preview opened'), { kind: 'success', duration: 1400 });
+        if (!options?.alreadyRevealed) {
+            this.host.executionSurfaceTabsUi.selectTranscriptTab('preview', latestProject, summary);
+            MobileSnackbar.show(nls.localize('qaap/mobileProjects/previewLinkOpened', 'Preview opened'), { kind: 'success', duration: 1400 });
+        }
         return true;
     }
 

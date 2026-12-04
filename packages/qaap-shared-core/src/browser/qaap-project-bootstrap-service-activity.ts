@@ -363,10 +363,10 @@ async function resolvePreviewWidgetKeyFromUrl(url: string): Promise<QaapPreviewW
 
 export async function openPreviewExtracted(ctx: QaapProjectBootstrapServiceContext, url: string,
         isPrimary: boolean = true,
-        options?: { auto?: boolean; silent?: boolean },): Promise<void> {
+        options?: { auto?: boolean; silent?: boolean; skipProbe?: boolean },): Promise<void> {
         // Same-origin `/qaap-preview/:id/` or an isolated origin whose host label aliases the id.
         const identity = parsePreviewIdentityUrl(url, resolveDevPreviewPublicOrigin());
-        if (identity) {
+        if (identity && !options?.skipProbe) {
             const probe = await probeQaapIdentityPreview(identity.previewId);
             if (!probe.ready) {
                 await ctx.reconcileSupersededPreviewClaim();

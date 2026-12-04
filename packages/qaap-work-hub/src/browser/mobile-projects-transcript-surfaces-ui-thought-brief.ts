@@ -156,7 +156,12 @@ export function openThreadWorktreeUriExtracted(ctx: MobileProjectsTranscriptSurf
         }
 }
 
-export async function previewUrlMatchesProjectExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, previewUrl: string, project: MobileProjectEntry): Promise<boolean> {
+export async function previewUrlMatchesProjectExtracted(
+    ctx: MobileProjectsTranscriptSurfacesUiContext,
+    previewUrl: string,
+    project: MobileProjectEntry,
+    prefetchedProbe?: import('@theia/qaap-shared-core/lib/common/qaap-dev-preview').QaapDevPreviewProbeResponse,
+): Promise<boolean> {
         try {
             const normalized = normalizePreviewUrlForSameOrigin(previewUrl);
             const parsed = new URL(normalized, window.location.href);
@@ -179,7 +184,7 @@ export async function previewUrlMatchesProjectExtracted(ctx: MobileProjectsTrans
             // Same-origin identity path or isolated-origin host label (a backend-accepted alias).
             const identityPath = parseQaapPreviewUrlIdentity(parsed.toString(), window.location.origin);
             if (identityPath) {
-                const probe = await probeQaapIdentityPreview(identityPath.previewId);
+                const probe = prefetchedProbe ?? await probeQaapIdentityPreview(identityPath.previewId);
                 if (!probe.ready) {
                     return false;
                 }

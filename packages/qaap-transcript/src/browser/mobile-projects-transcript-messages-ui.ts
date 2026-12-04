@@ -163,8 +163,11 @@ export class MobileProjectsTranscriptMessagesUi {
         return this.contentUi.normalizeTranscriptPreviewLink(href);
     }
 
-    async openTranscriptPreviewUrlFromLink(href: string): Promise<boolean> {
-        return this.contentUi.openTranscriptPreviewUrlFromLink(href);
+    async openTranscriptPreviewUrlFromLink(
+        href: string,
+        options?: { readonly preverified?: boolean; readonly alreadyRevealed?: boolean },
+    ): Promise<boolean> {
+        return this.contentUi.openTranscriptPreviewUrlFromLink(href, options);
     }
 
     resolveTranscriptAgentSegments(
