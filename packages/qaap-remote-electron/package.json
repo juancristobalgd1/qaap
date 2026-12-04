@@ -23,7 +23,8 @@
   "theiaExtensions": [
     {
       "frontendElectron": "lib/electron-browser/qaap-remote-electron-frontend-module",
-      "backendElectron": "lib/electron-node/qaap-remote-electron-backend-module"
+      "backendElectron": "lib/electron-node/qaap-remote-electron-backend-module",
+      "electronMain": "lib/electron-main/qaap-remote-electron-main-module"
     }
   ],
   "keywords": [
