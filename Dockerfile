@@ -7,22 +7,25 @@
 # verify jobs prove it, then deploy. These are the bases of the verified GHCR image for 3452a58d3.
 
 # --- Layout for layer reuse ---------------------------------------------------
-# The image is rebuilt and re-pulled on every deploy, so what does not change with the sources gets
-# its own runtime layer:
-#   manifests -> deps: package manifests only -> `npm ci` + theia-patch (node_modules, ~1.4 GB)
-#   deps -> build:     sources -> postinstall, compile, plugins, production bundle (~400 MB)
-# The runtime copies node_modules, /app/plugins and the rest of /app as three layers. A commit that
-# only touches sources reuses the deps stage (CI caches it on its own scope, `--target deps`,
-# mode=max; see qaap-vps-deploy.yml), and BuildKit keys COPY --from on file content, so unchanged
-# plugins also reuse their layer: the VPS (host and rootless tenant daemons) downloads only the
-# build layer.
+# The image is rebuilt and re-pulled on every deploy, so what does not change with the Qaap sources
+# gets its own cached stage and runtime layer:
+#   manifests -> deps:           package manifests only -> `npm ci` + theia-patch + target-arch codex prune
+#   manifests -> plugins:        @theia/cli + theiaPlugins manifest -> `download:plugins` (~310 MB)
+#   manifests -> upstream-build: dev-packages + 75 upstream packages + qaap-archive -> compiled once
+#   upstream-build -> build:     Qaap packages + ai-terminal/ai-ide + examples/browser production bundle
+# The runtime copies node_modules (deps), /app/plugins (plugins) and /app-out (build) as three
+# layers. A commit that only touches Qaap sources hits cache on deps, plugins and upstream-build
+# (each cached on its own scope in qaap-vps-deploy.yml), compiles only the Qaap packages + browser
+# bundle, and the VPS (host and rootless tenant daemons) downloads only the slimmed build layer.
 
-# --- Dependency manifests ------------------------------------------------------
+# --- Dependency manifests & source split ---------------------------------------
 # Node 22.23.3 (bookworm), multi-arch index digest.
 FROM node:22.23.3-bookworm@sha256:363e1587494626837fa7f9a23bdb453d13b0ff3c67c705c2805cfc69c2d2fad7 AS manifests
 
 WORKDIR /src
 COPY package.json package-lock.json lerna.json ./
+COPY configs ./configs
+COPY scripts ./scripts
 COPY dev-packages ./dev-packages
 COPY packages ./packages
 COPY examples ./examples
@@ -30,17 +33,32 @@ COPY sample-plugins ./sample-plugins
 
 # Workspace package.json files (workspaces: dev-packages/*, packages/*, examples/*,
 # sample-plugins/*/*), the dev-package bins npm links into node_modules/.bin, and the theia-patch
-# patches. The root postinstall needs the sources, so it is stripped here and runs in `build`.
-# BuildKit keys the COPY --from below on content, not timestamps: an unchanged set of manifests is
-# a cache hit even though this stage reruns on every commit.
-RUN mkdir /manifests \
+# patches. Root postinstall and theiaPlugins* are stripped here so source/plugin-only edits do not
+# invalidate `deps`. BuildKit keys every COPY --from below on content, not timestamps, so unchanged
+# slices are cache hits even though this stage reruns on every commit.
+RUN mkdir -p /manifests /plugin-manifest /plugin-cli-src/packages /plugin-cli-src/scripts \
+        /upstream-src/packages /upstream-src/scripts /qaap-src/packages \
     && { printf '%s\n' package.json package-lock.json lerna.json dev-packages/cli/patches; \
          find dev-packages packages examples -mindepth 2 -maxdepth 2 -name package.json; \
          find sample-plugins -mindepth 3 -maxdepth 3 -name package.json; \
          find dev-packages -mindepth 2 -maxdepth 2 -name bin -type d; } \
         | sort | xargs cp -r --parents -t /manifests \
-    && cd /manifests \
-    && npm pkg delete scripts.postinstall
+    && (cd /manifests && npm pkg delete scripts.postinstall theiaPlugins theiaPluginsDir theiaPluginsExcludeIds) \
+    && node -e "const fs=require('fs'), p=JSON.parse(fs.readFileSync('package.json','utf8')); fs.writeFileSync('/plugin-manifest/package.json', JSON.stringify({ name: p.name, private: true, theiaPluginsDir: p.theiaPluginsDir, theiaPlugins: p.theiaPlugins, theiaPluginsExcludeIds: p.theiaPluginsExcludeIds }, null, 2) + '\n');" \
+    && cp -a configs dev-packages /plugin-cli-src/ \
+    && cp -a packages/qaap-archive /plugin-cli-src/packages/ \
+    && cp -a scripts/compile-references.js scripts/qaap-archive-security-check.js /plugin-cli-src/scripts/ \
+    && cp -a configs dev-packages /upstream-src/ \
+    && cp -a scripts/compile-references.js scripts/qaap-archive-security-check.js /upstream-src/scripts/ \
+    && cp -a package.json scripts examples sample-plugins /qaap-src/ \
+    && for dir in packages/*; do \
+         name="$(basename "$dir")"; \
+         case "$name" in \
+           qaap-archive) cp -a "$dir" /upstream-src/packages/ ;; \
+           qaap-*|ai-terminal|ai-ide) cp -a "$dir" /qaap-src/packages/ ;; \
+           *) cp -a "$dir" /upstream-src/packages/ ;; \
+         esac; \
+       done
 
 # --- Dependencies --------------------------------------------------------------
 # Node 22.23.3 (bookworm), multi-arch index digest.
@@ -69,36 +87,75 @@ COPY --from=manifests /manifests ./
 # default builder of `docker buildx`/Compose v2; its built-in Dockerfile frontend supports cache
 # mounts, so no `# syntax=` line (that would pull an unpinned frontend image at build time).
 # theia-patch is the only part of the root postinstall that edits node_modules, so it runs here and
-# node_modules is final after this layer (it is idempotent when `build` runs the postinstall again).
+# node_modules is final after this layer. Non-target-arch vendor binaries in @openai/codex-sdk
+# (macOS/Windows/other Linux arches, ~185 MB) are pruned in the same layer so they never ship.
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.npm \
     bash scripts/qaap-npm-ci-retry.sh --include=optional \
-    && node dev-packages/cli/bin/theia-patch.js
+    && node dev-packages/cli/bin/theia-patch.js \
+    && arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && case "$arch" in \
+         amd64) keep_vendor="x86_64-unknown-linux-musl" ;; \
+         arm64) keep_vendor="aarch64-unknown-linux-musl" ;; \
+         *) keep_vendor="" ;; \
+       esac \
+    && if [ -n "$keep_vendor" ] && [ -d node_modules/@openai/codex-sdk/vendor ]; then \
+         find node_modules/@openai/codex-sdk/vendor -mindepth 1 -maxdepth 1 -type d ! -name "$keep_vendor" -exec rm -rf {} +; \
+       fi
+
+# --- Plugins (cached independently of Qaap sources) ----------------------------
+FROM deps AS plugins
+
+COPY --from=manifests /plugin-cli-src ./
+
+# @theia/cli bin/theia.js requires ../lib/theia (and @theia/qaap-archive); compile only that slice.
+RUN node scripts/qaap-archive-security-check.js \
+    && node scripts/compile-references.js \
+    && npx lerna run compile --scope "@theia/cli" --include-dependencies
+
+COPY --from=manifests /plugin-manifest/package.json /plugin-manifest/package.json
+RUN cd /plugin-manifest \
+    && node /app/dev-packages/cli/bin/theia.js download:plugins --rate-limit 5 --ignore-errors
+
+# --- Upstream compile (cached independently of Qaap sources) -------------------
+FROM deps AS upstream-build
+
+COPY --from=manifests /upstream-src ./
+
+# Precompile all dev-packages, @theia/qaap-archive and the 75 upstream packages that do not depend
+# on Qaap product packages (ai-terminal and ai-ide depend on qaap-adapters, so they compile in
+# `build`). Keeping upstream sources disjoint from `/qaap-src` preserves tsconfig.tsbuildinfo so
+# `build` never recompiles upstream packages on Qaap-only commits.
+RUN node scripts/qaap-archive-security-check.js \
+    && node scripts/compile-references.js \
+    && npx lerna run afterInstall \
+    && npx lerna run compile --scope "@theia/qaap-archive" \
+    && npx lerna run compile \
+        --ignore "@theia/qaap-*" \
+        --ignore "@theia/ai-terminal" \
+        --ignore "@theia/ai-ide" \
+        --ignore "@theia/example-*" \
+        --ignore "@theia/playwright"
 
 # --- Build ---------------------------------------------------------------------
-FROM deps AS build
+FROM upstream-build AS build
 
-COPY configs ./configs
-COPY scripts ./scripts
-COPY dev-packages ./dev-packages
-COPY packages ./packages
-COPY examples ./examples
-COPY sample-plugins ./sample-plugins
-# The real root package.json: the deps stage installed with its postinstall stripped.
-COPY package.json ./package.json
+COPY --from=manifests /qaap-src ./
 
-RUN npm run postinstall
-
-# @theia/cli bin/theia.js requires ../lib/theia (built by compile)
-RUN npm run compile
-
-RUN npm run download:plugins -- --rate-limit 5 --ignore-errors
+RUN node scripts/qaap-archive-security-check.js \
+    && node scripts/compile-references.js \
+    && npx lerna run compile \
+        --scope "@theia/qaap-*" \
+        --scope "@theia/ai-terminal" \
+        --scope "@theia/ai-ide"
 
 WORKDIR /app/examples/browser
 RUN npm run build:production && node scripts/copy-frontend-static.mjs
 
-# Everything the runtime needs from this stage except the npm dependency trees (from the deps stage)
-# and the plugins (their own layer), each excluded exactly where npm / download:plugins put them, so
-# a plugin's own node_modules or a build output is never dropped.
+# Everything the runtime needs from this stage except the npm dependency trees (from `deps`),
+# the plugins (from `plugins`), and build/test-only files. Non-TS assets inside packages/*/src
+# (keyboard layouts, shell integrations, webview/pre) and everything under packages/*/resources
+# (including canvas SDK .d.ts files and system skills) are preserved intact.
 RUN mkdir /app-out \
     && tar -C /app --anchored --no-wildcards-match-slash \
         --exclude=./node_modules \
@@ -107,8 +164,29 @@ RUN mkdir /app-out \
         --exclude='./packages/*/node_modules' \
         --exclude='./examples/*/node_modules' \
         --exclude='./sample-plugins/*/*/node_modules' \
+        --exclude=./dev-packages \
+        --exclude=./sample-plugins \
+        --exclude=./configs \
+        --exclude=./examples/electron \
+        --exclude=./examples/browser-only \
+        --exclude=./examples/playwright \
+        --exclude=./examples/api-samples \
+        --exclude=./examples/api-provider-sample \
+        --exclude=./examples/api-tests \
+        --exclude='./packages/*/test-resources' \
+        --exclude='./packages/*/coverage' \
+        --exclude='./packages/*/.nyc_output' \
+        --exclude='./packages/*/tsconfig.tsbuildinfo' \
+        --exclude='./examples/browser/tsconfig.tsbuildinfo' \
         -cf - . \
-    | tar -C /app-out -xf -
+    | tar -C /app-out -xf - \
+    && find /app-out/packages/*/src -type f \( -name '*.ts' -o -name '*.tsx' \) -delete \
+    && find /app-out/packages/*/lib -type f \( \
+        -name '*.d.ts' -o -name '*.d.ts.map' \
+        -o -name '*.spec.js' -o -name '*.spec.js.map' \
+        -o -name '*.slow-spec.js' -o -name '*.slow-spec.js.map' \
+        -o -name '*.ui-spec.js' -o -name '*.ui-spec.js.map' \
+    \) -delete
 
 # --- git >= 2.40 --------------------------------------------------------------
 # The task pull request and plan fan-out services merge trees with `git merge-tree --write-tree --merge-base`,
@@ -284,7 +362,7 @@ WORKDIR /app/examples/browser
 
 # Three layers, most stable first: npm dependencies, plugins, then this commit's sources and build.
 COPY --from=deps /app /app
-COPY --from=build /app/plugins /app/plugins
+COPY --from=plugins /plugin-manifest/plugins /app/plugins
 COPY --from=build /app-out /app
 
 # Bundled slash skills (global for every tenant, read-only at runtime). User-specific skills live

@@ -102,12 +102,14 @@ jobs:
             QAAP_BUILD_SHA=${{ steps.source.outputs.short_sha }}
             QAIQ_COMMIT=${{ steps.source.outputs.qaiq }}
             CACHE_BUST=${{ steps.source.outputs.qaiq }}
-          # Reads the production layer cache, writes only its own scope so staging never evicts it.
+          # Reads the production layer caches, writes only its own scope so staging never evicts them.
           cache-from: |
             type=gha,scope=qaap-deps
+            type=gha,scope=qaap-plugins
+            type=gha,scope=qaap-upstream
             type=gha,scope=qaap-production
             type=gha,scope=qaap-staging
-          cache-to: type=gha,mode=max,scope=qaap-staging,ignore-error=true
+          cache-to: type=gha,mode=min,scope=qaap-staging,ignore-error=true
 
       - name: Export immutable image reference
         id: published
