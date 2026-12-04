@@ -29,7 +29,14 @@ import {
 import {
     backfillConversationTraceEvents,
     materializeAgentMessageForApi,
+    preferTraceFirstAgentMessageStorage,
 } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
+import {
+    agentTurnHasRetryableEmptyOutput,
+    agentTurnHasRetryableModelFailure,
+    agentTurnHasRetryableQuotaFailure,
+    agentTurnHasRetryableToolSupportFailure,
+} from '../common/qaap-agent-model-fallback';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
 import { QaapAgentApprovalStore } from './qaap-agent-approval-store';
@@ -632,6 +639,107 @@ describe('Qaap conversation persistence & trace invariants (property-based)', ()
                 || (event.type === 'thought' && event.status === 'running')
                 || (event.type === 'assistant_text' && event.status === 'streaming'));
             expect(hasActiveQaapTraceWork(msg), `trial ${trial}`).to.equal(reference);
+        }
+    });
+
+    it('P11: hashConversationRow is lossless across UTF-16 surrogate boundaries and lone surrogates (100 trials)', () => {
+        // Exact midpoint-surrogate counterexample:
+        expect(hashConversationRow('{"content":"😀","pad":"x"}')).to.not.equal(hashConversationRow('{"content":"🚀","pad":"x"}'));
+        expect(hashConversationRow('\uD800')).to.not.equal(hashConversationRow('\uD801'));
+        const emojis = ['😀', '🚀', '🔥', '🧪', '🎯', '⚡', '🛠️', '📦'];
+        const rng = makeRng(0xB00B);
+        for (let trial = 0; trial < 100; trial++) {
+            const leftPad = 'a'.repeat(randInt(rng, 0, 20));
+            const rightPad = 'b'.repeat(randInt(rng, 0, 20));
+            const e1 = pick(rng, emojis);
+            const e2 = emojis.find(e => e !== e1 && e.length === e1.length)!;
+            expect(hashConversationRow(`${leftPad}${e1}${rightPad}`), `trial ${trial}`)
+                .to.not.equal(hashConversationRow(`${leftPad}${e2}${rightPad}`));
+        }
+    });
+
+    it('P12: rollback sync with duplicate legacy ids merges the final duplicate against pre-sync v2 without discarding v2 data', () => {
+        const dbFile = path.join(directory, 'dup-rollback.sqlite');
+        const legacy = new QaapSqliteStore({ databasePath: dbFile, namespace: QAAP_CONVERSATION_LEGACY_NAMESPACE });
+        const rows = new QaapSqliteStore({ databasePath: dbFile, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
+
+        const baseDup = makeConversation('dup', 10, { title: 'orig', updatedAt: 100 });
+        legacy.set('conversations', [baseDup]);
+        expect(syncConversationRowsWithLegacy(legacy, rows).kind).to.equal('imported');
+
+        // v2 advances with newer metadata + a v2-only message.
+        const v2Newer = makeConversation('dup', 10, {
+            title: 'v2-newer',
+            updatedAt: 5_000,
+            messages: [
+                { id: 'dup-u1', role: 'user', content: 'hi', createdAt: 10 },
+                { id: 'v2-only', role: 'agent', content: 'keep me', createdAt: 20 },
+            ],
+        });
+        rows.applyRawBatch([[conversationRowKey('dup'), JSON.stringify(v2Newer)]], []);
+
+        // Earlier build writes an aggregate containing TWO entries for `dup` (neither newer than v2, second has a legacy-only msg).
+        const dup1 = makeConversation('dup', 10, { title: 'dup-first', updatedAt: 9_000 });
+        const dup2 = makeConversation('dup', 10, {
+            title: 'dup-final-older',
+            updatedAt: 2_000,
+            messages: [
+                { id: 'dup-u1', role: 'user', content: 'hi', createdAt: 10 },
+                { id: 'leg-only', role: 'agent', content: 'from final dup', createdAt: 15 },
+            ],
+        });
+        legacy.replace([['conversations', [dup1, dup2]]]);
+
+        expect(syncConversationRowsWithLegacy(legacy, rows).kind).to.equal('merged');
+        const merged = JSON.parse(rows.getRaw(conversationRowKey('dup'))!) as QaapAgentConversation;
+        expect(merged.title, 'v2 newer metadata must survive duplicate legacy rollback').to.equal('v2-newer');
+        expect(merged.updatedAt).to.equal(5_000);
+        expect(merged.messages.map(m => m.id)).to.deep.equal(['dup-u1', 'leg-only', 'v2-only']);
+
+        // Second case: earlier duplicate differs, final duplicate is unchanged from last observed hash -> v2 stays untouched.
+        const v2After = makeConversation('dup', 10, { title: 'v2-edited-again', updatedAt: 6_000, messages: [] });
+        rows.applyRawBatch([[conversationRowKey('dup'), JSON.stringify(v2After)]], []);
+        legacy.replace([['conversations', [{ ...dup1, title: 'changed-ignored-first' }, dup2]]]);
+        expect(syncConversationRowsWithLegacy(legacy, rows).kind).to.equal('merged');
+        const afterUnchangedFinal = JSON.parse(rows.getRaw(conversationRowKey('dup'))!) as QaapAgentConversation;
+        expect(afterUnchangedFinal).to.deep.equal(v2After);
+    });
+
+    it('P13: model-fallback classifiers give identical verdicts on canonical trace-first vs materialized messages (100 trials)', () => {
+        // Concrete regression: successful turn ran a tool via traceEvents and answered with tool-call-shaped JSON.
+        const toolCallJsonAnswer = '{"name":"Read","arguments":{"file_path":"a.ts"}}';
+        const traceWithTool: QaapAgentMessageDTO = {
+            id: 'a1',
+            role: 'agent',
+            content: toolCallJsonAnswer,
+            createdAt: 1,
+            traceEvents: [
+                { type: 'tool_call', id: 't1', name: 'Read', args: '{"file_path":"a.ts"}', status: 'completed', result: 'ok' },
+                { type: 'assistant_text', id: 'text-0', content: toolCallJsonAnswer, status: 'completed' },
+            ],
+        };
+        expect(agentTurnHasRetryableToolSupportFailure(preferTraceFirstAgentMessageStorage(traceWithTool))).to.equal(false);
+        expect(agentTurnHasRetryableToolSupportFailure(materializeAgentMessageForApi(traceWithTool))).to.equal(false);
+
+        const rng = makeRng(0xC00C);
+        for (let trial = 0; trial < 100; trial++) {
+            const raw: QaapAgentMessageDTO = {
+                id: `a-${trial}`,
+                role: 'agent',
+                content: rng() < 0.3 ? toolCallJsonAnswer : rng() < 0.5 ? '' : 'normal reply',
+                createdAt: 1,
+                traceEvents: randomTraceEvents(rng, randInt(rng, 1, 8)),
+            };
+            const materialized = materializeAgentMessageForApi(raw);
+            const canonical = preferTraceFirstAgentMessageStorage(materialized);
+            expect(agentTurnHasRetryableToolSupportFailure(canonical), `tool-support trial ${trial}`)
+                .to.equal(agentTurnHasRetryableToolSupportFailure(materialized));
+            expect(agentTurnHasRetryableEmptyOutput(canonical), `empty trial ${trial}`)
+                .to.equal(agentTurnHasRetryableEmptyOutput(materialized));
+            expect(agentTurnHasRetryableQuotaFailure(canonical), `quota trial ${trial}`)
+                .to.equal(agentTurnHasRetryableQuotaFailure(materialized));
+            expect(agentTurnHasRetryableModelFailure(canonical), `model trial ${trial}`)
+                .to.equal(agentTurnHasRetryableModelFailure(materialized));
         }
     });
 });

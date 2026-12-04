@@ -74,13 +74,15 @@ export function conversationRowKey(id: string): string {
 }
 
 /**
- * Fast in-memory change-detection fingerprint (exact length + two disjoint hardware-accelerated
- * CRC32 halves = 64-bit collision resistance over 1.0x input scan).
+ * Fast lossless in-memory change-detection fingerprint over UTF-16LE code units (exact length +
+ * two disjoint hardware-accelerated CRC32 halves = 64-bit collision resistance, never splitting
+ * UTF-16 surrogate pairs or collapsing lone surrogates into U+FFFD).
  */
 export function hashConversationRow(json: string): string {
-    const mid = json.length >>> 1;
-    const h1 = crc32(json.slice(0, mid));
-    const h2 = crc32(json.slice(mid));
+    const buf = Buffer.from(json, 'utf16le');
+    const mid = (buf.length >>> 1) & ~1;
+    const h1 = crc32(buf.subarray(0, mid));
+    const h2 = crc32(buf.subarray(mid));
     return `${json.length}:${h1.toString(36)}:${h2.toString(36)}`;
 }
 
@@ -113,24 +115,34 @@ export function syncConversationRowsWithLegacy(
         const resurrectAfter = migration?.migratedAt;
         const knownHashes = readLegacyObservedHashes(rows.get<unknown>(QAAP_CONVERSATION_LEGACY_OBSERVED_ROW_KEY));
         const seenHashes: Record<string, string> = {};
-        const seenInPass = new Set<string>();
+        // Snapshot the pre-sync v2 row for any id modified in this pass so duplicate legacy entries
+        // still apply last-entry-wins on the legacy side AND merge against the original v2 row.
+        const preSyncV2 = new Map<string, string | undefined>();
         forEachLegacyAggregateElement(legacy, LEGACY_CONVERSATIONS_KEY, raw => {
             const incoming = parseLegacyConversation(raw);
             const hash = hashLegacyConversationRow(raw);
             seenHashes[incoming.id] = hash;
-            const duplicateInLegacy = seenInPass.has(incoming.id);
-            seenInPass.add(incoming.id);
-            const unchanged = !duplicateInLegacy && knownHashes?.get(incoming.id) === hash;
             const key = conversationRowKey(incoming.id);
+            const hadPreSyncSnapshot = preSyncV2.has(incoming.id);
+            const baseV2 = hadPreSyncSnapshot ? preSyncV2.get(incoming.id) : rows.getRaw(key);
+            const unchanged = knownHashes?.get(incoming.id) === hash;
             const merged = unchanged
                 ? undefined
-                : duplicateInLegacy
-                    // Duplicate ids in one legacy array follow `new Map(...)` semantics: last entry wins.
-                    ? raw
-                    : mergeLegacyConversation(raw, incoming, rows.getRaw(key), resurrectAfter, knownHashes);
+                : mergeLegacyConversation(raw, incoming, baseV2, resurrectAfter, knownHashes);
             if (merged !== undefined) {
+                if (!hadPreSyncSnapshot) {
+                    preSyncV2.set(incoming.id, baseV2);
+                }
                 rows.applyRawBatch([[key, merged]], []);
                 written++;
+            } else if (hadPreSyncSnapshot) {
+                // An earlier duplicate in this pass wrote `key`, but the authoritative final entry
+                // requires no change against `baseV2`: restore the original pre-sync v2 state.
+                if (baseV2 !== undefined) {
+                    rows.applyRawBatch([[key, baseV2]], []);
+                } else {
+                    rows.applyRawBatch([], [key]);
+                }
             }
             const index = conversations++;
             options.onConversation?.(index);
