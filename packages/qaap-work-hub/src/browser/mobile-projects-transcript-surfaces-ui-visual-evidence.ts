@@ -25,8 +25,12 @@ const evidenceProbesInFlight = new Set<string>();
  * ("Preparing your preview…" / "Starting preview…") while the evidence screenshot is on screen is
  * pure latency. One identity probe confirms the capture lease is still live, then the URL goes
  * through `adoptReadyTranscriptPreview`, which clears the request flags, stages the URL and mounts
- * the Preview tab in the same frame. A launch still in flight keeps running and its own claim
- * replaces this one through the usual identity watch when the capture lease ends.
+ * the Preview tab in the same frame.
+ *
+ * A bootstrap claim for this project owns the mount (`resolveTranscriptPreviewOpenUrl` rebases every
+ * candidate onto it), so the evidence is never adopted while a different claim exists: it would mount
+ * that claim's still-starting server. A launch or ready URL that lands while the probe is in flight
+ * wins too: the evidence result is discarded instead of switching the user back to the capture.
  *
  * @returns true when the evidence preview was adopted.
  */
@@ -44,11 +48,11 @@ export async function adoptVisualEvidencePreviewIfLiveExtracted(
         return false;
     }
     const normalized = normalizePreviewUrlForSameOrigin(evidenceUrl);
-    const latestProject = ctx.host.projects.find(candidate => candidate.id === project.id) ?? project;
-    const currentUrl = ctx.host.transcriptOpenProject?.id === project.id
-        ? ctx.host.transcriptOpenProject.previewUrl ?? latestProject.previewUrl
-        : latestProject.previewUrl;
+    const currentUrl = currentProjectPreviewUrl(ctx, project);
     if (currentUrl && normalizePreviewUrlForSameOrigin(currentUrl) === normalized) {
+        return false;
+    }
+    if (bootstrapClaimOwnsPreview(ctx, project, normalized)) {
         return false;
     }
     const key = `${conv.id}|${normalized}`;
@@ -58,11 +62,15 @@ export async function adoptVisualEvidencePreviewIfLiveExtracted(
     }
     evidenceProbesInFlight.add(key);
     lastEvidenceProbeAt.set(key, Date.now());
+    const launchGeneration = ctx.previewLaunchGeneration;
     try {
         const live = await probeVisualEvidencePreview(normalized);
         if (!live
             || ctx.host.transcriptOpenSummaryId !== summary.id
-            || ctx.host.transcriptPreviewSuppressedByUser) {
+            || ctx.host.transcriptPreviewSuppressedByUser
+            || ctx.previewLaunchGeneration !== launchGeneration
+            || currentProjectPreviewUrl(ctx, project) !== currentUrl
+            || bootstrapClaimOwnsPreview(ctx, project, normalized)) {
             return false;
         }
         ctx.adoptReadyTranscriptPreview(project, summary, normalized);
@@ -75,6 +83,24 @@ export async function adoptVisualEvidencePreviewIfLiveExtracted(
     } finally {
         evidenceProbesInFlight.delete(key);
     }
+}
+
+function currentProjectPreviewUrl(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry): string | undefined {
+    const latestProject = ctx.host.projects.find(candidate => candidate.id === project.id) ?? project;
+    return ctx.host.transcriptOpenProject?.id === project.id
+        ? ctx.host.transcriptOpenProject.previewUrl ?? latestProject.previewUrl
+        : latestProject.previewUrl;
+}
+
+/** True when this project's bootstrap holds a claim on another preview identity than the evidence. */
+function bootstrapClaimOwnsPreview(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry, evidenceUrl: string): boolean {
+    const claimUrl = ctx.host.projectBootstrap?.previewClaimUrl;
+    if (!claimUrl || !ctx.bootstrapAppliesToProject(project)) {
+        return false;
+    }
+    const claim = parseQaapPreviewUrlIdentity(claimUrl, window.location.origin);
+    const evidence = parseQaapPreviewUrlIdentity(evidenceUrl, window.location.origin);
+    return !claim || !evidence || claim.previewId !== evidence.previewId;
 }
 
 async function probeVisualEvidencePreview(previewUrl: string): Promise<boolean> {
