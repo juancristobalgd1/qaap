@@ -24,7 +24,7 @@ describe('model chip label', () => {
 
     it('resolves a catalog label from the id alone', () => {
         expect(formatQaiqModelDisplayLabel({ modelId: 'opencode/big-pickle' })).to.equal('Big Pickle');
-        expect(formatQaiqModelDisplayLabel({ modelId: 'opencode/nemotron-3-ultra-free' })).to.equal('Nemotron 3 Ultra Free');
+        expect(formatQaiqModelDisplayLabel({ modelId: 'opencode/nemotron-3.5-lightning-free' })).to.equal('Nemotron 3.5 Lightning Free');
         expect(formatQaiqModelDisplayLabel({ modelId: 'opencode/claude-opus-4-7' })).to.equal('Claude Opus 4.7');
     });
 

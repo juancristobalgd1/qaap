@@ -2,7 +2,7 @@
 import { formatSlowPersistWriteLog, QAAP_PERSIST_SLOW_WRITE_LOG_MS } from './qaap-agent-conversation-persist-policy';
 import { ensureQaapLoopStallMonitor } from './qaap-loop-stall-monitor';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
-import { discoveredFallbackModels } from './qaap-agent-model-fallback-candidates';
+import { discoveredFallbackModels, suggestedFallbackModelIds } from './qaap-agent-model-fallback-candidates';
 import { localizeAgentTurnRestartInterruptedMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
 
@@ -190,7 +190,11 @@ export async function maybeRetryTurnWithFallbackModelViaGraphExtracted(ctx: Qaap
         if (currentKey) {
             tried.add(currentKey);
         }
-        const nextModel = resolveNextFallbackAgentModel(turnAgentId, currentModel, tried, discoveredFallbackModels(turnAgentId, conv.ownerLogin));
+        const nextModel = resolveNextFallbackAgentModel(
+            turnAgentId, currentModel, tried,
+            discoveredFallbackModels(turnAgentId, conv.ownerLogin),
+            suggestedFallbackModelIds(turnAgentId, agentMessage),
+        );
         if (!nextModel) {
             ctx.modelFallbackTriedByUserMessage.delete(loopBudgetKey);
             return false;

@@ -94,6 +94,9 @@
       "path": "../qaap-product-theme"
     },
     {
+      "path": "../qaap-remote"
+    },
+    {
       "path": "../qaap-shared-core"
     },
     {

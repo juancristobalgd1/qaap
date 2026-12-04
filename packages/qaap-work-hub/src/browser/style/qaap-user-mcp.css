@@ -353,3 +353,42 @@
     width: 100%;
   }
 }
+
+/* Settings → Servers (MobileWorkHubRemoteServersSection) reuses the row, form and badge styles above. */
+.qaap-remote-servers-intro,
+.qaap-remote-servers-limits,
+.qaap-remote-servers-note {
+  margin: 0;
+  font-size: var(--q-text-small, 12px);
+  line-height: 1.45;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-remote-servers-limits:empty {
+  display: none;
+}
+
+.qaap-remote-servers-key {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-remote-servers-key-line {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: var(--q-space-4, 8px) var(--q-space-6, 12px);
+  border: 1px solid var(--theia-input-border, var(--theia-widget-border));
+  border-radius: var(--q-radius-s, 6px);
+  background: var(--theia-input-background);
+  color: var(--theia-input-foreground);
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: var(--q-text-small, 12px);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

@@ -280,6 +280,42 @@ describe('qaap-agent-native-models', () => {
             expect(await discoverCodexAccountModels({}, true, failing)).to.deep.equal([]);
         });
     });
+    describe('OpenCode listing re-reads models.dev (--refresh)', () => {
+        /** A spawner that records every `opencode` argv it is asked for and prints what `idsFor` says for it. */
+        const recordingSpawner = (idsFor: (args: readonly string[]) => readonly string[]): { calls: string[][]; spawner: NativeModelDiscoverySpawner } => {
+            const calls: string[][] = [];
+            const spawner: NativeModelDiscoverySpawner = (_bin, args) => {
+                calls.push([...args]);
+                return { file: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(`${idsFor(args).join('\n')}\n`)})`] };
+            };
+            return { calls, spawner };
+        };
+
+        it('lists with `opencode models --refresh`, so a private cache dir cannot freeze the catalog', async () => {
+            const { calls, spawner } = recordingSpawner(args => args.includes('--refresh')
+                ? ['opencode/big-pickle', 'opencode/mimo-v2.6-flash-free']
+                : ['opencode/big-pickle', 'opencode/mimo-v2.5-free']);
+            const models = await prepareNativeAgentModels('opencode', { ownerLogin: 'alice', spawner });
+            expect(models.map(model => model.modelId)).to.deep.equal(['opencode/big-pickle', 'opencode/mimo-v2.6-flash-free']);
+            expect(calls.length).to.be.greaterThan(0);
+            expect(calls.every(args => args[0] === 'models' && args.includes('--refresh'))).to.equal(true);
+        });
+
+        it('lists from the CLI\'s own cache when the refreshing run answers nothing (older CLI, models.dev unreachable)', async () => {
+            const { calls, spawner } = recordingSpawner(args => args.includes('--refresh') ? [] : ['opencode/big-pickle', 'opencode/hy4-flash-free']);
+            const models = await prepareNativeAgentModels('opencode', { ownerLogin: 'alice', spawner });
+            expect(models.map(model => model.modelId)).to.deep.equal(['opencode/big-pickle', 'opencode/hy4-flash-free']);
+            expect(calls.some(args => args.length === 1 && args[0] === 'models')).to.equal(true);
+            expect(hasLiveNativeAgentModels('opencode', 'alice')).to.equal(true);
+        });
+
+        it('does not ask twice when the refreshing run answered', async () => {
+            const { calls, spawner } = recordingSpawner(() => ['opencode/big-pickle']);
+            await prepareNativeAgentModels('opencode', { ownerLogin: 'alice', spawner });
+            expect(calls.filter(args => args.length === 1)).to.have.length(0);
+        });
+    });
+
     it('parses the `pi --list-models` table into provider/model ids grouped by provider', () => {
         const table = [
             'provider    model                              context  max-out  thinking  images',
