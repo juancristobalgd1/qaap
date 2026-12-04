@@ -18,8 +18,10 @@ import {
     QAAP_REMOTE_SSH_MAX_CREATIONS_PER_DAY,
     QAAP_REMOTE_SSH_MAX_HOSTS,
     QAAP_REMOTE_SSH_MAX_KEY_REGENERATIONS_PER_DAY,
+    QaapRemoteSshConnectOutcome,
     QaapRemoteSshHostList,
     QaapRemoteSshHostSummary,
+    QaapRemoteSshTestResult,
 } from '../common/qaap-remote-ssh-protocol';
 import { QaapRemoteHostKeyPolicy } from './qaap-remote-host-key';
 import { QaapRemoteSshAddressClassifier } from './qaap-remote-ssh-address-classifier';
@@ -27,9 +29,16 @@ import { QaapRemoteSshEndpoint } from './qaap-remote-ssh-endpoint';
 import { QaapRemoteSshHostValidator } from './qaap-remote-ssh-host-validator';
 import { QaapRemoteSshKeyService } from './qaap-remote-ssh-key-service';
 import { QaapRemoteSshRegistry } from './qaap-remote-ssh-registry';
+import { QaapRemoteSshAddressGuard } from './qaap-remote-ssh-transport';
+import type { QaapRemoteSshTenantConnectRequest } from './qaap-remote-ssh-seams';
+import { QaapRemoteSshTestService } from './qaap-remote-ssh-test-service';
+import { QaapRemoteSshTestServer } from './test/qaap-remote-ssh-test-server';
 
 const KEY = Buffer.alloc(32, 5).toString('base64');
 const MISSING_ID = '11111111-2222-4333-8444-555555555555';
+
+const ALICE = { login: 'alice', githubId: 1001 };
+const BOB = { login: 'bob', githubId: 1002 };
 
 describe('QaapRemoteSshEndpoint', () => {
     const savedEnv: Record<string, string | undefined> = {};
@@ -41,14 +50,28 @@ describe('QaapRemoteSshEndpoint', () => {
     let base: string;
     let securityEvents: Array<{ event: string; detail: Record<string, unknown> }>;
     let sinkEvents: Array<{ event: string; fields: Record<string, unknown> }>;
+    /** What the (fake) tenant backend answers, and what the control plane sent it. */
+    let tenantAnswer: QaapRemoteSshConnectOutcome;
+    let tenantRequests: QaapRemoteSshTenantConnectRequest[];
+    let egressApplications: Array<{ owner: string; hosts: string[] }>;
+    let egressFails: boolean;
+    let tenantFails: boolean;
+    let resolvedAddresses: string[];
+    const PRESENTED = { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 9).toString('base64').replace(/=+$/, '')}` };
 
     const sessionHeader = 'x-test-session';
+    const GITHUB_IDS: Record<string, number | undefined> = { alice: 1001, bob: 1002, carol: 1003 };
     const authenticate = (req: express.Request): QaapGithubAuthContext => {
         const who = req.headers[sessionHeader];
         if (typeof who === 'string' && who.startsWith('token-')) {
             return { kind: 'authenticated', userLogin: who.slice(6), sessionId: 's', session: {} as never, apiTokenId: 't1' };
         }
-        return typeof who === 'string' ? { kind: 'authenticated', userLogin: who, sessionId: 's', session: {} as never } : { kind: 'unauthorized' };
+        if (typeof who !== 'string') {
+            return { kind: 'unauthorized' };
+        }
+        // 'noid' is a session of an account whose GitHub id is not known (older session, or not GitHub).
+        const user = { provider: 'github' as const, login: who, name: who, githubId: GITHUB_IDS[who] };
+        return { kind: 'authenticated', userLogin: who, sessionId: 's', session: { accessToken: 't', user } as never };
     };
 
     const request = (method: string, urlPath: string, init: { headers?: Record<string, string>; body?: unknown; session?: string | null } = {}): Promise<Response> => {
@@ -81,14 +104,47 @@ describe('QaapRemoteSshEndpoint', () => {
             validator, keys: new QaapRemoteSshKeyService(), policy: new QaapRemoteHostKeyPolicy(),
             databasePath: path.join(tmpDir, 'remote-ssh.sqlite'), cipher: new QaapSecretCipher(parseQaapSecretKeys(`k1:${KEY}`)), connections,
         });
+        const audit = {
+            record: (event: string, fields: Record<string, unknown>) => {
+                securityEvents.push({ event, detail: fields });
+                sinkEvents.push({ event, fields });
+            },
+        };
+        tenantAnswer = { kind: 'host-key-unconfirmed', hostKey: PRESENTED };
+        tenantRequests = [];
+        egressApplications = [];
+        egressFails = false;
+        tenantFails = false;
+        resolvedAddresses = ['93.184.216.34'];
+        const tester = new QaapRemoteSshTestService();
+        Object.assign(tester, {
+            registries: { get: () => registry },
+            audit,
+            channel: {
+                connect: async (request: QaapRemoteSshTenantConnectRequest) => {
+                    tenantRequests.push(request);
+                    if (tenantFails) {
+                        throw new Error('tenant is down');
+                    }
+                    return tenantAnswer;
+                },
+            },
+            // Every name "resolves" to a public address here: the address checks have their own specs.
+            managers: { isDirect: () => false, createGuard: () => new QaapRemoteSshAddressGuard(classifier, async () => resolvedAddresses) },
+        });
         const endpoint = new QaapRemoteSshEndpoint();
         Object.assign(endpoint, {
             auth: { authenticate },
             registries: { get: () => registry },
-            audit: {
-                record: (event: string, fields: Record<string, unknown>) => {
-                    securityEvents.push({ event, detail: fields });
-                    sinkEvents.push({ event, fields });
+            audit,
+            tester,
+            egress: {
+                apply: async (owner: string, hosts: readonly { host: string }[]) => {
+                    if (egressFails) {
+                        throw new Error('disk full');
+                    }
+                    egressApplications.push({ owner, hosts: hosts.map(entry => entry.host) });
+                    return { reloaded: true };
                 },
             },
         });
@@ -128,14 +184,14 @@ describe('QaapRemoteSshEndpoint', () => {
                 const response = await request(method, urlPath, { session: 'token-alice', body: method === 'POST' ? {} : undefined });
                 expect(response.status, `${method} ${urlPath}`).to.equal(403);
             }
-            expect(registry.list('alice')).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(0);
         });
 
         it('404 everywhere while the flag is off, and the registry is untouched', async () => {
             delete process.env.QAAP_REMOTE_SSH;
             expect((await request('GET', '')).status).to.equal(404);
             expect((await create()).status).to.equal(404);
-            expect(registry.list('alice')).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(0);
             process.env.QAAP_REMOTE_SSH = '0';
             expect((await request('GET', '')).status).to.equal(404);
         });
@@ -153,7 +209,7 @@ describe('QaapRemoteSshEndpoint', () => {
             expect((await request('GET', '')).status).to.equal(404);
             expect((await create()).status).to.equal(404);
             expect((await request('DELETE', `/${MISSING_ID}`)).status).to.equal(404);
-            expect(registry.list('alice')).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(0);
         });
 
         it('refuses cross-site mutations and non-JSON posts, but lets reads through', async () => {
@@ -191,7 +247,7 @@ describe('QaapRemoteSshEndpoint', () => {
             } finally {
                 Object.assign(console, originals);
             }
-            expect(registry.list('alice')).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(0);
         });
 
         it('413 for a body over the limit, and authentication still comes first', async () => {
@@ -230,8 +286,7 @@ describe('QaapRemoteSshEndpoint', () => {
         });
 
         it('never returns an imported private key, in any response', async () => {
-            const { utils } = await import('ssh2');
-            const own = utils.generateKeyPairSync('ed25519');
+            const own = QaapRemoteSshTestServer.generateHostKey();
             const body = own.private.split('\n').slice(1, -2).join('');
             const created = await (await create({ privateKey: own.private })).text();
             const listed = await (await request('GET', '')).text();
@@ -252,7 +307,7 @@ describe('QaapRemoteSshEndpoint', () => {
                 expect(body.code, host).to.equal('remote-ssh-invalid-host');
                 expect(body.error, host).to.be.a('string').that.is.not.empty;
             }
-            expect(registry.list('alice')).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(0);
         });
 
         it('400 for bad input and an unsupported port, 409 for a duplicate', async () => {
@@ -275,7 +330,7 @@ describe('QaapRemoteSshEndpoint', () => {
             expect(hostLimit.status).to.equal(429);
             expect((await hostLimit.json() as { code: string }).code).to.equal('remote-ssh-host-limit');
             // Delete them all: the day's slots do not come back.
-            for (const host of registry.list('alice')) {
+            for (const host of registry.list(ALICE)) {
                 expect((await request('DELETE', `/${host.id}`)).status).to.equal(200);
             }
             const dailyLimit = await create({ host: 'extra.example.com' });
@@ -302,7 +357,7 @@ describe('QaapRemoteSshEndpoint', () => {
 
         it('replaces the key, forgets the host key and removes the server', async () => {
             const created = await (await create()).json() as QaapRemoteSshHostSummary;
-            registry.confirmHostKey('alice', created.id, { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 8).toString('base64').replace(/=+$/, '')}` });
+            registry.confirmHostKey(ALICE, created.id, { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 8).toString('base64').replace(/=+$/, '')}` });
             const listed = (await (await request('GET', '')).json() as QaapRemoteSshHostList).hosts[0];
             expect(listed.status).to.equal('host-key-confirmed');
             expect(listed.hostKey?.algorithm).to.equal('ssh-ed25519');
@@ -335,8 +390,30 @@ describe('QaapRemoteSshEndpoint', () => {
             expect((await request('POST', `/${created.id}/key`, { session: 'bob', body: {} })).status).to.equal(404);
             expect((await request('DELETE', `/${created.id}/host-key`, { session: 'bob' })).status).to.equal(404);
             expect((await (await request('GET', '', { session: 'bob' })).json() as QaapRemoteSshHostList).hosts).to.have.length(0);
-            expect(registry.list('alice')).to.have.length(1);
-            expect(registry.get('alice', created.id)?.publicKeyBase64).to.equal(registry.get('alice', created.id)?.publicKeyBase64);
+            expect(registry.list(ALICE)).to.have.length(1);
+            expect(registry.get(ALICE, created.id)?.publicKeyBase64).to.equal(registry.get(ALICE, created.id)?.publicKeyBase64);
+        });
+
+        it('403 github-id-required for a session without a stable GitHub id: nothing is listed, added or changed, whatever the login', async () => {
+            const owned = await (await create()).json() as QaapRemoteSshHostSummary;
+            for (const [method, urlPath, body] of [['GET', '', undefined], ['POST', '', { label: 'x', host: 'x.example.com', username: 'deploy' }],
+                ['POST', `/${owned.id}/key`, {}], ['POST', `/${owned.id}/test`, {}], ['POST', `/${owned.id}/host-key`, { token: 'x' }],
+                ['DELETE', `/${owned.id}/host-key`, undefined], ['DELETE', `/${owned.id}`, undefined]] as Array<[string, string, unknown]>) {
+                const response = await request(method, urlPath, { session: 'noid', body });
+                expect(response.status, `${method} ${urlPath}`).to.equal(403);
+                expect(await response.json(), `${method} ${urlPath}`).to.have.property('code', 'remote-ssh-github-id-required');
+            }
+            expect(registry.list(ALICE)).to.have.length(1);
+            expect(tenantRequests).to.have.length(0);
+            // Even a login that owns servers is not enough: the login is never a fallback.
+            expect(registry.list({ login: 'noid', githubId: 5 })).to.have.length(0);
+        });
+
+        it('does not show the servers of a login to another account that holds that login now', async () => {
+            await create();
+            const registryLoginTaken = { login: 'alice', githubId: 2002 };
+            expect(registry.list(registryLoginTaken)).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(1);
         });
 
         it('takes the owner from the session, never from the request', async () => {
@@ -345,15 +422,150 @@ describe('QaapRemoteSshEndpoint', () => {
                 body: { label: 'Mine', host: 'mine.example.com', username: 'deploy', owner: 'bob', login: 'bob' },
             });
             expect(response.status).to.equal(201);
-            expect(registry.list('alice')).to.have.length(1);
-            expect(registry.list('bob')).to.have.length(0);
+            expect(registry.list(ALICE)).to.have.length(1);
+            expect(registry.list(BOB)).to.have.length(0);
+        });
+    });
+
+    describe('test connection and fingerprint confirmation (TOFU)', () => {
+        const FETCH_JSON = async (response: Response): Promise<any> => response.json(); // eslint-disable-line @typescript-eslint/no-explicit-any
+
+        it('writes the proxy lists when a server is added, and drops the server again when they cannot be written', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            expect(egressApplications).to.deep.equal([{ owner: 'alice', hosts: ['build.example.com'] }]);
+            egressFails = true;
+            const failed = await create({ host: 'other.example.com' });
+            expect(failed.status).to.equal(503);
+            expect((await failed.json() as { code: string }).code).to.equal('remote-ssh-connect-unavailable');
+            expect(registry.list(ALICE).map(record => record.id)).to.deep.equal([created.id]);
+        });
+
+        it('a new fingerprint comes back with a one-use token and is NOT pinned until confirmed', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            const tested = await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} })) as QaapRemoteSshTestResult & { confirmToken?: string };
+            expect(tested.status).to.equal('host-key-unconfirmed');
+            expect(tested).to.deep.include({ hostKey: PRESENTED });
+            expect(tested.confirmToken).to.be.a('string').with.length.greaterThan(20);
+            expect(registry.get(ALICE, created.id)?.hostKey).to.equal(undefined);
+            // The private key went to the tenant channel and is nowhere in the answer.
+            expect(tenantRequests).to.have.length(1);
+            expect(tenantRequests[0].privateKey).to.contain('PRIVATE KEY');
+            expect(tenantRequests[0]).to.include({ owner: 'alice', ownerGithubId: 1001 });
+            expect(JSON.stringify(tested)).to.not.contain('PRIVATE KEY');
+            expect(tenantRequests[0].hostKey).to.equal(undefined);
+        });
+
+        it('confirms exactly the fingerprint the test saw, with that token only, once', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            const token = (await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }))).confirmToken as string;
+            const wrong = await request('POST', `/${created.id}/host-key`, { body: { token: `${token}x` } });
+            expect(wrong.status).to.equal(400);
+            expect((await wrong.json() as { code: string }).code).to.equal('remote-ssh-confirmation-expired');
+            // The wrong guess did not burn the real token.
+            const body = { token, fingerprint: 'SHA256:attacker', algorithm: 'ssh-rsa' };
+            const confirmed = await request('POST', `/${created.id}/host-key`, { body });
+            expect(confirmed.status).to.equal(200);
+            expect((await confirmed.json() as QaapRemoteSshHostSummary).hostKey).to.deep.include(PRESENTED);
+            expect(registry.get(ALICE, created.id)?.hostKey).to.deep.include(PRESENTED);
+            const again = await request('POST', `/${created.id}/host-key`, { body: { token } });
+            expect(again.status).to.equal(400);
+            expect(securityEvents.filter(entry => entry.event === 'remote.ssh.host_key_confirm')).to.have.length(1);
+        });
+
+        it('a token is bound to its server and its owner, and a newer test replaces it', async () => {
+            const first = await (await create()).json() as QaapRemoteSshHostSummary;
+            const second = await (await create({ host: 'second.example.com' })).json() as QaapRemoteSshHostSummary;
+            const token = (await FETCH_JSON(await request('POST', `/${first.id}/test`, { body: {} }))).confirmToken as string;
+            expect((await request('POST', `/${second.id}/host-key`, { body: { token } })).status).to.equal(400);
+            expect((await request('POST', `/${first.id}/host-key`, { session: 'bob', body: { token } })).status).to.equal(404);
+            const newer = (await FETCH_JSON(await request('POST', `/${first.id}/test`, { body: {} }))).confirmToken as string;
+            expect((await request('POST', `/${first.id}/host-key`, { body: { token } })).status).to.equal(400);
+            expect((await request('POST', `/${first.id}/host-key`, { body: { token: newer } })).status).to.equal(200);
+        });
+
+        it('a confirmed server connects with its pin; a changed fingerprint is blocked and offers no token', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            const token = (await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }))).confirmToken as string;
+            await request('POST', `/${created.id}/host-key`, { body: { token } });
+            tenantAnswer = { kind: 'ok', hostKey: PRESENTED, serverVersion: 'OpenSSH_9.6' };
+            const ok = await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }));
+            expect(ok).to.deep.equal({ status: 'ok', hostKey: PRESENTED, serverVersion: 'OpenSSH_9.6' });
+            expect(tenantRequests[tenantRequests.length - 1].hostKey).to.deep.equal(PRESENTED);
+            const other = { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 1).toString('base64').replace(/=+$/, '')}` };
+            tenantAnswer = { kind: 'host-key-changed', expected: PRESENTED, presented: other };
+            const changed = await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }));
+            expect(changed).to.deep.equal({ status: 'host-key-changed', expected: PRESENTED, presented: other });
+            expect(changed.confirmToken).to.equal(undefined);
+            expect(registry.get(ALICE, created.id)?.hostKey).to.deep.include(PRESENTED);
+        });
+
+        it('stops dialling a server after 5 failures in an hour (429 with Retry-After) and audits every attempt', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            tenantAnswer = { kind: 'auth-rejected', hostKey: PRESENTED };
+            for (let attempt = 0; attempt < 5; attempt++) {
+                expect((await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }))).status).to.equal('auth-rejected');
+            }
+            const refused = await request('POST', `/${created.id}/test`, { body: {} });
+            expect(refused.status).to.equal(429);
+            expect(Number(refused.headers.get('retry-after'))).to.be.greaterThan(0);
+            expect((await refused.json() as { code: string }).code).to.equal('remote-ssh-too-many-attempts');
+            expect(tenantRequests).to.have.length(5);
+            const results = securityEvents.filter(entry => entry.event === 'remote.ssh.connect').map(entry => entry.detail.result);
+            expect(results).to.deep.equal(['auth-rejected', 'auth-rejected', 'auth-rejected', 'auth-rejected', 'auth-rejected', 'circuit-open']);
+        });
+
+        it('limits tests per user per minute', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            tenantAnswer = { kind: 'unreachable', reason: 'blocked-address' };
+            const statuses: number[] = [];
+            for (let attempt = 0; attempt < 8; attempt++) {
+                statuses.push((await request('POST', `/${created.id}/test`, { body: {} })).status);
+            }
+            expect(statuses).to.deep.equal([200, 200, 200, 200, 200, 200, 429, 429]);
+        });
+
+        it('a tenant that cannot be reached is connect-unavailable, never a fingerprint', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            tenantFails = true;
+            const response = await request('POST', `/${created.id}/test`, { body: {} });
+            expect(response.status).to.equal(503);
+            const body = await response.json() as { code: string; confirmToken?: string };
+            expect(body.code).to.equal('remote-ssh-connect-unavailable');
+            expect(body.confirmToken).to.equal(undefined);
+            expect(securityEvents.filter(entry => entry.event === 'remote.ssh.connect').map(entry => entry.detail.result)).to.deep.equal(['tenant-unavailable']);
+        });
+
+        it('refuses to dial (and never sends the key) when the name now resolves to a non-public address', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            resolvedAddresses = ['93.184.216.34', '169.254.169.254'];
+            const body = await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }));
+            expect(body).to.deep.equal({ status: 'unreachable', reason: 'blocked-address' });
+            expect(tenantRequests).to.have.length(0);
+        });
+
+        it('is only for the owner session: 401, 403 for API tokens, 404 for someone else’s server', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            for (const urlPath of [`/${created.id}/test`, `/${created.id}/host-key`]) {
+                expect((await request('POST', urlPath, { session: null, body: {} })).status).to.equal(401);
+                expect((await request('POST', urlPath, { session: 'token-alice', body: {} })).status).to.equal(403);
+                expect((await request('POST', urlPath, { session: 'bob', body: {} })).status).to.equal(404);
+            }
+            expect(tenantRequests).to.have.length(0);
+        });
+
+        it('removing a server rewrites the proxy lists and invalidates its token', async () => {
+            const created = await (await create()).json() as QaapRemoteSshHostSummary;
+            const token = (await FETCH_JSON(await request('POST', `/${created.id}/test`, { body: {} }))).confirmToken as string;
+            await request('DELETE', `/${created.id}`);
+            expect(egressApplications[egressApplications.length - 1]).to.deep.equal({ owner: 'alice', hosts: [] });
+            expect((await request('POST', `/${created.id}/host-key`, { body: { token } })).status).to.equal(404);
         });
     });
 
     describe('audit', () => {
         it('records remote.ssh.* for every mutation, with public values only', async () => {
             const created = await (await create()).json() as QaapRemoteSshHostSummary;
-            registry.confirmHostKey('alice', created.id, { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 8).toString('base64').replace(/=+$/, '')}` });
+            registry.confirmHostKey(ALICE, created.id, { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${Buffer.alloc(32, 8).toString('base64').replace(/=+$/, '')}` });
             await request('POST', `/${created.id}/key`, { body: {} });
             await request('DELETE', `/${created.id}/host-key`);
             await request('DELETE', `/${created.id}`);

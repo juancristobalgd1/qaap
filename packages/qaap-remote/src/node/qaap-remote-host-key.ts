@@ -14,6 +14,8 @@ import {
 /** Which server a host key was presented by. `owner` is the normalized login. */
 export interface QaapRemoteHostKeyTarget {
     readonly owner: string;
+    /** The GitHub account id of the owner. Required by the registry-backed verifier (without it nothing is found). */
+    readonly ownerGithubId?: number;
     readonly hostId: string;
 }
 

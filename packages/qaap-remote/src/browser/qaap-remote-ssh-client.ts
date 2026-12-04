@@ -10,6 +10,7 @@ import {
     QaapRemoteSshHostList,
     QaapRemoteSshHostSummary,
     QaapRemoteSshKeyInput,
+    QaapRemoteSshTestResult,
 } from '../common/qaap-remote-ssh-protocol';
 
 /**
@@ -47,6 +48,16 @@ export class QaapRemoteSshClient {
 
     async regenerateKey(id: string, input: QaapRemoteSshKeyInput = {}): Promise<QaapRemoteSshHostSummary> {
         return this.send('POST', `/${encodeURIComponent(id)}/key`, input);
+    }
+
+    /** "Test connection": connects through the egress proxy. A fingerprint nobody confirmed comes back with a one-use token. */
+    async test(id: string): Promise<QaapRemoteSshTestResult> {
+        return this.send('POST', `/${encodeURIComponent(id)}/test`, {});
+    }
+
+    /** "Confirm": pins the fingerprint that the test which issued `token` saw. The client sends nothing but the token. */
+    async confirmHostKey(id: string, token: string): Promise<QaapRemoteSshHostSummary> {
+        return this.send('POST', `/${encodeURIComponent(id)}/host-key`, { token });
     }
 
     async forgetHostKey(id: string): Promise<QaapRemoteSshHostSummary> {

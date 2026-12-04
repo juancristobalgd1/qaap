@@ -9,7 +9,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import type { QaapRemoteSshHostList, QaapRemoteSshHostSummary } from '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol';
+import type { QaapRemoteSshHostList, QaapRemoteSshHostSummary, QaapRemoteSshTestResult } from '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
 
@@ -17,6 +17,8 @@ disableImportJSDOM();
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const LINE = 'restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGjhyq5YxQienUAafpjo2T0UGvIqcTEZp3yD61KNIo3v qaaq:alice';
+
+const PIN = { algorithm: 'ssh-ed25519', fingerprint: `SHA256:${'B'.repeat(43)}` };
 
 const host = (extra: Partial<QaapRemoteSshHostSummary> = {}): QaapRemoteSshHostSummary => ({
     id: ID, label: 'Build box', host: 'build.example.com', port: 22, username: 'deploy', status: 'pending-host-key',
@@ -38,13 +40,13 @@ describe('MobileWorkHubRemoteServersSection', () => {
         section: MobileWorkHubRemoteServersSection;
         calls: string[];
         copied: string[];
-        state: { hosts: QaapRemoteSshHostSummary[]; failList: boolean; createError?: string };
+        state: { hosts: QaapRemoteSshHostSummary[]; failList: boolean; createError?: string; testResult: QaapRemoteSshTestResult | Error; confirmError?: string; testGate?: Promise<void> };
     }
 
     const createHarness = (hosts: QaapRemoteSshHostSummary[] = []): Harness => {
         const calls: string[] = [];
         const copied: string[] = [];
-        const state: Harness['state'] = { hosts, failList: false };
+        const state: Harness['state'] = { hosts, failList: false, testResult: { status: 'ok', hostKey: PIN } };
         const list = (): QaapRemoteSshHostList => ({ hosts: state.hosts, max: 10, creationsLeftToday: 10 - state.hosts.length });
         const section = new MobileWorkHubRemoteServersSection({
             client: {
@@ -71,6 +73,22 @@ describe('MobileWorkHubRemoteServersSection', () => {
                     calls.push(`forget:${id}`);
                     state.hosts = state.hosts.map(entry => ({ ...entry, status: 'pending-host-key', hostKey: undefined }));
                     return host();
+                },
+                async test(id): Promise<QaapRemoteSshTestResult> {
+                    calls.push(`test:${id}`);
+                    await state.testGate;
+                    if (state.testResult instanceof Error) {
+                        throw state.testResult;
+                    }
+                    return state.testResult;
+                },
+                async confirmHostKey(id, token): Promise<QaapRemoteSshHostSummary> {
+                    calls.push(`confirm:${id}:${token}`);
+                    if (state.confirmError) {
+                        throw new Error(state.confirmError);
+                    }
+                    state.hosts = state.hosts.map(entry => ({ ...entry, status: 'host-key-confirmed', hostKey: { ...PIN, confirmedAt: 1 } }));
+                    return host({ status: 'host-key-confirmed' });
                 },
                 async remove(id): Promise<void> {
                     calls.push(`remove:${id}`);
@@ -128,14 +146,154 @@ describe('MobileWorkHubRemoteServersSection', () => {
         expect(button(rows[1], 'forget')).to.not.equal(null);
     });
 
-    it('keeps "Test connection" disabled with "Coming soon"', async () => {
-        const { section } = createHarness([host()]);
-        await section.show();
-        const test = button(section.node, 'test')!;
-        expect(test.disabled).to.equal(true);
-        expect(test.textContent).to.equal('Test connection');
-        expect(test.title).to.equal('Coming soon');
-        expect(section.node.querySelector('.qaap-user-mcp-actions')?.textContent).to.contain('Coming soon');
+    describe('test connection', () => {
+        const testBox = (section: MobileWorkHubRemoteServersSection): HTMLElement | null => section.node.querySelector('.qaap-remote-servers-test');
+
+        it('offers "Test connection" as an enabled action', async () => {
+            const { section } = createHarness([host()]);
+            await section.show();
+            const test = button(section.node, 'test')!;
+            expect(test.disabled).to.equal(false);
+            expect(test.textContent).to.equal('Test connection');
+            expect(section.node.textContent).to.not.contain('Coming soon');
+        });
+
+        it('shows "connecting" while the test runs and does not start a second one', async () => {
+            const harness = createHarness([host()]);
+            let release!: () => void;
+            harness.state.testGate = new Promise<void>(resolve => { release = resolve; });
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            expect(testBox(harness.section)?.dataset.test).to.equal('connecting');
+            expect(testBox(harness.section)?.textContent).to.contain('Connecting to build.example.com');
+            expect(button(harness.section.node, 'test')!.disabled).to.equal(true);
+            release();
+            await flush();
+            expect(harness.calls.filter(call => call.startsWith('test:'))).to.have.length(1);
+        });
+
+        it('shows a new fingerprint to compare and pins it only on Confirm, sending just the token', async () => {
+            const harness = createHarness([host()]);
+            harness.state.testResult = { status: 'host-key-unconfirmed', hostKey: PIN, confirmToken: 'one-use-token-value', expiresInSeconds: 300 };
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            const box = testBox(harness.section)!;
+            expect(box.dataset.test).to.equal('confirm');
+            expect(box.querySelector('[data-role="presented-fingerprint"]')?.textContent).to.equal(`ssh-ed25519 SHA256:${'B'.repeat(43)}`);
+            expect(box.textContent).to.contain('ssh-keygen -lf');
+            expect(harness.calls.some(call => call.startsWith('confirm:'))).to.equal(false);
+            click(button(box, 'confirm-fingerprint'));
+            await flush();
+            expect(harness.calls).to.include(`confirm:${ID}:one-use-token-value`);
+            expect(testBox(harness.section)).to.equal(null);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-badge')?.textContent).to.equal('Host key confirmed');
+            expect(harness.section.node.querySelector('.qaap-user-mcp-notice')?.textContent).to.contain('Fingerprint confirmed');
+        });
+
+        it('cancelling the confirmation pins nothing', async () => {
+            const harness = createHarness([host()]);
+            harness.state.testResult = { status: 'host-key-unconfirmed', hostKey: PIN, confirmToken: 'one-use-token-value', expiresInSeconds: 300 };
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            click(button(testBox(harness.section)!, 'cancel-fingerprint'));
+            await flush();
+            expect(testBox(harness.section)).to.equal(null);
+            expect(harness.calls.some(call => call.startsWith('confirm:'))).to.equal(false);
+        });
+
+        it('says why a confirmation failed (for example it expired) and offers the test again', async () => {
+            const harness = createHarness([host()]);
+            harness.state.testResult = { status: 'host-key-unconfirmed', hostKey: PIN, confirmToken: 'one-use-token-value', expiresInSeconds: 300 };
+            harness.state.confirmError = 'The fingerprint confirmation expired. Test the connection again.';
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            click(button(testBox(harness.section)!, 'confirm-fingerprint'));
+            await flush();
+            expect(testBox(harness.section)?.dataset.test).to.equal('error');
+            expect(testBox(harness.section)?.textContent).to.contain('expired');
+            expect(button(harness.section.node, 'test')!.disabled).to.equal(false);
+        });
+
+        it('reports success with the server version', async () => {
+            const harness = createHarness([host({ status: 'host-key-confirmed', hostKey: { ...PIN, confirmedAt: 1 } })]);
+            harness.state.testResult = { status: 'ok', hostKey: PIN, serverVersion: 'OpenSSH_9.6p1' };
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            expect(testBox(harness.section)?.dataset.test).to.equal('ok');
+            expect(testBox(harness.section)?.textContent).to.equal('Connected. The server is running OpenSSH_9.6p1.');
+        });
+
+        it('blocks and explains a changed fingerprint, with no way to accept it from the test', async () => {
+            const harness = createHarness([host({ status: 'host-key-confirmed', hostKey: { ...PIN, confirmedAt: 1 } })]);
+            harness.state.testResult = { status: 'host-key-changed', expected: PIN, presented: { ...PIN, fingerprint: `SHA256:${'C'.repeat(43)}` } };
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            const box = testBox(harness.section)!;
+            expect(box.dataset.test).to.equal('changed');
+            expect(box.textContent).to.contain('Connection blocked');
+            expect(box.textContent).to.contain('Forget fingerprint');
+            expect(button(box, 'confirm-fingerprint')).to.equal(null);
+        });
+
+        it('tells the user what to do when the key was refused', async () => {
+            const harness = createHarness([host({ status: 'host-key-confirmed', hostKey: { ...PIN, confirmedAt: 1 } })]);
+            harness.state.testResult = { status: 'auth-rejected', hostKey: PIN };
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            expect(testBox(harness.section)?.textContent).to.contain('refused the key');
+            expect(testBox(harness.section)?.textContent).to.contain('authorized_keys');
+        });
+
+        it('explains every unreachable reason in plain language', async () => {
+            const expectations: Array<[QaapRemoteSshTestResult & { status: 'unreachable' }, string]> = [
+                [{ status: 'unreachable', reason: 'timeout' }, 'did not answer in time'],
+                [{ status: 'unreachable', reason: 'refused' }, 'refused the connection'],
+                [{ status: 'unreachable', reason: 'unreachable' }, 'Could not reach'],
+                [{ status: 'unreachable', reason: 'blocked-address' }, 'private or internal'],
+                [{ status: 'unreachable', reason: 'protocol' }, 'not as an SSH server'],
+                [{ status: 'unreachable', reason: 'proxy-denied' }, 'did not allow'],
+                [{ status: 'unreachable', reason: 'proxy-auth' }, 'Contact support'],
+            ];
+            for (const [result, text] of expectations) {
+                const harness = createHarness([host()]);
+                harness.state.testResult = result;
+                await harness.section.show();
+                click(button(harness.section.node, 'test'));
+                await flush();
+                expect(testBox(harness.section)?.textContent, result.reason).to.contain(text);
+                harness.section.dispose();
+            }
+        });
+
+        it('shows the refusal (rate limit, no tenant) as the server wrote it', async () => {
+            const harness = createHarness([host()]);
+            harness.state.testResult = new Error('Too many connection attempts. Wait a little and try again.');
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            expect(testBox(harness.section)?.dataset.test).to.equal('error');
+            expect(testBox(harness.section)?.textContent).to.equal('Too many connection attempts. Wait a little and try again.');
+        });
+
+        it('inserts text from the server as text, and a removed server loses its result', async () => {
+            const harness = createHarness([host()]);
+            harness.state.testResult = new Error('<img src=x onerror=alert(1)>');
+            await harness.section.show();
+            click(button(harness.section.node, 'test'));
+            await flush();
+            expect(testBox(harness.section)?.querySelector('img')).to.equal(null);
+            click(button(harness.section.node, 'remove'));
+            click(button(harness.section.node, 'confirm'));
+            await flush();
+            expect(testBox(harness.section)).to.equal(null);
+        });
     });
 
     describe('adding', () => {

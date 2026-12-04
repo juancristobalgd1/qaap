@@ -164,4 +164,71 @@ describe('QaapRemoteSshPlatformAddresses', () => {
             expect(addresses.isBlocked('8.8.8.8')).to.equal(false);
         });
     });
+
+    describe('addresses for the tenant proxies (proxyAddresses)', () => {
+        it('lists what the platform names resolved to, its IP literal and the single addresses of the block list, sorted', async () => {
+            process.env.QAAP_PUBLIC_HOST = 'platform.example.org';
+            process.env.QAAP_PUBLIC_ALIAS_HOSTS = '198.51.101.5';
+            process.env.QAAP_REMOTE_SSH_BLOCKED_ADDRESSES = '8.8.4.4, 1.1.1.1/32, 2a00:1450::7/128, 2a00:1451::7';
+            const addresses = new TableResolvingAddresses({ 'platform.example.org': ['203.0.114.10', '2A00:1450::10'], 'staging.platform.example.org': [] });
+            expect(addresses.proxyAddresses().addresses).to.deep.equal(['1.1.1.1', '198.51.101.5', '2a00:1450::7', '2a00:1451::7', '8.8.4.4']);
+            await addresses.refresh();
+            expect(addresses.proxyAddresses()).to.deep.equal({
+                addresses: ['1.1.1.1', '198.51.101.5', '203.0.114.10', '2a00:1450::10', '2a00:1450::7', '2a00:1451::7', '8.8.4.4'],
+                skipped: [],
+            });
+        });
+
+        it('reports the block-list ranges a literal-only proxy file cannot hold, and ignores junk', () => {
+            process.env.QAAP_REMOTE_SSH_BLOCKED_ADDRESSES = '203.0.114.0/24, 2a00:1450::/32, nonsense, 10.0.0.0/99, 1.2.3.4/8/9, 8.8.4.4';
+            expect(new QaapRemoteSshPlatformAddresses().proxyAddresses()).to.deep.equal({
+                addresses: ['8.8.4.4'],
+                skipped: ['203.0.114.0/24', '2a00:1450::/32'],
+            });
+        });
+
+        it('is empty when nothing is configured', () => {
+            expect(new QaapRemoteSshPlatformAddresses().proxyAddresses()).to.deep.equal({ addresses: [], skipped: [] });
+        });
+
+        it('fires onDidChangeAddresses only when a refresh changed the set', async () => {
+            process.env.QAAP_PUBLIC_HOST = 'platform.example.org';
+            const addresses = new TableResolvingAddresses({ 'platform.example.org': ['203.0.114.10'], 'staging.platform.example.org': [] });
+            let fired = 0;
+            addresses.onDidChangeAddresses(() => fired++);
+            await addresses.refresh();
+            expect(fired).to.equal(1);
+            await addresses.refresh();
+            expect(fired).to.equal(1);
+            addresses.table = { 'platform.example.org': new Error('timeout'), 'staging.platform.example.org': [] };
+            await addresses.refresh();
+            expect(fired).to.equal(1);
+            addresses.table = { 'platform.example.org': ['203.0.114.99'], 'staging.platform.example.org': [] };
+            await addresses.refresh();
+            expect(fired).to.equal(2);
+        });
+
+        it('whenResolved starts the first lookup once, waits for it and never retries a failed one', async () => {
+            process.env.QAAP_REMOTE_SSH = '1';
+            process.env.QAAP_PUBLIC_HOST = 'platform.example.org';
+            const addresses = new TableResolvingAddresses({ 'platform.example.org': new Error('SERVFAIL'), 'staging.platform.example.org': [] });
+            await addresses.whenResolved();
+            const afterFirst = addresses.lookups.length;
+            expect(afterFirst).to.equal(2);
+            await addresses.whenResolved();
+            expect(addresses.lookups.length).to.equal(afterFirst);
+        });
+
+        it('whenResolved does nothing with the feature off or in a tenant backend', async () => {
+            process.env.QAAP_PUBLIC_HOST = 'platform.example.org';
+            const off = new TableResolvingAddresses({ 'platform.example.org': ['203.0.114.10'] });
+            await off.whenResolved();
+            expect(off.lookups).to.deep.equal([]);
+            process.env.QAAP_REMOTE_SSH = '1';
+            process.env.QAAP_TENANT_BACKEND_MODE = '1';
+            const tenant = new TableResolvingAddresses({ 'platform.example.org': ['203.0.114.10'] });
+            await tenant.whenResolved();
+            expect(tenant.lookups).to.deep.equal([]);
+        });
+    });
 });

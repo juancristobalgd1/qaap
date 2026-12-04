@@ -17,6 +17,15 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapSqliteStore, resolveQaapSqlitePath } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QAAP_TENANT_EGRESS_MAX_HOSTS, type QaapTenantEgressHost } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
+import {
+    QAAP_REMOTE_SSH_EGRESS_HOSTS_FILE,
+    QAAP_REMOTE_SSH_EGRESS_HOSTS_SENTINEL,
+    QAAP_REMOTE_SSH_EGRESS_HTPASSWD_FILE,
+    QAAP_REMOTE_SSH_EGRESS_IPS_FILE,
+    QAAP_REMOTE_SSH_EGRESS_IPS_SENTINEL,
+    QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_FILE,
+    QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_SENTINEL,
+} from '@theia/qaap-remote/lib/node/qaap-remote-ssh-egress-lists';
 
 /** Where the per-tenant directory appears inside the tenant's Squid container (a DIRECTORY mount). */
 export const QAAP_TENANT_EGRESS_SQUID_DIR = '/etc/squid/tenant';
@@ -119,11 +128,39 @@ export class QaapTenantEgressAllowlist {
     protected async writeDomainsFile(login: string): Promise<string> {
         const directory = await this.ensureDirectory(login);
         const lines = [QAAP_TENANT_EGRESS_SENTINEL, ...this.list(login).map(entry => entry.host)];
-        const target = path.join(directory, QAAP_TENANT_EGRESS_DOMAINS_FILE);
-        const temporary = path.join(directory, `.${QAAP_TENANT_EGRESS_DOMAINS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+        await this.replaceFile(directory, QAAP_TENANT_EGRESS_DOMAINS_FILE, `${lines.join('\n')}\n`);
+        return directory;
+    }
+
+    /**
+     * Replaces `<tenant directory>/<name>` with `content` the way every proxy file is written: temporary file in the same
+     * directory, `fsync`, then `rename`, so Squid (or its auth helper) never reads a partial file. Calls for one tenant are
+     * serialized with {@link materialize}. `name` is a fixed file name chosen by the control plane, never user input.
+     */
+    writeProxyFile(login: string, name: string, content: string): Promise<void> {
+        if (!/^[a-z][a-z0-9.-]{1,40}$/.test(name)) {
+            return Promise.reject(new Error('Invalid proxy file name.'));
+        }
+        const tenant = this.normalizeLogin(login);
+        const previous = this.writes.get(tenant) ?? Promise.resolve();
+        const next = previous.catch(() => undefined).then(async () => {
+            await this.replaceFile(await this.ensureDirectory(login), name, content);
+        });
+        this.writes.set(tenant, next);
+        void next.then(() => undefined, () => undefined).then(() => {
+            if (this.writes.get(tenant) === next) {
+                this.writes.delete(tenant);
+            }
+        });
+        return next;
+    }
+
+    protected async replaceFile(directory: string, name: string, content: string): Promise<void> {
+        const target = path.join(directory, name);
+        const temporary = path.join(directory, `.${name}.${crypto.randomBytes(6).toString('hex')}.tmp`);
         const handle = await fs.promises.open(temporary, 'wx', 0o644);
         try {
-            await handle.writeFile(`${lines.join('\n')}\n`, 'utf8');
+            await handle.writeFile(content, 'utf8');
             await handle.sync();
         } finally {
             await handle.close();
@@ -134,7 +171,6 @@ export class QaapTenantEgressAllowlist {
             await fs.promises.rm(temporary, { force: true });
             throw error;
         }
-        return directory;
     }
 
     /**
@@ -149,9 +185,17 @@ export class QaapTenantEgressAllowlist {
         await fs.promises.chmod(directory, 0o755);
         // The real path is what counts once the directory exists: a symlink must not lead into a tenant tree.
         this.assertOutsideTenantWritableRoots(await fs.promises.realpath(directory));
-        const target = path.join(directory, QAAP_TENANT_EGRESS_DOMAINS_FILE);
-        if (!fs.existsSync(target)) {
-            await fs.promises.writeFile(target, `${QAAP_TENANT_EGRESS_SENTINEL}\n`, { mode: 0o644, flag: 'wx' }).catch(error => {
+        // Squid parses every ACL file at start, so each must exist. The SSH listener's files (3129) are seeded closed:
+        // sentinel-only lists and an htpasswd with nobody in it, until the SSH egress writer replaces them.
+        const seeds: ReadonlyArray<readonly [string, string]> = [
+            [QAAP_TENANT_EGRESS_DOMAINS_FILE, `${QAAP_TENANT_EGRESS_SENTINEL}\n`],
+            [QAAP_REMOTE_SSH_EGRESS_HOSTS_FILE, `${QAAP_REMOTE_SSH_EGRESS_HOSTS_SENTINEL}\n`],
+            [QAAP_REMOTE_SSH_EGRESS_IPS_FILE, `${QAAP_REMOTE_SSH_EGRESS_IPS_SENTINEL}\n`],
+            [QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_FILE, `${QAAP_REMOTE_SSH_EGRESS_PLATFORM_IPS_SENTINEL}\n`],
+            [QAAP_REMOTE_SSH_EGRESS_HTPASSWD_FILE, ''],
+        ];
+        for (const [name, content] of seeds) {
+            await fs.promises.writeFile(path.join(directory, name), content, { mode: 0o644, flag: 'wx' }).catch(error => {
                 if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
                     throw error;
                 }
