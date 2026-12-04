@@ -59,7 +59,8 @@ describe('QaapRemoteWindowWsUpgradeValidator (on the desktop\'s local backend)',
 
     it('does not let a detour through /socket.io reach another path', () => {
         const validator = validatorFor();
-        for (const url of ['/socket.io/../qaap/api/agent-conversations/ws', '/socket.io/x', '/socket.iox', '/socket.io%2f..%2fqaap/api/agent-tasks/ws', '//qaap/api/agent-tasks/ws', '', '/']) {
+        for (const url of ['/socket.io/../qaap/api/agent-conversations/ws', '/socket.io/x', '/socket.iox', '/socket.io%2f..%2fqaap/api/agent-tasks/ws',
+            '//qaap/api/agent-tasks/ws', '', '/']) {
             expect(validator.allowWsUpgrade(upgradeRequest(url, { origin: `http://localhost:${TUNNEL_PORT}` })), url).to.equal(false);
         }
     });

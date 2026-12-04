@@ -31,11 +31,28 @@ export class QaapRawWebSocketUpgradeGate {
 
     /** Resolves `true` when the upgrade may proceed. Otherwise the socket was answered `403` and closed. */
     async admit(request: http.IncomingMessage, socket: Duplex): Promise<boolean> {
-        const allowed = await this.validate(request);
+        const allowed = await this.validate(this.asSameOriginRequest(request));
         if (!allowed) {
             this.reject(socket);
         }
         return allowed;
+    }
+
+    /**
+     * Theia's validators are written for the requests a page makes to its own backend: a same-origin GET (Socket.IO long polling) carries no
+     * `Origin`, and `ElectronWsOriginValidator` only accepts no `Origin`, `file://` or `null`. A WebSocket handshake always carries one, and
+     * Qaap's desktop window is served from its backend (`http://localhost:<port>`), so its own raw WebSockets arrive with `Origin: http://<Host>`
+     * and would be refused as foreign. A request whose `Origin` is exactly its own address is presented to the validators as the same-origin
+     * request it is (without the header); every other `Origin` (another port, `null`, another site) reaches them unchanged. The browser sets the
+     * header, so a page cannot pass for the backend's own origin.
+     */
+    protected asSameOriginRequest(request: http.IncomingMessage): http.IncomingMessage {
+        const { origin, host } = request.headers ?? {};
+        if (typeof origin !== 'string' || typeof host !== 'string' || origin !== `http://${host}`) {
+            return request;
+        }
+        const { origin: _ownOrigin, ...headers } = request.headers;
+        return Object.create(request, { headers: { value: headers, enumerable: true } }) as http.IncomingMessage;
     }
 
     protected async validate(request: http.IncomingMessage): Promise<boolean> {

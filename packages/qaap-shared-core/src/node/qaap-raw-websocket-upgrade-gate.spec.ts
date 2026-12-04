@@ -57,6 +57,31 @@ describe('QaapRawWebSocketUpgradeGate', () => {
         return result;
     }
 
+    /** What `ElectronWsOriginValidator` decides: no Origin, file:// or null (a same-origin page's request). */
+    const electronOrigin: WsRequestValidatorContribution = {
+        allowWsUpgrade: request => !request.headers.origin || request.headers.origin === 'file://' || request.headers.origin === 'null'
+    };
+
+    it('presents the desktop window\'s own origin to the validators as the same-origin request it is, and every other origin unchanged', async () => {
+        const seen: Array<string | undefined> = [];
+        const spy: WsRequestValidatorContribution = { allowWsUpgrade: request => { seen.push(request.headers.origin); return true; } };
+        const { port } = await serve([spy]);
+        await upgrade(port, { host: `localhost:${port}`, origin: `http://localhost:${port}` });
+        await upgrade(port, { host: `localhost:${port}`, origin: 'http://localhost:49999' });
+        await upgrade(port, { host: `localhost:${port}`, origin: 'null' });
+        await upgrade(port, { host: `localhost:${port}`, origin: `http://localhost:${port}.evil.example` });
+        await upgrade(port, { host: `localhost:${port}` });
+        expect(seen).to.deep.equal([undefined, 'http://localhost:49999', 'null', `http://localhost:${port}.evil.example`, undefined]);
+    });
+
+    it('lets the desktop window\'s own streams through ElectronWsOriginValidator\'s rule, and still refuses another port\'s page', async () => {
+        const { port, accepted } = await serve([electronOrigin]);
+        expect(await upgrade(port, { host: `localhost:${port}`, origin: `http://localhost:${port}` })).to.equal(101);
+        expect(await upgrade(port, { host: `localhost:${port}`, origin: 'http://localhost:49999' })).to.equal(403);
+        expect(await upgrade(port, { host: `localhost:${port}`, origin: 'https://evil.example' })).to.equal(403);
+        expect(accepted).to.have.length(1);
+    });
+
     it('answers 403 and never reaches the listener when a validator refuses (a local user of the SSH server: no connection cookie)', async () => {
         const { port, accepted } = await serve([cookieValidator]);
         expect(await upgrade(port)).to.equal(403);
