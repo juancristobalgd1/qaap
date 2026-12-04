@@ -139,10 +139,24 @@ jobs:
 
       # This smoke is part of the stable required `qaap-guards` status check. Keep it small and
       # unfiltered so branch protection enforces an actual mobile browser E2E on every PR.
+      - name: Compute plugins cache key
+        id: plugins-key
+        shell: bash
+        run: echo "hash=$(node -e "const c=require('crypto'),p=require('./package.json');console.log(c.createHash('sha256').update(JSON.stringify([p.theiaPluginsDir,p.theiaPlugins,p.theiaPluginsExcludeIds])).digest('hex').slice(0,16))")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Theia plugins
+        id: plugins-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: plugins
+          key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
+
       - name: Build browser for required mobile E2E
         run: |
           npm run build:browser
-          npm run download:plugins
+          if [[ "${{ steps.plugins-cache.outputs.cache-hit }}" != "true" ]]; then
+            npm run download:plugins
+          fi
 
       # Product rule: on mobile the Theia IDE UI never loads (Work Hub features, terminal included, do).
       # Fails when the bundle-mobile entry reaches an IDE package (plugin host, debug, notebook, VSX,
@@ -154,7 +168,17 @@ jobs:
           node scripts/qaap-frontend-graph-report.js
           node scripts/qaap-mobile-bundle-guard.js
 
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+
       - name: Install Chromium for required mobile E2E
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: cd examples/playwright && npx playwright install chromium
 
       - name: Required mobile E2E smoke (unfiltered)

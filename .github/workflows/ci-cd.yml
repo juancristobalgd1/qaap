@@ -90,6 +90,7 @@ jobs:
     env:
       NODE_OPTIONS: --max_old_space_size=4096
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
 
     steps:
       - name: Redundant run
@@ -101,6 +102,9 @@ jobs:
       - name: Checkout
         if: needs.gate.outputs.redundant != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # On a PR, HEAD is the merge commit and HEAD^1 the base tip: enough for affected-only lint.
+          fetch-depth: 2
 
       - name: Use Node.js 24.x
         if: needs.gate.outputs.redundant != 'true'
@@ -122,13 +126,25 @@ jobs:
         run: |
           # Same fetch-retry flags, plus whole-install retries (scripts/qaap-npm-ci-retry.sh).
           bash scripts/qaap-npm-ci-retry.sh
-          node node_modules/electron/install.js
           ./scripts/check_git_status.sh
 
       - name: Lint
         if: needs.gate.outputs.redundant != 'true'
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          # PRs lint only changed packages (+ dependents) when every changed file is inside workspace
+          # directories (any change to configs/, scripts/, root manifests or eslint config runs full lint).
+          # master pushes and manual runs always run full lint.
+          if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(packages|dev-packages|examples)/' <<< "${changed}"; then
+              echo "Affected-only lint (changed: $(cut -d/ -f1-2 <<< "${changed}" | sort -u | tr '\n' ' '))"
+              NX_DAEMON=false npx lerna run lint --since HEAD^1 --include-dependents --stream --concurrency 2
+              exit 0
+            fi
+          fi
           NX_DAEMON=false npx lerna run lint --stream --concurrency 2
 
   build:
@@ -177,9 +193,23 @@ jobs:
         with:
           python-version: '3.13'
       
+      - name: Cache Puppeteer browser
+        if: needs.gate.outputs.redundant != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/puppeteer
+          key: ${{ runner.os }}-puppeteer-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-puppeteer-
+
       - name: Build
         if: needs.gate.outputs.redundant != 'true'
         shell: bash
+        env:
+          NODE_OPTIONS: --max_old_space_size=4096
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
+          EVENT_NAME: ${{ github.event_name }}
+          IS_CI_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
           # Same fetch-retry flags, plus whole-install retries (scripts/qaap-npm-ci-retry.sh).
           bash scripts/qaap-npm-ci-retry.sh
@@ -215,15 +245,32 @@ jobs:
             popd
           fi
           node node_modules/electron/install.js
-          npm run build
+          # On standard PRs skip examples/browser-only (not tested by ci-cd.yml); master, manual runs
+          # and ci:full PRs still build all three applications via `npm run build`.
+          if [[ "${EVENT_NAME}" == "pull_request" && "${IS_CI_FULL}" != "true" ]]; then
+            npm run compile && npm run build:browser && npm run build:electron
+          else
+            npm run build
+          fi
           git status
           ./scripts/check_git_status.sh
-        env:
-          NODE_OPTIONS: --max_old_space_size=4096
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
+
+      - name: Compute plugins cache key
+        if: needs.gate.outputs.redundant != 'true'
+        id: plugins-key
+        shell: bash
+        run: echo "hash=$(node -e "const c=require('crypto'),p=require('./package.json');console.log(c.createHash('sha256').update(JSON.stringify([p.theiaPluginsDir,p.theiaPlugins,p.theiaPluginsExcludeIds])).digest('hex').slice(0,16))")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Theia plugins
+        if: needs.gate.outputs.redundant != 'true'
+        id: plugins-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: plugins
+          key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
 
       - name: Download Plugins
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.plugins-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           npm run download:plugins -- --rate-limit 3
