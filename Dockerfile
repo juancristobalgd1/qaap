@@ -164,7 +164,6 @@ RUN mkdir /app-out \
         --exclude='./packages/*/node_modules' \
         --exclude='./examples/*/node_modules' \
         --exclude='./sample-plugins/*/*/node_modules' \
-        --exclude=./dev-packages \
         --exclude=./sample-plugins \
         --exclude=./configs \
         --exclude=./examples/electron \
@@ -173,6 +172,10 @@ RUN mkdir /app-out \
         --exclude=./examples/api-samples \
         --exclude=./examples/api-provider-sample \
         --exclude=./examples/api-tests \
+        --exclude='./dev-packages/*/test-resources' \
+        --exclude='./dev-packages/*/coverage' \
+        --exclude='./dev-packages/*/.nyc_output' \
+        --exclude='./dev-packages/*/tsconfig.tsbuildinfo' \
         --exclude='./packages/*/test-resources' \
         --exclude='./packages/*/coverage' \
         --exclude='./packages/*/.nyc_output' \
@@ -180,8 +183,8 @@ RUN mkdir /app-out \
         --exclude='./examples/browser/tsconfig.tsbuildinfo' \
         -cf - . \
     | tar -C /app-out -xf - \
-    && find /app-out/packages/*/src -type f \( -name '*.ts' -o -name '*.tsx' \) -delete \
-    && find /app-out/packages/*/lib -type f \( \
+    && find /app-out/dev-packages/*/src /app-out/packages/*/src -type f \( -name '*.ts' -o -name '*.tsx' \) -delete \
+    && find /app-out/dev-packages/*/lib /app-out/packages/*/lib -type f \( \
         -name '*.d.ts' -o -name '*.d.ts.map' \
         -o -name '*.spec.js' -o -name '*.spec.js.map' \
         -o -name '*.slow-spec.js' -o -name '*.slow-spec.js.map' \
