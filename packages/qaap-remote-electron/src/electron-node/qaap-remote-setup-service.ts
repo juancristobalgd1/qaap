@@ -15,8 +15,12 @@ import { QAAP_REMOTE_TOKEN_FILE_ENV, QAAP_REMOTE_TOKEN_FOLDER, QaapRemoteConnect
 
 /** Folder of the server's home directory that holds the Node.js installs, one per Node.js version, shared by every build. */
 export const QAAP_REMOTE_NODE_FOLDER = '.qaap-remote-node';
-/** File written inside a Node.js or application folder once its install ran to the end. */
-export const QAAP_INSTALLED_MARKER = '.qaap-installed';
+/**
+ * File written inside a Node.js or application folder once its install ran to the end. Its name changes when what an install
+ * leaves behind changes, so older installs are redone once: `-2` is the first with `--no-same-owner` (before it, a root
+ * login kept the archive's uid 1000 on the files, and the backend then dropped Node's `bin` from the PATH it trusts).
+ */
+export const QAAP_INSTALLED_MARKER = '.qaap-installed-2';
 /** Prefix of the folders an install unpacks into before moving the result into place. */
 export const QAAP_STAGING_PREFIX = '.staging-';
 /** What the remote scripts print when they succeed (`exec` of Theia's SSH connection reports no exit code). */
@@ -211,7 +215,7 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         return [
             'set -e',
             this.cleanStaleStaging(root),
-            `tar -xf ${archive} -C ${stagingDir}`,
+            `tar --no-same-owner -xf ${archive} -C ${stagingDir}`,
             `touch ${marker}`,
             `rm -rf ${target}`,
             `mv ${unpacked} ${target}`,
@@ -233,7 +237,7 @@ export class QaapRemoteSetupService extends RemoteSetupService {
             'set -e',
             this.cleanStaleStaging(directory),
             `mkdir ${unpacked}`,
-            `tar -xf ${archive} -C ${unpacked}`,
+            `tar --no-same-owner -xf ${archive} -C ${unpacked}`,
             `for e in ${entries}; do [ -e "$e" ] || continue; n=$(basename "$e"); rm -rf ${directory}/"$n"; mv "$e" ${directory}/"$n"; done`,
             `touch ${marker}`,
             `rm -rf ${stagingDir}`,

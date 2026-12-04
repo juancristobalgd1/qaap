@@ -172,8 +172,11 @@ describe('qaap remote setup: shared Node.js and atomic installs', function (): v
                 expect(command, command).to.contain(`"${home}`);
             }
         }
-        const install = scripts.filter(command => command.includes('tar -xf'));
+        // The files belong to the login that unpacks them: a root login would otherwise keep the archive's uid (1000 in
+        // Node.js's tarball), and the backend then refuses Node's `bin` as untrusted (npm "not available").
+        const install = scripts.filter(command => command.includes('tar --no-same-owner -xf'));
         expect(install).to.have.length(2);
+        expect(scripts.filter(command => / -xf /.test(command) && !command.includes('--no-same-owner'))).to.deep.equal([]);
         expect(install[0]).to.contain(`mv "${path.join(home, QAAP_REMOTE_NODE_FOLDER)}/.staging-`);
         expect(install[0]).to.contain(`/node-v1-linux-x64" "${nodeFolder()}"`);
         expect(install[1]).to.contain(`touch "${path.join(appFolder(), QAAP_INSTALLED_MARKER)}"`);
@@ -269,6 +272,20 @@ describe('qaap remote setup: shared Node.js and atomic installs', function (): v
         expect(fs.readFileSync(path.join(appFolder(), 'lib', 'backend', 'main.js'), 'utf8')).to.equal('build one');
         expect(nodeDownloads).to.equal(1);
         expect(service.started).to.have.length(1);
+    });
+
+    it('installs again over an install marked by an older marker (one unpacked with the archive\'s owners)', async () => {
+        await setup();
+        for (const folder of [nodeFolder(), appFolder()]) {
+            fs.renameSync(path.join(folder, QAAP_INSTALLED_MARKER), path.join(folder, '.qaap-installed'));
+        }
+        const uploads = connection.copies.length;
+
+        await setup();
+
+        expect(connection.copies.length - uploads).to.equal(2);
+        expect(fs.existsSync(path.join(nodeFolder(), QAAP_INSTALLED_MARKER))).to.equal(true);
+        expect(fs.existsSync(path.join(appFolder(), QAAP_INSTALLED_MARKER))).to.equal(true);
     });
 
     it('removes staging folders abandoned long ago, and only those', async () => {
