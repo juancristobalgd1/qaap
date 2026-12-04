@@ -20,7 +20,7 @@ import { qaapServeBrotli } from './qaap-brotli-static-contribution';
  */
 describe('qaapServeBrotli on the frontend of an SSH remote backend', () => {
 
-    const bundle = '/* qaap bundle */\n' + 'export function qaapExample() { return document.createElement("div"); }\n'.repeat(20000);
+    const bundle = '/* qaap bundle */\n' + 'export function qaapExample() { return [1, 2, 3].map(value => value * 2); }\n'.repeat(20000);
     let frontendDir: string;
     let server: http.Server;
     let port: number;

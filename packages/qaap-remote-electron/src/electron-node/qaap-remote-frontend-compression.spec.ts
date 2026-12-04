@@ -25,7 +25,7 @@ describe('qaap remote frontend compression', () => {
     let contribution: TestCompression;
 
     /** Repetitive text, as bundled code is: it compresses well. */
-    const script = (seed: string): string => `// ${seed}\n` + 'function qaapExample() { return document.createElement("div"); }\n'.repeat(400);
+    const script = (seed: string): string => `// ${seed}\n` + 'function qaapExample() { return [1, 2, 3].map(value => value * 2); }\n'.repeat(400);
 
     const write = (relative: string, content: string): void => {
         const file = path.join(project, 'lib', 'frontend', relative);
