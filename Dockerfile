@@ -101,6 +101,43 @@ RUN --mount=type=cache,target=/root/.npm \
          find node_modules/@openai/codex-sdk/vendor -mindepth 1 -maxdepth 1 -type d ! -name "$keep_vendor" -exec rm -rf {} +; \
        fi
 
+# --- Runtime node_modules (pruned of verified dev/test-only packages) ----------
+# `deps` keeps build/lint/test tooling for `upstream-build` and `build`. Before copying
+# `/app/node_modules` into the final `runtime` image, drop only packages verified against
+# `package-lock.json` to have zero direct or transitive runtime references from `packages/*` or
+# `examples/browser` (keeps `playwright-core` and `puppeteer-core`, which are runtime deps).
+# `COPY --from=runtime-deps` below flattens only the remaining files into `runtime`, saving ~200 MB.
+FROM deps AS runtime-deps
+
+RUN rm -rf \
+    node_modules/allure-commandline \
+    node_modules/allure-playwright \
+    node_modules/@typescript-eslint \
+    node_modules/nx \
+    node_modules/@nx \
+    node_modules/typescript \
+    node_modules/@eclipse-dash \
+    node_modules/@vscode/vsce \
+    node_modules/@vscode/vsce-sign \
+    node_modules/@vscode/vsce-sign-* \
+    node_modules/puppeteer \
+    node_modules/puppeteer-to-istanbul \
+    node_modules/typedoc \
+    node_modules/playwright \
+    node_modules/@playwright \
+    node_modules/eslint \
+    node_modules/jsdom \
+    node_modules/sinon \
+    node_modules/mocha \
+    node_modules/lerna \
+    node_modules/nyc \
+    node_modules/chai \
+    node_modules/electron \
+    node_modules/electron-builder \
+    node_modules/app-builder-lib \
+    node_modules/electron-mocha \
+    node_modules/tslint
+
 # --- Upstream compile (cached independently of Qaap sources) -------------------
 FROM deps AS upstream-build
 
@@ -356,8 +393,8 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
 
 WORKDIR /app/examples/browser
 
-# Three layers, most stable first: npm dependencies, plugins, then this commit's sources and build.
-COPY --from=deps /app /app
+# Three layers, most stable first: npm dependencies (dev tooling pruned), plugins, then this commit's build.
+COPY --from=runtime-deps /app /app
 COPY --from=plugins /plugin-manifest/plugins /app/plugins
 COPY --from=build /app-out /app
 
