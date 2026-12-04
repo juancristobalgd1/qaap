@@ -1,3 +1,4 @@
+import { adoptVisualEvidencePreviewIfLiveExtracted } from './mobile-projects-transcript-surfaces-ui-visual-evidence';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 import { transcriptPreviewRediscoveryGuardFor } from './transcript-preview-rediscovery-guard';
 import { resetTranscriptPreviewToEmptyExtracted } from './mobile-projects-transcript-surfaces-ui-tool-pills';
@@ -867,9 +868,11 @@ export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesU
             ctx.setLastSyncedPreviewUrl(conversationScopeId, undefined);
             resetTranscriptPreviewToEmptyExtracted(ctx, host, project, summary);
             ctx.updateTranscriptPreviewLaunchStatus();
+            void adoptVisualEvidencePreviewIfLiveExtracted(ctx, project, summary, conv);
             return;
         }
 
+        void adoptVisualEvidencePreviewIfLiveExtracted(ctx, project, summary, conv);
         void ctx.refreshTranscriptPreviewProject(latestProject, summary).then(refreshed => {
             if (ctx.transcriptPreviewProjectId !== project.id || !host.isConnected) {
                 return;

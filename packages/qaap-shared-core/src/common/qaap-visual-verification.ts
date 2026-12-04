@@ -127,6 +127,52 @@ export function conversationLikelyNeedsVisualVerification(conversation: {
         && VISUAL_FILE_REGEX.test(segment.args ?? ''));
 }
 
+/**
+ * Preview URL that the latest visual-evidence block proved renders: the capture loaded it in a
+ * headless browser, so it was live when the block was written. Only the newest agent message
+ * carrying the marker counts, and a block that asks for a repair (the app did not render) never
+ * offers its link. Callers must still probe liveness: the capture's preview lease can expire.
+ */
+export function findQaapVisualVerificationPreviewUrl(messages: readonly {
+    readonly role?: string;
+    readonly content?: string;
+    readonly segments?: readonly { readonly type?: string; readonly content?: string }[];
+}[] | undefined): string | undefined {
+    if (!messages?.length) {
+        return undefined;
+    }
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        if (message.role !== 'agent' || !agentMessageHasVisualVerificationMarker(message)) {
+            continue;
+        }
+        const texts = [message.content ?? '', ...(message.segments ?? [])
+            .filter(segment => segment.type === 'text')
+            .map(segment => segment.content ?? '')];
+        for (const text of texts) {
+            const markerAt = text.lastIndexOf(QAAP_VISUAL_VERIFICATION_MARKER);
+            if (markerAt < 0) {
+                continue;
+            }
+            const block = text.slice(markerAt);
+            if (block.includes(QAAP_VISUAL_REPAIR_REQUIRED_MARKER)) {
+                return undefined;
+            }
+            // Plain links only (`[label](url)`, not `![image](url)`): the evidence image and video
+            // URLs are not previews; normalization keeps only Qaap preview-proxy targets.
+            const links = [...block.matchAll(/(^|[^!])\[[^\]\n]*\]\(([^)\s]+)\)/g)];
+            for (let linkIndex = links.length - 1; linkIndex >= 0; linkIndex--) {
+                const previewUrl = normalizeQaapVisualPreviewUrl(links[linkIndex][2]);
+                if (previewUrl) {
+                    return previewUrl;
+                }
+            }
+        }
+        return undefined;
+    }
+    return undefined;
+}
+
 /** True when the message already carries visual evidence (or a capture-failure note). */
 export function agentMessageHasVisualVerificationMarker(message: {
     readonly content?: string;
