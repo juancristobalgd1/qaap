@@ -18,6 +18,7 @@ import type { MobileProjectsPanelContext } from './mobile-projects-panel-context
 import { openAgentSignInTerminalExtracted } from './mobile-projects-panel-timeline';
 import { openAgentLoginDialogInBackground } from './qaap-agent-login-background';
 import { QAAP_AGENT_SIGNED_IN_EVENT } from './qaap-agent-signed-in-event';
+import { QAAP_AGENT_LOGIN_EXIT_TOKEN } from '@theia/qaap-shared-core/lib/common/qaap-agent-connect-plan';
 import { useSuiteAnimationFrameStub, useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
@@ -551,6 +552,88 @@ describe('Copilot Connect dialog: sign-in attestation', () => {
     });
 });
 
+describe('OpenCode Connect dialog: first run races for its own database', () => {
+
+    useSuiteJSDOM();
+    useSuiteAnimationFrameStub();
+
+    let clock: sinon.SinonFakeTimers;
+    let restoreWindowTimers: (() => void) | undefined;
+    let originalFetch: typeof globalThis.fetch | undefined;
+    let originalPlatform: PropertyDescriptor | undefined;
+
+    beforeEach(() => {
+        originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+        Object.defineProperty(process, 'platform', { value: 'linux', configurable: true });
+        clock = sinon.useFakeTimers({ now: 1_000_000, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+        const timerNames = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const;
+        const previous = timerNames.map(name => [name, window[name]] as const);
+        for (const name of timerNames) {
+            (window as unknown as Record<string, unknown>)[name] = (globalThis as unknown as Record<string, unknown>)[name];
+        }
+        restoreWindowTimers = () => previous.forEach(([name, timer]) => (window as unknown as Record<string, unknown>)[name] = timer);
+        originalFetch = globalThis.fetch;
+        globalThis.fetch = (async () => ({
+            ok: true,
+            json: async () => ({ harnesses: [{ id: 'opencode', installed: true, enabled: true }] }),
+        }) as unknown as Response) as typeof globalThis.fetch;
+    });
+
+    afterEach(() => {
+        if (originalPlatform) {
+            Object.defineProperty(process, 'platform', originalPlatform);
+        }
+        for (const dialog of Array.from(document.querySelectorAll<HTMLButtonElement>('.theia-mobile-agent-login-dialog-close'))) {
+            dialog.click();
+        }
+        globalThis.fetch = originalFetch!;
+        restoreWindowTimers?.();
+        clock.restore();
+    });
+
+    function lockedTerminal(): FakeLoginTerminal {
+        return new FakeLoginTerminal((self, text) => {
+            if (text.includes('opencode') && text.endsWith('\r')) {
+                self.print(`Error: Unexpected error\r\ndatabase is locked\r\n${QAAP_AGENT_LOGIN_EXIT_TOKEN}:1\r\n`);
+            }
+        });
+    }
+
+    async function connectOpenCode(terminals: FakeLoginTerminal[]): Promise<() => number> {
+        let created = 0;
+        const project = { id: 'project-1', name: 'repo' };
+        const ctx = {
+            transcriptController: { state: { transcriptOpenProject: project } },
+            projectsService: { getProjectCwd: () => TENANT_CWD },
+            preparedCwdByProjectId: new Map<string, string>(),
+            createTranscriptTerminalViewServices: () => ({
+                resolveCwd: (cwd: string) => cwd,
+                createTerminal: async () => terminals[Math.min(created++, terminals.length - 1)],
+            }),
+            stickyComposerAgentsUi: { refreshStickyComposerAgents: async () => false, isAgentConnected: () => false },
+        } as unknown as MobileProjectsPanelContext;
+        openAgentSignInTerminalExtracted(ctx, 'opencode');
+        return () => created;
+    }
+
+    it('runs the sign-in once more by itself when the CLI reports its database is locked', async () => {
+        const second = new FakeLoginTerminal(() => undefined);
+        const created = await connectOpenCode([lockedTerminal(), second]);
+        for (let elapsed = 0; elapsed < 10_000 && second.sent.length === 0; elapsed += 100) {
+            await clock.tickAsync(100);
+        }
+        expect(created()).to.equal(2);
+        expect(second.sent.join('')).to.contain('opencode auth login');
+    });
+
+    it('retries only once: a second locked database is reported to the user', async () => {
+        const created = await connectOpenCode([lockedTerminal(), lockedTerminal(), lockedTerminal()]);
+        await clock.tickAsync(15_000);
+        expect(created()).to.equal(2);
+        expect(dialogStatus()).to.contain('ended before it connected');
+    });
+});
+
 /** Redacted: the real URL carries a client id, a PKCE challenge and an OAuth `state`. */
 const AGY_AUTH_URL = 'https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=REDACTED.apps.googleusercontent.com'
     + '&code_challenge=REDACTED_CHALLENGE&code_challenge_method=S256&prompt=consent'
@@ -776,7 +859,7 @@ describe('Antigravity (agy) Connect dialog: Google OAuth link captured from a hi
             await clock.tickAsync(500);
         }
         expect(Date.now() - startedAt, 'the link deadline is 20 s').to.be.within(19_000, 25_000);
-        expect(dialogStatus()).to.contain('Qaap desktop app');
+        expect(dialogStatus()).to.contain('did not show a Google sign-in link');
         expect(document.querySelector('.theia-mobile-agent-login-dialog-url')).to.equal(null);
         expect(document.querySelector('.theia-mobile-agent-login-dialog-output')).to.equal(null);
         expect(terminal.isDisposed).to.equal(true);

@@ -52,6 +52,10 @@ import { QaapAgentLoginPromptResponderDriver } from '@theia/qaap-agents-ui/lib/c
 import { createTranscriptTerminalStagingHost, createTranscriptTerminalSurface } from '@theia/qaap-transcript/lib/browser/qaap-transcript-terminal-view';
 import { createQaapAgentLoginDialog } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-login-dialog';
 import { resolveAgentLoginCwd } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-login-cwd';
+/** Output of a CLI whose SQLite database another process of the same CLI holds (OpenCode's first run). */
+const QAAP_CLI_DATABASE_LOCKED_PATTERN = /\bdatabase is locked\b/i;
+/** Pause before the automatic retry of such a sign-in. */
+const QAAP_CLI_DATABASE_LOCKED_RETRY_DELAY_MS = 1500;
 import { agentLoginUtf8ByteLength, QaapAgentLoginBufferTap } from './qaap-agent-login-buffer-tap';
 
 const HARNESS_STATUS_TIMEOUT_MS = 5000;
@@ -328,6 +332,8 @@ export async function openAgentLoginDialogInBackground(
     let connectionPollInFlight = false;
     let closed = false;
     let attempt = 0;
+    /** Automatic retries left for a sign-in that lost a race for the CLI's own SQLite database (see `onDidChange`). */
+    let lockedDatabaseRetries = 1;
     /** The resolved CLI is `agy`: its Google OAuth picker is driven and its failures get their own copy. */
     let agyLogin = false;
 
@@ -497,6 +503,20 @@ export async function openAgentLoginDialogInBackground(
                 });
                 successCloseHandle ??= window.setTimeout(close, CONNECTED_CLOSE_DELAY_MS);
             } else if (state.phase === 'failed') {
+                if (state.reason === 'exited' && lockedDatabaseRetries > 0 && hiddenLogin
+                    && state.tail.some(line => QAAP_CLI_DATABASE_LOCKED_PATTERN.test(line))) {
+                    // A CLI just installed creates its database on the first run, and Qaap lists its models at the same
+                    // moment (OpenCode: "database is locked"). The second run finds it ready: try once more by itself.
+                    lockedDatabaseRetries--;
+                    disposeTerminal();
+                    const login = hiddenLogin;
+                    window.setTimeout(() => {
+                        if (!closed) {
+                            void startCliLogin(login.command, login.input);
+                        }
+                    }, QAAP_CLI_DATABASE_LOCKED_RETRY_DELAY_MS);
+                    return;
+                }
                 if (state.reason === 'timeout' && state.tail.length === 0) {
                     console.warn('[qaap] agent login produced no output', terminalDiagnostics());
                 } else if (agyLogin) {
