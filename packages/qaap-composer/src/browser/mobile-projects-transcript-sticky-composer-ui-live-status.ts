@@ -32,7 +32,7 @@ import { writeProjectComposerDraft } from '../common/qaap-project-composer-draft
 import { clearComposerDraftRestored, markComposerDraftRestored, resolveComposerRestoredDraftKey } from '../common/qaap-composer-restored-draft';
 import { collectComposerImagePreviews } from './qaap-sticky-composer-context-ui';
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
-import { confirmPaidModelSend, resolveSendAgentModel, warnBlockedSend } from './qaap-paid-model-send-confirm';
+import { confirmPaidModelSend, resolveSendAgentModel, sendModelBelongsToAgent, warnBlockedSend, warnChooseSendModel } from './qaap-paid-model-send-confirm';
 import { readStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import {
     composerContextRequests,
@@ -127,10 +127,16 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         : selectedAgentId === options.resolvedPinnedId
             ? ctx.host.transcriptComposerUi.resolveTranscriptComposerAgentModel(selectedAgentId, chipCwd)
             : readStoredAgentModel(chipCwd, selectedAgentId);
+    // The composer's model belongs to the chip's agent; an @mention of another agent carries that agent's stored pick.
+    const composerModel = isNewTask
+        ? newTaskAgentModel
+        : selectedAgentId === options.resolvedPinnedId
+            ? ctx.host.transcriptComposerAgentModel
+            : readStoredAgentModel(sendCwd, selectedAgentId);
     const modelResolution = await resolveSendAgentModel(
         selectedAgentId,
         sendCwd,
-        isNewTask ? newTaskAgentModel : ctx.host.transcriptComposerAgentModel,
+        composerModel,
     );
     if (!modelResolution.ok) {
         // Fail closed: no model chosen for a picker agent, so nothing is sent on the CLI default.
@@ -143,6 +149,14 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         return;
     }
     const sendModel = modelResolution.model;
+    if (!sendModelBelongsToAgent(selectedAgentId, sendModel, selectedAgentId)) {
+        // The model belongs to another harness: sending it would badge the turn with a model that never ran.
+        // Hold the send and let the user pick (same as a new task).
+        restoreComposerSubmission();
+        ctx.remountTranscriptStickyComposer();
+        warnChooseSendModel(selectedAgentId ? resolveAgentDisplayLabel(selectedAgentId) : '', openModelPicker);
+        return;
+    }
     const paidGateCwd = isNewTask ? (chipCwd || sendCwd) : sendCwd;
     if (!await confirmPaidModelSend(paidGateCwd, sendModel)) {
         restoreComposerSubmission();
@@ -299,9 +313,9 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                     ctx.host.transcriptComposerApprovalPolicyId,
                     summary.cwd,
                 ),
-                agentModel: ctx.host.transcriptComposerAgentModel,
+                agentModel: sendModel,
                 imagePreviews,
-                effort: resolveComposerEffortLevel(summary.cwd, selectedAgentId, ctx.host.transcriptComposerAgentModel?.modelId),
+                effort: resolveComposerEffortLevel(summary.cwd, selectedAgentId, sendModel?.modelId),
             });
             if (!submitted) {
                 restoreComposerSubmission();
