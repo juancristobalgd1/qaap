@@ -11,6 +11,8 @@ import { startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-a
 import { createLucideSortIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
+import { isQaapSshRemoteWindow } from '@theia/qaap-shared-core/lib/browser/qaap-ssh-remote-window';
 import {
     resolveSessionsSidebarInitialConversationLimit,
 } from '../common/qaap-sessions-sidebar-conversation-limit';
@@ -950,7 +952,8 @@ export function toggleSessionsSidebarAddProjectPopoverExtracted(ctx: MobileProje
             ctx.closeSessionsSidebarHeadPopovers();
             void ctx.host.onNewClick();
         });
-        if (environment.electron.is()) {
+        // Not in the window of an SSH server: a folder of this computer is not on the server; its "Open folder…" comes from the registry below.
+        if (environment.electron.is() && !isQaapSshRemoteWindow()) {
             const openLocal = document.createElement('button');
             openLocal.type = 'button';
             openLocal.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item';
@@ -969,6 +972,25 @@ export function toggleSessionsSidebarAddProjectPopoverExtracted(ctx: MobileProje
             popover.append(startNew, newLocal, openLocal, addRepo);
         } else {
             popover.append(startNew, newLocal, addRepo);
+        }
+        // Entries other packages add (the desktop app's "Open SSH server…"); none in the browser app.
+        for (const action of qaapAddProjectActions.getActions()) {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item';
+            item.setAttribute('role', 'menuitem');
+            const itemIcon = document.createElement('span');
+            itemIcon.className = `codicon ${action.iconClass} theia-mobile-work-hub-sessions-sidebar-head-popover-item-icon`;
+            itemIcon.setAttribute('aria-hidden', 'true');
+            const itemLabel = document.createElement('span');
+            itemLabel.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item-label';
+            itemLabel.textContent = action.label;
+            item.append(itemIcon, itemLabel);
+            item.addEventListener('click', () => {
+                ctx.closeSessionsSidebarHeadPopovers();
+                void Promise.resolve().then(() => action.run()).catch(error => console.error(`Project action '${action.id}' failed`, error));
+            });
+            popover.append(item);
         }
         document.body.append(popover);
         const edgeFades = attachQaapScrollEdgeFades(popover);

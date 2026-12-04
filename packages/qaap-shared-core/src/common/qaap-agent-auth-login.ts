@@ -651,8 +651,8 @@ const SETTINGS_API_KEY_AGENT_IDS = new Set<string>();
 export function localizeAgentTenantTerminalLoginMessage(agentLabel: string, command: string, followUp?: string): string {
     if (command.trim() === 'agy') {
         return nls.localize(
-            'qaap/agentLogin/antigravityDesktopOnly',
-            'Antigravity CLI offers Google OAuth or Google Cloud project sign-in. Qaap web cannot complete this interactive setup. Connect Antigravity in the Qaap desktop app, then return to Work Hub and refresh the agent list.',
+            'qaap/agentLogin/antigravityNoLink',
+            'Antigravity did not show a Google sign-in link. Open a terminal on this machine, run `agy` and sign in with Google OAuth, then return to Work Hub and refresh the agent list.',
         );
     }
     if (followUp) {

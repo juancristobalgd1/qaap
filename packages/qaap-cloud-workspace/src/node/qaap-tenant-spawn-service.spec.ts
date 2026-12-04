@@ -966,6 +966,28 @@ describe('QaapTenantSpawnService.spawnArgvPrepared', () => {
         expect(svc.launches[0].args.slice(-3)).to.deep.equal(['node', '-e', 'process.exit(0)']);
     });
 
+    it('wraps nothing in the desktop app\'s backend, also on a Linux server reached over SSH (QAAP_DESKTOP=1)', () => {
+        const previous = process.env.QAAP_DESKTOP;
+        process.env.QAAP_DESKTOP = '1';
+        try {
+            for (const systemdRun of [false, true]) {
+                const svc = new TestTenantSpawnService();
+                svc.linuxResourceLimits = true;
+                svc.systemdRun = systemdRun;
+                svc.spawnArgvPrepared('copilot', ['login'], { cwd: tenantCwd, env: {} });
+                // `ulimit -v` made Copilot's jemalloc fail to create threads (SIGABRT at sign-in).
+                expect(svc.launches[0].file).to.equal('copilot');
+                expect(svc.launches[0].args).to.deep.equal(['login']);
+            }
+        } finally {
+            if (previous === undefined) {
+                delete process.env.QAAP_DESKTOP;
+            } else {
+                process.env.QAAP_DESKTOP = previous;
+            }
+        }
+    });
+
     it('rlimit fallback execs the wrapped executable itself, not its first argument', function (): void {
         // The fallback is Linux-only in production (isLinuxResourceLimitPlatform); it runs the
         // real /bin/sh ulimit script, whose -v/-t flags are not portable to macOS or Windows.

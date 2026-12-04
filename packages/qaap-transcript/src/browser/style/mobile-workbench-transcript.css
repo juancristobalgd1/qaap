@@ -4185,8 +4185,11 @@ body.theia-dark .theia-mobile-agent-web-search,
   outline-offset: 1px;
 }
 
+/* The main action of a queued message. Not `focusBorder`: the Qaap themes make it a 10 % tint, so the label
+   read as disabled. */
 .theia-mobile-agent-transcript-queued-action.theia-mod-send-now {
-  color: var(--theia-focusBorder, #007fd4);
+  color: var(--theia-foreground);
+  font-weight: 500;
 }
 
 .theia-mobile-agent-transcript-queued-action.theia-mod-remove:hover {

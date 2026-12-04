@@ -521,12 +521,22 @@
     // Watchdog: if bundle.js never loads (network error, stale SW chunk mismatch)
     // show an error + retry UI so the user is never stuck on a blank spinner.
     // A slow download is not a broken mobile entry: never fall back to the larger bundle.js here.
+    // A desktop window opened on an SSH server (`?localPort=` in its URL) downloads the bundle from that server through
+    // the SSH tunnel: on a slow uplink that takes a minute or more (66 s measured for 60 MB), which is not a failure.
+    var isSshRemoteWindow = (function () {
+        try {
+            return new URLSearchParams(window.location.search).has('localPort');
+        } catch (e) {
+            return false;
+        }
+    })();
+    var BUNDLE_LOAD_WATCHDOG_MS = isSshRemoteWindow ? 300000 : 30000;
     var bundleLoadWatchdog = window.setTimeout(function () {
         if (!window.__qaapBundleLoaded) {
             console.warn('[Qaap] bundle.js slow or failed — check network / console');
             showStartupError('bundle');
         }
-    }, 30000);
+    }, BUNDLE_LOAD_WATCHDOG_MS);
 
     // Startup watchdog: bundle loaded but Theia DI/startup never completed.
     // Arms after bundle.js executes; fires if the splash is still visible 30s later.

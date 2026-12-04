@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { buildCreateAgentTaskBody, extractBackendAgentMention, hashString, isOpencodeAgent, isQaiqAgent, usesStructuredAgentTranscript, isStickyComposerAgentSelected, isTheiaCoderMention, stripNonCoderAgentMention, normalizeBackendAgentId, migrateLegacyBackendAgentId, mergeAgentTaskAgentOptions, mergeComposerAgentPickerOptions, listQaapComposerPickerAgents, migrateQaapProductAgentId, reconcileSelectedAgent, reconcileStickyComposerAgent, resolveAgentOptionId, resolveBackendAgentForTurn, resolveExplicitAgentForSubmit, resolveQaapAgentMentionToken, normalizeOpenCodeModelOptions, SHELL_AGENT_ID, THEIA_CODER_AGENT_ID } from './qaap-agent-task-client';
+import { buildCreateAgentTaskBody, extractBackendAgentMention, hashString, isOpencodeAgent, isQaiqAgent, usesStructuredAgentTranscript, isStickyComposerAgentSelected, isTheiaCoderMention, stripNonCoderAgentMention, normalizeBackendAgentId, migrateLegacyBackendAgentId, mergeAgentTaskAgentOptions, mergeComposerAgentPickerOptions, listQaapComposerPickerAgents, migrateQaapProductAgentId, reconcileSelectedAgent, reconcileStickyComposerAgent, isListedUnavailableAgent, resolveAgentOptionId, resolveBackendAgentForTurn, resolveExplicitAgentForSubmit, resolveQaapAgentMentionToken, normalizeOpenCodeModelOptions, SHELL_AGENT_ID, THEIA_CODER_AGENT_ID } from './qaap-agent-task-client';
 import { rememberQaapHostedRuntime } from './qaap-hosted-agent-auth-policy';
 import {
     AGENT_MODELS_CACHE_TTL_MS,
@@ -238,6 +238,32 @@ describe('qaap-agent-task-client', () => {
             .to.equal('opencode');
         expect(reconcileStickyComposerAgent(undefined, agents, 'codex', undefined, false))
             .to.equal('codex');
+    });
+
+    describe('an explicit pick of a listed but unavailable harness', () => {
+        const catalog = [
+            { id: 'claude', label: 'Claude Code', available: true },
+            { id: 'opencode', label: 'OpenCode', available: false },
+        ];
+
+        it('is kept when the caller opts in, and replaced by an available harness otherwise', () => {
+            expect(reconcileStickyComposerAgent('opencode', catalog, undefined, undefined, false, { keepUnavailableCurrent: true }))
+                .to.equal('opencode');
+            expect(reconcileStickyComposerAgent('opencode', catalog, undefined, undefined, false)).to.equal('claude');
+        });
+
+        it('still falls back when nothing was picked or the pick is not listed at all', () => {
+            const options = { keepUnavailableCurrent: true };
+            expect(reconcileStickyComposerAgent('codex', catalog, undefined, undefined, false, options)).to.equal('claude');
+            expect(reconcileStickyComposerAgent(undefined, catalog, undefined, undefined, false, options)).to.equal('claude');
+        });
+
+        it('isListedUnavailableAgent matches only listed entries with available false, case-insensitively', () => {
+            expect(isListedUnavailableAgent('OpenCode', catalog)).to.equal(true);
+            expect(isListedUnavailableAgent('claude', catalog)).to.equal(false);
+            expect(isListedUnavailableAgent('codex', catalog)).to.equal(false);
+            expect(isListedUnavailableAgent(undefined, catalog)).to.equal(false);
+        });
     });
 
     it('isStickyComposerAgentSelected matches Coder case-insensitively', () => {

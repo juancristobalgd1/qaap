@@ -11,6 +11,8 @@ import { QaapTaskPlanError, QaapTaskPlanFanOutService } from './qaap-task-plan-f
 import type { QaapTaskPlanEditRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 import type { QaapTaskPullRequestConsentRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { nls } from '@theia/core/lib/common/nls';
+import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import * as path from 'path';
@@ -68,6 +70,7 @@ import {
     QaapGithubAuthGuard,
     type QaapGithubAuthContext,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
+import { QaapRawWebSocketUpgradeGate } from '@theia/qaap-shared-core/lib/node/qaap-raw-websocket-upgrade-gate';
 import type { QaapAgentConversation, QaapAgentConversationCwdGroup, QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
 import {
     normalizeQaapVisualPreviewUrl,
@@ -103,6 +106,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
+
+    /** Theia's WebSocket validators for this endpoint's raw upgrade listener (see {@link QaapRawWebSocketUpgradeGate}). */
+    @inject(QaapRawWebSocketUpgradeGate)
+    protected readonly upgradeGate: QaapRawWebSocketUpgradeGate;
 
     /** Clones a project again when its clone is missing from disk; absent, a missing clone is denied. */
     @inject(QaapMissingCloneRecovery) @optional()
@@ -539,8 +546,14 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             try {
                 const pathname = new URL(request.url ?? '', `http://${request.headers.host}`).pathname;
                 if (pathname === QAAP_AGENT_CONVERSATION_WS_PATH) {
-                    wss.handleUpgrade(request, socket as import('net').Socket, head, client => {
-                        wss.emit('connection', client, request);
+                    // Theia's WebSocket validators first (Electron token and origin, the SSH server's connection cookie, the hosted sign-in):
+                    // `auth.authenticate` below answers `skip` in the single-user desktop mode, so alone it admits any local caller.
+                    void this.upgradeGate.admit(request, socket).then(allowed => {
+                        if (allowed && !socket.destroyed) {
+                            wss.handleUpgrade(request, socket as import('net').Socket, head, client => {
+                                wss.emit('connection', client, request);
+                            });
+                        }
                     });
                 }
             } catch {
@@ -695,6 +708,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         const ownerLogin = this.auth.resolveUserLogin(ctx);
+        if (this.rejectUnavailableHarness(res, body.agent, body.message, false)) {
+            return;
+        }
         // Idempotency: if this exact client submit (same clientRequestId) already produced a
         // conversation, return it instead of creating a duplicate + a second worktree/task.
         const clientRequestId = typeof (req.body as { clientRequestId?: unknown }).clientRequestId === 'string'
@@ -860,6 +876,40 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         }
     }
 
+    /**
+     * Answers 409 `harness_unavailable` when the person explicitly picked a harness this backend cannot
+     * run (not installed or not connected). Falling back silently to another CLI would run the turn on a
+     * harness they did not choose and mislabel the transcript. An `@mention` in the message still wins
+     * (except for a delegated child, which ignores mentions), so it is not rejected here.
+     *
+     * @returns true when the response was sent and the caller must stop.
+     */
+    protected rejectUnavailableHarness(res: Response, agent: unknown, content: unknown, delegated: boolean): boolean {
+        const requested = typeof agent === 'string' ? agent.trim() : '';
+        if (!requested || this.store.isKnownAgentId(requested)) {
+            return false;
+        }
+        const text = typeof content === 'string' ? content : '';
+        if (!delegated && text && this.store.extractAgentMentionFromUserMessage(text)) {
+            return false;
+        }
+        let label = requested;
+        try {
+            label = resolveAgentBrand(requested)?.label ?? requested;
+        } catch {
+            // The raw id is a fine label.
+        }
+        res.status(409).json({
+            error: nls.localize(
+                'qaap/agentConversation/harnessUnavailable',
+                '{0} is not installed or not connected on this machine. Connect it or pick another agent.',
+                label,
+            ),
+            code: 'harness_unavailable',
+        });
+        return true;
+    }
+
     /** The agent the first turn of a create request will run (mirrors the store's resolution). */
     protected resolveCreateAgentId(cwd: string, body: Partial<QaapCreateAgentConversationRequest>, ownerLogin?: string): string | undefined {
         try {
@@ -990,6 +1040,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             const parent = this.store.get(req.params.id);
             const ctx = this.auth.authenticate(req);
             if (parent && !await this.restoreMissingClone(ctx, parent.cwd, res)) {
+                return;
+            }
+            if (this.rejectUnavailableHarness(res, agent, content, !!parent?.delegation)) {
                 return;
             }
             await this.warmBilling(this.auth.resolveUserLogin(ctx) ?? parent?.ownerLogin);

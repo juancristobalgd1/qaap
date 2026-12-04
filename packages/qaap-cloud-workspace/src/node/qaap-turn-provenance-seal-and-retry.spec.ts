@@ -105,8 +105,10 @@ function installFakes(
             defaultAgent: () => QAIQ_AGENT_ID,
             normalizeAgentId: (agentId: string) => {
                 const normalized = agentId?.toLowerCase();
-                return normalized === QAIQ_AGENT_ID || normalized === SHELL_AGENT_ID ? normalized : undefined;
+                return normalized === QAIQ_AGENT_ID || normalized === SHELL_AGENT_ID || normalized === 'claude' ? normalized : undefined;
             },
+            // Native catalogs are empty here: only a vendor equal to the harness id fits a native CLI.
+            listModelsForAgent: () => [],
             create: (request: QaapCreateAgentTaskRequest, owner?: string) => {
                 const task = createImpl(request, owner);
                 store.emitted.push({ type: 'spawn', taskId: task.id });
@@ -462,5 +464,57 @@ describe('turn-provenance sealing and fallback-model re-attribution (backend hal
             .to.equal(undefined);
         expect(next.agentModel, 'the conversation keeps its pinned model for the next qaiq turn')
             .to.deep.equal(pickedModel);
+    });
+
+    describe('a model from another harness is never sealed', () => {
+        const opencodeModel: QaapCreateAgentTaskQaiqModel = {
+            provider: 'openai',
+            vendor: 'opencode',
+            modelId: 'opencode/deepseek-v4.1-flash-free',
+        };
+        const spawn = (store: TestableQaapAgentConversationStore): QaapCreateAgentTaskRequest[] => {
+            const requests: QaapCreateAgentTaskRequest[] = [];
+            installFakes(store, request => {
+                requests.push(request);
+                return { id: `task-${requests.length}`, title: '', command: '', cwd: request.cwd, state: 'running', createdAt: 1 };
+            });
+            return requests;
+        };
+        const idleClaudeConversation = (extra: Partial<QaapAgentConversation> = {}): QaapAgentConversation => ({
+            id: 'conv-claude',
+            cwd: '/repo',
+            agentId: 'claude',
+            title: 'Claude thread',
+            status: 'idle',
+            createdAt: 0,
+            updatedAt: 0,
+            messages: [],
+            ...extra,
+        });
+
+        it('does not seal a model from another harness\'s catalog', () => {
+            const store = new TestableQaapAgentConversationStore();
+            spawn(store);
+            store.seed(idleClaudeConversation());
+
+            const conv = store.postUserMessage('conv-claude', 'Do the thing', 'claude', opencodeModel);
+
+            const userMessage = conv.messages.find(message => message.role === 'user')!;
+            expect(userMessage.turnAgentId).to.equal('claude');
+            expect(userMessage.turnAgentModel, 'the OpenCode model never ran on Claude').to.equal(undefined);
+            expect(conv.agentModel).to.equal(undefined);
+        });
+
+        it('does not record an already-wrong conversation model on the next turn', () => {
+            const store = new TestableQaapAgentConversationStore();
+            spawn(store);
+            store.seed(idleClaudeConversation({ agentModel: opencodeModel, qaiqModel: opencodeModel }));
+
+            const conv = store.postUserMessage('conv-claude', 'And again', 'claude');
+
+            const userMessage = conv.messages.find(message => message.role === 'user')!;
+            expect(userMessage.turnAgentModel).to.equal(undefined);
+            expect(conv.agentModel, 'the stale model stops propagating').to.equal(undefined);
+        });
     });
 });

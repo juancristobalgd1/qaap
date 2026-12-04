@@ -295,8 +295,9 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
         ...(request.externalTask ? { externalTask: request.externalTask } : {}),
         ...(() => {
             const agentModel = request.agentModel ?? request.qaiqModel;
-            return agentModel && agentSupportsModelPicker(agentId)
-                ? { agentModel, qaiqModel: agentModel }
+            const fitting = ctx.modelForTurnAgent(agentId, agentModel, ownerLogin);
+            return fitting
+                ? { agentModel: fitting, qaiqModel: fitting }
                 : {};
         })(),
         contextWindowSize: DEFAULT_QAAP_CONTEXT_WINDOW,
@@ -702,9 +703,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         // A late mirror of a follow-up queued on the client, arriving after Stop: keep it queued and
         // paused instead of starting a turn on a stopped conversation.
         const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
-        const sealedTurnModel = agentModelOverride && agentSupportsModelPicker(turnAgentId)
-            ? agentModelOverride
-            : undefined;
+        const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
         const queued = ctx.enqueuePendingMessage(
             conv,
             {
@@ -760,9 +759,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                             ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
                         },
                         ctx.resolveTurnAgent(conv!, content, agentOverride),
-                        agentModelOverride && agentSupportsModelPicker(ctx.resolveTurnAgent(conv!, content, agentOverride))
-                            ? agentModelOverride
-                            : undefined,
+                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride), agentModelOverride, conv!.ownerLogin),
                         internal?.clientMessageId,
                     );
                 }
@@ -779,9 +776,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                             ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
                         },
                         ctx.resolveTurnAgent(conv, content, agentOverride),
-                        agentModelOverride && agentSupportsModelPicker(ctx.resolveTurnAgent(conv, content, agentOverride))
-                            ? agentModelOverride
-                            : undefined,
+                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride), agentModelOverride, conv.ownerLogin),
                         internal?.clientMessageId,
                     );
                 }
@@ -790,9 +785,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             } else {
                 // Default: 'queue' — enqueue the message, don't spawn a peer run.
                 const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
-                const sealedTurnModel = agentModelOverride && agentSupportsModelPicker(turnAgentId)
-                    ? agentModelOverride
-                    : undefined;
+                const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
                 return ctx.enqueuePendingMessage(
                     conv,
                     {
@@ -817,11 +810,14 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
     const conversationModelOwner = lastModelTurn?.turnAgentId?.trim().toLowerCase()
         ?? ((conv.agentModel ?? conv.qaiqModel) ? conv.agentId?.trim().toLowerCase() : undefined);
     const conversationModel = conv.agentModel ?? conv.qaiqModel;
+    // A stored model that does not belong to the turn's harness (an earlier wrong pick) is dropped too,
+    // so it stops propagating to later turns.
     const shouldDropConversationModel = agentSupportsModelPicker(turnAgentId)
-        && !!conversationModelOwner
-        && conversationModelOwner !== normalizedTurnAgentId;
-    const selectedModelPatch = agentModelOverride && agentSupportsModelPicker(turnAgentId)
-        ? { agentModel: agentModelOverride, qaiqModel: agentModelOverride }
+        && ((!!conversationModelOwner && conversationModelOwner !== normalizedTurnAgentId)
+            || (!!conversationModel && !ctx.modelForTurnAgent(turnAgentId, conversationModel, conv.ownerLogin)));
+    const selectedModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
+    const selectedModelPatch = selectedModel
+        ? { agentModel: selectedModel, qaiqModel: selectedModel }
         : {};
     const modelPatch = Object.keys(selectedModelPatch).length > 0
         ? selectedModelPatch
@@ -833,9 +829,10 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
     // sealing it after `taskRunner.create()` would ship an unsealed frame that the client's
     // replace-by-id merge (`QaapThreadStore.appendLiveMessage`) can never repair on its own.
     const turnModel = modelPatch.agentModel ?? (shouldDropConversationModel ? undefined : conversationModel);
-    // Agents without a model picker (shell, native CLIs) run no model of ours — sealing one
-    // would badge the turn with a model that never executed. Same guard as buildTaskCreateRequest.
-    const sealedTurnModel = agentSupportsModelPicker(turnAgentId) ? turnModel : undefined;
+    // Agents without a model picker (shell, native CLIs) run no model of ours, and a model from
+    // another harness's catalog is dropped by the task runner — sealing either would badge the turn
+    // with a model that never executed. Same guard as buildTaskCreateRequest.
+    const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, turnModel, conv.ownerLogin);
     const userMessage: QaapAgentMessage = {
         id: randomUUID(),
         role: 'user',

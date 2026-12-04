@@ -48,6 +48,8 @@ import { QaapPersistedWorkflowRun, QaapWorkflowRunStore } from './qaap-workflow-
 import { appendTeamDelegationToPrompt } from '../common/qaap-team-delegation';
 import { deriveConversationTitle } from '../common/qaap-conversation-title';
 import type { QaapAgentTask, QaapAgentTaskEvent, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
+import { agentModelFitsAgent } from '../common/qaap-agent-task-model-routing';
+import { agentSupportsModelPicker } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
@@ -823,6 +825,26 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public isKnownAgentId(agentId: string): boolean {
         return !!this.taskRunner.normalizeAgentId(agentId);
+    }
+
+    /**
+     * The model to record for a turn run by `turnAgentId`: `model` only when that harness has a picker AND
+     * the model belongs to its catalog. A model chosen for another harness (a stale composer, a fallback)
+     * is dropped so the transcript never claims a model the CLI never ran. Mirrors the task runner's own
+     * `agentModelFitsAgent` filter.
+     * @internal Used by the extracted qaap-agent-conversation-store-* modules.
+     */
+    public modelForTurnAgent(
+        turnAgentId: string,
+        model: QaapCreateAgentTaskRequest['agentModel'],
+        ownerLogin?: string,
+    ): QaapCreateAgentTaskRequest['agentModel'] {
+        if (!model || !agentSupportsModelPicker(turnAgentId)) {
+            return undefined;
+        }
+        return agentModelFitsAgent(turnAgentId, model, () => this.taskRunner.listModelsForAgent(turnAgentId, ownerLogin))
+            ? model
+            : undefined;
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

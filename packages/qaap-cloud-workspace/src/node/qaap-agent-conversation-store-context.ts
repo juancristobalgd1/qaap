@@ -326,6 +326,7 @@ export interface QaapAgentConversationStoreContext {
     resolveAgentIdForAgentMessage(conv: QaapAgentConversation, agentMessage: QaapAgentMessage): string;
     resolveTurnAgent(conv: QaapAgentConversation, userContent: string, explicit?: string): string;
     isKnownAgentId(agentId: string): boolean;
+    modelForTurnAgent(turnAgentId: string, model: QaapCreateAgentTaskRequest['agentModel'], ownerLogin?: string): QaapCreateAgentTaskRequest['agentModel'];
     extractAgentMentionFromUserMessage(content: string): string | undefined;
     prepareContextCompactionForTurn(conv: QaapAgentConversation): QaapAgentConversation;
     buildContextCompactionSummary(messages: readonly QaapAgentMessage[]): string;

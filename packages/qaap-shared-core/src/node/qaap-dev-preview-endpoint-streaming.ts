@@ -189,7 +189,7 @@ export function installPreviewUpgradeGateExtracted(ctx: QaapDevPreviewEndpointCo
             if (event === 'upgrade') {
                 const [req, socket, head] = args as [http.IncomingMessage, net.Socket, Buffer];
                 if (claimsPreviewOriginUpgradeExtracted(ctx, req)) {
-                    ctx.handleWebSocketUpgrade(req, socket, head);
+                    routePreviewUpgradeExtracted(ctx, req, socket, head);
                     return true;
                 }
             }
@@ -233,11 +233,43 @@ export function forwardPreviewOriginSocketIoRequestExtracted(
         return true;
 }
 
+/**
+ * Whether an upgrade comes from the IDE's OWN origin and names a preview by path (`/qaap-preview/<id>/…`, `/qaap-dev/<port>/…`). Those are the
+ * IDE page's sockets and carry its cookies, so they are subject to Theia's WebSocket validators. An isolated preview host
+ * (`<label>.<base>`) is the previewed app's own origin: it has none of the IDE's cookies by design and is gated by its unguessable label instead.
+ */
+export function isPathScopedPreviewUpgradeExtracted(ctx: QaapDevPreviewEndpointContext, req: http.IncomingMessage): boolean {
+        if (ctx.previewHostLabel(req)) {
+            return false;
+        }
+        const rawUrl = req.url ?? '';
+        const queryIndex = rawUrl.indexOf('?');
+        const pathname = queryIndex < 0 ? rawUrl : rawUrl.slice(0, queryIndex);
+        return !!parseQaapIdentityPreviewRequestPath(pathname) || !!parseQaapDevPreviewRequestPath(pathname);
+}
+
+/**
+ * Hands an upgrade to {@link handleWebSocketUpgradeExtracted}, after Theia's WebSocket validators accepted it when it is one of the IDE origin's
+ * path-scoped preview sockets. Without that gate the single-user desktop mode (`auth.authenticate` answers `skip`) let any local user of an SSH
+ * server, or any page that can reach the desktop's loopback port, open a socket to any port a preview could reach.
+ */
+export function routePreviewUpgradeExtracted(ctx: QaapDevPreviewEndpointContext, req: http.IncomingMessage, socket: net.Socket, head: Buffer): void {
+        if (!isPathScopedPreviewUpgradeExtracted(ctx, req)) {
+            ctx.handleWebSocketUpgrade(req, socket, head);
+            return;
+        }
+        void ctx.admitWebSocketUpgrade(req, socket).then(allowed => {
+            if (allowed && !socket.destroyed) {
+                ctx.handleWebSocketUpgrade(req, socket, head);
+            }
+        });
+}
+
 export function onStartExtracted(ctx: QaapDevPreviewEndpointContext, server: http.Server): void {
         installPreviewUpgradeGateExtracted(ctx, server);
         // `/qaap-dev/<port>/` and unclaimed preview hosts: these paths collide with no other listener.
         server.on('upgrade', (req, socket, head) => {
-            ctx.handleWebSocketUpgrade(req, socket as net.Socket, head);
+            routePreviewUpgradeExtracted(ctx, req, socket as net.Socket, head);
         });
         const reaper = setInterval(() => { void ctx.reapStoppedPreviews(); }, PREVIEW_REAPER_INTERVAL_MS);
         reaper.unref?.();

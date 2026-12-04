@@ -49,6 +49,9 @@
       "path": "../qaap-remote"
     },
     {
+      "path": "../qaap-remote-electron"
+    },
+    {
       "path": "../qaap-shared-core"
     },
     {

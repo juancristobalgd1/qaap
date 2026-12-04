@@ -13,7 +13,8 @@ import { expect } from 'chai';
 
 // streaming2 pulls shell/layout modules that touch `document` at import time.
 
-import { toggleSessionsSidebarProjectSortPopoverExtracted } from './mobile-projects-sessions-sidebar-ui-streaming';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
+import { toggleSessionsSidebarAddProjectPopoverExtracted, toggleSessionsSidebarProjectSortPopoverExtracted } from './mobile-projects-sessions-sidebar-ui-streaming';
 import { stampSessionsSidebarRowFingerprintsExtracted } from './mobile-projects-sessions-sidebar-ui-render';
 
 disableImportJSDOM();
@@ -34,6 +35,43 @@ describe('sessions sidebar head popovers', () => {
         document.body.replaceChildren();
         disableJSDOM?.();
         disableJSDOM = undefined;
+    });
+
+    it('lists registered add-project actions (Open SSH server…) after the built-in ones and runs the one clicked; none in the browser app', async () => {
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+        let closed = 0;
+        const ctx: any = {
+            sessionsSidebarAddProjectPopover: undefined,
+            host: {},
+            closeSessionsSidebarHeadPopovers(): void {
+                closed++;
+                this.sessionsSidebarAddProjectPopover?.remove();
+                this.sessionsSidebarAddProjectPopover = undefined;
+            },
+        };
+        const labels = (): Array<string | undefined> => [...document.body.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-head-popover-item-label')]
+            .map(label => label.textContent ?? undefined);
+
+        toggleSessionsSidebarAddProjectPopoverExtracted(ctx, anchor);
+        expect(labels()).to.not.include('Open SSH server…');
+        ctx.closeSessionsSidebarHeadPopovers();
+
+        let ran = 0;
+        const registration = qaapAddProjectActions.register({ id: 'test.ssh', label: 'Open SSH server…', iconClass: 'codicon-remote', run: () => { ran++; } });
+        try {
+            closed = 0;
+            toggleSessionsSidebarAddProjectPopoverExtracted(ctx, anchor);
+            expect(labels().at(-1)).to.equal('Open SSH server…');
+            const item = [...document.body.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-head-popover-item')].at(-1)!;
+            expect(item.querySelector('.codicon-remote')).to.not.equal(null);
+            item.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(closed).to.be.greaterThan(0);
+            expect(ran).to.equal(1);
+        } finally {
+            registration.dispose();
+        }
     });
 
     it('exposes expanded state and supports arrow, Home, End, and Escape keys', async () => {

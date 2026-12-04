@@ -13,6 +13,7 @@ import {
     type QaapGitBranchesResponse,
     type QaapGitChangesResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { attachSheetListEdgeFades } from './mobile-projects-sticky-composer-sheet-edge-fades';
@@ -409,6 +410,17 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 void this.host.onNewClick();
             },
         }));
+        // Entries other packages add (the desktop app's "Open SSH server…"); none in the browser app.
+        for (const action of qaapAddProjectActions.getActions()) {
+            list.append(this.createComposerProjectSheetAction({
+                iconClass: action.iconClass,
+                label: action.label,
+                onSelect: () => {
+                    this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
+                    void Promise.resolve().then(() => action.run()).catch(error => console.error(`Project action '${action.id}' failed`, error));
+                },
+            }));
+        }
 
         const label = document.createElement('div');
         label.className = 'theia-mobile-sticky-composer-sheet-section-label';

@@ -188,6 +188,7 @@ describe('QaapAgentTaskEndpoint WebSocket models-changed owner scoping', () => {
         const server = http.createServer();
         const endpoint = Object.create(QaapAgentTaskEndpoint.prototype) as QaapAgentTaskEndpoint;
         Object.assign(endpoint, {
+            upgradeGate: { admit: async () => true },
             auth: {
                 authenticate: (req: { headers?: Record<string, string | string[] | undefined> }) => {
                     const user = String(req.headers?.['x-test-user'] ?? '').trim();

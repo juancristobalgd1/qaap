@@ -4,14 +4,15 @@
 // *****************************************************************************
 
 import { existsSync } from 'fs-extra';
-import { app } from 'electron';
+import { app, type Event as ElectronEvent, type WebContents } from 'electron';
 import * as path from 'path';
-import { injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
 import { WindowSearchParams } from '@theia/core/lib/common/window';
 import { TheiaBrowserWindowOptions } from '@theia/core/lib/electron-main/theia-electron-window';
 import { ElectronMainApplication } from '@theia/core/lib/electron-main/electron-main-application';
 import { isOSX } from '@theia/core/lib/common/os';
+import { QaapRemoteWindowContentsPolicy } from '@theia/qaap-remote-electron/lib/electron-main/qaap-remote-window-contents-policy';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 
 /**
@@ -44,9 +45,21 @@ const QAAP_MIN_WINDOW_HEIGHT = 600;
 @injectable()
 export class QaapElectronMainApplication extends ElectronMainApplication {
 
+    @inject(QaapRemoteWindowContentsPolicy)
+    protected readonly remoteWindowContents: QaapRemoteWindowContentsPolicy;
+
     @postConstruct()
     protected initProductName(): void {
         app.setName(QAAP_PRODUCT_NAME);
+    }
+
+    /**
+     * Upstream blocks only main-frame navigations and opens any `window.open` address in the system browser. A window of an SSH server (JavaScript the
+     * server wrote) must not be able to navigate a subframe to `file:` or a custom scheme, or open links with the system without asking: see
+     * `QaapRemoteWindowContentsPolicy`, which runs upstream's own handlers unchanged for every other window.
+     */
+    protected override onWebContentsCreated(event: ElectronEvent, webContents: WebContents): void {
+        this.remoteWindowContents.configure(webContents, () => super.onWebContentsCreated(event, webContents));
     }
 
     /**

@@ -116,6 +116,9 @@ export interface QaapDevPreviewEndpointContext {
 
     handleWebSocketUpgrade(req: http.IncomingMessage, socket: net.Socket, head: Buffer): void;
 
+    /** Theia's WebSocket validators for an upgrade of the IDE's own origin; resolves `false` after answering 403 and closing the socket. */
+    admitWebSocketUpgrade(req: http.IncomingMessage, socket: net.Socket): Promise<boolean>;
+
     proxyWebSocket(req: http.IncomingMessage, socket: net.Socket, head: Buffer, port: number, path: string): Promise<void>;
 
     forwardHttp(

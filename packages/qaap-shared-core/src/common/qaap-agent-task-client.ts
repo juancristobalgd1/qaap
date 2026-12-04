@@ -272,6 +272,27 @@ export function toQaapCreateAgentTaskQaiqModel(model: {
     };
 }
 
+/** Options of {@link reconcileStickyComposerAgent}. */
+export interface QaapReconcileAgentOptions {
+    /**
+     * Keep `current` when the catalog lists it as unavailable. Pass the picker catalog (placeholders of undetected
+     * harnesses included), not the availability-filtered one, or the pick can never be found.
+     */
+    readonly keepUnavailableCurrent?: boolean;
+}
+
+/** True when the catalog lists `agentId` (UI-selectable) with `available: false`: not installed or not connected. */
+export function isListedUnavailableAgent(
+    agentId: string | undefined,
+    agents: readonly QaapAgentTaskAgentOption[],
+): boolean {
+    const key = agentId?.trim().toLowerCase();
+    if (!key) {
+        return false;
+    }
+    return filterUiSelectableVpsAgents(agents).some(agent => agent.id.trim().toLowerCase() === key && agent.available === false);
+}
+
 /**
  * Pick a valid coding-agent id: honor the current choice, then per-cwd storage, then the configured
  * default, then the first available harness. Retired ids (`qaiq`, Coder) are never returned.
@@ -389,6 +410,7 @@ export function reconcileStickyComposerAgent(
     defaultAgent: string | undefined,
     cwd: string | undefined,
     coderAgentAvailable = false,
+    options?: QaapReconcileAgentOptions,
 ): string | undefined {
     const composerAgents = filterQaapComposerAgents(agents);
     const normalizedCurrent = migrateQaapProductAgentId(current);
@@ -396,6 +418,11 @@ export function reconcileStickyComposerAgent(
         return coderAgentAvailable
             ? THEIA_CODER_AGENT_ID
             : reconcileSelectedAgent(undefined, composerAgents, defaultAgent, cwd);
+    }
+    // `composerAgents` drops unavailable harnesses, so an explicit pick of a listed-but-unavailable one (CLI not
+    // installed on this backend) would be replaced silently. With the option it stays: the composer offers Connect.
+    if (options?.keepUnavailableCurrent && isListedUnavailableAgent(normalizedCurrent, agents)) {
+        return normalizedCurrent;
     }
     return reconcileSelectedAgent(normalizedCurrent, composerAgents, defaultAgent, cwd);
 }

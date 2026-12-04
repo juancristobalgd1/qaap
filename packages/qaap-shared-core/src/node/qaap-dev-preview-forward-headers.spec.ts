@@ -40,6 +40,18 @@ describe('qaap-dev-preview-forward-headers', () => {
             expect(upstream.cookie).to.equal('app=1; theia-connection-token=nested');
         });
 
+        it('never forwards the desktop\'s Electron token or an SSH server\'s connection cookie to a previewed app, isolated host or not', () => {
+            const raw = 'app=1; THEIA_ELECTRON_TOKEN=%7B%22value%22%3A%22secret%22%7D; qaap-remote-0123456789abcdef=token; theme=dark';
+            expect(stripQaapReservedCookies(raw)).to.equal('app=1; theme=dark');
+            expect(stripQaapReservedCookies(raw, { isolatedHost: true })).to.equal('app=1; theme=dark');
+            expect(buildQaapPreviewUpstreamHeaders({ cookie: raw }, 'localhost:3000').cookie).to.equal('app=1; theme=dark');
+            expect(filterQaapReservedSetCookies(['THEIA_ELECTRON_TOKEN=x', 'qaap-remote-0123456789abcdef=y', 'app=1'])).to.deep.equal(['app=1']);
+        });
+
+        it('keeps the cookies of an app whose names only look like the connection cookie', () => {
+            expect(stripQaapReservedCookies('qaap-remote=1; my-qaap-remote-x=2; qaap_remote_x=3')).to.equal('qaap-remote=1; my-qaap-remote-x=2; qaap_remote_x=3');
+        });
+
         it('returns undefined when only Qaap cookies were present', () => {
             expect(stripQaapReservedCookies('qaap_sid=secret')).to.equal(undefined);
             expect(stripQaapReservedCookies(undefined)).to.equal(undefined);
