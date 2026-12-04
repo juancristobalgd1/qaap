@@ -5,10 +5,7 @@
 
 import type { QaapSqliteStore } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 
-/**
- * Characters read per step from the legacy aggregate. A two-byte V8 string this long takes 128 MiB,
- * so one chunk stays far below both V8's string limit (~536 M characters) and the heap limit.
- */
+/** Chunk size for streaming reads of the legacy aggregate (stays well below V8's string limit). */
 export const QAAP_LEGACY_AGGREGATE_CHUNK_CHARS = 64 * 1024 * 1024;
 
 const OPEN_BRACKET = 0x5b;
@@ -18,30 +15,21 @@ const CLOSE_BRACE = 0x7d;
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 const COMMA = 0x2c;
-const SPACE = 0x20;
-const TAB = 0x09;
-const LINE_FEED = 0x0a;
-const CARRIAGE_RETURN = 0x0d;
+const isWhitespace = (code: number): boolean => code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
 
 /**
- * Splits the text of one JSON array into the text of its top-level elements, fed in arbitrary
- * pieces. It checks the nesting and string structure only: each element still has to be parsed.
- * Throws as soon as the text cannot be an array, and from {@link end} when it stops early.
+ * Splits one JSON array of objects into raw element strings across arbitrary chunk boundaries.
+ * Validates matching `{}`/`[]` nesting and string escapes; rejects malformed input eagerly.
  */
 export class QaapJsonArrayElementSplitter {
 
     protected state: 'before-array' | 'before-element' | 'in-element' | 'after-element' | 'done' = 'before-array';
-    protected depth = 0;
+    protected readonly expectedClose: number[] = [];
     protected inString = false;
     protected escaped = false;
+    protected sawElement = false;
     protected parts: string[] = [];
 
-    /**
-     * Feeds the next piece of the array text.
-     *
-     * @param chunk the next characters.
-     * @returns the raw text of each element completed by this piece.
-     */
     push(chunk: string): string[] {
         const elements: string[] = [];
         let elementStart = this.state === 'in-element' ? 0 : -1;
@@ -59,22 +47,21 @@ export class QaapJsonArrayElementSplitter {
                 } else if (code === QUOTE) {
                     this.inString = true;
                 } else if (code === OPEN_BRACE || code === OPEN_BRACKET) {
-                    this.depth++;
+                    this.expectedClose.push(code === OPEN_BRACE ? CLOSE_BRACE : CLOSE_BRACKET);
                 } else if (code === CLOSE_BRACE || code === CLOSE_BRACKET) {
-                    this.depth--;
-                    if (this.depth < 0) {
+                    if (this.expectedClose.pop() !== code) {
                         throw new Error('Unbalanced JSON array element.');
                     }
-                    if (this.depth === 0) {
+                    if (this.expectedClose.length === 0) {
                         this.parts.push(chunk.substring(elementStart, index + 1));
-                        elements.push(this.parts.join(''));
+                        elements.push(this.parts.length === 1 ? this.parts[0] : this.parts.join(''));
                         this.parts = [];
                         this.state = 'after-element';
                     }
                 }
                 continue;
             }
-            if (code === SPACE || code === TAB || code === LINE_FEED || code === CARRIAGE_RETURN) {
+            if (isWhitespace(code)) {
                 continue;
             }
             if (this.state === 'before-array') {
@@ -83,12 +70,12 @@ export class QaapJsonArrayElementSplitter {
                 }
                 this.state = 'before-element';
             } else if (this.state === 'before-element') {
-                if (code === CLOSE_BRACKET && elements.length === 0 && !this.sawElement) {
+                if (code === CLOSE_BRACKET && !this.sawElement) {
                     this.state = 'done';
                 } else if (code === OPEN_BRACE) {
                     this.state = 'in-element';
                     this.sawElement = true;
-                    this.depth = 1;
+                    this.expectedClose.push(CLOSE_BRACE);
                     elementStart = index;
                 } else {
                     throw new Error('Expected a JSON object as an array element.');
@@ -105,32 +92,20 @@ export class QaapJsonArrayElementSplitter {
                 throw new Error('Unexpected text after the JSON array.');
             }
         }
-        if (this.state === 'in-element') {
+        if (this.state === 'in-element' && chunk.length > 0) {
             this.parts.push(elementStart <= 0 ? chunk : chunk.substring(elementStart));
         }
         return elements;
     }
 
-    /** Checks that the fed text was one complete array. */
     end(): void {
         if (this.state !== 'done') {
             throw new Error('The JSON array ended early.');
         }
     }
-
-    protected sawElement = false;
 }
 
-/**
- * Walks the legacy aggregate row element by element, in chunks, so it works for a row close to or
- * above V8's string limit, which `QaapSqliteStore.get` cannot read at all.
- *
- * @param legacy the store of the legacy namespace.
- * @param key the key of the aggregate row.
- * @param onElement called with the raw JSON text of each element.
- * @param chunkChars characters per read.
- * @returns the number of elements; 0 when the key does not exist.
- */
+/** Streams a legacy aggregate JSON array element by element without materializing the full string. */
 export function forEachLegacyAggregateElement(
     legacy: QaapSqliteStore,
     key: string,

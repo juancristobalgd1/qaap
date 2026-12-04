@@ -171,17 +171,15 @@ export function getExtracted(ctx: QaapAgentConversationStoreContext, id: string)
         return undefined;
     }
     // qaap-shared-core's trace-backfill helpers are typed against the client-side
-    // QaapAgentConversationDTO, but only ever read/spread `.status` and `.messages` — both of
-    // which are structurally compatible with the server-side QaapAgentConversation. Cast rather
-    // than duplicate/unify the two type hierarchies here.
+    // QaapAgentConversationDTO, but only ever read/spread `.status` and `.messages`.
+    // Persist ONLY the canonical trace-first form (never the API-materialized `segments`
+    // projection), otherwise `get()` re-inflates segments that `restoreFromDisk` strips again.
     const { conversation, changed } = backfillConversationTraceEvents(conv as unknown as QaapAgentConversationDTO);
-    const materialized = materializeConversationForApiWithChanges(conversation);
-    const materializedConversation = materialized.conversation as unknown as QaapAgentConversation;
-    if (changed || materialized.changed) {
-        ctx.conversations.set(id, materializedConversation);
+    if (changed) {
+        ctx.conversations.set(id, conversation as unknown as QaapAgentConversation);
         ctx.schedulePersist();
     }
-    return materializedConversation;
+    return materializeConversationForApiWithChanges(conversation).conversation as unknown as QaapAgentConversation;
 }
 
 export function getActiveTaskIdForConversationExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string): string | undefined {

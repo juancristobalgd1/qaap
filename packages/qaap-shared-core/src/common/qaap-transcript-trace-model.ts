@@ -79,19 +79,18 @@ export function resolveQaapTranscriptTrace(
 }
 
 export function hasActiveQaapTraceWork(message: QaapAgentMessageDTO): boolean {
-    const trace = resolveQaapTranscriptTrace(message);
-    return trace.events.some(event => {
-        if (event.type === 'tool_call') {
-            return event.status === 'pending' || event.status === 'running';
-        }
-        if (event.type === 'thought') {
-            return event.status === 'running';
-        }
-        if (event.type === 'assistant_text') {
-            return event.status === 'streaming';
+    const events = message.traceEvents;
+    if (events?.length) {
+        for (const event of events) {
+            if ((event.type === 'tool_call' && (event.status === 'pending' || event.status === 'running'))
+                || (event.type === 'thought' && event.status === 'running')
+                || (event.type === 'assistant_text' && event.status === 'streaming')) {
+                return true;
+            }
         }
         return false;
-    });
+    }
+    return message.segments?.some(segment => segment.type === 'tool' && !segment.finished) ?? false;
 }
 
 const LIFECYCLE_TRACE_EVENT_TYPES = new Set<QaapTranscriptTraceEventDTO['type']>([
@@ -238,23 +237,37 @@ function stripQaapTraceControlMarkers(text: string): string {
 const QAAP_CLOSING_OUTCOME_ECHO_PATTERN = /^Error: (?:Blocked — needs your input|Completed with warnings|Completed —|Failed —|Done\b)/;
 
 /**
- * Removes assistant text rows that echo `error` trace events (`Error: <message>`), and, when a closing
- * report is present, closing-outcome echoes. Legacy saves stored those echoes and re-merged them on
- * every save, so they accumulated. Never mutates the input; returns a new array either way.
+ * Removes assistant text rows that echo `error` or `run_cancelled` lifecycle trace events, and
+ * (when a closing report is present) closing-outcome echoes. Never mutates the input.
  */
 export function sanitizeQaapTraceEchoes(events: readonly QaapTranscriptTraceEventDTO[]): QaapTranscriptTraceEventDTO[] {
-    const errorEchoes = new Set<string>(events.flatMap(event => event.type === 'error'
-        ? [isQaapNoticeTraceEvent(event) ? event.message.trim() : `Error: ${event.message.trim()}`]
-        : []));
-    const hasClosingReport = events.some(event => isQaapClosingReportTraceEvent(event));
+    let lifecycleEchoes: Set<string> | undefined;
+    let hasClosingReport = false;
+    for (const event of events) {
+        if (event.type === 'error') {
+            const echo = isQaapNoticeTraceEvent(event) ? event.message.trim() : `Error: ${event.message.trim()}`;
+            (lifecycleEchoes ??= new Set()).add(echo);
+            if (isQaapClosingReportTraceEvent(event)) {
+                hasClosingReport = true;
+            }
+        } else if (event.type === 'run_cancelled') {
+            const text = event.message.trim();
+            if (text) {
+                (lifecycleEchoes ??= new Set()).add(text);
+            }
+        }
+    }
+    if (!lifecycleEchoes && !hasClosingReport) {
+        return events.slice();
+    }
     const isEcho = (event: QaapTranscriptTraceEventDTO): boolean => {
         if (event.type !== 'assistant_text') {
             return false;
         }
         const text = event.content.trim();
-        return errorEchoes.has(text) || (hasClosingReport && QAAP_CLOSING_OUTCOME_ECHO_PATTERN.test(text));
+        return (lifecycleEchoes?.has(text) ?? false) || (hasClosingReport && QAAP_CLOSING_OUTCOME_ECHO_PATTERN.test(text));
     };
-    return events.some(isEcho) ? events.filter(event => !isEcho(event)) : [...events];
+    return events.some(isEcho) ? events.filter(event => !isEcho(event)) : events.slice();
 }
 
 export function traceEventsToSegments(

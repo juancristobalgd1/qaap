@@ -22,6 +22,10 @@ import {
     looksLikeToolCallJsonText,
     qaiqModelSupportsToolCalls,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-support';
+import {
+    traceEventsToSegments,
+    type QaapTranscriptTraceEventDTO,
+} from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 
 /** Max alternate models to try after the first pick fails (inclusive of the original). */
 export const MAX_AGENT_MODEL_FALLBACK_ATTEMPTS = 4;
@@ -198,21 +202,42 @@ function withoutProviderErrorNotice(text: string | undefined): string {
     return (text ?? '').replace(PROVIDER_ERROR_NOTICE, '').trim();
 }
 
+interface FallbackClassifierSegment {
+    readonly type: string;
+    readonly content?: string;
+    readonly result?: string;
+    readonly finished?: boolean;
+}
+
+interface FallbackClassifierMessage {
+    readonly content?: string;
+    readonly segments?: readonly FallbackClassifierSegment[];
+    readonly traceEvents?: readonly QaapTranscriptTraceEventDTO[];
+}
+
+function resolveClassifierSegments(agentMessage: FallbackClassifierMessage): readonly FallbackClassifierSegment[] {
+    if (agentMessage.segments?.length) {
+        return agentMessage.segments;
+    }
+    return agentMessage.traceEvents?.length ? traceEventsToSegments(agentMessage.traceEvents) : [];
+}
+
 /**
  * True when a failed turn produced no user-visible agent answer worth keeping. A provider error that the
  * parser printed as its notice is not an answer: a turn that only carried the error has no output.
  */
 export function agentTurnHasRetryableEmptyOutput(
-    agentMessage: { readonly content?: string; readonly segments?: readonly { readonly type: string; readonly content?: string; readonly finished?: boolean }[] } | undefined,
+    agentMessage: FallbackClassifierMessage | undefined,
 ): boolean {
     if (!agentMessage) {
         return true;
     }
-    if (agentMessage.segments?.length) {
-        const hasText = agentMessage.segments.some(
+    const segments = resolveClassifierSegments(agentMessage);
+    if (segments.length) {
+        const hasText = segments.some(
             segment => segment.type === 'text' && !!withoutProviderErrorNotice(segment.content),
         );
-        const hasFinishedTool = agentMessage.segments.some(
+        const hasFinishedTool = segments.some(
             segment => segment.type === 'tool' && segment.finished,
         );
         return !hasText && !hasFinishedTool;
@@ -220,17 +245,10 @@ export function agentTurnHasRetryableEmptyOutput(
     return !withoutProviderErrorNotice(agentMessage.content);
 }
 
-function collectAgentMessageDetails(agentMessage: {
-    readonly content?: string;
-    readonly segments?: readonly {
-        readonly type: string;
-        readonly content?: string;
-        readonly result?: string;
-    }[];
-}): string {
+function collectAgentMessageDetails(agentMessage: FallbackClassifierMessage): string {
     return [
         agentMessage.content,
-        ...(agentMessage.segments ?? []).flatMap(segment => [segment.content, segment.result]),
+        ...resolveClassifierSegments(agentMessage).flatMap(segment => [segment.content, segment.result]),
     ].filter((value): value is string => typeof value === 'string' && value.length > 0).join('\n');
 }
 
@@ -241,14 +259,7 @@ function collectAgentMessageDetails(agentMessage: {
  * the model label). The failure dialog asks the user to pick another model.
  */
 export function agentTurnHasRetryableQuotaFailure(
-    agentMessage: {
-        readonly content?: string;
-        readonly segments?: readonly {
-            readonly type: string;
-            readonly content?: string;
-            readonly result?: string;
-        }[];
-    } | undefined,
+    agentMessage: FallbackClassifierMessage | undefined,
 ): boolean {
     if (!agentMessage) {
         return false;
@@ -263,14 +274,7 @@ export function agentTurnHasRetryableQuotaFailure(
  * even when the turn already produced partial work.
  */
 export function agentTurnHasRetryableModelFailure(
-    agentMessage: {
-        readonly content?: string;
-        readonly segments?: readonly {
-            readonly type: string;
-            readonly content?: string;
-            readonly result?: string;
-        }[];
-    } | undefined,
+    agentMessage: FallbackClassifierMessage | undefined,
 ): boolean {
     if (!agentMessage) {
         return false;
@@ -285,14 +289,7 @@ export function agentTurnHasRetryableModelFailure(
  * function calling). Retrying the SAME model cannot help — only a tool-capable fallback can.
  */
 export function agentTurnHasRetryableToolSupportFailure(
-    agentMessage: {
-        readonly content?: string;
-        readonly segments?: readonly {
-            readonly type: string;
-            readonly content?: string;
-            readonly result?: string;
-        }[];
-    } | undefined,
+    agentMessage: FallbackClassifierMessage | undefined,
 ): boolean {
     if (!agentMessage) {
         return false;
@@ -300,8 +297,9 @@ export function agentTurnHasRetryableToolSupportFailure(
     if (detectAgentFailureKind(collectAgentMessageDetails(agentMessage)) === 'tool_unsupported') {
         return true;
     }
-    if (agentMessage.segments?.length) {
-        return agentTurnLooksLikeToolCallEmittedAsText(agentMessage.segments);
+    const segments = resolveClassifierSegments(agentMessage);
+    if (segments.length) {
+        return agentTurnLooksLikeToolCallEmittedAsText(segments);
     }
     return looksLikeToolCallJsonText(agentMessage.content);
 }
