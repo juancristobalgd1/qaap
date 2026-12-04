@@ -103,6 +103,16 @@ describe('QaapRemoteWindowIpcPolicy: the IPC rules of a window of an SSH server'
         }
     });
 
+    it('asks for the focus of the window only where the call acts on the user\'s behalf: writing the clipboard and taking the window\'s focus', () => {
+        const focused = [...QAAP_REMOTE_WINDOW_IPC_RULES].filter(([, rule]) => rule.kind === 'allow' && rule.requiresFocus).map(([channel]) => channel).sort();
+        expect(focused).to.deep.equal([electronApi.CHANNEL_FOCUS_WINDOW, electronApi.CHANNEL_WRITE_CLIPBOARD].sort());
+    });
+
+    it('cannot tell the focus of a sender that no window owns, and then says it has none', () => {
+        expect(policy().isSenderFocused({ id: 1 })).to.equal(false);
+        expect(policy().isSenderFocused(undefined)).to.equal(false);
+    });
+
     it('answers the synchronous denied calls with a value, because a renderer waiting on `sendSync` would never return', () => {
         expect(policy().ruleFor(electronApi.CHANNEL_READ_CLIPBOARD)).to.deep.equal({ kind: 'deny', result: '' });
         expect(policy().ruleFor(electronApi.CHANNEL_GET_SECURITY_TOKEN)).to.deep.equal({ kind: 'deny', result: '' });

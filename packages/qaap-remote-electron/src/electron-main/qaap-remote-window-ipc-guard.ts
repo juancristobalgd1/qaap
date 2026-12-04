@@ -73,6 +73,11 @@ export class QaapRemoteWindowIpcGuard {
             const rule = this.policy.ruleFor(channel);
             switch (rule.kind) {
                 case 'allow': {
+                    if (rule.requiresFocus && !this.policy.isSenderFocused(event?.sender)) {
+                        this.refuse(channel, 'the window is not the focused one');
+                        this.answer(event, undefined);
+                        return;
+                    }
                     const safeArgs = rule.sanitize ? rule.sanitize(args) : args;
                     if (safeArgs === undefined) {
                         this.refuse(channel, 'bad arguments');
@@ -107,6 +112,10 @@ export class QaapRemoteWindowIpcGuard {
             if (rule.kind !== 'allow') {
                 this.refuse(channel, 'not allowed');
                 return rule.kind === 'deny' ? rule.result : undefined;
+            }
+            if (rule.requiresFocus && !this.policy.isSenderFocused(event?.sender)) {
+                this.refuse(channel, 'the window is not the focused one');
+                return undefined;
             }
             const safeArgs = rule.sanitize ? rule.sanitize(args) : args;
             if (safeArgs === undefined) {

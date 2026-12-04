@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { WebContents } from '@theia/core/electron-shared/electron';
 import { injectable } from '@theia/core/shared/inversify';
 import type { ElectronMainApplication, ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
+import { QaapRemoteElectronRuntime } from './qaap-remote-electron-runtime';
 import {
     CHANNEL_ATTACH_SECURITY_TOKEN, CHANNEL_CLOSE, CHANNEL_CLOSE_POPUP, CHANNEL_FOCUS_WINDOW, CHANNEL_GET_SECURITY_TOKEN,
     CHANNEL_GET_TITLE_STYLE_AT_STARTUP, CHANNEL_GET_ZOOM_LEVEL, CHANNEL_IS_FULL_SCREEN, CHANNEL_IS_FULL_SCREENABLE, CHANNEL_IS_MAXIMIZED,
@@ -17,8 +19,12 @@ import { CHANNEL_SHOW_OPEN, CHANNEL_SHOW_SAVE } from '@theia/filesystem/lib/elec
 
 /** What the main process does with a call of a window of an SSH server on one IPC channel. */
 export type QaapRemoteWindowIpcRule =
-    /** The call goes through to Theia's handler, which acts on the calling window only; `sanitize` may rewrite its arguments, or return `undefined` to drop the call. */
-    | { readonly kind: 'allow'; readonly sanitize?: (args: unknown[]) => unknown[] | undefined }
+    /**
+     * The call goes through to Theia's handler, which acts on the calling window only; `sanitize` may rewrite its arguments, or return `undefined` to drop the call.
+     * With `requiresFocus` the call is dropped unless the calling window is the one the user is looking at: what it does is only meant for a user who is there
+     * (a window in the background that puts text on the clipboard is paste-jacking, one that takes the focus is stealing it).
+     */
+    | { readonly kind: 'allow'; readonly sanitize?: (args: unknown[]) => unknown[] | undefined; readonly requiresFocus?: boolean }
     /** The call never reaches Theia's handler: a synchronous caller gets `result` back (it would block forever with no answer), an invoking one resolves with it. */
     | { readonly kind: 'deny'; readonly result?: unknown }
     /** The call opens a link with the system app: only after the user confirmed it in a native dialog (`QaapRemoteWindowSystemOpener`). */
@@ -42,8 +48,8 @@ const MAX_EXTERNAL_URL_LENGTH = 2048;
 /** What stands in for the security token a window of an SSH server never gets (`getSecurityToken()` returns the token's value as a string): a token with no authority. */
 const NO_SECURITY_TOKEN = '';
 
-function allow(sanitize?: (args: unknown[]) => unknown[] | undefined): QaapRemoteWindowIpcRule {
-    return { kind: 'allow', sanitize };
+function allow(sanitize?: (args: unknown[]) => unknown[] | undefined, requiresFocus?: boolean): QaapRemoteWindowIpcRule {
+    return { kind: 'allow', sanitize, requiresFocus };
 }
 
 function deny(result?: unknown): QaapRemoteWindowIpcRule {
@@ -75,7 +81,8 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === 'nu
  * is dropped, so none can reach another window): application menu and popups, window focus, title bar style at startup,
  * zoom, minimize / maximize / close, full screen, devtools of its own page, background colour, theme, writing the clipboard.
  * Their arguments are checked, because several Electron calls throw on bad input and a throw in the main process is a
- * crash dialog for the user.
+ * crash dialog for the user. Writing the clipboard and taking the window's focus are further limited to the window the user is looking at
+ * (`requiresFocus`): a window in the background cannot overwrite the clipboard (paste-jacking) or pull the focus to itself.
  *
  * Denied, with what the page gets instead:
  * - `GetSecurityToken` / `AttachSecurityToken`: the token that authenticates a window to the desktop's local backend; an SSH
@@ -94,7 +101,7 @@ export const QAAP_REMOTE_WINDOW_IPC_RULES: ReadonlyMap<string, QaapRemoteWindowI
     [CHANNEL_SET_MENU_BAR_VISIBLE, allow(withoutWindowName(1, args => typeof args[0] === 'boolean'))],
     [CHANNEL_OPEN_POPUP, allow(withoutWindowName(4, args => isFiniteNumber(args[0]) && Array.isArray(args[1]) && isFiniteNumber(args[2]) && isFiniteNumber(args[3])))],
     [CHANNEL_CLOSE_POPUP, allow()],
-    [CHANNEL_FOCUS_WINDOW, allow(withoutWindowName(0))],
+    [CHANNEL_FOCUS_WINDOW, allow(withoutWindowName(0), true)],
     [CHANNEL_GET_TITLE_STYLE_AT_STARTUP, allow()],
     [CHANNEL_SET_BACKGROUND_COLOR, allow(args => typeof args[0] === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(args[0]) ? args : undefined)],
     [CHANNEL_SET_THEME, allow(args => THEME_MODES.has(args[0]) ? args : undefined)],
@@ -109,7 +116,7 @@ export const QAAP_REMOTE_WINDOW_IPC_RULES: ReadonlyMap<string, QaapRemoteWindowI
     [CHANNEL_TOGGLE_DEVTOOLS, allow()],
     [CHANNEL_GET_ZOOM_LEVEL, allow()],
     [CHANNEL_SET_ZOOM_LEVEL, allow(withoutWindowName(1, args => isFiniteNumber(args[0])))],
-    [CHANNEL_WRITE_CLIPBOARD, allow(args => typeof args[0] === 'string' && args[0].length <= MAX_CLIPBOARD_TEXT_LENGTH ? args : undefined)],
+    [CHANNEL_WRITE_CLIPBOARD, allow(args => typeof args[0] === 'string' && args[0].length <= MAX_CLIPBOARD_TEXT_LENGTH ? args : undefined, true)],
     [CHANNEL_GET_SECURITY_TOKEN, deny(NO_SECURITY_TOKEN)],
     [CHANNEL_ATTACH_SECURITY_TOKEN, deny()],
     [CHANNEL_READ_CLIPBOARD, deny('')],
@@ -195,6 +202,15 @@ export class QaapRemoteWindowIpcPolicy implements ElectronMainApplicationContrib
 
     ruleFor(channel: string): QaapRemoteWindowIpcRule {
         return QAAP_REMOTE_WINDOW_IPC_RULES.get(channel) ?? deny();
+    }
+
+    /** `true` when the window that owns `sender` is the one with the keyboard focus right now; fails closed when it cannot be told. */
+    isSenderFocused(sender: unknown): boolean {
+        try {
+            return QaapRemoteElectronRuntime.load().BrowserWindow.fromWebContents(sender as WebContents)?.isFocused() === true;
+        } catch {
+            return false;
+        }
     }
 
     /**
