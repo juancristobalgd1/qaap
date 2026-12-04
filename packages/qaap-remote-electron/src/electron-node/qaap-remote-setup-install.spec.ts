@@ -114,9 +114,11 @@ describe('qaap remote setup: shared Node.js and atomic installs', function (): v
                     const archive = path.join(root, 'app.tar');
                     if (corruptNextApplicationUpload) {
                         corruptNextApplicationUpload = false;
-                        // A tar cut short, as an interrupted upload leaves it.
-                        execFileSync('tar', ['-cf', archive, '-C', project, 'lib']);
-                        fs.writeFileSync(archive, fs.readFileSync(archive).subarray(0, 700));
+                        // A .tar.gz cut short, as an interrupted upload leaves it (Theia uploads a gzipped tar). A plain tar
+                        // would not do: GNU tar extracts a tar cut inside a header without an error, bsdtar does not.
+                        execFileSync('tar', ['-czf', archive, '-C', project, 'lib']);
+                        const whole = fs.readFileSync(archive);
+                        fs.writeFileSync(archive, whole.subarray(0, Math.floor(whole.length / 2)));
                     } else {
                         const built = path.join(root, 'built');
                         fs.rmSync(built, { recursive: true, force: true });
