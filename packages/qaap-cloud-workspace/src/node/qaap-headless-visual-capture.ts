@@ -18,6 +18,11 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import { buildQaapIdentityPreviewUrl } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import {
+    STATIC_INDEX_FILE,
+    STATIC_ROOT_CANDIDATE_DIRS,
+    STATIC_ROOT_SCAN_SKIP,
+} from '@theia/qaap-shared-core/lib/common/qaap-project-bootstrap-static';
+import {
     isQaapProcessPreviewIdentity,
     normalizeQaapPreviewConversationId,
     resolveQaapPreviewIdentity,
@@ -301,6 +306,38 @@ function nativeProjectAt(dir: string): QaapHeadlessCaptureAppTarget | undefined 
  * Resolves what to run for a workspace: the root project, the first runnable child project
  * (depth ≤ 2 — covers `artifacts/<app>` layouts), or a plain static site (`index.html`).
  */
+/**
+ * The folder of a plain static site, searched like the Run app detector does (`findStaticRoot`): the root,
+ * then the conventional site folders (`web/`, `public/`, `docs/`…), then any first-level folder with an
+ * `index.html`. Before, only the root counted, so a repo with `web/index.html` and no dev script ran fine with
+ * Run app while the capture reported "No runnable preview target was found" and asked for a repair.
+ */
+export function resolveHeadlessStaticSiteRoot(cwd: string, firstLevelDirs?: readonly string[]): string | undefined {
+    const hasIndex = (dir: string): boolean => fs.existsSync(path.join(dir, STATIC_INDEX_FILE));
+    if (hasIndex(cwd)) {
+        return cwd;
+    }
+    for (const candidate of STATIC_ROOT_CANDIDATE_DIRS) {
+        const dir = path.join(cwd, candidate);
+        if (hasIndex(dir)) {
+            return dir;
+        }
+    }
+    const children = firstLevelDirs ?? (() => {
+        try {
+            return fs.readdirSync(cwd, { withFileTypes: true })
+                .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+                .map(entry => path.join(cwd, entry.name));
+        } catch {
+            return [];
+        }
+    })();
+    return children
+        .filter(dir => !STATIC_ROOT_SCAN_SKIP.has(path.basename(dir)))
+        .sort()
+        .find(hasIndex);
+}
+
 export function resolveHeadlessCaptureAppTarget(cwd: string): QaapHeadlessCaptureAppTarget | undefined {
     const configured = configuredProjectAt(cwd);
     if (configured) {
@@ -344,8 +381,9 @@ export function resolveHeadlessCaptureAppTarget(cwd: string): QaapHeadlessCaptur
             }
         }
     }
-    if (fs.existsSync(path.join(cwd, 'index.html'))) {
-        return { root: cwd, kind: 'static', expectedPort: 0 };
+    const staticRoot = resolveHeadlessStaticSiteRoot(cwd, level1);
+    if (staticRoot) {
+        return { root: staticRoot, kind: 'static', expectedPort: 0 };
     }
     const nativeRoot = nativeProjectAt(cwd);
     if (nativeRoot) {

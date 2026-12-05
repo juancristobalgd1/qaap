@@ -307,6 +307,24 @@ describe('resolveHeadlessCaptureAppTarget', () => {
         expect(target?.launch?.args).to.deep.equal(['-m', 'http.server', '{{PORT}}']);
     });
 
+    it('finds a static site in web/ when package.json has no dev script, like Run app does', () => {
+        // The DOMINIQ shape: build/test scripts only, the page under web/.
+        writeJson(path.join(root, 'package.json'), { scripts: { build: 'tsc', test: 'node --test' } });
+        fs.mkdirSync(path.join(root, 'web'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'web', 'index.html'), '<!doctype html><title>x</title>');
+        const target = resolveHeadlessCaptureAppTarget(root);
+        expect(target).to.deep.equal({ root: path.join(root, 'web'), kind: 'static', expectedPort: 0 });
+    });
+
+    it('still prefers a root index.html, and finds one in any first-level folder as a last resort', () => {
+        fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html>');
+        expect(resolveHeadlessCaptureAppTarget(root)?.root).to.equal(root);
+        fs.rmSync(path.join(root, 'index.html'));
+        fs.mkdirSync(path.join(root, 'game'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'game', 'index.html'), '<!doctype html>');
+        expect(resolveHeadlessCaptureAppTarget(root)?.root).to.equal(path.join(root, 'game'));
+    });
+
     it('auto-detects Django without package.json', () => {
         fs.writeFileSync(path.join(root, 'manage.py'), '#!/usr/bin/env python3');
         const target = resolveHeadlessCaptureAppTarget(root);
