@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
-import { resolveQaapParallelRoot, resolveQaapWorktreesRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { resolveQaapTaskWorktreeRoots } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 
 /** `1`/`true`/`on` forces the sandbox on, `0`/`false`/`off` turns it off; unset uses {@link QAAP_DESKTOP_TASK_SANDBOX_DEFAULT}. */
@@ -331,7 +331,7 @@ export class QaapDesktopTaskSandbox {
     }
 
     protected worktreeRoots(): string[] {
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()];
+        return resolveQaapTaskWorktreeRoots();
     }
 
     protected platform(): NodeJS.Platform {

@@ -13,7 +13,7 @@ import { promisify } from 'util';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { resolveQaapWorktreesRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { resolveQaapConversationWorktreeRoots, resolveQaapWorktreesRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import { QaapNeutralGit } from './qaap-neutral-git';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
@@ -328,15 +328,20 @@ export class QaapConversationWorktreeService {
         }
     }
 
-    /** True only for `{root}/{tenant}/{slug}` below a qaap worktrees root, not a symlink. */
+    /**
+     * True only for `{root}/{tenant}/{slug}` below a qaap worktrees root (the current one, or the temp-dir root of a
+     * worktree made before the move), not a symlink.
+     */
     protected isManagedWorktreePath(worktreePath: string): boolean {
         if (!path.isAbsolute(worktreePath)) {
             return false;
         }
-        const relative = path.relative(path.resolve(resolveQaapWorktreesRoot()), worktreePath);
-        const segments = relative.split(path.sep);
-        const inside = relative !== '' && !path.isAbsolute(relative)
-            && segments.length === 2 && segments.every(segment => segment !== '' && segment !== '..');
+        const inside = resolveQaapConversationWorktreeRoots().some(root => {
+            const relative = path.relative(path.resolve(root), worktreePath);
+            const segments = relative.split(path.sep);
+            return relative !== '' && !path.isAbsolute(relative)
+                && segments.length === 2 && segments.every(segment => segment !== '' && segment !== '..');
+        });
         if (!inside) {
             return false;
         }

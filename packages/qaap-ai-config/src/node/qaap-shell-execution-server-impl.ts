@@ -11,9 +11,8 @@ import { ShellExecutionRequest, ShellExecutionResult } from '@theia/ai-terminal/
 import {
     isPathUnderUserWorkspace,
     isUserWorkspaceContainerPath,
-    resolveQaapParallelRoot,
     resolveQaapReposRoot,
-    resolveQaapWorktreesRoot,
+    resolveQaapTaskWorktreeRoots,
     resolveUserReposRoot,
     safeUserIdSegment,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
@@ -204,7 +203,7 @@ export class QaapShellExecutionServerImpl extends ShellExecutionServerImpl {
             return true;
         }
         const segment = safeUserIdSegment(owner);
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()]
+        return resolveQaapTaskWorktreeRoots()
             .map(root => path.join(root, segment))
             .some(root => isRealPathUnder(cwd, root));
     }
@@ -234,7 +233,7 @@ export class QaapShellExecutionServerImpl extends ShellExecutionServerImpl {
         }
         const segment = safeUserIdSegment(owner);
         const target = path.resolve(cwd);
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()]
+        return resolveQaapTaskWorktreeRoots()
             .map(root => path.join(root, segment))
             .some(root => {
                 const relative = path.relative(root, target);

@@ -7,7 +7,7 @@ import URI from '@theia/core/lib/common/uri';
 import { parseGithubFullNameFromWorkspacePath } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { normalizeQaapPreviewProjectId } from './qaap-preview-identity';
 
-/** Every task worktree lives in `{tmpdir}/qaap-worktrees/{tenant}/{slug}` (`resolveQaapWorktreesRoot`). */
+/** Every task worktree lives in `{root}/qaap-worktrees/{tenant}/{slug}` (`resolveQaapWorktreesRoot`: the temp dir on Linux servers, `~/.qaap` on desktop). */
 const QAAP_WORKTREES_SEGMENT = 'qaap-worktrees';
 
 /**

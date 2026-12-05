@@ -12,8 +12,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 import {
     isPathUnderUserWorkspace,
     resolveQaapReposRoot,
-    resolveQaapParallelRoot,
-    resolveQaapWorktreesRoot,
+    resolveQaapTaskWorktreeRoots,
     resolveUserReposRoot,
     safeUserIdSegment,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
@@ -136,7 +135,7 @@ export class QaapTenantDiskFileSystemProvider extends DiskFileSystemProvider {
             return true;
         }
         const tenant = safeUserIdSegment(login);
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()]
+        return resolveQaapTaskWorktreeRoots()
             .map(root => path.join(root, tenant))
             .some(root => isRealPathUnder(fsPath, root));
     }

@@ -7,9 +7,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import {
-    resolveQaapParallelRoot,
     resolveQaapReposRoot,
-    resolveQaapWorktreesRoot,
+    resolveQaapTaskWorktreeRoots,
     resolveRepositoryWorkspacePath,
     resolveUserReposRoot,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
@@ -125,7 +124,7 @@ export class QaapHostedProjectResolver {
     }
 
     protected worktreeRoots(): string[] {
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()];
+        return resolveQaapTaskWorktreeRoots();
     }
 
     /**
