@@ -7,6 +7,8 @@ import { mergeConversationCwdProjects, worktreeSourceCwdOf } from './mobile-proj
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileWorkHubSessionsSidebar, isDesktopSessionsSidebarLayout } from './mobile-work-hub-sessions-sidebar';
+import { createQaapViewModeSwitch } from './qaap-workbench-account-menu';
+import { onSessionsSidebarViewModeChangeExtracted } from './mobile-projects-sessions-sidebar-ui-timeline';
 import { buildWorkHubSessionsSidebarRowFingerprint, buildWorkHubSessionsSidebarVisibleStructureFingerprint, QAAP_SESSIONS_SIDEBAR_ROW_FP_ATTR, QAAP_SESSIONS_SIDEBAR_STRUCTURE_FP_ATTR } from '../common/qaap-work-hub-sessions-sidebar-fingerprint';
 import { expandConversationSlots, partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import { isQaapAgentTaskUnreadReply, resolveQaapAgentTaskVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
@@ -123,6 +125,17 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
                 ctx.bindSessionsSidebarThreadStoreSubscriptions();
             },
             onNewChat: () => { void ctx.onWorkHubSessionsSidebarNewChat(); },
+            createViewModeSwitch: () => {
+                // The Work Hub is showing (this sidebar is its own), so Work Hub is the selected side.
+                const control = createQaapViewModeSwitch({
+                    activeId: 'agent',
+                    onSelect: id => onSessionsSidebarViewModeChangeExtracted(ctx, id),
+                });
+                const wrapper = document.createElement('span');
+                wrapper.className = 'theia-workbench-view-mode-switch';
+                wrapper.append(control.root);
+                return wrapper;
+            },
             onStartNewProject: () => { void ctx.host.onStartNewProject(); },
             onClose: () => {
                 ctx.host.cardMenuUi.closeCardMenu();

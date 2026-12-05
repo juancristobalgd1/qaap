@@ -33,11 +33,15 @@ export function isStickyComposerAnnotationPopoverAnchor(anchor?: HTMLElement): a
         && anchor.closest('.qaap-preview-annotation-popover') instanceof HTMLElement;
 }
 
-/** Work Hub header project control — always open as a top-anchored popover. */
+/** The project link under the empty-chat welcome line; it opens the same Project / Branch / Run in popover as the header. */
+export const QAAP_EMPTY_WELCOME_PROJECT_CLASS = 'qaap-empty-welcome-project';
+
+/** Work Hub project control (header, or the empty-chat project link) — always open as an anchored popover. */
 export function isWorkHubHeaderProjectPopoverAnchor(anchor?: HTMLElement): anchor is HTMLElement {
     return anchor instanceof HTMLElement
         && (anchor.classList.contains('theia-mobile-projects-header-project-switcher')
-            || anchor.classList.contains('theia-mobile-projects-header-project'));
+            || anchor.classList.contains('theia-mobile-projects-header-project')
+            || anchor.classList.contains(QAAP_EMPTY_WELCOME_PROJECT_CLASS));
 }
 
 /** Codex-style model capability control — always open as a small anchored popover. */
