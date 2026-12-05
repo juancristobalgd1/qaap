@@ -841,6 +841,11 @@ export interface VerifySuccessfulAgentTaskDeps {
     summarizeVerificationFailure(command: string, result: QaapGenericCommandResult): string;
     /** A test script failed and then passed on an identical rerun: reported, never attributed to the task. */
     onFlakyVerification?(task: QaapAgentTask, command: string): void;
+    /**
+     * Runs `npm run <script>` on the task's pre-turn commit (`worktreeBaselineHead`) in a throwaway checkout and
+     * reports whether it fails there too. `undefined` when it cannot tell (no git, setup error, timeout).
+     */
+    runVerificationScriptOnBaseline?(task: QaapAgentTask, env: NodeJS.ProcessEnv, script: string, timeoutMs: number): Promise<'failed' | 'passed' | undefined>;
     /** Dirty paths in the task's checkout; `undefined` when git cannot report them (scope rules then stay off). */
     listWorktreeChanges(task: QaapAgentTask): readonly QaapWorktreeChange[] | undefined;
     /**
@@ -859,6 +864,16 @@ export interface VerifySuccessfulAgentTaskDeps {
      * is still `'running'`. Never called when verification is skipped (no edits / no scripts).
      */
     onVerificationPhase?(task: QaapAgentTask, phase: QaapAgentTaskVerificationPhase): void;
+}
+
+/**
+ * Files whose change can make the installed dependencies or the toolchain differ between the pre-turn commit and
+ * the task: a baseline run reuses the task's `node_modules`, so with these touched it would not show the
+ * pre-turn state and its verdict cannot be trusted.
+ */
+export function isVerificationDependencyInput(filePath: string): boolean {
+    const base = filePath.split('/').pop() ?? filePath;
+    return /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|\.npmrc|\.nvmrc|\.node-version|\.yarnrc(\.yml)?)$/.test(base);
 }
 
 export async function verifySuccessfulAgentTask(
@@ -912,11 +927,18 @@ export async function verifySuccessfulAgentTask(
     const passedOnFingerprint = new Map<string, string>();
     // Test scripts already given their one flakiness rerun in this verification.
     const rerunScripts = new Set<string>();
+    // Scripts that fail on the pre-turn commit too: reported as pre-existing, never handed to a fix turn,
+    // and left out of later passes so the scripts after them still run.
+    const preexistingScripts = new Map<string, { readonly command: string; readonly result: QaapGenericCommandResult }>();
+    const baselineChecked = new Set<string>();
+    const baselineCheckAllowed = !!task.worktreeBaselineHead
+        && (task.worktreeBaselinePaths?.length ?? 0) === 0
+        && !!scopePaths
+        && !scopePaths.some(isVerificationDependencyInput);
     while (deps.isTaskStillRunning(task.id) && Date.now() - startedAt < QAAP_AGENT_VERIFY_WALL_CLOCK_MS) {
         const fingerprint = deps.fingerprintWorktree?.(task);
-        const pendingScripts = fingerprint === undefined
-            ? scripts
-            : scripts.filter(script => passedOnFingerprint.get(script) !== fingerprint);
+        const pendingScripts = scripts.filter(script => !preexistingScripts.has(script)
+            && (fingerprint === undefined || passedOnFingerprint.get(script) !== fingerprint));
         // CI=1: test runners (jest, react-scripts, vitest) otherwise may start in watch mode and only stop at the wall clock.
         const verifyEnv: NodeJS.ProcessEnv = { ...env, CI: env.CI || '1' };
         let failed = await deps.runVerificationScripts(task, verifyEnv, pendingScripts, startedAt);
@@ -958,10 +980,36 @@ export async function verifySuccessfulAgentTask(
             }
         }
         if (!failed) {
+            const preexisting = [...preexistingScripts.values()][0];
+            if (preexisting) {
+                return {
+                    status: 'preexisting',
+                    command: preexisting.command,
+                    attempts,
+                    summary: deps.summarizeVerificationFailure(preexisting.command, preexisting.result),
+                };
+            }
             return { status: 'passed', command: lastCommand || `npm run ${scripts[scripts.length - 1]}`, attempts };
         }
         lastCommand = failed.command;
         lastFailure = failed.result;
+        // Before any fix turn, ask the pre-turn commit: a script that fails there too was red before this task
+        // (a slow or broken test the turn never touched), so it is reported and never handed to the agent.
+        const failedScriptName = failed.command.startsWith(VERIFY_NPM_RUN_PREFIX)
+            ? failed.command.slice(VERIFY_NPM_RUN_PREFIX.length)
+            : undefined;
+        if (baselineCheckAllowed && deps.runVerificationScriptOnBaseline && failedScriptName
+            && !failed.result.timedOut && !baselineChecked.has(failedScriptName)) {
+            baselineChecked.add(failedScriptName);
+            const remaining = QAAP_AGENT_VERIFY_WALL_CLOCK_MS - (Date.now() - startedAt);
+            const baseline = remaining > 0
+                ? await deps.runVerificationScriptOnBaseline(task, verifyEnv, failedScriptName, remaining)
+                : undefined;
+            if (baseline === 'failed') {
+                preexistingScripts.set(failedScriptName, failed);
+                continue;
+            }
+        }
         // Lint-style findings name their file. When none of them is a file this task edited, the
         // repo was already red before the turn: report it, never hand it to the agent as work.
         if (scopePaths && isPerFileVerificationScript(failed.command)
