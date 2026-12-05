@@ -69,8 +69,9 @@ describe('header IDE/Agents switch CSS', () => {
         expect(headerTabsCss).to.match(
             /\.qaap-mod-conversation-tabs \.theia-mobile-projects-header-project,[\s\S]*?\.qaap-mod-conversation-tabs \.theia-mobile-projects-header-ide-agents-switch,[\s\S]*?\.qaap-mod-conversation-tabs \.qaap-work-hub-toolbar-menu-button\s*\{[^}]*display:\s*none !important/,
         );
-        // Desktop only: every header rule sits in the fine-pointer desktop media query.
-        expect(headerTabsCss).to.include('@media (min-width: 768px) and (pointer: fine)');
+        // Every width: the tabbed header is not inside a media query; only the switch stays desktop-only.
+        expect(headerTabsCss.indexOf('.qaap-mod-conversation-tabs .qaap-work-hub-toolbar-menu-button'))
+            .to.be.lessThan(headerTabsCss.indexOf('@media (min-width: 768px) and (pointer: fine)'));
         expect(headerTabsCss).to.match(/:not\(\.theia-mobile-mod-sessions-sidebar-open\) \.theia-mobile-projects-header\.qaap-mod-conversation-tabs \.qaap-work-hub-header-leading-switch/);
     });
 

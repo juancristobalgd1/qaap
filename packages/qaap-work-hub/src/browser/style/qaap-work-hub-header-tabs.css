@@ -5,12 +5,11 @@
  ********************************************************************************/
 
 /*-----------------------------------------------------------------------------
-| Desktop Work Hub header, tabbed (agents landing, ≥768px with a fine pointer,
-| never inside the IDE):
+| Work Hub header, tabbed (agents landing, never inside the IDE):
 |   [open sidebar] [IDE | Work Hub]   [tab] [tab] [tab] [+]   …   [right panel]
 | The project picker moved under the empty-chat welcome line, the IDE / Work Hub
 | switch moved to the sessions sidebar head (it shows here only while the sidebar
-| is closed), and "+" opens a new conversation tab. Mobile is unchanged.
+| is closed; desktop only), and "+" opens a new conversation tab.
 |----------------------------------------------------------------------------*/
 
 .qaap-work-hub-header-conversation-tabs,
@@ -51,6 +50,48 @@
   height: 16px;
 }
 
+/* The tabbed header applies at every width (narrow windows and phones too); only the IDE / Work Hub switch
+   stays desktop-only, since mobile never opens the IDE. */
+/* ── Header layout: one row, tabs grow, the right-panel toggle stays at the end. ── */
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-main {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-title-block {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-execution-cluster {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* Out of the header: the project picker (under the welcome line now), the centred switch (sidebar head) and
+   the "+" menu (its New task is the tab strip's "+", Copy full conversation is in each thread's menu). */
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-project,
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-ide-agents-switch,
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-toolbar-menu-button {
+  display: none !important;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-header-conversation-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 @media (min-width: 768px) and (pointer: fine) {
   /* ── Sessions sidebar head: the switch takes the app name's place (sessions list only). ── */
   body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .qaap-mod-has-view-mode .theia-mobile-work-hub-sessions-sidebar-view-mode {
@@ -63,46 +104,6 @@
 
   body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .qaap-mod-has-view-mode .theia-mobile-work-hub-sessions-sidebar-brand {
     display: none;
-  }
-
-  /* ── Header layout: one row, tabs grow, the right-panel toggle stays at the end. ── */
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-main {
-    display: flex !important;
-    align-items: center;
-    gap: 8px;
-  }
-
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-title-block {
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: none;
-    overflow: hidden;
-  }
-
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-title-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-execution-cluster {
-    flex: 0 0 auto;
-    margin-left: auto;
-  }
-
-  /* Out of the header: the project picker (under the welcome line now), the centred switch (sidebar head) and
-     the "+" menu (its New task is the tab strip's "+", Copy full conversation is in each thread's menu). */
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-project,
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-ide-agents-switch,
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-toolbar-menu-button {
-    display: none !important;
-  }
-
-  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-header-conversation-tabs {
-    display: flex;
-    flex: 1 1 auto;
-    min-width: 0;
   }
 
   /* The switch leads the header only while the sidebar (which carries it) is closed. */
@@ -305,11 +306,4 @@ body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-
 
 .qaap-empty-welcome-project[hidden] {
   display: none;
-}
-
-/* Mobile keeps its header project picker; the welcome link would repeat it. */
-@media (max-width: 767px), (pointer: coarse) {
-  .qaap-empty-welcome-project {
-    display: none;
-  }
 }
