@@ -99,6 +99,12 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-c
     display: none;
   }
 
+  /* The close (sidebar toggle) button leads, left of the switch, where the header's open-sidebar button sits
+     once the sidebar is closed; the IDE top bar starts the same way (toggle, then switch). */
+  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .qaap-mod-has-view-mode .theia-mobile-work-hub-sessions-sidebar-close {
+    order: -1;
+  }
+
 }
 
 /* ── The tab strip ── */
@@ -248,6 +254,15 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-c
 .qaap-work-hub-conversation-tab.theia-mod-active .qaap-work-hub-conversation-tab-close,
 .qaap-work-hub-conversation-tab:focus-visible .qaap-work-hub-conversation-tab-close {
   opacity: 0.75;
+}
+
+/* A lone tab has nothing to switch to: no close button (and the label keeps the tab's right padding). */
+.qaap-work-hub-conversation-tab:only-child {
+  padding-right: 10px;
+}
+
+.qaap-work-hub-conversation-tab:only-child .qaap-work-hub-conversation-tab-close {
+  display: none;
 }
 
 .qaap-work-hub-conversation-tab-close:hover {

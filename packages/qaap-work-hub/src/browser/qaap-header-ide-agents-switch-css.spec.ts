@@ -37,8 +37,10 @@ describe('header IDE/Agents switch CSS', () => {
         expect(projectsCss).to.match(
             /\.theia-mobile-projects-header-ide-agents-switch\s*\{[^}]*position:\s*absolute;[^}]*left:\s*50%;[^}]*transform:\s*translateX\(-50%\)/s,
         );
-        // The IDE keeps the switch where the Work Hub sessions sidebar head carries it: first in the top bar.
-        expect(ideCss).to.match(/#theia-top-panel>#theia\\:workbench-view-mode-center\s*\{[^}]*order:\s*0;[^}]*justify-content:\s*flex-start/s);
+        // The IDE keeps the switch where the Work Hub sessions sidebar head carries it: the sidebar toggle leads
+        // the top bar and the switch follows it.
+        expect(ideCss).to.match(/#theia-top-panel>#theia\\:workbench-nav\s*\{[^}]*order:\s*0;/s);
+        expect(ideCss).to.match(/#theia-top-panel>#theia\\:workbench-view-mode-center\s*\{[^}]*order:\s*1;[^}]*justify-content:\s*flex-start/s);
         expect(ideCss).not.to.match(/workbench-view-mode-center\s*\{[^}]*translateX\(-50%\)/s);
     });
 
@@ -63,6 +65,18 @@ describe('header IDE/Agents switch CSS', () => {
             /\.theia-mobile-work-hub-sessions-sidebar:not\(\.theia-mod-settings\):not\(\.theia-mod-pull-requests\) \.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-view-mode\s*\{[^}]*display:\s*flex/s,
         );
         expect(headerTabsCss).to.match(/\.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-brand\s*\{[^}]*display:\s*none/s);
+        // The sidebar toggle (close) leads the head, left of the switch.
+        expect(headerTabsCss).to.match(/\.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-close\s*\{[^}]*order:\s*-1/s);
+    });
+
+    it('hides the close button of a lone conversation tab', () => {
+        expect(headerTabsCss).to.match(/\.qaap-work-hub-conversation-tab:only-child \.qaap-work-hub-conversation-tab-close\s*\{[^}]*display:\s*none/s);
+    });
+
+    it('drops the bottom border of the project picker popover header', () => {
+        expect(workHubCss).to.match(
+            /\.qaap-sticky-composer-sheet-popover\.theia-mod-project-sheet \.theia-mobile-sticky-composer-sheet-header\s*\{[^}]*border-bottom:\s*none/s,
+        );
     });
 
     it('takes the project picker, the centred switch and the "+" menu out of the tabbed desktop header', () => {

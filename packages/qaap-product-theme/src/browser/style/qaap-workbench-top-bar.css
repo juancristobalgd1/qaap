@@ -15,9 +15,10 @@
   position: relative;
 }
 
-/* Leading cluster: sidebar toggle, then editor history (DOM order is toggle, menu, history, trailing). */
+/* Leading cluster: sidebar toggle, the IDE / Work Hub switch, then editor history (DOM order is toggle, menu,
+   history, trailing). The toggle leads, as the close button does in the Work Hub sessions sidebar head. */
 #theia-top-panel>#theia\:workbench-nav {
-  order: 1;
+  order: 0;
   flex: 0 0 auto;
 }
 
@@ -43,16 +44,16 @@ body.theia-mobile-mod-desktop-ide #theia-top-panel>[id='theia:menubar'] {
   flex: 0 0 auto;
 }
 
-/* IDE / Work Hub switch at the start of the bar, where the Work Hub's sessions sidebar head carries it. */
+/* IDE / Work Hub switch right after the sidebar toggle, as the Work Hub's sessions sidebar head carries it. */
 #theia-top-panel>#theia\:workbench-view-mode-center {
-  order: 0;
+  order: 1;
   display: flex;
   align-items: center;
   justify-content: flex-start;
   flex: 0 0 auto;
   min-width: 0;
   height: 100%;
-  padding-left: var(--q-space-4, 8px);
+  padding-left: var(--q-space-2, 4px);
 }
 
 #theia-top-panel>#theia\:workbench-view-mode-center[hidden] {
