@@ -92,7 +92,7 @@ describe('QaapGithubOauthEndpoint removed repositories stay removed', () => {
                 return clonePath();
             },
             pathExists: async (target: string) => fs.existsSync(target),
-            worktreesRoot,
+            worktreesRoots: [worktreesRoot],
             forgottenRemovals: new Set<string>(),
             removalContributions: {
                 getContributions: () => [{ onRepositoryRemoved: async (removal: QaapRepositoryRemoval) => { removals.push(removal); } }],

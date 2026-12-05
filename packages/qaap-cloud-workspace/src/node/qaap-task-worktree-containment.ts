@@ -9,7 +9,7 @@ import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
 import { mapQaapToolKind } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import type { QaapToolKind } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
-import { resolveQaapParallelRoot, resolveQaapWorktreesRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { resolveQaapTaskWorktreeRoots } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 
 /** Input keys that name the file a write/edit tool changes (OpenCode, Claude Code, Codex, Pi, generic). */
 const WRITE_PATH_KEYS = ['filePath', 'file_path', 'notebook_path', 'notebookPath', 'path', 'target_file', 'targetFile'] as const;
@@ -196,7 +196,7 @@ export class QaapTaskWorktreeContainment {
 
     /** Roots under which Qaap creates task worktrees (one per tenant and task below them). */
     protected worktreeRoots(): string[] {
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()];
+        return resolveQaapTaskWorktreeRoots();
     }
 
     /** Scratch space any task may write: `/tmp` and the OS temp dir (which also holds the gate's own overlays). */

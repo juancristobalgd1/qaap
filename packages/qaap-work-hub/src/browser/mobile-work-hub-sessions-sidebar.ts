@@ -79,6 +79,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     renderPullRequestList?(host: HTMLElement): void;
     onNewChat(): void;
     onClose(): void;
+    /** The IDE / Work Hub switch shown in the head (desktop, sessions mode) where the app name used to be. */
+    createViewModeSwitch?(): HTMLElement | undefined;
     storageScope?(): string | undefined;
     onAccountMenu?(anchor: HTMLButtonElement): void;
     onSettings?(): void | Promise<void>;
@@ -341,7 +343,16 @@ export class MobileWorkHubSessionsSidebar {
         this.settingsSearchBtn.setAttribute('aria-expanded', 'false');
         this.settingsSearchBtn.hidden = true;
         this.settingsSearchBtn.addEventListener('click', () => this.toggleSettingsSearch());
-        head.append(this.backBtn, this.brand, this.searchBtn, this.pullRequestSearchBtn, this.settingsSearchBtn, this.closeBtn);
+        const viewModeSwitch = this.delegate.createViewModeSwitch?.();
+        if (viewModeSwitch) {
+            const viewModeHost = document.createElement('div');
+            viewModeHost.className = 'theia-mobile-work-hub-sessions-sidebar-view-mode';
+            viewModeHost.append(viewModeSwitch);
+            head.classList.add('qaap-mod-has-view-mode');
+            head.append(this.backBtn, viewModeHost, this.brand, this.searchBtn, this.pullRequestSearchBtn, this.settingsSearchBtn, this.closeBtn);
+        } else {
+            head.append(this.backBtn, this.brand, this.searchBtn, this.pullRequestSearchBtn, this.settingsSearchBtn, this.closeBtn);
+        }
 
         const footer = document.createElement('footer');
         footer.className = 'theia-mobile-work-hub-sessions-sidebar-foot';

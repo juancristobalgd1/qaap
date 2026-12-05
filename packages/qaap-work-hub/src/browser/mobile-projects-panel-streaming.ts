@@ -13,6 +13,7 @@ import {
     isAgentsHubIdleConversationSummary,
 } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
+    QaapAgentConversationDTO,
     QaapAgentConversationIsolation,
     QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -208,7 +209,14 @@ export function isHeaderOverflowMenuItemEnabledExtracted(ctx: MobileProjectsPane
 }
 
 export async function copyActiveConversationToClipboardExtracted(ctx: MobileProjectsPanelContext): Promise<void> {
-    const conv = await ctx.resolveActiveConversationForCopy();
+    return copyConversationToClipboardExtracted(ctx, await ctx.resolveActiveConversationForCopy());
+}
+
+/** Writes `conv` to the clipboard as "Copy full conversation" does, with the same snackbars. */
+export async function copyConversationToClipboardExtracted(
+    ctx: Pick<MobileProjectsPanelContext, 'previewClipboard'>,
+    conv: QaapAgentConversationDTO | undefined,
+): Promise<void> {
     const text = conv ? formatConversationForClipboard(conv) : '';
     if (!text.trim()) {
         MobileSnackbar.show(

@@ -30,9 +30,60 @@ export function resolveQaapReposRoot(): string {
     return path.join(os.homedir(), '.qaap', 'workspaces');
 }
 
-/** Root under which per-conversation git worktrees live: `{tmpdir}/qaap-worktrees/{segment}/{slug}`. */
-export function resolveQaapWorktreesRoot(): string {
+/**
+ * Root under which per-conversation git worktrees live: `{root}/{segment}/{slug}`. The leaf is always
+ * `qaap-worktrees` (project identity matches that segment).
+ *
+ * - `QAAP_WORKTREES_ROOT` wins when set.
+ * - Linux servers (the VPS, tenant backends, staging) keep `{tmpdir}/qaap-worktrees`: their compose files mount a
+ *   persistent volume at `/tmp/qaap-worktrees`.
+ * - macOS, Windows and the desktop app use `~/.qaap/qaap-worktrees`. The OS temp dir is not a place for a task's
+ *   work there: macOS deletes files older than 3 days from `$TMPDIR` (dirhelper, daily), and a backend started by
+ *   another tool inherits that tool's per-run `TMPDIR`, so worktrees vanished with it.
+ */
+export function resolveQaapWorktreesRoot(runtime: QaapWorktreesRootRuntime = currentWorktreesRootRuntime()): string {
+    const configured = runtime.env.QAAP_WORKTREES_ROOT?.trim();
+    if (configured) {
+        return configured;
+    }
+    if (runtime.platform === 'linux' && !runtime.electron) {
+        return resolveQaapTmpWorktreesRoot();
+    }
+    return path.join(os.homedir(), '.qaap', 'qaap-worktrees');
+}
+
+/** What {@link resolveQaapWorktreesRoot} reads from the process (a parameter so specs can pick the platform). */
+export interface QaapWorktreesRootRuntime {
+    readonly platform: NodeJS.Platform;
+    /** True in the desktop app's backend (Electron runtime), whatever the OS. */
+    readonly electron: boolean;
+    readonly env: Readonly<Record<string, string | undefined>>;
+}
+
+function currentWorktreesRootRuntime(): QaapWorktreesRootRuntime {
+    return { platform: process.platform, electron: !!process.versions.electron, env: process.env };
+}
+
+/** Where every worktree lived before the root moved out of the temp dir on desktop: `{tmpdir}/qaap-worktrees`. */
+export function resolveQaapTmpWorktreesRoot(): string {
     return path.join(os.tmpdir(), 'qaap-worktrees');
+}
+
+/**
+ * Every `{root}/{tenant}/{slug}` conversation worktree root, for lifecycle scans (cleanup, GC, repository removal):
+ * the current root and the temp-dir root of worktrees created before the move. Deduplicated: one root on Linux servers.
+ */
+export function resolveQaapConversationWorktreeRoots(): string[] {
+    return [...new Set([resolveQaapWorktreesRoot(), resolveQaapTmpWorktreesRoot()])];
+}
+
+/**
+ * Every root a task worktree may live under, for ownership and write-containment checks: the conversation roots
+ * (worktrees created before the move stay owned and stay denied to other tasks) and the legacy Run-variants root.
+ * Deduplicated, so a Linux server sees exactly the two roots it always had.
+ */
+export function resolveQaapTaskWorktreeRoots(): string[] {
+    return [...new Set([...resolveQaapConversationWorktreeRoots(), resolveQaapParallelRoot()])];
 }
 
 /**

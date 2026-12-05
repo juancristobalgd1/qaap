@@ -4,8 +4,11 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as os from 'os';
 import * as path from 'path';
 import {
+    resolveQaapTaskWorktreeRoots,
+    resolveQaapWorktreesRoot,
     normalizeIsolationPath,
     parseGithubFullNameFromWorkspacePath,
     parseQaapWorkspaceRepoRoot,
@@ -223,5 +226,34 @@ describe('multi-user backend signal', () => {
             expect(mustWithholdOperatorProviderCredentials(owner, {}), String(owner)).to.equal(false);
             expect(mustWithholdOperatorProviderCredentials(owner, { QAAP_CLOUD_MODE: 'docker' }), String(owner)).to.equal(true);
         }
+    });
+});
+
+describe('resolveQaapWorktreesRoot', () => {
+    const tmpRoot = path.join(os.tmpdir(), 'qaap-worktrees');
+    const homeRoot = path.join(os.homedir(), '.qaap', 'qaap-worktrees');
+
+    it('keeps the mounted temp-dir root on Linux servers (VPS, tenant backends, staging)', () => {
+        expect(resolveQaapWorktreesRoot({ platform: 'linux', electron: false, env: {} })).to.equal(tmpRoot);
+    });
+
+    it('leaves the OS temp dir on macOS, Windows and the desktop app, where it is cleaned or per-run', () => {
+        expect(resolveQaapWorktreesRoot({ platform: 'darwin', electron: false, env: {} })).to.equal(homeRoot);
+        expect(resolveQaapWorktreesRoot({ platform: 'win32', electron: false, env: {} })).to.equal(homeRoot);
+        expect(resolveQaapWorktreesRoot({ platform: 'linux', electron: true, env: {} })).to.equal(homeRoot);
+    });
+
+    it('lets QAAP_WORKTREES_ROOT override every default', () => {
+        for (const platform of ['linux', 'darwin'] as const) {
+            expect(resolveQaapWorktreesRoot({ platform, electron: false, env: { QAAP_WORKTREES_ROOT: ' /srv/wt ' } })).to.equal('/srv/wt');
+        }
+    });
+
+    it('keeps worktrees made before the move owned and contained: the temp-dir root stays in the task roots', () => {
+        const roots = resolveQaapTaskWorktreeRoots();
+        expect(roots).to.include(resolveQaapWorktreesRoot());
+        expect(roots).to.include(tmpRoot);
+        expect(roots).to.include(path.join(os.tmpdir(), 'qaap-parallel'));
+        expect(new Set(roots).size).to.equal(roots.length);
     });
 });

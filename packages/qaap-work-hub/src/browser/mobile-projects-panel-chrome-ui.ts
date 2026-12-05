@@ -27,6 +27,9 @@ export interface MobileProjectsPanelChromeHost {
     headerBackBtn: HTMLButtonElement;
     sessionsMenuBtn: HTMLButtonElement;
     headerProjectCluster: HTMLElement;
+    /** Desktop Work Hub: open-conversation tabs and their "+" (new chat), left of the header. */
+    headerConversationTabsHost: HTMLElement;
+    /** Desktop Work Hub: the IDE / Work Hub switch at the header's start while the sessions sidebar is closed. */
     headerProjectBtn: HTMLButtonElement;
     headerProjectLabelEl: HTMLSpanElement;
     headerConversationsBtn: HTMLButtonElement;
@@ -266,6 +269,8 @@ export class MobileProjectsPanelChromeUi {
         headerIdeAgentsSwitchInner.className = 'theia-workbench-view-mode-switch';
         headerIdeAgentsSwitchInner.append(this.headerIdeAgentsSwitch.root);
         this.host.headerIdeAgentsSwitchHost.append(headerIdeAgentsSwitchInner);
+        this.host.headerConversationTabsHost = document.createElement('div');
+        this.host.headerConversationTabsHost.className = 'qaap-work-hub-header-conversation-tabs';
         this.host.headerExecutionTabsHost = document.createElement('div');
         this.host.headerExecutionTabsHost.className = 'theia-mobile-projects-header-execution-tabs';
         this.host.headerExecutionTabsHost.hidden = true;
@@ -277,6 +282,7 @@ export class MobileProjectsPanelChromeUi {
         this.host.subtitleEl.className = this.host.homeMode ? 'theia-mobile-projects-subtitle' : 'theia-mobile-projects-meta';
         this.host.titleRow.append(
             this.host.sessionsMenuBtn,
+            this.host.headerConversationTabsHost,
             this.host.headerProjectCluster,
             this.host.headerBackBtn,
             this.host.titleEl,
@@ -451,7 +457,8 @@ export class MobileProjectsPanelChromeUi {
         this.host.headerIdeAgentsSwitchHost.style.display = visible ? '' : 'none';
         this.host.headerIdeAgentsSwitchHost.setAttribute('aria-hidden', visible ? 'false' : 'true');
         if (visible) {
-            this.headerIdeAgentsSwitch?.setValue(this.host.composerHeaderUi.resolveActiveViewToggleId());
+            const active = this.host.composerHeaderUi.resolveActiveViewToggleId();
+            this.headerIdeAgentsSwitch?.setValue(active);
         }
     }
 

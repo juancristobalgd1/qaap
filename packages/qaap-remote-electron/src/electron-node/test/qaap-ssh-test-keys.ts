@@ -14,13 +14,19 @@ export interface QaapTestSshKey {
 }
 
 export function generateQaapTestSshKey(type: 'ed25519' | 'rsa' = 'ed25519'): QaapTestSshKey {
-    const pair = type === 'rsa'
-        ? ssh2.utils.generateKeyPairSync('rsa', { bits: 2048 })
-        : ssh2.utils.generateKeyPairSync('ed25519');
-    const parsed = ssh2.utils.parseKey(pair.public);
-    if (parsed instanceof Error) {
-        throw parsed;
+    // ssh2 can strip a leading zero byte from an Ed25519 public key during generation.
+    for (let attempt = 1; ; attempt++) {
+        const pair = type === 'rsa'
+            ? ssh2.utils.generateKeyPairSync('rsa', { bits: 2048 })
+            : ssh2.utils.generateKeyPairSync('ed25519');
+        const parsed = ssh2.utils.parseKey(pair.public);
+        if (parsed instanceof Error) {
+            if (type === 'ed25519' && parsed.message === 'Malformed OpenSSH public key' && attempt < 8) {
+                continue;
+            }
+            throw parsed;
+        }
+        const key = Array.isArray(parsed) ? parsed[0] : parsed;
+        return { privatePem: pair.private, blob: key.getPublicSSH(), keyType: key.type };
     }
-    const key = Array.isArray(parsed) ? parsed[0] : parsed;
-    return { privatePem: pair.private, blob: key.getPublicSSH(), keyType: key.type };
 }

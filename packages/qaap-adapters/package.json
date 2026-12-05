@@ -43,5 +43,10 @@
   },
   "nyc": {
     "extends": "../../configs/nyc.json"
+  },
+  "mocha": {
+    "require": [
+      "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root"
+    ]
   }
 }

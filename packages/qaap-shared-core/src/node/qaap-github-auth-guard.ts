@@ -16,9 +16,8 @@ import {
     normalizeIsolationPath,
     QAAP_SKIP_AUTH_USER_LOGIN,
     QAAP_USER_REPOS_SEGMENT,
-    resolveQaapParallelRoot,
     resolveQaapReposRoot,
-    resolveQaapWorktreesRoot,
+    resolveQaapTaskWorktreeRoots,
     resolveRepositoryWorkspacePath,
     resolveUserReposRoot,
     safeUserIdSegment,
@@ -410,7 +409,7 @@ export class QaapGithubAuthGuard {
      */
     protected pathIsUserWorktree(userLogin: string, targetPath: string): boolean {
         const tenant = safeUserIdSegment(userLogin);
-        return [resolveQaapWorktreesRoot(), resolveQaapParallelRoot()]
+        return resolveQaapTaskWorktreeRoots()
             .map(root => path.join(root, tenant))
             .some(root => isRealPathUnder(targetPath, root));
     }

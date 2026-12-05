@@ -41,8 +41,8 @@ import {
     QAAP_ANONYMOUS_USER_LOGIN,
     isPathUnderUserWorkspace,
     parseGithubFullNameFromWorkspacePath,
+    resolveQaapConversationWorktreeRoots,
     resolveQaapReposRoot,
-    resolveQaapWorktreesRoot,
     resolveRepositoryWorkspacePath,
     resolveUserReposRoot,
     safeUserIdSegment,
@@ -225,8 +225,11 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     @inject(QaapWorkspaceDirectoryAccess) @optional()
     protected readonly workspaceDirectoryAccess: QaapWorkspaceDirectoryAccess | undefined;
 
-    /** Task worktrees live in `{worktreesRoot}/{tenant}/{slug}`; their `.git` file points into the clone. */
-    protected readonly worktreesRoot = resolveQaapWorktreesRoot();
+    /**
+     * Task worktrees live in `{root}/{tenant}/{slug}` below these roots (the current one and the temp-dir root of
+     * worktrees made before the move); their `.git` file points into the clone.
+     */
+    protected readonly worktreesRoots = resolveQaapConversationWorktreeRoots();
 
     /** `login\0identity` of removals already forgotten by this process; see {@link forgetRemovedRepositories}. */
     protected readonly forgottenRemovals = new Set<string>();
@@ -347,23 +350,25 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
 
     /** The user's task worktrees whose `.git` file (`gitdir: <clone>/.git/worktrees/<id>`) points into the clone. */
     protected async listRepositoryWorktrees(login: string, identity: string, userReposRoot: string): Promise<string[]> {
-        const tenantRoot = path.join(this.worktreesRoot, safeUserIdSegment(login) || '__anonymous__');
-        let entries: string[];
-        try {
-            // Never follow a tenant directory an agent replaced with a symlink.
-            if (!(await fs.lstat(tenantRoot)).isDirectory()) {
-                return [];
-            }
-            entries = await fs.readdir(tenantRoot);
-        } catch {
-            return [];
-        }
         const worktrees: string[] = [];
-        for (const entry of entries.filter(name => !name.startsWith('.'))) {
-            const worktreePath = path.join(tenantRoot, entry);
-            const source = await this.readWorktreeSourceRepository(worktreePath);
-            if (source && qaapProjectRemovalIdentity(source, userReposRoot) === identity) {
-                worktrees.push(worktreePath);
+        for (const root of this.worktreesRoots) {
+            const tenantRoot = path.join(root, safeUserIdSegment(login) || '__anonymous__');
+            let entries: string[];
+            try {
+                // Never follow a tenant directory an agent replaced with a symlink.
+                if (!(await fs.lstat(tenantRoot)).isDirectory()) {
+                    continue;
+                }
+                entries = await fs.readdir(tenantRoot);
+            } catch {
+                continue;
+            }
+            for (const entry of entries.filter(name => !name.startsWith('.'))) {
+                const worktreePath = path.join(tenantRoot, entry);
+                const source = await this.readWorktreeSourceRepository(worktreePath);
+                if (source && qaapProjectRemovalIdentity(source, userReposRoot) === identity) {
+                    worktrees.push(worktreePath);
+                }
             }
         }
         return worktrees;

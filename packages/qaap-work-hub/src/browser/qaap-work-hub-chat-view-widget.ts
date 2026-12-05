@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS } from './qaap-work-hub-conversation-tabs';
 import { AIVariableService, FrontendLanguageModelRegistry, PromptService } from '@theia/ai-core';
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
@@ -280,7 +281,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         });
 
         this.workHubPanel = factory.create(true);
-        this.workHubPanel.node.classList.add('qaap-work-hub-chat-view-panel');
+        this.workHubPanel.node.classList.add(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS);
         host.node.appendChild(this.workHubPanel.node);
         this.resetWorkHubHostScroll(host.node);
         this.toDispose.push(this.composerPromptService.trackPanel(this.workHubPanel));

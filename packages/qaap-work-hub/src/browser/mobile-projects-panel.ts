@@ -107,6 +107,7 @@ import { MobileProjectsInboxPrUi, type MobileProjectsInboxPrHost } from './mobil
 import { MobileProjectsPullRequestsSidebarUi, type MobileProjectsPullRequestsSidebarHost } from './mobile-projects-pull-requests-sidebar-ui';
 import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
+import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs } from './qaap-work-hub-conversation-tabs';
 import {
     MobileProjectsProjectRowsUi,
     MOBILE_PROJECTS_CONVERSATIONS_COLLAPSED_LIMIT,
@@ -265,6 +266,8 @@ import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import type { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import { QAAP_BOOTSTRAP_PREVIEW_OPENED_EVENT } from './qaap-mobile-app-tester-contribution';
 import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
+import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_EMPTY_WELCOME_PROJECT_CLASS } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import {
     type TranscriptWorkspaceSurfaceKey,
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-workspace-surfaces-cache';
@@ -279,9 +282,10 @@ import {
     projectOwnsActiveBootstrap as projectOwnsActiveBootstrapHelper,
     isCopyConversationEnabled as isCopyConversationEnabledHelper,
     resolveActiveConversationForCopy as resolveActiveConversationForCopyHelper,
+    resolveConversationSummaryForCopy as resolveConversationSummaryForCopyHelper,
 } from './mobile-projects-panel-helpers';
 import { activateAgentsHubProjectExtracted, appendSessionsSidebarConversationItemsExtracted, bindAgentFinishedToastCallbacksExtracted, collectSessionsSidebarPinnedGroupsExtracted, createSessionsSidebarPinnedProjectGroupExtracted, createSessionsSidebarPinnedSectionExtracted, createSessionsSidebarProjectGroupExtracted, createSessionsSidebarProjectRowHeadExtracted, createSessionsSidebarShowMoreControlExtracted, disposeExtracted, ensureAgentsHubExecutionShellRenderedExtracted, getFilteredTeamHubStateExtracted, getSessionsSidebarConversationDisplayLimitExtracted, hideExtracted, installAgentsHubEmptySurfaceGuardExtracted, maybeInstallWorkHubPerfProbeExtracted, onHeaderProjectClickExtracted, onNavigateToConversationHandler, openDesktopIdeFromAgentsHubExtracted, resolveSessionsSidebarVisibleConversationsExtracted, selectHubLandingViewExtracted, syncCurrentProjectsScrollHostExtracted, syncHeaderIdeViewPickerExtracted, syncWorkHubProjectSkillRootsExtracted, touchProjectActivityByConversationIdExtracted, tryPatchHubListBeforeRebuildExtracted } from './mobile-projects-panel-render';
-import { activateMessagesSurfaceForExternalSubmitExtracted, attachExternalComposerContextExtracted, attachExternalFeedbackImageEntriesExtracted, closeHeaderIdeViewPickerMenuExtracted, closeHeaderOverflowMenuExtracted, copyActiveConversationToClipboardExtracted, ensureExternalSubmitConversationRenderedExtracted, ensureHeaderIdeViewPickerMenuExtracted, ensureHeaderOverflowMenuExtracted, isHeaderOverflowMenuItemEnabledExtracted, isHeaderOverflowMenuItemVisibleExtracted, onHeaderOverflowMenuClickExtracted, openConversationSummaryExtracted, openHeaderIdeViewPickerMenuExtracted, openHeaderOverflowMenuExtracted, renderHeaderOverflowMenuItemsExtracted, resolveAnnotationComposerSessionExtracted, resolveExternalComposerUploadDirExtracted, sendExternalComposerContextExtracted, shouldEmbedSessionsSidebarInPanelExtracted, submitBackgroundAgentTaskExtracted } from './mobile-projects-panel-streaming';
+import { activateMessagesSurfaceForExternalSubmitExtracted, attachExternalComposerContextExtracted, attachExternalFeedbackImageEntriesExtracted, closeHeaderIdeViewPickerMenuExtracted, closeHeaderOverflowMenuExtracted, copyActiveConversationToClipboardExtracted, copyConversationToClipboardExtracted, ensureExternalSubmitConversationRenderedExtracted, ensureHeaderIdeViewPickerMenuExtracted, ensureHeaderOverflowMenuExtracted, isHeaderOverflowMenuItemEnabledExtracted, isHeaderOverflowMenuItemVisibleExtracted, onHeaderOverflowMenuClickExtracted, openConversationSummaryExtracted, openHeaderIdeViewPickerMenuExtracted, openHeaderOverflowMenuExtracted, renderHeaderOverflowMenuItemsExtracted, resolveAnnotationComposerSessionExtracted, resolveExternalComposerUploadDirExtracted, sendExternalComposerContextExtracted, shouldEmbedSessionsSidebarInPanelExtracted, submitBackgroundAgentTaskExtracted } from './mobile-projects-panel-streaming';
 import { cancelOpenTranscriptStreamExtracted, collectAgentsHubRecentItemsExtracted, collectChatHubGroupsExtracted, collectReviewGroupsExtracted, collectTasksInboxGroupsExtracted, createInboxProjectGroupExtracted, createProjectChatSessionExtracted, forkTheiaConversationExtracted, getOrRestoreProjectChatSessionExtracted, mountTranscriptChatInputExtracted, onArchiveConversationExtracted, onCancelConversationExtracted, onDeleteConversationExtracted, onForkConversationExtracted, onRenameConversationExtracted, onRetryConversationExtracted, onSetConversationAutoApproveExtracted, onSetConversationPausedExtracted, onSetConversationPriorityExtracted, openAgentSignInTerminalExtracted, openInlineTranscriptExtracted, patchWorkHubConversationRowInPlaceExtracted, pickAgentAndSubmitExternalPromptExtracted, refreshHubChromeExtracted, refreshInboxPullRequestsExtracted, removeExternalPreviewFeedbackChipExtracted, renderIdleSubmitOptimisticExtracted, resolveExternalComposerProjectExtracted, retryOpenFailedConversationTaskExtracted, retryOpenTranscriptConversationExtracted, retryOpenTranscriptStreamExtracted, seedTranscriptOptimisticSubmitExtracted, selectBackendConversationAgentExtracted, shouldUseTheiaCoderExtracted, submitExternalComposerPromptExtracted, submitTranscriptViaBackendConversationExtracted } from './mobile-projects-panel-timeline';
 import { attachTranscriptChatViewWidgetExtracted, beginTranscriptDevPreviewRequestExtracted, createComposerEditorContextPanelDelegateExtracted, ensureOverlayUiExtracted, handleTranscriptStatusForAutoVerifyExtracted, openAgentsHubInlineTranscriptExtracted, refreshOpenTranscriptConversationExtracted, refreshTranscriptChecksViewsExtracted, releasePreviewForConversationExtracted, renderAgentsHubIdleSubmitOptimisticExtracted, renderChecksSectionExtracted, resolveActiveComposerContextTargetExtracted, stageTranscriptPreviewReadyUrlExtracted, syncTranscriptPreviewFromConversationExtracted } from './mobile-projects-panel-activity';
 
@@ -347,6 +351,11 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly headerBackBtn: HTMLButtonElement;
     protected readonly sessionsMenuBtn: HTMLButtonElement;
     protected readonly headerProjectCluster: HTMLElement;
+    protected readonly headerConversationTabsHost: HTMLElement;
+    protected conversationTabs: QaapWorkHubConversationTabs | undefined;
+    protected conversationTabsDispose: Disposable = Disposable.NULL;
+    /** Project of each conversation a tab showed in this page, so a tab reopens it in the same project. */
+    protected readonly conversationTabProjects = new Map<string, MobileProjectEntry>();
     protected readonly headerProjectBtn: HTMLButtonElement;
     protected readonly headerProjectLabelEl: HTMLSpanElement;
     protected readonly headerConversationsBtn: HTMLButtonElement;
@@ -1006,6 +1015,10 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         this.shellSnapshotWriter.dispose();
         this.disabledHarnessesSubscription?.dispose();
         this.disabledHarnessesSubscription = undefined;
+        this.conversationTabsDispose.dispose();
+        this.conversationTabsDispose = Disposable.NULL;
+        this.conversationTabs?.dispose();
+        this.conversationTabs = undefined;
         disposeExtracted(this);
     }
 
@@ -1618,6 +1631,64 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return copyActiveConversationToClipboardExtracted(this);
     }
 
+    /**
+     * Open-conversation tabs of the desktop Work Hub header. `eligible` is the agents landing (the header
+     * shows the sessions button); the stylesheet shows the strip only at desktop width outside the IDE.
+     */
+    syncConversationTabs(eligibleView: boolean): void {
+        this.syncEmptyWelcomeProjectLinks();
+        // The Work Hub embedded in the IDE's right panel keeps its own header (and must not share the strip's state).
+        const eligible = eligibleView && !this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS);
+        const header = this.headerConversationTabsHost?.closest('.theia-mobile-projects-header');
+        header?.classList.toggle('qaap-mod-conversation-tabs', eligible);
+        if (!eligible || !this.headerConversationTabsHost) {
+            return;
+        }
+        if (!this.conversationTabs) {
+            this.conversationTabs = new QaapWorkHubConversationTabs({
+                activeConversationId: () => {
+                    const open = this.openInlineConversation();
+                    if (open) {
+                        this.conversationTabProjects.set(open.summary.id, open.project);
+                    }
+                    return open?.summary.id;
+                },
+                describeConversation: id => {
+                    const summary = this.findConversationSummaryById(id);
+                    return summary ? { title: summary.title, streaming: summary.status === 'streaming' } : undefined;
+                },
+                isConversationDeleted: id => this.conversations?.deletedConversationIds.has(id) === true,
+                openConversation: id => this.openConversationTab(id),
+                openNewChat: () => this.openHeaderNewChat(),
+            });
+            this.headerConversationTabsHost.append(this.conversationTabs.node);
+            this.conversationTabsDispose = this.conversationsOnDidChange(() => this.conversationTabs?.sync());
+        }
+        this.conversationTabs.sync();
+    }
+
+    /** Opens a tab's conversation in its project: the one it was shown in, else the sidebar's row for it. */
+    protected async openConversationTab(conversationId: string): Promise<void> {
+        const entry = this.sessionsSidebarUi.collectSessionsSidebarConversationEntries()
+            .find(candidate => candidate.summary.id === conversationId);
+        const summary = this.findConversationSummaryById(conversationId) ?? entry?.summary;
+        const remembered = this.conversationTabProjects.get(conversationId);
+        const project = (remembered && this.projects.find(candidate => candidate.id === remembered.id)) ?? remembered ?? entry?.project;
+        if (project && summary) {
+            await this.openConversationSummary(project, summary);
+            return;
+        }
+        // Not in any loaded project (yet): the notification route searches every project's threads.
+        window.dispatchEvent(new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId } }));
+    }
+
+    /** "Copy full conversation" from a thread's own menu (sessions sidebar, project rows), open or not. */
+    async onCopyConversation(summary: QaapAgentConversationSummaryDTO): Promise<void> {
+        const conversation = await resolveConversationSummaryForCopyHelper(
+            summary, this.transcriptController, this.transcriptConversationCache, this.conversations);
+        return copyConversationToClipboardExtracted(this, conversation);
+    }
+
     async openHeaderNewChat(): Promise<void> {
         await this.onHeaderNewChatClick();
     }
@@ -2133,12 +2204,94 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     createEmptyWelcomeHints(): HTMLElement | undefined {
-        const hasOpenProject = Boolean(this.hubHeaderUi.resolveHeaderProject());
+        const project = this.hubHeaderUi.resolveHeaderProject();
+        const hints = this.createEmptyWelcomeHintChips(Boolean(project));
+        if (!project) {
+            return hints;
+        }
+        // The project picker lives under the welcome line (the desktop header no longer carries it).
+        const extras = document.createElement('div');
+        extras.className = 'qaap-empty-welcome-extras';
+        const controls = document.createElement('div');
+        controls.className = 'qaap-empty-welcome-workspace-controls';
+        controls.append(...(['project', 'branch', 'destination'] as const).map(kind => this.createEmptyWelcomeProjectLink(project, kind)));
+        extras.append(controls);
+        if (hints) {
+            extras.append(hints);
+        }
+        return extras;
+    }
+
+    protected createEmptyWelcomeProjectLink(project: MobileProjectEntry, kind: 'project' | 'branch' | 'destination'): HTMLButtonElement {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = QAAP_EMPTY_WELCOME_PROJECT_CLASS;
+        button.dataset.workspaceControl = kind;
+        button.setAttribute('aria-expanded', 'false');
+        button.setAttribute('aria-haspopup', 'dialog');
+        const folder = document.createElement('span');
+        folder.className = 'codicon ' + { project: 'codicon-folder', branch: 'codicon-git-branch', destination: 'codicon-terminal' }[kind];
+        folder.setAttribute('aria-hidden', 'true');
+        const label = document.createElement('span');
+        label.className = 'qaap-empty-welcome-project-label';
+        const chevron = document.createElement('span');
+        chevron.className = 'codicon codicon-chevron-down';
+        chevron.setAttribute('aria-hidden', 'true');
+        button.append(folder, label, chevron);
+        if (kind === 'project') {
+            this.paintEmptyWelcomeProjectLink(button, project);
+        } else {
+            label.textContent = kind === 'branch' ? nls.localize('qaap/composerWorkspace/branchSheetTitle', 'Branch')
+                : nls.localize('qaap/composerWorkspace/destinationSheetTitle', 'Run in');
+        }
+        button.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            const current = this.hubHeaderUi.resolveHeaderProject();
+            if (current) {
+                const ui = this.stickyComposerWorkspaceUi;
+                switch (kind) {
+                    case 'project': ui.openComposerWorkspaceProjectSheet(current, false, button); break;
+                    case 'branch': ui.openComposerWorkspaceBranchSheet(current, false, button); break;
+                    case 'destination': ui.openComposerWorkspaceDestinationSheet(current, false, button); break;
+                }
+            }
+        });
+        return button;
+    }
+
+    protected paintEmptyWelcomeProjectLink(button: HTMLElement, project: MobileProjectEntry): void {
+        const label = button.querySelector('.qaap-empty-welcome-project-label');
+        if (label && label.textContent !== project.name) {
+            label.textContent = project.name;
+        }
+        const aria = nls.localize('qaap/composerWorkspace/projectAria', 'Project: {0}', project.name);
+        button.title = aria;
+        button.setAttribute('aria-label', aria);
+    }
+
+    /** A project picked from the popover (or the sidebar) renames the welcome link in place. */
+    protected syncEmptyWelcomeProjectLinks(): void {
+        const project = this.hubHeaderUi.resolveHeaderProject();
+        for (const link of Array.from(this.root.querySelectorAll<HTMLElement>(`.${QAAP_EMPTY_WELCOME_PROJECT_CLASS}`))) {
+            if (project && link.dataset.workspaceControl === 'project') {
+                this.paintEmptyWelcomeProjectLink(link, project);
+            }
+            link.hidden = !project;
+        }
+    }
+
+    protected createEmptyWelcomeHintChips(hasOpenProject: boolean): HTMLElement | undefined {
         return createQaapEmptyWelcomeHints(readQaapSignedIn(), {
             // The Work Hub's own project picker (Project / Branch / Run in), anchored on the header project
             // button; the quick-pick switcher only when the header has no project to anchor on.
             openProject: () => {
-                if (this.headerProjectBtn.isConnected && !this.headerProjectBtn.hidden && this.hubHeaderUi.resolveHeaderProject()) {
+                const welcomeProjectBtn = this.root.querySelector<HTMLButtonElement>('[data-workspace-control="project"]');
+                if (welcomeProjectBtn && !welcomeProjectBtn.hidden && welcomeProjectBtn.offsetParent !== null && this.hubHeaderUi.resolveHeaderProject()) {
+                    this.onHeaderProjectClick(welcomeProjectBtn);
+                    return;
+                }
+                if (this.headerProjectBtn.isConnected && !this.headerProjectBtn.hidden && this.headerProjectBtn.offsetParent !== null && this.hubHeaderUi.resolveHeaderProject()) {
                     this.onHeaderProjectClick(this.headerProjectBtn);
                     return;
                 }

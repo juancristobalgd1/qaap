@@ -21,6 +21,7 @@ describe('QaapWorktreeGcContribution.sweep', function (): void {
     let scratch: string;
     let baseRepo: string;
     let worktreesRoot: string;
+    let legacyWorktreesRoot: string;
 
     const git = (cwd: string, ...args: string[]): string =>
         execFileSync('git', ['-C', cwd, ...args], {
@@ -36,14 +37,14 @@ describe('QaapWorktreeGcContribution.sweep', function (): void {
     const buildGc = (overrides: Partial<Record<'activeCwds', () => Set<string>>> = {}): QaapWorktreeGcContribution => {
         const gc = Object.create(QaapWorktreeGcContribution.prototype) as QaapWorktreeGcContribution;
         Object.assign(gc, {
-            worktreesRoot: () => worktreesRoot,
+            worktreesRoots: () => [worktreesRoot, legacyWorktreesRoot],
             activeCwds: overrides.activeCwds ?? (() => new Set<string>()),
         });
         return gc;
     };
 
-    const addWorktree = (slug: string): string => {
-        const dir = path.join(worktreesRoot, 'alice', slug);
+    const addWorktree = (slug: string, root: string = worktreesRoot): string => {
+        const dir = path.join(root, 'alice', slug);
         fs.mkdirSync(path.dirname(dir), { recursive: true });
         git(baseRepo, 'worktree', 'add', '-b', `qaap/worktree/${slug}`, dir, 'HEAD');
         return dir;
@@ -58,6 +59,7 @@ describe('QaapWorktreeGcContribution.sweep', function (): void {
         scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-gc-'));
         baseRepo = path.join(scratch, 'base');
         worktreesRoot = path.join(scratch, 'worktrees');
+        legacyWorktreesRoot = path.join(scratch, 'tmp-worktrees');
         fs.mkdirSync(baseRepo, { recursive: true });
         git(baseRepo, 'init', '-q');
         fs.writeFileSync(path.join(baseRepo, 'README.md'), 'hi');
@@ -77,6 +79,14 @@ describe('QaapWorktreeGcContribution.sweep', function (): void {
         expect(git(baseRepo, 'worktree', 'list')).to.not.contain('dead1234');
         // Committed work survives: the branch is still there.
         expect(git(baseRepo, 'branch', '--list', 'qaap/worktree/dead1234')).to.contain('dead1234');
+    });
+
+    it('also collects an abandoned worktree left in the temp-dir root from before the move', async () => {
+        const dir = addWorktree('old98765', legacyWorktreesRoot);
+        age(dir);
+        await buildGc().sweep();
+        expect(fs.existsSync(dir)).to.equal(false);
+        expect(git(baseRepo, 'worktree', 'list')).to.not.contain('old98765');
     });
 
     it('never touches a DIRTY worktree (unmerged agent/user work)', async () => {
