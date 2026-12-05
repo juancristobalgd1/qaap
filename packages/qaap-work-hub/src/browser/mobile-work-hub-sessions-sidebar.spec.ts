@@ -461,6 +461,34 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         sidebar.hide();
     });
 
+    it('puts the Pull requests back control in the footer too, and it returns to the sessions', () => {
+        const currentWindow = (global as { window?: Window }).window;
+        (global as { window?: Window }).window = {
+            ...currentWindow,
+            setTimeout: (callback: (...args: unknown[]) => void, delayMs?: number) =>
+                setTimeout(callback, delayMs ?? 0) as unknown as number,
+            clearTimeout: (id: number) => clearTimeout(id),
+        } as unknown as Window;
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            renderPullRequestList: host => { host.textContent = 'Pull requests'; },
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+
+        sidebar.showPullRequests();
+
+        const headBack = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-back') as HTMLButtonElement;
+        const footBack = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot-back') as HTMLButtonElement;
+        expect(headBack.hidden).to.equal(true);
+        expect(footBack.hidden).to.equal(false);
+        footBack.click();
+        expect(sidebar.node.classList.contains('theia-mod-pull-requests')).to.equal(false);
+        expect(footBack.hidden).to.equal(true);
+        sidebar.hide();
+    });
+
     it('keeps Pull requests active while the sidebar is collapsed', () => {
         const currentWindow = (global as { window?: Window }).window;
         (global as { window?: Window }).window = {

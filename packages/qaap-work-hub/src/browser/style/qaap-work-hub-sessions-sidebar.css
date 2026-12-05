@@ -766,8 +766,9 @@
   display: none;
 }
 
-/* Settings: "Back to app" takes the account button's place (Profile is a Settings section). */
-.theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-account-btn {
+/* Settings and Pull requests: "Back to app" takes the account button's place (Profile is a Settings section). */
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-account-btn,
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-account-btn {
   display: none;
 }
 
