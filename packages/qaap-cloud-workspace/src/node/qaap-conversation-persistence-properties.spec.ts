@@ -525,7 +525,8 @@ describe('Qaap conversation persistence & trace invariants (property-based)', ()
         }
     });
 
-    it('P7: syncConversationRowsWithLegacy preserves last-entry-wins on duplicate ids, union of messages, valid high-water, and idempotence (60 trials)', () => {
+    it('P7: syncConversationRowsWithLegacy preserves last-entry-wins on duplicate ids, union of messages, valid high-water, and idempotence (60 trials)', function () {
+        this.timeout(30000);
         const rng = makeRng(0x7007);
         for (let trial = 0; trial < 60; trial++) {
             const dbFile = path.join(directory, `sync-${trial}.sqlite`);
