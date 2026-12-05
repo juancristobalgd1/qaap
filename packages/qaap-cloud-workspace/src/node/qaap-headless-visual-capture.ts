@@ -398,6 +398,23 @@ export function isQaapHeadlessNavigationTimeout(error: unknown): boolean {
     return name === 'TimeoutError' || /Timeout \d+ms exceeded/i.test(message);
 }
 
+function currentQaapHeadlessPageUrl(page: { url?: () => string }): string {
+    try {
+        return typeof page.url === 'function' ? String(page.url()) : '';
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * Whether a timed-out navigation committed a new document: the page left the URL it had before `goto` and is
+ * not a blank tab. A `TimeoutError` alone does not prove it (the response may never have arrived).
+ */
+export function qaapHeadlessNavigationCommitted(urlBefore: string, urlAfter: string): boolean {
+    const after = urlAfter.trim();
+    return !!after && after !== 'about:blank' && after !== urlBefore.trim();
+}
+
 /**
  * Every page threw during the capture (browser, navigation or screenshot), so there is no evidence either way.
  * A broken app does not throw here: it yields a `failed` smoke result. This note is about the capture, never
@@ -705,14 +722,18 @@ export async function inspectQaapHeadlessPage(
         });
     })()`);
     let loadTimedOut = false;
+    const urlBeforeNavigation = currentQaapHeadlessPageUrl(page);
     try {
         try {
             await page.goto(url, { waitUntil: 'load', timeout: PAGE_LOAD_TIMEOUT_MS });
         } catch (error) {
             // A dev server compiling on demand (Vite, Next) or a slow third-party asset can hold the `load`
             // event past the timeout while the app has already painted. That is not a broken app: inspect what
-            // rendered. A navigation that never reached the server (refused, DNS) still fails the step.
-            if (!isQaapHeadlessNavigationTimeout(error)) {
+            // rendered. A navigation that never reached the server (refused, DNS) still fails the step, and so
+            // does one that never committed: the reused page would still show the previous route (or a blank
+            // tab), which must not be stored under this route's label.
+            if (!isQaapHeadlessNavigationTimeout(error)
+                || !qaapHeadlessNavigationCommitted(urlBeforeNavigation, currentQaapHeadlessPageUrl(page))) {
                 throw error;
             }
             // Not a runtime diagnostic: those fail the result (and start a repair). A clean page only drops to a warning.

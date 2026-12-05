@@ -18,6 +18,7 @@ import {
     type QaapHeadlessCaptureAppTarget,
     inspectQaapHeadlessPage,
     isQaapHeadlessNavigationTimeout,
+    qaapHeadlessNavigationCommitted,
     isQaapBrowserImplicitResourceUrl,
     isQaapHeadlessMutatingRequestMethod,
     listQaapPreviewFilesChangedSince,
@@ -649,15 +650,24 @@ describe('stale live preview detection', () => {
 describe('inspectQaapHeadlessPage when the load event is slow', () => {
 
     /** A Playwright-shaped page whose `goto` fails the way `navigate` asks, then renders `result`. */
-    function fakePage(gotoError: Error | undefined, result: { status: string; readiness?: string; summary: string; issues: string[] }): unknown {
+    function fakePage(
+        gotoError: Error | undefined,
+        result: { status: string; readiness?: string; summary: string; issues: string[] },
+        urls: { before?: string; after?: string } = { before: 'about:blank', after: 'http://127.0.0.1:1/' },
+    ): unknown {
         let evaluations = 0;
+        let current = urls.before ?? 'about:blank';
         return {
+            url: () => current,
             on: () => undefined,
             off: () => undefined,
             route: async () => undefined,
             unroute: async () => undefined,
             addInitScript: async () => undefined,
             goto: async () => {
+                if (urls.after !== undefined) {
+                    current = urls.after;
+                }
                 if (gotoError) {
                     throw gotoError;
                 }
@@ -692,6 +702,19 @@ describe('inspectQaapHeadlessPage when the load event is slow', () => {
             thrown = error;
         }
         expect(String(thrown)).to.contain('ERR_CONNECTION_REFUSED');
+    });
+
+    it('skips a timed-out route whose navigation never committed, instead of capturing the previous page', async () => {
+        const previous = 'http://127.0.0.1:1/';
+        let thrown: unknown;
+        try {
+            await inspectQaapHeadlessPage(fakePage(timeout(), clean, { before: previous, after: previous }), 'http://127.0.0.1:1/settings', 0);
+        } catch (error) {
+            thrown = error;
+        }
+        expect(String(thrown)).to.contain('Timeout');
+        expect(qaapHeadlessNavigationCommitted('about:blank', 'about:blank')).to.equal(false);
+        expect(qaapHeadlessNavigationCommitted('http://127.0.0.1:1/', 'http://127.0.0.1:1/settings')).to.equal(true);
     });
 
     it('keeps a fast clean page passed', async () => {
