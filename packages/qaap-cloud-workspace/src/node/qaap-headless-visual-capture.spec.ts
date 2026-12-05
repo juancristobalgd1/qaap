@@ -325,6 +325,18 @@ describe('resolveHeadlessCaptureAppTarget', () => {
         expect(resolveHeadlessCaptureAppTarget(root)?.root).to.equal(path.join(root, 'game'));
     });
 
+    it('keeps a native runtime ahead of HTML in child folders (Flask templates/ is not a static site)', () => {
+        fs.writeFileSync(path.join(root, 'app.py'), 'from flask import Flask\napp = Flask(__name__)\n');
+        fs.writeFileSync(path.join(root, 'requirements.txt'), 'flask\n');
+        for (const dir of ['templates', 'static']) {
+            fs.mkdirSync(path.join(root, dir), { recursive: true });
+            fs.writeFileSync(path.join(root, dir, 'index.html'), '<!doctype html>{{ title }}');
+        }
+        const target = resolveHeadlessCaptureAppTarget(root);
+        expect(target?.root).to.equal(root);
+        expect(target?.kind).to.not.equal('static');
+    });
+
     it('auto-detects Django without package.json', () => {
         fs.writeFileSync(path.join(root, 'manage.py'), '#!/usr/bin/env python3');
         const target = resolveHeadlessCaptureAppTarget(root);

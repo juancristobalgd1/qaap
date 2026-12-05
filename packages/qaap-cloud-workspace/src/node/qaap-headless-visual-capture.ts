@@ -381,9 +381,8 @@ export function resolveHeadlessCaptureAppTarget(cwd: string): QaapHeadlessCaptur
             }
         }
     }
-    const staticRoot = resolveHeadlessStaticSiteRoot(cwd, level1);
-    if (staticRoot) {
-        return { root: staticRoot, kind: 'static', expectedPort: 0 };
+    if (fs.existsSync(path.join(cwd, STATIC_INDEX_FILE))) {
+        return { root: cwd, kind: 'static', expectedPort: 0 };
     }
     const nativeRoot = nativeProjectAt(cwd);
     if (nativeRoot) {
@@ -403,7 +402,10 @@ export function resolveHeadlessCaptureAppTarget(cwd: string): QaapHeadlessCaptur
             }
         }
     }
-    return undefined;
+    // Last resort, after every runtime: a Flask/Django app keeps HTML under templates/ or static/, and serving
+    // that file statically would capture an unrendered template instead of the app.
+    const staticRoot = resolveHeadlessStaticSiteRoot(cwd, level1);
+    return staticRoot ? { root: staticRoot, kind: 'static', expectedPort: 0 } : undefined;
 }
 
 /** Resolves a Chromium executable: explicit env → playwright-core install → system binaries. */
