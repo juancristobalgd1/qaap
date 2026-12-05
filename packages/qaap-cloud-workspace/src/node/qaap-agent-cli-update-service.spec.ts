@@ -631,7 +631,8 @@ describe('Dockerfile tracked agent CLI coverage', () => {
     });
 });
 
-describe('Antigravity release-archive install', () => {
+// The release archives exist only for linux-x64/arm64; the install (file modes, symlinks, a `#!/bin/sh` member) is POSIX-only.
+(process.platform === 'win32' ? describe.skip : describe)('Antigravity release-archive install', () => {
     const uid = process.getuid?.() ?? 1000;
     let root: string;
     let archive: Buffer;
