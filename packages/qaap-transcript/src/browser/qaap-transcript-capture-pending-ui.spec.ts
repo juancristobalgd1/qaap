@@ -211,6 +211,18 @@ describe('qaap-transcript-capture-pending-ui', () => {
         expect(evidenceHost.textContent).to.contain(QAAP_VISUAL_VERIFICATION_MARKER);
     });
 
+    it('drops the skeleton once the message carries a failure note with no media and no visible marker', () => {
+        const { row, host } = createMessageRow('<p>[QAAP capture: /]</p><p>Visual verification · Screenshot unavailable</p>');
+        syncTranscriptCaptureClosedRow(row, false, Date.now() + TRANSCRIPT_CAPTURE_EXPIRY_MS, false);
+        enhanceTranscriptCaptureDirectives(host);
+        expect(row.querySelector(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`)).to.not.equal(null);
+
+        // The renderer knows from the message that its evidence block arrived (here a failure note).
+        syncTranscriptCaptureClosedRow(row, false, Date.now() + TRANSCRIPT_CAPTURE_EXPIRY_MS, false, true);
+        expect(enhanceTranscriptCaptureDirectives(host)).to.equal(0);
+        expect(row.querySelector(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`)).to.equal(null);
+    });
+
     it('removes the skeleton for resolved image or video media in any row child', () => {
         const { row, host } = createMessageRow('<p>[QAAP record: /]</p>');
         enhanceTranscriptCaptureDirectives(host);

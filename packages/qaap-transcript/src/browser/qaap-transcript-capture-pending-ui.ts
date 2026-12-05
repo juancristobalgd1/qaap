@@ -20,6 +20,8 @@ const TRANSCRIPT_CAPTURE_DIRECTIVE_TEXT_CLASS = 'theia-mobile-agent-transcript-c
  * directive renders as "not available" instead of an endless "Processing screenshot…" skeleton.
  */
 export const TRANSCRIPT_CAPTURE_CLOSED_ATTR = 'data-qaap-capture-closed';
+/** Row attribute: the message's visual-verification block arrived (evidence or a failure note). */
+export const TRANSCRIPT_CAPTURE_SETTLED_ATTR = 'data-qaap-capture-settled';
 
 type CaptureChipState = 'awaiting' | 'pending' | 'unavailable';
 /** Row attribute: the reply is still streaming, so no capture can start yet. */
@@ -72,8 +74,11 @@ export function isTranscriptCaptureClosed(
  * Marks a message row closed (no capture can land any more). With `expiresAt`, the row also remembers
  * its deadline so an open pending chip flips to "not available" when the deadline passes.
  */
-export function syncTranscriptCaptureClosedRow(row: HTMLElement, closed: boolean, expiresAt?: number, streaming?: boolean): void {
+export function syncTranscriptCaptureClosedRow(row: HTMLElement, closed: boolean, expiresAt?: number, streaming?: boolean, settled?: boolean): void {
     row.toggleAttribute(TRANSCRIPT_CAPTURE_CLOSED_ATTR, closed);
+    // The message already carries its evidence block (screenshot, video or the "Screenshot unavailable" note).
+    // The rendered block drops the marker text, and a failure note has no media, so the DOM alone cannot tell.
+    row.toggleAttribute(TRANSCRIPT_CAPTURE_SETTLED_ATTR, !!settled);
     // The capture starts only once the turn settles: while the reply streams there is no deadline
     // yet (a createdAt-based one flipped the chip to "not available" mid-reply, then back).
     row.toggleAttribute(TRANSCRIPT_CAPTURE_AWAITING_ATTR, !!streaming && !closed);
@@ -161,7 +166,8 @@ function transcriptRowHasResolvedVisualEvidence(row: HTMLElement | null): boolea
     // check to `.theia-mobile-agent-transcript-content`: execution-timeline/deferred
     // renderers can temporarily place the marker or the media node in another child of
     // the same message row. The row is the ownership boundary for the pending chip.
-    return agentMessageHasVisualVerificationMarker({ content: row.textContent ?? '' })
+    return row.hasAttribute(TRANSCRIPT_CAPTURE_SETTLED_ATTR)
+        || agentMessageHasVisualVerificationMarker({ content: row.textContent ?? '' })
         || row.querySelector(VISUAL_EVIDENCE_SELECTOR) !== null;
 }
 

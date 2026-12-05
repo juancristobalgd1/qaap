@@ -1,4 +1,5 @@
 import type { MobileClosingNarrativeAction } from './mobile-projects-transcript-messages-artifacts-ui';
+import { agentMessageHasVisualVerificationMarker } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import type { MobileProjectsTranscriptMessagesArtifactsUiContext } from './mobile-projects-transcript-messages-artifacts-ui-context';
 import { resolveAgentMessageTiming } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { stripQaapControlMarkersForDisplay } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-content';
@@ -88,6 +89,7 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             isTranscriptCaptureClosed(conv, captureMessage, !!options?.streaming),
             transcriptCaptureExpiresAt(captureMessage),
             !!options?.streaming,
+            !!captureMessage && agentMessageHasVisualVerificationMarker(captureMessage),
         );
         const defer = !!options?.deferHeavyContent;
         if (defer) {
