@@ -382,7 +382,7 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         expect(document.body.querySelector('.theia-mobile-composer-workspace-sheet-nav')).to.equal(null);
     });
 
-    it('selectComposerWorkspaceProject opens an existing conversation when switching inline projects', async () => {
+    it('selectComposerWorkspaceProject opens a clean New chat in the picked project, never one of its conversations', async () => {
         const current = project('mockup', 'Mockup', true);
         const other = project('other', 'Other');
         const otherSummary: QaapAgentConversationSummaryDTO = {
@@ -403,16 +403,21 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
             transcriptOpenProject: current,
             conversationsByProjectId,
         });
-        let opened: { projectId: string; summaryId: string } | undefined;
-        host.openAgentsHubInlineTranscript = async (projectEntry, summary) => {
-            opened = { projectId: projectEntry.id, summaryId: summary.id };
+        let opened: string | undefined;
+        host.openAgentsHubInlineTranscript = async (_projectEntry, summary) => {
+            opened = summary.id;
+        };
+        let newChatIn: string | undefined;
+        host.openEmptyMobileChatSheet = async projectEntry => {
+            newChatIn = projectEntry.id;
         };
         const ui = new MobileProjectsStickyComposerWorkspaceUi(host);
 
         await ui.selectComposerWorkspaceProject(other, current);
 
         expect(host.agentsHubSelectedProjectId).to.equal('other');
-        expect(opened).to.deep.equal({ projectId: 'other', summaryId: 'conv-other' });
+        expect(newChatIn).to.equal('other');
+        expect(opened).to.equal(undefined);
     });
 
     it('selectComposerWorkspaceProject activates idle shell when the target project has no chats', async () => {

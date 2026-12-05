@@ -14,7 +14,6 @@ import {
     type QaapGitChangesResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
-import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { attachSheetListEdgeFades } from './mobile-projects-sticky-composer-sheet-edge-fades';
 import { createComposerWorkspaceSheetNavGroup, type ComposerWorkspaceSheetNavKind } from './qaap-sticky-composer-workspace-bar';
@@ -68,6 +67,8 @@ openAgentsHubInlineTranscript(
 ): Promise<void>;
 onNewClick(): Promise<void>;
 activateAgentsHubProject(project: MobileProjectEntry): Promise<void>;
+/** The idle New chat composer scoped to `project` (what the sidebar's "New task" opens). */
+openEmptyMobileChatSheet?(project: MobileProjectEntry): Promise<void>;
 stickyComposerRenderUi: import('./mobile-projects-sticky-composer-render-ui').MobileProjectsStickyComposerRenderUi;
 stickyComposerSheetsUi: import('./mobile-projects-sticky-composer-sheets-ui').MobileProjectsStickyComposerSheetsUi;
 }
@@ -308,13 +309,6 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         });
     }
 
-    protected resolveComposerWorkspaceOpenConversation(
-        project: MobileProjectEntry,
-    ): QaapAgentConversationSummaryDTO | undefined {
-        return this.host.conversationIndexUi.conversationsForProject(project)
-            .find(summary => !isAgentsHubIdleConversationSummary(summary));
-    }
-
     async selectComposerWorkspaceProject(
         entry: MobileProjectEntry,
         contextProject: MobileProjectEntry,
@@ -328,9 +322,10 @@ export class MobileProjectsStickyComposerWorkspaceUi {
             this.host.preparedCwdByProjectId.set(entry.id, cwd);
         }
         if (this.host.agentsHubInlineActive || this.host.agentsHubShellActive) {
-            const summary = this.resolveComposerWorkspaceOpenConversation(entry);
-            if (summary) {
-                await this.host.openAgentsHubInlineTranscript(entry, summary);
+            // Picking a project starts clean: the New chat composer in that project, never one of its old
+            // conversations (those open from the sidebar).
+            if (this.host.openEmptyMobileChatSheet) {
+                await this.host.openEmptyMobileChatSheet(entry);
             } else {
                 await this.host.activateAgentsHubProject(entry);
             }
