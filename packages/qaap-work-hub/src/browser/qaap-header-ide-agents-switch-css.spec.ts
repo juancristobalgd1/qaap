@@ -24,18 +24,22 @@ describe('header IDE/Agents switch CSS', () => {
         path.join(__dirname, '..', '..', 'src', 'browser', 'style', 'mobile-workbench-work-hub.css'),
         'utf8',
     );
+    const headerTabsCss = fs.readFileSync(
+        path.join(__dirname, '..', '..', 'src', 'browser', 'style', 'qaap-work-hub-header-tabs.css'),
+        'utf8',
+    );
     const conversationCss = fs.readFileSync(
         path.join(__dirname, '..', '..', 'src', 'browser', 'style', 'mobile-workbench-conversation.css'),
         'utf8',
     );
 
-    it('centers the Work Hub switch like the IDE top bar', () => {
+    it('centers the Work Hub switch outside the tabbed header, and starts the IDE bar with it', () => {
         expect(projectsCss).to.match(
             /\.theia-mobile-projects-header-ide-agents-switch\s*\{[^}]*position:\s*absolute;[^}]*left:\s*50%;[^}]*transform:\s*translateX\(-50%\)/s,
         );
-        expect(ideCss).to.include('workbench-view-mode-center');
-        expect(ideCss).to.match(/left:\s*50%/);
-        expect(ideCss).to.match(/transform:\s*translateX\(-50%\)/);
+        // The IDE keeps the switch where the Work Hub sessions sidebar head carries it: first in the top bar.
+        expect(ideCss).to.match(/#theia-top-panel>#theia\\:workbench-view-mode-center\s*\{[^}]*order:\s*0;[^}]*justify-content:\s*flex-start/s);
+        expect(ideCss).not.to.match(/workbench-view-mode-center\s*\{[^}]*translateX\(-50%\)/s);
     });
 
     it('keeps the shared switch compact for icon-only controls', () => {
@@ -53,8 +57,22 @@ describe('header IDE/Agents switch CSS', () => {
         );
     });
 
-    it('does not keep the IDE/Agents switch in the sessions sidebar', () => {
+    it('shows the IDE/Agents switch in the sessions sidebar head (sessions list only) instead of the app name', () => {
         expect(sidebarCss).not.to.include('.theia-mobile-work-hub-sessions-sidebar-view-switch');
+        expect(headerTabsCss).to.match(
+            /\.theia-mobile-work-hub-sessions-sidebar:not\(\.theia-mod-settings\):not\(\.theia-mod-pull-requests\) \.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-view-mode\s*\{[^}]*display:\s*flex/s,
+        );
+        expect(headerTabsCss).to.match(/\.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-brand\s*\{[^}]*display:\s*none/s);
+    });
+
+    it('takes the project picker, the centred switch and the "+" menu out of the tabbed desktop header', () => {
+        expect(headerTabsCss).to.match(
+            /\.qaap-mod-conversation-tabs \.theia-mobile-projects-header-project,[\s\S]*?\.qaap-mod-conversation-tabs \.theia-mobile-projects-header-ide-agents-switch,[\s\S]*?\.qaap-mod-conversation-tabs \.qaap-work-hub-toolbar-menu-button\s*\{[^}]*display:\s*none !important/,
+        );
+        // Every width: the tabbed header is not inside a media query; only the switch stays desktop-only.
+        expect(headerTabsCss.indexOf('.qaap-mod-conversation-tabs .qaap-work-hub-toolbar-menu-button'))
+            .to.be.lessThan(headerTabsCss.indexOf('@media (min-width: 768px) and (pointer: fine)'));
+        expect(headerTabsCss).to.match(/:not\(\.theia-mobile-mod-sessions-sidebar-open\) \.theia-mobile-projects-header\.qaap-mod-conversation-tabs \.qaap-work-hub-header-leading-switch/);
     });
 
     it('pins the execution cluster to the right of the header, away from the switch', () => {

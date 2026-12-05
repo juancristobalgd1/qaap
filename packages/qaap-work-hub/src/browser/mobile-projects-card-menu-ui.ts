@@ -51,6 +51,8 @@ export interface MobileProjectsCardMenuHost {
     onArchiveConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void>;
     onForkConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void>;
     onRenameConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void>;
+    /** "Copy full conversation" for this thread (the same text as the header overflow menu copies for the open one). */
+    onCopyConversation?(summary: QaapAgentConversationSummaryDTO): Promise<void>;
     onSetConversationPriority(summary: QaapAgentConversationSummaryDTO, priority: boolean): Promise<void>;
     onSetConversationPaused(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, paused: boolean): Promise<void>;
     /** "Create PR when done" for this thread. */
@@ -287,6 +289,16 @@ export class MobileProjectsCardMenuUi {
                 : nls.localize('qaap/mobileProjects/renameTaskUnavailable', 'This task cannot be renamed.'),
             onSelect: () => { void this.host.onRenameConversation(project, summary); },
         });
+
+        const copyConversation = this.host.onCopyConversation?.bind(this.host);
+        if (copyConversation) {
+            this.appendCardMenuItem(menu, {
+                label: nls.localize('qaap/workHubToolbar/copyConversation', 'Copy full conversation'),
+                iconClass: 'codicon-copy',
+                disabled: summary.source === 'theia-chat' && !summary.sessionId,
+                onSelect: () => { void copyConversation(summary); },
+            });
+        }
 
         const flags = this.host.conversationIndexUi.resolveConversationFlags(summary);
         const canFlag = isTheiaChat ? !!this.host.conversationFlags : true;

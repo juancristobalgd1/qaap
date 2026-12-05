@@ -20,6 +20,8 @@ import type { MobileProjectsPullRequestDetailTab } from '@theia/qaap-diff-review
 
 export interface MobileProjectsHubHeaderHost {
     sessionsMenuBtn: HTMLButtonElement;
+    /** Desktop Work Hub open-conversation tabs: `eligible` is the agents landing; CSS limits them to desktop. */
+    syncConversationTabs?(eligible: boolean): void;
     headerProjectCluster: HTMLElement;
     headerProjectBtn: HTMLButtonElement;
     headerProjectLabelEl: HTMLSpanElement;
@@ -85,6 +87,7 @@ export class MobileProjectsHubHeaderUi {
 
     renderHeader(): void {
         if (this.host.pullRequestDetail || this.host.isPullRequestsSidebarVisible?.() === true) {
+            this.host.syncConversationTabs?.(false);
             this.renderPullRequestHeader();
             return;
         }
@@ -103,6 +106,7 @@ export class MobileProjectsHubHeaderUi {
             && !inProjectDiff;
         this.host.sessionsMenuBtn.hidden = !showSessionsMenu;
         this.host.sessionsMenuBtn.setAttribute('aria-hidden', showSessionsMenu ? 'false' : 'true');
+        this.host.syncConversationTabs?.(showSessionsMenu);
         this.syncHeaderProjectControl(showSessionsMenu);
         const showNewChatBtn = showSessionsMenu && this.resolveHeaderNewChatVisible();
         this.host.headerNewChatBtn.hidden = !showNewChatBtn;

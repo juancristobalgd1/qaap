@@ -1,0 +1,309 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/*-----------------------------------------------------------------------------
+| Work Hub header, tabbed (agents landing, never inside the IDE):
+|   [open sidebar] [IDE | Work Hub]   [tab] [tab] [tab] [+]   …   [right panel]
+| The project picker moved under the empty-chat welcome line, the IDE / Work Hub
+| switch moved to the sessions sidebar head (it shows here only while the sidebar
+| is closed; desktop only), and "+" opens a new conversation tab.
+|----------------------------------------------------------------------------*/
+
+.qaap-work-hub-header-conversation-tabs,
+.qaap-work-hub-header-leading-switch,
+.theia-mobile-work-hub-sessions-sidebar-view-mode {
+  display: none;
+}
+
+/* Shared sizing of the extra IDE / Work Hub switches (sidebar head, header start): the header switch's 32px bar. */
+.qaap-work-hub-header-leading-switch .theia-workbench-view-mode-switch,
+.theia-mobile-work-hub-sessions-sidebar-view-mode .theia-workbench-view-mode-switch {
+  flex: 0 0 64px;
+  width: 64px;
+  max-width: 64px;
+}
+
+.qaap-work-hub-header-leading-switch .theia-workbench-view-mode-switch .theia-qaap-segmented-bar.theia-mod-icon-only,
+.theia-mobile-work-hub-sessions-sidebar-view-mode .theia-workbench-view-mode-switch .theia-qaap-segmented-bar.theia-mod-icon-only {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 2px;
+  border-radius: 10px;
+}
+
+.qaap-work-hub-header-leading-switch .theia-workbench-view-mode-switch .theia-qaap-segmented-bar.theia-mod-icon-only > .theia-qaap-segmented-option,
+.theia-mobile-work-hub-sessions-sidebar-view-mode .theia-workbench-view-mode-switch .theia-qaap-segmented-bar.theia-mod-icon-only > .theia-qaap-segmented-option {
+  min-height: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.qaap-work-hub-header-leading-switch .theia-qaap-segmented-option .codicon,
+.qaap-work-hub-header-leading-switch .theia-qaap-segmented-option .qaap-icon-message-circle,
+.theia-mobile-work-hub-sessions-sidebar-view-mode .theia-qaap-segmented-option .codicon,
+.theia-mobile-work-hub-sessions-sidebar-view-mode .theia-qaap-segmented-option .qaap-icon-message-circle {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+}
+
+/* The tabbed header applies at every width (narrow windows and phones too); only the IDE / Work Hub switch
+   stays desktop-only, since mobile never opens the IDE. */
+/* ── Header layout: one row, tabs grow, the right-panel toggle stays at the end. ── */
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-main {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-title-block {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-execution-cluster {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* Out of the header: the project picker (under the welcome line now), the centred switch (sidebar head) and
+   the "+" menu (its New task is the tab strip's "+", Copy full conversation is in each thread's menu). */
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-project,
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .theia-mobile-projects-header-ide-agents-switch,
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-toolbar-menu-button {
+  display: none !important;
+}
+
+body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-header-conversation-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (min-width: 768px) and (pointer: fine) {
+  /* ── Sessions sidebar head: the switch takes the app name's place (sessions list only). ── */
+  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .qaap-mod-has-view-mode .theia-mobile-work-hub-sessions-sidebar-view-mode {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    margin-right: auto;
+    padding-left: 2px;
+  }
+
+  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .qaap-mod-has-view-mode .theia-mobile-work-hub-sessions-sidebar-brand {
+    display: none;
+  }
+
+  /* The switch leads the header only while the sidebar (which carries it) is closed. */
+  body:not(.theia-mobile-mod-desktop-ide):not(.theia-mobile-mod-sessions-sidebar-open) .theia-mobile-projects-header.qaap-mod-conversation-tabs .qaap-work-hub-header-leading-switch:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+  }
+}
+
+/* ── The tab strip ── */
+.qaap-work-hub-conversation-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.qaap-work-hub-conversation-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.qaap-work-hub-conversation-tabs-list::-webkit-scrollbar {
+  display: none;
+}
+
+.qaap-work-hub-conversation-tab {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 184px;
+  min-width: 84px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border-radius: 9px;
+  color: var(--theia-descriptionForeground);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.qaap-work-hub-conversation-tab:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-conversation-tab.theia-mod-active {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-conversation-tab:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--theia-focusBorder);
+}
+
+.qaap-work-hub-conversation-tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-work-hub-conversation-tab-status {
+  display: none;
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--theia-progressBar-background, var(--theia-focusBorder));
+}
+
+.qaap-work-hub-conversation-tab.qaap-mod-streaming .qaap-work-hub-conversation-tab-status {
+  display: block;
+  animation: qaap-work-hub-conversation-tab-pulse 1.4s ease-in-out infinite;
+}
+
+.qaap-work-hub-conversation-tab.qaap-mod-unread:not(.qaap-mod-streaming) .qaap-work-hub-conversation-tab-status {
+  display: block;
+  background: var(--theia-foreground);
+}
+
+@keyframes qaap-work-hub-conversation-tab-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-work-hub-conversation-tab.qaap-mod-streaming .qaap-work-hub-conversation-tab-status {
+    animation: none;
+  }
+}
+
+.qaap-work-hub-conversation-tab-close {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.qaap-work-hub-conversation-tab:hover .qaap-work-hub-conversation-tab-close,
+.qaap-work-hub-conversation-tab.theia-mod-active .qaap-work-hub-conversation-tab-close,
+.qaap-work-hub-conversation-tab:focus-visible .qaap-work-hub-conversation-tab-close {
+  opacity: 0.75;
+}
+
+.qaap-work-hub-conversation-tab-close:hover {
+  opacity: 1 !important;
+  background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+}
+
+.qaap-work-hub-conversation-tabs-new {
+  flex: 0 0 auto;
+}
+
+/* Desktop app: the header is a window drag region; tabs and switches must stay clickable. */
+body.qaap-electron-macos-inset-titlebar .qaap-work-hub-conversation-tab,
+body.qaap-electron-macos-inset-titlebar .qaap-work-hub-header-leading-switch,
+body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-view-mode {
+  -webkit-app-region: no-drag;
+}
+
+/* ── Empty chat: the project link under the welcome line ── */
+.qaap-empty-welcome-extras {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.qaap-empty-welcome-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, 80vw);
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.qaap-empty-welcome-project:hover,
+.qaap-empty-welcome-project[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-empty-welcome-project:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+.qaap-empty-welcome-project .codicon {
+  flex: 0 0 auto;
+  font-size: 14px;
+}
+
+.qaap-empty-welcome-project .codicon-chevron-down {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.qaap-empty-welcome-project-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-empty-welcome-project[hidden] {
+  display: none;
+}
