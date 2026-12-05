@@ -6,6 +6,8 @@
 # The version comes from the release tag: `-c.extraMetadata.version=<X.Y.Z>` (package.json carries the Theia version).
 appId: dev.qaaq.desktop
 productName: Qaap
+# Ad-hoc signs the macOS app before the DMG is built (no-op on other platforms).
+afterPack: build-resources/qaap-mac-adhoc-sign.js
 copyright: Copyright (C) 2026 Qaap
 # The backend forks plugin hosts and ships native helpers (ripgrep, node-pty, keytar); keep the files unpacked.
 asar: false
@@ -72,6 +74,7 @@ mac:
   # macOS does not mask app icons: icon-mac.png carries Apple's rounded body (824px on 1024) and margin.
   icon: icon-mac.png
   # Unsigned: no identity, no hardened runtime, no notarization (see "PENDIENTE: firmar").
+  # The `afterPack` hook below still ad-hoc signs the app so Apple Silicon does not call it "damaged".
   identity: null
   hardenedRuntime: false
   gatekeeperAssess: false

@@ -50,6 +50,11 @@ Comprueba a los 15 s de arrancar y cada 6 h la release `desktop-vX.Y.Z` más alt
 - Plugins VS Code de `plugins/` (`npm run download:plugins`) en `resources/plugins`.
 - Entorno de producción fijado al arrancar (`qaap-packaged-runtime-environment.ts`): `QAAP_DESKTOP=1`, `QAAP_SKIP_AUTH=1`
   (modo local loopback, como el script de desarrollo) y `THEIA_DEFAULT_PLUGINS=local-dir:<resources>/plugins`. Sin secretos.
+- macOS: sin certificado, el hook `afterPack` (`examples/electron/build-resources/qaap-mac-adhoc-sign.js`) firma la app **ad-hoc**
+  (`codesign --force --deep --sign -`) y verifica la firma antes de crear el DMG. Sin eso, Apple Silicon marcaba la descarga
+  como «Qaap está dañado y no se puede abrir» (la app solo llevaba la firma del enlazador en el ejecutable). Con la firma
+  ad-hoc sale el aviso normal de desarrollador no identificado: clic derecho → Abrir la primera vez. Si alguien ya descargó
+  un DMG antiguo: `xattr -cr /Applications/Qaap.app && codesign --force --deep --sign - /Applications/Qaap.app`.
 - Probar en local: `cd examples/electron && npm run build:production && npx electron-builder --config electron-builder.yml --publish never -c.extraMetadata.version=0.0.1 --mac dmg --arm64`
   (si ejecutas la app empaquetada junto a otra, usa `HOME=<dir temporal>` y `--user-data-dir`; los datos van a `~/.qaap`).
 
