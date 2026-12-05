@@ -7,16 +7,17 @@ import { nls } from '@theia/core/lib/common/nls';
 import { createWorkHubAddActionsIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 
 /**
- * Open-conversation tabs of the desktop Work Hub header (multi-chat, like a browser tab strip).
+ * Open-conversation tabs of the Work Hub header (multi-chat, like a browser tab strip).
  *
- * A tab is either a saved conversation (`conversation`) or the one "New chat" tab (`new`): the idle
- * composer before its first send. The strip follows the transcript instead of driving its own state:
- * whatever opens a conversation (sidebar row, search, a notification) calls {@link QaapConversationTabsModel.syncActive},
- * which focuses that conversation's tab, turns the New chat tab into it (its first send), or opens it in a new tab.
+ * A tab is either a saved conversation (`conversation`) or a "New chat" tab (`new`): the idle
+ * composer before its first send. Clicking "+" opens a fresh New chat tab right next to the active
+ * tab (just like a browser), and whatever opens a conversation (sidebar row, search, a notification)
+ * calls {@link QaapConversationTabsModel.syncActive}, which focuses that conversation's tab, turns
+ * the active New chat tab into it, or opens it in a new tab next to the active one.
  */
 export type QaapConversationTab =
     | { readonly kind: 'conversation'; readonly id: string }
-    | { readonly kind: 'new' };
+    | { readonly kind: 'new'; readonly id?: string };
 
 /** Class of the Work Hub panel embedded in the IDE's right panel, which has no tab strip. */
 export const QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS = 'qaap-work-hub-chat-view-panel';
@@ -26,9 +27,34 @@ const NEW_TAB_KEY = 'new';
 const STORAGE_KEY = 'qaap.workHub.conversationTabs';
 /** How long the transcript must stay on the idle composer before the strip treats it as a New chat. */
 const IDLE_SETTLE_MS = 450;
+/** Tolerance (px) for deciding whether the horizontal tab list has overflow on either edge. */
+const SCROLL_FADE_EPSILON_PX = 1;
 
 export function qaapConversationTabKey(tab: QaapConversationTab): string {
-    return tab.kind === 'new' ? NEW_TAB_KEY : `conversation:${tab.id}`;
+    if (tab.kind === 'conversation') {
+        return `conversation:${tab.id}`;
+    }
+    return tab.id ? `${NEW_TAB_KEY}:${tab.id}` : NEW_TAB_KEY;
+}
+
+export interface QaapConversationTabsScrollFades {
+    readonly left: boolean;
+    readonly right: boolean;
+}
+
+/** Which edges of the horizontal tab list have hidden tabs scrolled out of view. */
+export function computeConversationTabsScrollFades(
+    scrollLeft: number,
+    clientWidth: number,
+    scrollWidth: number,
+): QaapConversationTabsScrollFades {
+    if (clientWidth <= 0 || scrollWidth <= clientWidth + SCROLL_FADE_EPSILON_PX) {
+        return { left: false, right: false };
+    }
+    return {
+        left: scrollLeft > SCROLL_FADE_EPSILON_PX,
+        right: scrollLeft + clientWidth < scrollWidth - SCROLL_FADE_EPSILON_PX,
+    };
 }
 
 interface StoredConversationTabs {
@@ -40,6 +66,7 @@ interface StoredConversationTabs {
 export class QaapConversationTabsModel {
     protected list: QaapConversationTab[] = [];
     protected activeKey: string | undefined;
+    protected nextNewTabSeq = 1;
 
     constructor(protected readonly max = QAAP_CONVERSATION_TABS_MAX) { }
 
@@ -52,22 +79,54 @@ export class QaapConversationTabsModel {
     }
 
     /**
+     * Opens a fresh "New chat" tab immediately next to the active tab and focuses it.
+     * Used by the strip's "+" button so every click adds a new tab even if one is already open.
+     */
+    openNewTab(): string {
+        const tab: QaapConversationTab = { kind: 'new', id: this.allocateNewTabId() };
+        const key = qaapConversationTabKey(tab);
+        this.insertAfterActive(tab);
+        this.activeKey = key;
+        this.trim();
+        return key;
+    }
+
+    /** Focuses an already-open tab by key (for switching between New chat tabs or conversations). */
+    activateKey(key: string): boolean {
+        if (this.indexOf(key) < 0 || this.activeKey === key) {
+            return false;
+        }
+        this.activeKey = key;
+        return true;
+    }
+
+    /**
      * The transcript now shows `conversationId` (or the idle New chat composer when undefined).
      * Returns true when the strip changed.
      */
     syncActive(conversationId: string | undefined): boolean {
         const before = this.signature();
         if (conversationId === undefined) {
-            if (!this.list.some(tab => tab.kind === 'new')) {
-                this.insertAfterActive({ kind: 'new' });
+            const currentIndex = this.indexOf(this.activeKey);
+            if (currentIndex >= 0 && this.list[currentIndex].kind === 'new') {
+                // Already on a New chat tab: keep it active instead of jumping or spawning another.
+                this.trim();
+                return before !== this.signature();
             }
-            this.activeKey = NEW_TAB_KEY;
+            const existingNew = this.list.find(tab => tab.kind === 'new');
+            if (existingNew) {
+                this.activeKey = qaapConversationTabKey(existingNew);
+            } else {
+                const tab: QaapConversationTab = { kind: 'new' };
+                this.insertAfterActive(tab);
+                this.activeKey = qaapConversationTabKey(tab);
+            }
         } else {
             const key = qaapConversationTabKey({ kind: 'conversation', id: conversationId });
             if (!this.list.some(tab => qaapConversationTabKey(tab) === key)) {
                 const index = this.indexOf(this.activeKey);
                 if (index >= 0 && this.list[index].kind === 'new') {
-                    // The New chat tab's first send (or a pick made from it) becomes that conversation.
+                    // The active New chat tab's first send (or a pick made from it) becomes that conversation.
                     this.list[index] = { kind: 'conversation', id: conversationId };
                 } else {
                     this.insertAfterActive({ kind: 'conversation', id: conversationId });
@@ -122,7 +181,7 @@ export class QaapConversationTabsModel {
         for (const raw of value.tabs as unknown[]) {
             const tab = raw as Partial<{ kind: string; id: unknown }> | undefined;
             const parsed: QaapConversationTab | undefined = tab?.kind === 'new'
-                ? { kind: 'new' }
+                ? (typeof tab.id === 'string' && tab.id ? { kind: 'new', id: tab.id } : { kind: 'new' })
                 : tab?.kind === 'conversation' && typeof tab.id === 'string' && tab.id
                     ? { kind: 'conversation', id: tab.id }
                     : undefined;
@@ -133,6 +192,26 @@ export class QaapConversationTabsModel {
         }
         this.list = tabs.slice(0, this.max);
         this.activeKey = typeof value.active === 'string' && seen.has(value.active) ? value.active : undefined;
+        this.advanceNewTabSeq();
+    }
+
+    protected allocateNewTabId(): string {
+        let candidate = String(this.nextNewTabSeq++);
+        while (this.indexOf(`${NEW_TAB_KEY}:${candidate}`) >= 0) {
+            candidate = String(this.nextNewTabSeq++);
+        }
+        return candidate;
+    }
+
+    protected advanceNewTabSeq(): void {
+        for (const tab of this.list) {
+            if (tab.kind === 'new' && tab.id) {
+                const parsed = Number(tab.id);
+                if (Number.isInteger(parsed) && parsed >= this.nextNewTabSeq) {
+                    this.nextNewTabSeq = parsed + 1;
+                }
+            }
+        }
     }
 
     protected insertAfterActive(tab: QaapConversationTab): void {
@@ -181,11 +260,13 @@ export class QaapWorkHubConversationTabs {
     protected readonly newButton: HTMLButtonElement;
     protected readonly model = new QaapConversationTabsModel();
     protected idleSyncTimer: ReturnType<typeof setTimeout> | undefined;
+    protected scrollFadeFrame: number | undefined;
+    protected listResizeObserver: ResizeObserver | undefined;
     /** "+" (or closing the last tab) asked for the idle composer: show its tab at once, no settle wait. */
     protected newChatRequested = false;
     /**
-     * A conversation whose tab was just closed: until the transcript leaves it (for the next tab or a New chat),
-     * renders still report it as open, and must not bring its tab back.
+     * A conversation we are leaving (tab closed, or "+" clicked): until the transcript leaves it for the next
+     * tab or New chat, intermediate renders still report it as open and must not snap back to it.
      */
     protected closingConversationId: string | undefined;
 
@@ -201,8 +282,14 @@ export class QaapWorkHubConversationTabs {
             if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && this.list.scrollWidth > this.list.clientWidth) {
                 this.list.scrollLeft += event.deltaY;
                 event.preventDefault();
+                this.syncScrollFades();
             }
         }, { passive: false });
+        this.list.addEventListener('scroll', () => this.syncScrollFades(), { passive: true });
+        if (typeof ResizeObserver !== 'undefined') {
+            this.listResizeObserver = new ResizeObserver(() => this.syncScrollFades());
+            this.listResizeObserver.observe(this.list);
+        }
         this.newButton = document.createElement('button');
         this.newButton.type = 'button';
         this.newButton.className = 'theia-workbench-nav-btn qaap-work-hub-conversation-tabs-new';
@@ -212,7 +299,7 @@ export class QaapWorkHubConversationTabs {
         this.newButton.addEventListener('click', event => {
             event.preventDefault();
             event.stopPropagation();
-            this.requestNewChat();
+            this.openNewChatTab();
         });
         this.node.append(this.list, this.newButton);
         this.model.restore(this.readStored());
@@ -249,7 +336,38 @@ export class QaapWorkHubConversationTabs {
 
     dispose(): void {
         this.clearIdleSync();
+        if (this.scrollFadeFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this.scrollFadeFrame);
+            this.scrollFadeFrame = undefined;
+        }
+        this.listResizeObserver?.disconnect();
+        this.listResizeObserver = undefined;
         this.node.remove();
+    }
+
+    /** Updates left/right scroll-edge fade classes to reflect hidden tabs off either side. */
+    syncScrollFades(): void {
+        const { left, right } = computeConversationTabsScrollFades(
+            this.list.scrollLeft,
+            this.list.clientWidth,
+            this.list.scrollWidth,
+        );
+        this.list.classList.toggle('qaap-mod-fade-left', left);
+        this.list.classList.toggle('qaap-mod-fade-right', right);
+    }
+
+    protected scheduleScrollFadesSync(): void {
+        this.syncScrollFades();
+        if (typeof requestAnimationFrame !== 'function') {
+            return;
+        }
+        if (this.scrollFadeFrame !== undefined && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(this.scrollFadeFrame);
+        }
+        this.scrollFadeFrame = requestAnimationFrame(() => {
+            this.scrollFadeFrame = undefined;
+            this.syncScrollFades();
+        });
     }
 
     protected apply(active: string | undefined): void {
@@ -267,14 +385,35 @@ export class QaapWorkHubConversationTabs {
             const next = this.model.tabs.find(tab => qaapConversationTabKey(tab) === this.model.active);
             if (next?.kind === 'conversation') {
                 void this.host.openConversation(next.id);
+            } else if (next?.kind === 'new') {
+                this.focusNewChat();
             } else {
-                this.requestNewChat();
+                this.openNewChatTab();
+                return;
             }
         }
         this.render();
     }
 
-    protected requestNewChat(): void {
+    /** "+" (or closing the last tab): inserts a fresh New chat tab right next to the active one at once. */
+    protected openNewChatTab(): void {
+        const leaving = this.host.activeConversationId();
+        if (leaving !== undefined) {
+            this.closingConversationId = leaving;
+        }
+        this.newChatRequested = true;
+        this.model.openNewTab();
+        this.store();
+        this.render();
+        void this.host.openNewChat();
+    }
+
+    /** Switches the transcript to the idle composer for an already-open New chat tab. */
+    protected focusNewChat(): void {
+        const leaving = this.host.activeConversationId();
+        if (leaving !== undefined) {
+            this.closingConversationId = leaving;
+        }
         this.newChatRequested = true;
         void this.host.openNewChat();
     }
@@ -313,6 +452,7 @@ export class QaapWorkHubConversationTabs {
         });
         const activeElement = ordered.find(element => element.classList.contains('theia-mod-active'));
         activeElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        this.scheduleScrollFadesSync();
     }
 
     protected createTab(tab: QaapConversationTab, key: string): HTMLElement {
@@ -375,12 +515,18 @@ export class QaapWorkHubConversationTabs {
     }
 
     protected activate(tab: QaapConversationTab): void {
-        if (qaapConversationTabKey(tab) === this.model.active) {
+        const key = qaapConversationTabKey(tab);
+        if (key === this.model.active) {
             return;
         }
         if (tab.kind === 'new') {
-            this.requestNewChat();
+            this.model.activateKey(key);
+            this.store();
+            this.render();
+            this.focusNewChat();
         } else {
+            this.closingConversationId = undefined;
+            this.newChatRequested = false;
             void this.host.openConversation(tab.id);
         }
     }
@@ -396,11 +542,14 @@ export class QaapWorkHubConversationTabs {
         this.closingConversationId = closing?.kind === 'conversation' ? closing.id : undefined;
         if (next?.kind === 'conversation') {
             void this.host.openConversation(next.id);
+            this.render();
+        } else if (next?.kind === 'new') {
+            this.focusNewChat();
+            this.render();
         } else {
-            // A New chat tab next, or nothing left: the idle composer (sync() adds its tab back if needed).
-            this.requestNewChat();
+            // Nothing left: open a fresh New chat tab and return to the idle composer.
+            this.openNewChatTab();
         }
-        this.render();
     }
 
     protected readStored(): unknown {

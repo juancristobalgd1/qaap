@@ -72,7 +72,14 @@ describe('header IDE/Agents switch CSS', () => {
         // Every width: the tabbed header is not inside a media query; only the switch stays desktop-only.
         expect(headerTabsCss.indexOf('.qaap-mod-conversation-tabs .qaap-work-hub-toolbar-menu-button'))
             .to.be.lessThan(headerTabsCss.indexOf('@media (min-width: 768px) and (pointer: fine)'));
-        expect(headerTabsCss).to.match(/:not\(\.theia-mobile-mod-sessions-sidebar-open\) \.theia-mobile-projects-header\.qaap-mod-conversation-tabs \.qaap-work-hub-header-leading-switch/);
+        expect(headerTabsCss).not.to.include('.qaap-work-hub-header-leading-switch');
+    });
+
+    it('re-enables pointer events on the empty-welcome project link and defines horizontal tab scroll fades', () => {
+        expect(headerTabsCss).to.match(/\.qaap-empty-welcome-project\s*\{[^}]*pointer-events:\s*auto;/s);
+        expect(headerTabsCss).to.match(/\.qaap-work-hub-conversation-tabs-list\.qaap-mod-fade-left\s*\{[^}]*mask-image:\s*linear-gradient/s);
+        expect(headerTabsCss).to.match(/\.qaap-work-hub-conversation-tabs-list\.qaap-mod-fade-right\s*\{[^}]*mask-image:\s*linear-gradient/s);
+        expect(headerTabsCss).to.match(/\.qaap-work-hub-conversation-tabs-list\.qaap-mod-fade-left\.qaap-mod-fade-right\s*\{[^}]*mask-image:\s*linear-gradient/s);
     });
 
     it('pins the execution cluster to the right of the header, away from the switch', () => {

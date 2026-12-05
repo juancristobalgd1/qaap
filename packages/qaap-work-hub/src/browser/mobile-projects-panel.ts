@@ -352,7 +352,6 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly sessionsMenuBtn: HTMLButtonElement;
     protected readonly headerProjectCluster: HTMLElement;
     protected readonly headerConversationTabsHost: HTMLElement;
-    protected readonly headerLeadingSwitchHost: HTMLElement;
     protected conversationTabs: QaapWorkHubConversationTabs | undefined;
     protected conversationTabsDispose: Disposable = Disposable.NULL;
     /** Project of each conversation a tab showed in this page, so a tab reopens it in the same project. */
@@ -2213,21 +2212,25 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         // The project picker lives under the welcome line (the desktop header no longer carries it).
         const extras = document.createElement('div');
         extras.className = 'qaap-empty-welcome-extras';
-        extras.append(this.createEmptyWelcomeProjectLink(project));
+        const controls = document.createElement('div');
+        controls.className = 'qaap-empty-welcome-workspace-controls';
+        controls.append(...(['project', 'branch', 'destination'] as const).map(kind => this.createEmptyWelcomeProjectLink(project, kind)));
+        extras.append(controls);
         if (hints) {
             extras.append(hints);
         }
         return extras;
     }
 
-    /** `[folder] project [chevron]` under the empty-chat welcome line: opens Project / Branch / Run in. */
-    protected createEmptyWelcomeProjectLink(project: MobileProjectEntry): HTMLButtonElement {
+    protected createEmptyWelcomeProjectLink(project: MobileProjectEntry, kind: 'project' | 'branch' | 'destination'): HTMLButtonElement {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = QAAP_EMPTY_WELCOME_PROJECT_CLASS;
+        button.dataset.workspaceControl = kind;
+        button.setAttribute('aria-expanded', 'false');
         button.setAttribute('aria-haspopup', 'dialog');
         const folder = document.createElement('span');
-        folder.className = 'codicon codicon-folder';
+        folder.className = 'codicon ' + { project: 'codicon-folder', branch: 'codicon-git-branch', destination: 'codicon-terminal' }[kind];
         folder.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
         label.className = 'qaap-empty-welcome-project-label';
@@ -2235,13 +2238,23 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         chevron.className = 'codicon codicon-chevron-down';
         chevron.setAttribute('aria-hidden', 'true');
         button.append(folder, label, chevron);
-        this.paintEmptyWelcomeProjectLink(button, project);
+        if (kind === 'project') {
+            this.paintEmptyWelcomeProjectLink(button, project);
+        } else {
+            label.textContent = kind === 'branch' ? nls.localize('qaap/composerWorkspace/branchSheetTitle', 'Branch')
+                : nls.localize('qaap/composerWorkspace/destinationSheetTitle', 'Run in');
+        }
         button.addEventListener('click', event => {
             event.preventDefault();
             event.stopPropagation();
             const current = this.hubHeaderUi.resolveHeaderProject();
             if (current) {
-                this.stickyComposerWorkspaceUi.openComposerWorkspaceProjectSheet(current, false, button);
+                const ui = this.stickyComposerWorkspaceUi;
+                switch (kind) {
+                    case 'project': ui.openComposerWorkspaceProjectSheet(current, false, button); break;
+                    case 'branch': ui.openComposerWorkspaceBranchSheet(current, false, button); break;
+                    case 'destination': ui.openComposerWorkspaceDestinationSheet(current, false, button); break;
+                }
             }
         });
         return button;
@@ -2261,7 +2274,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected syncEmptyWelcomeProjectLinks(): void {
         const project = this.hubHeaderUi.resolveHeaderProject();
         for (const link of Array.from(this.root.querySelectorAll<HTMLElement>(`.${QAAP_EMPTY_WELCOME_PROJECT_CLASS}`))) {
-            if (project) {
+            if (project && link.dataset.workspaceControl === 'project') {
                 this.paintEmptyWelcomeProjectLink(link, project);
             }
             link.hidden = !project;
@@ -2273,7 +2286,12 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             // The Work Hub's own project picker (Project / Branch / Run in), anchored on the header project
             // button; the quick-pick switcher only when the header has no project to anchor on.
             openProject: () => {
-                if (this.headerProjectBtn.isConnected && !this.headerProjectBtn.hidden && this.hubHeaderUi.resolveHeaderProject()) {
+                const welcomeProjectBtn = this.root.querySelector<HTMLButtonElement>('[data-workspace-control="project"]');
+                if (welcomeProjectBtn && !welcomeProjectBtn.hidden && welcomeProjectBtn.offsetParent !== null && this.hubHeaderUi.resolveHeaderProject()) {
+                    this.onHeaderProjectClick(welcomeProjectBtn);
+                    return;
+                }
+                if (this.headerProjectBtn.isConnected && !this.headerProjectBtn.hidden && this.headerProjectBtn.offsetParent !== null && this.hubHeaderUi.resolveHeaderProject()) {
                     this.onHeaderProjectClick(this.headerProjectBtn);
                     return;
                 }

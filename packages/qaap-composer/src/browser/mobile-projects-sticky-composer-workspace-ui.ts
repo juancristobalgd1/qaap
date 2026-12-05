@@ -148,7 +148,7 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         transcriptOverlay: boolean,
         anchor?: HTMLElement,
     ): void {
-        if (!isWorkHubHeaderProjectPopoverAnchor(anchor)) {
+        if (anchor?.dataset.workspaceControl || !isWorkHubHeaderProjectPopoverAnchor(anchor)) {
             return;
         }
         const header = panel.querySelector('.theia-mobile-sticky-composer-sheet-header');

@@ -30,7 +30,6 @@ export interface MobileProjectsPanelChromeHost {
     /** Desktop Work Hub: open-conversation tabs and their "+" (new chat), left of the header. */
     headerConversationTabsHost: HTMLElement;
     /** Desktop Work Hub: the IDE / Work Hub switch at the header's start while the sessions sidebar is closed. */
-    headerLeadingSwitchHost: HTMLElement;
     headerProjectBtn: HTMLButtonElement;
     headerProjectLabelEl: HTMLSpanElement;
     headerConversationsBtn: HTMLButtonElement;
@@ -157,7 +156,6 @@ export function isHeaderConversationsMenuTrigger(target: EventTarget | null, but
 
 export class MobileProjectsPanelChromeUi {
     protected headerIdeAgentsSwitch: QaapSegmentedFieldController<MobileViewToggleId> | undefined;
-    protected headerLeadingSwitch: QaapSegmentedFieldController<MobileViewToggleId> | undefined;
     protected headerIdeAgentsSwitchMediaDispose: Disposable = Disposable.NULL;
 
     constructor(protected readonly host: MobileProjectsPanelChromeHost) { }
@@ -271,19 +269,6 @@ export class MobileProjectsPanelChromeUi {
         headerIdeAgentsSwitchInner.className = 'theia-workbench-view-mode-switch';
         headerIdeAgentsSwitchInner.append(this.headerIdeAgentsSwitch.root);
         this.host.headerIdeAgentsSwitchHost.append(headerIdeAgentsSwitchInner);
-        // The same switch, for the tabbed desktop header: it lives in the sessions sidebar head, and here
-        // (at the start, after the open-sidebar button) only while the sidebar is closed. CSS picks which one shows.
-        this.host.headerLeadingSwitchHost = document.createElement('div');
-        this.host.headerLeadingSwitchHost.className = 'qaap-work-hub-header-leading-switch';
-        this.headerLeadingSwitch = createQaapViewModeSwitch({
-            activeId: this.host.composerHeaderUi.resolveActiveViewToggleId(),
-            onSelect: id => this.host.onHeaderViewModeChange(id),
-            onReselect: id => this.host.onHeaderViewModeReselect?.(id),
-        });
-        const headerLeadingSwitchInner = document.createElement('span');
-        headerLeadingSwitchInner.className = 'theia-workbench-view-mode-switch';
-        headerLeadingSwitchInner.append(this.headerLeadingSwitch.root);
-        this.host.headerLeadingSwitchHost.append(headerLeadingSwitchInner);
         this.host.headerConversationTabsHost = document.createElement('div');
         this.host.headerConversationTabsHost.className = 'qaap-work-hub-header-conversation-tabs';
         this.host.headerExecutionTabsHost = document.createElement('div');
@@ -297,7 +282,6 @@ export class MobileProjectsPanelChromeUi {
         this.host.subtitleEl.className = this.host.homeMode ? 'theia-mobile-projects-subtitle' : 'theia-mobile-projects-meta';
         this.host.titleRow.append(
             this.host.sessionsMenuBtn,
-            this.host.headerLeadingSwitchHost,
             this.host.headerConversationTabsHost,
             this.host.headerProjectCluster,
             this.host.headerBackBtn,
@@ -472,11 +456,9 @@ export class MobileProjectsPanelChromeUi {
         this.host.headerIdeAgentsSwitchHost.hidden = !visible;
         this.host.headerIdeAgentsSwitchHost.style.display = visible ? '' : 'none';
         this.host.headerIdeAgentsSwitchHost.setAttribute('aria-hidden', visible ? 'false' : 'true');
-        this.host.headerLeadingSwitchHost.hidden = !visible;
         if (visible) {
             const active = this.host.composerHeaderUi.resolveActiveViewToggleId();
             this.headerIdeAgentsSwitch?.setValue(active);
-            this.headerLeadingSwitch?.setValue(active);
         }
     }
 
