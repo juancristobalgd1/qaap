@@ -206,7 +206,7 @@ export function buildQaapVisualVerificationFailureMarkdown(reason: string, retry
     } else {
         lines.push(nls.localize(
             'qaap/visualVerification/retryPreviewInfrastructure',
-            'Qaap could not start the preview environment. Resolve the launch error and retry the preview; this result does not diagnose a problem in the project files.',
+            'This is about Qaap\'s preview or its capture, not the project files: no code change is needed for it. Retry the preview if it does not open.',
         ));
     }
     return lines.join('\n');

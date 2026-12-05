@@ -1,4 +1,5 @@
 import type { MobileProjectsTranscriptMessagesRenderUiContext } from './mobile-projects-transcript-messages-render-ui-context';
+import { agentMessageHasVisualVerificationMarker } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import type { TranscriptAgentFailureDialogOptions } from './mobile-projects-transcript-messages-render-ui';
 // Extracted from mobile-projects-transcript-messages-render-ui.ts
 
@@ -308,6 +309,7 @@ export function createTranscriptMessageRowExtracted(ctx: MobileProjectsTranscrip
                 isTranscriptCaptureClosed(options?.conv, options?.message, !!options?.streaming),
                 transcriptCaptureExpiresAt(options?.message),
                 !!options?.streaming,
+                !!options?.message && agentMessageHasVisualVerificationMarker(options?.message),
             );
         }
         // Ownership is conveyed by alignment and the bubble surface, so no redundant "You" label.
