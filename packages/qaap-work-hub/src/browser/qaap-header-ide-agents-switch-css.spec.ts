@@ -67,6 +67,10 @@ describe('header IDE/Agents switch CSS', () => {
         expect(headerTabsCss).to.match(/\.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-brand\s*\{[^}]*display:\s*none/s);
         // The sidebar toggle (close) leads the head, left of the switch.
         expect(headerTabsCss).to.match(/\.qaap-mod-has-view-mode \.theia-mobile-work-hub-sessions-sidebar-close\s*\{[^}]*order:\s*-1/s);
+        // The switch is as tall as the head's 28px icon buttons.
+        expect(headerTabsCss).to.match(
+            /\.theia-mobile-work-hub-sessions-sidebar-view-mode \.theia-workbench-view-mode-switch \.theia-qaap-segmented-bar\.theia-mod-icon-only\s*\{[^}]*height:\s*28px;/s,
+        );
     });
 
     it('hides the close button of a lone conversation tab', () => {
