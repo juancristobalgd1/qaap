@@ -231,7 +231,8 @@ describe('qaap known_hosts', () => {
             }, '/home/u');
             expect(options).to.deep.equal({
                 hostKeyAlias: 'prod-alias',
-                userKnownHostsFiles: ['/home/u/.ssh/kh_a', '/etc/kh_b'],
+                // `~/` joins with the platform separator (`\\home\\u\\.ssh\\kh_a` on Windows); an absolute path is kept as written.
+                userKnownHostsFiles: [path.join('/home/u', '.ssh', 'kh_a'), '/etc/kh_b'],
                 globalKnownHostsFiles: ['/etc/ssh/global_kh'],
                 strictHostKeyChecking: true
             });
