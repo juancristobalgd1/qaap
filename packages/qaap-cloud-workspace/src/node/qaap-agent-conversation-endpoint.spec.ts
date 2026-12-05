@@ -851,12 +851,18 @@ describe('QaapAgentConversationEndpoint side chat parent authorization', () => {
 
     const aliceRepo = '/workspace/repos/users/alice/o/r';
     const bobRepo = '/workspace/repos/users/bob/o/r';
+    const aliceGoneWorktree = '/workspace/repos/users/alice/.qaap-worktrees/gone';
+    const bobGoneWorktree = '/workspace/repos/users/bob/.qaap-worktrees/gone';
 
     function build(): { endpoint: QaapAgentConversationEndpoint; created: Array<Record<string, unknown>> } {
-        const conversations = new Map<string, { id: string; cwd: string }>([
+        const conversations = new Map<string, { id: string; cwd: string; parallelBaseCwd?: string }>([
             ['parent-alice', { id: 'parent-alice', cwd: aliceRepo }],
             ['parent-bob', { id: 'parent-bob', cwd: bobRepo }],
+            // A task worktree that was cleaned up: its cwd is gone, its base repository is not.
+            ['parent-alice-gone', { id: 'parent-alice-gone', cwd: aliceGoneWorktree, parallelBaseCwd: aliceRepo }],
+            ['parent-bob-gone', { id: 'parent-bob-gone', cwd: bobGoneWorktree, parallelBaseCwd: bobRepo }],
         ]);
+        const directories = new Set([aliceRepo, bobRepo]);
         const created: Array<Record<string, unknown>> = [];
         const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
         Object.assign(endpoint, {
@@ -872,6 +878,7 @@ describe('QaapAgentConversationEndpoint side chat parent authorization', () => {
                     return { id: `side-${created.length}`, cwd: req.cwd };
                 },
                 get: (id: string) => conversations.get(id),
+                isDirectory: (target: string) => directories.has(target),
                 conversations: new Map(),
                 getActiveTaskIdsForConversation: () => [],
             },
@@ -939,6 +946,26 @@ describe('QaapAgentConversationEndpoint side chat parent authorization', () => {
         await call(h.endpoint, { ...sideBody('parent-alice'), contextPreamble: 'x'.repeat(8001) }, res);
         expect(res.statusCode).to.equal(400);
         expect(h.created).to.have.length(0);
+    });
+
+    it('opens in the parent\'s base repository when the parent\'s folder no longer exists', async () => {
+        const h = build();
+        const res = fakeRes();
+        await call(h.endpoint, { ...sideBody('parent-alice-gone'), cwd: aliceGoneWorktree }, res);
+        expect(res.statusCode).to.equal(201);
+        expect(h.created[0]).to.include({ cwd: aliceRepo, origin: 'side-chat', sideChatParentId: 'parent-alice-gone' });
+    });
+
+    it('never falls back to the base repository of a parent the caller does not own', async () => {
+        const h = build();
+        await call(h.endpoint, { ...sideBody('parent-bob-gone'), cwd: bobGoneWorktree }, fakeRes());
+        expect(h.created[0]?.cwd).to.not.equal(bobRepo);
+    });
+
+    it('keeps an existing requested folder even when the parent has a base repository', async () => {
+        const h = build();
+        await call(h.endpoint, sideBody('parent-alice-gone'), fakeRes());
+        expect(h.created[0].cwd).to.equal(aliceRepo);
     });
 
     it('keeps the conversation preamble of a plain conversation as it was', async () => {

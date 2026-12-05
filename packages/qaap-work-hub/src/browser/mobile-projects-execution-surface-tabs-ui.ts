@@ -3,6 +3,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { createQaapWorkHubSideChatTranscriptRenderer } from './qaap-work-hub-aux-side-chat-transcript-renderer';
+import type { QaapWorkHubSideChatTranscriptRenderer } from './qaap-work-hub-aux-side-chat-view';
+import type { MobileProjectsTranscriptMessagesHost } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-ui';
+import type { WorkHubTranscriptBridge } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import {
@@ -79,6 +83,7 @@ const workHubAuxSideChatHost: QaapWorkHubAuxSideChatHost = {
     startSignIn: agentId => resolveWorkHubAuxPanelOwner()?.startWorkHubAuxSideChatSignIn(agentId),
     openInMainArea: conversationId => resolveWorkHubAuxPanelOwner()?.openWorkHubAuxSideChatInMainArea(conversationId) ?? Promise.resolve(),
     subscribeLive: subscribeWorkHubAuxSideChatLive,
+    createTranscriptRenderer: () => resolveWorkHubAuxPanelOwner()?.createWorkHubAuxSideChatTranscriptRenderer(),
 };
 
 function resolveWorkHubAuxPanelOwner(): MobileProjectsExecutionSurfaceTabsUi | undefined {
@@ -333,6 +338,16 @@ export class MobileProjectsExecutionSurfaceTabsUi {
     }
 
     /** @internal The conversation a side chat opens from: the one the main area shows, or `undefined` without a task. */
+    /**
+     * @internal The main transcript's renderer for a side chat, bound to an isolated copy of this panel's
+     * transcript state (see `createQaapWorkHubSideChatTranscriptRenderer`).
+     */
+    createWorkHubAuxSideChatTranscriptRenderer(): QaapWorkHubSideChatTranscriptRenderer {
+        return createQaapWorkHubSideChatTranscriptRenderer(
+            this.host as unknown as MobileProjectsTranscriptMessagesHost & WorkHubTranscriptBridge,
+        );
+    }
+
     resolveWorkHubAuxSideChatParent(): QaapWorkHubSideChatParent | undefined {
         const summary = this.host.executionSurfaceSidebar?.summary ?? this.host.transcriptOpenSummary;
         return summary ? { id: summary.id, title: summary.title, cwd: summary.cwd, agentId: summary.agentId } : undefined;

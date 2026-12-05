@@ -22,6 +22,7 @@ import {
     type QaapWorkHubSideChatComposerSelection,
     type QaapWorkHubSideChatModelOption,
     type QaapWorkHubSideChatParent,
+    type QaapWorkHubSideChatTranscriptRenderer,
 } from './qaap-work-hub-aux-side-chat-view';
 
 disableImportJSDOM();
@@ -89,6 +90,8 @@ describe('qaap-work-hub-aux-side-chat-view', () => {
         conversations?: QaapAgentConversationDTO[];
         /** The parent's working tree has uncommitted changes (the server answers 409 `dirty_workspace`). */
         dirtyWorkspace?: boolean;
+        /** Stands for the main transcript renderer the Work Hub offers. */
+        transcriptRenderer?: QaapWorkHubSideChatTranscriptRenderer;
     } = {}): {
         view: QaapWorkHubAuxSideChatView;
         calls: { create: unknown[]; post: unknown[]; get: string[]; remove: string[]; opened: string[]; signIns: string[]; closed: number; titles: Array<string | undefined>; listeners: Array<(frame: QaapLiveFeedFrame) => void>; live: number };
@@ -143,6 +146,7 @@ describe('qaap-work-hub-aux-side-chat-view', () => {
                 calls.listeners.push(onFrame);
                 return Disposable.create(() => { calls.live -= 1; });
             },
+            ...(options.transcriptRenderer ? { createTranscriptRenderer: () => options.transcriptRenderer } : {}),
         };
         const view = new QaapWorkHubAuxSideChatView({
             host,
@@ -604,5 +608,63 @@ describe('qaap-work-hub-aux-side-chat-view', () => {
         (q(h.view, '.qaap-work-hub-aux-side-chat-model') as HTMLButtonElement).click();
         expect(document.querySelector('.qaap-work-hub-aux-side-chat-picker .qaap-model-picker')).to.exist;
         expect(document.querySelector('.qaap-work-hub-aux-side-chat-picker .qaap-model-picker-access')).to.equal(null);
+    });
+
+    describe('with the main transcript renderer', () => {
+        function fakeRenderer(options: { throws?: boolean } = {}): QaapWorkHubSideChatTranscriptRenderer & { rendered: QaapAgentConversationDTO[]; disposed: number } {
+            const renderer = {
+                rendered: [] as QaapAgentConversationDTO[],
+                disposed: 0,
+                render(container: HTMLElement, dto: QaapAgentConversationDTO): void {
+                    if (options.throws) {
+                        throw new Error('boom');
+                    }
+                    renderer.rendered.push(dto);
+                    container.replaceChildren(...dto.messages.map(message => {
+                        const row = document.createElement('div');
+                        row.className = `fake-row is-${message.role}`;
+                        row.textContent = message.content;
+                        return row;
+                    }));
+                },
+                dispose(): void { renderer.disposed += 1; },
+            };
+            return renderer;
+        }
+
+        const reply = (content: string): QaapAgentConversationDTO['messages'] => [
+            { id: 'u1', role: 'user', content: 'Background from the conversation "Fix login"\n\nwhy?', createdAt: 1 },
+            { id: 'a1', role: 'agent', content, createdAt: 2 },
+        ] as unknown as QaapAgentConversationDTO['messages'];
+
+        it('paints the conversation with the main renderer, showing the typed words, never the simple rows', () => {
+            const renderer = fakeRenderer();
+            const h = harness({ transcriptRenderer: renderer });
+            h.view.apply(conversation('side-1', reply('Because the token expired.')));
+            expect(renderer.rendered).to.have.length(1);
+            expect(h.view.element.querySelectorAll('.fake-row')).to.have.length(2);
+            expect(h.view.element.querySelector('.qaap-work-hub-aux-side-chat-message')).to.equal(null);
+            expect(q(h.view, '.qaap-work-hub-aux-side-chat-empty').hidden).to.equal(true);
+            expect(q(h.view, '.qaap-work-hub-aux-side-chat-transcript-host').parentElement?.classList.contains('qaap-work-hub-aux-side-chat-messages')).to.equal(true);
+        });
+
+        it('falls back to the simple rows when the renderer throws, and stays on them', () => {
+            const renderer = fakeRenderer({ throws: true });
+            const h = harness({ transcriptRenderer: renderer });
+            h.view.apply(conversation('side-1', reply('First answer')));
+            expect(h.view.element.querySelectorAll('.qaap-work-hub-aux-side-chat-message')).to.have.length(2);
+            expect(h.view.element.querySelector('.qaap-work-hub-aux-side-chat-transcript-host')).to.equal(null);
+            h.view.apply(conversation('side-1', reply('Second answer')));
+            expect(h.view.element.querySelectorAll('.qaap-work-hub-aux-side-chat-message')).to.have.length(2);
+        });
+
+        it('disposes the renderer when the side chat is reset', () => {
+            const renderer = fakeRenderer();
+            const h = harness({ transcriptRenderer: renderer });
+            h.view.apply(conversation('side-1', reply('Answer')));
+            h.view.reset();
+            expect(renderer.disposed).to.equal(1);
+            expect(h.view.element.querySelector('.qaap-work-hub-aux-side-chat-transcript-host')).to.equal(null);
+        });
     });
 });

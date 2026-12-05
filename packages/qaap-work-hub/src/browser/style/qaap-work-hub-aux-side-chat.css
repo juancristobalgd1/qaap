@@ -231,3 +231,13 @@
     cursor: pointer;
     padding: 0 2px;
 }
+
+/*
+ * Side chat painted by the main transcript renderer (qaap-work-hub-aux-side-chat-transcript-renderer.ts).
+ * Edit, Retry and Undo act on the main composer and the open task there, so only Copy is offered here;
+ * the side chat has no queue either.
+ */
+.qaap-work-hub-aux-side-chat-messages .theia-mobile-agent-transcript-user-action:not(.theia-mod-copy),
+.qaap-work-hub-aux-side-chat-messages .theia-mobile-agent-transcript-queued-actions {
+  display: none !important;
+}
