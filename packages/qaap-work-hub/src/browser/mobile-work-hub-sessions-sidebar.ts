@@ -139,7 +139,7 @@ export class MobileWorkHubSessionsSidebar {
     protected settingsSearchTyped = false;
     protected readonly pullRequestSearchBtn: HTMLButtonElement;
     protected readonly backBtn: HTMLButtonElement;
-    /** Settings mode only: "Back to app" in the footer, where the eye ends after picking a section. */
+    /** Settings and Pull requests: "Back to app" in the footer, where the eye ends after picking an item. */
     protected readonly footBackBtn: HTMLButtonElement;
     protected readonly brand: HTMLElement;
     protected readonly nav: HTMLElement;
@@ -406,7 +406,13 @@ export class MobileWorkHubSessionsSidebar {
         const footBackLabel = document.createElement('span');
         footBackLabel.textContent = nls.localize('qaap/sessionsSidebar/backToApp', 'Back to app');
         this.footBackBtn.append(footBackIcon, footBackLabel);
-        this.footBackBtn.addEventListener('click', () => this.settingsOptions?.onBack());
+        this.footBackBtn.addEventListener('click', () => {
+            if (this.sidebarMode === 'settings') {
+                this.settingsOptions?.onBack();
+            } else {
+                this.showSessions();
+            }
+        });
         footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
@@ -847,8 +853,9 @@ export class MobileWorkHubSessionsSidebar {
         this.root.classList.remove('theia-mod-settings');
         this.root.classList.add('theia-mod-pull-requests');
         this.root.setAttribute('aria-label', nls.localize('qaap/pullRequests/sidebarLabel', 'Pull requests'));
-        this.backBtn.hidden = false;
-        this.footBackBtn.hidden = true;
+        // Same as Settings: Back lives in the footer, where the eye ends after scrolling the list.
+        this.backBtn.hidden = true;
+        this.footBackBtn.hidden = false;
         this.searchBtn.hidden = true;
         this.settingsSearchBtn.hidden = true;
         this.pullRequestSearchBtn.hidden = false;
