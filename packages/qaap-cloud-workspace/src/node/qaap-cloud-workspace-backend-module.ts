@@ -64,6 +64,8 @@ import { QaapAgentPostToolUseHookBridge } from './qaap-agent-post-tool-use-hook-
 import { QaapAgentConversationEndpoint } from './qaap-agent-conversation-endpoint';
 import { QaapConversationReadMarkEndpoint } from './qaap-conversation-read-mark-endpoint';
 import { QaapConversationReadMarkStore } from './qaap-conversation-read-mark-store';
+import { QaapUserComposerPreferencesEndpoint } from './qaap-user-composer-preferences-endpoint';
+import { QaapUserComposerPreferencesStore } from './qaap-user-composer-preferences-store';
 import { QaapAgentLastTurnStore } from './qaap-agent-last-turn-store';
 import { QaapAgentSessionAttestationStore } from './qaap-agent-session-attestation-store';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
@@ -471,6 +473,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapAgentSessionAttestationStore).toSelf().inSingletonScope();
     bind(QaapConversationReadMarkEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapConversationReadMarkEndpoint);
+    bind(QaapUserComposerPreferencesStore).toSelf().inSingletonScope();
+    bind(QaapUserComposerPreferencesEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapUserComposerPreferencesEndpoint);
     bind(QaapAgentApprovalStore).toSelf().inSingletonScope();
     bind(QaapToolGateService).toSelf().inSingletonScope();
     bind(QaapToolGateTokenService).toSelf().inSingletonScope();
