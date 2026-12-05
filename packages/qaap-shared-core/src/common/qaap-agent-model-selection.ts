@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { queueQaapUserComposerPreferences } from './qaap-user-composer-preferences';
 import { isExcludedOpenRouterModelSlug, OPENROUTER_DEFAULT_FREE_MODELS } from '@theia/qaap-ai-openrouter/lib/common/openrouter-models';
 import { qaapUserScopedStorageKey } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { NATIVE_MODEL_CATALOG_EXCLUDED_AGENT_IDS, NATIVE_MODEL_PICKER_AGENT_IDS } from './qaap-builtin-agents';
@@ -109,6 +110,15 @@ export function agentSupportsModelPicker(agentId: string | undefined): boolean {
         return false;
     }
     return agentUsesSettingsModelCatalog(normalized) || agentUsesNativeModelCatalog(normalized);
+}
+
+/**
+ * The model last picked for a harness in any project: the fallback when a project has no pick of its own, and
+ * the slot the account copy hydrates in a fresh browser. Only explicit picks land here, never seeded defaults.
+ */
+export function globalAgentModelStorageKey(agentId: string, userLogin?: string): string {
+    const agent = migrateLegacyBackendAgentId(agentId) ?? agentId;
+    return qaapUserScopedStorageKey(`${AGENT_MODEL_STORAGE_PREFIX}.global.${agent}`, userLogin ?? resolveAgentModelStorageLogin());
 }
 
 export function scopedAgentModelStorageKey(cwd: string, agentId: string, userLogin?: string): string {
@@ -259,7 +269,7 @@ function readStoredAgentModelRecord(cwd: string | undefined, agentId: string | u
         if (agent === QAIQ_AGENT_ID) {
             return readLegacyQaiqModel(cwd);
         }
-        return undefined;
+        return parseStoredModel(window.localStorage.getItem(globalAgentModelStorageKey(agent)));
     } catch {
         return undefined;
     }
@@ -310,6 +320,16 @@ function persistStoredAgentModel(
         modelId: model.modelId,
         ...(userChosen ? { userChosen: true as const } : {}),
     };
+    if (userChosen) {
+        try {
+            window.localStorage.setItem(globalAgentModelStorageKey(agent), JSON.stringify(payload));
+        } catch {
+            /* localStorage unavailable */
+        }
+        queueQaapUserComposerPreferences({
+            models: { [agent]: { provider: model.provider, vendor: model.vendor, modelId: model.modelId } },
+        });
+    }
     try {
         const serialized = JSON.stringify(payload);
         window.localStorage.setItem(scopedAgentModelStorageKey(cwd, agent), serialized);

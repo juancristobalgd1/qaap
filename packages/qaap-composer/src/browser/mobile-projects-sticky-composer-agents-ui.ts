@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { awaitQaapComposerPreferencesHydration, hydrateQaapComposerPreferencesOnce } from '@theia/qaap-shared-core/lib/browser/qaap-composer-preferences-hydration';
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { ChatAgent } from '@theia/ai-chat';
@@ -70,7 +71,10 @@ export class MobileProjectsStickyComposerAgentsUi {
     /** Catalog labels (`Big Pickle`, `GPT-5.1`…) of every native/BYOK model list seen so far, by model id. */
     protected readonly modelLabelsById = new Map<string, string>();
 
-    constructor(protected readonly host: MobileProjectsStickyComposerAgentsHost) { }
+    constructor(protected readonly host: MobileProjectsStickyComposerAgentsHost) {
+        // Start early: by the time the first catalog answers, a fresh browser has the account's last pick.
+        void hydrateQaapComposerPreferencesOnce();
+    }
 
     /** Labels saved by an earlier session, so a reloaded pill shows the catalog name before any picker opens. */
     protected restoreModelLabels(): void {
@@ -404,6 +408,8 @@ export class MobileProjectsStickyComposerAgentsUi {
             this.host.stickyComposerBackendAgents = pickerAgents;
             writeComposerAgentCatalogSession(pickerAgents);
             this.host.stickyComposerQaiqModels = snapshot.qaiqModels;
+            // A browser with no stored pick reads the account's (bounded wait; a slow backend never blocks).
+            await awaitQaapComposerPreferencesHydration();
             const resolved = this.reconcileStickyComposerPinnedAgent(
                 this.host.stickyComposerPinnedAgentId ?? readStoredAgent(cwd),
                 pickerAgents,
