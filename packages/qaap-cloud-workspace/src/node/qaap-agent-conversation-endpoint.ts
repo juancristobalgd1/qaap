@@ -690,9 +690,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         // Normalize the client-supplied cwd to the caller's canonical per-user repository path.
         // Legacy/flat, bare-name, and container-root cwds are resolved (or rejected) here so the
         // agent always runs under `/workspace/repos/users/{login}/{owner}/{repo}` in production.
+        const requestedCwd = this.resolveSideChatFallbackCwd(ctx, body) ?? body.cwd;
         const resolvedCwd = this.cloneRecovery
-            ? await this.cloneRecovery.resolveOwnedRepositoryCwd(ctx, body.cwd)
-            : this.auth.resolveOwnedRepositoryCwd(ctx, body.cwd);
+            ? await this.cloneRecovery.resolveOwnedRepositoryCwd(ctx, requestedCwd)
+            : this.auth.resolveOwnedRepositoryCwd(ctx, requestedCwd);
         if (resolvedCwd.kind === 'needs-project') {
             // A container cwd would hand the agent every repo at once (wrong scope, massive LLM
             // context). The client must send a repository path.
@@ -1712,6 +1713,26 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return { origin: fields.origin };
         }
         return fields;
+    }
+
+    /**
+     * A side chat opens in its parent's folder. When that folder is gone (a task worktree that was cleaned
+     * up, or a temporary run directory), the side chat falls back to the parent's base repository
+     * (`parallelBaseCwd`) instead of failing with "The project folder no longer exists". Only for a parent
+     * the caller owns; the fallback still goes through the usual owned-repository check.
+     */
+    protected resolveSideChatFallbackCwd(ctx: QaapGithubAuthContext, body: Partial<QaapCreateAgentConversationRequest>): string | undefined {
+        const fields = parseSideChatCreateFields(body);
+        const requested = typeof body.cwd === 'string' ? body.cwd.trim() : '';
+        if (!fields.origin || !fields.sideChatParentId || (requested && this.store.isDirectory(path.resolve(requested)))) {
+            return undefined;
+        }
+        const parent = this.store.get(fields.sideChatParentId);
+        if (!parent || !this.auth.ownsWorkspacePath(ctx, parent.cwd)) {
+            return undefined;
+        }
+        const fallback = parent.parallelBaseCwd?.trim();
+        return fallback && this.store.isDirectory(fallback) ? fallback : undefined;
     }
 
     protected handleGoalLoop(

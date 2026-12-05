@@ -117,6 +117,16 @@ export interface QaapWorkHubAuxSideChatHost {
     openInMainArea(conversationId: string): Promise<void>;
     /** Listens to the live conversation feed; the view filters the frames by its own conversation id. */
     subscribeLive(onFrame: (frame: QaapLiveFeedFrame) => void): Disposable;
+    /**
+     * The main transcript's renderer, isolated for this side chat, so replies read exactly like the main transcript.
+     * Without it (no Work Hub around the panel, tests) the side chat paints its own simple rows.
+     */
+    createTranscriptRenderer?(): QaapWorkHubSideChatTranscriptRenderer | undefined;
+}
+
+/** Paints a whole conversation into a container the side chat owns, the way the main transcript does. */
+export interface QaapWorkHubSideChatTranscriptRenderer extends Disposable {
+    render(container: HTMLElement, conversation: QaapAgentConversationDTO): void;
 }
 
 /** The host of a panel without a Work Hub around it (no project open): the side chat has no parent. */
@@ -213,6 +223,12 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     protected live: Disposable | undefined;
     protected refreshTimer: number | undefined;
     protected readonly rows = new Map<string, SideChatRow>();
+    /** The main transcript's renderer for this side chat, created on the first reply when the host offers one. */
+    protected transcriptRenderer: QaapWorkHubSideChatTranscriptRenderer | undefined;
+    /** Container the transcript renderer owns (it replaces its children and class); the pending row stays after it. */
+    protected transcriptContainer: HTMLElement | undefined;
+    /** The renderer threw once: this side chat keeps the simple rows from then on. */
+    protected transcriptRendererFailed = false;
     protected pendingText: string | undefined;
     /** The chips above the input: attachments picked from the attach menu, sent with the next turn. */
     protected attachments: QaapWorkHubSideChatAttachment[] = [];
@@ -418,6 +434,7 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
         this.pickerQuery = '';
         this.pickerRail = undefined;
         this.rows.clear();
+        this.disposeTranscriptRenderer();
         this.list.replaceChildren();
         this.attachments = [];
         this.renderAttachments();
@@ -447,6 +464,14 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     dispose(): void {
         this.hide();
         this.closePicker();
+        this.disposeTranscriptRenderer();
+    }
+
+    protected disposeTranscriptRenderer(): void {
+        this.transcriptRenderer?.dispose();
+        this.transcriptRenderer = undefined;
+        this.transcriptContainer?.remove();
+        this.transcriptContainer = undefined;
     }
 
     /**
@@ -653,6 +678,14 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     /** Applies a freshly read conversation to the transcript, patching only the rows that changed. */
     apply(conversation: QaapAgentConversationDTO): void {
         const follow = this.isNearBottom();
+        if (this.applyWithTranscriptRenderer(conversation)) {
+            this.setWorkingStatus(conversation);
+            this.renderEmpty();
+            if (follow) {
+                this.followBottom();
+            }
+            return;
+        }
         const seen = new Set<string>();
         for (const message of conversation.messages) {
             if (message.role === 'user') {
@@ -674,12 +707,60 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
                 this.rows.delete(key);
             }
         }
-        const working = conversation.status === 'streaming'
-            || conversation.messages.some(message => message.role === 'agent' && message.runActive === true);
-        this.setStatus(working ? nls.localize('qaap/workHubAuxPanel/sideChatWorking', 'Working…') : '');
+        this.setWorkingStatus(conversation);
         this.renderEmpty();
         if (follow) {
             this.followBottom();
+        }
+    }
+
+    protected setWorkingStatus(conversation: QaapAgentConversationDTO): void {
+        const working = conversation.status === 'streaming'
+            || conversation.messages.some(message => message.role === 'agent' && message.runActive === true);
+        this.setStatus(working ? nls.localize('qaap/workHubAuxPanel/sideChatWorking', 'Working…') : '');
+    }
+
+    /**
+     * Paints the conversation with the main transcript's renderer when the host offers it. User bubbles show the
+     * words the user typed (not the expanded prompt with the parent background or skills), as the simple rows do.
+     * Returns false when there is no renderer, and the simple rows paint instead.
+     */
+    protected applyWithTranscriptRenderer(conversation: QaapAgentConversationDTO): boolean {
+        if (this.transcriptRendererFailed) {
+            return false;
+        }
+        if (!this.transcriptRenderer) {
+            this.transcriptRenderer = this.host.createTranscriptRenderer?.();
+            if (!this.transcriptRenderer) {
+                return false;
+            }
+        }
+        if (!this.transcriptContainer) {
+            this.transcriptContainer = document.createElement('div');
+            this.transcriptContainer.className = 'qaap-work-hub-aux-side-chat-transcript-host';
+            this.list.prepend(this.transcriptContainer);
+        }
+        const messages = conversation.messages.map(message => {
+            if (message.role !== 'user') {
+                return message;
+            }
+            const text = stripSideChatPreamble(message.content);
+            if (this.pendingText !== undefined && text === this.pendingText) {
+                this.pendingText = undefined;
+                this.dropPendingRow();
+            }
+            const shown = this.sentWords.get(text) ?? text;
+            return shown === message.content ? message : { ...message, content: shown };
+        });
+        try {
+            this.transcriptRenderer.render(this.transcriptContainer, { ...conversation, messages });
+            return true;
+        } catch (error) {
+            // Never leave the side chat blank: fall back to the simple rows for this conversation.
+            console.warn('[qaap-side-chat] transcript renderer failed; using simple rows', error);
+            this.disposeTranscriptRenderer();
+            this.transcriptRendererFailed = true;
+            return false;
         }
     }
 
@@ -1118,7 +1199,7 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     }
 
     protected renderEmpty(): void {
-        this.emptyHint.hidden = this.rows.size > 0;
+        this.emptyHint.hidden = this.rows.size > 0 || !!this.transcriptContainer?.hasChildNodes();
     }
 
     protected setStatus(text: string): void {

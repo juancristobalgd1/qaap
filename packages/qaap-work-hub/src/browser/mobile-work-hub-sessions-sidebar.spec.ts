@@ -421,6 +421,46 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         sidebar.hide();
     });
 
+    it('puts the Settings back control in the footer, not the header', () => {
+        const currentWindow = (global as { window?: Window }).window;
+        (global as { window?: Window }).window = {
+            ...currentWindow,
+            setTimeout: (callback: (...args: unknown[]) => void, delayMs?: number) =>
+                setTimeout(callback, delayMs ?? 0) as unknown as number,
+            clearTimeout: (id: number) => clearTimeout(id),
+        } as unknown as Window;
+        let backs = 0;
+        const options: MobileWorkHubSettingsSidebarOptions = {
+            sections: [],
+            activeSectionId: () => 'general',
+            onBack: () => { backs++; },
+            onClose: () => undefined,
+            onSectionSelected: () => undefined,
+            onSearch: () => undefined,
+        };
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+
+        sidebar.showSettings(options);
+
+        const headBack = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-back') as HTMLButtonElement;
+        const footBack = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot-back') as HTMLButtonElement;
+        expect(headBack.hidden).to.equal(true);
+        expect(footBack.hidden).to.equal(false);
+        expect(footBack.parentElement?.classList.contains('theia-mobile-work-hub-sessions-sidebar-foot')).to.equal(true);
+        expect(footBack.textContent).to.equal('Back to app');
+        footBack.click();
+        expect(backs).to.equal(1);
+
+        sidebar.showSessions();
+        expect(footBack.hidden).to.equal(true);
+        sidebar.hide();
+    });
+
     it('keeps Pull requests active while the sidebar is collapsed', () => {
         const currentWindow = (global as { window?: Window }).window;
         (global as { window?: Window }).window = {

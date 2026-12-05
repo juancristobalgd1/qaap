@@ -766,6 +766,59 @@
   display: none;
 }
 
+/* Settings: "Back to app" takes the account button's place (Profile is a Settings section). */
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-account-btn {
+  display: none;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-foot-back {
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-foot-back[hidden] {
+  display: none !important;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-foot-back .codicon {
+  flex: 0 0 auto;
+  font-size: 16px;
+  color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
+}
+
+.theia-mobile-work-hub-sessions-sidebar-foot-back span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-foot-back:hover,
+.theia-mobile-work-hub-sessions-sidebar-foot-back:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.theia-mobile-work-hub-sessions-sidebar-foot-back:hover .codicon,
+.theia-mobile-work-hub-sessions-sidebar-foot-back:focus-visible .codicon {
+  color: var(--theia-foreground);
+}
+
 .theia-mobile-work-hub-sessions-sidebar-usage-button:hover,
 .theia-mobile-work-hub-sessions-sidebar-usage-button:focus-visible,
 .theia-mobile-work-hub-sessions-sidebar-settings-button:hover,

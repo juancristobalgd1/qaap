@@ -139,6 +139,8 @@ export class MobileWorkHubSessionsSidebar {
     protected settingsSearchTyped = false;
     protected readonly pullRequestSearchBtn: HTMLButtonElement;
     protected readonly backBtn: HTMLButtonElement;
+    /** Settings mode only: "Back to app" in the footer, where the eye ends after picking a section. */
+    protected readonly footBackBtn: HTMLButtonElement;
     protected readonly brand: HTMLElement;
     protected readonly nav: HTMLElement;
     protected readonly settingsHost: HTMLElement;
@@ -394,7 +396,18 @@ export class MobileWorkHubSessionsSidebar {
             event.stopPropagation();
             void this.delegate.onSettings?.();
         });
-        footer.append(this.accountBtn, this.updateChip, this.usageBtn, this.settingsBtn);
+        this.footBackBtn = document.createElement('button');
+        this.footBackBtn.type = 'button';
+        this.footBackBtn.className = 'theia-mobile-work-hub-sessions-sidebar-foot-back';
+        this.footBackBtn.hidden = true;
+        const footBackIcon = document.createElement('span');
+        footBackIcon.className = 'codicon codicon-arrow-left';
+        footBackIcon.setAttribute('aria-hidden', 'true');
+        const footBackLabel = document.createElement('span');
+        footBackLabel.textContent = nls.localize('qaap/sessionsSidebar/backToApp', 'Back to app');
+        this.footBackBtn.append(footBackIcon, footBackLabel);
+        this.footBackBtn.addEventListener('click', () => this.settingsOptions?.onBack());
+        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
 
@@ -815,6 +828,7 @@ export class MobileWorkHubSessionsSidebar {
         this.root.classList.remove('theia-mod-pull-requests');
         this.root.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/label', 'Sessions and projects'));
         this.backBtn.hidden = true;
+        this.footBackBtn.hidden = true;
         this.searchBtn.hidden = false;
         this.settingsSearchBtn.hidden = true;
         this.pullRequestSearchBtn.hidden = true;
@@ -834,6 +848,7 @@ export class MobileWorkHubSessionsSidebar {
         this.root.classList.add('theia-mod-pull-requests');
         this.root.setAttribute('aria-label', nls.localize('qaap/pullRequests/sidebarLabel', 'Pull requests'));
         this.backBtn.hidden = false;
+        this.footBackBtn.hidden = true;
         this.searchBtn.hidden = true;
         this.settingsSearchBtn.hidden = true;
         this.pullRequestSearchBtn.hidden = false;
@@ -848,7 +863,9 @@ export class MobileWorkHubSessionsSidebar {
         this.root.classList.add('theia-mod-settings');
         this.root.classList.remove('theia-mod-pull-requests');
         this.root.setAttribute('aria-label', nls.localizeByDefault('Settings'));
-        this.backBtn.hidden = false;
+        // Back lives in the footer here: after picking a section the eye is at the bottom, not the header.
+        this.backBtn.hidden = true;
+        this.footBackBtn.hidden = false;
         this.searchBtn.hidden = true;
         this.settingsSearchBtn.hidden = false;
         this.pullRequestSearchBtn.hidden = true;
