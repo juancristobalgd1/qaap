@@ -305,6 +305,26 @@ describe('MobileProjectsCardMenuUi.buildConversationMenu', () => {
             .find(item => item.textContent?.includes('Run variants'));
         expect(removedRunVariants).to.equal(undefined);
     });
+    it('offers "Copy full conversation" for the thread it belongs to', () => {
+        const copied: string[] = [];
+        const host = {
+            chatService: undefined,
+            conversations: undefined,
+            conversationIndexUi: { resolveConversationFlags: () => ({ priority: false, paused: false }) },
+            conversationFlags: {},
+            ensureOverlayUi: () => ({ parallel: { openVariantChooseSheet: () => undefined } }),
+            onCopyConversation: async (summary: { id: string }) => { copied.push(summary.id); },
+        } as unknown as MobileProjectsCardMenuHost;
+        const menu = new MobileProjectsCardMenuUi(host).buildConversationMenu(project({ id: 'alpha' }), {
+            id: 'c-copy', title: 'Ship it', status: 'idle', createdAt: 1, updatedAt: 2, messageCount: 4,
+            agentId: 'codex', cwd: '/repo', source: 'vps',
+        } as never);
+        const copy = [...menu.querySelectorAll<HTMLButtonElement>('.theia-mobile-projects-card-menu-item')]
+            .find(item => item.textContent?.trim() === 'Copy full conversation');
+        expect(copy?.querySelector('.codicon-copy')).to.not.equal(null);
+        copy!.click();
+        expect(copied).to.deep.equal(['c-copy']);
+    });
 });
 
 describe('MobileProjectsCardMenuUi task pull request items', () => {

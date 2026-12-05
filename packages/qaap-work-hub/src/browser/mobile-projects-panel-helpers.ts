@@ -83,6 +83,17 @@ export async function resolveActiveConversationForCopy(
     if (!summary) {
         return undefined;
     }
+    return resolveConversationSummaryForCopy(summary, transcriptController, transcriptConversationCache, conversations);
+}
+
+/** The full conversation behind `summary` (open, cached, a Theia chat session, or fetched), for "Copy full conversation". */
+export async function resolveConversationSummaryForCopy(
+    summary: Pick<QaapAgentConversationSummaryDTO, 'id' | 'source'>,
+    transcriptController: TranscriptOverlayController,
+    transcriptConversationCache: Map<string, QaapAgentConversationDTO>,
+    conversations: MobileProjectsConversations | undefined,
+): Promise<QaapAgentConversationDTO | undefined> {
+    const state = transcriptController.state;
     if (state.transcriptLastConv?.id === summary.id) {
         return state.transcriptLastConv;
     }
