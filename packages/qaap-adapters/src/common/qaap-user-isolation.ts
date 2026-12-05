@@ -70,12 +70,20 @@ export function resolveQaapTmpWorktreesRoot(): string {
 }
 
 /**
- * Every root a task worktree may live under, for ownership and write-containment checks: the current root, the
- * temp-dir root of worktrees created before the move (still owned, still denied to other tasks), and the legacy
- * Run-variants root. Deduplicated, so a Linux server sees exactly the two roots it always had.
+ * Every `{root}/{tenant}/{slug}` conversation worktree root, for lifecycle scans (cleanup, GC, repository removal):
+ * the current root and the temp-dir root of worktrees created before the move. Deduplicated: one root on Linux servers.
+ */
+export function resolveQaapConversationWorktreeRoots(): string[] {
+    return [...new Set([resolveQaapWorktreesRoot(), resolveQaapTmpWorktreesRoot()])];
+}
+
+/**
+ * Every root a task worktree may live under, for ownership and write-containment checks: the conversation roots
+ * (worktrees created before the move stay owned and stay denied to other tasks) and the legacy Run-variants root.
+ * Deduplicated, so a Linux server sees exactly the two roots it always had.
  */
 export function resolveQaapTaskWorktreeRoots(): string[] {
-    return [...new Set([resolveQaapWorktreesRoot(), resolveQaapTmpWorktreesRoot(), resolveQaapParallelRoot()])];
+    return [...new Set([...resolveQaapConversationWorktreeRoots(), resolveQaapParallelRoot()])];
 }
 
 /**

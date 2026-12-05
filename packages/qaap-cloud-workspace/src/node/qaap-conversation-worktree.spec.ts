@@ -319,6 +319,28 @@ describe('QaapConversationWorktreeService.removeForDeletedConversation', functio
         expect(git(baseRepo, 'branch', '--list', 'qaap/worktree/abcd1234').trim()).to.equal('');
     });
 
+    it('also removes a worktree left in the temp-dir root from before the move off the temp dir', async () => {
+        const saved = process.env.QAAP_WORKTREES_ROOT;
+        // The current root is elsewhere (desktop: ~/.qaap/qaap-worktrees); `root` sits below the temp-dir root.
+        process.env.QAAP_WORKTREES_ROOT = path.join(scratch, 'current-worktrees');
+        try {
+            const legacyRoot = path.join(os.tmpdir(), 'qaap-worktrees', `spec-${path.basename(scratch)}`);
+            root = legacyRoot;
+            const worktreePath = path.join(legacyRoot, 'beef5678');
+            fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
+            git(baseRepo, 'worktree', 'add', '-b', 'qaap/worktree/beef5678', worktreePath, 'HEAD');
+            const removed = await buildService().removeForDeletedConversation({ worktreePath, branch: 'qaap/worktree/beef5678', baseCwd: baseRepo });
+            expect(removed).to.equal(true);
+            expect(fs.existsSync(worktreePath)).to.equal(false);
+        } finally {
+            if (saved === undefined) {
+                delete process.env.QAAP_WORKTREES_ROOT;
+            } else {
+                process.env.QAAP_WORKTREES_ROOT = saved;
+            }
+        }
+    });
+
     it('refuses paths outside the worktrees root, the base checkout, and non-qaap branches', async () => {
         const service = buildService();
         const outside = path.join(scratch, 'outside');
