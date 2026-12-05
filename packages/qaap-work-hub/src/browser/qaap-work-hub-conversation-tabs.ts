@@ -257,8 +257,20 @@ export class QaapWorkHubConversationTabs {
             this.newChatRequested = false;
         }
         this.model.syncActive(active);
+        const activeBeforePrune = this.model.active;
         this.model.prune(id => !this.host.isConversationDeleted(id));
         this.store();
+        if (activeBeforePrune !== undefined && this.model.active !== activeBeforePrune && active !== undefined) {
+            // The open conversation was deleted (here or on another device): the transcript still shows it, so
+            // open the tab the strip now marks active instead of only highlighting it.
+            this.closingConversationId = active;
+            const next = this.model.tabs.find(tab => qaapConversationTabKey(tab) === this.model.active);
+            if (next?.kind === 'conversation') {
+                void this.host.openConversation(next.id);
+            } else {
+                this.requestNewChat();
+            }
+        }
         this.render();
     }
 

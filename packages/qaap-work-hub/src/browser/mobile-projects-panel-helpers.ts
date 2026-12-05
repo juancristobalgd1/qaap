@@ -95,19 +95,18 @@ export async function resolveConversationSummaryForCopy(
 ): Promise<QaapAgentConversationDTO | undefined> {
     const state = transcriptController.state;
     if (state.transcriptLastConv?.id === summary.id) {
+        // The open transcript is live: it already holds every message.
         return state.transcriptLastConv;
-    }
-    const cached = transcriptConversationCache.get(summary.id);
-    if (cached) {
-        return cached;
     }
     if (summary.source === 'theia-chat') {
         return conversations?.getTheiaConversation(summary.id);
     }
+    // A thread that is not open: its cached snapshot stopped updating when it was left (a streaming turn may have
+    // finished since), so read the latest document and keep the snapshot only as the offline fallback.
     try {
         return await getConversation(summary.id);
     } catch {
-        return undefined;
+        return transcriptConversationCache.get(summary.id);
     }
 }
 

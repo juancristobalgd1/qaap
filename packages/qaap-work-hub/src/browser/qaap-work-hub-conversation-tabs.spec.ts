@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { expect } from 'chai';
-import { QaapConversationTabsModel, qaapConversationTabKey } from './qaap-work-hub-conversation-tabs';
+import { QaapConversationTabsModel, QaapWorkHubConversationTabs, qaapConversationTabKey } from './qaap-work-hub-conversation-tabs';
 
 describe('QaapConversationTabsModel (Work Hub header tabs)', () => {
     const keys = (model: QaapConversationTabsModel): string[] => model.tabs.map(qaapConversationTabKey);
@@ -96,5 +97,39 @@ describe('QaapConversationTabsModel (Work Hub header tabs)', () => {
         expect(fresh.active).to.equal(undefined);
         fresh.restore('not an object');
         expect(keys(fresh)).to.deep.equal(['conversation:c9']);
+    });
+});
+
+describe('QaapWorkHubConversationTabs (strip)', () => {
+    let disableJSDOM: () => void;
+    beforeEach(() => {
+        disableJSDOM = enableJSDOM();
+        window.sessionStorage.clear();
+    });
+    afterEach(() => disableJSDOM());
+
+    it('opens the surviving tab when the open conversation is deleted elsewhere, and does not bring the deleted one back', () => {
+        let open: string | undefined = 'c1';
+        const deleted = new Set<string>();
+        const opened: string[] = [];
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => open,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: id => deleted.has(id),
+            openConversation: id => { opened.push(id); },
+            openNewChat: () => undefined,
+        });
+        strip.sync();
+        open = 'c2';
+        strip.sync();
+        deleted.add('c2');
+        // The transcript still shows the deleted thread until the host opens another one.
+        strip.sync();
+        expect(opened).to.deep.equal(['c1']);
+        strip.sync();
+        const labels = [...strip.node.querySelectorAll('.qaap-work-hub-conversation-tab')].map(tab => tab.textContent);
+        expect(labels).to.deep.equal(['c1']);
+        expect(opened).to.deep.equal(['c1']);
+        strip.dispose();
     });
 });
