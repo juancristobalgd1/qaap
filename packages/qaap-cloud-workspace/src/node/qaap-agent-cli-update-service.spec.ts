@@ -631,9 +631,8 @@ describe('Dockerfile tracked agent CLI coverage', () => {
     });
 });
 
-describe('Antigravity release-archive install', () => {
-    // These two integration cases execute a POSIX shell binary through a symlink.
-    const posixIt = process.platform === 'win32' ? it.skip : it;
+// The release archives exist only for linux-x64/arm64; the install (file modes, symlinks, a `#!/bin/sh` member) is POSIX-only.
+(process.platform === 'win32' ? describe.skip : describe)('Antigravity release-archive install', () => {
     const uid = process.getuid?.() ?? 1000;
     let root: string;
     let archive: Buffer;
@@ -677,7 +676,7 @@ describe('Antigravity release-archive install', () => {
         mkdirSync(content);
         writeFileSync(join(content, 'antigravity'), '#!/bin/sh\necho "agy 1.5.9"\n');
         chmodSync(join(content, 'antigravity'), 0o644);
-        execFileSync('tar', ['-czf', 'agy.tar.gz', '-C', 'content', 'antigravity'], { cwd: root });
+        execFileSync('tar', ['-czf', join(root, 'agy.tar.gz'), '-C', content, 'antigravity']);
         archive = readFileSync(join(root, 'agy.tar.gz'));
         release = {
             version: '9.9.9',
@@ -704,7 +703,7 @@ describe('Antigravity release-archive install', () => {
         return { home, prefix: join(home, '.qaap', 'cli'), uid };
     }
 
-    posixIt('downloads, verifies, extracts the member and links <prefix>/bin/agy', async () => {
+    it('downloads, verifies, extracts the member and links <prefix>/bin/agy', async () => {
         const service = new ReleaseProbe();
         service.served = archive;
         const t = target();
@@ -723,7 +722,7 @@ describe('Antigravity release-archive install', () => {
         expect(leftovers).to.deep.equal(['antigravity-cli-9.9.9']);
     });
 
-    posixIt('is idempotent for the same version', async () => {
+    it('is idempotent for the same version', async () => {
         const service = new ReleaseProbe();
         service.served = archive;
         const t = target();

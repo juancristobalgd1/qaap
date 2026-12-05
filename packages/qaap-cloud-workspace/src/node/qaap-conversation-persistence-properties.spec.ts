@@ -525,8 +525,7 @@ describe('Qaap conversation persistence & trace invariants (property-based)', ()
         }
     });
 
-    it('P7: syncConversationRowsWithLegacy preserves last-entry-wins on duplicate ids, union of messages, valid high-water, and idempotence (60 trials)', function () {
-        this.timeout(30000);
+    it('P7: syncConversationRowsWithLegacy preserves last-entry-wins on duplicate ids, union of messages, valid high-water, and idempotence (60 trials)', () => {
         const rng = makeRng(0x7007);
         for (let trial = 0; trial < 60; trial++) {
             const dbFile = path.join(directory, `sync-${trial}.sqlite`);
@@ -579,7 +578,7 @@ describe('Qaap conversation persistence & trace invariants (property-based)', ()
             expect(mergedConv.messages.map(m => m.id)).to.deep.equal(['e-0-u1', 'only-legacy', 'only-v2']);
             expect(syncConversationRowsWithLegacy(legacy, rows).kind).to.equal('none');
         }
-    });
+    }).timeout(30_000); // 60 fresh SQLite files with synchronous=FULL: well over mocha's 2 s on Windows runners.
 
     it('P8: writePendingConversationRows counts read-checked chars and flushConversationRowsSync honors deadline', async () => {
         const rows = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
