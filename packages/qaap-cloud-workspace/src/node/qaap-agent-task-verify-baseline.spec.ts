@@ -70,7 +70,7 @@ describe('qaap agent task verification against the pre-turn commit', () => {
                 switch (options.baseline) {
                     case 'failed': return RED;
                     case 'passed': return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
-                    case 'setup': return { exitCode: 1, stdout: '', stderr: "Error: Cannot find module './dist/helper'", timedOut: false };
+                    case 'setup': return { exitCode: 1, stdout: '', stderr: 'Error: Cannot find module \'./dist/helper\'', timedOut: false };
                     case 'other-test': return { exitCode: 1, stdout: 'tests/score.test.js: expected 3 to equal 4', stderr: '', timedOut: false };
                     default: return undefined;
                 }
@@ -128,7 +128,7 @@ describe('qaap agent task verification against the pre-turn commit', () => {
         expect(classifyBaselineVerificationFailure(task('● Board › renders'), task('● Score › adds'))).to.equal('different');
         expect(classifyBaselineVerificationFailure(task('exit 1'), task('exit 1'))).to.equal('unknown');
         expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), { ...task('tests/a.test.js'), timedOut: true })).to.equal('unknown');
-        expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), task("Error [ERR_MODULE_NOT_FOUND]: tests/a.test.js"))).to.equal('setup');
+        expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), task('Error [ERR_MODULE_NOT_FOUND]: tests/a.test.js'))).to.equal('setup');
         expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), { exitCode: 0, stdout: '', stderr: '', timedOut: false })).to.equal('different');
     });
 
