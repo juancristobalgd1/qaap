@@ -195,6 +195,11 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
                 t.id,
                 `\n[qaap] ${command} failed, then passed on an identical rerun: treated as a flaky test, not as a failure of this task.\n`,
             ),
+            runVerificationScriptOnBaseline: (t, e, script, timeoutMs) => runVerificationScriptOnBaselineExtracted(ctx, t, e, script, timeoutMs),
+            onPreexistingVerification: (t, command) => ctx.appendAndFireOutput(
+                t.id,
+                `\n[qaap] ${command} fails the same way before this task: reported as pre-existing, not handed to the agent.\n`,
+            ),
             listWorktreeChanges: t => ctx.listWorktreeChanges(t.cwd),
             listCommittedPathsSinceBaseline: t => ctx.listCommittedPathsSinceBaseline(t),
             changedSensitiveFiles: t => ctx.changedSensitiveFiles(t),
@@ -337,6 +342,60 @@ export async function runVerificationScriptsExtracted(ctx: QaapAgentTaskRunnerCo
             }
         }
         return undefined;
+}
+
+/** POSIX single-quote escaping for a path handed to the shell command runner. */
+function shellQuote(value: string): string {
+    const escaped = value.split('\'').join('\'\\\'\'');
+    return `'${escaped}'`;
+}
+
+/**
+ * Runs `npm run <script>` on the task's pre-turn commit, to tell a failure the turn introduced from one that was
+ * already there. The checkout is a detached `git worktree` inside the repository's git directory (writable by the
+ * tenant user, invisible to the task's `git status`), reusing the task's `node_modules` through a symlink, and is
+ * always removed. Every command goes through `runGenericCommand`, so it runs as the tenant user like the scripts.
+ */
+export async function runVerificationScriptOnBaselineExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask,
+        env: NodeJS.ProcessEnv,
+        script: string,
+        timeoutMs: number,): Promise<QaapGenericCommandResult | undefined> {
+        const base = task.worktreeBaselineHead;
+        if (!base || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(base) || !/^[\w:.-]+$/.test(script)) {
+            return undefined;
+        }
+        const setupTimeout = Math.min(60_000, timeoutMs);
+        const commonDir = await ctx.runGenericCommand('git rev-parse --git-common-dir', task.cwd, env, task.id, setupTimeout);
+        const gitDir = commonDir.exitCode === 0 ? commonDir.stdout.trim().split('\n').pop()?.trim() : undefined;
+        if (!gitDir) {
+            return undefined;
+        }
+        const checkout = path.join(path.resolve(task.cwd, gitDir), 'qaap-verify-baseline', task.id.replace(/[^\w.-]/g, '_'));
+        const quoted = shellQuote(checkout);
+        try {
+            const added = await ctx.runGenericCommand(
+                `git worktree add --force --detach ${quoted} ${base}`, task.cwd, env, task.id, setupTimeout,
+            );
+            if (added.exitCode !== 0 || added.timedOut) {
+                return undefined;
+            }
+            if (fs.existsSync(path.join(task.cwd, 'node_modules')) && !fs.existsSync(path.join(checkout, 'node_modules'))) {
+                await ctx.runGenericCommand(
+                    `ln -s ${shellQuote(path.join(task.cwd, 'node_modules'))} ${shellQuote(path.join(checkout, 'node_modules'))}`,
+                    task.cwd, env, task.id, setupTimeout,
+                );
+            }
+            const result = await ctx.runGenericCommand(`npm run ${script}`, checkout, env, task.id, timeoutMs, {
+                header: `\n[qaap] Checking whether this failure was already there before the task: npm run ${script} on ${base.slice(0, 8)}\n`,
+                tailOutput: true,
+            });
+            return result.timedOut ? undefined : result;
+        } catch {
+            return undefined;
+        } finally {
+            await ctx.runGenericCommand(`git worktree remove --force ${quoted}`, task.cwd, env, task.id, 30_000).catch(() => undefined);
+            await ctx.runGenericCommand('git worktree prune', task.cwd, env, task.id, 30_000).catch(() => undefined);
+        }
 }
 
 export async function runAgentVerificationFixTurnExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask,

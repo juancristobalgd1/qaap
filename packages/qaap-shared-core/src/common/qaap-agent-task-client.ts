@@ -7,6 +7,7 @@
  * Shared HTTP + persistence helpers for background agent tasks.
  * Keep {@link QAAP_AGENT_TASK_API_PATH} in sync with `@theia/qaap-cloud-workspace`.
  */
+import { queueQaapUserComposerPreferences } from './qaap-user-composer-preferences';
 import type { QaapAgentEffortLevel } from './qaap-agent-effort';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
@@ -258,6 +259,8 @@ export function writeStoredAgent(cwd: string | undefined, agentId: string): void
     } catch {
         /* localStorage unavailable — selection is session-only */
     }
+    // The account copy seeds a browser with no choice of its own (fresh profile, another device).
+    queueQaapUserComposerPreferences({ agentId });
 }
 
 export function toQaapCreateAgentTaskQaiqModel(model: {
