@@ -88,6 +88,12 @@ describe('qaap composer preferences (account copy)', () => {
         expect(readStoredAgentModel('/repo/b', 'codex')).to.deep.equal(luna);
     });
 
+    it('lets QAIQ fall back to the account\'s global model when a project has no legacy pick', () => {
+        const qaiqModel = { provider: 'openrouter' as const, vendor: 'openrouter', modelId: 'anthropic/claude-sonnet-5.5' };
+        applyQaapComposerPreferencesToLocalStorage({ models: { qaiq: qaiqModel } });
+        expect(readStoredAgentModel('/repo/new', 'qaiq')).to.deep.equal(qaiqModel);
+    });
+
     it('runs the account read once per page', async () => {
         let reads = 0;
         const fetchPreferences = async (): Promise<{ agentId: string }> => { reads++; return { agentId: 'codex' }; };

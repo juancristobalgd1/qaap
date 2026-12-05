@@ -266,10 +266,11 @@ function readStoredAgentModelRecord(cwd: string | undefined, agentId: string | u
         if (scopedRaw) {
             window.localStorage.removeItem(scopedKey);
         }
+        const global = parseStoredModel(window.localStorage.getItem(globalAgentModelStorageKey(agent)));
         if (agent === QAIQ_AGENT_ID) {
-            return readLegacyQaiqModel(cwd);
+            return readLegacyQaiqModel(cwd) ?? global;
         }
-        return parseStoredModel(window.localStorage.getItem(globalAgentModelStorageKey(agent)));
+        return global;
     } catch {
         return undefined;
     }

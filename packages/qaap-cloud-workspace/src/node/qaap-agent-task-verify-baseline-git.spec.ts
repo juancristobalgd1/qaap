@@ -65,23 +65,23 @@ describe('runVerificationScriptOnBaselineExtracted (real git)', function (): voi
         id: 'task/1', title: 't', command: 'c', cwd: repo, state: 'running', createdAt: 0, agentId: 'codex', worktreeBaselineHead: base,
     });
 
-    it('reports "failed" when the pre-turn commit is already red, and removes its checkout', async () => {
+    it('returns a red result when the pre-turn commit is already red, and removes its checkout', async () => {
         const base = commitPackage('node -e "process.exit(1)"');
         // The turn later "fixes" nothing relevant: the working tree moves on, the baseline stays red.
         commitPackage('node -e "process.exit(0)"');
         const log: string[] = [];
-        const verdict = await runVerificationScriptOnBaselineExtracted(shellContext(log), task(base), {}, 'test', 30_000);
-        expect(verdict).to.equal('failed');
+        const result = await runVerificationScriptOnBaselineExtracted(shellContext(log), task(base), {}, 'test', 30_000);
+        expect(result?.exitCode).to.not.equal(0);
         expect(git(repo, 'worktree', 'list').split('\n')).to.have.length(1);
         expect(fs.existsSync(path.join(repo, '.git', 'qaap-verify-baseline', 'task_1'))).to.equal(false);
         expect(log.some(command => command.startsWith('git worktree add --force --detach'))).to.equal(true);
     });
 
-    it('reports "passed" when the pre-turn commit was green', async () => {
+    it('returns a green result when the pre-turn commit was green', async () => {
         const base = commitPackage('node -e "process.exit(0)"');
         commitPackage('node -e "process.exit(1)"');
-        const verdict = await runVerificationScriptOnBaselineExtracted(shellContext([]), task(base), {}, 'test', 30_000);
-        expect(verdict).to.equal('passed');
+        const result = await runVerificationScriptOnBaselineExtracted(shellContext([]), task(base), {}, 'test', 30_000);
+        expect(result?.exitCode).to.equal(0);
         expect(git(repo, 'worktree', 'list').split('\n')).to.have.length(1);
     });
 

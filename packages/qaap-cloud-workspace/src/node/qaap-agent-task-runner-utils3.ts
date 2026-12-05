@@ -843,9 +843,11 @@ export interface VerifySuccessfulAgentTaskDeps {
     onFlakyVerification?(task: QaapAgentTask, command: string): void;
     /**
      * Runs `npm run <script>` on the task's pre-turn commit (`worktreeBaselineHead`) in a throwaway checkout and
-     * reports whether it fails there too. `undefined` when it cannot tell (no git, setup error, timeout).
+     * returns its result, or `undefined` when it could not run (no git, checkout error, timeout).
      */
-    runVerificationScriptOnBaseline?(task: QaapAgentTask, env: NodeJS.ProcessEnv, script: string, timeoutMs: number): Promise<'failed' | 'passed' | undefined>;
+    runVerificationScriptOnBaseline?(task: QaapAgentTask, env: NodeJS.ProcessEnv, script: string, timeoutMs: number): Promise<QaapGenericCommandResult | undefined>;
+    /** A failing script fails the same way on the pre-turn commit: reported, never handed to a fix turn. */
+    onPreexistingVerification?(task: QaapAgentTask, command: string): void;
     /** Dirty paths in the task's checkout; `undefined` when git cannot report them (scope rules then stay off). */
     listWorktreeChanges(task: QaapAgentTask): readonly QaapWorktreeChange[] | undefined;
     /**
@@ -874,6 +876,58 @@ export interface VerifySuccessfulAgentTaskDeps {
 export function isVerificationDependencyInput(filePath: string): boolean {
     const base = filePath.split('/').pop() ?? filePath;
     return /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|pnpm-workspace\.yaml|bun\.lockb?|\.npmrc|\.nvmrc|\.node-version|\.yarnrc(\.yml)?)$/.test(base);
+}
+
+/** Test files named in runner output (`tests/board.test.js`, `src/a.spec.ts`). */
+const TEST_FILE_PATTERN = /[\w@./-]*[\w-]+\.(?:test|spec)\.[cm]?[jt]sx?/g;
+/** Failing test names: TAP (`not ok 3 - renders the board`) and Jest/Vitest (`● Board › renders`, `× renders`). */
+const FAILING_TEST_NAME_PATTERN = /^\s*(?:not ok \d+ - |● |[×✗✕] )(.+?)\s*(?:\(\d+(?:\.\d+)?\s*m?s\))?$/gm;
+/**
+ * A baseline checkout only reuses `node_modules`: ignored build output, generated fixtures or a missing script make
+ * it fail for its own reasons. Such a failure says nothing about the pre-turn code.
+ */
+const BASELINE_SETUP_FAILURE_PATTERN = /Cannot find module|MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|ENOENT|Missing script|command not found|Cannot find package|is not recognized as an internal or external command|Could not resolve/i;
+
+function verificationFailureSignature(output: string): Set<string> {
+    const signature = new Set<string>();
+    for (const match of output.match(TEST_FILE_PATTERN) ?? []) {
+        signature.add(match.replace(/^\.\//, ''));
+    }
+    for (const match of output.matchAll(FAILING_TEST_NAME_PATTERN)) {
+        const name = match[1].trim();
+        if (name) {
+            signature.add(name);
+        }
+    }
+    return signature;
+}
+
+/**
+ * Whether the pre-turn run failed the same way as the task's run. `same`: it names one of the failing tests (or
+ * test files) the task's failure names, and is not a setup failure of the throwaway checkout. Anything else keeps
+ * the turn responsible (the fix loop runs as before): `setup` when the baseline could not even prepare, `different`
+ * when it fails elsewhere or passes, `unknown` when the task's failure names no test to compare.
+ */
+export function classifyBaselineVerificationFailure(
+    taskFailure: QaapGenericCommandResult,
+    baseline: QaapGenericCommandResult,
+): 'same' | 'different' | 'setup' | 'unknown' {
+    if (baseline.timedOut) {
+        return 'unknown';
+    }
+    if (baseline.exitCode === 0) {
+        return 'different';
+    }
+    const baselineOutput = `${baseline.stdout}\n${baseline.stderr}`;
+    if (BASELINE_SETUP_FAILURE_PATTERN.test(baselineOutput)) {
+        return 'setup';
+    }
+    const taskSignature = verificationFailureSignature(`${taskFailure.stdout}\n${taskFailure.stderr}`);
+    if (taskSignature.size === 0) {
+        return 'unknown';
+    }
+    const baselineSignature = verificationFailureSignature(baselineOutput);
+    return [...taskSignature].some(entry => baselineSignature.has(entry)) ? 'same' : 'different';
 }
 
 export async function verifySuccessfulAgentTask(
@@ -1005,8 +1059,9 @@ export async function verifySuccessfulAgentTask(
             const baseline = remaining > 0
                 ? await deps.runVerificationScriptOnBaseline(task, verifyEnv, failedScriptName, remaining)
                 : undefined;
-            if (baseline === 'failed') {
+            if (baseline && classifyBaselineVerificationFailure(failed.result, baseline) === 'same') {
                 preexistingScripts.set(failedScriptName, failed);
+                deps.onPreexistingVerification?.(task, failed.command);
                 continue;
             }
         }

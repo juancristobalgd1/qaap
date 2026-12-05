@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import type { QaapWorktreeChange } from '../common/qaap-verification-scope';
 import {
+    classifyBaselineVerificationFailure,
     isVerificationDependencyInput,
     verifySuccessfulAgentTask,
     type VerifySuccessfulAgentTaskDeps,
@@ -35,7 +36,7 @@ describe('qaap agent task verification against the pre-turn commit', () => {
     function harness(options: {
         scripts?: readonly string[];
         failing?: readonly string[];
-        baseline?: 'failed' | 'passed' | undefined;
+        baseline?: 'failed' | 'passed' | 'setup' | 'other-test' | undefined;
         changed?: readonly string[];
         task?: Partial<QaapAgentTask>;
     } = {}): { runs: string[][]; fixTurns: string[]; baselineRuns: string[]; deps: VerifySuccessfulAgentTaskDeps; task: QaapAgentTask } {
@@ -66,7 +67,13 @@ describe('qaap agent task verification against the pre-turn commit', () => {
             revertWorktreeChanges: () => [],
             runVerificationScriptOnBaseline: async (_task, _env, script) => {
                 baselineRuns.push(script);
-                return options.baseline;
+                switch (options.baseline) {
+                    case 'failed': return RED;
+                    case 'passed': return { exitCode: 0, stdout: 'ok', stderr: '', timedOut: false };
+                    case 'setup': return { exitCode: 1, stdout: '', stderr: "Error: Cannot find module './dist/helper'", timedOut: false };
+                    case 'other-test': return { exitCode: 1, stdout: 'tests/score.test.js: expected 3 to equal 4', stderr: '', timedOut: false };
+                    default: return undefined;
+                }
             },
         };
         return { runs, fixTurns, baselineRuns, deps, task: { ...TASK, ...options.task } };
@@ -98,6 +105,31 @@ describe('qaap agent task verification against the pre-turn commit', () => {
         expect(result?.status).to.equal('failed');
         expect(h.fixTurns.length).to.be.greaterThan(0);
         expect(h.baselineRuns).to.deep.equal(['test']);
+    });
+
+    it('never calls a setup failure of the throwaway checkout pre-existing (ignored build output, fixtures)', async () => {
+        const h = harness({ baseline: 'setup' });
+        const result = await verifySuccessfulAgentTask(h.task, h.deps);
+        expect(result?.status).to.equal('failed');
+        expect(h.fixTurns.length).to.be.greaterThan(0);
+    });
+
+    it('keeps the turn responsible when the baseline fails on a different test', async () => {
+        const h = harness({ baseline: 'other-test' });
+        const result = await verifySuccessfulAgentTask(h.task, h.deps);
+        expect(result?.status).to.equal('failed');
+        expect(h.fixTurns.length).to.be.greaterThan(0);
+    });
+
+    it('classifies a baseline failure only as "same" when it names one of the task\'s failing tests', () => {
+        const task = (stdout: string) => ({ exitCode: 1, stdout, stderr: '', timedOut: false });
+        expect(classifyBaselineVerificationFailure(task('not ok 2 - renders the board'), task('not ok 2 - renders the board'))).to.equal('same');
+        expect(classifyBaselineVerificationFailure(task('FAIL ./tests/board.test.js'), task('FAIL tests/board.test.js'))).to.equal('same');
+        expect(classifyBaselineVerificationFailure(task('● Board › renders'), task('● Score › adds'))).to.equal('different');
+        expect(classifyBaselineVerificationFailure(task('exit 1'), task('exit 1'))).to.equal('unknown');
+        expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), { ...task('tests/a.test.js'), timedOut: true })).to.equal('unknown');
+        expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), task("Error [ERR_MODULE_NOT_FOUND]: tests/a.test.js"))).to.equal('setup');
+        expect(classifyBaselineVerificationFailure(task('tests/a.test.js'), { exitCode: 0, stdout: '', stderr: '', timedOut: false })).to.equal('different');
     });
 
     it('falls back to the fix loop when the baseline cannot tell', async () => {

@@ -195,16 +195,11 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
                 t.id,
                 `\n[qaap] ${command} failed, then passed on an identical rerun: treated as a flaky test, not as a failure of this task.\n`,
             ),
-            runVerificationScriptOnBaseline: async (t, e, script, timeoutMs) => {
-                const verdict = await runVerificationScriptOnBaselineExtracted(ctx, t, e, script, timeoutMs);
-                if (verdict === 'failed') {
-                    ctx.appendAndFireOutput(
-                        t.id,
-                        `\n[qaap] npm run ${script} also fails before this task: reported as pre-existing, not handed to the agent.\n`,
-                    );
-                }
-                return verdict;
-            },
+            runVerificationScriptOnBaseline: (t, e, script, timeoutMs) => runVerificationScriptOnBaselineExtracted(ctx, t, e, script, timeoutMs),
+            onPreexistingVerification: (t, command) => ctx.appendAndFireOutput(
+                t.id,
+                `\n[qaap] ${command} fails the same way before this task: reported as pre-existing, not handed to the agent.\n`,
+            ),
             listWorktreeChanges: t => ctx.listWorktreeChanges(t.cwd),
             listCommittedPathsSinceBaseline: t => ctx.listCommittedPathsSinceBaseline(t),
             changedSensitiveFiles: t => ctx.changedSensitiveFiles(t),
@@ -364,7 +359,7 @@ function shellQuote(value: string): string {
 export async function runVerificationScriptOnBaselineExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask,
         env: NodeJS.ProcessEnv,
         script: string,
-        timeoutMs: number,): Promise<'failed' | 'passed' | undefined> {
+        timeoutMs: number,): Promise<QaapGenericCommandResult | undefined> {
         const base = task.worktreeBaselineHead;
         if (!base || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(base) || !/^[\w:.-]+$/.test(script)) {
             return undefined;
@@ -394,10 +389,7 @@ export async function runVerificationScriptOnBaselineExtracted(ctx: QaapAgentTas
                 header: `\n[qaap] Checking whether this failure was already there before the task: npm run ${script} on ${base.slice(0, 8)}\n`,
                 tailOutput: true,
             });
-            if (result.timedOut) {
-                return undefined;
-            }
-            return result.exitCode === 0 ? 'passed' : 'failed';
+            return result.timedOut ? undefined : result;
         } catch {
             return undefined;
         } finally {
