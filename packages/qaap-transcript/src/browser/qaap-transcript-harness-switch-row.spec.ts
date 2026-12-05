@@ -4,6 +4,8 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import type { QaapAgentMessageDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -89,5 +91,15 @@ describe('qaap-transcript-harness-switch-row', () => {
         const settled = { id: 'c1', messages: [...conv.messages, message('u2', 'user', 'codex'), message('a2', 'agent')] };
         syncTranscriptPendingHarnessSwitchRow(scroller, settled, { agentId: 'codex' });
         expect(scroller.querySelector(`.${TRANSCRIPT_HARNESS_SWITCH_CLASS}`)).to.equal(null); // eslint-disable-line no-null/no-null
+    });
+
+    it('keeps the user bubble under a settled divider on the right (the seam is a column flex box)', () => {
+        // lib/browser/*.spec.js → src/browser/style/*.css
+        const style = (name: string): string => fs.readFileSync(path.resolve(__dirname, '../../src/browser/style', name), 'utf8');
+        const premium = style('qaap-transcript-timeline-premium.css');
+        expect(premium).to.match(/\.theia-mobile-agent-transcript-harness-switch-seam\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/s);
+        expect(premium).to.match(/\.theia-mobile-agent-transcript-harness-switch-seam\s*>\s*\.theia-mobile-agent-transcript-user-wrap\s*\{[^}]*align-self:\s*flex-end/s);
+        const transcript = style('mobile-workbench-transcript.css');
+        expect(transcript).to.include('>.theia-mobile-agent-transcript-harness-switch-seam>.theia-mobile-agent-transcript-user-wrap>.theia-mobile-agent-transcript-msg.theia-mod-user');
     });
 });

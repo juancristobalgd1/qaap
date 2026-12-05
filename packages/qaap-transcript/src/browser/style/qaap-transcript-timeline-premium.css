@@ -1474,9 +1474,21 @@ body.qaap-theme-light .theia-mobile-agent-transcript-context-compaction-line {
 /* ─── Harness switch divider ("⇄ Switched harness · [logo] Claude Code → [logo] Codex") ───
    Settled: glued above the user turn that ran on the new harness. Pending (theia-mod-pending):
    the last transcript row while the composer has another harness selected for the next turn. */
+/*
+ * The seam glues the settled "switched harness" divider on top of the user turn row. It must keep that row's
+ * placement: a plain block stopped the user bubble's `align-self: flex-end` (and the transcript's direct-child
+ * rules) from applying, so the bubble below a divider sat on the left. As a column flex box the wrap is a flex
+ * item again and lines up on the right like every other user row.
+ */
 .theia-mobile-agent-transcript-harness-switch-seam {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   width: 100%;
+}
+
+.theia-mobile-agent-transcript-harness-switch-seam > .theia-mobile-agent-transcript-user-wrap {
+  align-self: flex-end;
 }
 
 .theia-mobile-agent-transcript-harness-switch {
