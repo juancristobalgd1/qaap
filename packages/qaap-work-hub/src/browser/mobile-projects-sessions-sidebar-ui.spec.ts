@@ -370,6 +370,35 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(surfaceProjectId).to.equal('card-proj');
     });
 
+    it('openEmptyMobileChatSheet keeps the docked desktop sidebar as it is, and closes the mobile drawer', async () => {
+        const run = async (desktop: boolean): Promise<number> => {
+            const previous = window.matchMedia;
+            window.matchMedia = ((query: string) => ({ matches: desktop, media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
+            let hides = 0;
+            const host = {
+                sessionsSidebar: { hide: () => { hides++; } },
+                shouldUseAgentsHubLanding: () => true,
+                isProjectDetailView: () => false,
+                visible: false,
+                activateAgentsHubProject: async () => undefined,
+                resetAgentsHubIdleTranscriptShell: () => undefined,
+                projectsService: { getProjectCwd: () => '/tmp/repo' },
+                activeTasks: { getDefaultAgent: () => 'codex' },
+                transcriptStickyComposerUi: { resolvePinnedAgentIdForProject: () => undefined, resetToProjectComposerDefaults: () => undefined },
+                executionSurfaceTabsUi: { setExecutionSurfaceTab: () => undefined },
+                stickyComposerRenderUi: { renderStickyComposer: () => undefined },
+            } as unknown as MobileProjectsSessionsSidebarHost;
+            try {
+                await new MobileProjectsSessionsSidebarUi(host).openEmptyMobileChatSheet({ id: 'p', name: 'P', status: 'idle' } as MobileProjectEntry);
+            } finally {
+                window.matchMedia = previous;
+            }
+            return hides;
+        };
+        expect(await run(true)).to.equal(0);
+        expect(await run(false)).to.equal(1);
+    });
+
     it('openEmptyMobileChatSheet scopes pending transcript sheets to the card project', async () => {
         const cardProject = { id: 'sheet-proj', name: 'Sheet Repo', status: 'idle' } as MobileProjectEntry;
         let opened: { projectId: string; summaryId: string; cwd: string; agentId: string } | undefined;
