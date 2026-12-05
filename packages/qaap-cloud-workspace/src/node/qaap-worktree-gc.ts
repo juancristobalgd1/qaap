@@ -10,7 +10,7 @@ import { promisify } from 'util';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
-import { resolveQaapWorktreesRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { resolveQaapConversationWorktreeRoots } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
@@ -76,53 +76,54 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
         return active;
     }
 
-    /** Overridable in tests. */
-    protected worktreesRoot(): string {
-        return resolveQaapWorktreesRoot();
+    /** The current root and the temp-dir root of worktrees made before the move off the temp dir. Overridable in tests. */
+    protected worktreesRoots(): string[] {
+        return resolveQaapConversationWorktreeRoots();
     }
 
     async sweep(): Promise<void> {
-        const root = this.worktreesRoot();
-        let tenants: string[];
-        try {
-            tenants = await fsp.readdir(root);
-        } catch {
-            return; // no worktrees root yet — nothing to do
-        }
         const maxAge = this.maxAgeMs();
         const now = Date.now();
         let removed = 0;
         let skippedDirty = 0;
-        for (const tenant of tenants) {
-            const tenantDir = path.join(root, tenant);
-            let slugs: string[] = [];
+        for (const root of this.worktreesRoots()) {
+            let tenants: string[];
             try {
-                slugs = (await fsp.stat(tenantDir)).isDirectory() ? await fsp.readdir(tenantDir) : [];
-            } catch { /* raced away */ }
-            for (const slug of slugs) {
-                const dir = path.join(tenantDir, slug);
+                tenants = await fsp.readdir(root);
+            } catch {
+                continue; // no such root (yet): nothing to do there
+            }
+            for (const tenant of tenants) {
+                const tenantDir = path.join(root, tenant);
+                let slugs: string[] = [];
                 try {
-                    const stat = await fsp.stat(dir);
-                    // Snapshot activity per-candidate, not once for the whole sweep: this loop has
-                    // several awaits (lastCommitMs/isDirty) during which a task can be queued onto this
-                    // very worktree. Checking here AND again immediately before collect() closes the
-                    // TOCTOU where the GC would delete a tree that was just assigned to a live agent.
-                    if (!stat.isDirectory() || this.activeCwds().has(path.resolve(dir))) {
-                        continue;
+                    slugs = (await fsp.stat(tenantDir)).isDirectory() ? await fsp.readdir(tenantDir) : [];
+                } catch { /* raced away */ }
+                for (const slug of slugs) {
+                    const dir = path.join(tenantDir, slug);
+                    try {
+                        const stat = await fsp.stat(dir);
+                        // Snapshot activity per-candidate, not once for the whole sweep: this loop has
+                        // several awaits (lastCommitMs/isDirty) during which a task can be queued onto this
+                        // very worktree. Checking here AND again immediately before collect() closes the
+                        // TOCTOU where the GC would delete a tree that was just assigned to a live agent.
+                        if (!stat.isDirectory() || this.activeCwds().has(path.resolve(dir))) {
+                            continue;
+                        }
+                        if (now - stat.mtimeMs < maxAge || now - await this.lastCommitMs(dir) < maxAge) {
+                            continue; // recent activity on either signal keeps it
+                        }
+                        if (await this.isDirty(dir)) {
+                            skippedDirty++;
+                            console.warn(`[qaap-worktree-gc] skipping ${dir}: uncommitted changes (commit or discard them to let GC collect it)`);
+                            continue;
+                        }
+                        if (await this.collect(dir)) {
+                            removed++;
+                        }
+                    } catch (error) {
+                        console.warn(`[qaap-worktree-gc] could not evaluate ${dir}: ${error instanceof Error ? error.message : String(error)}`);
                     }
-                    if (now - stat.mtimeMs < maxAge || now - await this.lastCommitMs(dir) < maxAge) {
-                        continue; // recent activity on either signal keeps it
-                    }
-                    if (await this.isDirty(dir)) {
-                        skippedDirty++;
-                        console.warn(`[qaap-worktree-gc] skipping ${dir}: uncommitted changes (commit or discard them to let GC collect it)`);
-                        continue;
-                    }
-                    if (await this.collect(dir)) {
-                        removed++;
-                    }
-                } catch (error) {
-                    console.warn(`[qaap-worktree-gc] could not evaluate ${dir}: ${error instanceof Error ? error.message : String(error)}`);
                 }
             }
         }

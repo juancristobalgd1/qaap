@@ -183,6 +183,9 @@ describe('QaapRemoteSshEgressWriter', function (): void {
         expect(read('alice', 'ssh-hosts.txt')).to.equal('.invalid\nthree.example.com\n');
         const leftovers = fs.readdirSync(allowlist.directoryFor('alice')).filter(name => name.endsWith('.tmp'));
         expect(leftovers).to.deep.equal([]);
+        if (process.platform === 'win32') {
+            return; // Windows has no POSIX group/other bits: every file reports 0o666.
+        }
         for (const name of fs.readdirSync(allowlist.directoryFor('alice'))) {
             const mode = fs.statSync(path.join(allowlist.directoryFor('alice'), name)).mode & 0o777;
             // World-readable (Squid runs as `proxy`), writable by the control plane only.
