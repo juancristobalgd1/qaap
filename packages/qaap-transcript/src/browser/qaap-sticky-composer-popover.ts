@@ -333,7 +333,13 @@ export function mountStickyComposerSheetPopover(
  * against an already-shrunk layout viewport.
  */
 export function positionStickyComposerBottomSheet(sheet: HTMLElement): void {
-    const viewport = window.visualViewport;
+    // The window of the sheet's own document, never the global: a positioning frame can still fire after the sheet
+    // left the page (or, in tests, after the DOM globals were torn down), and reading a missing `window` threw there.
+    const view = sheet.ownerDocument?.defaultView;
+    if (!view || !sheet.isConnected) {
+        return;
+    }
+    const viewport = view.visualViewport;
     if (!viewport) {
         clearStickyComposerBottomSheetViewportStyles(sheet);
         return;
