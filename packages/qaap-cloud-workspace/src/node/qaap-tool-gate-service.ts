@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { isQaapDelegationToolAutoAllowed } from '../common/qaap-agent-delegation-protocol';
+import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import * as fs from 'fs';
@@ -325,6 +326,10 @@ export class QaapToolGateService {
         // Preview tools of the task's own server never need approval (decision D1), read-only turns included: the
         // backend lets those only read the preview (D7) and answers process changes with a clear refusal.
         if (!forceAsk && isQaapAgentPreviewToolCall(req.rawToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).
+        if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapAgentAutomationsToolCall(req.rawToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // The user's MCP tools of the task's own server: the gateway endpoint that runs the call makes the one decision

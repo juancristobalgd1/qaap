@@ -412,4 +412,43 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(text('.qaap-work-hub-automations-empty-text')).to.deep.equal(['Scheduled tasks could not be loaded: Not signed in']);
         expect(text('.qaap-work-hub-automations-card .qaap-work-hub-automations-button')).to.deep.equal(['Retry']);
     });
+
+    it('renders a split button group with chevron-down dropdown offering Create from the chat', async () => {
+        const prompts: string[] = [];
+        client.routines = [makeRoutine({ id: 'r1' })];
+        page.dispose();
+        page = new QaapWorkHubAutomationsPage({
+            resolveHost: () => host,
+            listProjects: () => [{ label: 'acme/api', cwd: '/workspace/repos/users/me/acme/api' }],
+            currentProjectCwd: () => '/workspace/repos/users/me/acme/api',
+            client,
+            createFromChat: prompt => { prompts.push(prompt); },
+        });
+        page.show();
+        await flush();
+
+        const group = page.node.querySelector<HTMLElement>('.qaap-work-hub-automations-created-head .qaap-work-hub-automations-button-group')!;
+        expect(group).to.not.equal(null);
+        const toggle = group.querySelector<HTMLButtonElement>('.qaap-work-hub-automations-button-toggle')!;
+        expect(toggle.querySelector('.codicon-chevron-down')).to.not.equal(null);
+        const dropdown = group.querySelector<HTMLElement>('.qaap-work-hub-automations-dropdown')!;
+        expect(dropdown.hidden).to.equal(true);
+
+        // Open and dismiss with Escape without closing Automations.
+        toggle.click();
+        expect(dropdown.hidden).to.equal(false);
+        expect(toggle.getAttribute('aria-expanded')).to.equal('true');
+        const view = page.node.ownerDocument.defaultView!;
+        view.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        expect(dropdown.hidden).to.equal(true);
+        expect(page.isVisible()).to.equal(true);
+
+        // Open and pick "Create from the chat": hides Automations and forwards the prompt.
+        toggle.click();
+        const item = dropdown.querySelector<HTMLButtonElement>('[data-action="create-from-chat"]')!;
+        expect(item.textContent).to.equal('Create from the chat');
+        item.click();
+        expect(page.isVisible()).to.equal(false);
+        expect(prompts).to.deep.equal(['Create a scheduled task for this project: ']);
+    });
 });

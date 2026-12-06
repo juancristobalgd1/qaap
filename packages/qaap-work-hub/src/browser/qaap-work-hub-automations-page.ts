@@ -59,6 +59,8 @@ export interface QaapWorkHubAutomationsPageOptions {
     listModels?(): Promise<readonly QaapWorkHubSideChatModelOption[]>;
     /** Opens the harness sign-in the composer opens for the same agent. */
     startSignIn?(agentId: string): void;
+    /** Closes Automations and opens a new chat prefilled to create a scheduled task with an agent. */
+    createFromChat?(initialPrompt: string): void | Promise<void>;
 }
 
 /** Fields of the scheduled task editor. */
@@ -133,6 +135,7 @@ export class QaapWorkHubAutomationsPage {
     protected pickerDetach: (() => void) | undefined;
     protected pickerQuery = '';
     protected pickerRail: string | undefined;
+    protected createMenuClose: (() => void) | undefined;
     protected loadToken = 0;
 
     constructor(protected readonly options: QaapWorkHubAutomationsPageOptions) {
@@ -195,6 +198,7 @@ export class QaapWorkHubAutomationsPage {
             return;
         }
         this.visible = false;
+        this.closeCreateMenu();
         this.closePicker();
         this.node.hidden = true;
         this.setHostClasses(false);
@@ -264,6 +268,7 @@ export class QaapWorkHubAutomationsPage {
     }
 
     protected render(): void {
+        this.closeCreateMenu();
         this.renderHeaderCrumbs();
         this.inner.replaceChildren();
         this.node.classList.toggle('theia-mod-editor', this.view === 'editor');
@@ -374,8 +379,8 @@ export class QaapWorkHubAutomationsPage {
             const message = document.createElement('p');
             message.className = 'qaap-work-hub-automations-empty-text';
             message.textContent = nls.localize('qaap/automations/empty', 'No scheduled tasks yet.');
-            card.append(message, this.createButton(
-                nls.localize('qaap/automations/create', 'Create scheduled task'), 'primary', () => this.openEditor(this.blankDraft())
+            card.append(message, this.createNewTaskControl(
+                nls.localize('qaap/automations/create', 'Create scheduled task'), 'primary',
             ));
             return card;
         }
@@ -386,8 +391,8 @@ export class QaapWorkHubAutomationsPage {
         const heading = document.createElement('h2');
         heading.className = 'qaap-work-hub-automations-section-heading';
         heading.textContent = nls.localize('qaap/automations/createdTasks', 'Created tasks');
-        head.append(heading, this.createButton(
-            nls.localize('qaap/automations/new', 'New scheduled task'), 'secondary', () => this.openEditor(this.blankDraft()), 'codicon-add'
+        head.append(heading, this.createNewTaskControl(
+            nls.localize('qaap/automations/new', 'New scheduled task'), 'secondary', 'codicon-add',
         ));
         const filters = document.createElement('div');
         filters.className = 'qaap-work-hub-automations-filters';
@@ -1202,6 +1207,113 @@ export class QaapWorkHubAutomationsPage {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Button (or split button group with chevron-down dropdown when {@link QaapWorkHubAutomationsPageOptions.createFromChat}
+     * is provided) for creating a scheduled task either in the editor or from chat.
+     */
+    protected createNewTaskControl(label: string, kind: 'primary' | 'secondary', iconClass?: string): HTMLElement {
+        const primary = this.createButton(label, kind, () => this.openEditor(this.blankDraft()), iconClass);
+        const createFromChat = this.options.createFromChat;
+        if (!createFromChat) {
+            return primary;
+        }
+        const group = document.createElement('div');
+        group.className = `qaap-work-hub-automations-button-group theia-mod-${kind}`;
+
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = `qaap-work-hub-automations-button-toggle theia-mod-${kind}`;
+        const moreLabel = nls.localize('qaap/automations/moreCreateOptions', 'More options');
+        toggle.title = moreLabel;
+        toggle.setAttribute('aria-label', moreLabel);
+        toggle.setAttribute('aria-haspopup', 'menu');
+        toggle.setAttribute('aria-expanded', 'false');
+        const chevron = document.createElement('span');
+        chevron.className = 'codicon codicon-chevron-down';
+        chevron.setAttribute('aria-hidden', 'true');
+        toggle.append(chevron);
+
+        const dropdown = document.createElement('div');
+        dropdown.className = 'qaap-work-hub-automations-dropdown';
+        dropdown.setAttribute('role', 'menu');
+        dropdown.hidden = true;
+
+        const fromChatItem = document.createElement('button');
+        fromChatItem.type = 'button';
+        fromChatItem.className = 'qaap-work-hub-automations-dropdown-item';
+        fromChatItem.setAttribute('role', 'menuitem');
+        fromChatItem.dataset.action = 'create-from-chat';
+        const chatIcon = document.createElement('span');
+        chatIcon.className = 'codicon codicon-comment-discussion';
+        chatIcon.setAttribute('aria-hidden', 'true');
+        fromChatItem.append(
+            chatIcon,
+            document.createTextNode(nls.localize('qaap/automations/createFromChat', 'Create from the chat')),
+        );
+        dropdown.append(fromChatItem);
+
+        const doc = this.node.ownerDocument;
+        const win = doc.defaultView;
+        const close = (): void => {
+            if (dropdown.hidden) {
+                return;
+            }
+            dropdown.hidden = true;
+            toggle.classList.remove('theia-mod-open');
+            toggle.setAttribute('aria-expanded', 'false');
+            doc.removeEventListener('pointerdown', onDocumentPointerDown, true);
+            win?.removeEventListener('keydown', onEscape, true);
+            if (this.createMenuClose === close) {
+                this.createMenuClose = undefined;
+            }
+        };
+        const onDocumentPointerDown = (event: Event): void => {
+            const target = event.target;
+            if (target instanceof Node && group.contains(target)) {
+                return;
+            }
+            close();
+        };
+        const onEscape = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape' && !dropdown.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+                toggle.focus();
+            }
+        };
+        toggle.addEventListener('click', () => {
+            if (!dropdown.hidden) {
+                close();
+                return;
+            }
+            this.closeCreateMenu();
+            dropdown.hidden = false;
+            toggle.classList.add('theia-mod-open');
+            toggle.setAttribute('aria-expanded', 'true');
+            doc.addEventListener('pointerdown', onDocumentPointerDown, true);
+            win?.addEventListener('keydown', onEscape, true);
+            this.createMenuClose = close;
+        });
+        fromChatItem.addEventListener('click', () => {
+            close();
+            const prompt = nls.localize(
+                'qaap/automations/createFromChatPrompt',
+                'Create a scheduled task for this project: ',
+            );
+            this.hide();
+            void createFromChat(prompt);
+        });
+
+        group.append(primary, toggle, dropdown);
+        return group;
+    }
+
+    protected closeCreateMenu(): void {
+        this.createMenuClose?.();
+        this.createMenuClose = undefined;
+    }
 
     protected createButton(label: string, kind: 'primary' | 'secondary', onClick?: () => void, iconClass?: string): HTMLButtonElement {
         const button = document.createElement('button');

@@ -133,6 +133,7 @@ import { QaapPushOutbox } from './qaap-push-outbox';
 import { QaapPushOutboxEndpoint } from './qaap-push-outbox-endpoint';
 import { QaapPushDrainer } from './qaap-push-drainer';
 import { QaapWorkHubRoutineEndpoint } from './qaap-work-hub-routine-endpoint';
+import { QaapAgentAutomationsEndpoint } from './qaap-agent-automations-endpoint';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
 import { QaapWorkHubRoutineScheduler } from './qaap-work-hub-routine-scheduler';
 import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
@@ -543,6 +544,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineScheduler);
     bind(QaapWorkHubRoutineEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineEndpoint);
+    bind(QaapAgentAutomationsEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentAutomationsEndpoint);
     bind(QaapResearchStore).toSelf().inSingletonScope();
     bind(QaapResearchRunner).toSelf().inSingletonScope();
     // Eagerly instantiated (via the BackendApplicationContribution provider) so its @postConstruct

@@ -1776,12 +1776,42 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                 // The composer's harness/model catalog (Settings → Harness applies) and its sign-in dialog.
                 listModels: () => this.executionSurfaceTabsUi.listComposerPickerModels(this.resolveWorkHubSessionsSidebarProject()),
                 startSignIn: agentId => this.executionSurfaceTabsUi.startWorkHubAuxSideChatSignIn(agentId),
+                createFromChat: initialPrompt => this.openAutomationsChatDraft(initialPrompt),
                 currentProjectCwd: () => this.resolveWorkHubSessionsSidebarProject()?.uri?.path.toString(),
                 onDidChangeVisibility: visible => MobileWorkHubSessionsSidebar.setAutomationsActiveIn(this.node.ownerDocument, visible),
             });
         }
         this.closePullRequestDetail();
         this.automationsPage.show();
+    }
+
+    /** Closes Automations, opens a fresh chat on the active project, and prefills the composer to create a scheduled task. */
+    protected async openAutomationsChatDraft(initialPrompt: string): Promise<void> {
+        this.closeAutomationsPage();
+        this.closePullRequestDetail();
+        await this.sessionsSidebarUi.onWorkHubSessionsSidebarNewChat();
+        this.stickyComposerDraft = initialPrompt;
+        this.transcriptOverlayHost.transcriptComposerDraft = initialPrompt;
+        const applyDraft = (): boolean => {
+            const transcriptHost = this.transcriptOverlayHost.transcriptComposerHost;
+            const host = transcriptHost?.isConnected ? transcriptHost : this.stickyComposerHost;
+            const input = host?.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input');
+            if (!input) {
+                return false;
+            }
+            input.value = initialPrompt;
+            input.focus();
+            const end = input.value.length;
+            input.setSelectionRange(end, end);
+            input.dispatchEvent(new window.Event('input', { bubbles: true }));
+            return true;
+        };
+        if (!applyDraft()) {
+            this.stickyComposerRenderUi.renderStickyComposer();
+            window.requestAnimationFrame(() => {
+                applyDraft();
+            });
+        }
     }
 
     closeAutomationsPage(): void {

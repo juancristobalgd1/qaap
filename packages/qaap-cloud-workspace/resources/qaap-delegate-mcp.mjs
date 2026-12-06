@@ -70,6 +70,18 @@ export const PREVIEW_TOOLS = Object.freeze({
     'preview_restart': 'restart',
     'preview_snapshot': 'snapshot',
 });
+/** HTTP base path of the agent automations API (QAAP_AGENT_AUTOMATIONS_API_PATH). Same token header as delegation. */
+export const AUTOMATIONS_API_PATH = '/qaap/api/agent-automations';
+/** Route per automations operation (QAAP_AGENT_AUTOMATIONS_ROUTES). */
+export const AUTOMATIONS_ROUTES = Object.freeze({
+    create: '/create',
+    list: '/list',
+});
+/** MCP tool name → automations operation (QAAP_AGENT_AUTOMATIONS_TOOLS). */
+export const AUTOMATIONS_TOOLS = Object.freeze({
+    'qaaq_create_scheduled_task': 'create',
+    'qaaq_list_scheduled_tasks': 'list',
+});
 /** HTTP base path of the user MCP tools API (QAAP_AGENT_USER_MCP_API_PATH). Same token header as delegation. */
 export const USER_MCP_API_PATH = '/qaap/api/agent-mcp/user';
 /** Route per user MCP operation (QAAP_AGENT_USER_MCP_ROUTES): `tools` is a GET, `call` a POST. */
@@ -374,6 +386,77 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
     },
 ]);
 
+const AUTOMATIONS_TOOL_DEFINITIONS = Object.freeze([
+    {
+        name: 'qaaq_create_scheduled_task',
+        description: [
+            'Create a scheduled task (Automation) for the current project in Qaap Automations. Use it when the user asks',
+            'to schedule a recurring or one-shot task. Make sure the title, self-contained instructions (`prompt`), and',
+            'schedule (`cronExpression` + IANA `timezone`, or `intervalHours`, or `trigger: "manual"`) match what the user',
+            'wants before calling it. The task is saved immediately and appears in Automations.',
+        ].join(' '),
+        inputSchema: {
+            type: 'object',
+            properties: {
+                title: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 120,
+                    description: 'Short, clear name for the scheduled task shown in Automations.',
+                },
+                prompt: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 20000,
+                    description: 'Complete, self-contained instructions the agent will follow on every run.',
+                },
+                trigger: {
+                    type: 'string',
+                    enum: ['cron', 'interval', 'manual'],
+                    description: 'Schedule type: "cron" (default when cronExpression is set), "interval" (every N hours), or "manual".',
+                },
+                cronExpression: {
+                    type: 'string',
+                    description: 'Standard 5-field cron expression (minute hour day-of-month month day-of-week), e.g. "0 9 * * 1-5" for weekdays at 09:00.',
+                },
+                timezone: {
+                    type: 'string',
+                    description: 'IANA timezone for cron evaluation, e.g. "Europe/Madrid" or "America/New_York". Defaults to "UTC".',
+                },
+                intervalHours: {
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 168,
+                    description: 'Run interval in hours (1–168) when trigger is "interval".',
+                },
+                oneShot: {
+                    type: 'boolean',
+                    description: 'If true, disable the task automatically after its first scheduled run (default false).',
+                },
+                enabled: {
+                    type: 'boolean',
+                    description: 'Whether the schedule starts active (default true).',
+                },
+                autoApprove: {
+                    type: 'boolean',
+                    description: 'Whether scheduled runs may make changes without asking (default true). Set false to ask before changes.',
+                },
+            },
+            required: ['title', 'prompt'],
+            additionalProperties: false,
+        },
+    },
+    {
+        name: 'qaaq_list_scheduled_tasks',
+        description: 'List the user\'s existing scheduled tasks (Automations) to check schedules or avoid creating duplicates.',
+        inputSchema: {
+            type: 'object',
+            properties: {},
+            additionalProperties: false,
+        },
+    },
+]);
+
 // ---------------------------------------------------------------------------------------------
 // Pure helpers
 // ---------------------------------------------------------------------------------------------
@@ -438,7 +521,7 @@ function readDelegationConfig(env) {
 /** Toolsets this process lists, from TOOLSETS_ENV; unknown names are ignored, absent means `delegate`. */
 export function readToolsets(env) {
     const raw = typeof env[TOOLSETS_ENV] === 'string' ? env[TOOLSETS_ENV] : '';
-    const names = raw.split(',').map(name => name.trim()).filter(name => name === 'delegate' || name === 'preview' || name === 'user');
+    const names = raw.split(',').map(name => name.trim()).filter(name => name === 'delegate' || name === 'preview' || name === 'user' || name === 'automations');
     return new Set(raw.trim() ? names : ['delegate']);
 }
 
@@ -491,6 +574,7 @@ export function createQaapDelegateServer(options = {}) {
     const listedTools = [
         ...(toolsets.has('delegate') ? TOOL_DEFINITIONS : []),
         ...(toolsets.has('preview') ? PREVIEW_TOOL_DEFINITIONS : []),
+        ...(toolsets.has('automations') ? AUTOMATIONS_TOOL_DEFINITIONS : []),
     ];
     /** In-flight tools/call requests by JSON-RPC id, so notifications/cancelled can abort them. */
     const inFlight = new Map();
@@ -616,19 +700,22 @@ export function createQaapDelegateServer(options = {}) {
         }
         const isDelegation = toolsets.has('delegate') && Object.hasOwn(DELEGATION_TOOLS, name);
         const isPreview = toolsets.has('preview') && Object.hasOwn(PREVIEW_TOOLS, name);
-        if (!isDelegation && !isPreview) {
+        const isAutomations = toolsets.has('automations') && Object.hasOwn(AUTOMATIONS_TOOLS, name);
+        if (!isDelegation && !isPreview && !isAutomations) {
             return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
         }
-        const operation = isDelegation ? DELEGATION_TOOLS[name] : PREVIEW_TOOLS[name];
+        const operation = isDelegation ? DELEGATION_TOOLS[name] : isPreview ? PREVIEW_TOOLS[name] : AUTOMATIONS_TOOLS[name];
         const config = readDelegationConfig(env);
         if (!config) {
-            const what = isDelegation ? 'delegation' : 'the preview tools';
+            const what = isDelegation ? 'delegation' : isPreview ? 'the preview tools' : 'the automations tools';
             return toolError(`${name} is unavailable: ${what} ${isDelegation ? 'is' : 'are'} not configured for this session (${DELEGATION_URL_ENV} or ${DELEGATION_TOKEN_ENV} is missing or invalid).`);
         }
         const args = isPlainObject(params.arguments) ? params.arguments : {};
         const url = isDelegation
             ? `${config.base}${DELEGATION_API_PATH}${DELEGATION_ROUTES[operation]}`
-            : `${config.base}${PREVIEW_API_PATH}${PREVIEW_ROUTES[operation]}`;
+            : isPreview
+                ? `${config.base}${PREVIEW_API_PATH}${PREVIEW_ROUTES[operation]}`
+                : `${config.base}${AUTOMATIONS_API_PATH}${AUTOMATIONS_ROUTES[operation]}`;
         const controller = new AbortController();
         const entry = { controller, clientCancelled: false };
         const key = requestKey(id);

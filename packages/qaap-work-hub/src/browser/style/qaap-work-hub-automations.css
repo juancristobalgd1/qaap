@@ -306,6 +306,109 @@
   font-size: 14px;
 }
 
+/* Split button group (+ New scheduled task | chevron-down) with dropdown menu. */
+.qaap-work-hub-automations-button-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  border-radius: 9px;
+}
+
+.qaap-work-hub-automations-button-group > .qaap-work-hub-automations-button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+
+.qaap-work-hub-automations-button-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0 9px 9px 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations-button-toggle .codicon {
+  font-size: 14px;
+}
+
+.qaap-work-hub-automations-button-toggle.theia-mod-secondary {
+  border-color: color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  border-left-color: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  background: transparent;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-button-toggle.theia-mod-secondary:hover:not(:disabled),
+.qaap-work-hub-automations-button-toggle.theia-mod-secondary:focus-visible,
+.qaap-work-hub-automations-button-toggle.theia-mod-secondary.theia-mod-open {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.qaap-work-hub-automations-button-toggle.theia-mod-primary {
+  border-left-color: color-mix(in srgb, var(--theia-editor-background) 20%, transparent);
+  background: var(--theia-foreground);
+  color: var(--theia-editor-background);
+}
+
+.qaap-work-hub-automations-button-toggle.theia-mod-primary:hover:not(:disabled),
+.qaap-work-hub-automations-button-toggle.theia-mod-primary:focus-visible,
+.qaap-work-hub-automations-button-toggle.theia-mod-primary.theia-mod-open {
+  background: color-mix(in srgb, var(--theia-foreground) 86%, var(--theia-editor-background));
+}
+
+.qaap-work-hub-automations-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--theia-editor-background) 94%, var(--theia-foreground) 6%);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+}
+
+.qaap-work-hub-automations-dropdown[hidden] {
+  display: none;
+}
+
+.qaap-work-hub-automations-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations-dropdown-item .codicon {
+  font-size: 14px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-automations-dropdown-item:hover,
+.qaap-work-hub-automations-dropdown-item:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
 /* ---- templates ---- */
 
 .qaap-work-hub-automations-section-heading {

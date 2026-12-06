@@ -101,6 +101,16 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `automations` toolset (attended human chat turns only). Not user-facing, so not localized.
+ */
+export const QAAP_AGENT_AUTOMATIONS_GUIDANCE = [
+    'You can create and list Qaap scheduled tasks (Automations) for this project with qaaq_create_scheduled_task and qaaq_list_scheduled_tasks.',
+    'When the user asks to create or schedule a recurring or one-shot task, clarify any missing details (what the task should do and when it should run),',
+    'then call qaaq_create_scheduled_task with a clear title, self-contained instructions (`prompt`), and a 5-field cronExpression + IANA timezone (or intervalHours).',
+    'Created tasks are saved immediately in Automations.',
+].join(' ');
+
+/**
  * The system-prompt guidance for the toolsets a turn gets. `userMcpGuidance` is the turn's own text for the `user`
  * toolset (it names the connected servers and the ones that are down, so it cannot be a constant).
  */
@@ -108,6 +118,7 @@ export function buildQaapAgentMcpGuidance(toolsets: readonly QaapAgentMcpToolset
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
         ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE] : []),
+        ...(toolsets.includes('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
 }
