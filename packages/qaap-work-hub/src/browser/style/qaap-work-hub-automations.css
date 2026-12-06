@@ -594,10 +594,20 @@
 }
 
 /* Harness and model: the composer's agent pill, at the right end of the instructions bar. */
-.qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-model {
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-model {
   max-width: 50%;
   min-width: 0;
   margin-left: auto;
+  /* Flat like the other pickers of this bar: no fill, no border; a light tint on hover. */
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-model:hover,
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-model:focus-visible,
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-model[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
 }
 
 /* The composer's model picker popover, mounted on document.body while open (placed above the pill). */
