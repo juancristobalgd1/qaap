@@ -1,5 +1,23 @@
 # Handoff
 
+## 2026-12-06 — Tareas desde issues de GitHub en producción (rama `feat/enable-github-external-tasks`, PR #678)
+
+**Estado encontrado**
+- El flag ya estaba encendido en producción desde antes de noviembre: `QAAP_EXTERNAL_TASKS_GITHUB=1`, allowlist `juancristobalgd1/*` y un secreto global en `/opt/qaap/.env`. Solo había un webhook por repo, en `juancristobalgd1/pisder` (URL de sslip), sin entregas.
+- E2E local `scripts/qaap-external-task-e2e.mjs` 19/19 sin cambios.
+
+**Hecho**
+- GitHub App privada «Qaaq Tasks», creada por el usuario. Permisos: Issues de solo lectura. Eventos: Issues e Issue comment. Instalada solo en el repo privado de pruebas `juancristobalgd1/qaaq-tasks-sandbox` (etiqueta `qaap` creada). El secreto vive solo en la App y en los `.env` del VPS.
+- Staging puesto a la par con producción: imagen `35fad9585` con el mismo digest y `QAAP_PR_AUTOFIX=1`. En `/opt/qaap-staging/staging.env` hay copia `.bak-external-tasks-202612061514` y se añadieron el secreto de la App, el flag, la allowlist del sandbox y los límites 5/h, 2 activas y 10/h por repo. **El workflow de staging reescribe `staging.env`**: hay que volver a añadirlas tras cada despliegue de staging.
+- Bug encontrado en staging con un issue real: el intake usaba la primera sesión guardada del requester, que tenía un token revocado (7 sesiones en staging y 27 en producción), y respondía `Bad credentials`. Arreglado en #678: sesiones de la más reciente a la más antigua y paso a la siguiente tras un 401 (hasta 3). `findAccessTokenForLogin` también usa la más reciente.
+- Doc: la App como vía recomendada, la receta de staging y la nota de push por tenant corregida.
+
+**Pendiente**
+- E2E en staging con la imagen de #678 (`#1` del sandbox), fusionar con el CI en verde y desplegar.
+- Producción: cambiar la URL del webhook de la App a `https://qaaq.dev/qaap/api/github/webhook`. Copiar `.env` y poner `QAAP_GITHUB_WEBHOOK_SECRET` = el de la App. Añadir los límites. Reiniciar con el script seguro. Instalar la App en los repos que se quieran.
+- Decidir si se borra el webhook antiguo de `pisder`: deja de validar en cuanto cambia el secreto.
+- La opción «Start tasks from GitHub issues» solo está en el menú «⋯» de la tarjeta en la barra lateral, y al usuario le costó encontrarla. Además, la lista de opt-in se carga una sola vez por página. Mejora posible: mostrarla también en el selector de proyecto.
+
 ## 2026-12-06 — Autofix del PR en bucle (rama `feat/task-pr-autofix`)
 
 **Hecho** (detrás de `QAAP_PR_AUTOFIX`, apagado por defecto; diseño en `doc/qaap-pr-autofix.md`)
