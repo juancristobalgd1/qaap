@@ -245,7 +245,7 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(text('.qaap-work-hub-automations-error')).to.deep.equal(['Give the task a name and instructions.']);
     });
 
-    it('shows created tasks as cards; the editor runs, pauses and deletes them, deleting only after confirmation', async () => {
+    it('shows created tasks as cards; the editor pauses and deletes them, deleting only after confirmation', async () => {
         client.routines = [makeRoutine({ runCount: 3, lastRunAt: 5, lastRunState: 'completed' })];
         page.show();
         await flush();
@@ -256,10 +256,7 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(text('.qaap-work-hub-automations-title')).to.deep.equal(['Edit scheduled task']);
         const action = (icon: string): HTMLButtonElement => page.node.querySelector<HTMLButtonElement>(`.qaap-work-hub-automations-editor-actions .${icon}`)!;
 
-        action('codicon-play').click();
-        await flush();
-        expect(client.ran).to.deep.equal(['r1']);
-        expect(action('codicon-play').disabled).to.equal(true);
+        expect(page.node.querySelector('.qaap-work-hub-automations-editor-actions .codicon-play')).to.equal(null);
 
         action('codicon-debug-pause').click();
         await flush();

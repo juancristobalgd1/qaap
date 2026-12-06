@@ -574,13 +574,6 @@ export class QaapWorkHubAutomationsPage {
             : nls.localize('qaap/automations/lastRun', 'Last run {0}', when);
     }
 
-    protected async runRoutine(routine: QaapWorkHubRoutine): Promise<void> {
-        await this.withBusy(routine.id, async () => {
-            const updated = await this.client.run(routine.id);
-            this.replaceRoutine(updated);
-        });
-    }
-
     protected async setRoutineEnabled(routine: QaapWorkHubRoutine, enabled: boolean): Promise<void> {
         await this.withBusy(routine.id, async () => {
             const updated = await this.client.update(routine.id, { enabled });
@@ -739,11 +732,6 @@ export class QaapWorkHubAutomationsPage {
         const stored = draft.id ? this.routines.find(entry => entry.id === draft.id) : undefined;
         if (stored) {
             const busy = this.busyIds.has(stored.id);
-            const run = this.createIconButton('codicon-play', nls.localize('qaap/automations/runNow', 'Run now'), () => {
-                this.draft = readDraft();
-                void this.runRoutine(stored);
-            });
-            run.disabled = busy || stored.lastRunState === 'running';
             const pause = this.createIconButton(
                 stored.enabled ? 'codicon-debug-pause' : 'codicon-debug-start',
                 stored.enabled ? nls.localize('qaap/automations/pauseTask', 'Pause') : nls.localize('qaap/automations/resumeTask', 'Resume'),
@@ -759,7 +747,7 @@ export class QaapWorkHubAutomationsPage {
                 void this.deleteRoutine(stored);
             });
             remove.disabled = busy;
-            actions.append(run, pause, remove);
+            actions.append(pause, remove);
         }
         actions.append(submit);
         toolbar.append(tabs, actions);
