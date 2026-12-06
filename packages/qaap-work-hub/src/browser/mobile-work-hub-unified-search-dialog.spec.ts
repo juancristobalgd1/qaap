@@ -15,6 +15,11 @@ disableImportJSDOM();
 
 describe('MobileWorkHubUnifiedSearchDialog', () => {
 
+    // Self-contained: the dialog needs a DOM, and running this file alone must not rely on another spec's jsdom.
+    let disableJSDOM: (() => void) | undefined;
+    before(() => { disableJSDOM = enableJSDOM(); });
+    after(() => disableJSDOM?.());
+
     const registry = { commands: [], recent: [], isVisible: () => true } as unknown as CommandRegistry;
 
     function create(initialTab?: 'chats' | 'commands'): MobileWorkHubUnifiedSearchDialog {
@@ -32,6 +37,15 @@ describe('MobileWorkHubUnifiedSearchDialog', () => {
         const dialog = create();
         expect(selectedTabs(dialog)).to.deep.equal(['Chats']);
         expect(dialog.node.querySelector('input')?.placeholder).to.equal('Search chats');
+    });
+
+    it('shows an icon on each tab: a chat bubble on Chats and the command key on Commands', () => {
+        const dialog = create();
+        const tabs = Array.from(dialog.node.querySelectorAll<HTMLElement>('[role="tab"]'));
+        expect(tabs.map(tab => tab.textContent)).to.deep.equal(['Chats', 'Commands']);
+        for (const tab of tabs) {
+            expect(tab.querySelector('svg.theia-mobile-work-hub-unified-search-tab-icon')?.getAttribute('aria-hidden')).to.equal('true');
+        }
     });
 
     it('respects the Commands initial tab', () => {

@@ -5,6 +5,7 @@
 
 import type { Command, CommandRegistry } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';
+import { createLucideCommandIcon, createLucideMessageCircleIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
@@ -179,7 +180,11 @@ export class MobileWorkHubUnifiedSearchDialog {
         button.className = 'theia-mobile-work-hub-unified-search-tab';
         button.setAttribute('role', 'tab');
         button.setAttribute('aria-selected', String(this.activeTab === tab));
-        button.textContent = label;
+        const icon = tab === 'chats' ? createLucideMessageCircleIcon() : createLucideCommandIcon();
+        icon.classList.add('theia-mobile-work-hub-unified-search-tab-icon');
+        const text = document.createElement('span');
+        text.textContent = label;
+        button.append(icon, text);
         button.addEventListener('click', () => {
             this.activeTab = tab;
             this.syncActiveTabChrome();
