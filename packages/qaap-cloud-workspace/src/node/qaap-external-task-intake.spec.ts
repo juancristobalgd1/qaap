@@ -34,6 +34,8 @@ describe('QaapExternalTaskIntake', () => {
     const envKeys = ['QAAP_EXTERNAL_TASKS_REPO_ALLOWLIST', 'QAAP_EXTERNAL_TASKS_MAX_PER_HOUR', 'QAAP_EXTERNAL_TASKS_MAX_PER_REPO_HOUR'];
     let verifyCalls: number;
     let verifyResult: any;
+    let verifiedTokens: string[];
+    let sessions: { accessToken: string; user: { provider: string; login: string } }[];
     let launched: QaapExternalTaskIntakeRequest[];
     let intake: QaapExternalTaskIntake;
     let originalInfo: typeof console.info;
@@ -47,11 +49,21 @@ describe('QaapExternalTaskIntake', () => {
         console.info = () => undefined;
         verifyCalls = 0;
         verifyResult = { ok: true };
+        verifiedTokens = [];
+        sessions = [{ accessToken: 'tok', user: { provider: 'github', login: 'Alice' } }];
         launched = [];
         intake = new QaapExternalTaskIntake();
         const fields = intake as any;
-        fields.sessions = { listSessions: () => [{ accessToken: 'tok', user: { provider: 'github', login: 'Alice' } }] };
-        fields.github = { verify: async () => { verifyCalls++; return verifyResult; } };
+        fields.sessions = {
+            listSessionsForLogin: (login: string) => sessions.filter(session => session.user.login.toLowerCase() === login.toLowerCase()),
+        };
+        fields.github = {
+            verify: async (_event: QaapExternalTaskTriggerEvent, token: string) => {
+                verifyCalls++;
+                verifiedTokens.push(token);
+                return typeof verifyResult === 'function' ? verifyResult(token) : verifyResult;
+            },
+        };
         fields.launcher = { launch: async (request: QaapExternalTaskIntakeRequest) => { launched.push(request); return { status: 'started', conversationId: 'c1' }; } };
         fields.pullRequests = { isTestMode: () => false, resolveOwnerToken: () => undefined };
         fields.docker = undefined;
@@ -113,6 +125,30 @@ describe('QaapExternalTaskIntake', () => {
         if (launched[0].kind === 'refused') {
             expect(launched[0].reason).to.equal('untrusted-author');
         }
+    });
+
+    it('falls through to an older session when GitHub rejects the newest token', async () => {
+        sessions = [
+            { accessToken: 'revoked', user: { provider: 'github', login: 'Alice' } },
+            { accessToken: 'live', user: { provider: 'github', login: 'Alice' } },
+        ];
+        verifyResult = (token: string) => token === 'live' ? { ok: true } : { ok: false, reason: 'failed', detail: 'Bad credentials', credentialRejected: true };
+        const outcome = await intake.accept(event());
+        expect(outcome).to.contain('dispatched');
+        expect(verifiedTokens).to.deep.equal(['revoked', 'live']);
+        expect(launched).to.have.length(1);
+    });
+
+    it('tries at most three sessions and stops at a refusal that is not about the token', async () => {
+        sessions = ['a', 'b', 'c', 'd'].map(accessToken => ({ accessToken, user: { provider: 'github', login: 'Alice' } }));
+        verifyResult = { ok: false, reason: 'failed', detail: 'Bad credentials', credentialRejected: true };
+        await intake.accept(event({ deliveryId: 'x' }));
+        expect(verifiedTokens).to.deep.equal(['a', 'b', 'c']);
+        verifiedTokens = [];
+        verifyResult = { ok: false, reason: 'not-confirmed' };
+        await intake.accept(event({ deliveryId: 'y' }));
+        expect(verifiedTokens).to.deep.equal(['a']);
+        expect(launched).to.have.length(0);
     });
 
     it('stays silent when GitHub did not confirm the request', async () => {

@@ -14,7 +14,13 @@ import type {
 /** The outcome of confirming a trigger against the source's own API with the requester's credentials. */
 export type QaapExternalTaskVerification =
     | { readonly ok: true }
-    | { readonly ok: false; readonly reason: QaapExternalTaskRefusal; readonly detail?: string };
+    | {
+        readonly ok: false;
+        readonly reason: QaapExternalTaskRefusal;
+        readonly detail?: string;
+        /** The source refused the credential itself (revoked or expired token): another session of the requester may work. */
+        readonly credentialRejected?: boolean;
+    };
 
 export const QaapExternalTaskSource = Symbol('QaapExternalTaskSource');
 

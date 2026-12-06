@@ -98,6 +98,9 @@ export class QaapGithubExternalTaskSource implements QaapExternalTaskSource {
             }
             return { ok: true };
         } catch (error) {
+            if (error instanceof GithubApiError && error.status === 401) {
+                return { ok: false, reason: 'failed', detail: error.message, credentialRejected: true };
+            }
             if (error instanceof GithubApiError && (error.status === 403 || error.status === 404) && !error.rateLimited) {
                 return { ok: false, reason: 'not-confirmed', detail: `GitHub ${error.status}` };
             }

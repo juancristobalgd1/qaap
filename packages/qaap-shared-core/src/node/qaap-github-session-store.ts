@@ -189,13 +189,50 @@ export class QaapGithubSessionStore {
      * `undefined` when that user has no live session. Never hand the result to an agent process.
      */
     findAccessTokenForLogin(login: string | undefined): string | undefined {
+        return this.listSessionsForLogin(login)[0]?.accessToken;
+    }
+
+    /**
+     * The GitHub sessions of `login` that carry a token, most recently written first, one per access token.
+     * A user signs in from many browsers and GitHub keeps only the newest tokens of a user per OAuth app,
+     * revoking older ones, so the first stored session is often dead: request-less work starts from the newest.
+     */
+    listSessionsForLogin(login: string | undefined): QaapGithubStoredSession[] {
         const wanted = login?.trim().toLowerCase();
         if (!wanted) {
-            return undefined;
+            return [];
         }
-        const session = this.listSessions().find(candidate => candidate.user.provider === 'github'
-            && candidate.user.login.toLowerCase() === wanted && !!candidate.accessToken);
-        return session?.accessToken;
+        this.syncSessionsFromStore();
+        const candidates: Array<{ session: QaapGithubStoredSession; writtenAt: number }> = [];
+        for (const [id, session] of this.sessions) {
+            if (session.user.provider === 'github' && session.user.login.toLowerCase() === wanted && !!session.accessToken
+                && this.betaAccess.allows(session.user.login)) {
+                candidates.push({ session, writtenAt: this.sessionWrittenAt(id) });
+            }
+        }
+        candidates.sort((left, right) => right.writtenAt > left.writtenAt ? 1 : right.writtenAt < left.writtenAt ? -1 : 0);
+        const tokens = new Set<string>();
+        const sessions: QaapGithubStoredSession[] = [];
+        for (const { session } of candidates) {
+            if (!tokens.has(session.accessToken)) {
+                tokens.add(session.accessToken);
+                sessions.push(session);
+            }
+        }
+        return sessions;
+    }
+
+    /** When a session row was last written; a session not yet persisted is the newest. */
+    protected sessionWrittenAt(sessionId: string): number {
+        const key = `session:${sessionId}`;
+        if (this.dirtyKeys.has(key)) {
+            return Number.POSITIVE_INFINITY;
+        }
+        try {
+            return this.getSqliteStore().getUpdatedAt(key) ?? 0;
+        } catch {
+            return 0;
+        }
     }
 
     deleteSession(sessionId: string | undefined): void {

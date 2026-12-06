@@ -49,6 +49,14 @@ const HOUR_MS = 60 * 60 * 1000;
 const DELIVERY_CACHE_SIZE = 5000;
 /** Refusals the requester can act on; the others (possibly forged, transient) are only logged. */
 const TOLD_REFUSALS: ReadonlySet<QaapExternalTaskRefusal> = new Set(['no-push-permission', 'untrusted-author', 'issue-edited']);
+/** Sessions of one requester tried when GitHub rejects a token, newest first. */
+const MAX_SESSIONS_TRIED = 3;
+
+interface QaapExternalTaskRequester {
+    readonly login: string;
+    readonly token: string;
+    readonly session?: QaapGithubStoredSession;
+}
 
 /**
  * Control-plane side of external tasks (doc/qaap-external-task-inputs.md): receives every verified GitHub
@@ -99,18 +107,28 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
         if (!this.rememberDelivery(event.deliveryId, now)) {
             return this.log(label, 'duplicate');
         }
-        const requester = this.resolveRequester(event.requester);
-        if (!requester) {
+        const candidates = this.resolveRequesters(event.requester);
+        if (!candidates.length) {
             // Not a Qaap user (or no live session): stay silent, the webhook is not an oracle.
             return this.log(label, 'ignored: not a Qaap user');
         }
         if (!isExternalTaskRepositoryAllowed(event.owner, event.repo)) {
             return this.log(label, 'ignored: repository not in QAAP_EXTERNAL_TASKS_REPO_ALLOWLIST');
         }
-        if (!this.withinRateLimits(requester.login, `${event.owner}/${event.repo}`, now)) {
+        if (!this.withinRateLimits(candidates[0].login, `${event.owner}/${event.repo}`, now)) {
             return this.log(label, 'ignored: rate limited');
         }
-        const verified = await this.github.verify(event, requester.token);
+        // Newest session first; a revoked token (GitHub keeps only a user's newest tokens per app) falls through
+        // to the next session, so the hand-off below carries a token that GitHub just accepted.
+        let requester = candidates[0];
+        let verified = await this.github.verify(event, requester.token);
+        for (const next of candidates.slice(1, MAX_SESSIONS_TRIED)) {
+            if (verified.ok || !verified.credentialRejected) {
+                break;
+            }
+            requester = next;
+            verified = await this.github.verify(event, requester.token);
+        }
         if (!verified.ok) {
             if (TOLD_REFUSALS.has(verified.reason)) {
                 await this.dispatch(requester, { kind: 'refused', requester: requester.login, event, reason: verified.reason });
@@ -140,17 +158,17 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
         return true;
     }
 
-    /** The requester's login (as Qaap knows it), token and session, or `undefined` for anyone without a live session. */
-    protected resolveRequester(login: string): { login: string; token: string; session?: QaapGithubStoredSession } | undefined {
+    /**
+     * The requester's login (as Qaap knows it), token and session for each of their sessions, newest first;
+     * empty for anyone without a session.
+     */
+    protected resolveRequesters(login: string): QaapExternalTaskRequester[] {
         if (this.pullRequests.isTestMode()) {
             // Local e2e only (skip-auth, local, never hosted): the single local user with the test token.
             const token = this.pullRequests.resolveOwnerToken(QAAP_SKIP_AUTH_USER_LOGIN);
-            return token && login.toLowerCase() === QAAP_SKIP_AUTH_USER_LOGIN ? { login: QAAP_SKIP_AUTH_USER_LOGIN, token } : undefined;
+            return token && login.toLowerCase() === QAAP_SKIP_AUTH_USER_LOGIN ? [{ login: QAAP_SKIP_AUTH_USER_LOGIN, token }] : [];
         }
-        const wanted = login.toLowerCase();
-        const session = this.sessions.listSessions().find(candidate => candidate.user.provider === 'github'
-            && candidate.user.login.toLowerCase() === wanted && !!candidate.accessToken);
-        return session ? { login: session.user.login, token: session.accessToken, session } : undefined;
+        return this.sessions.listSessionsForLogin(login).map(session => ({ login: session.user.login, token: session.accessToken, session }));
     }
 
     /**
@@ -176,7 +194,7 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
     }
 
     /** In-process in a shared backend; otherwise a signed call to the requester's tenant backend. */
-    protected async dispatch(requester: { login: string; token: string; session?: QaapGithubStoredSession }, request: QaapExternalTaskIntakeRequest): Promise<string> {
+    protected async dispatch(requester: QaapExternalTaskRequester, request: QaapExternalTaskIntakeRequest): Promise<string> {
         if (!this.docker?.isBackendPerTenantEnabled()) {
             return (await this.launcher.launch(request)).status;
         }
