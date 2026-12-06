@@ -77,9 +77,9 @@ describe('header IDE/Agents switch CSS', () => {
         expect(headerTabsCss).to.match(/\.qaap-work-hub-conversation-tab:only-child \.qaap-work-hub-conversation-tab-close\s*\{[^}]*display:\s*none/s);
     });
 
-    it('drops the bottom border of the project picker popover header', () => {
+    it('drops the bottom border of the project, branch and Run in popover headers', () => {
         expect(workHubCss).to.match(
-            /\.qaap-sticky-composer-sheet-popover\.theia-mod-project-sheet \.theia-mobile-sticky-composer-sheet-header\s*\{[^}]*border-bottom:\s*none/s,
+            /\.qaap-sticky-composer-sheet-popover\.theia-mod-project-sheet \.theia-mobile-sticky-composer-sheet-header,\s*\.qaap-sticky-composer-sheet-popover\.theia-mod-branch-sheet \.theia-mobile-sticky-composer-sheet-header\s*\{[^}]*border-bottom:\s*none/s,
         );
     });
 
