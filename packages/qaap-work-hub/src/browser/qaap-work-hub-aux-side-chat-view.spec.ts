@@ -260,7 +260,7 @@ describe('qaap-work-hub-aux-side-chat-view', () => {
         expect(h.calls.remove).to.deep.equal([]);
     });
 
-    it('shows the parent context line and the working status while the agent runs', async () => {
+    it('shows the parent context line and no "Working…" status line while the agent runs', async () => {
         const h = harness();
         expect(q(h.view, '.qaap-work-hub-aux-side-chat-context').textContent).to.contain('Fix login');
         await sendText(h.view, 'Run it');
@@ -268,8 +268,10 @@ describe('qaap-work-hub-aux-side-chat-view', () => {
             { id: 'u1', role: 'user', content: 'Run it', createdAt: 1 },
             { id: 'a1', role: 'agent', content: 'Running', createdAt: 2, runActive: true },
         ] as unknown as QaapAgentConversationDTO['messages'], 'streaming'));
-        await waitFor(() => q(h.view, '.qaap-work-hub-aux-side-chat-status').textContent !== '');
-        expect(q(h.view, '.qaap-work-hub-aux-side-chat-status').textContent).to.contain('Working');
+        await waitFor(() => !!h.view.element.querySelector('.is-agent'));
+        const status = q(h.view, '.qaap-work-hub-aux-side-chat-status') as HTMLElement;
+        expect(status.textContent).to.equal('');
+        expect(status.hidden).to.equal(true);
     });
 
     it('counts the tool calls of a turn on the "Used N tools" line', async () => {

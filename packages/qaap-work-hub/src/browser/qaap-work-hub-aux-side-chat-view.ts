@@ -679,7 +679,7 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     apply(conversation: QaapAgentConversationDTO): void {
         const follow = this.isNearBottom();
         if (this.applyWithTranscriptRenderer(conversation)) {
-            this.setWorkingStatus(conversation);
+            this.clearStatusOnApply();
             this.renderEmpty();
             if (follow) {
                 this.followBottom();
@@ -707,17 +707,19 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
                 this.rows.delete(key);
             }
         }
-        this.setWorkingStatus(conversation);
+        this.clearStatusOnApply();
         this.renderEmpty();
         if (follow) {
             this.followBottom();
         }
     }
 
-    protected setWorkingStatus(conversation: QaapAgentConversationDTO): void {
-        const working = conversation.status === 'streaming'
-            || conversation.messages.some(message => message.role === 'agent' && message.runActive === true);
-        this.setStatus(working ? nls.localize('qaap/workHubAuxPanel/sideChatWorking', 'Working…') : '');
+    /**
+     * A fresh read of the conversation clears the status line. The transcript already shows the run (its live
+     * activity row), so the line never says "Working…": it only carries messages such as upload or send errors.
+     */
+    protected clearStatusOnApply(): void {
+        this.setStatus('');
     }
 
     /**
