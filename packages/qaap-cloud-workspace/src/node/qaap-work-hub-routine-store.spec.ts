@@ -53,4 +53,69 @@ describe('QaapWorkHubRoutineStore load', () => {
         expect(store.get(ROUTINE.id)?.lastRunState).to.equal('completed');
         expect(replace).to.have.length(0);
     });
+
+    it('drops the untouched demo routines earlier builds seeded, and keeps them once used or edited', () => {
+        const seed = { ...ROUTINE, id: 'seed', title: 'Weekly drift check', enabled: false, lastRunState: undefined, lastRunTaskId: undefined };
+        const { store, replace } = storeWith([
+            seed,
+            { ...seed, id: 'seed-run', lastRunAt: 5 },
+            { ...seed, id: 'seed-edited', updatedAt: 9 },
+            { ...ROUTINE, id: 'mine', title: 'Weekly drift check', enabled: true, lastRunState: 'completed' },
+        ]);
+        (store as unknown as { loadFromDisk(): void }).loadFromDisk();
+
+        expect(store.list().map(routine => routine.id).sort()).to.deep.equal(['mine', 'seed-edited', 'seed-run']);
+        expect(replace).to.have.length(1);
+    });
+
+    it('starts the schedule of a routine stored without one from the load, so it does not fire a missed slot', () => {
+        const { store } = storeWith([{ ...ROUTINE, lastRunState: 'completed' }]);
+        const before = Date.now();
+        (store as unknown as { loadFromDisk(): void }).loadFromDisk();
+        expect(store.get(ROUTINE.id)?.scheduledFrom).to.be.at.least(before);
+    });
+});
+
+describe('QaapWorkHubRoutineStore schedule anchor', () => {
+    function emptyStore(): QaapWorkHubRoutineStore {
+        const store = Object.create(QaapWorkHubRoutineStore.prototype) as QaapWorkHubRoutineStore;
+        Object.assign(store, {
+            routines: new Map<string, QaapWorkHubRoutine>(),
+            sqliteStore: { replace: () => undefined },
+            onDidChangeEmitter: { fire: () => undefined },
+        });
+        return store;
+    }
+
+    it('anchors a new routine at creation and restarts the anchor on resume or a schedule change only', async () => {
+        const store = emptyStore();
+        const created = store.create({ title: 'T', prompt: 'P', cwd: '/repo', trigger: 'cron', cronExpression: '0 9 * * 1-5', enabled: false });
+        expect(created.scheduledFrom).to.equal(created.createdAt);
+        const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
+
+        await tick();
+        const renamed = store.update(created.id, { title: 'Renamed' })!;
+        expect(renamed.scheduledFrom).to.equal(created.scheduledFrom);
+
+        await tick();
+        const resumed = store.update(created.id, { enabled: true })!;
+        expect(resumed.scheduledFrom).to.be.greaterThan(created.scheduledFrom!);
+
+        await tick();
+        const paused = store.update(created.id, { enabled: false })!;
+        expect(paused.scheduledFrom).to.equal(resumed.scheduledFrom);
+
+        await tick();
+        const rescheduled = store.update(created.id, { cronExpression: '0 10 * * *' })!;
+        expect(rescheduled.scheduledFrom).to.be.greaterThan(resumed.scheduledFrom!);
+    });
+
+    it('counts every started run', () => {
+        const store = emptyStore();
+        const created = store.create({ title: 'T', prompt: 'P', cwd: '/repo' });
+        expect(created.runCount).to.equal(undefined);
+        store.markRunStarted(created.id, 'task-1');
+        store.markRunStarted(created.id, 'task-2');
+        expect(store.get(created.id)?.runCount).to.equal(2);
+    });
 });

@@ -538,6 +538,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapWorkHubRoutineStore).toSelf().inSingletonScope();
     bind(QaapWorkHubRoutineRunner).toSelf().inSingletonScope();
     bind(QaapWorkHubRoutineScheduler).toSelf().inSingletonScope();
+    // Eagerly instantiated (via the BackendApplicationContribution provider): its @postConstruct starts the minute
+    // tick that fires due routines. Nothing else injects it, so without this scheduled automations never ran.
+    bind(BackendApplicationContribution).toService(QaapWorkHubRoutineScheduler);
     bind(QaapWorkHubRoutineEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineEndpoint);
     bind(QaapResearchStore).toSelf().inSingletonScope();

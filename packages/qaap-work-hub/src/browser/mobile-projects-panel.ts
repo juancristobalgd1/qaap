@@ -108,6 +108,7 @@ import { MobileProjectsPullRequestsSidebarUi, type MobileProjectsPullRequestsSid
 import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
 import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs, type QaapConversationTabsAction } from './qaap-work-hub-conversation-tabs';
+import { QaapWorkHubAutomationsPage, type QaapWorkHubAutomationsProject } from './qaap-work-hub-automations-page';
 import {
     MobileProjectsProjectRowsUi,
     MOBILE_PROJECTS_CONVERSATIONS_COLLAPSED_LIMIT,
@@ -322,7 +323,7 @@ import {
 } from './mobile-projects-panel-init';
 import type { MobileViewToggleId } from '@theia/qaap-shared-core/lib/common/qaap-mobile-work-surface-preference';
 import { ensurePullRequestsSurfaceCss } from './ensure-pull-requests-surface-css';
-import { QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND } from '../common/qaap-work-hub-command-palette';
+import { QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND, QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND } from '../common/qaap-work-hub-command-palette';
 
 export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** Max conversation rows per repo card before "More" expands the list. */
@@ -444,6 +445,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public agentsHubLegacyInbox = false;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public sessionsSidebar: MobileWorkHubSessionsSidebar | undefined;
+    protected automationsPage: QaapWorkHubAutomationsPage | undefined;
     /** Project session groups expanded in the sessions sidebar accordion. */
     protected readonly sessionsSidebarExpandedProjectIds = new Set<string>();
     /** Per-project visible session count in the sidebar (undefined → default collapsed limit). */
@@ -1014,6 +1016,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     dispose(): void {
+        this.automationsPage?.dispose();
+        this.automationsPage = undefined;
         this.shellSnapshotWriter.dispose();
         this.disabledHarnessesSubscription?.dispose();
         this.disabledHarnessesSubscription = undefined;
@@ -1513,6 +1517,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     protected async onWorkHubSessionsSidebarNewChat(): Promise<void> {
+        this.closeAutomationsPage();
         this.closePullRequestDetail();
         await this.sessionsSidebarUi.onWorkHubSessionsSidebarNewChat();
     }
@@ -1749,7 +1754,58 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public async openConversationSummary(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO,): Promise<void> {
+        this.closeAutomationsPage();
         return openConversationSummaryExtracted(this, project, summary);
+    }
+
+    /** Shows Automations (scheduled tasks) in the center column, over the chat. */
+    openAutomationsPage(): void {
+        if (this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS)) {
+            // The shared sessions sidebar can belong to the chat view's panel (the IDE side chat): Automations always
+            // opens in the Work Hub's own center column, which the command resolves.
+            void this.commands.executeCommand(QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND);
+            return;
+        }
+        if (!this.automationsPage) {
+            this.automationsPage = new QaapWorkHubAutomationsPage({
+                resolveHost: () => this.isVisible()
+                    ? this.node.querySelector<HTMLElement>(':scope > .theia-mobile-projects-scroll') ?? undefined
+                    : undefined,
+                resolveHeaderTabsSlot: () => this.headerConversationTabsHost,
+                listProjects: () => this.automationsProjects(),
+                currentProjectCwd: () => this.resolveWorkHubSessionsSidebarProject()?.uri?.path.toString(),
+                onDidChangeVisibility: visible => MobileWorkHubSessionsSidebar.setAutomationsActiveIn(this.node.ownerDocument, visible),
+            });
+        }
+        this.closePullRequestDetail();
+        this.automationsPage.show();
+    }
+
+    closeAutomationsPage(): void {
+        QaapWorkHubAutomationsPage.hideAll();
+    }
+
+    isAutomationsPageVisible(): boolean {
+        return this.automationsPage?.isVisible() === true;
+    }
+
+    /** Projects an automation can run in: one per repository (task worktrees belong to their source project). */
+    protected automationsProjects(): QaapWorkHubAutomationsProject[] {
+        const seen = new Set<string>();
+        const projects: QaapWorkHubAutomationsProject[] = [];
+        for (const project of this.projects) {
+            const cwd = project.uri?.path.toString();
+            if (!cwd || project.worktreeSourceCwd) {
+                continue;
+            }
+            const key = cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+            projects.push({ label: project.github?.fullName ?? project.name, cwd });
+        }
+        return projects;
     }
 
     protected async onTogglePin(project: MobileProjectEntry): Promise<void> {

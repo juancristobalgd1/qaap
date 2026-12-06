@@ -46,7 +46,14 @@ export interface QaapWorkHubRoutine {
     readonly autoApprove?: boolean;
     readonly createdAt: number;
     readonly updatedAt: number;
+    /**
+     * When the current schedule started counting: set on create, when the routine is resumed, and when its schedule
+     * changes. Slots before it never run, so a new or resumed routine waits for its next slot instead of firing at once.
+     */
+    readonly scheduledFrom?: number;
     readonly lastRunAt?: number;
+    /** Runs started since run counting existed (manual and scheduled). Absent on routines stored before it. */
+    readonly runCount?: number;
     readonly lastRunTaskId?: string;
     /** Set when {@link runMode} is `continue` — reused on the next scheduled run. */
     readonly lastRunConversationId?: string;
@@ -107,16 +114,18 @@ export function routineIsDue(routine: QaapWorkHubRoutine, now = Date.now()): boo
     if (routine.lastRunState === 'running') {
         return false;
     }
+    // The later of the last run and the moment the schedule started counting.
+    const anchors = [routine.lastRunAt, routine.scheduledFrom].filter((value): value is number => value !== undefined);
+    const since = anchors.length > 0 ? Math.max(...anchors) : undefined;
     if (routine.trigger === 'interval') {
-        const last = routine.lastRunAt ?? 0;
         const intervalMs = normalizeRoutineIntervalHours(routine.intervalHours) * 60 * 60 * 1000;
-        return now - last >= intervalMs;
+        return now - (since ?? 0) >= intervalMs;
     }
     if (routine.trigger === 'cron') {
         return cronSlotIsDue(
             normalizeRoutineCronExpression(routine.cronExpression),
             normalizeRoutineTimezone(routine.timezone),
-            routine.lastRunAt,
+            since,
             now,
         );
     }

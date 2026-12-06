@@ -1,0 +1,965 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { nls } from '@theia/core/lib/common/nls';
+import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
+import {
+    createLucideActivityIcon,
+    createLucideFileTextIcon,
+    createLucideListIcon,
+    createLucideTargetIcon,
+} from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
+import type { QaapWorkHubRoutine } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-routine';
+import {
+    automationScheduleFromCron,
+    automationScheduleToCron,
+    automationWeekdayLabel,
+    describeAutomationSchedule,
+    describeRoutineSchedule,
+    formatAutomationTime,
+    nextRoutineRunAt,
+    QAAP_AUTOMATION_DEFAULT_SCHEDULE,
+    qaapAutomationTemplates,
+    type QaapAutomationFrequency,
+    type QaapAutomationSchedule,
+    type QaapAutomationTemplate,
+    type QaapAutomationTemplateIcon,
+} from '../common/qaap-work-hub-automations';
+import { QaapWorkHubAutomationsClient } from './qaap-work-hub-automations-client';
+
+/** A project an automation can run in. */
+export interface QaapWorkHubAutomationsProject {
+    readonly label: string;
+    readonly cwd: string;
+}
+
+export interface QaapWorkHubAutomationsPageOptions {
+    /** The Work Hub's center column (where the chat shows); the page covers it while open. */
+    resolveHost(): HTMLElement | undefined;
+    /** The conversation tabs' slot in the Work Hub header: the breadcrumb takes its place while the page is open. */
+    resolveHeaderTabsSlot?(): HTMLElement | undefined;
+    listProjects(): readonly QaapWorkHubAutomationsProject[];
+    currentProjectCwd(): string | undefined;
+    onDidChangeVisibility?(visible: boolean): void;
+    client?: QaapWorkHubAutomationsClient;
+    confirm?(title: string, message: string, ok: string): Promise<boolean>;
+    timezone?(): string;
+}
+
+/** Fields of the scheduled task editor. */
+interface AutomationDraft {
+    readonly id?: string;
+    readonly title: string;
+    readonly prompt: string;
+    readonly cwd: string;
+    readonly schedule: QaapAutomationSchedule | undefined;
+    /** Kept when the routine uses a schedule the editor cannot show (a custom cron or an interval). */
+    readonly customSchedule?: Pick<QaapWorkHubRoutine, 'trigger' | 'cronExpression' | 'intervalHours' | 'oneShot'>;
+    /** Run without permission prompts (the routines default) or ask before changes. */
+    readonly autoApprove: boolean;
+    /** The stored routine being edited, for its History tab. */
+    readonly routine?: QaapWorkHubRoutine;
+}
+
+export const QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS = 'theia-mod-has-work-hub-automations';
+/** On the Work Hub root while Automations is open: the chat composer steps aside (the tab bar stays). */
+export const QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS = 'theia-mod-work-hub-automations-active';
+const CUSTOM_FREQUENCY = 'custom';
+
+/**
+ * Automations: recurring agent tasks (Work Hub routines) shown in the Work Hub's center column. It lists the scheduled
+ * tasks with their schedule and last run, offers templates, and edits a task in place (name, instructions, project,
+ * schedule). Runs go through the routines API, whose backend scheduler starts each one on its project.
+ */
+export class QaapWorkHubAutomationsPage {
+
+    /** Live pages: either Work Hub panel (main or IDE side chat) may receive "a chat was opened" and must close it. */
+    protected static readonly instances = new Set<QaapWorkHubAutomationsPage>();
+
+    /** Hides every open Automations page (a chat, a new task, Settings or Pull requests took the center column). */
+    static hideAll(): void {
+        for (const page of QaapWorkHubAutomationsPage.instances) {
+            page.hide();
+        }
+    }
+
+    readonly node: HTMLElement;
+    /** Breadcrumb shown in the Work Hub header, where the conversation tabs are, while the page is open. */
+    readonly headerCrumbs: HTMLElement;
+    protected readonly inner: HTMLElement;
+    protected readonly client: QaapWorkHubAutomationsClient;
+    protected visible = false;
+    protected view: 'overview' | 'editor' = 'overview';
+    protected loadState: 'loading' | 'ready' | 'error' = 'loading';
+    protected loadError = '';
+    protected routines: QaapWorkHubRoutine[] = [];
+    protected agentConfigured = true;
+    protected busyIds = new Set<string>();
+    protected draft: AutomationDraft | undefined;
+    protected editorError = '';
+    protected saving = false;
+    protected editorTab: 'configuration' | 'history' = 'configuration';
+    protected loadToken = 0;
+
+    constructor(protected readonly options: QaapWorkHubAutomationsPageOptions) {
+        this.client = options.client ?? new QaapWorkHubAutomationsClient();
+        this.node = document.createElement('section');
+        this.node.className = 'qaap-work-hub-automations';
+        this.node.setAttribute('aria-label', nls.localize('qaap/automations/title', 'Automations'));
+        this.node.hidden = true;
+        this.node.addEventListener('keydown', this.onKeyDown);
+        this.inner = document.createElement('div');
+        this.inner.className = 'qaap-work-hub-automations-inner';
+        this.node.append(this.inner);
+        this.headerCrumbs = document.createElement('nav');
+        this.headerCrumbs.className = 'qaap-work-hub-automations-header-crumbs';
+        this.headerCrumbs.setAttribute('aria-label', nls.localize('qaap/automations/breadcrumb', 'Breadcrumb'));
+        QaapWorkHubAutomationsPage.instances.add(this);
+    }
+
+    isVisible(): boolean {
+        return this.visible;
+    }
+
+    show(): void {
+        const host = this.options.resolveHost();
+        if (!host) {
+            return;
+        }
+        if (this.node.parentElement !== host) {
+            this.setHostClasses(false);
+            host.append(this.node);
+        }
+        this.setHostClasses(true);
+        const slot = this.options.resolveHeaderTabsSlot?.();
+        if (slot && this.headerCrumbs.previousElementSibling !== slot) {
+            slot.after(this.headerCrumbs);
+        }
+        const wasVisible = this.visible;
+        this.visible = true;
+        this.view = 'overview';
+        this.draft = undefined;
+        this.node.hidden = false;
+        this.render();
+        this.node.scrollTop = 0;
+        void this.reload();
+        if (!wasVisible) {
+            this.options.onDidChangeVisibility?.(true);
+        }
+    }
+
+    hide(): void {
+        if (!this.visible) {
+            return;
+        }
+        this.visible = false;
+        this.node.hidden = true;
+        this.setHostClasses(false);
+        this.headerCrumbs.remove();
+        this.view = 'overview';
+        this.draft = undefined;
+        this.options.onDidChangeVisibility?.(false);
+    }
+
+    protected setHostClasses(active: boolean): void {
+        const host = this.node.parentElement;
+        host?.classList.toggle(QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS, active);
+        host?.closest('.theia-mobile-projects')?.classList.toggle(QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS, active);
+    }
+
+    dispose(): void {
+        QaapWorkHubAutomationsPage.instances.delete(this);
+        this.hide();
+        this.node.removeEventListener('keydown', this.onKeyDown);
+        this.node.remove();
+        this.headerCrumbs.remove();
+    }
+
+    /** Reloads the scheduled tasks from the backend and repaints. */
+    async reload(): Promise<void> {
+        const token = ++this.loadToken;
+        if (this.routines.length === 0) {
+            this.loadState = 'loading';
+            this.renderIfOverview();
+        }
+        try {
+            const response = await this.client.list();
+            if (token !== this.loadToken) {
+                return;
+            }
+            this.routines = [...response.routines].sort((a, b) => b.createdAt - a.createdAt);
+            this.agentConfigured = response.agentConfigured;
+            this.loadState = 'ready';
+        } catch (error) {
+            if (token !== this.loadToken) {
+                return;
+            }
+            this.loadState = 'error';
+            this.loadError = error instanceof Error ? error.message : String(error);
+        }
+        this.renderIfOverview();
+    }
+
+    protected readonly onKeyDown = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape' || event.defaultPrevented) {
+            return;
+        }
+        event.stopPropagation();
+        if (this.view === 'editor') {
+            this.closeEditor();
+        } else {
+            this.hide();
+        }
+    };
+
+    protected renderIfOverview(): void {
+        if (this.visible && this.view === 'overview') {
+            this.render();
+        }
+    }
+
+    protected render(): void {
+        this.renderHeaderCrumbs();
+        this.inner.replaceChildren();
+        this.node.classList.toggle('theia-mod-editor', this.view === 'editor');
+        if (this.view === 'editor' && this.draft) {
+            this.renderEditor(this.draft);
+        } else {
+            this.renderOverview();
+        }
+    }
+
+    /** "Automations" on the list; "Automations › New task" (the first part goes back) in the editor. */
+    protected renderHeaderCrumbs(): void {
+        const automationsLabel = nls.localize('qaap/automations/title', 'Automations');
+        this.headerCrumbs.replaceChildren();
+        if (this.view !== 'editor' || !this.draft) {
+            const current = document.createElement('span');
+            current.className = 'qaap-work-hub-automations-crumb-current';
+            current.setAttribute('aria-current', 'page');
+            current.textContent = automationsLabel;
+            this.headerCrumbs.append(current);
+            return;
+        }
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'qaap-work-hub-automations-crumb-link';
+        back.textContent = automationsLabel;
+        back.addEventListener('click', () => this.closeEditor());
+        const separator = document.createElement('span');
+        separator.className = 'qaap-work-hub-automations-crumb-separator codicon codicon-chevron-right';
+        separator.setAttribute('aria-hidden', 'true');
+        const current = document.createElement('span');
+        current.className = 'qaap-work-hub-automations-crumb-current';
+        current.setAttribute('aria-current', 'page');
+        current.textContent = this.draft.id ? this.draft.title : nls.localize('qaap/automations/crumbNew', 'New task');
+        this.headerCrumbs.append(back, separator, current);
+    }
+
+    // ------------------------------------------------------------------ overview
+
+    protected renderOverview(): void {
+        const header = document.createElement('header');
+        header.className = 'qaap-work-hub-automations-header';
+        const titles = document.createElement('div');
+        titles.className = 'qaap-work-hub-automations-titles';
+        const title = document.createElement('h1');
+        title.className = 'qaap-work-hub-automations-title';
+        title.textContent = nls.localize('qaap/automations/title', 'Automations');
+        const subtitle = document.createElement('p');
+        subtitle.className = 'qaap-work-hub-automations-subtitle';
+        subtitle.textContent = nls.localize(
+            'qaap/automations/subtitle',
+            'Schedule recurring tasks that an agent runs on its own, on the project you choose.'
+        );
+        titles.append(title, subtitle);
+        header.append(titles);
+        this.inner.append(header);
+
+        if (this.loadState === 'ready' && !this.agentConfigured) {
+            const notice = document.createElement('div');
+            notice.className = 'qaap-work-hub-automations-notice';
+            notice.setAttribute('role', 'status');
+            notice.textContent = nls.localize(
+                'qaap/automations/noAgent',
+                'No agent is set up yet. Set one up in Settings > Harness so your scheduled tasks can run.'
+            );
+            this.inner.append(notice);
+        }
+
+        this.inner.append(this.renderTaskList());
+        if (this.routines.length > 0) {
+            const divider = document.createElement('hr');
+            divider.className = 'qaap-work-hub-automations-divider';
+            this.inner.append(divider);
+        }
+
+        const templatesHeading = document.createElement('h2');
+        templatesHeading.className = 'qaap-work-hub-automations-section-heading';
+        templatesHeading.textContent = nls.localize('qaap/automations/templates', 'Scheduled task templates');
+        const grid = document.createElement('div');
+        grid.className = 'qaap-work-hub-automations-templates';
+        for (const template of qaapAutomationTemplates()) {
+            grid.append(this.createTemplateCard(template));
+        }
+        this.inner.append(templatesHeading, grid);
+    }
+
+    protected renderTaskList(): HTMLElement {
+        const card = document.createElement('div');
+        card.className = 'qaap-work-hub-automations-card';
+        if (this.loadState === 'loading' && this.routines.length === 0) {
+            card.classList.add('theia-mod-empty');
+            const loading = document.createElement('p');
+            loading.className = 'qaap-work-hub-automations-empty-text';
+            loading.textContent = nls.localize('qaap/automations/loading', 'Loading scheduled tasks…');
+            card.append(loading);
+            return card;
+        }
+        if (this.loadState === 'error' && this.routines.length === 0) {
+            card.classList.add('theia-mod-empty');
+            const message = document.createElement('p');
+            message.className = 'qaap-work-hub-automations-empty-text';
+            message.textContent = nls.localize('qaap/automations/loadFailed', 'Scheduled tasks could not be loaded: {0}', this.loadError);
+            card.append(message, this.createButton(nls.localizeByDefault('Retry'), 'secondary', () => { void this.reload(); }));
+            return card;
+        }
+        if (this.routines.length === 0) {
+            card.classList.add('theia-mod-empty');
+            const message = document.createElement('p');
+            message.className = 'qaap-work-hub-automations-empty-text';
+            message.textContent = nls.localize('qaap/automations/empty', 'No scheduled tasks yet.');
+            card.append(message, this.createButton(
+                nls.localize('qaap/automations/create', 'Create scheduled task'), 'primary', () => this.openEditor(this.blankDraft())
+            ));
+            return card;
+        }
+        const section = document.createElement('section');
+        section.className = 'qaap-work-hub-automations-created';
+        const head = document.createElement('div');
+        head.className = 'qaap-work-hub-automations-created-head';
+        const heading = document.createElement('h2');
+        heading.className = 'qaap-work-hub-automations-section-heading';
+        heading.textContent = nls.localize('qaap/automations/createdTasks', 'Created tasks');
+        head.append(heading, this.createButton(
+            nls.localize('qaap/automations/new', 'New scheduled task'), 'secondary', () => this.openEditor(this.blankDraft()), 'codicon-add'
+        ));
+        const grid = document.createElement('div');
+        grid.className = 'qaap-work-hub-automations-templates qaap-work-hub-automations-tasks';
+        for (const routine of this.routines) {
+            grid.append(this.createTaskCard(routine));
+        }
+        section.append(head, grid);
+        return section;
+    }
+
+    /** A created task: title, instructions, its schedule with the next run, and how often it ran. Opens the editor. */
+    protected createTaskCard(routine: QaapWorkHubRoutine): HTMLButtonElement {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'qaap-work-hub-automations-template qaap-work-hub-automations-task';
+        card.dataset.routineId = routine.id;
+        card.classList.toggle('theia-mod-paused', !routine.enabled);
+        card.title = nls.localizeByDefault('Edit');
+        const title = document.createElement('span');
+        title.className = 'qaap-work-hub-automations-template-title';
+        title.textContent = routine.title;
+        const description = document.createElement('span');
+        description.className = 'qaap-work-hub-automations-template-description';
+        description.textContent = routine.prompt;
+        const chips = document.createElement('span');
+        chips.className = 'qaap-work-hub-automations-task-chips';
+        const schedule = document.createElement('span');
+        schedule.className = 'qaap-work-hub-automations-chip qaap-work-hub-automations-task-schedule';
+        const clock = document.createElement('span');
+        clock.className = 'codicon codicon-clock';
+        clock.setAttribute('aria-hidden', 'true');
+        const scheduleText = document.createElement('span');
+        scheduleText.className = 'qaap-work-hub-automations-chip-text';
+        scheduleText.textContent = this.scheduleChipLabel(routine);
+        schedule.append(clock, scheduleText);
+        schedule.classList.toggle('theia-mod-active', routine.enabled);
+        schedule.title = scheduleText.textContent;
+        const runs = document.createElement('span');
+        runs.className = 'qaap-work-hub-automations-chip qaap-work-hub-automations-task-runs';
+        runs.textContent = this.runsChipLabel(routine);
+        runs.classList.toggle('theia-mod-error', routine.lastRunState === 'failed');
+        chips.append(schedule, runs);
+        card.append(title, description, chips);
+        card.addEventListener('click', () => this.openEditor(this.draftFromRoutine(routine)));
+        return card;
+    }
+
+    protected scheduleChipLabel(routine: QaapWorkHubRoutine): string {
+        const schedule = describeRoutineSchedule(routine);
+        if (routine.lastRunState === 'running') {
+            return nls.localize('qaap/automations/runningChip', '{0} · Running now', schedule);
+        }
+        if (!routine.enabled) {
+            return nls.localize('qaap/automations/pausedChip', 'Paused · {0}', schedule);
+        }
+        const next = nextRoutineRunAt(routine);
+        if (next === undefined) {
+            return schedule;
+        }
+        const when = new Intl.DateTimeFormat(nls.locale ?? undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+            .format(new Date(next));
+        return nls.localize('qaap/automations/nextRun', '{0} · Next {1}', schedule, when);
+    }
+
+    protected runsChipLabel(routine: QaapWorkHubRoutine): string {
+        if (routine.lastRunState === 'failed') {
+            return nls.localize('qaap/automations/lastRunFailedShort', 'Last run failed');
+        }
+        const count = routine.runCount ?? (routine.lastRunAt ? undefined : 0);
+        if (count === undefined) {
+            return this.lastRunLabel(routine);
+        }
+        return count === 1
+            ? nls.localize('qaap/automations/ranOnce', 'Ran once')
+            : nls.localize('qaap/automations/ranTimes', 'Ran {0} times', String(count));
+    }
+
+    protected createTemplateCard(template: QaapAutomationTemplate): HTMLButtonElement {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'qaap-work-hub-automations-template';
+        card.dataset.templateId = template.id;
+        const head = document.createElement('span');
+        head.className = 'qaap-work-hub-automations-template-head';
+        const icon = document.createElement('span');
+        icon.className = 'qaap-work-hub-automations-template-icon';
+        icon.append(this.createTemplateIcon(template.icon));
+        const title = document.createElement('span');
+        title.className = 'qaap-work-hub-automations-template-title';
+        title.textContent = template.title;
+        head.append(icon, title);
+        const description = document.createElement('span');
+        description.className = 'qaap-work-hub-automations-template-description';
+        description.textContent = template.prompt;
+        const schedule = document.createElement('span');
+        schedule.className = 'qaap-work-hub-automations-template-schedule';
+        schedule.textContent = describeRoutineSchedule({ trigger: 'cron', cronExpression: automationScheduleToCron(template.schedule), intervalHours: 24 });
+        card.append(head, description, schedule);
+        card.addEventListener('click', () => this.openEditor({
+            ...this.blankDraft(),
+            title: template.title,
+            prompt: template.prompt,
+            schedule: template.schedule,
+        }));
+        return card;
+    }
+
+    protected createTemplateIcon(icon: QaapAutomationTemplateIcon): SVGSVGElement {
+        switch (icon) {
+            case 'target':
+                return createLucideTargetIcon();
+            case 'activity':
+                return createLucideActivityIcon();
+            case 'file-text':
+                return createLucideFileTextIcon();
+            default:
+                return createLucideListIcon();
+        }
+    }
+
+    protected projectLabel(cwd: string): string {
+        const project = this.options.listProjects().find(entry => normalizeCwd(entry.cwd) === normalizeCwd(cwd));
+        if (project) {
+            return project.label;
+        }
+        const segments = cwd.replace(/[\\/]+$/, '').split(/[\\/]/);
+        return segments[segments.length - 1] ?? cwd;
+    }
+
+    protected lastRunLabel(routine: QaapWorkHubRoutine): string {
+        if (routine.lastRunState === 'running') {
+            return nls.localize('qaap/automations/running', 'Running now');
+        }
+        if (!routine.enabled) {
+            return nls.localize('qaap/automations/paused', 'Paused');
+        }
+        if (!routine.lastRunAt) {
+            return nls.localize('qaap/automations/neverRun', 'Not run yet');
+        }
+        const when = new Date(routine.lastRunAt).toLocaleString(nls.locale ?? undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        return routine.lastRunState === 'failed'
+            ? nls.localize('qaap/automations/lastRunFailed', 'Last run failed {0}', when)
+            : nls.localize('qaap/automations/lastRun', 'Last run {0}', when);
+    }
+
+    protected async runRoutine(routine: QaapWorkHubRoutine): Promise<void> {
+        await this.withBusy(routine.id, async () => {
+            const updated = await this.client.run(routine.id);
+            this.replaceRoutine(updated);
+        });
+    }
+
+    protected async setRoutineEnabled(routine: QaapWorkHubRoutine, enabled: boolean): Promise<void> {
+        await this.withBusy(routine.id, async () => {
+            const updated = await this.client.update(routine.id, { enabled });
+            this.replaceRoutine(updated);
+        });
+    }
+
+    protected async deleteRoutine(routine: QaapWorkHubRoutine): Promise<void> {
+        const confirmed = await this.confirm(
+            nls.localize('qaap/automations/deleteTitle', 'Delete scheduled task'),
+            nls.localize('qaap/automations/deleteMessage', '"{0}" will stop running. This cannot be undone.', routine.title),
+            nls.localizeByDefault('Delete'),
+        );
+        if (!confirmed) {
+            return;
+        }
+        await this.withBusy(routine.id, async () => {
+            await this.client.remove(routine.id);
+            this.routines = this.routines.filter(entry => entry.id !== routine.id);
+            if (this.draft?.id === routine.id) {
+                this.view = 'overview';
+                this.draft = undefined;
+            }
+        });
+    }
+
+    protected async withBusy(id: string, action: () => Promise<void>): Promise<void> {
+        this.busyIds.add(id);
+        this.editorError = '';
+        this.renderIfVisible();
+        try {
+            await action();
+        } catch (error) {
+            this.editorError = error instanceof Error ? error.message : String(error);
+        } finally {
+            this.busyIds.delete(id);
+        }
+        this.renderIfVisible();
+    }
+
+    protected renderIfVisible(): void {
+        if (this.visible) {
+            this.render();
+        }
+    }
+
+    protected replaceRoutine(updated: QaapWorkHubRoutine): void {
+        this.routines = this.routines.map(entry => entry.id === updated.id ? updated : entry);
+    }
+
+    protected async confirm(title: string, message: string, ok: string): Promise<boolean> {
+        if (this.options.confirm) {
+            return this.options.confirm(title, message, ok);
+        }
+        return !!await new ConfirmDialog({ title, msg: message, ok }).open();
+    }
+
+    // ------------------------------------------------------------------ editor
+
+    protected blankDraft(): AutomationDraft {
+        const projects = this.options.listProjects();
+        const current = this.options.currentProjectCwd();
+        const cwd = projects.find(project => normalizeCwd(project.cwd) === normalizeCwd(current ?? ''))?.cwd ?? projects[0]?.cwd ?? '';
+        return { title: '', prompt: '', cwd, schedule: QAAP_AUTOMATION_DEFAULT_SCHEDULE, autoApprove: true };
+    }
+
+    protected draftFromRoutine(routine: QaapWorkHubRoutine): AutomationDraft {
+        const schedule = routine.trigger === 'cron' && !routine.oneShot ? automationScheduleFromCron(routine.cronExpression) : undefined;
+        return {
+            id: routine.id,
+            title: routine.title,
+            prompt: routine.prompt,
+            cwd: routine.cwd,
+            schedule,
+            customSchedule: schedule ? undefined : routine,
+            autoApprove: routine.autoApprove !== false,
+            routine,
+        };
+    }
+
+    protected openEditor(draft: AutomationDraft): void {
+        this.draft = draft;
+        this.editorTab = 'configuration';
+        this.editorError = '';
+        this.saving = false;
+        this.view = 'editor';
+        this.render();
+        this.node.scrollTop = 0;
+        this.inner.querySelector<HTMLInputElement>('.qaap-work-hub-automations-title-input')?.focus();
+    }
+
+    protected closeEditor(): void {
+        this.view = 'overview';
+        this.draft = undefined;
+        this.render();
+    }
+
+    protected renderEditor(draft: AutomationDraft): void {
+        const form = document.createElement('form');
+        form.className = 'qaap-work-hub-automations-form';
+        form.noValidate = true;
+
+        const header = document.createElement('header');
+        header.className = 'qaap-work-hub-automations-editor-header';
+        const title = document.createElement('h1');
+        title.className = 'qaap-work-hub-automations-title';
+        title.textContent = draft.id
+            ? nls.localize('qaap/automations/editTitle', 'Edit scheduled task')
+            : nls.localize('qaap/automations/newTitle', 'New scheduled task');
+        const subtitle = document.createElement('p');
+        subtitle.className = 'qaap-work-hub-automations-subtitle';
+        subtitle.textContent = nls.localize('qaap/automations/editorSubtitle', 'Set when this task runs, what it does and how it works.');
+        header.append(title, subtitle);
+
+        const toolbar = document.createElement('div');
+        toolbar.className = 'qaap-work-hub-automations-editor-toolbar';
+        const tabs = document.createElement('div');
+        tabs.className = 'qaap-work-hub-automations-tabs';
+        tabs.setAttribute('role', 'tablist');
+        const tabButton = (id: 'configuration' | 'history', label: string): HTMLButtonElement => {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'qaap-work-hub-automations-tab';
+            tab.setAttribute('role', 'tab');
+            tab.dataset.tab = id;
+            tab.textContent = label;
+            const selected = this.editorTab === id;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.classList.toggle('theia-mod-selected', selected);
+            tab.addEventListener('click', () => {
+                if (this.editorTab !== id) {
+                    this.draft = readDraft();
+                    this.editorTab = id;
+                    this.render();
+                }
+            });
+            return tab;
+        };
+        tabs.append(
+            tabButton('configuration', nls.localize('qaap/automations/tabConfiguration', 'Configuration')),
+            tabButton('history', nls.localize('qaap/automations/tabHistory', 'History')),
+        );
+        const submit = this.createButton(
+            draft.id ? nls.localize('qaap/automations/saveChanges', 'Save changes') : nls.localize('qaap/automations/createSubmit', 'Create scheduled task'),
+            'primary',
+        );
+        submit.type = 'submit';
+        submit.disabled = this.saving;
+        const actions = document.createElement('div');
+        actions.className = 'qaap-work-hub-automations-editor-actions';
+        const stored = draft.id ? this.routines.find(entry => entry.id === draft.id) : undefined;
+        if (stored) {
+            const busy = this.busyIds.has(stored.id);
+            const run = this.createIconButton('codicon-play', nls.localize('qaap/automations/runNow', 'Run now'), () => {
+                this.draft = readDraft();
+                void this.runRoutine(stored);
+            });
+            run.disabled = busy || stored.lastRunState === 'running';
+            const pause = this.createIconButton(
+                stored.enabled ? 'codicon-debug-pause' : 'codicon-debug-start',
+                stored.enabled ? nls.localize('qaap/automations/pauseTask', 'Pause') : nls.localize('qaap/automations/resumeTask', 'Resume'),
+                () => {
+                    this.draft = readDraft();
+                    void this.setRoutineEnabled(stored, !stored.enabled);
+                },
+            );
+            pause.classList.add('qaap-work-hub-automations-pause');
+            pause.disabled = busy;
+            const remove = this.createIconButton('codicon-trash', nls.localizeByDefault('Delete'), () => {
+                this.draft = readDraft();
+                void this.deleteRoutine(stored);
+            });
+            remove.disabled = busy;
+            actions.append(run, pause, remove);
+        }
+        actions.append(submit);
+        toolbar.append(tabs, actions);
+
+        const error = document.createElement('p');
+        error.className = 'qaap-work-hub-automations-error';
+        error.setAttribute('role', 'alert');
+        error.textContent = this.editorError;
+        error.hidden = !this.editorError;
+
+        // ---- configuration
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.className = 'qaap-work-hub-automations-field-input qaap-work-hub-automations-title-input';
+        nameInput.value = draft.title;
+        nameInput.placeholder = nls.localize('qaap/automations/namePlaceholder', 'Morning dev brief');
+        nameInput.maxLength = 120;
+
+        const schedule = draft.schedule ?? QAAP_AUTOMATION_DEFAULT_SCHEDULE;
+        const frequencySelect = this.createPillSelect('qaap-work-hub-automations-frequency', nls.localize('qaap/automations/repeat', 'Repeat'));
+        const frequencies: ReadonlyArray<[QaapAutomationFrequency, string]> = [
+            ['daily', nls.localize('qaap/automations/frequency/daily', 'Every day')],
+            ['weekdays', nls.localize('qaap/automations/frequency/weekdays', 'Every weekday')],
+            ['weekly', nls.localize('qaap/automations/frequency/weekly', 'Every week')],
+            ['hourly', nls.localize('qaap/automations/frequency/hourly', 'Every hour')],
+        ];
+        for (const [value, label] of frequencies) {
+            frequencySelect.append(new Option(label, value, false, draft.schedule?.frequency === value));
+        }
+        if (!draft.schedule && draft.customSchedule) {
+            frequencySelect.append(new Option(describeRoutineSchedule(draft.customSchedule), CUSTOM_FREQUENCY, true, true));
+        }
+        const weekdaySelect = this.createPillSelect('qaap-work-hub-automations-weekday', nls.localize('qaap/automations/day', 'Day'));
+        for (const weekday of [1, 2, 3, 4, 5, 6, 0]) {
+            weekdaySelect.append(new Option(automationWeekdayLabel(weekday, 'long'), String(weekday), false, schedule.weekday === weekday));
+        }
+        const timeSelect = this.createPillSelect('qaap-work-hub-automations-time', nls.localize('qaap/automations/time', 'Time'));
+        const currentTime = formatAutomationTime(schedule.hour, schedule.minute);
+        const times = new Set<string>([currentTime]);
+        for (let minutes = 0; minutes < 24 * 60; minutes += 30) {
+            times.add(formatAutomationTime(Math.floor(minutes / 60), minutes % 60));
+        }
+        for (const time of [...times].sort()) {
+            timeSelect.append(new Option(time, time, false, time === currentTime));
+        }
+        const onWord = document.createElement('span');
+        onWord.className = 'qaap-work-hub-automations-schedule-word';
+        onWord.textContent = nls.localize('qaap/automations/scheduleOn', 'on');
+        const atWord = document.createElement('span');
+        atWord.className = 'qaap-work-hub-automations-schedule-word';
+        atWord.textContent = nls.localize('qaap/automations/scheduleAt', 'at');
+        const zone = document.createElement('span');
+        zone.className = 'qaap-work-hub-automations-schedule-zone';
+        zone.textContent = timezoneOffsetLabel(this.timezone());
+        zone.title = this.timezone();
+        const summary = document.createElement('span');
+        summary.className = 'qaap-work-hub-automations-schedule-summary';
+
+        const readSchedule = (): QaapAutomationSchedule | undefined => {
+            if (frequencySelect.value === CUSTOM_FREQUENCY) {
+                return undefined;
+            }
+            const [hour, minute] = timeSelect.value.split(':').map(part => Number(part));
+            return {
+                frequency: frequencySelect.value as QaapAutomationFrequency,
+                hour: Number.isFinite(hour) ? hour : schedule.hour,
+                minute: Number.isFinite(minute) ? minute : schedule.minute,
+                weekday: Number(weekdaySelect.value),
+            };
+        };
+        const syncSchedule = (): void => {
+            const frequency = frequencySelect.value;
+            onWord.hidden = weekdaySelect.hidden = frequency !== 'weekly';
+            atWord.hidden = timeSelect.hidden = zone.hidden = frequency === 'hourly' || frequency === CUSTOM_FREQUENCY;
+            const next = readSchedule();
+            summary.textContent = next ? describeAutomationSchedule(next) : '';
+        };
+        for (const select of [frequencySelect, weekdaySelect, timeSelect]) {
+            select.addEventListener('change', syncSchedule);
+        }
+        syncSchedule();
+        const scheduleRow = document.createElement('div');
+        scheduleRow.className = 'qaap-work-hub-automations-schedule';
+        scheduleRow.append(frequencySelect, onWord, weekdaySelect, atWord, timeSelect, zone, summary);
+
+        const promptInput = document.createElement('textarea');
+        promptInput.className = 'qaap-work-hub-automations-prompt-input';
+        promptInput.value = draft.prompt;
+        promptInput.rows = 5;
+        promptInput.placeholder = nls.localize('qaap/automations/promptPlaceholder', 'What should the agent do on each run?');
+        promptInput.setAttribute('aria-label', nls.localize('qaap/automations/instructions', 'Instructions'));
+
+        const projects = this.projectsWith(draft.cwd);
+        const projectSelect = this.createPillSelect('qaap-work-hub-automations-project', nls.localize('qaap/automations/project', 'Project'));
+        for (const project of projects) {
+            projectSelect.append(new Option(project.label, project.cwd, false, normalizeCwd(project.cwd) === normalizeCwd(draft.cwd)));
+        }
+        if (projects.length === 0) {
+            projectSelect.append(new Option(nls.localize('qaap/automations/noProjects', 'Add a repository first'), '', true, true));
+        }
+        projectSelect.disabled = projects.length === 0;
+        const permissionSelect = this.createPillSelect('qaap-work-hub-automations-permission', nls.localize('qaap/automations/permissions', 'Permissions'));
+        permissionSelect.append(
+            new Option(nls.localize('qaap/automations/permission/auto', 'Make changes without asking'), 'auto', false, draft.autoApprove),
+            new Option(nls.localize('qaap/automations/permission/ask', 'Ask before changes'), 'ask', false, !draft.autoApprove),
+        );
+        const composerBar = document.createElement('div');
+        composerBar.className = 'qaap-work-hub-automations-prompt-bar';
+        composerBar.append(
+            this.withPillIcon(projectSelect, 'codicon-folder'),
+            this.withPillIcon(permissionSelect, 'codicon-shield'),
+        );
+        const promptBox = document.createElement('div');
+        promptBox.className = 'qaap-work-hub-automations-prompt';
+        promptBox.append(promptInput, composerBar);
+
+        const readDraft = (): AutomationDraft => ({
+            ...draft,
+            title: nameInput.value,
+            prompt: promptInput.value,
+            cwd: projectSelect.value,
+            schedule: readSchedule(),
+            autoApprove: permissionSelect.value !== 'ask',
+        });
+
+        const configuration = document.createElement('div');
+        configuration.className = 'qaap-work-hub-automations-configuration';
+        configuration.hidden = this.editorTab !== 'configuration';
+        configuration.append(
+            this.createSection(nls.localize('qaap/automations/taskTitle', 'Task title'), nameInput),
+            this.createSection(nls.localize('qaap/automations/schedule', 'Schedule'), scheduleRow),
+            this.createSection(nls.localize('qaap/automations/instructions', 'Instructions'), promptBox),
+        );
+
+        form.append(header, toolbar, error, configuration);
+        if (this.editorTab === 'history') {
+            form.append(this.renderHistory(draft));
+        }
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            void this.saveDraft(readDraft());
+        });
+        this.inner.append(form);
+    }
+
+    protected renderHistory(draft: AutomationDraft): HTMLElement {
+        const history = document.createElement('div');
+        history.className = 'qaap-work-hub-automations-history';
+        const routine = draft.routine ? this.routines.find(entry => entry.id === draft.routine?.id) ?? draft.routine : undefined;
+        const message = document.createElement('p');
+        message.className = 'qaap-work-hub-automations-empty-text';
+        if (!routine?.lastRunAt) {
+            message.textContent = draft.id
+                ? nls.localize('qaap/automations/historyEmpty', 'This task has not run yet.')
+                : nls.localize('qaap/automations/historyNew', 'Runs appear here once the task is created.');
+            history.append(message);
+            return history;
+        }
+        message.textContent = this.lastRunLabel(routine);
+        history.append(message);
+        return history;
+    }
+
+    protected createSection(label: string, control: HTMLElement): HTMLElement {
+        const section = document.createElement('div');
+        section.className = 'qaap-work-hub-automations-section';
+        const caption = document.createElement('span');
+        caption.className = 'qaap-work-hub-automations-section-label';
+        caption.textContent = label;
+        section.append(caption, control);
+        return section;
+    }
+
+    protected createPillSelect(className: string, label: string): HTMLSelectElement {
+        const select = document.createElement('select');
+        select.className = `qaap-work-hub-automations-pill-select ${className}`;
+        select.setAttribute('aria-label', label);
+        select.title = label;
+        return select;
+    }
+
+    protected withPillIcon(select: HTMLSelectElement, iconClass: string): HTMLElement {
+        const wrapper = document.createElement('span');
+        wrapper.className = 'qaap-work-hub-automations-pill-with-icon';
+        const icon = document.createElement('span');
+        icon.className = `codicon ${iconClass}`;
+        icon.setAttribute('aria-hidden', 'true');
+        wrapper.append(icon, select);
+        return wrapper;
+    }
+
+    protected projectsWith(cwd: string): QaapWorkHubAutomationsProject[] {
+        const projects = [...this.options.listProjects()];
+        if (cwd && !projects.some(project => normalizeCwd(project.cwd) === normalizeCwd(cwd))) {
+            projects.push({ label: this.projectLabel(cwd), cwd });
+        }
+        return projects;
+    }
+
+    protected async saveDraft(draft: AutomationDraft): Promise<void> {
+        const title = draft.title.trim();
+        const prompt = draft.prompt.trim();
+        if (!title || !prompt || !draft.cwd) {
+            this.draft = draft;
+            this.editorError = !draft.cwd
+                ? nls.localize('qaap/automations/needsProject', 'Choose the project the task runs on.')
+                : nls.localize('qaap/automations/needsFields', 'Give the task a name and instructions.');
+            this.render();
+            return;
+        }
+        const scheduleFields = draft.schedule
+            ? { trigger: 'cron' as const, cronExpression: automationScheduleToCron(draft.schedule), timezone: this.timezone(), oneShot: false }
+            : {};
+        this.saving = true;
+        this.draft = draft;
+        this.editorError = '';
+        this.render();
+        try {
+            if (draft.id) {
+                this.replaceRoutine(await this.client.update(draft.id, { title, prompt, cwd: draft.cwd, autoApprove: draft.autoApprove, ...scheduleFields }));
+            } else {
+                const created = await this.client.create({ title, prompt, cwd: draft.cwd, enabled: true, autoApprove: draft.autoApprove, ...scheduleFields });
+                this.routines = [created, ...this.routines];
+            }
+            this.loadState = 'ready';
+            this.saving = false;
+            this.closeEditor();
+        } catch (error) {
+            this.saving = false;
+            this.editorError = error instanceof Error ? error.message : String(error);
+            if (this.view === 'editor') {
+                this.render();
+            }
+        }
+    }
+
+    protected timezone(): string {
+        if (this.options.timezone) {
+            return this.options.timezone();
+        }
+        try {
+            return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        } catch {
+            return 'UTC';
+        }
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    protected createButton(label: string, kind: 'primary' | 'secondary', onClick?: () => void, iconClass?: string): HTMLButtonElement {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `qaap-work-hub-automations-button theia-mod-${kind}`;
+        if (iconClass) {
+            const icon = document.createElement('span');
+            icon.className = `codicon ${iconClass}`;
+            icon.setAttribute('aria-hidden', 'true');
+            button.append(icon);
+        }
+        button.append(document.createTextNode(label));
+        if (onClick) {
+            button.addEventListener('click', onClick);
+        }
+        return button;
+    }
+
+    protected createIconButton(iconClass: string, label: string, onClick: () => void): HTMLButtonElement {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `qaap-work-hub-automations-icon-button codicon ${iconClass}`;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.addEventListener('click', onClick);
+        return button;
+    }
+}
+
+/** `GMT+1`-style offset of a time zone right now, or the zone name when the runtime cannot format it. */
+function timezoneOffsetLabel(timeZone: string): string {
+    try {
+        const part = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' })
+            .formatToParts(new Date())
+            .find(entry => entry.type === 'timeZoneName');
+        return part?.value || timeZone;
+    } catch {
+        return timeZone;
+    }
+}
+
+function normalizeCwd(cwd: string): string {
+    return cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}

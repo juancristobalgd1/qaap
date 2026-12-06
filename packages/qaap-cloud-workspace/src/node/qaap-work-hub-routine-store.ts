@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { readBackendDefaultAgentId } from '@theia/qaap-shared-core/lib/node/qaap-default-agent-id';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { injectable, postConstruct } from '@theia/core/shared/inversify';
 import { randomUUID } from 'crypto';
@@ -31,84 +30,24 @@ interface PersistedRoutines {
     seeded?: boolean;
 }
 
-function defaultCwd(): string {
-    const fromEnv = process.env.QAAP_REPOS_ROOT?.trim();
-    if (fromEnv) {
-        return fromEnv;
-    }
-    return process.cwd();
-}
+/**
+ * Titles of the demo routines earlier builds seeded into every empty store (disabled, on the backend's own cwd). They
+ * are removed on load while still untouched (never edited, never run); Automations offers templates instead.
+ */
+const LEGACY_SEEDED_ROUTINE_TITLES: ReadonlySet<string> = new Set([
+    'Summarize open PRs',
+    'Fix failing CI',
+    'Daily drift check',
+    'Weekly drift check',
+    'Weekly workspace backup',
+    'Nightly test sweep',
+]);
 
-function seedRoutines(cwd: string): QaapWorkHubRoutine[] {
-    const now = Date.now();
-    // The seeded routines run on the configured default harness (QAAP_DEFAULT_AGENT_ID); unset means the first available harness.
-    const defaultAgent = readBackendDefaultAgentId();
-    const base = (partial: Omit<QaapWorkHubRoutine, 'createdAt' | 'updatedAt'>): QaapWorkHubRoutine => ({
-        ...partial,
-        createdAt: now,
-        updatedAt: now,
-    });
-    return [
-        base({
-            id: randomUUID(),
-            title: 'Summarize open PRs',
-            prompt: 'List open pull requests for this repository and draft a short review comment for each that needs attention.',
-            cwd,
-            agent: defaultAgent,
-            trigger: 'cron',
-            intervalHours: 24,
-            cronExpression: '0 8 * * 1-5',
-            timezone: 'UTC',
-            runMode: 'continue',
-            enabled: false,
-        }),
-        base({
-            id: randomUUID(),
-            title: 'Fix failing CI',
-            prompt: 'Read the latest failed GitHub Actions workflow log for this repo, propose a minimal fix, and run the relevant test command.',
-            cwd,
-            agent: defaultAgent,
-            trigger: 'manual',
-            intervalHours: 24,
-            enabled: false,
-        }),
-        base({
-            id: randomUUID(),
-            title: 'Daily drift check',
-            prompt: 'Run the qaap drift check script and summarize files that differ from upstream outside packages/qaap-*.',
-            cwd,
-            agent: defaultAgent,
-            trigger: 'cron',
-            intervalHours: 24,
-            cronExpression: '0 6 * * *',
-            timezone: 'UTC',
-            runMode: 'fresh',
-            enabled: false,
-        }),
-        base({
-            id: randomUUID(),
-            title: 'Weekly workspace backup',
-            prompt: 'Archive ~/.qaap and the workspace git state; report archive path and size.',
-            cwd,
-            agent: defaultAgent,
-            trigger: 'cron',
-            intervalHours: 168,
-            cronExpression: '0 3 * * 0',
-            timezone: 'UTC',
-            runMode: 'fresh',
-            enabled: false,
-        }),
-        base({
-            id: randomUUID(),
-            title: 'Nightly test sweep',
-            prompt: 'Compile the monorepo and run package tests; report failures with file paths.',
-            cwd,
-            agent: defaultAgent,
-            trigger: 'interval',
-            intervalHours: 24,
-            enabled: false,
-        }),
-    ];
+function isUntouchedLegacySeed(routine: QaapWorkHubRoutine): boolean {
+    return LEGACY_SEEDED_ROUTINE_TITLES.has(routine.title)
+        && !routine.enabled
+        && routine.lastRunAt === undefined
+        && routine.createdAt === routine.updatedAt;
 }
 
 @injectable()
@@ -154,6 +93,7 @@ export class QaapWorkHubRoutineStore {
             autoApprove: body.autoApprove !== false,
             createdAt: now,
             updatedAt: now,
+            scheduledFrom: now,
         };
         this.routines.set(routine.id, routine);
         this.persist();
@@ -167,7 +107,7 @@ export class QaapWorkHubRoutineStore {
             return undefined;
         }
         const trigger = patch.trigger ?? existing.trigger;
-        const next: QaapWorkHubRoutine = {
+        let next: QaapWorkHubRoutine = {
             ...existing,
             title: patch.title !== undefined ? patch.title.trim() : existing.title,
             prompt: patch.prompt !== undefined ? patch.prompt.trim() : existing.prompt,
@@ -197,10 +137,22 @@ export class QaapWorkHubRoutineStore {
             autoApprove: patch.autoApprove !== undefined ? patch.autoApprove !== false : existing.autoApprove !== false,
             updatedAt: Date.now(),
         };
+        if (this.restartsSchedule(existing, next)) {
+            next = { ...next, scheduledFrom: next.updatedAt };
+        }
         this.routines.set(id, next);
         this.persist();
         this.onDidChangeEmitter.fire();
         return next;
+    }
+
+    /** Resuming a routine or changing when it runs starts its schedule afresh (no catch-up of past slots). */
+    protected restartsSchedule(before: QaapWorkHubRoutine, after: QaapWorkHubRoutine): boolean {
+        return (after.enabled && !before.enabled)
+            || after.trigger !== before.trigger
+            || after.intervalHours !== before.intervalHours
+            || after.cronExpression !== before.cronExpression
+            || after.timezone !== before.timezone;
     }
 
     delete(id: string): boolean {
@@ -220,6 +172,7 @@ export class QaapWorkHubRoutineStore {
         const next: QaapWorkHubRoutine = {
             ...existing,
             lastRunAt: Date.now(),
+            runCount: (existing.runCount ?? 0) + 1,
             lastRunTaskId: taskId,
             lastRunConversationId: conversationId ?? existing.lastRunConversationId,
             lastRunState: 'running',
@@ -257,33 +210,35 @@ export class QaapWorkHubRoutineStore {
             }
             const parsed = store.get<PersistedRoutines>('routines');
             if (!parsed) {
-                this.seedIfEmpty();
                 return;
             }
-            let interrupted = false;
+            let rewrite = false;
+            const loadedAt = Date.now();
             for (const routine of parsed.routines ?? []) {
                 if (routine?.id && routine.title && routine.prompt && routine.cwd) {
+                    if (isUntouchedLegacySeed(routine)) {
+                        rewrite = true;
+                        continue;
+                    }
                     // Runs are only tracked in memory: a 'running' record from an earlier backend has no process left.
-                    interrupted ||= routine.lastRunState === 'running';
-                    this.routines.set(routine.id, this.normalizeLoadedRoutine(routine));
+                    rewrite ||= routine.lastRunState === 'running';
+                    this.routines.set(routine.id, this.normalizeLoadedRoutine(routine, loadedAt));
                 }
             }
-            if (interrupted) {
+            if (rewrite) {
                 this.persist();
-            }
-            if (this.routines.size === 0) {
-                this.seedIfEmpty();
             }
         } catch (error) {
             console.warn('[qaap-work-hub-routines] failed to load store:', error);
-            this.seedIfEmpty();
         }
     }
 
-    protected normalizeLoadedRoutine(routine: QaapWorkHubRoutine): QaapWorkHubRoutine {
+    protected normalizeLoadedRoutine(routine: QaapWorkHubRoutine, loadedAt: number): QaapWorkHubRoutine {
         const trigger = routine.trigger ?? 'manual';
         return {
             ...routine,
+            // Routines stored before `scheduledFrom` existed never ran on a schedule: count from now, without catch-up.
+            scheduledFrom: routine.scheduledFrom ?? loadedAt,
             ...(routine.lastRunState === 'running' ? { lastRunState: 'failed' as const } : {}),
             trigger,
             intervalHours: normalizeRoutineIntervalHours(routine.intervalHours),
@@ -296,21 +251,10 @@ export class QaapWorkHubRoutineStore {
         };
     }
 
-    protected seedIfEmpty(): void {
-        if (this.routines.size > 0) {
-            return;
-        }
-        for (const routine of seedRoutines(defaultCwd())) {
-            this.routines.set(routine.id, routine);
-        }
-        this.persist(true);
-    }
-
-    protected persist(seeded = false): void {
+    protected persist(): void {
         try {
             const payload: PersistedRoutines = {
                 routines: this.list(),
-                seeded: seeded || undefined,
             };
             this.getSqliteStore().replace([['routines', payload]]);
         } catch (error) {

@@ -44,6 +44,7 @@ import {
     QAAP_WORK_HUB_OPEN_COMMAND_SEARCH_COMMAND,
     QAAP_WORK_HUB_SEARCH_COMMAND,
     QAAP_WORK_HUB_SEARCH_CHATS_COMMAND,
+    QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND,
     QAAP_WORK_HUB_TOGGLE_SIDEBAR_COMMAND,
     QAAP_WORK_HUB_TOGGLE_VIEWS_PANEL_COMMAND,
     QAAP_WORK_HUB_NEW_TAB_COMMAND,
@@ -71,6 +72,15 @@ function registerWorkHubShortcutCommands(ctx: MobileOneColumnShellContributionCo
         category: 'Work Hub',
     }, {
         execute: () => ctx.projectsPanel?.openWorkHubChatSearch(),
+        isEnabled: onWorkHub,
+        isVisible: onWorkHub,
+    });
+    registry.registerCommand({
+        id: QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND,
+        label: nls.localize('qaap/workHub/openAutomations', 'Open automations'),
+        category: 'Work Hub',
+    }, {
+        execute: () => ctx.projectsPanel?.openAutomationsPage(),
         isEnabled: onWorkHub,
         isVisible: onWorkHub,
     });

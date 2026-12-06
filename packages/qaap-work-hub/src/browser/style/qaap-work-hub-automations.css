@@ -1,0 +1,652 @@
+/* *****************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ * *****************************************************************************/
+
+/* Automations: scheduled agent tasks, shown over the chat in the Work Hub's center column. */
+
+.theia-mobile-projects-scroll.theia-mod-has-work-hub-automations {
+  position: relative;
+  overflow: hidden;
+}
+
+.qaap-work-hub-automations {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: var(--theia-editor-background);
+  color: var(--theia-foreground);
+  font-family: var(--theia-ui-font-family, sans-serif);
+}
+
+.qaap-work-hub-automations[hidden] {
+  display: none;
+}
+
+/* Automations is not a chat: the composer steps aside while it is open (the tab bar stays, with its sidebar toggle). */
+.theia-mobile-projects.theia-mod-work-hub-automations-active .theia-mobile-projects-sticky-composer,
+.theia-mobile-projects.theia-mod-work-hub-automations-active .theia-mobile-projects-fab {
+  display: none !important;
+}
+
+.qaap-work-hub-automations-inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 64px 40px 56px;
+}
+
+.qaap-work-hub-automations-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+
+.qaap-work-hub-automations-titles {
+  min-width: 0;
+}
+
+.qaap-work-hub-automations-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-subtitle {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-automations-notice {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--theia-descriptionForeground);
+}
+
+/* ---- scheduled tasks card ---- */
+
+.qaap-work-hub-automations-card {
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 16px;
+}
+
+.qaap-work-hub-automations-card.theia-mod-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  min-height: 220px;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.qaap-work-hub-automations-empty-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--theia-descriptionForeground);
+}
+
+/* ---- created tasks (cards, like the templates) ---- */
+
+.qaap-work-hub-automations-created-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.qaap-work-hub-automations-created-head .qaap-work-hub-automations-section-heading {
+  margin: 0;
+}
+
+.qaap-work-hub-automations-task.theia-mod-paused .qaap-work-hub-automations-template-title,
+.qaap-work-hub-automations-task.theia-mod-paused .qaap-work-hub-automations-template-description {
+  opacity: 0.6;
+}
+
+.qaap-work-hub-automations-task-chips {
+  display: flex;
+  /* One line, as in a card: the schedule chip gives way (ellipsis) before the run count wraps. */
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.qaap-work-hub-automations-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.qaap-work-hub-automations-chip .codicon {
+  flex: 0 0 auto;
+  font-size: 13px;
+}
+
+.qaap-work-hub-automations-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qaap-work-hub-automations-task-schedule {
+  flex: 0 1 auto;
+}
+
+.qaap-work-hub-automations-task-runs {
+  flex: 0 0 auto;
+}
+
+.qaap-work-hub-automations-task-schedule.theia-mod-active {
+  background: color-mix(in srgb, var(--theia-charts-green) 14%, transparent);
+  color: var(--theia-charts-green);
+}
+
+.qaap-work-hub-automations-chip.theia-mod-error {
+  background: color-mix(in srgb, var(--theia-errorForeground) 12%, transparent);
+  color: var(--theia-errorForeground);
+}
+
+.qaap-work-hub-automations-divider {
+  height: 1px;
+  margin: 40px 0 0;
+  border: none;
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+}
+
+.qaap-work-hub-automations-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qaap-work-hub-automations-editor-actions .qaap-work-hub-automations-button {
+  margin-left: 6px;
+}
+
+.qaap-work-hub-automations-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations-icon-button:hover:not(:disabled),
+.qaap-work-hub-automations-icon-button:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-icon-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---- buttons ---- */
+
+.qaap-work-hub-automations-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations-button.theia-mod-primary {
+  background: var(--theia-foreground);
+  color: var(--theia-editor-background);
+}
+
+.qaap-work-hub-automations-button.theia-mod-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theia-foreground) 86%, var(--theia-editor-background));
+}
+
+.qaap-work-hub-automations-button.theia-mod-secondary {
+  border-color: color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  background: transparent;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-button.theia-mod-secondary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.qaap-work-hub-automations-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.qaap-work-hub-automations-button .codicon {
+  font-size: 14px;
+}
+
+/* ---- templates ---- */
+
+.qaap-work-hub-automations-section-heading {
+  margin: 40px 0 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-automations-templates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.qaap-work-hub-automations-template {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.qaap-work-hub-automations-template:hover,
+.qaap-work-hub-automations-template:focus-visible {
+  border-color: color-mix(in srgb, var(--theia-foreground) 18%, transparent);
+  background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.qaap-work-hub-automations-template-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qaap-work-hub-automations-template-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-template-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-template-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-automations-template-schedule {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+/* ---- editor ---- */
+
+.qaap-work-hub-automations.theia-mod-editor .qaap-work-hub-automations-inner {
+  padding-top: 40px;
+}
+
+.qaap-work-hub-automations-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.qaap-work-hub-automations-editor-header .qaap-work-hub-automations-title {
+  font-size: 22px;
+}
+
+.qaap-work-hub-automations-editor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 28px 0 8px;
+}
+
+.qaap-work-hub-automations-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.qaap-work-hub-automations-tab {
+  min-height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations-tab.theia-mod-selected {
+  background: var(--theia-editor-background);
+  color: var(--theia-foreground);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--theia-widget-shadow, #000) 30%, transparent);
+}
+
+.qaap-work-hub-automations-configuration[hidden] {
+  display: none;
+}
+
+.qaap-work-hub-automations-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.qaap-work-hub-automations-section-label {
+  font-size: 13px;
+  color: var(--theia-descriptionForeground);
+}
+
+/* Filled fields, like the composer. */
+.qaap-work-hub-automations .qaap-work-hub-automations-title-input,
+.qaap-work-hub-automations-schedule,
+.qaap-work-hub-automations-prompt {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-title-input {
+  min-height: 42px;
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-title-input:focus,
+.qaap-work-hub-automations-prompt:focus-within {
+  border-color: color-mix(in srgb, var(--theia-foreground) 22%, transparent);
+}
+
+.qaap-work-hub-automations-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 8px;
+  font-size: 14px;
+}
+
+.qaap-work-hub-automations-schedule-word {
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-schedule-zone,
+.qaap-work-hub-automations-schedule-summary {
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-automations-schedule-summary {
+  margin-left: 4px;
+}
+
+.qaap-work-hub-automations-schedule [hidden] {
+  display: none;
+}
+
+/* Pill dropdowns (schedule parts, project, permissions). */
+.qaap-work-hub-automations .qaap-work-hub-automations-pill-select {
+  -webkit-appearance: none;
+  appearance: none;
+  /* Size to the chosen option, not the longest one (Chromium; others keep the native width). */
+  field-sizing: content;
+  min-height: 30px;
+  padding: 0 28px 0 10px;
+  border: none;
+  border-radius: 9px;
+  background-color: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-position: right 8px center;
+  background-repeat: no-repeat;
+  background-size: 12px;
+  color: var(--theia-foreground);
+  font-family: inherit;
+  font-size: 14px;
+  outline: none;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-pill-select:hover:not(:disabled),
+.qaap-work-hub-automations .qaap-work-hub-automations-pill-select:focus-visible {
+  background-color: color-mix(in srgb, var(--theia-foreground) 11%, transparent);
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-pill-select option {
+  background: var(--theia-editor-background);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 132px;
+  padding: 14px 16px 6px;
+  border: none;
+  background: transparent;
+  color: var(--theia-foreground);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  resize: vertical;
+  outline: none;
+}
+
+.qaap-work-hub-automations-prompt-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 8px;
+}
+
+.qaap-work-hub-automations-pill-with-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.qaap-work-hub-automations-pill-with-icon > .codicon {
+  position: absolute;
+  left: 9px;
+  font-size: 14px;
+  color: var(--theia-descriptionForeground);
+  pointer-events: none;
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-pill-select {
+  max-width: 260px;
+  padding-left: 30px;
+  background-color: transparent;
+  color: var(--theia-descriptionForeground);
+  text-overflow: ellipsis;
+}
+
+.qaap-work-hub-automations .qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-pill-select:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-history {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  margin-top: 22px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 16px;
+}
+
+.qaap-work-hub-automations-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--theia-errorForeground);
+}
+
+.qaap-work-hub-automations-error[hidden] {
+  display: none;
+}
+
+/* ---- breadcrumb in the Work Hub header (replaces the conversation tabs while Automations is open) ---- */
+
+.theia-mobile-projects.theia-mod-work-hub-automations-active .qaap-work-hub-header-conversation-tabs {
+  display: none !important;
+}
+
+.qaap-work-hub-automations-header-crumbs {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.theia-mobile-projects.theia-mod-work-hub-automations-active .qaap-work-hub-automations-header-crumbs {
+  display: inline-flex;
+}
+
+.qaap-work-hub-automations-crumb-link {
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.qaap-work-hub-automations-crumb-link:hover,
+.qaap-work-hub-automations-crumb-link:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-automations-crumb-separator {
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-automations-crumb-current {
+  overflow: hidden;
+  padding: 4px 2px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--theia-foreground);
+}
+
+/* ---- sessions sidebar entry ---- */
+
+.theia-mobile-work-hub-sessions-sidebar-nav-item .qaap-automations-nav-icon {
+  display: inline-flex;
+  flex: 0 0 15px;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
+  opacity: 0.85;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-nav-item .qaap-automations-nav-icon svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-automations.theia-mod-active {
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+}
+
+/* ---- narrow viewports (keep the 767px breakpoint in sync with MOBILE_NARROW_VIEWPORT_MEDIA_QUERY) ---- */
+
+@media (max-width: 767px) {
+  .qaap-work-hub-automations-inner {
+    padding: 16px 16px 40px;
+  }
+
+  .qaap-work-hub-automations-title {
+    font-size: 24px;
+  }
+
+  .qaap-work-hub-automations-templates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .qaap-work-hub-automations-editor-toolbar {
+    flex-wrap: wrap;
+  }
+
+}

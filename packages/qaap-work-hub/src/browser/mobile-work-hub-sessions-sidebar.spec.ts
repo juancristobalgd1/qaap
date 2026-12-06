@@ -126,6 +126,37 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         expect(sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot .theia-workbench-account-btn')).to.not.equal(null);
     });
 
+    it('lists Automations right under New task only when the host offers it, and marks it while open', () => {
+        const plain = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        expect(plain.node.querySelector('.theia-mod-automations')).to.equal(null);
+
+        let opened = 0;
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+            onAutomations: () => { opened++; },
+        });
+        document.body.append(sidebar.node);
+        const labels = Array.from(sidebar.node.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-nav-item')).map(item => item.textContent);
+        expect(labels.slice(0, 3)).to.deep.equal(['New task', 'Automations', 'Pull requests']);
+        const entry = sidebar.node.querySelector<HTMLButtonElement>('.theia-mod-automations')!;
+        expect(entry.querySelector('.qaap-automations-nav-icon svg')).to.not.equal(null);
+        entry.click();
+        expect(opened).to.equal(1);
+        sidebar.setAutomationsActive(true);
+        expect(entry.classList.contains('theia-mod-active')).to.equal(true);
+        expect(entry.getAttribute('aria-current')).to.equal('page');
+        sidebar.setAutomationsActive(false);
+        expect(entry.classList.contains('theia-mod-active')).to.equal(false);
+        expect(entry.hasAttribute('aria-current')).to.equal(false);
+        sidebar.node.remove();
+    });
+
     describe('backend update chip', () => {
         const originalFetch = (global as { fetch?: unknown }).fetch;
 

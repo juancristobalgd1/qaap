@@ -61,6 +61,19 @@ export function lastCronFireAt(expression: string, timezone: string, at: Date): 
     }
 }
 
+/** First cron fire strictly after {@link after}. */
+export function nextCronFireAt(expression: string, timezone: string, after: Date): Date | undefined {
+    try {
+        const interval = CronExpressionParser.parse(expression, {
+            currentDate: after,
+            tz: normalizeRoutineTimezone(timezone),
+        });
+        return interval.next().toDate();
+    } catch {
+        return undefined;
+    }
+}
+
 export function cronSlotIsDue(
     expression: string,
     timezone: string,
