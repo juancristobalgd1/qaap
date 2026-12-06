@@ -10948,8 +10948,6 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   background: color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 18%, transparent);
   color: var(--theia-foreground);
   font-weight: 600;
-  outline: 1px solid color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 58%, transparent);
-  outline-offset: -1px;
 }
 
 .theia-mobile-sticky-composer-sheet-branch-row.theia-mod-selected .theia-mobile-sticky-composer-sheet-option-check {
@@ -11481,8 +11479,6 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   .theia-mobile-sticky-composer-sheet-option.theia-mod-selected {
     background: color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 22%, transparent);
     color: var(--theia-foreground);
-    outline: 1px solid color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 58%, transparent);
-    outline-offset: -1px;
   }
 
   .theia-mobile-sticky-composer-sheet-option.theia-mod-selected .theia-mobile-sticky-composer-sheet-option-check {
