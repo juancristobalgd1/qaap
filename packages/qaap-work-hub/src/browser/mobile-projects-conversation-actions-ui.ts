@@ -309,6 +309,35 @@ export class MobileProjectsConversationActionsUi {
         }
     }
 
+    async onSetConversationTaskPullRequestAutofix(summary: QaapAgentConversationSummaryDTO, enabled: boolean): Promise<void> {
+        this.host.cardMenuUi.closeCardMenu();
+        this.host.conversations?.recordSnapshot({
+            ...summary,
+            taskPullRequestAutofix: enabled ? undefined : false,
+            updatedAt: Date.now(),
+        });
+        this.refreshConversationLists();
+        try {
+            const full = await updateConversation(summary.id, { taskPullRequestAutofix: enabled });
+            this.host.conversations?.recordSnapshot(conversationToSummary(full));
+            this.refreshConversationLists();
+            MobileSnackbar.show(
+                enabled
+                    ? nls.localize('qaap/mobileProjects/taskPrAutofixEnabled', 'Qaap will fix CI failures and reviews on this pull request')
+                    : nls.localize('qaap/mobileProjects/taskPrAutofixDisabled', 'Autofix is off for this pull request'),
+                { kind: 'success', duration: 2200 },
+            );
+        } catch (error) {
+            this.host.conversations?.recordSnapshot(summary);
+            this.refreshConversationLists();
+            this.host.messageService?.error(nls.localize(
+                'qaap/mobileProjects/taskPrAutofixToggleFailed',
+                'Could not change "Fix CI and reviews automatically": {0}',
+                QaapUserFacingErrors.toMessageAndLog(error),
+            ));
+        }
+    }
+
     async onRespondTaskPullRequestConsent(summary: QaapAgentConversationSummaryDTO, allow: boolean): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
         const optimisticPr = allow && summary.taskPullRequest

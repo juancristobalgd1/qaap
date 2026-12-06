@@ -1303,6 +1303,20 @@ export class QaapDockerOrchestrator {
     }
 
     /**
+     * PR autofix (doc/qaap-pr-autofix.md) runs in the tenant backend that owns the conversations, so the flag and
+     * its numeric limits travel with it; turning the flag off recreates the backends that still carry it.
+     */
+    protected tenantBackendPrAutofixEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+        if (!/^(1|true|on|yes)$/i.test(env.QAAP_PR_AUTOFIX?.trim() ?? '')) {
+            return [];
+        }
+        return ['QAAP_PR_AUTOFIX=1', ...['QAAP_PR_AUTOFIX_MAX_ATTEMPTS', 'QAAP_PR_AUTOFIX_MAX_ACTIVE', 'QAAP_PR_AUTOFIX_SETTLE_MS']
+            .map(key => [key, env[key]?.trim()] as const)
+            .filter((entry): entry is readonly [string, string] => !!entry[1] && /^\d{1,9}$/.test(entry[1]))
+            .map(([key, value]) => `${key}=${value}`)];
+    }
+
+    /**
      * A tenant backend created as container uid 0 (always the case when hosted) must drop every agent
      * to `QAAP_AGENT_UID`; the flag makes it refuse to spawn agents if it ever finds itself non-root
      * (stale or tampered container), instead of running them under its own uid. A local, non-rootless
@@ -1747,6 +1761,7 @@ export class QaapDockerOrchestrator {
                 ...this.tenantBackendDelegationEnv(),
                 ...this.tenantBackendHarnessAcpEnv(),
                 ...this.tenantBackendExternalTaskEnv(),
+                ...this.tenantBackendPrAutofixEnv(),
                 ...this.tenantBackendLimitsEnv(),
                 ...this.tenantBackendSecretsEnv(),
             ];
@@ -2472,6 +2487,7 @@ export class QaapDockerOrchestrator {
             ...this.tenantBackendDelegationEnv(),
             ...this.tenantBackendHarnessAcpEnv(),
             ...this.tenantBackendExternalTaskEnv(),
+            ...this.tenantBackendPrAutofixEnv(),
             ...this.tenantBackendLimitsEnv(),
         ];
         // The backend must not publish its own port: a Docker internal network deliberately reports
@@ -2495,6 +2511,7 @@ export class QaapDockerOrchestrator {
             && this.tenantBackendHarnessAcpEnvIsCurrent(env)
             // Same for GitHub issue tasks: a backend still running the opt-in and intake after the flag went off.
             && (this.tenantBackendExternalTaskEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_EXTERNAL_TASKS_')))
+            && (this.tenantBackendPrAutofixEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_PR_AUTOFIX')))
             && this.tenantContainerHasExpectedNetworks(inspect, networkMode, directEgressNetwork)
             && raw.Mounts?.length === expectedMounts.length
             && expectedMounts.every(expected => raw.Mounts?.some(actual =>

@@ -25,6 +25,7 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
+import { QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
@@ -78,6 +79,10 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
 
     @inject(QaapAgentBackgroundJobService) @optional()
     protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
+
+    /** PR autofix loops waiting for CI keep the tenant awake (the `unattended` part of the busy answer). */
+    @inject(QaapPullRequestWatchService) @optional()
+    protected readonly pullRequestWatches: QaapPullRequestWatchService | undefined;
 
     protected deployDrainTimer: NodeJS.Timeout | undefined;
     /** Fresh random token per process; undefined when it could not be written (deploy endpoints then refuse). */
@@ -144,7 +149,12 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
     }
 
     protected busyStatus(runningTasks: number): QaapTenantBusyStatus {
-        return { busy: runningTasks > 0, runningTasks, draining: this.taskRunner.isDrainingForDeploy() };
+        return {
+            busy: runningTasks > 0,
+            runningTasks,
+            draining: this.taskRunner.isDrainingForDeploy(),
+            ...(this.pullRequestWatches?.hasUnattendedAutofixWork() ? { unattended: true } : {}),
+        };
     }
 
     /**

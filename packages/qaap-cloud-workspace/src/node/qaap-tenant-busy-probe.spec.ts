@@ -32,6 +32,8 @@ describe('Qaap tenant busy probe', () => {
 
     it('parses only well-formed busy status payloads', () => {
         expect(QaapTenantBusyProbe.parseStatus({ busy: true, runningTasks: 2 })).to.deep.equal({ busy: true, runningTasks: 2, draining: false });
+        expect(QaapTenantBusyProbe.parseStatus({ busy: false, runningTasks: 0, unattended: true }))
+            .to.deep.equal({ busy: false, runningTasks: 0, draining: false, unattended: true });
         expect(QaapTenantBusyProbe.parseStatus({ busy: 'yes' })).to.equal(undefined);
         expect(QaapTenantBusyProbe.parseStatus(undefined)).to.equal(undefined);
     });

@@ -14,6 +14,8 @@ export interface QaapPullRequestWatchRecordOptions {
     readonly traceNote?: string;
     /** When true, marks the trace event with {@link QAAP_NOTICE_TRACE_ID_PREFIX} so it renders neutrally. */
     readonly traceNotice?: boolean;
+    /** Write to disk now instead of debounced (an autofix attempt must be durable before its turn starts). */
+    readonly persistNow?: boolean;
 }
 
 /** Stores the conversation's pull request watch state, announces it and persists it. */
@@ -56,6 +58,10 @@ export function recordPullRequestWatchExtracted(
         ctx.publishFinalizedAgentMessage(conversationId, next, tracedMessageId);
     }
     ctx.fire({ type: 'updated', conversation: toConversationSummary(next) });
+    if (options.persistNow) {
+        ctx.flushPersist();
+        return next;
+    }
     // Debounced like streaming updates: a PR-watch tick is not worth an immediate full write of every dirty
     // conversation (a 1-2 s synchronous stringify on staging, repeated per watched PR).
     ctx.schedulePersist();

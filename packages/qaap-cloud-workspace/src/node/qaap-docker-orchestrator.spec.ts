@@ -431,6 +431,22 @@ describe('QaapDockerOrchestrator', () => {
         });
     });
 
+    describe('tenantBackendPrAutofixEnv', () => {
+
+        const prAutofixEnv = (env: NodeJS.ProcessEnv): string[] =>
+            (new QaapDockerOrchestrator() as unknown as { tenantBackendPrAutofixEnv(env: NodeJS.ProcessEnv): string[] }).tenantBackendPrAutofixEnv(env);
+
+        it('passes nothing while PR autofix is off', () => {
+            expect(prAutofixEnv({})).to.deep.equal([]);
+            expect(prAutofixEnv({ QAAP_PR_AUTOFIX: '0', QAAP_PR_AUTOFIX_MAX_ATTEMPTS: '5' })).to.deep.equal([]);
+        });
+
+        it('passes the flag and only numeric limits', () => {
+            expect(prAutofixEnv({ QAAP_PR_AUTOFIX: 'on', QAAP_PR_AUTOFIX_MAX_ATTEMPTS: '5', QAAP_PR_AUTOFIX_MAX_ACTIVE: '2\nNODE_OPTIONS=x' }))
+                .to.deep.equal(['QAAP_PR_AUTOFIX=1', 'QAAP_PR_AUTOFIX_MAX_ATTEMPTS=5']);
+        });
+    });
+
     describe('tenantBackendHarnessAcpEnv', () => {
 
         interface HarnessAcpAccess {

@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
+    retryPullRequestAutofix,
     stopPullRequestWatch,
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
@@ -33,6 +34,8 @@ export interface TranscriptPullRequestWatchSource {
 
 export interface TranscriptPullRequestWatchRowDeps {
     readonly stopWatch?: (conversationId: string) => Promise<QaapAgentConversationDTO>;
+    /** "Retry autofix" (doc/qaap-pr-autofix.md). */
+    readonly retryAutofix?: (conversationId: string) => Promise<QaapAgentConversationDTO>;
     readonly openDetails?: (watch: QaapPullRequestWatchSummary) => void;
     readonly showError?: (message: string) => void;
 }
@@ -49,6 +52,7 @@ interface WatchRowState {
     watch: QaapPullRequestWatchSummary;
     deps: TranscriptPullRequestWatchRowDeps;
     stopping: boolean;
+    retrying: boolean;
 }
 
 const rowStates = new WeakMap<HTMLElement, WatchRowState>();
@@ -95,7 +99,7 @@ export function syncTranscriptPullRequestWatchRow(
     let state = row ? rowStates.get(row) : undefined;
     if (!row || !state) {
         row = createWatchRow(mountHost.ownerDocument);
-        state = { conversationId: source.id, watch, deps, stopping: false };
+        state = { conversationId: source.id, watch, deps, stopping: false, retrying: false };
         rowStates.set(row, state);
         wireWatchRowHandlers(mountHost, row);
     }
@@ -105,13 +109,49 @@ export function syncTranscriptPullRequestWatchRow(
     row.hidden = false;
     row.dataset.prWatchNumber = String(watch.number);
     const label = row.querySelector<HTMLElement>(`.${TRANSCRIPT_PR_WATCH_ROW_CLASS}-label`);
-    const text = nls.localize('qaap/prWatch/waitingLabel', 'Waiting · Watching pull request #{0}', String(watch.number));
+    const text = describePullRequestWatchRow(watch);
     if (label && label.textContent !== text) {
         label.textContent = text;
+    }
+    const needsYou = watch.autofix?.state === 'needs-you';
+    row.classList.toggle('theia-mod-needs-you', needsYou || !!watch.autofix?.conflict);
+    const retry = row.querySelector<HTMLButtonElement>('.theia-mod-retry');
+    if (retry) {
+        retry.hidden = !needsYou;
     }
     if (row.parentElement !== mountHost) {
         mountHost.append(row);
     }
+}
+
+/** The row's text: plain watch, autofix progress, or why autofix handed the pull request back. */
+export function describePullRequestWatchRow(watch: QaapPullRequestWatchSummary): string {
+    const number = String(watch.number);
+    if (watch.pausedForToken) {
+        return nls.localize('qaap/prWatch/pausedLabel', 'Paused · Sign in to GitHub to keep watching pull request #{0}', number);
+    }
+    const autofix = watch.mode === 'autofix' ? watch.autofix : undefined;
+    if (!autofix) {
+        return nls.localize('qaap/prWatch/waitingLabel', 'Waiting · Watching pull request #{0}', number);
+    }
+    if (autofix.state === 'needs-you') {
+        switch (autofix.stopReason) {
+            case 'max-attempts':
+                return nls.localize('qaap/prAutofix/labelMaxAttempts', 'Needs you · Autofix gave up on #{0} after {1} attempts', number, String(autofix.maxAttempts));
+            case 'no-change':
+                return nls.localize('qaap/prAutofix/labelNoChange', 'Needs you · The last fix of #{0} changed nothing', number);
+            case 'approval-required':
+                return nls.localize('qaap/prAutofix/labelApproval', 'Needs you · Autofix of #{0} needs auto-approve', number);
+            default:
+                return nls.localize('qaap/prAutofix/labelStopped', 'Needs you · Autofix stopped on #{0}', number);
+        }
+    }
+    if (autofix.conflict) {
+        return nls.localize('qaap/prAutofix/labelConflict', 'Needs you · #{0} has a merge conflict', number);
+    }
+    return autofix.attempts > 0
+        ? nls.localize('qaap/prAutofix/labelAttempt', 'Autofix · #{0} · attempt {1}/{2}', number, String(autofix.attempts), String(autofix.maxAttempts))
+        : nls.localize('qaap/prAutofix/labelWatching', 'Autofix · Watching CI and reviews on #{0}', number);
 }
 
 /** Syncs the PR watch row of the conversation open in `chatHost` from the live summary. */
@@ -180,12 +220,18 @@ function createWatchRow(doc: Document): HTMLElement {
     details.className = `${TRANSCRIPT_PR_WATCH_ROW_CLASS}-action theia-mod-details`;
     details.textContent = nls.localizeByDefault('Details');
 
+    const retry = doc.createElement('button');
+    retry.type = 'button';
+    retry.className = `${TRANSCRIPT_PR_WATCH_ROW_CLASS}-action theia-mod-retry`;
+    retry.textContent = nls.localizeByDefault('Retry');
+    retry.hidden = true;
+
     const stop = doc.createElement('button');
     stop.type = 'button';
     stop.className = `${TRANSCRIPT_PR_WATCH_ROW_CLASS}-action theia-mod-stop`;
     stop.textContent = nls.localizeByDefault('Stop');
 
-    actions.append(details, stop);
+    actions.append(details, retry, stop);
     row.append(icon, label, actions);
     return row;
 }
@@ -193,6 +239,31 @@ function createWatchRow(doc: Document): HTMLElement {
 function wireWatchRowHandlers(mountHost: HTMLElement, row: HTMLElement): void {
     const details = row.querySelector<HTMLButtonElement>('.theia-mod-details');
     const stop = row.querySelector<HTMLButtonElement>('.theia-mod-stop');
+    const retry = row.querySelector<HTMLButtonElement>('.theia-mod-retry');
+    retry?.addEventListener('click', () => {
+        const state = rowStates.get(row);
+        if (!state || state.retrying) {
+            return;
+        }
+        const { conversationId, watch, deps } = state;
+        state.retrying = true;
+        retry.disabled = true;
+        const retryFn = deps.retryAutofix ?? retryPullRequestAutofix;
+        void retryFn(conversationId).then(() => undefined, (error: unknown) => {
+            const detail = error instanceof Error && error.message ? error.message : String(error);
+            const message = nls.localize('qaap/prAutofix/retryFailed', 'Could not restart autofix on pull request #{0}: {1}', String(watch.number), detail);
+            if (deps.showError) {
+                deps.showError(message);
+            } else {
+                MobileSnackbar.show(message, { kind: 'warning' });
+            }
+        }).finally(() => {
+            if (rowStates.get(row) === state) {
+                state.retrying = false;
+                retry.disabled = false;
+            }
+        });
+    });
     details?.addEventListener('click', () => {
         const state = rowStates.get(row);
         if (!state) {

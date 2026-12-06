@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import {
-    buildPullRequestWatchWakeMessage,
+    createPullRequestAutofixState,
     diffPullRequestWatch,
     mergePullRequestWatchPendingEvents,
     parseAgentWatchPullRequestSignal,
@@ -117,7 +117,7 @@ describe('qaap-pull-request-watch', () => {
                 emptySnapshot({
                     checks: [{ name: 'ci', status: 'completed', conclusion: 'success' }],
                     reviews: [{ id: 10, author: 'bob', state: 'APPROVED', body: 'LGTM' }],
-                    comments: [{ id: 20, author: 'bob', body: 'Nice' }],
+                    comments: [{ id: 20, author: 'bob', body: 'Nice' }, { id: 30, kind: 'review', author: 'bob', body: 'inline', path: 'a.ts' }],
                 }),
             );
             expect(diff.events).to.deep.equal([]);
@@ -127,102 +127,146 @@ describe('qaap-pull-request-watch', () => {
                 checks: 'passed',
                 reviewIds: [10],
                 commentIds: [20],
+                reviewCommentIds: [30],
                 prState: 'open',
             });
         });
 
-        it('wakes on baseline when checks are already finished red, capped at 5 names', () => {
-            const checks = Array.from({ length: 7 }, (_, i) => ({
-                name: `job-${i + 1}`,
-                status: 'completed' as const,
-                conclusion: 'failure',
-                url: i === 0 ? 'https://ci.example/1' : undefined,
-            }));
+        it('reports checks already red at baseline as a typed event, marking which failures are actionable', () => {
             const diff = diffPullRequestWatch(
                 { lastSeen: { reviewIds: [], commentIds: [] }, lastPolledAt: undefined },
-                emptySnapshot({ checks, reviews: [{ id: 10, author: 'bob', state: 'COMMENTED', body: 'old' }] }),
+                emptySnapshot({
+                    checks: [
+                        { name: 'test', status: 'completed', conclusion: 'failure', url: 'https://ci/t', id: 7, appSlug: 'github-actions' },
+                        { name: 'deploy', status: 'completed', conclusion: 'cancelled' },
+                        { name: 'lint', status: 'completed', conclusion: 'success' },
+                    ],
+                    reviews: [{ id: 10, author: 'bob', state: 'COMMENTED', body: 'old' }],
+                }),
             );
-            expect(diff.events).to.deep.equal([
-                'checks failed: job-1 (https://ci.example/1), job-2, job-3, job-4, job-5, and 2 more',
-            ]);
-            expect(diff.lastSeen.checks).to.equal('failed');
-            expect(diff.lastSeen.reviewIds).to.deep.equal([10]);
+            expect(diff.events).to.deep.equal([{
+                kind: 'checks-failed',
+                headSha: 'sha-1',
+                checks: [
+                    { name: 'test', conclusion: 'failure', url: 'https://ci/t', id: 7, appSlug: 'github-actions', actionable: true },
+                    { name: 'deploy', conclusion: 'cancelled', actionable: false },
+                ],
+            }]);
+            expect(diff.lastSeen.checksFailedReportedFor).to.equal('sha-1');
         });
 
-        it('emits events on pending -> failed and pending -> passed transitions without repeating unchanged state', () => {
-            const pending = diffPullRequestWatch(
-                { lastSeen: { headSha: 'sha-1', checks: 'pending', reviewIds: [], commentIds: [] }, lastPolledAt: 100 },
-                emptySnapshot({ checks: [{ name: 'test', status: 'completed', conclusion: 'failure', url: 'https://ci/t' }] }),
-            );
-            expect(pending.events).to.deep.equal(['checks failed: test (https://ci/t)']);
+        it('reports a red head once, even across a poll whose checks fetch failed (reads as none)', () => {
+            const red = emptySnapshot({ checks: [{ name: 'test', status: 'completed', conclusion: 'failure' }] });
+            const first = diffPullRequestWatch({ lastSeen: { headSha: 'sha-1', checks: 'pending', reviewIds: [], commentIds: [] }, lastPolledAt: 1 }, red);
+            expect(first.events).to.have.length(1);
+            const blank = diffPullRequestWatch({ lastSeen: first.lastSeen, lastPolledAt: 2 }, emptySnapshot());
+            expect(blank.events).to.deep.equal([]);
+            expect(blank.lastSeen.checksFailedReportedFor).to.equal('sha-1');
+            const again = diffPullRequestWatch({ lastSeen: blank.lastSeen, lastPolledAt: 3 }, red);
+            expect(again.events).to.deep.equal([]);
+        });
 
-            const unchanged = diffPullRequestWatch(
-                { lastSeen: pending.lastSeen, lastPolledAt: 200 },
-                emptySnapshot({ checks: [{ name: 'test', status: 'completed', conclusion: 'failure', url: 'https://ci/t' }] }),
-            );
-            expect(unchanged.events).to.deep.equal([]);
+        it('reports the same head again after a re-run (pending in between) fails again', () => {
+            const red = emptySnapshot({ checks: [{ name: 'test', status: 'completed', conclusion: 'failure' }] });
+            const first = diffPullRequestWatch({ lastSeen: { headSha: 'sha-1', checks: 'pending', reviewIds: [], commentIds: [] }, lastPolledAt: 1 }, red);
+            const rerun = diffPullRequestWatch({ lastSeen: first.lastSeen, lastPolledAt: 2 },
+                emptySnapshot({ checks: [{ name: 'test', status: 'in_progress' }] }));
+            expect(rerun.lastSeen.checksFailedReportedFor).to.equal(undefined);
+            const again = diffPullRequestWatch({ lastSeen: rerun.lastSeen, lastPolledAt: 3 }, red);
+            expect(again.events.map(event => event.kind)).to.deep.equal(['checks-failed']);
+        });
 
+        it('does not re-report a head an older watch already saw red', () => {
+            const diff = diffPullRequestWatch(
+                { lastSeen: { headSha: 'sha-1', checks: 'failed', reviewIds: [], commentIds: [] }, lastPolledAt: 1 },
+                emptySnapshot({ checks: [{ name: 'test', status: 'completed', conclusion: 'failure' }] }),
+            );
+            expect(diff.events).to.deep.equal([]);
+        });
+
+        it('reports all checks passed on a pending -> passed transition', () => {
             const passed = diffPullRequestWatch(
                 { lastSeen: { headSha: 'sha-2', checks: 'pending', reviewIds: [], commentIds: [] }, lastPolledAt: 300 },
                 emptySnapshot({ headSha: 'sha-2', checks: [{ name: 'test', status: 'completed', conclusion: 'success' }] }),
             );
-            expect(passed.events).to.deep.equal(['all checks passed']);
+            expect(passed.events).to.deep.equal([{ kind: 'checks-passed', headSha: 'sha-2' }]);
         });
 
-        it('reports new reviews and comments, ignores self-authored items and empty comment-only review wrappers', () => {
-            const longBody = 'x'.repeat(350);
+        it('reports a merge conflict once per head and base pair, again after it was resolved', () => {
+            const conflicted = emptySnapshot({ baseSha: 'base-1', mergeable: false });
+            const first = diffPullRequestWatch({ lastSeen: { headSha: 'sha-1', reviewIds: [], commentIds: [] }, lastPolledAt: 1 }, conflicted);
+            expect(first.events).to.deep.equal([{ kind: 'conflict', headSha: 'sha-1', baseSha: 'base-1' }]);
+            const computing = diffPullRequestWatch({ lastSeen: first.lastSeen, lastPolledAt: 2 }, emptySnapshot({ baseSha: 'base-1' }));
+            expect(computing.events).to.deep.equal([]);
+            const still = diffPullRequestWatch({ lastSeen: computing.lastSeen, lastPolledAt: 3 }, conflicted);
+            expect(still.events).to.deep.equal([]);
+            const resolved = diffPullRequestWatch({ lastSeen: still.lastSeen, lastPolledAt: 4 }, emptySnapshot({ baseSha: 'base-1', mergeable: true }));
+            const back = diffPullRequestWatch({ lastSeen: resolved.lastSeen, lastPolledAt: 5 }, conflicted);
+            expect(back.events.map(event => event.kind)).to.deep.equal(['conflict']);
+        });
+
+        it('reports new reviews and comments with their author, skipping pending, dismissed and empty comment-only wrappers', () => {
             const diff = diffPullRequestWatch(
-                { lastSeen: { headSha: 'sha-1', checks: 'passed', reviewIds: [1], commentIds: [10] }, lastPolledAt: 100 },
+                { lastSeen: { headSha: 'sha-1', checks: 'passed', reviewIds: [1], commentIds: [10], reviewCommentIds: [] }, lastPolledAt: 100 },
                 emptySnapshot({
                     checks: [{ name: 'ci', status: 'completed', conclusion: 'success' }],
                     reviews: [
                         { id: 1, author: 'bob', state: 'COMMENTED', body: 'already seen' },
-                        { id: 2, author: 'alice', state: 'CHANGES_REQUESTED', body: 'self' },
                         { id: 3, author: 'bob', state: 'COMMENTED', body: '   ' },
                         { id: 4, author: 'bob', state: 'PENDING', body: 'draft' },
-                        { id: 5, author: 'carol', state: 'CHANGES_REQUESTED', body: longBody },
+                        { id: 6, author: 'bob', state: 'DISMISSED', body: 'gone' },
+                        { id: 5, author: 'carol', authorAssociation: 'MEMBER', state: 'CHANGES_REQUESTED', body: 'please fix' },
                     ],
                     comments: [
-                        { id: 10, author: 'bob', body: 'seen' },
-                        { id: 11, author: 'ALICE', body: 'my own reply' },
-                        { id: 12, author: 'bob', body: 'Please rename this', path: 'src/a.ts', line: 42 },
-                        { id: 13, author: 'dave', body: 'Top-level comment' },
+                        { id: 10, kind: 'issue', author: 'bob', body: 'seen' },
+                        { id: 12, kind: 'review', author: 'bob', authorType: 'User', body: 'Please rename this', path: 'src/a.ts', line: 42 },
+                        { id: 13, kind: 'issue', author: 'dave', body: 'Top-level comment' },
                     ],
                 }),
-                { ignoreAuthor: 'alice' },
             );
-            expect(diff.events).to.have.length(3);
-            expect(diff.events[0]).to.equal(`new review by carol: changes requested ${'x'.repeat(300)}…`);
-            expect(diff.events[1]).to.equal('new comment by bob on src/a.ts:42: Please rename this');
-            expect(diff.events[2]).to.equal('new comment by dave: Top-level comment');
-            expect(diff.lastSeen.reviewIds).to.deep.equal([1, 2, 3, 4, 5]);
-            expect(diff.lastSeen.commentIds).to.deep.equal([10, 11, 12, 13]);
+            expect(diff.events).to.deep.equal([
+                { kind: 'review', id: 5, state: 'changes_requested', body: 'please fix', author: 'carol', authorAssociation: 'MEMBER' },
+                { kind: 'comment', id: 13, commentKind: 'issue', body: 'Top-level comment', author: 'dave' },
+                { kind: 'comment', id: 12, commentKind: 'review', body: 'Please rename this', path: 'src/a.ts', line: 42, author: 'bob', authorType: 'User' },
+            ]);
+            expect(diff.lastSeen.commentIds).to.deep.equal([10, 13]);
+            expect(diff.lastSeen.reviewCommentIds).to.deep.equal([12]);
         });
 
-        it('caps remembered review/comment ids and does not re-report old ids that fell off the cap', () => {
-            const seenReviews = Array.from({ length: QAAP_PR_WATCH_MAX_REVIEW_IDS }, (_, i) => i + 100);
-            const seenComments = Array.from({ length: QAAP_PR_WATCH_MAX_COMMENT_IDS }, (_, i) => i + 1000);
+        it('keeps issue and review comment ids apart, so a low id of one kind is not hidden by the other', () => {
+            const seenIssue = Array.from({ length: QAAP_PR_WATCH_MAX_COMMENT_IDS }, (_, i) => i + 5000);
             const diff = diffPullRequestWatch(
-                { lastSeen: { headSha: 'sha-1', checks: 'none', reviewIds: seenReviews, commentIds: seenComments }, lastPolledAt: 100 },
+                { lastSeen: { headSha: 'sha-1', reviewIds: [], commentIds: seenIssue, reviewCommentIds: [] }, lastPolledAt: 1 },
+                emptySnapshot({ comments: [{ id: 50, kind: 'review', author: 'bob', body: 'inline', path: 'a.ts' }] }),
+            );
+            expect(diff.events.map(event => event.kind === 'comment' ? event.id : 0)).to.deep.equal([50]);
+        });
+
+        it('treats review comments of a watch saved before they had their own list as already seen', () => {
+            const diff = diffPullRequestWatch(
+                { lastSeen: { headSha: 'sha-1', reviewIds: [], commentIds: [10, 11] }, lastPolledAt: 1 },
+                emptySnapshot({ comments: [
+                    { id: 10, kind: 'issue', author: 'bob', body: 'old' },
+                    { id: 11, kind: 'review', author: 'bob', body: 'old inline', path: 'a.ts' },
+                ] }),
+            );
+            expect(diff.events).to.deep.equal([]);
+            expect(diff.lastSeen.reviewCommentIds).to.include(11);
+        });
+
+        it('caps remembered review ids and does not re-report old ids that fell off the cap', () => {
+            const seenReviews = Array.from({ length: QAAP_PR_WATCH_MAX_REVIEW_IDS }, (_, i) => i + 100);
+            const diff = diffPullRequestWatch(
+                { lastSeen: { headSha: 'sha-1', checks: 'none', reviewIds: seenReviews, commentIds: [] }, lastPolledAt: 100 },
                 emptySnapshot({
                     reviews: [
                         { id: 50, author: 'bob', state: 'APPROVED', body: 'old review below floor' },
                         { id: 999, author: 'bob', state: 'APPROVED', body: 'brand new' },
                     ],
-                    comments: [
-                        { id: 500, author: 'bob', body: 'old comment below floor' },
-                        { id: 5000, author: 'bob', body: 'brand new comment' },
-                    ],
                 }),
             );
-            expect(diff.events).to.deep.equal([
-                'new review by bob: approved brand new',
-                'new comment by bob: brand new comment',
-            ]);
+            expect(diff.events.map(event => event.kind === 'review' ? event.id : 0)).to.deep.equal([999]);
             expect(diff.lastSeen.reviewIds).to.have.length(QAAP_PR_WATCH_MAX_REVIEW_IDS);
-            expect(diff.lastSeen.reviewIds[diff.lastSeen.reviewIds.length - 1]).to.equal(999);
-            expect(diff.lastSeen.commentIds).to.have.length(QAAP_PR_WATCH_MAX_COMMENT_IDS);
-            expect(diff.lastSeen.commentIds[diff.lastSeen.commentIds.length - 1]).to.equal(5000);
         });
 
         it('returns terminal merged or closed with no wake events', () => {
@@ -245,21 +289,17 @@ describe('qaap-pull-request-watch', () => {
 
     describe('helpers', () => {
 
-        it('dedupes and caps pending events', () => {
+        it('dedupes pending events by identity and caps them', () => {
             const initial = Array.from({ length: QAAP_PR_WATCH_MAX_PENDING_EVENTS }, (_, i) => `ev-${i}`);
             const merged = mergePullRequestWatchPendingEvents(initial, ['ev-5', 'ev-new-1', 'ev-new-2']);
             expect(merged).to.have.length(QAAP_PR_WATCH_MAX_PENDING_EVENTS);
             expect(merged[0]).to.equal('ev-2');
             expect(merged.slice(-2)).to.deep.equal(['ev-new-1', 'ev-new-2']);
+            const review = { kind: 'review' as const, id: 1, state: 'commented', body: 'a', author: 'bob' };
+            expect(mergePullRequestWatchPendingEvents([review], [{ ...review, body: 'edited' }])).to.deep.equal([review]);
         });
 
-        it('builds wake message, summary and URL', () => {
-            const msg = buildPullRequestWatchWakeMessage(42, ['checks failed: lint', 'new comment by bob: fix it']);
-            expect(msg).to.include('[Qaap · watching pull request #42]');
-            expect(msg).to.include('- checks failed: lint');
-            expect(msg).to.include('- new comment by bob: fix it');
-            expect(msg).to.include('until it is merged or closed.');
-
+        it('builds summary and URL, with the autofix part only in autofix mode', () => {
             const watch: QaapPullRequestWatch = {
                 owner: 'acme',
                 repo: 'demo',
@@ -277,6 +317,14 @@ describe('qaap-pull-request-watch', () => {
                 state: 'watching',
                 startedBy: 'agent',
             });
+            const autofix: QaapPullRequestWatch = {
+                ...watch,
+                startedBy: 'task-pr',
+                mode: 'autofix',
+                autofix: { ...createPullRequestAutofixState(3), attempts: 2, ignoredUntrusted: 1 },
+            };
+            expect(summarizePullRequestWatch(autofix)?.autofix).to.deep.equal({ state: 'active', attempts: 2, maxAttempts: 3, ignoredUntrusted: 1 });
+            expect(summarizePullRequestWatch(autofix)?.mode).to.equal('autofix');
         });
     });
 });

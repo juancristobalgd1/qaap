@@ -9,6 +9,11 @@ import type { AddressInfo } from 'net';
 import type { QaapGithubRepositorySummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import type { QaapGithubOAuthConfig } from './qaap-github-oauth-config';
 import {
+    fetchGithubActionsJobLogTail,
+    fetchGithubCollaboratorPermission,
+    fetchGithubPullRequestComments,
+    fetchGithubPullRequestReviewRecords,
+    parseGithubLastPage,
     fetchGithubPullRequestChecks,
     fetchGithubUser,
     fetchGithubPullRequestReviews,
@@ -444,6 +449,66 @@ describe('pull request detail extras (checks, reviews, timeline)', () => {
             'commented:bo:LGTM:',
             'reviewed:cy::approved',
         ]);
+    });
+});
+
+describe('PR autofix reads (newest pages, permission, job log)', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+    });
+
+    it('parses the last page of a Link header', () => {
+        expect(parseGithubLastPage('<https://api.github.com/x?per_page=100&page=2>; rel="next", <https://api.github.com/x?per_page=100&page=4>; rel="last"'))
+            .to.equal(4);
+        expect(parseGithubLastPage(undefined)).to.equal(undefined);
+        expect(parseGithubLastPage('<https://api.github.com/x?page=2>; rel="next"')).to.equal(undefined);
+    });
+
+    it('reads the last two pages of reviews and comments, so items past the first 100 are seen', async () => {
+        const requested: string[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            requested.push(`${url.pathname}?page=${url.searchParams.get('page')}`);
+            const page = Number(url.searchParams.get('page'));
+            const link = `<${url.origin}${url.pathname}?per_page=100&page=3>; rel="last"`;
+            const kind = url.pathname.endsWith('/reviews') ? 'review' : url.pathname.includes('/issues/') ? 'issue' : 'inline';
+            const items = [{
+                id: page * 1000 + (kind === 'inline' ? 1 : 0), user: { login: 'bob', type: 'User' }, author_association: 'member',
+                body: `${kind} ${page}`, state: 'COMMENTED', ...(kind === 'inline' ? { path: 'a.ts', line: 3 } : {}),
+            }];
+            return new Response(JSON.stringify(items), { status: 200, headers: { 'content-type': 'application/json', link } });
+        }) as typeof fetch;
+        const reviews = await fetchGithubPullRequestReviewRecords('token', 'o', 'r', 5);
+        expect(reviews.map(review => review.body)).to.deep.equal(['review 2', 'review 3']);
+        expect(reviews[0]).to.include({ author: 'bob', authorType: 'User', authorAssociation: 'MEMBER' });
+        const comments = await fetchGithubPullRequestComments('token', 'o', 'r', 5);
+        expect(comments.map(comment => `${comment.kind}:${comment.body}`)).to.deep.equal(['issue:issue 2', 'issue:issue 3', 'review:inline 2', 'review:inline 3']);
+        expect(requested.filter(path => path.endsWith('/reviews?page=1'))).to.have.length(1);
+    });
+
+    it('maps collaborator permissions, with a non-collaborator as none', async () => {
+        globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/collaborators/ghost/')
+            ? new Response('{"message":"Not Found"}', { status: 404 })
+            : new Response(JSON.stringify({ permission: 'write', role_name: 'maintain' }), { status: 200 })) as typeof fetch;
+        expect(await fetchGithubCollaboratorPermission('token', 'o', 'r', 'bob')).to.equal('write');
+        expect(await fetchGithubCollaboratorPermission('token', 'o', 'r', 'ghost')).to.equal('none');
+    });
+
+    it('follows the job log redirect without sending the token to the blob host and keeps only the tail', async () => {
+        const calls: { url: string; auth?: string }[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            calls.push({ url: String(input), auth: headers.Authorization });
+            if (String(input).includes('/actions/jobs/9/logs')) {
+                return new Response(undefined, { status: 302, headers: { location: 'https://blob.example/log?sig=1' } });
+            }
+            return new Response('a'.repeat(100) + 'THE END', { status: 200 });
+        }) as typeof fetch;
+        const tail = await fetchGithubActionsJobLogTail('secret-token', 'o', 'r', 9, 10);
+        expect(tail).to.deep.equal({ text: 'aaaTHE END', truncated: true });
+        expect(calls[0].auth).to.equal('Bearer secret-token');
+        expect(calls[1]).to.deep.equal({ url: 'https://blob.example/log?sig=1', auth: undefined });
     });
 });
 

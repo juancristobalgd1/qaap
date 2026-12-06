@@ -19,6 +19,11 @@ export interface QaapTenantBusyStatus {
     readonly busy: boolean;
     readonly runningTasks: number;
     readonly draining?: boolean;
+    /**
+     * Work that runs without the user but is not a turn: a PR autofix loop waiting for CI on a commit Qaap pushed
+     * (doc/qaap-pr-autofix.md). Only the idle reaper honours it; deploys and runtime migrations look at `busy`.
+     */
+    readonly unattended?: boolean;
 }
 
 export namespace QaapTenantBusyProbe {
@@ -62,6 +67,11 @@ export namespace QaapTenantBusyProbe {
         if (typeof candidate.busy !== 'boolean' || typeof candidate.runningTasks !== 'number') {
             return undefined;
         }
-        return { busy: candidate.busy, runningTasks: candidate.runningTasks, draining: candidate.draining === true };
+        return {
+            busy: candidate.busy,
+            runningTasks: candidate.runningTasks,
+            draining: candidate.draining === true,
+            ...(candidate.unattended === true ? { unattended: true } : {}),
+        };
     }
 }

@@ -57,6 +57,7 @@ import { runGitAsync, type QaapGitRunResult } from './qaap-agent-conversation-st
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consent-store';
 import { QaapGitTreeMerger } from './qaap-git-tree-merger';
+import { describePullRequestAutofixStop, isPullRequestAutofixEnabled } from '../common/qaap-pull-request-autofix';
 
 /** Default quiet period before a settled conversation is turned into (or pushed to) its pull request. */
 export const QAAP_TASK_PR_DEFAULT_DEBOUNCE_MS = 10_000;
@@ -842,7 +843,42 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             ...(verdict?.review ? { review: verdict.review } : {}),
             ...(verdict ? { taskState: verdict.taskState } : {}),
             ...(verdict?.blockedNeed ? { blockedNeed: verdict.blockedNeed } : {}),
+            ...this.autofixBodyInput(conv),
         };
+    }
+
+    /**
+     * What the PR autofix loop (doc/qaap-pr-autofix.md) adds to the body: a merge conflict with the base
+     * and a stopped loop both make the pull request red ("Needs you"), so a later sync never undoes it.
+     */
+    protected autofixBodyInput(conv: QaapAgentConversation): Pick<QaapTaskPullRequestBodyInput, 'baseConflict' | 'autofixStopped'> {
+        const watch = conv.pullRequestWatch;
+        const pr = conv.taskPullRequest;
+        // Rolled back (flag off): never keep a pull request red for a loop that no longer runs.
+        if (!isPullRequestAutofixEnabled() || !watch || watch.mode !== 'autofix' || watch.state !== 'watching' || !watch.autofix || !pr?.number
+            || watch.number !== pr.number || watch.owner.toLowerCase() !== pr.owner.toLowerCase() || watch.repo.toLowerCase() !== pr.repo.toLowerCase()) {
+            return {};
+        }
+        const autofix = watch.autofix;
+        return {
+            ...(autofix.conflict ? { baseConflict: true } : {}),
+            // `approval-required`: nothing was attempted, so it never turns the pull request red.
+            ...(autofix.state === 'needs-you' && autofix.stopReason && autofix.stopReason !== 'approval-required'
+                ? { autofixStopped: describePullRequestAutofixStop(autofix.stopReason, autofix.maxAttempts) } : {}),
+        };
+    }
+
+    /**
+     * No sync is waiting for its quiet period and none is running: the branch reflects every settled turn
+     * (or the sync decided there was nothing to push). The PR autofix loop wakes the agent only then.
+     */
+    isSettled(conversationId: string): boolean {
+        return !this.timers.has(conversationId) && !this.chains.has(conversationId);
+    }
+
+    /** Drops a token GitHub rejected (401), so the next authenticated request brings a fresh one. */
+    forgetOwnerToken(ownerLogin: string | undefined, token: string): void {
+        this.ownerTokens?.forget(ownerLogin?.trim() || QAAP_SKIP_AUTH_USER_LOGIN, token);
     }
 
     /** Opens the conversation's PR or rewrites its evidence section; keeps draft state and label in step with `red`. */

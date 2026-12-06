@@ -57,6 +57,8 @@ export interface MobileProjectsCardMenuHost {
     onSetConversationPaused(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, paused: boolean): Promise<void>;
     /** "Create PR when done" for this thread. */
     onSetConversationTaskPullRequest(summary: QaapAgentConversationSummaryDTO, enabled: boolean): Promise<void>;
+    /** "Fix CI and reviews automatically" for this thread's pull request (doc/qaap-pr-autofix.md). */
+    onSetConversationTaskPullRequestAutofix?(summary: QaapAgentConversationSummaryDTO, enabled: boolean): Promise<void>;
     /** Allow (one-time per repository) or "Not now" for a task pull request awaiting consent. */
     onRespondTaskPullRequestConsent(summary: QaapAgentConversationSummaryDTO, allow: boolean): Promise<void>;
     onCancelConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): void;
@@ -597,6 +599,29 @@ export class MobileProjectsCardMenuUi {
                 ? nls.localize('qaap/mobileProjects/taskPrWhenDoneOnTitle', 'On: when this task is done, Qaap opens a pull request with its evidence.')
                 : nls.localize('qaap/mobileProjects/taskPrWhenDoneOffTitle', 'Off: Qaap does not open a pull request for this task.'),
             onSelect: () => { void this.host.onSetConversationTaskPullRequest(summary, !enabled); },
+        });
+        this.appendTaskPullRequestAutofixItem(menu, summary, enabled);
+    }
+
+    /**
+     * "Fix CI and reviews automatically": shown once the task has a pull request that the server armed for
+     * autofix (or the user turned it off), so it never appears where the feature is off.
+     */
+    protected appendTaskPullRequestAutofixItem(menu: HTMLElement, summary: QaapAgentConversationSummaryDTO, pullRequestEnabled: boolean): void {
+        const onSet = this.host.onSetConversationTaskPullRequestAutofix;
+        const offered = summary.pullRequestWatch?.mode === 'autofix' || summary.taskPullRequestAutofix === false;
+        if (!onSet || !pullRequestEnabled || !summary.taskPullRequest?.number || !offered) {
+            return;
+        }
+        const enabled = summary.taskPullRequestAutofix !== false;
+        this.appendCardMenuItem(menu, {
+            label: nls.localize('qaap/mobileProjects/taskPrAutofix', 'Fix CI and reviews automatically'),
+            iconClass: enabled ? 'codicon-check' : 'codicon-circle-large-outline',
+            title: enabled
+                ? nls.localize('qaap/mobileProjects/taskPrAutofixOnTitle',
+                    'On: when CI fails or a collaborator reviews the pull request, the agent fixes it (a few attempts, then it asks you).')
+                : nls.localize('qaap/mobileProjects/taskPrAutofixOffTitle', 'Off: Qaap does not act on CI failures or reviews of this pull request.'),
+            onSelect: () => { void onSet.call(this.host, summary, !enabled); },
         });
     }
 }

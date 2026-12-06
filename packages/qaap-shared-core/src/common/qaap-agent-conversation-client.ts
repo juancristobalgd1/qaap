@@ -143,6 +143,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly taskPullRequest?: QaapTaskPullRequest;
     /** `false` when the user turned "Create PR when done" off for this thread (default on). */
     readonly taskPullRequestEnabled?: boolean;
+    /** `false` when the user turned "Fix CI and reviews automatically" off for this thread (default on). */
+    readonly taskPullRequestAutofix?: boolean;
     /** Active or recently stopped pull request watch on this conversation. */
     readonly pullRequestWatch?: QaapPullRequestWatchSummary;
     /** Background jobs (`qaaq-bg`) still running for this conversation; omitted when none. */
@@ -339,6 +341,7 @@ export interface QaapAgentConversationDTO {
     readonly linkedPullRequest?: QaapLinkedPullRequest;
     readonly taskPullRequest?: QaapTaskPullRequest;
     readonly taskPullRequestEnabled?: boolean;
+    readonly taskPullRequestAutofix?: boolean;
     readonly pullRequestWatch?: QaapPullRequestWatch;
     /** Last background jobs started with `qaaq-bg`, newest last. */
     readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
@@ -681,6 +684,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         linkedPullRequest: conv.linkedPullRequest,
         ...(conv.taskPullRequest ? { taskPullRequest: conv.taskPullRequest } : {}),
         ...(conv.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
+        ...(conv.taskPullRequestAutofix === false ? { taskPullRequestAutofix: false } : {}),
         ...(conv.pullRequestWatch ? { pullRequestWatch: summarizePullRequestWatch(conv.pullRequestWatch) } : {}),
         ...backgroundJobsSummaryField(conv.backgroundJobs, conv.messages),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
@@ -1128,6 +1132,8 @@ export interface QaapUpdateConversationBody {
     readonly autoApprove?: boolean;
     /** "Create PR when done" for this thread (default on). */
     readonly taskPullRequestEnabled?: boolean;
+    /** "Fix CI and reviews automatically" for this thread's pull request (default on). */
+    readonly taskPullRequestAutofix?: boolean;
     readonly linkedPullRequest?: QaapLinkedPullRequest | null;
     /** Composer agent picker — persisted on the conversation thread. */
     readonly agent?: string;
@@ -1199,6 +1205,18 @@ export async function startPullRequestWatch(
 }
 
 /** Stops watching the pull request on conversation `id`. */
+/** "Retry autofix": resets the attempts of the task pull request's autofix loop and checks it again. */
+export async function retryPullRequestAutofix(id: string): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/pull-request-watch/autofix/retry`, {
+        method: 'POST',
+        credentials: 'include',
+    });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
 export async function stopPullRequestWatch(id: string): Promise<QaapAgentConversationDTO> {
     const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/pull-request-watch`, {
         method: 'DELETE',

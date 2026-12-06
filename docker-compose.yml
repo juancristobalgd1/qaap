@@ -120,6 +120,12 @@ services:
       QAAP_EXTERNAL_TASKS_MAX_PER_HOUR: ${QAAP_EXTERNAL_TASKS_MAX_PER_HOUR:-}
       QAAP_EXTERNAL_TASKS_MAX_PER_REPO_HOUR: ${QAAP_EXTERNAL_TASKS_MAX_PER_REPO_HOUR:-}
       QAAP_EXTERNAL_TASKS_MAX_ACTIVE: ${QAAP_EXTERNAL_TASKS_MAX_ACTIVE:-}
+      # PR autofix (doc/qaap-pr-autofix.md): failed CI and reviews on a task pull request wake its agent, up
+      # to a cap of attempts. Off by default; passed on to tenant backends (turning it off recreates them).
+      QAAP_PR_AUTOFIX: ${QAAP_PR_AUTOFIX:-0}
+      QAAP_PR_AUTOFIX_MAX_ATTEMPTS: ${QAAP_PR_AUTOFIX_MAX_ATTEMPTS:-}
+      QAAP_PR_AUTOFIX_MAX_ACTIVE: ${QAAP_PR_AUTOFIX_MAX_ACTIVE:-}
+      QAAP_PR_AUTOFIX_SETTLE_MS: ${QAAP_PR_AUTOFIX_SETTLE_MS:-}
       QAAP_VAPID_PUBLIC_KEY: ${QAAP_VAPID_PUBLIC_KEY:-}
       QAAP_VAPID_PRIVATE_KEY: ${QAAP_VAPID_PRIVATE_KEY:-}
       QAAP_VAPID_SUBJECT: ${QAAP_VAPID_SUBJECT:-mailto:qaap@localhost}

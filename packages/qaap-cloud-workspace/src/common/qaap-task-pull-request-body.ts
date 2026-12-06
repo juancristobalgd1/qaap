@@ -59,6 +59,10 @@ export interface QaapTaskPullRequestBodyInput {
     readonly builtOnForeignPush?: boolean;
     /** The task came from this issue of the same repository (doc/qaap-external-task-inputs.md): `Closes #N`. */
     readonly closesIssue?: number;
+    /** GitHub reports a merge conflict with the base branch (seen by the PR autofix loop, doc/qaap-pr-autofix.md). */
+    readonly baseConflict?: boolean;
+    /** The autofix loop stopped and handed the pull request back: why, in Qaap's words (never the agent's). */
+    readonly autofixStopped?: string;
 }
 
 /** Red blocks: a red verdict, a blocked turn or a conflict opens the PR as a labelled draft. */
@@ -69,7 +73,9 @@ export function isTaskPullRequestRed(input: QaapTaskPullRequestBodyInput): boole
         || input.taskState === 'blocked'
         || input.taskState === 'failed'
         || !!input.blockedNeed
-        || !!input.conflict;
+        || !!input.conflict
+        || !!input.baseConflict
+        || !!input.autofixStopped;
 }
 
 /** The PR title: the task title, prefixed with {@link QAAP_TASK_PR_ATTENTION_PREFIX} while red. */
@@ -111,13 +117,19 @@ export function buildTaskPullRequestEvidenceSection(input: QaapTaskPullRequestBo
     parts.push(describeVerification(input.verification, !!input.publicRepository));
     parts.push(`### ${nls.localize('qaap/taskPullRequest/reviewer', 'Reviewer verdict')}`);
     parts.push(describeReview(input.review, !!input.publicRepository));
-    if (input.blockedNeed || input.conflict) {
+    if (input.blockedNeed || input.conflict || input.baseConflict || input.autofixStopped) {
         parts.push(`### ${nls.localize('qaap/taskPullRequest/blockers', 'Blockers')}`);
         if (input.blockedNeed && !input.publicRepository) {
             parts.push(`- ${nls.localize('qaap/taskPullRequest/blocked', 'The agent is waiting for input: {0}', oneLine(input.blockedNeed))}`);
         }
         if (input.conflict) {
             parts.push(`- ${nls.localize('qaap/taskPullRequest/conflict', 'The latest turn conflicts with this branch and was not pushed: {0}', oneLine(input.conflict))}`);
+        }
+        if (input.baseConflict) {
+            parts.push(`- ${nls.localize('qaap/taskPullRequest/baseConflict', 'This branch has a merge conflict with its base branch.')}`);
+        }
+        if (input.autofixStopped) {
+            parts.push(`- ${oneLine(input.autofixStopped)}`);
         }
     }
     parts.push(`### ${nls.localize('qaap/taskPullRequest/screenshots', 'Screenshots')}`);

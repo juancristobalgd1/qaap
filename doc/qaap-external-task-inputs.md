@@ -225,5 +225,7 @@ en el issue.
 - **GitHub App con secreto por instalación.** Hoy hay un único secreto global de webhook. Quien lo conozca
   puede falsificar eventos de cualquier repo, pero solo disparan trabajo de requesters que hicieron opt-in
   y tienen permiso push. Por eso el daño queda limitado a tareas que esa persona habría podido pedir.
-- **Comentarios `@qaap` en PRs** (revisar o arreglar un PR existente).
+- **Comentarios `@qaap` en PRs ajenos** (revisar o arreglar un PR que Qaap no abrió). En el PR de la propia
+  tarea, el autofix (`doc/qaap-pr-autofix.md`) ya atiende el CI rojo, las revisiones de quien tiene permiso de
+  escritura y los comentarios `@qaap` del dueño.
 - **Slack y Linear.**

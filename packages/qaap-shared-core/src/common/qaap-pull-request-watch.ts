@@ -5,9 +5,11 @@
 
 /*
  * "Watch pull request": a conversation follows a GitHub pull request and its agent is woken when the
- * checks finish or a review or comment arrives (backend: `QaapPullRequestWatchService`). This module is
- * the DOM-free and IO-free part: the persisted state, the agent's control marker and the diff of two
- * polls into agent-facing events.
+ * checks finish or a review or comment arrives (backend: `QaapPullRequestWatchService`). In `autofix`
+ * mode (the task pull request Qaap opened, doc/qaap-pr-autofix.md) a failed CI run, a review or a
+ * comment from someone with write access wakes the agent to fix it, up to a cap of attempts. This module
+ * is the DOM-free and IO-free part: the persisted state, the agent's control marker and the diff of two
+ * polls into typed events.
  */
 
 /** Aggregate of the head commit's checks. */
@@ -19,9 +21,73 @@ export interface QaapPullRequestWatchLastSeen {
     readonly checks?: QaapPullRequestWatchChecksState;
     /** Newest review ids already reported (capped at {@link QAAP_PR_WATCH_MAX_REVIEW_IDS}). */
     readonly reviewIds: readonly number[];
-    /** Newest issue and review comment ids already reported (capped at {@link QAAP_PR_WATCH_MAX_COMMENT_IDS}). */
+    /**
+     * Newest issue comment ids already reported (capped at {@link QAAP_PR_WATCH_MAX_COMMENT_IDS}). Watches
+     * saved before review comments got their own list keep both kinds here.
+     */
     readonly commentIds: readonly number[];
+    /** Newest inline review comment ids already reported (a separate id sequence from issue comments). */
+    readonly reviewCommentIds?: readonly number[];
     readonly prState?: 'open' | 'closed' | 'merged';
+    /** Base commit of the last poll (a conflict is reported once per head and base pair). */
+    readonly baseSha?: string;
+    /** `false` when the last poll saw a merge conflict; absent while GitHub was computing it. */
+    readonly mergeable?: boolean;
+    /**
+     * Head commit whose failed checks were already reported (a failed fetch reading as "no checks" never re-reports
+     * them). Empty: nothing reported (Retry); absent: a watch saved before this field.
+     */
+    readonly checksFailedReportedFor?: string;
+    /** `head:base` pair whose conflict was already reported. */
+    readonly conflictReportedFor?: string;
+}
+
+/** `watch`: wake on every change (started by the user or the agent). `autofix`: the task PR's fix loop. */
+export type QaapPullRequestWatchMode = 'watch' | 'autofix';
+
+/** Why the autofix loop handed the pull request back to the user. */
+export type QaapPullRequestAutofixStopReason =
+    /** {@link QaapPullRequestAutofixState.maxAttempts} automatic attempts in a row did not make CI green. */
+    | 'max-attempts'
+    /** {@link QAAP_PR_AUTOFIX_LIFETIME_ATTEMPTS} wakes (CI or review) on this pull request in total. */
+    | 'lifetime-limit'
+    /** The agent's fix turn pushed nothing new (it judged the failure not fixable, or the push failed). */
+    | 'no-change'
+    /** The conversation asks for approval on every tool: an unattended turn would wait forever. */
+    | 'approval-required';
+
+/** State of the autofix loop on a task pull request (only on `mode: 'autofix'`). */
+export interface QaapPullRequestAutofixState {
+    readonly state: 'active' | 'needs-you';
+    readonly stopReason?: QaapPullRequestAutofixStopReason;
+    /** Automatic attempts (CI) in a row; a stable green run, the user writing or Retry resets it. */
+    readonly attempts: number;
+    /** Every wake on this pull request since the loop was armed, CI or review (never reset by green runs). */
+    readonly lifetimeAttempts: number;
+    readonly maxAttempts: number;
+    readonly lastAttemptAt?: number;
+    /** The wake message of the last attempt (its turn is what the next poll judges). */
+    readonly lastAttemptMessageId?: string;
+    /** `ci`: a failed CI run; `review`: a review or comment from someone with write access. */
+    readonly lastAttemptKind?: 'ci' | 'review';
+    /** Pull request head when the last attempt was made. */
+    readonly lastAttemptHeadSha?: string;
+    readonly stoppedAt?: number;
+    /** The user was told (push, PR comment) about the stop recorded at {@link stoppedAt}. */
+    readonly notifiedStopAt?: number;
+    /** Head commit the loop last saw and when it first saw it (the busy probe stops counting 2 h after a push). */
+    readonly headSha?: string;
+    readonly headSeenAt?: number;
+    /** Consecutive polls that saw all checks green on {@link headSha} (two reset the attempts). */
+    readonly passedStreak?: number;
+    /** Reviews and comments not passed to the agent because their author has no write access. */
+    readonly ignoredUntrusted?: number;
+    /** Set while GitHub reports a merge conflict with the base branch. */
+    readonly conflict?: { readonly headSha?: string; readonly baseSha?: string; readonly at: number };
+    /** Latest poll time of a trusted review or comment that has not woken the agent yet (settle window). */
+    readonly humanEventAt?: number;
+    /** When the last attempt's turn was seen finished (the owner's `@qaap` written during a turn is ignored). */
+    readonly lastAttemptEndedAt?: number;
 }
 
 /** A pull request a conversation watches; persisted on the conversation so it survives restarts. */
@@ -31,17 +97,27 @@ export interface QaapPullRequestWatch {
     readonly number: number;
     readonly url?: string;
     readonly startedAt: number;
-    readonly startedBy: 'agent' | 'user';
+    /** `task-pr`: armed by Qaap on the pull request it opened for the task (autofix). */
+    readonly startedBy: 'agent' | 'user' | 'task-pr';
     readonly state: 'watching' | 'stopped';
-    readonly stopReason?: 'merged' | 'closed' | 'user' | 'error';
+    /** `autofix-off`: the user turned the conversation's autofix switch off (turning it on re-arms it). */
+    readonly stopReason?: 'merged' | 'closed' | 'user' | 'error' | 'autofix-off';
+    /** Omitted means `watch`. */
+    readonly mode?: QaapPullRequestWatchMode;
+    readonly autofix?: QaapPullRequestAutofixState;
     readonly lastSeen: QaapPullRequestWatchLastSeen;
-    /** Events detected while the agent was busy (or out of wake budget), delivered on the next quiet sweep. */
-    readonly pendingEvents?: readonly string[];
+    /**
+     * Events detected while the agent was busy (or out of wake budget), delivered on the next quiet sweep.
+     * Strings are events saved before they were typed.
+     */
+    readonly pendingEvents?: readonly QaapPullRequestWatchPendingEvent[];
     /** Unset until the first poll, which only records the baseline. */
     readonly lastPolledAt?: number;
     readonly lastError?: string;
     /** Consecutive failed polls (auth / not found); the watch stops at three. */
     readonly consecutiveFailures?: number;
+    /** Set while the owner's GitHub token is missing or rejected: polling waits for it without counting failures. */
+    readonly pausedForToken?: boolean;
     /** Wake times of the last hour (rate limit). */
     readonly recentWakes?: readonly number[];
     /** The agent message whose marker started this watch (a restart never replays it). */
@@ -55,8 +131,22 @@ export interface QaapPullRequestWatchSummary {
     readonly number: number;
     readonly url?: string;
     readonly state: 'watching' | 'stopped';
-    readonly startedBy: 'agent' | 'user';
+    readonly startedBy: QaapPullRequestWatch['startedBy'];
     readonly stopReason?: QaapPullRequestWatch['stopReason'];
+    readonly mode?: QaapPullRequestWatchMode;
+    readonly autofix?: QaapPullRequestAutofixSummary;
+    /** The owner's GitHub token is missing: the watch waits for the next sign-in. */
+    readonly pausedForToken?: boolean;
+}
+
+/** What the transcript row shows of the autofix loop. */
+export interface QaapPullRequestAutofixSummary {
+    readonly state: QaapPullRequestAutofixState['state'];
+    readonly stopReason?: QaapPullRequestAutofixStopReason;
+    readonly attempts: number;
+    readonly maxAttempts: number;
+    readonly conflict?: boolean;
+    readonly ignoredUntrusted?: number;
 }
 
 export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefined): QaapPullRequestWatchSummary | undefined {
@@ -71,7 +161,29 @@ export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefine
         state: watch.state,
         startedBy: watch.startedBy,
         ...(watch.stopReason ? { stopReason: watch.stopReason } : {}),
+        ...(watch.mode === 'autofix' ? { mode: 'autofix' as const } : {}),
+        ...(watch.mode === 'autofix' && watch.autofix ? {
+            autofix: {
+                state: watch.autofix.state,
+                ...(watch.autofix.stopReason ? { stopReason: watch.autofix.stopReason } : {}),
+                attempts: watch.autofix.attempts,
+                maxAttempts: watch.autofix.maxAttempts,
+                ...(watch.autofix.conflict ? { conflict: true } : {}),
+                ...(watch.autofix.ignoredUntrusted ? { ignoredUntrusted: watch.autofix.ignoredUntrusted } : {}),
+            },
+        } : {}),
+        ...(watch.pausedForToken ? { pausedForToken: true } : {}),
     };
+}
+
+/** Default cap of automatic autofix attempts in a row (`QAAP_PR_AUTOFIX_MAX_ATTEMPTS`). */
+export const QAAP_PR_AUTOFIX_DEFAULT_MAX_ATTEMPTS = 3;
+/** Autofix wakes (CI or review) allowed on one pull request in total, until Retry (ping-pong and comment-loop guard). */
+export const QAAP_PR_AUTOFIX_LIFETIME_ATTEMPTS = 10;
+
+/** A fresh autofix loop. */
+export function createPullRequestAutofixState(maxAttempts: number = QAAP_PR_AUTOFIX_DEFAULT_MAX_ATTEMPTS): QaapPullRequestAutofixState {
+    return { state: 'active', attempts: 0, lifetimeAttempts: 0, maxAttempts: Math.max(1, Math.floor(maxAttempts)) };
 }
 
 /** The GitHub page of a watched pull request. */
@@ -83,8 +195,6 @@ export const QAAP_PR_WATCH_MAX_REVIEW_IDS = 50;
 export const QAAP_PR_WATCH_MAX_COMMENT_IDS = 100;
 /** Pending events kept while the agent is busy; the oldest are dropped first. */
 export const QAAP_PR_WATCH_MAX_PENDING_EVENTS = 20;
-const MAX_FAILED_CHECKS_LISTED = 5;
-const EXCERPT_CHARS = 300;
 
 /**
  * Control marker an agent puts on its own line in its final message to have Qaap watch a pull request:
@@ -163,19 +273,38 @@ export interface QaapPullRequestWatchCheck {
     readonly status: 'queued' | 'in_progress' | 'completed';
     readonly conclusion?: string;
     readonly url?: string;
+    /** Check run id (GitHub Actions: also the job id). Absent for legacy commit statuses. */
+    readonly id?: number;
+    readonly appSlug?: string;
+    readonly outputTitle?: string;
+    readonly outputSummary?: string;
+    readonly annotationsCount?: number;
 }
 
-export interface QaapPullRequestWatchReview {
-    readonly id: number;
+/** Who wrote a review or comment, as GitHub reports it. */
+export interface QaapPullRequestWatchAuthored {
     readonly author: string;
+    /** GitHub `user.type` (`User`, `Bot`, …). */
+    readonly authorType?: string;
+    /** GitHub `author_association`, upper case. */
+    readonly authorAssociation?: string;
+    /** When GitHub says it was written (`created_at` / `submitted_at`, epoch ms). */
+    readonly createdAt?: number;
+    /** Set by the trust filter: the owner's own `@qaap …` (never resumes a stopped autofix loop). */
+    readonly viaOwnerMention?: boolean;
+}
+
+export interface QaapPullRequestWatchReview extends QaapPullRequestWatchAuthored {
+    readonly id: number;
     /** GitHub review state (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …), any case. */
     readonly state: string;
     readonly body?: string;
 }
 
-export interface QaapPullRequestWatchComment {
+export interface QaapPullRequestWatchComment extends QaapPullRequestWatchAuthored {
     readonly id: number;
-    readonly author: string;
+    /** `issue`: conversation tab; `review`: inline on the diff. Omitted (old callers) means `review` when `path` is set. */
+    readonly kind?: 'issue' | 'review';
     readonly body?: string;
     /** Review (inline) comments: the file and line they are on. */
     readonly path?: string;
@@ -186,25 +315,58 @@ export interface QaapPullRequestWatchComment {
 export interface QaapPullRequestWatchSnapshot {
     readonly prState: 'open' | 'closed' | 'merged';
     readonly headSha?: string;
+    readonly baseSha?: string;
+    /** `false` on a merge conflict, absent while GitHub computes it. */
+    readonly mergeable?: boolean;
     readonly checks: readonly QaapPullRequestWatchCheck[];
     readonly reviews: readonly QaapPullRequestWatchReview[];
     readonly comments: readonly QaapPullRequestWatchComment[];
 }
 
-export interface QaapPullRequestWatchDiffOptions {
-    /** Reviews and comments by this login are not reported (the token's own user: usually the agent itself). */
-    readonly ignoreAuthor?: string;
+/** A failed check as an event carries it. */
+export interface QaapPullRequestWatchFailedCheck {
+    readonly name: string;
+    readonly conclusion?: string;
+    readonly url?: string;
+    readonly id?: number;
+    readonly appSlug?: string;
+    readonly outputTitle?: string;
+    readonly outputSummary?: string;
+    readonly annotationsCount?: number;
+    /**
+     * The agent can act on it: `failure`, `timed_out`, `startup_failure`. A cancelled run, one waiting for
+     * approval (`action_required`) or a stale one is reported but never spends an autofix attempt.
+     */
+    readonly actionable: boolean;
 }
+
+/** What changed between two polls. Review and comment events keep their author for the trust filter. */
+export type QaapPullRequestWatchEvent =
+    | { readonly kind: 'checks-failed'; readonly headSha?: string; readonly checks: readonly QaapPullRequestWatchFailedCheck[] }
+    | { readonly kind: 'checks-passed'; readonly headSha?: string }
+    | ({ readonly kind: 'review'; readonly id: number; readonly state: string; readonly body: string } & QaapPullRequestWatchAuthored)
+    | ({
+        readonly kind: 'comment'; readonly id: number; readonly commentKind: 'issue' | 'review'; readonly body: string;
+        readonly path?: string; readonly line?: number;
+    } & QaapPullRequestWatchAuthored)
+    | { readonly kind: 'conflict'; readonly headSha?: string; readonly baseSha?: string };
+
+/** A queued event: typed, or a plain line saved by an older version. */
+export type QaapPullRequestWatchPendingEvent = QaapPullRequestWatchEvent | string;
 
 export interface QaapPullRequestWatchDiff {
     readonly lastSeen: QaapPullRequestWatchLastSeen;
-    /** Agent-facing lines, one per meaningful change. */
-    readonly events: readonly string[];
+    /** One per meaningful change, oldest first. */
+    readonly events: readonly QaapPullRequestWatchEvent[];
     /** Set when the pull request was merged or closed: the watch ends. */
     readonly terminal?: 'merged' | 'closed';
 }
 
 const FAILED_CONCLUSIONS: ReadonlySet<string> = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
+/** Failures the agent can fix by changing code (the others are reported only). */
+const ACTIONABLE_CONCLUSIONS: ReadonlySet<string> = new Set(['failure', 'timed_out', 'startup_failure']);
+/** Longest review or comment body kept on an event (the wake message cuts it further). */
+export const QAAP_PR_WATCH_EVENT_BODY_LIMIT = 4_000;
 
 /** `none` without checks, `pending` while any runs, `failed` when any finished red, else `passed`. */
 export function summarizePullRequestWatchChecks(checks: readonly QaapPullRequestWatchCheck[]): QaapPullRequestWatchChecksState {
@@ -221,9 +383,9 @@ function isFailedCheck(check: QaapPullRequestWatchCheck): boolean {
     return check.status === 'completed' && FAILED_CONCLUSIONS.has((check.conclusion ?? '').toLowerCase());
 }
 
-function excerpt(text: string | undefined): string {
-    const flat = (text ?? '').replace(/\s+/g, ' ').trim();
-    return flat.length > EXCERPT_CHARS ? `${flat.slice(0, EXCERPT_CHARS)}…` : flat;
+function boundBody(text: string | undefined): string {
+    const trimmed = (text ?? '').trim();
+    return trimmed.length > QAAP_PR_WATCH_EVENT_BODY_LIMIT ? `${trimmed.slice(0, QAAP_PR_WATCH_EVENT_BODY_LIMIT)}…` : trimmed;
 }
 
 /**
@@ -242,84 +404,143 @@ function rememberIds(seen: readonly number[], ids: readonly number[], cap: numbe
     return merged.slice(Math.max(0, merged.length - cap));
 }
 
-function sameLogin(a: string | undefined, b: string | undefined): boolean {
-    return !!a && !!b && a.toLowerCase() === b.toLowerCase();
+function commentKindOf(comment: QaapPullRequestWatchComment): 'issue' | 'review' {
+    return comment.kind ?? (comment.path ? 'review' : 'issue');
+}
+
+function authoredFields(item: QaapPullRequestWatchAuthored): QaapPullRequestWatchAuthored {
+    return {
+        author: item.author,
+        ...(item.authorType ? { authorType: item.authorType } : {}),
+        ...(item.authorAssociation ? { authorAssociation: item.authorAssociation } : {}),
+        ...(item.createdAt !== undefined ? { createdAt: item.createdAt } : {}),
+    };
 }
 
 /**
  * Diffs a poll against what the watch saw last. The first poll (`watch.lastPolledAt` unset) records the
  * baseline: reviews and comments that already exist are not reported, but checks that already finished red
- * are, so watching a pull request whose CI just failed wakes the agent at once.
+ * are, so watching a pull request whose CI just failed wakes the agent at once. Failed checks are reported
+ * once per head commit; a conflict once per head and base pair.
  */
 export function diffPullRequestWatch(
     watch: Pick<QaapPullRequestWatch, 'lastSeen' | 'lastPolledAt'>,
     snapshot: QaapPullRequestWatchSnapshot,
-    options: QaapPullRequestWatchDiffOptions = {},
 ): QaapPullRequestWatchDiff {
     const baseline = watch.lastPolledAt === undefined;
     const previous = watch.lastSeen;
     const checks = summarizePullRequestWatchChecks(snapshot.checks);
-    const reviewIds = rememberIds(previous.reviewIds, snapshot.reviews.map(review => review.id), QAAP_PR_WATCH_MAX_REVIEW_IDS);
-    const commentIds = rememberIds(previous.commentIds, snapshot.comments.map(comment => comment.id), QAAP_PR_WATCH_MAX_COMMENT_IDS);
+    // Watches saved before review comments had their own list kept both kinds in `commentIds` (a full mixed list
+    // could hide new issue comments behind higher inline ids): their first poll re-records the comment baseline.
+    const legacyComments = previous.reviewCommentIds === undefined;
+    const previousReviewCommentIds = previous.reviewCommentIds ?? previous.commentIds;
+    const issueComments = snapshot.comments.filter(comment => commentKindOf(comment) === 'issue');
+    const reviewComments = snapshot.comments.filter(comment => commentKindOf(comment) === 'review');
+    const headKey = snapshot.headSha ?? '';
+    const conflictKey = `${headKey}:${snapshot.baseSha ?? ''}`;
+    // Watches saved before `checksFailedReportedFor` existed: a head already seen red counts as reported.
+    const reportedFor = previous.checksFailedReportedFor
+        ?? (previous.checks === 'failed' && previous.headSha !== undefined ? previous.headSha : undefined);
+    const failedNow = checks === 'failed' && reportedFor !== headKey;
+    const conflictNow = snapshot.mergeable === false && previous.conflictReportedFor !== conflictKey;
     const lastSeen: QaapPullRequestWatchLastSeen = {
         ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
         checks,
-        reviewIds,
-        commentIds,
+        reviewIds: rememberIds(previous.reviewIds, snapshot.reviews.map(review => review.id), QAAP_PR_WATCH_MAX_REVIEW_IDS),
+        commentIds: rememberIds(legacyComments ? [] : previous.commentIds, issueComments.map(comment => comment.id), QAAP_PR_WATCH_MAX_COMMENT_IDS),
+        reviewCommentIds: rememberIds(previousReviewCommentIds, reviewComments.map(comment => comment.id), QAAP_PR_WATCH_MAX_COMMENT_IDS),
         prState: snapshot.prState,
+        ...(snapshot.baseSha ? { baseSha: snapshot.baseSha } : {}),
+        ...(snapshot.mergeable !== undefined ? { mergeable: snapshot.mergeable } : {}),
+        // Kept through a poll that read no checks (a failed fetch reads as `none`); a re-run (`pending`) or a
+        // green run clears it, so the re-run failing again is reported.
+        ...(checks === 'failed' || (checks === 'none' && reportedFor === headKey) ? { checksFailedReportedFor: headKey } : {}),
+        ...(snapshot.mergeable === false ? { conflictReportedFor: conflictKey }
+            : snapshot.mergeable === undefined && previous.conflictReportedFor ? { conflictReportedFor: previous.conflictReportedFor } : {}),
     };
     if (snapshot.prState !== 'open') {
         return { lastSeen, events: [], terminal: snapshot.prState };
     }
-    const events: string[] = [];
+    const events: QaapPullRequestWatchEvent[] = [];
     const checksChanged = previous.checks !== checks || previous.headSha !== snapshot.headSha;
-    if (checks === 'failed' && (baseline || checksChanged)) {
-        const failed = snapshot.checks.filter(isFailedCheck);
-        const listed = failed.slice(0, MAX_FAILED_CHECKS_LISTED)
-            .map(check => check.url ? `${check.name} (${check.url})` : check.name);
-        const more = failed.length > listed.length ? `, and ${failed.length - listed.length} more` : '';
-        events.push(`checks failed: ${listed.join(', ')}${more}`);
+    if (failedNow) {
+        const failed = snapshot.checks.filter(isFailedCheck).map(check => ({
+            name: check.name,
+            ...(check.conclusion ? { conclusion: check.conclusion } : {}),
+            ...(check.url ? { url: check.url } : {}),
+            ...(check.id ? { id: check.id } : {}),
+            ...(check.appSlug ? { appSlug: check.appSlug } : {}),
+            ...(check.outputTitle ? { outputTitle: check.outputTitle } : {}),
+            ...(check.outputSummary ? { outputSummary: check.outputSummary } : {}),
+            ...(check.annotationsCount !== undefined ? { annotationsCount: check.annotationsCount } : {}),
+            actionable: ACTIONABLE_CONCLUSIONS.has((check.conclusion ?? '').toLowerCase()),
+        }));
+        events.push({ kind: 'checks-failed', ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}), checks: failed });
     } else if (checks === 'passed' && !baseline && checksChanged) {
-        events.push('all checks passed');
+        events.push({ kind: 'checks-passed', ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}) });
+    }
+    if (conflictNow) {
+        events.push({
+            kind: 'conflict',
+            ...(snapshot.headSha ? { headSha: snapshot.headSha } : {}),
+            ...(snapshot.baseSha ? { baseSha: snapshot.baseSha } : {}),
+        });
     }
     if (!baseline) {
         for (const review of [...snapshot.reviews].sort((a, b) => a.id - b.id)) {
             const state = review.state.toLowerCase();
-            const body = excerpt(review.body);
+            const body = boundBody(review.body);
             // A comment-only review with no body is the wrapper of inline comments, reported one by one below.
-            if (!isNewId(review.id, previous.reviewIds, QAAP_PR_WATCH_MAX_REVIEW_IDS) || state === 'pending'
-                || sameLogin(review.author, options.ignoreAuthor) || (state === 'commented' && !body)) {
+            if (!isNewId(review.id, previous.reviewIds, QAAP_PR_WATCH_MAX_REVIEW_IDS) || state === 'pending' || state === 'dismissed'
+                || (state === 'commented' && !body)) {
                 continue;
             }
-            events.push(`new review by ${review.author || 'someone'}: ${state.replace(/_/g, ' ')}${body ? ` ${body}` : ''}`);
+            events.push({ kind: 'review', id: review.id, state, body, ...authoredFields(review) });
         }
-        for (const comment of [...snapshot.comments].sort((a, b) => a.id - b.id)) {
-            if (!isNewId(comment.id, previous.commentIds, QAAP_PR_WATCH_MAX_COMMENT_IDS) || sameLogin(comment.author, options.ignoreAuthor)) {
-                continue;
-            }
-            const where = comment.path ? ` on ${comment.path}${comment.line ? `:${comment.line}` : ''}` : '';
-            events.push(`new comment by ${comment.author || 'someone'}${where}: ${excerpt(comment.body)}`);
+        const newComments = legacyComments ? [] : [
+            ...issueComments.filter(comment => isNewId(comment.id, previous.commentIds, QAAP_PR_WATCH_MAX_COMMENT_IDS)),
+            ...reviewComments.filter(comment => isNewId(comment.id, previousReviewCommentIds, QAAP_PR_WATCH_MAX_COMMENT_IDS)),
+        ];
+        for (const comment of newComments) {
+            events.push({
+                kind: 'comment',
+                id: comment.id,
+                commentKind: commentKindOf(comment),
+                body: boundBody(comment.body),
+                ...(comment.path ? { path: comment.path } : {}),
+                ...(comment.line ? { line: comment.line } : {}),
+                ...authoredFields(comment),
+            });
         }
     }
     return { lastSeen, events };
 }
 
-/** The message that wakes the agent with what changed. */
-export function buildPullRequestWatchWakeMessage(number: number, events: readonly string[]): string {
-    return [
-        `[Qaap · watching pull request #${number}]`,
-        ...events.map(event => `- ${event}`),
-        '',
-        'Look into each item and act on it: fix what failed, answer the review, push to the same branch. '
-        + 'Qaap keeps watching this pull request until it is merged or closed.',
-    ].join('\n');
+/** Same event (a review, comment or check failure seen twice is queued once). */
+function pendingEventKey(event: QaapPullRequestWatchPendingEvent): string {
+    if (typeof event === 'string') {
+        return `text:${event}`;
+    }
+    switch (event.kind) {
+        case 'review': return `review:${event.id}`;
+        case 'comment': return `comment:${event.commentKind}:${event.id}`;
+        case 'checks-failed': return `checks-failed:${event.headSha ?? ''}`;
+        case 'checks-passed': return `checks-passed:${event.headSha ?? ''}`;
+        case 'conflict': return `conflict:${event.headSha ?? ''}:${event.baseSha ?? ''}`;
+    }
 }
 
-/** Appends events to the pending queue, dropping exact duplicates and the oldest beyond the cap. */
-export function mergePullRequestWatchPendingEvents(pending: readonly string[] | undefined, events: readonly string[]): string[] {
+/** Appends events to the pending queue, dropping duplicates and the oldest beyond the cap. */
+export function mergePullRequestWatchPendingEvents(
+    pending: readonly QaapPullRequestWatchPendingEvent[] | undefined,
+    events: readonly QaapPullRequestWatchPendingEvent[],
+): QaapPullRequestWatchPendingEvent[] {
     const merged = [...(pending ?? [])];
+    const keys = new Set(merged.map(pendingEventKey));
     for (const event of events) {
-        if (!merged.includes(event)) {
+        const key = pendingEventKey(event);
+        if (!keys.has(key)) {
+            keys.add(key);
             merged.push(event);
         }
     }
