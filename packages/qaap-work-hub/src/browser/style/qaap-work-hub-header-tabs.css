@@ -269,6 +269,104 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-c
   display: none;
 }
 
+/* Pinned: a pin where the close button was (it closes from its menu); hidden for every other tab. */
+.qaap-work-hub-conversation-tab .qaap-work-hub-conversation-tab-pin {
+  /* Two classes: .codicon alone sets display: inline-block and would show the pin on every tab. */
+  display: none;
+  flex: 0 0 20px;
+  width: 20px;
+  text-align: center;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.qaap-work-hub-conversation-tab.qaap-mod-pinned .qaap-work-hub-conversation-tab-pin {
+  display: inline-block;
+}
+
+.qaap-work-hub-conversation-tab.qaap-mod-pinned .qaap-work-hub-conversation-tab-close {
+  display: none;
+}
+
+/* A long press opens the tab menu: no iOS callout or text selection under the finger. */
+.qaap-work-hub-conversation-tab {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Tab menu (right click, long press, menu key): the app's floating menu look. */
+.qaap-work-hub-conversation-tab-menu {
+  position: fixed;
+  z-index: 9670;
+  box-sizing: border-box;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.35));
+  background: var(--theia-menu-background, var(--theia-editorWidget-background));
+  color: var(--theia-menu-foreground, var(--theia-foreground));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  outline: none;
+}
+
+.qaap-work-hub-conversation-tab-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-work-hub-conversation-tab-menu-icon {
+  flex: 0 0 18px;
+  width: 18px;
+  text-align: center;
+  font-size: 16px;
+}
+
+.qaap-work-hub-conversation-tab-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-work-hub-conversation-tab-menu-item:hover:not(:disabled),
+.qaap-work-hub-conversation-tab-menu-item:focus-visible:not(:disabled) {
+  background: var(--theia-menu-selectionBackground, var(--theia-list-hoverBackground));
+  outline: none;
+}
+
+.qaap-work-hub-conversation-tab-menu-item:disabled {
+  opacity: var(--theia-mod-disabled-opacity, 0.45);
+  cursor: default;
+}
+
+.qaap-work-hub-conversation-tab-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--theia-menu-separatorBackground, color-mix(in srgb, var(--theia-foreground) 12%, transparent));
+}
+
+/* Touch: roomier rows, like the other mobile menus. */
+@media (pointer: coarse) {
+  .qaap-work-hub-conversation-tab-menu-item {
+    min-height: 44px;
+  }
+}
+
 .qaap-work-hub-conversation-tab-close:hover {
   opacity: 1 !important;
   background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);

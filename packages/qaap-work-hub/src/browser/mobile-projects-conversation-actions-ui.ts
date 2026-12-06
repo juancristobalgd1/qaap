@@ -96,6 +96,26 @@ export class MobileProjectsConversationActionsUi {
         }
     }
 
+    /**
+     * "Duplicate" from a header tab's menu: forks the conversation like "Duplicate this task" but does not open it;
+     * the tab strip opens the copy right after the source tab. Undefined when the fork failed (already reported).
+     */
+    async duplicateConversationForTab(conversationId: string): Promise<QaapAgentConversationSummaryDTO | undefined> {
+        try {
+            const forked = conversationToSummary(await forkConversation(conversationId));
+            this.host.conversations?.recordSnapshot(forked);
+            this.refreshConversationLists();
+            return forked;
+        } catch (error) {
+            this.host.messageService?.error(nls.localize(
+                'qaap/mobileProjects/forkTaskFailed',
+                'Could not fork task: {0}',
+                QaapUserFacingErrors.toMessageAndLog(error)
+            ));
+            return undefined;
+        }
+    }
+
     async onRenameConversation(
         project: MobileProjectEntry,
         summary: QaapAgentConversationSummaryDTO,

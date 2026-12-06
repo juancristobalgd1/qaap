@@ -16,8 +16,8 @@ import { createWorkHubAddActionsIcon } from '@theia/qaap-adapters/lib/browser/qa
  * the active New chat tab into it, or opens it in a new tab next to the active one.
  */
 export type QaapConversationTab =
-    | { readonly kind: 'conversation'; readonly id: string }
-    | { readonly kind: 'new'; readonly id?: string };
+    | { readonly kind: 'conversation'; readonly id: string; readonly pinned?: true }
+    | { readonly kind: 'new'; readonly id?: string; readonly pinned?: true };
 
 /** Class of the Work Hub panel embedded in the IDE's right panel, which has no tab strip. */
 export const QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS = 'qaap-work-hub-chat-view-panel';
@@ -29,12 +29,27 @@ const STORAGE_KEY = 'qaap.workHub.conversationTabs';
 const IDLE_SETTLE_MS = 450;
 /** Tolerance (px) for deciding whether the horizontal tab list has overflow on either edge. */
 const SCROLL_FADE_EPSILON_PX = 1;
+/** Closed conversation tabs remembered for "Reopen closed tab". */
+const CLOSED_TABS_MAX = 10;
+/** How long a touch must stay on a tab to open its menu (mobile has no right click). */
+const LONG_PRESS_MS = 500;
+/** A touch that moves more than this (px) is a scroll or a drag, not a long press. */
+const LONG_PRESS_SLOP_PX = 10;
 
 export function qaapConversationTabKey(tab: QaapConversationTab): string {
     if (tab.kind === 'conversation') {
         return `conversation:${tab.id}`;
     }
     return tab.id ? `${NEW_TAB_KEY}:${tab.id}` : NEW_TAB_KEY;
+}
+
+/** The same tab, pinned or not. */
+export function withConversationTabPinned(tab: QaapConversationTab, pinned: boolean): QaapConversationTab {
+    if (tab.kind === 'conversation') {
+        return pinned ? { kind: 'conversation', id: tab.id, pinned: true } : { kind: 'conversation', id: tab.id };
+    }
+    const id = tab.id ? { id: tab.id } : {};
+    return pinned ? { kind: 'new', ...id, pinned: true } : { kind: 'new', ...id };
 }
 
 export interface QaapConversationTabsScrollFades {
@@ -57,9 +72,22 @@ export function computeConversationTabsScrollFades(
     };
 }
 
+interface QaapClosedConversationTab {
+    readonly id: string;
+    /** Where it was, so reopening puts it back in place. */
+    readonly index: number;
+}
+
 interface StoredConversationTabs {
     readonly tabs: readonly QaapConversationTab[];
     readonly active?: string;
+    readonly closed?: readonly QaapClosedConversationTab[];
+}
+
+/** What a bulk close removed, and whether the active tab was among them. */
+export interface QaapConversationTabsCloseResult {
+    readonly closed: readonly QaapConversationTab[];
+    readonly activeChanged: boolean;
 }
 
 /** The tab list and the active tab; pure, so the rules are specced without a DOM. */
@@ -67,6 +95,8 @@ export class QaapConversationTabsModel {
     protected list: QaapConversationTab[] = [];
     protected activeKey: string | undefined;
     protected nextNewTabSeq = 1;
+    /** Most recently closed conversation tabs, newest last. */
+    protected closedTabs: QaapClosedConversationTab[] = [];
 
     constructor(protected readonly max = QAAP_CONVERSATION_TABS_MAX) { }
 
@@ -89,6 +119,93 @@ export class QaapConversationTabsModel {
         this.activeKey = key;
         this.trim();
         return key;
+    }
+
+    /** "New tab to the right": a fresh New chat tab right after `key` (after the pinned tabs at least), focused. */
+    openNewTabAfter(key: string): string {
+        const tab: QaapConversationTab = { kind: 'new', id: this.allocateNewTabId() };
+        const newKey = qaapConversationTabKey(tab);
+        this.insertAt(this.indexOf(key) + 1, tab);
+        this.activeKey = newKey;
+        this.trim();
+        return newKey;
+    }
+
+    /** "Duplicate": opens `conversationId` (the copy) right after `key` and focuses it. */
+    openConversationAfter(key: string, conversationId: string): string {
+        const tab: QaapConversationTab = { kind: 'conversation', id: conversationId };
+        const newKey = qaapConversationTabKey(tab);
+        if (this.indexOf(newKey) < 0) {
+            this.insertAt(this.indexOf(key) + 1, tab);
+        }
+        this.activeKey = newKey;
+        this.trim();
+        return newKey;
+    }
+
+    isPinned(key: string): boolean {
+        return this.list[this.indexOf(key)]?.pinned === true;
+    }
+
+    /**
+     * Pins (or unpins) a tab. Pinned tabs sit at the left in the order they were pinned, have no close button and
+     * survive "Close other tabs", "Close tabs to the right" and the tab cap.
+     */
+    setPinned(key: string, pinned: boolean): boolean {
+        const index = this.indexOf(key);
+        if (index < 0 || (this.list[index].pinned === true) === pinned) {
+            return false;
+        }
+        const [tab] = this.list.splice(index, 1);
+        // Pinning appends to the pinned block; unpinning puts the tab first among the unpinned ones.
+        this.list.splice(this.pinnedCount(), 0, withConversationTabPinned(tab, pinned));
+        return true;
+    }
+
+    /** Unpinned tabs other than `key`: what "Close other tabs" would close. */
+    countClosableOthers(key: string): number {
+        return this.list.filter(tab => !tab.pinned && qaapConversationTabKey(tab) !== key).length;
+    }
+
+    /** Unpinned tabs right of `key`: what "Close tabs to the right" would close. */
+    countClosableToRight(key: string): number {
+        const index = this.indexOf(key);
+        return index < 0 ? 0 : this.list.slice(index + 1).filter(tab => !tab.pinned).length;
+    }
+
+    /** Closes every unpinned tab but `key`; `key` becomes active when the active tab was closed. */
+    closeOthers(key: string): QaapConversationTabsCloseResult {
+        return this.closeWhere(key, (tab, index, keyIndex) => index !== keyIndex);
+    }
+
+    /** Closes the unpinned tabs right of `key`; `key` becomes active when the active tab was closed. */
+    closeToRight(key: string): QaapConversationTabsCloseResult {
+        return this.closeWhere(key, (tab, index, keyIndex) => index > keyIndex);
+    }
+
+    /** True when "Reopen closed tab" has something to bring back. */
+    canReopenClosed(isAvailable: (conversationId: string) => boolean): boolean {
+        return this.closedTabs.some(entry => isAvailable(entry.id) && this.indexOf(qaapConversationTabKey({ kind: 'conversation', id: entry.id })) < 0);
+    }
+
+    /**
+     * Brings back the most recently closed conversation tab that still exists and is not open, where it was, and
+     * focuses it. Entries for deleted or already open conversations are dropped on the way.
+     */
+    reopenClosed(isAvailable: (conversationId: string) => boolean): QaapConversationTab | undefined {
+        while (this.closedTabs.length) {
+            const entry = this.closedTabs.pop()!;
+            const tab: QaapConversationTab = { kind: 'conversation', id: entry.id };
+            const key = qaapConversationTabKey(tab);
+            if (!isAvailable(entry.id) || this.indexOf(key) >= 0) {
+                continue;
+            }
+            this.insertAt(Math.min(entry.index, this.list.length), tab);
+            this.activeKey = key;
+            this.trim();
+            return tab;
+        }
+        return undefined;
     }
 
     /** Focuses an already-open tab by key (for switching between New chat tabs or conversations). */
@@ -127,7 +244,7 @@ export class QaapConversationTabsModel {
                 const index = this.indexOf(this.activeKey);
                 if (index >= 0 && this.list[index].kind === 'new') {
                     // The active New chat tab's first send (or a pick made from it) becomes that conversation.
-                    this.list[index] = { kind: 'conversation', id: conversationId };
+                    this.list[index] = withConversationTabPinned({ kind: 'conversation', id: conversationId }, this.list[index].pinned === true);
                 } else {
                     this.insertAfterActive({ kind: 'conversation', id: conversationId });
                 }
@@ -148,6 +265,7 @@ export class QaapConversationTabsModel {
             return { wasActive: false };
         }
         const wasActive = this.activeKey === key;
+        this.rememberClosed(this.list[index], index);
         this.list.splice(index, 1);
         if (!wasActive) {
             return { wasActive };
@@ -168,7 +286,7 @@ export class QaapConversationTabsModel {
     }
 
     toJSON(): StoredConversationTabs {
-        return { tabs: this.list, active: this.activeKey };
+        return { tabs: this.list, active: this.activeKey, closed: this.closedTabs };
     }
 
     restore(stored: unknown): void {
@@ -180,17 +298,26 @@ export class QaapConversationTabsModel {
         const seen = new Set<string>();
         for (const raw of value.tabs as unknown[]) {
             const tab = raw as Partial<{ kind: string; id: unknown }> | undefined;
-            const parsed: QaapConversationTab | undefined = tab?.kind === 'new'
+            const base: QaapConversationTab | undefined = tab?.kind === 'new'
                 ? (typeof tab.id === 'string' && tab.id ? { kind: 'new', id: tab.id } : { kind: 'new' })
                 : tab?.kind === 'conversation' && typeof tab.id === 'string' && tab.id
                     ? { kind: 'conversation', id: tab.id }
                     : undefined;
+            const parsed = base && (raw as { pinned?: unknown }).pinned === true ? { ...base, pinned: true as const } : base;
             if (parsed && !seen.has(qaapConversationTabKey(parsed))) {
                 seen.add(qaapConversationTabKey(parsed));
                 tabs.push(parsed);
             }
         }
-        this.list = tabs.slice(0, this.max);
+        // Pinned tabs first, each group in its stored order.
+        this.list = [...tabs.filter(tab => tab.pinned), ...tabs.filter(tab => !tab.pinned)].slice(0, this.max);
+        this.closedTabs = Array.isArray(value.closed)
+            ? (value.closed as unknown[])
+                .map(entry => entry as Partial<QaapClosedConversationTab> | undefined)
+                .filter((entry): entry is QaapClosedConversationTab => typeof entry?.id === 'string' && !!entry.id
+                    && typeof entry.index === 'number' && Number.isInteger(entry.index) && entry.index >= 0)
+                .slice(-CLOSED_TABS_MAX)
+            : [];
         this.activeKey = typeof value.active === 'string' && seen.has(value.active) ? value.active : undefined;
         this.advanceNewTabSeq();
     }
@@ -216,13 +343,61 @@ export class QaapConversationTabsModel {
 
     protected insertAfterActive(tab: QaapConversationTab): void {
         const index = this.indexOf(this.activeKey);
-        this.list.splice(index >= 0 ? index + 1 : this.list.length, 0, tab);
+        this.insertAt(index >= 0 ? index + 1 : this.list.length, tab);
     }
 
-    /** Over the cap, the leftmost tabs that are not active go first. */
+    /** Inserts an unpinned tab at `index`, never inside the pinned block. */
+    protected insertAt(index: number, tab: QaapConversationTab): void {
+        const at = Math.max(tab.pinned ? 0 : this.pinnedCount(), Math.min(index < 0 ? this.list.length : index, this.list.length));
+        this.list.splice(at, 0, tab);
+    }
+
+    protected pinnedCount(): number {
+        let count = 0;
+        while (count < this.list.length && this.list[count].pinned) {
+            count++;
+        }
+        return count;
+    }
+
+    protected closeWhere(key: string, closes: (tab: QaapConversationTab, index: number, keyIndex: number) => boolean): QaapConversationTabsCloseResult {
+        const keyIndex = this.indexOf(key);
+        if (keyIndex < 0) {
+            return { closed: [], activeChanged: false };
+        }
+        const closed: QaapConversationTab[] = [];
+        const kept: QaapConversationTab[] = [];
+        this.list.forEach((tab, index) => {
+            if (!tab.pinned && closes(tab, index, keyIndex)) {
+                closed.push(tab);
+                this.rememberClosed(tab, index);
+            } else {
+                kept.push(tab);
+            }
+        });
+        this.list = kept;
+        const activeChanged = this.activeKey !== undefined && this.indexOf(this.activeKey) < 0;
+        if (activeChanged) {
+            this.activeKey = key;
+        }
+        return { closed, activeChanged };
+    }
+
+    /** Only conversations are worth reopening: a closed New chat tab had nothing in it. */
+    protected rememberClosed(tab: QaapConversationTab | undefined, index: number): void {
+        if (tab?.kind !== 'conversation') {
+            return;
+        }
+        this.closedTabs = [...this.closedTabs.filter(entry => entry.id !== tab.id), { id: tab.id, index }].slice(-CLOSED_TABS_MAX);
+    }
+
+    /** Over the cap, the leftmost tabs that are neither active nor pinned go first. */
     protected trim(): void {
         while (this.list.length > this.max) {
-            const victim = this.list.findIndex(tab => qaapConversationTabKey(tab) !== this.activeKey);
+            let victim = this.list.findIndex(tab => !tab.pinned && qaapConversationTabKey(tab) !== this.activeKey);
+            if (victim < 0) {
+                victim = this.list.findIndex(tab => qaapConversationTabKey(tab) !== this.activeKey);
+            }
             this.list.splice(victim, 1);
         }
     }
@@ -232,7 +407,7 @@ export class QaapConversationTabsModel {
     }
 
     protected signature(): string {
-        return `${this.activeKey ?? ''}|${this.list.map(qaapConversationTabKey).join(',')}`;
+        return `${this.activeKey ?? ''}|${this.list.map(tab => `${qaapConversationTabKey(tab)}${tab.pinned ? '*' : ''}`).join(',')}`;
     }
 }
 
@@ -251,6 +426,16 @@ export interface QaapWorkHubConversationTabsHost {
     isConversationDeleted(conversationId: string): boolean;
     openConversation(conversationId: string): void | Promise<void>;
     openNewChat(): void | Promise<void>;
+    /** Forks the conversation for the tab menu's "Duplicate" and returns the copy's id (undefined if it failed). */
+    duplicateConversation?(conversationId: string): Promise<string | undefined>;
+}
+
+/** One row of a tab's context menu. */
+interface QaapConversationTabMenuItem {
+    readonly label: string;
+    readonly icon?: string;
+    readonly enabled: boolean;
+    readonly run: () => void | Promise<void>;
 }
 
 /** The tab strip (left of the header) and its "+" (new chat); one per Work Hub panel. */
@@ -269,6 +454,12 @@ export class QaapWorkHubConversationTabs {
      * tab or New chat, intermediate renders still report it as open and must not snap back to it.
      */
     protected closingConversationId: string | undefined;
+    /** The open tab menu (right click, long press, or the menu key) and what removes it. */
+    protected tabMenu: HTMLElement | undefined;
+    protected tabMenuDispose: (() => void) | undefined;
+    protected longPressTimer: ReturnType<typeof setTimeout> | undefined;
+    /** A long press opened the menu: swallow the click (and the browser's own contextmenu) that follow it. */
+    protected longPressOpenedAt = 0;
 
     constructor(protected readonly host: QaapWorkHubConversationTabsHost) {
         this.node = document.createElement('div');
@@ -336,6 +527,8 @@ export class QaapWorkHubConversationTabs {
 
     dispose(): void {
         this.clearIdleSync();
+        this.cancelLongPress();
+        this.closeTabMenu();
         if (this.scrollFadeFrame !== undefined && typeof cancelAnimationFrame === 'function') {
             cancelAnimationFrame(this.scrollFadeFrame);
             this.scrollFadeFrame = undefined;
@@ -477,7 +670,27 @@ export class QaapWorkHubConversationTabs {
             event.stopPropagation();
             this.closeTab(key);
         });
-        element.addEventListener('click', () => this.activate(tab));
+        // A pinned tab shows a pin where the close button was (it closes from its menu).
+        const pin = document.createElement('span');
+        pin.className = 'qaap-work-hub-conversation-tab-pin codicon codicon-pinned';
+        pin.setAttribute('aria-hidden', 'true');
+        element.addEventListener('click', event => {
+            if (this.consumeLongPressClick()) {
+                event.preventDefault();
+                return;
+            }
+            this.activate(tab);
+        });
+        element.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (Date.now() - this.longPressOpenedAt < 1000) {
+                // Android also fires contextmenu for the long press that already opened the menu.
+                return;
+            }
+            this.openTabMenu(key, event.clientX, event.clientY, false);
+        });
+        this.bindLongPress(element, key);
         element.addEventListener('auxclick', event => {
             if (event.button === 1) {
                 event.preventDefault();
@@ -491,9 +704,13 @@ export class QaapWorkHubConversationTabs {
             } else if (event.key === 'Delete' || event.key === 'Backspace') {
                 event.preventDefault();
                 this.closeTab(key);
+            } else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+                event.preventDefault();
+                const rect = element.getBoundingClientRect();
+                this.openTabMenu(key, rect.left, rect.bottom + 4, true);
             }
         });
-        element.append(status, label, close);
+        element.append(status, label, pin, close);
         return element;
     }
 
@@ -509,6 +726,7 @@ export class QaapWorkHubConversationTabs {
         element.title = title;
         element.classList.toggle('theia-mod-active', active);
         element.classList.toggle('qaap-mod-new', tab.kind === 'new');
+        element.classList.toggle('qaap-mod-pinned', !!tab.pinned);
         element.classList.toggle('qaap-mod-streaming', !!info?.streaming);
         element.classList.toggle('qaap-mod-unread', !active && !!info?.unread);
         element.setAttribute('aria-selected', String(active));
@@ -550,6 +768,280 @@ export class QaapWorkHubConversationTabs {
             // Nothing left: open a fresh New chat tab and return to the idle composer.
             this.openNewChatTab();
         }
+    }
+
+    /** Long press on touch: mobile has no right click (and iOS fires no contextmenu event). */
+    protected bindLongPress(element: HTMLElement, key: string): void {
+        let startX = 0;
+        let startY = 0;
+        element.addEventListener('pointerdown', event => {
+            if (event.pointerType === 'mouse' || event.button !== 0) {
+                return;
+            }
+            this.cancelLongPress();
+            startX = event.clientX;
+            startY = event.clientY;
+            this.longPressTimer = setTimeout(() => {
+                this.longPressTimer = undefined;
+                this.longPressOpenedAt = Date.now();
+                this.openTabMenu(key, startX, startY, false);
+            }, LONG_PRESS_MS);
+        });
+        element.addEventListener('pointermove', event => {
+            if (this.longPressTimer !== undefined && Math.hypot(event.clientX - startX, event.clientY - startY) > LONG_PRESS_SLOP_PX) {
+                this.cancelLongPress();
+            }
+        });
+        for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) {
+            element.addEventListener(type, () => this.cancelLongPress());
+        }
+    }
+
+    protected cancelLongPress(): void {
+        if (this.longPressTimer !== undefined) {
+            clearTimeout(this.longPressTimer);
+            this.longPressTimer = undefined;
+        }
+    }
+
+    /** The click that ends a long press must not also switch tabs. */
+    protected consumeLongPressClick(): boolean {
+        if (this.longPressOpenedAt && Date.now() - this.longPressOpenedAt < 1500) {
+            this.longPressOpenedAt = 0;
+            return true;
+        }
+        return false;
+    }
+
+    protected tabMenuItems(key: string): (QaapConversationTabMenuItem | 'separator')[] {
+        const tab = this.model.tabs.find(candidate => qaapConversationTabKey(candidate) === key);
+        const pinned = this.model.isPinned(key);
+        const canDuplicate = tab?.kind === 'new' || !!this.host.duplicateConversation;
+        return [
+            {
+                label: nls.localize('qaap/workHub/tabMenuNewTabRight', 'New tab to the right'),
+                icon: 'codicon-add',
+                enabled: true,
+                run: () => this.openNewTabRight(key),
+            },
+            {
+                label: nls.localize('qaap/workHub/tabMenuDuplicate', 'Duplicate'),
+                icon: 'codicon-copy',
+                enabled: canDuplicate,
+                run: () => this.duplicateTab(key),
+            },
+            {
+                label: pinned ? nls.localize('qaap/workHub/tabMenuUnpin', 'Unpin') : nls.localize('qaap/workHub/tabMenuPin', 'Pin'),
+                icon: pinned ? 'codicon-pinned' : 'codicon-pin',
+                enabled: true,
+                run: () => this.togglePin(key),
+            },
+            'separator',
+            {
+                label: nls.localize('qaap/workHub/tabMenuClose', 'Close tab'),
+                icon: 'codicon-close',
+                enabled: true,
+                run: () => this.closeTab(key),
+            },
+            {
+                label: nls.localize('qaap/workHub/tabMenuCloseOthers', 'Close other tabs'),
+                enabled: this.model.countClosableOthers(key) > 0,
+                run: () => this.closeOtherTabs(key, 'others'),
+            },
+            {
+                label: nls.localize('qaap/workHub/tabMenuCloseRight', 'Close tabs to the right'),
+                enabled: this.model.countClosableToRight(key) > 0,
+                run: () => this.closeOtherTabs(key, 'right'),
+            },
+            'separator',
+            {
+                label: nls.localize('qaap/workHub/tabMenuReopenClosed', 'Reopen closed tab'),
+                icon: 'codicon-history',
+                enabled: this.model.canReopenClosed(id => !this.host.isConversationDeleted(id)),
+                run: () => this.reopenClosedTab(),
+            },
+        ];
+    }
+
+    /** Opens the tab's menu at (x, y), kept inside the window; `keyboard` focuses its first item. */
+    protected openTabMenu(key: string, x: number, y: number, keyboard: boolean): void {
+        this.closeTabMenu();
+        if (!this.model.tabs.some(tab => qaapConversationTabKey(tab) === key)) {
+            return;
+        }
+        const doc = this.node.ownerDocument;
+        const view = doc.defaultView ?? window;
+        const menu = doc.createElement('div');
+        menu.className = 'qaap-work-hub-conversation-tab-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', nls.localize('qaap/workHub/tabMenu', 'Tab actions'));
+        menu.tabIndex = -1;
+        const buttons: HTMLButtonElement[] = [];
+        for (const item of this.tabMenuItems(key)) {
+            if (item === 'separator') {
+                const separator = doc.createElement('div');
+                separator.className = 'qaap-work-hub-conversation-tab-menu-separator';
+                separator.setAttribute('role', 'separator');
+                menu.append(separator);
+                continue;
+            }
+            const button = doc.createElement('button');
+            button.type = 'button';
+            button.className = 'qaap-work-hub-conversation-tab-menu-item';
+            button.setAttribute('role', 'menuitem');
+            button.disabled = !item.enabled;
+            button.setAttribute('aria-disabled', String(!item.enabled));
+            const icon = doc.createElement('span');
+            icon.className = `qaap-work-hub-conversation-tab-menu-icon codicon ${item.icon ?? ''}`.trim();
+            icon.setAttribute('aria-hidden', 'true');
+            const text = doc.createElement('span');
+            text.className = 'qaap-work-hub-conversation-tab-menu-label';
+            text.textContent = item.label;
+            button.append(icon, text);
+            button.addEventListener('click', event => {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!item.enabled) {
+                    return;
+                }
+                this.closeTabMenu();
+                void item.run();
+            });
+            buttons.push(button);
+            menu.append(button);
+        }
+        doc.body.append(menu);
+        const width = menu.offsetWidth;
+        const height = menu.offsetHeight;
+        const margin = 8;
+        menu.style.left = `${Math.max(margin, Math.min(x, view.innerWidth - width - margin))}px`;
+        menu.style.top = `${Math.max(margin, Math.min(y, view.innerHeight - height - margin))}px`;
+        const enabled = (): HTMLButtonElement[] => buttons.filter(button => !button.disabled);
+        const onKeydown = (event: KeyboardEvent): void => {
+            const items = enabled();
+            const index = items.indexOf(doc.activeElement as HTMLButtonElement);
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                this.closeTabMenu();
+                (Array.from(this.list.children) as HTMLElement[]).find(child => child.dataset.tabKey === key)?.focus();
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                items[(index + step + items.length) % items.length]?.focus();
+            } else if (event.key === 'Home' || event.key === 'End') {
+                event.preventDefault();
+                (event.key === 'Home' ? items[0] : items[items.length - 1])?.focus();
+            } else if (event.key === 'Tab') {
+                event.preventDefault();
+                this.closeTabMenu();
+            }
+        };
+        const onOutside = (event: Event): void => {
+            if (!menu.contains(event.target as Node)) {
+                this.closeTabMenu();
+            }
+        };
+        const onDismiss = (): void => this.closeTabMenu();
+        menu.addEventListener('keydown', onKeydown);
+        menu.addEventListener('contextmenu', event => event.preventDefault());
+        // Next frame: the pointerdown/contextmenu that opened the menu must not close it again.
+        const armTimer = view.setTimeout(() => {
+            doc.addEventListener('pointerdown', onOutside, true);
+        }, 0);
+        view.addEventListener('resize', onDismiss);
+        view.addEventListener('blur', onDismiss);
+        this.list.addEventListener('scroll', onDismiss, { passive: true });
+        this.tabMenu = menu;
+        this.tabMenuDispose = () => {
+            view.clearTimeout(armTimer);
+            doc.removeEventListener('pointerdown', onOutside, true);
+            view.removeEventListener('resize', onDismiss);
+            view.removeEventListener('blur', onDismiss);
+            this.list.removeEventListener('scroll', onDismiss);
+        };
+        (keyboard ? enabled()[0] : menu)?.focus();
+    }
+
+    protected closeTabMenu(): void {
+        this.tabMenuDispose?.();
+        this.tabMenuDispose = undefined;
+        this.tabMenu?.remove();
+        this.tabMenu = undefined;
+    }
+
+    /** Leaves the conversation on screen: intermediate renders still report it and must not snap back to it. */
+    protected markLeaving(): void {
+        const leaving = this.host.activeConversationId();
+        if (leaving !== undefined) {
+            this.closingConversationId = leaving;
+        }
+    }
+
+    protected openNewTabRight(key: string): void {
+        this.markLeaving();
+        this.newChatRequested = true;
+        this.model.openNewTabAfter(key);
+        this.store();
+        this.render();
+        void this.host.openNewChat();
+    }
+
+    /** A conversation is forked into a tab right after it; a New chat tab gets another New chat tab. */
+    protected async duplicateTab(key: string): Promise<void> {
+        const tab = this.model.tabs.find(candidate => qaapConversationTabKey(candidate) === key);
+        if (!tab) {
+            return;
+        }
+        if (tab.kind === 'new') {
+            this.openNewTabRight(key);
+            return;
+        }
+        const copyId = await this.host.duplicateConversation?.(tab.id);
+        if (!copyId) {
+            return;
+        }
+        this.markLeaving();
+        this.newChatRequested = false;
+        this.model.openConversationAfter(key, copyId);
+        this.store();
+        this.render();
+        void this.host.openConversation(copyId);
+    }
+
+    protected togglePin(key: string): void {
+        if (this.model.setPinned(key, !this.model.isPinned(key))) {
+            this.store();
+            this.render();
+        }
+    }
+
+    protected closeOtherTabs(key: string, which: 'others' | 'right'): void {
+        const result = which === 'others' ? this.model.closeOthers(key) : this.model.closeToRight(key);
+        this.store();
+        if (result.activeChanged) {
+            // The tab shown was closed: show the one the menu was opened on.
+            const tab = this.model.tabs.find(candidate => qaapConversationTabKey(candidate) === key);
+            this.markLeaving();
+            if (tab?.kind === 'conversation') {
+                this.newChatRequested = false;
+                void this.host.openConversation(tab.id);
+            } else {
+                this.focusNewChat();
+            }
+        }
+        this.render();
+    }
+
+    protected reopenClosedTab(): void {
+        const tab = this.model.reopenClosed(id => !this.host.isConversationDeleted(id));
+        if (tab?.kind !== 'conversation') {
+            return;
+        }
+        this.markLeaving();
+        this.newChatRequested = false;
+        this.store();
+        this.render();
+        void this.host.openConversation(tab.id);
     }
 
     protected readStored(): unknown {
