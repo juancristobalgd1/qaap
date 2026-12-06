@@ -18,6 +18,7 @@ import {
     QAAP_WORK_HUB_KEYBINDING_COMMANDS,
 } from './qaap-work-hub-keybinding-allowlist';
 import { QAAP_MAXIMIZE_CHAT_COMMAND_ID } from './qaap-watermark-entries';
+import { QAAP_WORK_HUB_DEFAULT_KEYBINDINGS } from '../common/qaap-work-hub-command-palette';
 import {
     QAAP_MODEL_PICKER_FOCUS_CONTEXT,
     QAAP_TRANSCRIPT_SEARCH_FOCUS_CONTEXT,
@@ -32,8 +33,13 @@ disableImportJSDOM();
 describe('Work Hub keybinding allowlist', () => {
 
     it('lists exactly the Work Hub registry commands', () => {
-        expect([...QAAP_WORK_HUB_KEYBINDING_COMMANDS]).to.deep.equal([QAAP_MAXIMIZE_CHAT_COMMAND_ID, QAAP_WORK_HUB_ADD_EDITOR_SELECTION_COMMAND_ID]);
+        expect([...QAAP_WORK_HUB_KEYBINDING_COMMANDS]).to.deep.equal([
+            QAAP_MAXIMIZE_CHAT_COMMAND_ID,
+            QAAP_WORK_HUB_ADD_EDITOR_SELECTION_COMMAND_ID,
+            ...QAAP_WORK_HUB_DEFAULT_KEYBINDINGS.map(entry => entry.command)
+        ]);
         expect(isQaapWorkHubKeybindingCommand('qaap.chat.maximize')).to.equal(true);
+        expect(isQaapWorkHubKeybindingCommand('qaap.workHub.searchChats')).to.equal(true);
         expect(isQaapWorkHubKeybindingCommand('qaap.composer.addEditorSelection')).to.equal(true);
     });
 
