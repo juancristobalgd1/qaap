@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-06 (noche) — Automations en el Work Hub (rama `feat/work-hub-automations`, sobre #682)
+
+**Hecho** (sin PR todavía: se abre cuando #682 esté fusionada; rebase con `git rebase --onto origin/master c34cbb706`)
+- «Automations» bajo «New task» en el sidebar y comando `qaap.workHub.openAutomations`. Se abre en la columna central: el composer se oculta y el header muestra «Automations › New task» en lugar de las pestañas.
+- Tareas creadas en tarjetas (horario + próxima ejecución en verde, número de ejecuciones) y 4 plantillas. Editor con pestañas Configuration / History, programación en una línea y proyecto y permisos bajo las instrucciones; en tareas existentes: run now, pausa y borrar.
+- Backend de routines (la API que usa Automations):
+  - `QaapWorkHubRoutineScheduler` no se instanciaba nunca: ninguna routine programada se lanzaba sola. Ahora se instancia como BackendApplicationContribution.
+  - Ancla `scheduledFrom`: una routine nueva, reactivada o reprogramada espera a su próximo hueco en vez de lanzarse al minuto.
+  - Sin siembra de 5 demos; las demos intactas se borran al cargar. Nuevo `runCount`.
+- Verificado en local (:3472): crear desde plantilla, cron y zona correctos, sin lanzamiento inmediato; borrar; móvil 430 px.
+
+**Pendiente / limitaciones**
+- **En producción las tareas no se lanzan con el backend del usuario congelado**: el reaper hace `docker pause` al tenant tras ~30 min sin actividad (`qaap-tenant-container-reaper.ts`) y el temporizador del scheduler se para. Hace falta que el plano de control despierte al tenant en la próxima ejecución (o que el reaper no congele un tenant con una automation a punto de tocar). Hasta entonces solo corren con el usuario conectado.
+- El selector de agente/modelo/esfuerzo de la referencia no está: el runner usa el agente por defecto del usuario (`routine.agent` existe en el modelo, falta UI).
+- La pestaña History solo muestra la última ejecución; no hay historial de ejecuciones guardado.
+- La opción «Keep your computer awake» y la pestaña «Workflows» de la referencia no se han hecho.
+
 ## 2026-12-06 (tarde) — Tareas desde issues de GitHub: en producción (rama `fix/external-task-followups`)
 
 **Hecho**
