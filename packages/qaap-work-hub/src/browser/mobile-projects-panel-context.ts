@@ -244,6 +244,7 @@ export type MobileProjectsPanelInitAssignedMember =
     | 'openTranscriptReviewFile'
     | 'pickContextVariable'
     | 'preferenceService'
+    | 'keybindingRegistry'
     | 'previewClipboard'
     | 'previewInspectorDeps'
     | 'previewSurfaceRegistry'

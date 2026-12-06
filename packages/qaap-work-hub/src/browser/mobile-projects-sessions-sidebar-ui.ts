@@ -37,6 +37,8 @@ export interface MobileProjectsSessionsSidebarHost {
     conversations?: import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations;
     projectsService: import('@theia/qaap-shared-core/lib/browser/mobile-projects-service').MobileProjectsService;
     commands: import('@theia/core/lib/common/command').CommandRegistry;
+    /** Shows each command's keybinding in the search dialog's Commands tab. */
+    keybindingRegistry?: import('@theia/core/lib/browser/keybinding').KeybindingRegistry;
     quickInputService?: import('@theia/core/lib/browser').QuickInputService;
     delegate: {
         onProjectOpenInIde?(project: MobileProjectEntry): void | Promise<void>;

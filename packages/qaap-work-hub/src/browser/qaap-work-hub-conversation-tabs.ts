@@ -430,6 +430,9 @@ export interface QaapWorkHubConversationTabsHost {
     duplicateConversation?(conversationId: string): Promise<string | undefined>;
 }
 
+/** What the Work Hub tab commands (keyboard, palette) ask the strip to do. */
+export type QaapConversationTabsAction = 'new' | 'close' | 'reopen' | 'next' | 'previous';
+
 /** One row of a tab's context menu. */
 interface QaapConversationTabMenuItem {
     readonly label: string;
@@ -767,6 +770,43 @@ export class QaapWorkHubConversationTabs {
         } else {
             // Nothing left: open a fresh New chat tab and return to the idle composer.
             this.openNewChatTab();
+        }
+    }
+
+    /**
+     * Keyboard and palette actions on the strip; the active tab is the target. Returns false when there is
+     * nothing to do (no tab to close, nothing to reopen, a single tab to cycle through).
+     */
+    runAction(action: QaapConversationTabsAction): boolean {
+        this.closeTabMenu();
+        const active = this.model.active;
+        switch (action) {
+            case 'new':
+                this.openNewChatTab();
+                return true;
+            case 'close':
+                if (active === undefined) {
+                    return false;
+                }
+                this.closeTab(active);
+                return true;
+            case 'reopen':
+                if (!this.model.canReopenClosed(id => !this.host.isConversationDeleted(id))) {
+                    return false;
+                }
+                this.reopenClosedTab();
+                return true;
+            case 'next':
+            case 'previous': {
+                const tabs = this.model.tabs;
+                if (tabs.length < 2) {
+                    return false;
+                }
+                const index = Math.max(0, tabs.findIndex(tab => qaapConversationTabKey(tab) === active));
+                const step = action === 'next' ? 1 : -1;
+                this.activate(tabs[(index + step + tabs.length) % tabs.length]);
+                return true;
+            }
         }
     }
 

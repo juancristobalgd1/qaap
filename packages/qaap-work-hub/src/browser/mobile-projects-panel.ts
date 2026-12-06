@@ -92,7 +92,7 @@ import type { AnnotationComposerSessionControls } from '@theia/qaap-adapters/lib
 import { } from '@theia/qaap-composer/lib/browser/qaap-preview-annotation-composer-session';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
-import { MobileProjectsExecutionSurfaceTabsUi, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
+import { MobileProjectsExecutionSurfaceTabsUi, resolveWorkHubAuxPanelForSettingsToggle, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
 import { type MobileProjectsTranscriptOverlayHost } from './mobile-projects-transcript-overlay-host';
 import { TranscriptOverlayController } from './mobile-projects-transcript-overlay-controller';
 import { bindTranscriptOverlayStateAccessors } from '@theia/qaap-transcript-overlay/lib/browser/mobile-projects-transcript-overlay-state';
@@ -107,7 +107,7 @@ import { MobileProjectsInboxPrUi, type MobileProjectsInboxPrHost } from './mobil
 import { MobileProjectsPullRequestsSidebarUi, type MobileProjectsPullRequestsSidebarHost } from './mobile-projects-pull-requests-sidebar-ui';
 import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
-import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs } from './qaap-work-hub-conversation-tabs';
+import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs, type QaapConversationTabsAction } from './qaap-work-hub-conversation-tabs';
 import {
     MobileProjectsProjectRowsUi,
     MOBILE_PROJECTS_CONVERSATIONS_COLLAPSED_LIMIT,
@@ -682,6 +682,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public readonly readPreference: MobileProjectsPanelOptions['readPreference'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly preferenceService: PreferenceService | undefined;
+    /** @internal Used by the extracted mobile-projects-panel-* modules. */
+    public readonly keybindingRegistry: MobileProjectsPanelOptions['keybindingRegistry'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly getRegisteredLanguageModels: MobileProjectsPanelOptions['getRegisteredLanguageModels'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
@@ -1874,6 +1876,26 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** Work Hub command palette: the unified search dialog with the Commands tab active. */
     async openWorkHubCommandSearch(): Promise<void> {
         await this.sessionsSidebarUi.openSessionsSidebarSearch('commands');
+    }
+
+    /** The search dialog on its Chats tab, as the sessions sidebar's Search button opens it. */
+    async openWorkHubChatSearch(): Promise<void> {
+        await this.sessionsSidebarUi.openSessionsSidebarSearch('chats');
+    }
+
+    /** True in the desktop layout, where the Work Hub has a right (views) panel to open and close. */
+    hasWorkHubViewsPanel(): boolean {
+        return !!resolveWorkHubAuxPanelForSettingsToggle();
+    }
+
+    /** Opens or closes the desktop right (views) panel, as its toggle does. */
+    toggleWorkHubViewsPanel(): void {
+        resolveWorkHubAuxPanelForSettingsToggle()?.toggle();
+    }
+
+    /** Work Hub tab commands (keyboard, palette): acts on the header's conversation tabs. False when there are none. */
+    runConversationTabAction(action: QaapConversationTabsAction): boolean {
+        return this.conversationTabs?.runAction(action) ?? false;
     }
 
     /** Command palette / chrome: open the Work Hub search quick-pick. */

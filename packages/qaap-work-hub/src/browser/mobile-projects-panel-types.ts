@@ -1,5 +1,6 @@
 // Types and interfaces extracted from mobile-projects-panel.ts
 
+import type { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import type { QuickPickItem } from '@theia/core/lib/browser';
 import type { QuickInputService } from '@theia/core/lib/browser/quick-input';
 import type { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
@@ -149,6 +150,8 @@ export interface MobileProjectsPanelOptions {
     readPreference?: (key: string) => unknown;
     /** User preferences — MCP plugin install/remove from the composer slash menu. */
     preferenceService?: PreferenceService;
+    /** Keybindings, shown next to each command in the Work Hub search dialog. */
+    keybindingRegistry?: KeybindingRegistry;
     /** Registered BYOK language models from AI Configuration (same source as the agents UI). */
     getRegisteredLanguageModels?: () => Promise<ReadonlyArray<{ readonly id: string; readonly name?: string }>>;
     /** Monaco quick input — Work Hub search opens as a top overlay instead of an inline field. */

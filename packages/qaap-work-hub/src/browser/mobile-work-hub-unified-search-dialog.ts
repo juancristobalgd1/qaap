@@ -5,6 +5,7 @@
 
 import type { Command, CommandRegistry } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_WORK_HUB_UNIFIED_PALETTE_COMMAND_IDS } from '../common/qaap-work-hub-command-palette';
 import { createLucideCommandIcon, createLucideMessageCircleIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -43,6 +44,8 @@ export class MobileWorkHubUnifiedSearchDialog {
         protected readonly returnFocus: HTMLElement,
         /** Tab shown when the dialog opens (default: chats). */
         initialTab: MobileWorkHubUnifiedSearchTab = 'chats',
+        /** A command's keybinding, shown at the right of its row (undefined: none). */
+        protected readonly keybindingLabel: (commandId: string) => string | undefined = () => undefined,
     ) {
         this.activeTab = initialTab;
         this.node = document.createElement('div');
@@ -213,13 +216,12 @@ export class MobileWorkHubUnifiedSearchDialog {
                 });
             }
         } else {
-            for (const command of this.filteredCommands(query).slice(0, 30)) {
-                const category = command.category?.trim();
-                const detail = category ?? '';
-                this.appendResult(command.label!.trim(), detail, () => {
+            for (const command of this.filteredCommands(query)) {
+                const keybinding = this.keybindingLabel(command.id) ?? '';
+                this.appendResult(command.label!.trim(), keybinding, () => {
                     this.close(false);
                     this.onRunCommand(command);
-                });
+                }, keybinding ? 'theia-mod-keybinding' : undefined);
             }
         }
         const hasResults = this.resultButtons.length > 0;
@@ -254,16 +256,11 @@ export class MobileWorkHubUnifiedSearchDialog {
         ].some(value => value?.toLocaleLowerCase().includes(query)));
     }
 
+    /** Only the Work Hub's own commands, in the Work Hub order, each when visible; IDE commands stay in the IDE palette. */
     protected filteredCommands(query: string): Command[] {
-        const commands = this.commandRegistry.commands.filter(command =>
-            !!command.label?.trim() && this.commandRegistry.isVisible(command.id));
-        const recentIds = new Set(this.commandRegistry.recent.map(command => command.id));
-        const recent = commands.filter(command => recentIds.has(command.id));
-        const other = commands
-            .filter(command => !recentIds.has(command.id))
-            .sort((a, b) => (a.category ?? '').localeCompare(b.category ?? '')
-                || (a.label ?? '').localeCompare(b.label ?? ''));
-        const ordered = [...recent, ...other];
+        const ordered = QAAP_WORK_HUB_UNIFIED_PALETTE_COMMAND_IDS
+            .map(id => this.commandRegistry.getCommand(id))
+            .filter((command): command is Command => !!command?.label?.trim() && this.commandRegistry.isVisible(command.id));
         if (!query) {
             return ordered;
         }
@@ -271,7 +268,7 @@ export class MobileWorkHubUnifiedSearchDialog {
             .some(value => value?.toLocaleLowerCase().includes(query)));
     }
 
-    protected appendResult(label: string, detail: string, onClick: () => void): void {
+    protected appendResult(label: string, detail: string, onClick: () => void, detailClass?: string): void {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'theia-mobile-work-hub-unified-search-result';
@@ -283,6 +280,9 @@ export class MobileWorkHubUnifiedSearchDialog {
         if (detail) {
             const description = document.createElement('span');
             description.className = 'theia-mobile-work-hub-unified-search-result-detail';
+            if (detailClass) {
+                description.classList.add(detailClass);
+            }
             description.textContent = detail;
             button.append(description);
         }

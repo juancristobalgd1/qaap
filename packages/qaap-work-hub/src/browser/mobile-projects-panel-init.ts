@@ -48,6 +48,7 @@ export function applyPanelOptions(self: MobileProjectsPanelContext, options: Mob
     self.previewClipboard = options.clipboard;
     self.readPreference = options.readPreference;
     self.preferenceService = options.preferenceService;
+    self.keybindingRegistry = options.keybindingRegistry;
     self.getRegisteredLanguageModels = options.getRegisteredLanguageModels;
     self.quickInputService = options.quickInputService;
     self.commitMessageAi = options.commitMessageAi;

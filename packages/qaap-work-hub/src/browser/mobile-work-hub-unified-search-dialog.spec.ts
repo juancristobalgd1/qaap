@@ -20,11 +20,24 @@ describe('MobileWorkHubUnifiedSearchDialog', () => {
     before(() => { disableJSDOM = enableJSDOM(); });
     after(() => disableJSDOM?.());
 
-    const registry = { commands: [], recent: [], isVisible: () => true } as unknown as CommandRegistry;
+    const registered = [
+        { id: 'editor.action.addCursorAbove', label: 'Add Cursor Above' },
+        { id: 'qaap.workHub.toggleSidebar', label: 'Toggle sidebar', category: 'Work Hub' },
+        { id: 'qaap.workHub.openSettings', label: 'Settings', category: 'Work Hub' },
+        { id: 'qaap.workHub.newAgent', label: 'New task', category: 'Work Hub' },
+        { id: 'qaap.workHub.openBilling', label: 'Billing', category: 'Work Hub' },
+    ];
+    const hidden = new Set(['qaap.workHub.openBilling']);
+    const registry = {
+        commands: registered,
+        recent: [],
+        getCommand: (id: string) => registered.find(command => command.id === id),
+        isVisible: (id: string) => !hidden.has(id),
+    } as unknown as CommandRegistry;
 
-    function create(initialTab?: 'chats' | 'commands'): MobileWorkHubUnifiedSearchDialog {
+    function create(initialTab?: 'chats' | 'commands', keybindingLabel?: (id: string) => string | undefined): MobileWorkHubUnifiedSearchDialog {
         return new MobileWorkHubUnifiedSearchDialog(
-            registry, [], () => undefined, () => undefined, document.createElement('button'), initialTab);
+            registry, [], () => undefined, () => undefined, document.createElement('button'), initialTab, keybindingLabel);
     }
 
     function selectedTabs(dialog: MobileWorkHubUnifiedSearchDialog): string[] {
@@ -52,5 +65,20 @@ describe('MobileWorkHubUnifiedSearchDialog', () => {
         const dialog = create('commands');
         expect(selectedTabs(dialog)).to.deep.equal(['Commands']);
         expect(dialog.node.querySelector('input')?.placeholder).to.equal('Search commands');
+    });
+
+    it('lists only the Work Hub commands, in the Work Hub order, each with its keybinding at the right', () => {
+        const keys: Record<string, string> = { 'qaap.workHub.newAgent': '⌥⌘N', 'qaap.workHub.toggleSidebar': '⌘B' };
+        const dialog = create('commands', id => keys[id]);
+        dialog.show();
+        const rows = Array.from(dialog.node.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-unified-search-result'));
+        // IDE commands (Add Cursor Above) are out; hidden ones (Billing) too; the order is the Work Hub's, not alphabetical.
+        expect(rows.map(row => row.querySelector('.theia-mobile-work-hub-unified-search-result-title')?.textContent))
+            .to.deep.equal(['New task', 'Toggle sidebar', 'Settings']);
+        const keybindings = rows.map(row => row.querySelector('.theia-mod-keybinding')?.textContent ?? '');
+        expect(keybindings).to.deep.equal(['⌥⌘N', '⌘B', '']);
+        // The category is no longer repeated on every row.
+        expect(dialog.node.textContent).to.not.contain('Work Hub');
+        dialog.dispose();
     });
 });

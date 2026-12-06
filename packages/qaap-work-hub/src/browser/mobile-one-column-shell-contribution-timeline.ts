@@ -43,6 +43,14 @@ import {
     QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND,
     QAAP_WORK_HUB_OPEN_COMMAND_SEARCH_COMMAND,
     QAAP_WORK_HUB_SEARCH_COMMAND,
+    QAAP_WORK_HUB_SEARCH_CHATS_COMMAND,
+    QAAP_WORK_HUB_TOGGLE_SIDEBAR_COMMAND,
+    QAAP_WORK_HUB_TOGGLE_VIEWS_PANEL_COMMAND,
+    QAAP_WORK_HUB_NEW_TAB_COMMAND,
+    QAAP_WORK_HUB_CLOSE_TAB_COMMAND,
+    QAAP_WORK_HUB_REOPEN_CLOSED_TAB_COMMAND,
+    QAAP_WORK_HUB_NEXT_TAB_COMMAND,
+    QAAP_WORK_HUB_PREVIOUS_TAB_COMMAND,
 } from '../common/qaap-work-hub-command-palette';
 import {
     EXPLORER_VIEW_CONTAINER_ID,
@@ -50,6 +58,55 @@ import {
     MobileBottomButtonId,
     WORKBENCH_CHAT_VIEW_WIDGET_ID,
 } from '@theia/qaap-mobile-shell/lib/browser/mobile-shell-bottom-bar-widget';
+
+/**
+ * Work Hub commands with a default keybinding (QAAP_WORK_HUB_DEFAULT_KEYBINDINGS): the sessions sidebar, the right
+ * panel and the header's conversation tabs. Category "Work Hub", so Settings > Keybindings lists and rebinds them.
+ */
+function registerWorkHubShortcutCommands(ctx: MobileOneColumnShellContributionContext, registry: CommandRegistry): void {
+    const onWorkHub = (): boolean => !peekPreferDesktopIde() && !!ctx.projectsPanel;
+    registry.registerCommand({
+        id: QAAP_WORK_HUB_SEARCH_CHATS_COMMAND,
+        label: nls.localize('qaap/sessionsSidebar/searchChats', 'Search chats'),
+        category: 'Work Hub',
+    }, {
+        execute: () => ctx.projectsPanel?.openWorkHubChatSearch(),
+        isEnabled: onWorkHub,
+        isVisible: onWorkHub,
+    });
+    registry.registerCommand({
+        id: QAAP_WORK_HUB_TOGGLE_SIDEBAR_COMMAND,
+        label: nls.localize('qaap/workHub/toggleSidebar', 'Toggle sidebar'),
+        category: 'Work Hub',
+    }, {
+        execute: () => ctx.toggleWorkHubSessionsSidebar(),
+        isEnabled: onWorkHub,
+        isVisible: onWorkHub,
+    });
+    registry.registerCommand({
+        id: QAAP_WORK_HUB_TOGGLE_VIEWS_PANEL_COMMAND,
+        label: nls.localize('qaap/workHubAuxPanel/toggle', 'Toggle views panel'),
+        category: 'Work Hub',
+    }, {
+        execute: () => ctx.projectsPanel?.toggleWorkHubViewsPanel(),
+        isEnabled: () => onWorkHub() && !!ctx.projectsPanel?.hasWorkHubViewsPanel(),
+        isVisible: () => onWorkHub() && !!ctx.projectsPanel?.hasWorkHubViewsPanel(),
+    });
+    const tabCommands = [
+        { id: QAAP_WORK_HUB_NEW_TAB_COMMAND, action: 'new', label: nls.localize('qaap/workHub/tabMenuNewTab', 'New tab') },
+        { id: QAAP_WORK_HUB_CLOSE_TAB_COMMAND, action: 'close', label: nls.localize('qaap/workHub/tabMenuClose', 'Close tab') },
+        { id: QAAP_WORK_HUB_REOPEN_CLOSED_TAB_COMMAND, action: 'reopen', label: nls.localize('qaap/workHub/tabMenuReopenClosed', 'Reopen closed tab') },
+        { id: QAAP_WORK_HUB_NEXT_TAB_COMMAND, action: 'next', label: nls.localize('qaap/workHub/nextTab', 'Next tab') },
+        { id: QAAP_WORK_HUB_PREVIOUS_TAB_COMMAND, action: 'previous', label: nls.localize('qaap/workHub/previousTab', 'Previous tab') },
+    ] as const;
+    for (const command of tabCommands) {
+        registry.registerCommand({ id: command.id, label: command.label, category: 'Work Hub' }, {
+            execute: () => { ctx.projectsPanel?.runConversationTabAction(command.action); },
+            isEnabled: onWorkHub,
+            isVisible: onWorkHub,
+        });
+    }
+}
 
 export function registerCommandsExtracted(ctx: MobileOneColumnShellContributionContext, registry: CommandRegistry): void {
     registry.registerCommand(QaapMobileProjectsDashboardCommands.TOGGLE, {
@@ -133,6 +190,7 @@ export function registerCommandsExtracted(ctx: MobileOneColumnShellContributionC
         // Entry point only (avatar menu, F1 / Cmd+Shift+P); listing it inside the palette itself is noise.
         isVisible: () => false,
     });
+    registerWorkHubShortcutCommands(ctx, registry);
     registry.registerCommand({
         id: QAAP_WORK_HUB_OPEN_REPOSITORY_COMMAND,
         label: nls.localize('qaap/mobileProjects/newRepository', 'Add repository'),

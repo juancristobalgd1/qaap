@@ -370,6 +370,39 @@ describe('QaapWorkHubConversationTabs (strip)', () => {
         strip.dispose();
     });
 
+    it('runs the keyboard tab actions on the active tab: next, previous, close, reopen and new', () => {
+        let open: string | undefined;
+        const opened: string[] = [];
+        let newChats = 0;
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => open,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: id => { opened.push(id); open = id; },
+            openNewChat: () => { newChats += 1; },
+        });
+        for (const id of ['c1', 'c2', 'c3']) {
+            open = id;
+            strip.sync();
+        }
+        expect(strip.runAction('next')).to.equal(true);
+        expect(opened.at(-1)).to.equal('c1');
+        strip.sync();
+        expect(strip.runAction('previous')).to.equal(true);
+        expect(opened.at(-1)).to.equal('c3');
+        strip.sync();
+        expect(strip.runAction('close')).to.equal(true);
+        expect(opened.at(-1)).to.equal('c2');
+        strip.sync();
+        expect(strip.runAction('reopen')).to.equal(true);
+        expect(opened.at(-1)).to.equal('c3');
+        strip.sync();
+        expect(strip.runAction('reopen')).to.equal(false);
+        expect(strip.runAction('new')).to.equal(true);
+        expect(newChats).to.equal(1);
+        strip.dispose();
+    });
+
     it('toggles left and right fade classes as the tab list scrolls', () => {
         const strip = new QaapWorkHubConversationTabs({
             activeConversationId: () => undefined,

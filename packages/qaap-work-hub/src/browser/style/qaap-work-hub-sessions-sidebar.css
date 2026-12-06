@@ -373,6 +373,17 @@
   white-space: nowrap;
 }
 
+/* A command's keybinding at the right of its row, as a quiet key cap. */
+.theia-mobile-work-hub-unified-search-result-detail.theia-mod-keybinding {
+  flex: 0 0 auto;
+  max-width: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
 .theia-mobile-work-hub-unified-search-empty {
   margin: 0;
   padding: 24px 16px 28px;

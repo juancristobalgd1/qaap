@@ -122,6 +122,7 @@ import {
     QaapWorkHubShortcutPassthroughContribution,
 } from './qaap-work-hub-shortcut-passthrough-contribution';
 import { QaapWorkHubSurfaceRedirectContribution } from './qaap-work-hub-surface-redirect-contribution';
+import { QaapWorkHubKeybindingContribution, QaapWorkHubSurfaceKeybindingContext } from './qaap-work-hub-keybinding-contribution';
 import { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
@@ -327,6 +328,10 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(KeybindingContext).toService(QaapTranscriptSearchFocusKeybindingContext);
     bind(QaapComposerModelPickerFocusKeybindingContext).toSelf().inSingletonScope();
     bind(KeybindingContext).toService(QaapComposerModelPickerFocusKeybindingContext);
+    bind(QaapWorkHubKeybindingContribution).toSelf().inSingletonScope();
+    bind(KeybindingContribution).toService(QaapWorkHubKeybindingContribution);
+    bind(QaapWorkHubSurfaceKeybindingContext).toSelf().inSingletonScope();
+    bind(KeybindingContext).toService(QaapWorkHubSurfaceKeybindingContext);
 
     bind(QaapEmptyWorkbenchBrandingContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapEmptyWorkbenchBrandingContribution);

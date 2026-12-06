@@ -344,12 +344,16 @@ export class QaapWorkHubKeybindingsPanel {
         }
     }
 
-    /** Human-readable conflict hint when another command already uses `keybinding` with the same `when`. */
+    /**
+     * Human-readable conflict hint when another command already uses `keybinding` with the same `when` and keybinding
+     * context. A binding scoped to another context (e.g. the Work Hub surface vs. the IDE) never fires alongside it.
+     */
     protected conflictLabel(row: QaapWorkHubKeybindingRow, keybinding: string): string | undefined {
         const other = this.collectAllRows().find(candidate =>
             candidate.commandId !== row.commandId
             && candidate.binding.keybinding === keybinding
-            && (candidate.binding.when ?? '') === (row.binding.when ?? ''));
+            && (candidate.binding.when ?? '') === (row.binding.when ?? '')
+            && (candidate.binding.context ?? '') === (row.binding.context ?? ''));
         return other
             ? nls.localize('qaap/settings/keybindings/conflict', 'Conflicts with {0}', other.label)
             : undefined;
@@ -375,6 +379,8 @@ export class QaapWorkHubKeybindingsPanel {
             await this.keymapsService?.setKeybinding({
                 command: row.commandId,
                 keybinding,
+                // Keep the keybinding context: a Work Hub-only shortcut must not become global once rebound.
+                context: row.binding.context,
                 when: row.binding.when,
                 args: row.binding.args
             }, row.binding);

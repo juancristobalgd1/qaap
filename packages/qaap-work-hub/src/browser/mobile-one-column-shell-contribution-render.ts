@@ -122,6 +122,7 @@ export function initProjectsPanelFactoryExtracted(ctx: MobileOneColumnShellContr
             elementInspectorService: ctx.elementInspectorService,
             clipboardService: ctx.clipboardService,
             preferenceService: ctx.preferenceService,
+            keybindingRegistry: ctx.keybindingRegistry,
             mcpFrontendService: ctx.mcpFrontendService,
             languageModelRegistry: ctx.languageModelRegistry,
             commitMessageAi: ctx.commitMessageAi,
