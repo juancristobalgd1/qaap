@@ -1660,6 +1660,15 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                 isConversationDeleted: id => this.conversations?.deletedConversationIds.has(id) === true,
                 openConversation: id => this.openConversationTab(id),
                 openNewChat: () => this.openHeaderNewChat(),
+                duplicateConversation: async id => {
+                    const copy = await this.conversationActionsUi.duplicateConversationForTab(id);
+                    const project = this.conversationTabProjects.get(id);
+                    if (copy && project) {
+                        // The copy lives in the source's project: open it there, like the source tab.
+                        this.conversationTabProjects.set(copy.id, project);
+                    }
+                    return copy?.id;
+                },
             });
             this.headerConversationTabsHost.append(this.conversationTabs.node);
             this.conversationTabsDispose = this.conversationsOnDidChange(() => this.conversationTabs?.sync());

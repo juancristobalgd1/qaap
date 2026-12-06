@@ -99,7 +99,7 @@ describe('qaap-composer-branch-sheet-row', () => {
         expect(current.querySelector('.theia-mobile-sticky-composer-sheet-branch-changes')).to.equal(null);
     });
 
-    it('styles the selected composer option with foreground text and a high-contrast check', () => {
+    it('styles the selected composer option with foreground text, a high-contrast check and no outline', () => {
         const cssPath = path.join(
             __dirname,
             '..',
@@ -112,9 +112,10 @@ describe('qaap-composer-branch-sheet-row', () => {
             'mobile-workbench-work-hub.css',
         );
         const css = fs.readFileSync(cssPath, 'utf8');
-        expect(css).to.match(
-            /\.theia-mobile-sticky-composer-sheet-option\.theia-mod-selected\s*\{[^}]*color:\s*var\(--theia-foreground\)[^}]*outline:\s*1px solid/s,
-        );
+        const selectedRule = /\.theia-mobile-sticky-composer-sheet-option\.theia-mod-selected\s*\{([^}]*)\}/s.exec(css)?.[1] ?? '';
+        expect(selectedRule).to.match(/color:\s*var\(--theia-foreground\)/);
+        // The selected row is marked by its tint and check only: no outline around it (#680).
+        expect(selectedRule).to.not.match(/outline:/);
         expect(css).to.match(
             /\.theia-mobile-sticky-composer-sheet-option\.theia-mod-selected \.theia-mobile-sticky-composer-sheet-option-check\s*\{[^}]*color:\s*var\(--q-accent,\s*var\(--qaap-accent,/s,
         );

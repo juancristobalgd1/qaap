@@ -121,6 +121,86 @@ describe('QaapConversationTabsModel (Work Hub header tabs)', () => {
         expect(keys(fresh)).to.deep.equal(['conversation:c9']);
     });
 
+    it('pins tabs to the left, keeps them through close others / close to the right and the cap, and unpins them', () => {
+        const model = new QaapConversationTabsModel(4);
+        model.syncActive('c1');
+        model.syncActive('c2');
+        model.syncActive('c3');
+        expect(model.setPinned('conversation:c3', true)).to.equal(true);
+        expect(keys(model)).to.deep.equal(['conversation:c3', 'conversation:c1', 'conversation:c2']);
+        expect(model.isPinned('conversation:c3')).to.equal(true);
+        // A tab opened next to the pinned active one goes after the pinned block, never inside it.
+        model.syncActive('c4');
+        expect(keys(model)).to.deep.equal(['conversation:c3', 'conversation:c4', 'conversation:c1', 'conversation:c2']);
+        // Over the cap the leftmost unpinned, inactive tab goes, not the pinned one.
+        model.syncActive('c5');
+        expect(keys(model)).to.not.include('conversation:c4');
+        expect(keys(model)[0]).to.equal('conversation:c3');
+        expect(model.countClosableOthers('conversation:c5')).to.equal(2);
+        const others = model.closeOthers('conversation:c5');
+        expect(others.closed.map(qaapConversationTabKey).sort()).to.deep.equal(['conversation:c1', 'conversation:c2']);
+        expect(others.activeChanged).to.equal(false);
+        expect(keys(model)).to.deep.equal(['conversation:c3', 'conversation:c5']);
+        expect(model.setPinned('conversation:c3', false)).to.equal(true);
+        expect(model.setPinned('conversation:c3', false)).to.equal(false);
+        expect(keys(model)).to.deep.equal(['conversation:c3', 'conversation:c5']);
+    });
+
+    it('closes the tabs to the right of one and makes it active when the active tab went', () => {
+        const model = new QaapConversationTabsModel();
+        model.syncActive('c1');
+        model.syncActive('c2');
+        model.syncActive('c3');
+        expect(keys(model)).to.deep.equal(['conversation:c1', 'conversation:c2', 'conversation:c3']);
+        expect(model.countClosableToRight('conversation:c1')).to.equal(2);
+        expect(model.countClosableToRight('conversation:c3')).to.equal(0);
+        const result = model.closeToRight('conversation:c1');
+        expect(result.activeChanged).to.equal(true);
+        expect(keys(model)).to.deep.equal(['conversation:c1']);
+        expect(model.active).to.equal('conversation:c1');
+    });
+
+    it('reopens the most recently closed conversation where it was, skipping deleted or already open ones', () => {
+        const model = new QaapConversationTabsModel();
+        model.syncActive('c1');
+        model.syncActive('c2');
+        model.syncActive('c3');
+        model.close('conversation:c2');
+        model.close('conversation:c3');
+        const deleted = new Set(['c3']);
+        expect(model.canReopenClosed(id => !deleted.has(id))).to.equal(true);
+        expect(model.reopenClosed(id => !deleted.has(id))).to.deep.equal({ kind: 'conversation', id: 'c2' });
+        expect(keys(model)).to.deep.equal(['conversation:c1', 'conversation:c2']);
+        expect(model.active).to.equal('conversation:c2');
+        expect(model.canReopenClosed(id => !deleted.has(id))).to.equal(false);
+        expect(model.reopenClosed(id => !deleted.has(id))).to.equal(undefined);
+        // A closed New chat tab is not remembered.
+        model.openNewTab();
+        const fresh = model.tabs.find(tab => tab.kind === 'new')!;
+        model.close(qaapConversationTabKey(fresh));
+        expect(model.canReopenClosed(() => true)).to.equal(false);
+    });
+
+    it('opens a New chat tab or a duplicate right after a given tab, and restores pins and the closed list', () => {
+        const model = new QaapConversationTabsModel();
+        model.syncActive('c1');
+        model.syncActive('c2');
+        model.syncActive('c1');
+        const added = model.openNewTabAfter('conversation:c1');
+        expect(keys(model)).to.deep.equal(['conversation:c1', added, 'conversation:c2']);
+        expect(model.active).to.equal(added);
+        model.openConversationAfter('conversation:c2', 'copy');
+        expect(keys(model)).to.deep.equal(['conversation:c1', added, 'conversation:c2', 'conversation:copy']);
+        expect(model.active).to.equal('conversation:copy');
+        model.setPinned('conversation:c2', true);
+        model.close('conversation:c1');
+        const restored = new QaapConversationTabsModel();
+        restored.restore(JSON.parse(JSON.stringify(model.toJSON())));
+        expect(keys(restored)[0]).to.equal('conversation:c2');
+        expect(restored.isPinned('conversation:c2')).to.equal(true);
+        expect(restored.canReopenClosed(() => true)).to.equal(true);
+    });
+
     it('computes scroll-edge fade visibility for every scroll position', () => {
         expect(computeConversationTabsScrollFades(0, 326, 326)).to.deep.equal({ left: false, right: false });
         expect(computeConversationTabsScrollFades(0, 326, 500)).to.deep.equal({ left: false, right: true });
@@ -201,6 +281,92 @@ describe('QaapWorkHubConversationTabs (strip)', () => {
         strip.sync();
         const activeAfter = strip.node.querySelector<HTMLElement>('.qaap-work-hub-conversation-tab.theia-mod-active');
         expect(activeAfter?.dataset.tabKey).to.equal(tabKeys[activeIndex]);
+        strip.dispose();
+    });
+
+    it('right click opens the tab menu; its actions pin, close others and reopen, and Escape closes it', () => {
+        let open: string | undefined;
+        const opened: string[] = [];
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => open,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: id => { opened.push(id); open = id; },
+            openNewChat: () => undefined,
+        });
+        for (const id of ['c1', 'c2', 'c3']) {
+            open = id;
+            strip.sync();
+        }
+        const tabEl = (key: string): HTMLElement => [...strip.node.querySelectorAll<HTMLElement>('.qaap-work-hub-conversation-tab')]
+            .find(el => el.dataset.tabKey === key)!;
+        const openMenu = (key: string): HTMLElement => {
+            tabEl(key).dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+            return document.querySelector<HTMLElement>('.qaap-work-hub-conversation-tab-menu')!;
+        };
+        const item = (menu: HTMLElement, label: string): HTMLButtonElement =>
+            [...menu.querySelectorAll<HTMLButtonElement>('.qaap-work-hub-conversation-tab-menu-item')].find(button => button.textContent === label)!;
+
+        let menu = openMenu('conversation:c1');
+        expect([...menu.querySelectorAll('.qaap-work-hub-conversation-tab-menu-item')].map(button => button.textContent)).to.deep.equal([
+            'New tab to the right', 'Duplicate', 'Pin', 'Close tab', 'Close other tabs', 'Close tabs to the right', 'Reopen closed tab',
+        ]);
+        // Without a duplicate handler a conversation cannot be duplicated; nothing was closed yet.
+        expect(item(menu, 'Duplicate').disabled).to.equal(true);
+        expect(item(menu, 'Reopen closed tab').disabled).to.equal(true);
+        item(menu, 'Pin').click();
+        expect(document.querySelector('.qaap-work-hub-conversation-tab-menu')).to.equal(null);
+        expect(tabEl('conversation:c1').classList.contains('qaap-mod-pinned')).to.equal(true);
+
+        menu = openMenu('conversation:c2');
+        item(menu, 'Close other tabs').click();
+        // c3 (active) closed: c2 opens; the pinned c1 stays.
+        expect(opened.at(-1)).to.equal('c2');
+        expect([...strip.node.querySelectorAll<HTMLElement>('.qaap-work-hub-conversation-tab')].map(el => el.dataset.tabKey))
+            .to.deep.equal(['conversation:c1', 'conversation:c2']);
+
+        menu = openMenu('conversation:c2');
+        expect(item(menu, 'Unpin')).to.equal(undefined);
+        item(menu, 'Reopen closed tab').click();
+        expect(opened.at(-1)).to.equal('c3');
+
+        menu = openMenu('conversation:c2');
+        menu.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(document.querySelector('.qaap-work-hub-conversation-tab-menu')).to.equal(null);
+        strip.dispose();
+    });
+
+    it('a long press on touch opens the menu without switching tabs, and duplicate forks next to the tab', async () => {
+        let open: string | undefined;
+        const opened: string[] = [];
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => open,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: id => { opened.push(id); open = id; },
+            openNewChat: () => undefined,
+            duplicateConversation: async id => `${id}-copy`,
+        });
+        for (const id of ['c1', 'c2']) {
+            open = id;
+            strip.sync();
+        }
+        const c1 = [...strip.node.querySelectorAll<HTMLElement>('.qaap-work-hub-conversation-tab')].find(el => el.dataset.tabKey === 'conversation:c1')!;
+        const pointer = (type: string): Event => Object.assign(new window.Event(type, { bubbles: true }), { pointerType: 'touch', button: 0, clientX: 30, clientY: 30 });
+        c1.dispatchEvent(pointer('pointerdown'));
+        await new Promise(resolve => setTimeout(resolve, 560));
+        const menu = document.querySelector<HTMLElement>('.qaap-work-hub-conversation-tab-menu');
+        expect(menu).to.not.equal(null);
+        c1.dispatchEvent(pointer('pointerup'));
+        c1.click();
+        expect(opened).to.deep.equal([]);
+        const duplicate = [...menu!.querySelectorAll<HTMLButtonElement>('.qaap-work-hub-conversation-tab-menu-item')].find(button => button.textContent === 'Duplicate')!;
+        expect(duplicate.disabled).to.equal(false);
+        duplicate.click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(opened).to.deep.equal(['c1-copy']);
+        expect([...strip.node.querySelectorAll<HTMLElement>('.qaap-work-hub-conversation-tab')].map(el => el.dataset.tabKey))
+            .to.deep.equal(['conversation:c1', 'conversation:c1-copy', 'conversation:c2']);
         strip.dispose();
     });
 
