@@ -3673,12 +3673,16 @@ body>.theia-mobile-transcript-files-menu {
   width: clamp(40px, 6vw, 56px);
   height: clamp(40px, 6vw, 56px);
   margin-bottom: 2px;
-  background-image: var(--theia-workbench-brand-logo-url);
+  /* Watermark logo, one per theme: faint and shaded already, so no extra opacity or drop shadow here. */
+  background-image: url('./media/qaap-welcome-logo-light.png');
   background-position: center;
   background-repeat: no-repeat;
   background-size: contain;
-  opacity: 0.82;
-  filter: drop-shadow(0 10px 28px color-mix(in srgb, var(--theia-foreground) 12%, transparent));
+}
+
+.theia-dark .theia-mobile-agent-transcript-empty-logo,
+.theia-hc .theia-mobile-agent-transcript-empty-logo {
+  background-image: url('./media/qaap-welcome-logo-dark.png');
 }
 
 /* First-step suggestions under the welcome line: quiet text chips, clickable although the welcome itself is not. */
@@ -3714,7 +3718,8 @@ body>.theia-mobile-transcript-files-menu {
 .theia-mobile-agent-transcript-empty-title {
   margin: 0;
   max-width: 14em;
-  color: color-mix(in srgb, var(--theia-foreground) 90%, var(--theia-descriptionForeground));
+  /* Same tone as the project / branch / "Run in" chips under it. */
+  color: var(--theia-descriptionForeground);
   font-size: clamp(18px, 2.6vw, 24px);
   font-weight: 300;
   line-height: 1.14;
@@ -10943,8 +10948,6 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   background: color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 18%, transparent);
   color: var(--theia-foreground);
   font-weight: 600;
-  outline: 1px solid color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 58%, transparent);
-  outline-offset: -1px;
 }
 
 .theia-mobile-sticky-composer-sheet-branch-row.theia-mod-selected .theia-mobile-sticky-composer-sheet-option-check {
@@ -11476,8 +11479,6 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   .theia-mobile-sticky-composer-sheet-option.theia-mod-selected {
     background: color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 22%, transparent);
     color: var(--theia-foreground);
-    outline: 1px solid color-mix(in srgb, var(--q-accent, var(--qaap-accent, #E58E40)) 58%, transparent);
-    outline-offset: -1px;
   }
 
   .theia-mobile-sticky-composer-sheet-option.theia-mod-selected .theia-mobile-sticky-composer-sheet-option-check {
