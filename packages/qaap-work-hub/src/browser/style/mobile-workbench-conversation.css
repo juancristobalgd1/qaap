@@ -3718,7 +3718,8 @@ body>.theia-mobile-transcript-files-menu {
 .theia-mobile-agent-transcript-empty-title {
   margin: 0;
   max-width: 14em;
-  color: color-mix(in srgb, var(--theia-foreground) 90%, var(--theia-descriptionForeground));
+  /* Same tone as the project / branch / "Run in" chips under it. */
+  color: var(--theia-descriptionForeground);
   font-size: clamp(18px, 2.6vw, 24px);
   font-weight: 300;
   line-height: 1.14;
