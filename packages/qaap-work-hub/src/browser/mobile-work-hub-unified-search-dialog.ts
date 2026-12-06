@@ -76,6 +76,8 @@ export class MobileWorkHubUnifiedSearchDialog {
         searchIcon.setAttribute('aria-hidden', 'true');
         this.searchInput = document.createElement('input');
         this.searchInput.type = 'search';
+        // Opts out of the theme's boxed input look: the field is the panel's header, on the panel's own background.
+        this.searchInput.className = 'theia-mobile-work-hub-unified-search-input';
         this.searchInput.autocomplete = 'off';
         this.searchInput.placeholder = nls.localize('qaap/sessionsSidebar/searchChats', 'Search chats');
         this.searchInput.setAttribute('aria-label', this.searchInput.placeholder);
