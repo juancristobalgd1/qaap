@@ -495,8 +495,15 @@ export class QaapWorkHubAutomationsPage {
         if (next === undefined) {
             return schedule;
         }
-        const when = new Intl.DateTimeFormat(nls.locale ?? undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-            .format(new Date(next));
+        const timeZone = routine.timezone || this.timezone();
+        let when: string;
+        try {
+            when = new Intl.DateTimeFormat(nls.locale ?? undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone })
+                .format(new Date(next));
+        } catch {
+            when = new Intl.DateTimeFormat(nls.locale ?? undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+                .format(new Date(next));
+        }
         return nls.localize('qaap/automations/nextRun', '{0} · Next {1}', schedule, when);
     }
 
