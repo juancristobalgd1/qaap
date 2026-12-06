@@ -209,6 +209,11 @@ jobs:
             fi
             sed -i '/^QAAP_SECRETS_KEYS=/d' "$STAGE/staging.env"
             cat "$STAGE/secrets-key.env" >> "$STAGE/staging.env"
+            # Operator-kept staging settings (feature flags, the GitHub App webhook secret, ...) survive every deploy:
+            # staging.env is rewritten above, so they live in staging.extra.env (0600, never in the repository).
+            if [ -s "$STAGE/staging.extra.env" ]; then
+              grep -E '^[A-Z][A-Z0-9_]*=' "$STAGE/staging.extra.env" | grep -vE '^(QAAP_GITHUB_CLIENT_ID|QAAP_GITHUB_CLIENT_SECRET|QAAP_SECRETS_KEYS|QAAP_TENANT_CONTAINER_[UG]ID)=' >> "$STAGE/staging.env" || true
+            fi
             # Staging tenants live on the rootless daemon; drop them so they are recreated with that uid.
             docker -H unix:///run/user/1000/docker.sock ps -aq --filter label=com.qaap.namespace=stg | xargs -r docker -H unix:///run/user/1000/docker.sock rm -f
             if [ "$COPY_DATA" = "true" ]; then

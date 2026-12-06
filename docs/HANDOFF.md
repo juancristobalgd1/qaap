@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-06 (tarde) — Tareas desde issues de GitHub: en producción (rama `fix/external-task-followups`)
+
+**Hecho**
+- #678 fusionada y desplegada (`2deaff4d6`). La URL del webhook de la App «Qaaq Tasks» la cambió el usuario a producción.
+- `/opt/qaap/.env`: secreto de la App, allowlist `juancristobalgd1/*` y límites 5/h, 2 activas y 10/h por repo. Copias en `.env.bak-external-tasks-202612061802` y `.env.bak-allowlist-*`.
+- Verificado en producción: el issue `qaaq-tasks-sandbox#5` con la etiqueta `qaap` abrió el PR #6 con `Closes #5` en unos 70 s, con los comentarios «working on this» y «opened #6».
+- Borrado el webhook antiguo de `juancristobalgd1/pisder`.
+- `desktop-v0.1.12` etiquetada sobre `2deaff4d6`.
+- En esta rama:
+  - aviso «blocked» en el issue para un turno bloqueado; antes no se avisaba nada (lo destapó el `#4`, con el clon en solo lectura);
+  - `staging.extra.env`, que sobrevive a los despliegues de staging; en el VPS ya está creado.
+
+**Pendiente**
+- Push móvil: hay 3 suscripciones del usuario y el drainer no da error, pero falta que el usuario confirme que le llegó «PR #6 opened».
+- Para más repos: instalar la App en ellos. La allowlist ya cubre `juancristobalgd1/*`.
+
 ## 2026-12-06 — Tareas desde issues de GitHub en producción (rama `feat/enable-github-external-tasks`, PR #678)
 
 **Estado encontrado**

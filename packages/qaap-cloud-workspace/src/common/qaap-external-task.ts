@@ -249,6 +249,7 @@ export type QaapExternalTaskStatus =
     | { readonly kind: 'pull-request'; readonly number: number; readonly url: string; readonly needsAttention: boolean }
     | { readonly kind: 'no-changes' }
     | { readonly kind: 'failed' }
+    | { readonly kind: 'blocked' }
     | { readonly kind: 'needs-sign-in' }
     | { readonly kind: 'awaiting-consent' };
 
@@ -275,6 +276,10 @@ export function buildExternalTaskStatusComment(status: QaapExternalTaskStatus, o
             break;
         case 'failed':
             lines.push(`Qaap could not finish this task. @${origin.requester} can open it in Qaap to see why.`);
+            break;
+        case 'blocked':
+            // Never the agent's own words (its "blocked need" may quote the issue or the workspace): only the state.
+            lines.push(`Qaap is blocked and needs @${origin.requester} before it can continue. The task in Qaap says what it needs.`);
             break;
         case 'needs-sign-in':
             lines.push(`Qaap needs @${origin.requester} to sign in again before it can open the pull request.`);

@@ -175,7 +175,7 @@ Además:
 |---|---|---|
 | Arranca | "Qaap is working on this (requested by @x)" + enlace a la tarea | — |
 | PR abierto | "Opened #N" (y "needs attention" si es draft rojo) | sí |
-| Sin cambios / error / `needs-sign-in` / `awaiting-consent` | estado y qué hacer | sí |
+| Sin cambios / error (del turno o del PR) / bloqueado / `needs-sign-in` / `awaiting-consent` | estado y qué hacer | sí |
 
 Reglas del aviso:
 
@@ -225,8 +225,11 @@ mismo secreto y los eventos "Issues" e "Issue comments".
 
 **Staging.** Una GitHub App solo tiene una URL de webhook. Para probar, se apunta a
 `https://staging.<host>/qaap/api/github/webhook` y se vuelve a la de producción al terminar. El workflow de
-staging reescribe `/opt/qaap-staging/staging.env` en cada despliegue, así que las variables de este apartado hay
-que volver a añadirlas después de desplegar staging.
+staging reescribe `/opt/qaap-staging/staging.env` en cada despliegue y le añade después
+`/opt/qaap-staging/staging.extra.env` (0600, solo en el VPS). Las variables de este apartado van en ese fichero.
+El clon del repo tiene que dar escritura al usuario del agente: una copia hecha a mano con `tar` deja la máscara
+ACL en `r-x`, y el agente acaba bloqueado (`setfacl -R -m mask::rwX <clon>` lo arregla). Importarlo desde la app
+no tiene ese problema.
 
 Las variables llegan al contenedor `theia` por `docker-compose.yml`. El plano de control pasa a los backends
 de tenant `QAAP_EXTERNAL_TASKS_GITHUB`, `QAAP_EXTERNAL_TASKS_AGENT` y `QAAP_EXTERNAL_TASKS_MAX_ACTIVE`; el

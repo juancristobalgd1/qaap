@@ -180,6 +180,7 @@ describe('qaap-external-task', () => {
                 { kind: 'pull-request' as const, number: 12, url: 'u', needsAttention: false },
                 { kind: 'no-changes' as const },
                 { kind: 'failed' as const },
+                { kind: 'blocked' as const },
                 { kind: 'needs-sign-in' as const },
                 { kind: 'awaiting-consent' as const },
             ]) {
