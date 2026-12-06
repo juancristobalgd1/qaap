@@ -301,6 +301,11 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-c
   box-sizing: border-box;
   min-width: 220px;
   max-width: min(320px, calc(100vw - 16px));
+  /* Short viewports (a phone in landscape): the menu fits the window and scrolls inside. */
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border-radius: 10px;
   border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.35));

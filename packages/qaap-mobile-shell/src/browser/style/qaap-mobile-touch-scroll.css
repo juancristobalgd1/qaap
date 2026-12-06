@@ -161,7 +161,8 @@
   .qaap-lh-tool-result .theia-toolCall-default-result,
   .qaap-lh-tool-result .theia-toolCall-error-result,
   .qaap-lh-thinking-content,
-  .qaap-agent-hooks-review-list {
+  .qaap-agent-hooks-review-list,
+  .qaap-work-hub-conversation-tab-menu {
     overflow-y: auto !important;
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;

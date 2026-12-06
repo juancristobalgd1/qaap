@@ -270,6 +270,8 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.qaap-lh-thinking-content',
     // Workspace agent-hooks review dialog: the full command list scrolls inside the dialog.
     '.qaap-agent-hooks-review-list',
+    // Work Hub header tab menu (right click / long press): capped to the viewport, scrolls on short screens.
+    '.qaap-work-hub-conversation-tab-menu',
     '.gs-container',
     '.monaco-editor .overflow-guard',
 ] as const;
