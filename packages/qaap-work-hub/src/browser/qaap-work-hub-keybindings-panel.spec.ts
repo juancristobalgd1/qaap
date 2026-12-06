@@ -22,8 +22,10 @@ interface FakeCommand {
     category?: string;
 }
 
-function binding(command: string, keybinding: string, scope: KeybindingScope = KeybindingScope.DEFAULT, when?: string): ScopedKeybinding {
-    return { command, keybinding, scope, when };
+function binding(
+    command: string, keybinding: string, scope: KeybindingScope = KeybindingScope.DEFAULT, when?: string, context?: string
+): ScopedKeybinding {
+    return { command, keybinding, scope, when, context };
 }
 
 interface Harness {
@@ -31,14 +33,14 @@ interface Harness {
     panel: QaapWorkHubKeybindingsPanel;
     changed: Emitter<void>;
     removed: string[];
-    saved: { command: string; keybinding: string }[];
+    saved: { command: string; keybinding: string; context?: string }[];
     errors: string[];
 }
 
 function createHarness(bindings: ScopedKeybinding[], commands: FakeCommand[]): Harness {
     const changed = new Emitter<void>();
     const removed: string[] = [];
-    const saved: { command: string; keybinding: string }[] = [];
+    const saved: { command: string; keybinding: string; context?: string }[] = [];
     const errors: string[] = [];
     const keybindingRegistry = {
         onKeybindingsChanged: changed.event,
@@ -49,7 +51,7 @@ function createHarness(bindings: ScopedKeybinding[], commands: FakeCommand[]): H
         getAllCommands: (): IterableIterator<FakeCommand> => commands[Symbol.iterator]()
     };
     const keymapsService = {
-        setKeybinding: async (next: { command: string; keybinding: string }): Promise<void> => { saved.push(next); },
+        setKeybinding: async (next: { command: string; keybinding: string; context?: string }): Promise<void> => { saved.push(next); },
         removeKeybinding: async (commandId: string): Promise<void> => { removed.push(commandId); }
     };
     const messageService = {
@@ -179,6 +181,21 @@ describe('QaapWorkHubKeybindingsPanel', () => {
         ], commands);
         const conflicts = Array.from(harness.host.querySelectorAll('.theia-mobile-work-hub-keybindings-conflict')).map(node => node.textContent ?? '');
         expect(conflicts).to.deep.equal(['Conflicts with Format Document']);
+    });
+
+    it('does not flag a binding scoped to another keybinding context, and keeps the context when rebinding', async () => {
+        const harness = createHarness([
+            binding('qaap.chat.maximize', 'ctrl+alt+n', KeybindingScope.DEFAULT, undefined, 'qaapWorkHubSurface'),
+            binding('editor.action.format', 'ctrl+alt+n')
+        ], commands);
+        expect(harness.host.querySelectorAll('.theia-mobile-work-hub-keybindings-conflict')).to.have.length(0);
+        harness.host.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-keybindings-chip')!.click();
+        const recording = harness.host.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-keybindings-recording')!;
+        recording.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true }));
+        recording.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        await Promise.resolve();
+        expect(harness.saved).to.have.length(1);
+        expect(harness.saved[0].context).to.equal('qaapWorkHubSurface');
     });
 
     it('starts recording on chip click, saves the captured keystroke on Enter and cancels on Escape', async () => {

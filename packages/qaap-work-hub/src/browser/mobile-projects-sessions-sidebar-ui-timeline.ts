@@ -299,6 +299,22 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
     );
 }
 
+/**
+ * The keybinding of a command as the platform writes it (⌥⌘N on macOS, Ctrl+Alt+N elsewhere), user overrides
+ * included; undefined when it has none. Pseudo commands (passthrough) are not keybindings of the command.
+ */
+export function describeWorkHubCommandKeybinding(
+    keybindings: import('@theia/core/lib/browser/keybinding').KeybindingRegistry | undefined,
+    commandId: string,
+): string | undefined {
+    const binding = keybindings?.getKeybindingsForCommand(commandId)[0];
+    if (!binding || !keybindings) {
+        return undefined;
+    }
+    const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    return keybindings.acceleratorFor(binding, isMac ? '' : '+').join(' ');
+}
+
 export async function openSessionsSidebarSearchExtracted(
     ctx: MobileProjectsSessionsSidebarUiContext,
     initialTab?: MobileWorkHubUnifiedSearchTab,
@@ -321,6 +337,7 @@ export async function openSessionsSidebarSearchExtracted(
         },
         ctx.host.sessionsSidebar?.node ?? document.activeElement as HTMLElement,
         initialTab,
+        commandId => describeWorkHubCommandKeybinding(ctx.host.keybindingRegistry, commandId),
     );
     dialog.show();
 }

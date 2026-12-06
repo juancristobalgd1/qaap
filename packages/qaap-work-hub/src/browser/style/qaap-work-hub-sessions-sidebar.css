@@ -114,30 +114,39 @@
 }
 
 /* Edge fades while more tasks / projects remain above or below the fold. The top fade starts
-   under the pinned "Projects" heading (--qaap-sidebar-fade-top-start, set from TS). */
+   under the pinned "Projects" heading (--qaap-sidebar-fade-top-start, set from TS).
+   The fade is a two-layer mask: the gradient covers the content, and a solid layer keeps the
+   scrollbar's strip at the right edge fully visible, so the fades never dim the scrollbar. */
+.theia-mobile-work-hub-sessions-sidebar-scroll {
+  --qaap-sidebar-fade: none;
+  --qaap-sidebar-scrollbar-strip: 10px;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-below,
+.theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-above {
+  -webkit-mask-image: var(--qaap-sidebar-fade), linear-gradient(#000, #000);
+  mask-image: var(--qaap-sidebar-fade), linear-gradient(#000, #000);
+  -webkit-mask-size: calc(100% - var(--qaap-sidebar-scrollbar-strip)) 100%, var(--qaap-sidebar-scrollbar-strip) 100%;
+  mask-size: calc(100% - var(--qaap-sidebar-scrollbar-strip)) 100%, var(--qaap-sidebar-scrollbar-strip) 100%;
+  -webkit-mask-position: 0 0, 100% 0;
+  mask-position: 0 0, 100% 0;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
 .theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-below {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 64px), transparent);
+  --qaap-sidebar-fade: linear-gradient(to bottom, #000 calc(100% - 64px), transparent);
 }
 
 .theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-above {
-  -webkit-mask-image: linear-gradient(to bottom,
-      #000 0, #000 var(--qaap-sidebar-fade-top-start, 0px),
-      transparent var(--qaap-sidebar-fade-top-start, 0px),
-      #000 calc(var(--qaap-sidebar-fade-top-start, 0px) + 40px));
-  mask-image: linear-gradient(to bottom,
+  --qaap-sidebar-fade: linear-gradient(to bottom,
       #000 0, #000 var(--qaap-sidebar-fade-top-start, 0px),
       transparent var(--qaap-sidebar-fade-top-start, 0px),
       #000 calc(var(--qaap-sidebar-fade-top-start, 0px) + 40px));
 }
 
 .theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-above.theia-mod-more-below {
-  -webkit-mask-image: linear-gradient(to bottom,
-      #000 0, #000 var(--qaap-sidebar-fade-top-start, 0px),
-      transparent var(--qaap-sidebar-fade-top-start, 0px),
-      #000 calc(var(--qaap-sidebar-fade-top-start, 0px) + 40px),
-      #000 calc(100% - 64px), transparent);
-  mask-image: linear-gradient(to bottom,
+  --qaap-sidebar-fade: linear-gradient(to bottom,
       #000 0, #000 var(--qaap-sidebar-fade-top-start, 0px),
       transparent var(--qaap-sidebar-fade-top-start, 0px),
       #000 calc(var(--qaap-sidebar-fade-top-start, 0px) + 40px),
@@ -263,6 +272,9 @@
 }
 
 .theia-mobile-work-hub-unified-search-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 30px;
   padding: 0 10px;
   border: 0;
@@ -272,6 +284,12 @@
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+}
+
+.theia-mobile-work-hub-unified-search-tab-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
 }
 
 .theia-mobile-work-hub-unified-search-tab[aria-selected='true'] {
@@ -353,6 +371,17 @@
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A command's keybinding at the right of its row, as a quiet key cap. */
+.theia-mobile-work-hub-unified-search-result-detail.theia-mod-keybinding {
+  flex: 0 0 auto;
+  max-width: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
 }
 
 .theia-mobile-work-hub-unified-search-empty {

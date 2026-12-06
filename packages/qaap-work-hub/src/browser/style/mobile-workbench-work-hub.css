@@ -12876,7 +12876,8 @@ body.theia-mod-work-hub-settings-resizing * {
   gap: 12px;
   min-height: 52px;
   padding: 12px 32px;
-  border-bottom: 1px solid color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  /* No hairline under the section title: every Settings section reads cleaner without it. */
+  border-bottom: 0;
 }
 
 /* A quiet page title on a hairline, like the rest of the chrome, not a 24px heading.

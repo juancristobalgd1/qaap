@@ -64,6 +64,7 @@ import { MobileProjectChatViewWidgetFactory } from '@theia/qaap-composer/lib/bro
 import { QaapIdeDesktopTerminalLayout, QaapIdeTerminalService } from '@theia/qaap-shared-core/lib/browser/qaap-ide-bridge';
 import { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
 import { LabelProvider } from '@theia/core/lib/browser';
+import { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
 import { DecorationsService } from '@theia/core/lib/browser/decorations-service';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
@@ -254,6 +255,10 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     @inject(PreferenceService)
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public readonly preferenceService: PreferenceService;
+
+    @inject(KeybindingRegistry)
+    /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
+    public readonly keybindingRegistry: KeybindingRegistry;
 
     @inject(QaapAppearanceModeService)
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */

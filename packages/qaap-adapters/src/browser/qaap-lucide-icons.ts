@@ -50,6 +50,20 @@ export function createLucideArrowUpRightIcon(): SVGSVGElement {
     ]);
 }
 
+/** lucide-message-circle — chats (the same bubble as the Chat view). */
+export function createLucideMessageCircleIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719',
+    ]);
+}
+
+/** lucide-command — commands (the ⌘ key). */
+export function createLucideCommandIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3',
+    ]);
+}
+
 /** lucide-arrow-up-down — sort / reorder indicator. */
 export function createLucideSortIcon(): SVGSVGElement {
     return createLucideSvg([

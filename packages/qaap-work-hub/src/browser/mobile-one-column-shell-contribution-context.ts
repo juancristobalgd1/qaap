@@ -131,6 +131,7 @@ export type MobileOneColumnShellContributionContextMember =
     | 'persistWorkHubSurfacePreference'
     | 'pluginStartGate'
     | 'preferenceService'
+    | 'keybindingRegistry'
     | 'prepareDesktopIdeWorkspaceFromHub'
     | 'prepareSideSheetOpen'
     | 'previewSurfaceRegistry'

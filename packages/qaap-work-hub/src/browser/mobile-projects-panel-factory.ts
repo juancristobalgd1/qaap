@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import type { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import type { LabelProvider } from '@theia/core/lib/browser';
 import type { ColorRegistry } from '@theia/core/lib/browser/color-registry';
@@ -115,6 +116,8 @@ export interface MobileProjectsPanelFactoryDeps {
     elementInspectorService: ElementInspectorService;
     clipboardService: ClipboardService;
     preferenceService: PreferenceService;
+    /** Shows each command's keybinding in the Work Hub search dialog. */
+    keybindingRegistry?: KeybindingRegistry;
     mcpFrontendService?: MCPFrontendService;
     languageModelRegistry?: FrontendLanguageModelRegistry;
     commitMessageAi?: QaapCommitMessageAi;
@@ -325,6 +328,7 @@ export class MobileProjectsPanelFactory {
                 clipboard: deps.clipboardService,
                 readPreference: key => deps.preferenceService.get(key),
                 preferenceService: deps.preferenceService,
+                keybindingRegistry: deps.keybindingRegistry,
                 getRegisteredLanguageModels: deps.languageModelRegistry
                     ? () => deps.languageModelRegistry!.getLanguageModels()
                     : undefined,
