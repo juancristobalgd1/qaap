@@ -143,7 +143,7 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         });
         document.body.append(sidebar.node);
         const labels = Array.from(sidebar.node.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-nav-item')).map(item => item.textContent);
-        expect(labels.slice(0, 3)).to.deep.equal(['New task', 'Automations', 'Pull requests']);
+        expect(labels).to.deep.equal(['New task', 'Automations']);
         const entry = sidebar.node.querySelector<HTMLButtonElement>('.theia-mod-automations')!;
         expect(entry.querySelector('.qaap-automations-nav-icon svg')).to.not.equal(null);
         entry.click();
@@ -154,6 +154,31 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         sidebar.setAutomationsActive(false);
         expect(entry.classList.contains('theia-mod-active')).to.equal(false);
         expect(entry.hasAttribute('aria-current')).to.equal(false);
+        sidebar.node.remove();
+    });
+
+    it('places the Pull requests icon button in the footer immediately left of Usage and opens Pull requests on click', () => {
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            renderPullRequestList: host => { host.textContent = 'Pull requests'; },
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+
+        const footer = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot') as HTMLElement;
+        const children = Array.from(footer.children).map(child => child.className);
+        const prIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-pull-requests-button'));
+        const usageIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-usage-button'));
+        expect(prIndex).to.be.greaterThan(-1);
+        expect(prIndex).to.equal(usageIndex - 1);
+
+        const prButton = footer.querySelector('.theia-mobile-work-hub-sessions-sidebar-pull-requests-button') as HTMLButtonElement;
+        expect(prButton.textContent).to.equal('');
+        expect(prButton.classList.contains('codicon-git-pull-request')).to.equal(true);
+        expect(prButton.getAttribute('aria-label')).to.equal('Pull requests');
+        prButton.click();
+        expect(sidebar.isPullRequestsModeActive()).to.equal(true);
         sidebar.node.remove();
     });
 

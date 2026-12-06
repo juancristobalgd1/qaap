@@ -157,6 +157,7 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly settingsSectionLabel: HTMLElement;
     protected readonly settingsNav: HTMLElement;
     protected readonly accountBtn: HTMLButtonElement;
+    protected readonly pullRequestsBtn: HTMLButtonElement;
     protected readonly usageBtn: HTMLButtonElement;
     protected readonly settingsBtn: HTMLButtonElement;
     /** Built lazily on first open; the sidebar only owns the entry point. */
@@ -395,6 +396,15 @@ export class MobileWorkHubSessionsSidebar {
             ev.stopPropagation();
             this.delegate.onAccountMenu?.(this.accountBtn);
         });
+        this.pullRequestsBtn = document.createElement('button');
+        this.pullRequestsBtn.type = 'button';
+        this.pullRequestsBtn.className = 'theia-mobile-work-hub-sessions-sidebar-pull-requests-button codicon codicon-git-pull-request';
+        this.pullRequestsBtn.title = nls.localize('qaap/sessionsSidebar/pullRequests', 'Pull requests');
+        this.pullRequestsBtn.setAttribute('aria-label', this.pullRequestsBtn.title);
+        this.pullRequestsBtn.addEventListener('click', event => {
+            event.stopPropagation();
+            this.showPullRequests();
+        });
         this.usageBtn = document.createElement('button');
         this.usageBtn.type = 'button';
         this.usageBtn.className = 'theia-mobile-work-hub-sessions-sidebar-usage-button codicon codicon-graph';
@@ -431,7 +441,7 @@ export class MobileWorkHubSessionsSidebar {
                 this.showSessions();
             }
         });
-        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.usageBtn, this.settingsBtn);
+        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
 
@@ -448,11 +458,6 @@ export class MobileWorkHubSessionsSidebar {
                 },
             ),
             ...this.createAutomationsNavButton(),
-            this.createNavButton(
-                'codicon-git-pull-request',
-                nls.localize('qaap/sessionsSidebar/pullRequests', 'Pull requests'),
-                () => this.showPullRequests(),
-            ),
         );
         this.settingsHost = document.createElement('div');
         this.settingsHost.className = 'theia-mobile-work-hub-sessions-sidebar-settings';
