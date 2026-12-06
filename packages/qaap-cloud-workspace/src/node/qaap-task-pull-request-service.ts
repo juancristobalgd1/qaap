@@ -358,6 +358,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         if (current.state === 'awaiting-consent' || current.state === 'needs-sign-in') {
             current = { ...current, state: 'open', lastError: current.state === 'needs-sign-in' ? undefined : current.lastError };
         }
+        /** The turns built in this run have not reached the remote branch yet. */
+        let unpushedTurns = false;
         try {
             let startTip: string | undefined = rebuild ? current.baseSha : undefined;
             if (rebuild && !startTip) {
@@ -412,7 +414,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             } else {
                 current = { ...current, ...built.base, lastUserMessageId: built.lastUserMessageId };
                 if (built.head !== current.headSha || force) {
+                    unpushedTurns = true;
                     await this.withRetry(() => this.pushCommit(destination, token, built.head, `refs/heads/${current.branch}`, conv.cwd, force));
+                    unpushedTurns = false;
                     current = { ...current, headSha: built.head };
                 }
             }
@@ -457,6 +461,11 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ...(conflictReason ? { traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', conflictReason) } : {}),
             });
         } catch (error) {
+            if (unpushedTurns) {
+                // The push failed: the turns of this run are still to propose. Keep the last pushed turn so the next
+                // sync replays them, instead of finding "no new turns" and reporting the change as no change.
+                current = { ...current, lastUserMessageId: state?.lastUserMessageId };
+            }
             if (error instanceof GithubApiError && error.status === 401) {
                 this.ownerTokens?.forget(this.ownerLogin(conv), token);
                 this.recordBlocked(conversationId, state, { ...current, state: 'needs-sign-in', lastError: this.signInMessage() }, this.signInMessage());

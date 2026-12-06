@@ -78,12 +78,17 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         }
         if (conv.status !== 'streaming' && lastUser && latestConversationTurnHasError(conv.messages)) {
             this.notify(conversationId, origin, `failed:${lastUser.id}`, { kind: 'failed' });
+            return;
+        }
+        // The change could not be pushed or the PR could not be opened (the reason is on the transcript).
+        if (conv.status !== 'streaming' && lastUser && pr?.lastError) {
+            this.notify(conversationId, origin, `pr-failed:${lastUser.id}`, { kind: 'failed' });
         }
     }
 
     protected onPullRequestOutcome(outcome: QaapTaskPullRequestSyncOutcome): void {
         const conv = this.store.get(outcome.conversationId);
-        if (!conv?.externalTask || conv.taskPullRequest?.number) {
+        if (!conv?.externalTask || conv.taskPullRequest?.number || conv.taskPullRequest?.lastError) {
             return;
         }
         // A failed turn is told as "failed" by onConversationEvent, not as "no changes".

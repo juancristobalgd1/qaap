@@ -231,6 +231,9 @@ jobs:
                     rel = os.path.relpath(dirpath, src_user)
                     dirnames[:] = [d for d in dirnames if os.path.normpath(os.path.join(rel, d)) not in SKIP_DIRS]
                     os.makedirs(os.path.join(dst_user, rel), exist_ok=True)
+                    # Same mode as production: makedirs leaves 0755, and code that requires a private
+                    # directory (sealed-git must be 0700) fails closed on staging but not in production.
+                    shutil.copymode(dirpath, os.path.join(dst_user, rel))
                     for name in filenames:
                         src, dst = os.path.join(dirpath, name), os.path.join(dst_user, rel, name)
                         if name.endswith(SIDE_FILES) or os.path.islink(src):
