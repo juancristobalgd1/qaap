@@ -293,6 +293,40 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.records.at(-1)!.pr.state).to.equal('draft-needs-attention');
     });
 
+    it('turns the PR into a labelled draft when its autofix loop stopped, without pushing anything new', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        const head = headCommit();
+        fake.conv = {
+            ...fake.conv,
+            pullRequestWatch: {
+                owner: 'acme', repo: 'demo', number: 7, startedAt: 1, startedBy: 'task-pr', state: 'watching', mode: 'autofix',
+                lastSeen: { reviewIds: [], commentIds: [] },
+                autofix: { state: 'needs-you', stopReason: 'max-attempts', attempts: 3, lifetimeAttempts: 3, maxAttempts: 3, stoppedAt: 5 },
+            },
+        };
+        expect(service.isSettled('c1')).to.equal(true);
+        const savedFlag = process.env.QAAP_PR_AUTOFIX;
+        process.env.QAAP_PR_AUTOFIX = '1';
+        try {
+            await service.sync('c1');
+        } finally {
+            if (savedFlag === undefined) {
+                delete process.env.QAAP_PR_AUTOFIX;
+            } else {
+                process.env.QAAP_PR_AUTOFIX = savedFlag;
+            }
+        }
+
+        expect(headCommit()).to.equal(head);
+        expect(github.methods()).to.include('addLabel');
+        const update = github.calls.find(call => call.method === 'updatePull')!.args[1] as { title: string; body: string };
+        expect(update.title).to.equal('[needs attention] Add feature');
+        expect(update.body).to.contain('Qaap tried to fix this pull request 3 times in a row and stopped.');
+        expect(fake.records.at(-1)!.pr.state).to.equal('draft-needs-attention');
+    });
+
     it('pushes the next turn to the same branch and patches the body, keeping human text', async () => {
         turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
         fake.tasks = [task('t1')];

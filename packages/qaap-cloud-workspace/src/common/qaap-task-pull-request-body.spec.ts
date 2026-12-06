@@ -147,4 +147,12 @@ describe('qaap-task-pull-request-body', () => {
         expect(buildTaskPullRequestEvidenceSection({ closesIssue: 7 })).to.contain('Closes #7');
         expect(buildTaskPullRequestEvidenceSection({})).not.to.contain('Closes #');
     });
+
+    it('turns red with a base conflict or a stopped autofix loop, and lists them as blockers', () => {
+        expect(isTaskPullRequestRed({ baseConflict: true })).to.equal(true);
+        expect(isTaskPullRequestRed({ autofixStopped: 'Qaap tried 3 times.' })).to.equal(true);
+        const section = buildTaskPullRequestEvidenceSection({ baseConflict: true, autofixStopped: 'Qaap tried to fix this 3 times and stopped.', publicRepository: true });
+        expect(section).to.contain('merge conflict with its base branch');
+        expect(section).to.contain('- Qaap tried to fix this 3 times and stopped.');
+    });
 });

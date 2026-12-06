@@ -32,6 +32,20 @@
   color: var(--theia-descriptionForeground);
 }
 
+/* PR autofix handed the pull request back (doc/qaap-pr-autofix.md). */
+.theia-mobile-transcript-pr-watch.theia-mod-needs-you {
+  border-color: var(--theia-editorWarning-foreground);
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-transcript-pr-watch.theia-mod-needs-you .theia-mobile-transcript-pr-watch-icon {
+  color: var(--theia-editorWarning-foreground);
+}
+
+.theia-mobile-transcript-pr-watch-action[hidden] {
+  display: none;
+}
+
 .theia-mobile-transcript-pr-watch-label {
   flex: 1 1 auto;
   min-width: 0;

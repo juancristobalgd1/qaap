@@ -1,5 +1,22 @@
 # Handoff
 
+## 2026-12-06 — Autofix del PR en bucle (rama `feat/task-pr-autofix`)
+
+**Hecho** (detrás de `QAAP_PR_AUTOFIX`, apagado por defecto; diseño en `doc/qaap-pr-autofix.md`)
+- Modo `autofix` del watch de PR existente sobre el PR de tarea: CI rojo en un commit de Qaap o review o comentario de quien tiene permiso de escritura → turno del agente, con 3 intentos de CI seguidos y 10 despertares en total; después "Needs you" (PR en draft con etiqueta, push y un comentario con marcador).
+- Agujeros del watch previo cerrados: texto de terceros sin filtrar ni citar, paginación que solo veía los 100 primeros, el marcador del agente podía sustituir el watch o apuntar a otro repo.
+- `unattended` en `/busy` (solo el reaper lo mira, techo de 2 h tras el último push); pausa por falta de token sin contar fallos.
+- Interruptor por conversación ("Fix CI and reviews automatically"), Retry/Stop en la fila del transcript.
+- Plan y la implementación revisados por `deep-reasoner`; aplicados sus 16 hallazgos menos el 12 (ver abajo).
+
+**Validación**
+- `npx tsc -b` en qaap-shared-core, qaap-cloud-workspace, qaap-transcript, qaap-work-hub; drift check y package graph check OK; `npx theia build --mode development` OK.
+- Specs nuevos o ampliados en verde. Las suites completas tienen fallos que dependen del orden o de la carga (specs que no activan jsdom, timeouts con el build en paralelo); todos los ficheros afectados pasan en aislado salvo dos specs de qaap-work-hub y dos de qaap-shared-core que ya dependían del orden y no se han tocado.
+
+**Pendiente**
+- E2E local hecho (`scripts/qaap-pr-autofix-e2e.mjs`, 17/17). En producción la cola del log no pasa Squid (Azure Blob bloqueado a propósito): el extracto lleva resumen y anotaciones. Mejora posible: descargar el log desde el plano de control.
+- Que el agente resuelva conflictos (worktree aparte de la cabeza del PR): fuera de este corte.
+
 ## 2026-12-04 — "View Preview" instantáneo (rama `perf/instant-view-preview`)
 
 **Hecho (árbol de trabajo, 9 ficheros en `qaap-shared-core`, `qaap-transcript`, `qaap-composer`, `qaap-work-hub`):** al pulsar "View Preview", la pestaña Preview se abre y monta el iframe en el mismo frame con la URL ya verificada por el chip (`verifiedComposerPreview`) y la marca como lista (`stageTranscriptPreviewReadyUrl`). La re-verificación sigue en segundo plano y cambia de URL si el claim rotó. Se quitan probes duplicados: `openPreview(..., { skipProbe })` tras una verificación previa, `preverified` en `openTranscriptPreviewUrlFromLink`, reutilización del probe de liveness en `previewUrlMatchesProject`. `recordProjectPreviewUrl` ya no bloquea la apertura.

@@ -215,6 +215,16 @@ describe('Qaap tenant container reaper', () => {
         expect(harness.store.get('alice')?.lastActivityAt).to.equal(new Date(now).toISOString());
     });
 
+    it('keeps a tenant awake while a PR autofix loop waits for CI (unattended work)', async () => {
+        const now = 10_000;
+        const harness = createHarness(backendContainers, idleBackendTenant(now), () => ({ busy: false, runningTasks: 0, unattended: true }));
+
+        await harness.reaper.sweep(now);
+
+        expect(harness.calls.stop).to.equal(0);
+        expect(harness.store.get('alice')?.state).to.equal('active');
+    });
+
     it('stops an idle tenant backend once it reports no running turns', async () => {
         const now = 10_000;
         const harness = createHarness(backendContainers, idleBackendTenant(now), () => ({ busy: false, runningTasks: 0 }));

@@ -365,6 +365,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             this.handleStopPullRequestWatch(req, res);
         });
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch/autofix/retry`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            await this.handleRetryPullRequestAutofix(req, res);
+        }));
         app.delete(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/background-jobs/:jobId`, (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
                 return;
@@ -1386,6 +1392,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (typeof body.taskPullRequestEnabled === 'boolean') {
             patch.taskPullRequestEnabled = body.taskPullRequestEnabled;
         }
+        if (typeof body.taskPullRequestAutofix === 'boolean') {
+            patch.taskPullRequestAutofix = body.taskPullRequestAutofix;
+        }
         if (typeof body.agent === 'string' && body.agent.trim()) {
             patch.agent = body.agent.trim();
         }
@@ -1476,6 +1485,20 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         try {
             const conv = await this.pullRequestWatches.startWatch(req.params.id, { ...body, startedBy: 'user' });
             res.json(conv);
+        } catch (error) {
+            const status = error instanceof QaapPullRequestWatchError ? error.status : 400;
+            res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    /** "Retry autofix": restarts the task pull request's autofix loop (doc/qaap-pr-autofix.md). */
+    protected async handleRetryPullRequestAutofix(req: Request, res: Response): Promise<void> {
+        if (!this.pullRequestWatches) {
+            res.status(503).json({ error: 'Pull request watching is not available on this server.' });
+            return;
+        }
+        try {
+            res.json(await this.pullRequestWatches.retryAutofix(req.params.id));
         } catch (error) {
             const status = error instanceof QaapPullRequestWatchError ? error.status : 400;
             res.status(status).json({ error: error instanceof Error ? error.message : String(error) });

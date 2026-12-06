@@ -1959,6 +1959,10 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return this.conversationActionsUi.onSetConversationTaskPullRequest(summary, enabled);
     }
 
+    protected async onSetConversationTaskPullRequestAutofix(summary: QaapAgentConversationSummaryDTO, enabled: boolean): Promise<void> {
+        return this.conversationActionsUi.onSetConversationTaskPullRequestAutofix(summary, enabled);
+    }
+
     protected async onRespondTaskPullRequestConsent(summary: QaapAgentConversationSummaryDTO, allow: boolean): Promise<void> {
         return this.conversationActionsUi.onRespondTaskPullRequestConsent(summary, allow);
     }

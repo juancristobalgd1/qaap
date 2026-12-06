@@ -94,6 +94,9 @@ export function updateExtracted(ctx: QaapAgentConversationStoreContext, id: stri
         if (request.taskPullRequestEnabled !== undefined) {
             patch.taskPullRequestEnabled = request.taskPullRequestEnabled ? undefined : false;
         }
+        if (request.taskPullRequestAutofix !== undefined) {
+            patch.taskPullRequestAutofix = request.taskPullRequestAutofix ? undefined : false;
+        }
         if (request.agent !== undefined) {
             const normalized = ctx.taskRunner.normalizeAgentId(request.agent);
             if (!normalized) {

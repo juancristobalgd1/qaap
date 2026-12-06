@@ -292,7 +292,8 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
         const status = await this.docker.probeTenantBackendBusy(tenantLogin);
         if (status) {
             this.unansweredBusyProbes.delete(tenantLogin);
-            return status.busy ? 'busy' : 'idle';
+            // A PR autofix loop waiting for CI keeps the backend awake (bounded by the backend, 2 h after its last push).
+            return status.busy || status.unattended ? 'busy' : 'idle';
         }
         const unanswered = (this.unansweredBusyProbes.get(tenantLogin) ?? 0) + 1;
         this.unansweredBusyProbes.set(tenantLogin, unanswered);

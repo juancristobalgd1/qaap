@@ -340,6 +340,7 @@ describe('MobileProjectsCardMenuUi task pull request items', () => {
             ensureOverlayUi: () => ({ parallel: { openVariantChooseSheet: () => undefined } }),
             onSetConversationTaskPullRequest: async (_summary: unknown, enabled: boolean) => { calls.push(`enabled:${enabled}`); },
             onRespondTaskPullRequestConsent: async (_summary: unknown, allow: boolean) => { calls.push(`allow:${allow}`); },
+            onSetConversationTaskPullRequestAutofix: async (_summary: unknown, enabled: boolean) => { calls.push(`autofix:${enabled}`); },
         } as unknown as MobileProjectsCardMenuHost;
         return new MobileProjectsCardMenuUi(host).buildConversationMenu(project({ id: 'alpha' }), {
             id: 'c1', title: 'T', status: 'idle', createdAt: 1, updatedAt: 2, messageCount: 2, agentId: 'qaiq', cwd: '/repo', source: 'vps',
@@ -360,6 +361,20 @@ describe('MobileProjectsCardMenuUi task pull request items', () => {
         click(menu, 'Create PR when done');
         click(menuFor({ taskPullRequestEnabled: false }, calls), 'Create PR when done');
         expect(calls).to.deep.equal(['enabled:false', 'enabled:true']);
+    });
+
+    it('offers "Fix CI and reviews automatically" only on a task PR the server armed for autofix', () => {
+        const calls: string[] = [];
+        const labels = (menu: HTMLElement): (string | undefined)[] =>
+            [...menu.querySelectorAll('.theia-mobile-projects-card-menu-item')].map(item => item.textContent?.trim());
+        const pr = { owner: 'acme', repo: 'demo', number: 42, branch: 'qaap/task/c1', state: 'open', updatedAt: 1 };
+        const watch = { owner: 'acme', repo: 'demo', number: 42, state: 'watching', startedBy: 'task-pr', mode: 'autofix' };
+        expect(labels(menuFor({ taskPullRequest: pr }, calls))).not.to.include('Fix CI and reviews automatically');
+        expect(labels(menuFor({ taskPullRequest: pr, pullRequestWatch: watch, taskPullRequestEnabled: false }, calls)))
+            .not.to.include('Fix CI and reviews automatically');
+        click(menuFor({ taskPullRequest: pr, pullRequestWatch: watch }, calls), 'Fix CI and reviews automatically');
+        click(menuFor({ taskPullRequest: pr, taskPullRequestAutofix: false }, calls), 'Fix CI and reviews automatically');
+        expect(calls).to.deep.equal(['autofix:false', 'autofix:true']);
     });
 
     it('offers Allow / Not now while the task PR waits for consent', () => {

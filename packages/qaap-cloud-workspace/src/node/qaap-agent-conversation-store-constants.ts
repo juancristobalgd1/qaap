@@ -157,6 +157,8 @@ export interface PostUserMessageInternalOptions {
     readonly batchedFromMessageIds?: ReadonlyArray<string>;
     /** Set by the goal loop runner: the loop iteration this backend-generated turn is. */
     readonly goalLoopIteration?: number;
+    /** Set by the pull request watch: this turn was woken by GitHub, not typed by the user. */
+    readonly pullRequestWake?: { readonly mode: 'watch' | 'autofix'; readonly attempt?: number };
     /** Set by Retry: which attempt of the same request this turn is (2 = first retry). */
     readonly retryAttempt?: number;
     /**

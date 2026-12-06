@@ -293,6 +293,14 @@ export interface QaapGithubPullRequestCheck {
     readonly status: 'queued' | 'in_progress' | 'completed';
     readonly conclusion?: 'success' | 'failure' | 'neutral' | 'cancelled' | 'skipped' | 'timed_out' | 'action_required' | 'stale';
     readonly url?: string;
+    /** Check run id (absent for legacy commit statuses). For GitHub Actions it is also the job id. */
+    readonly id?: number;
+    /** Slug of the app that reported the check run (`github-actions`, …). */
+    readonly appSlug?: string;
+    /** `output.title` / `output.summary` of the check run, or the description of a commit status. */
+    readonly outputTitle?: string;
+    readonly outputSummary?: string;
+    readonly annotationsCount?: number;
 }
 
 export interface QaapGithubPullRequestTimelineEvent {

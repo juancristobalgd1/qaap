@@ -569,9 +569,13 @@ async function githubGetJson<T>(accessToken: string, url: string): Promise<T> {
 export async function fetchGithubPullRequestChecks(accessToken: string, owner: string, repo: string, sha: string): Promise<QaapGithubPullRequestCheck[]> {
     const base = `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`;
     const [runs, statuses] = await Promise.all([
-        githubGetJson<{ check_runs?: Array<{ name?: string; status?: string; conclusion?: string | null; html_url?: string | null; details_url?: string | null }> }>(
+        githubGetJson<{ check_runs?: Array<{
+            id?: number; name?: string; status?: string; conclusion?: string | null; html_url?: string | null; details_url?: string | null;
+            app?: { slug?: string | null } | null;
+            output?: { title?: string | null; summary?: string | null; annotations_count?: number | null } | null;
+        }> }>(
             accessToken, `${base}/check-runs?per_page=100`).catch(() => ({ check_runs: [] })),
-        githubGetJson<{ statuses?: Array<{ context?: string; state?: string; target_url?: string | null }> }>(
+        githubGetJson<{ statuses?: Array<{ context?: string; state?: string; target_url?: string | null; description?: string | null }> }>(
             accessToken, `${base}/status?per_page=100`).catch(() => ({ statuses: [] })),
     ]);
     const checks = new Map<string, QaapGithubPullRequestCheck>();
@@ -585,6 +589,11 @@ export async function fetchGithubPullRequestChecks(accessToken: string, owner: s
             status,
             conclusion: status === 'completed' ? (run.conclusion ?? 'neutral') as QaapGithubPullRequestCheck['conclusion'] : undefined,
             url: run.html_url ?? run.details_url ?? undefined,
+            ...(typeof run.id === 'number' && run.id > 0 ? { id: run.id } : {}),
+            ...(run.app?.slug ? { appSlug: run.app.slug } : {}),
+            ...(run.output?.title ? { outputTitle: run.output.title } : {}),
+            ...(run.output?.summary ? { outputSummary: run.output.summary } : {}),
+            ...(typeof run.output?.annotations_count === 'number' ? { annotationsCount: run.output.annotations_count } : {}),
         });
     }
     for (const entry of statuses.statuses ?? []) {
@@ -597,6 +606,7 @@ export async function fetchGithubPullRequestChecks(accessToken: string, owner: s
             status: pending ? 'in_progress' : 'completed',
             conclusion: pending ? undefined : entry.state === 'success' ? 'success' : 'failure',
             url: entry.target_url ?? undefined,
+            ...(entry.description ? { outputSummary: entry.description } : {}),
         });
     }
     return [...checks.values()];
@@ -906,6 +916,18 @@ export interface QaapGithubPullRequestRecord {
     readonly state: 'open' | 'closed';
     readonly merged: boolean;
     readonly headSha?: string;
+    /** Head branch name and the repository it lives in (`owner/repo`; differs from the base for forks). */
+    readonly headRef?: string;
+    readonly headRepoFullName?: string;
+    readonly baseRef?: string;
+    readonly baseSha?: string;
+    readonly baseRepoFullName?: string;
+    /** Login that opened the pull request. */
+    readonly authorLogin?: string;
+    /** `false` when GitHub found a merge conflict; absent while GitHub is still computing it. */
+    readonly mergeable?: boolean;
+    /** GitHub `mergeable_state` (`clean`, `dirty`, `blocked`, `unstable`, `unknown`, …). */
+    readonly mergeableState?: string;
 }
 
 interface GithubPullRequestRecordResponse {
@@ -917,7 +939,11 @@ interface GithubPullRequestRecordResponse {
     state?: string;
     merged?: boolean;
     merged_at?: string | null;
-    head?: { sha?: string | null } | null;
+    head?: { sha?: string | null; ref?: string | null; repo?: { full_name?: string | null } | null } | null;
+    base?: { sha?: string | null; ref?: string | null; repo?: { full_name?: string | null } | null } | null;
+    user?: { login?: string | null } | null;
+    mergeable?: boolean | null;
+    mergeable_state?: string | null;
     message?: string;
 }
 
@@ -932,6 +958,14 @@ function githubPullRequestRecord(data: GithubPullRequestRecordResponse): QaapGit
         state: data.state === 'closed' ? 'closed' : 'open',
         merged: data.merged === true || !!data.merged_at,
         ...(headSha ? { headSha } : {}),
+        ...(data.head?.ref ? { headRef: data.head.ref } : {}),
+        ...(data.head?.repo?.full_name ? { headRepoFullName: data.head.repo.full_name } : {}),
+        ...(data.base?.ref ? { baseRef: data.base.ref } : {}),
+        ...(data.base?.sha ? { baseSha: data.base.sha } : {}),
+        ...(data.base?.repo?.full_name ? { baseRepoFullName: data.base.repo.full_name } : {}),
+        ...(data.user?.login ? { authorLogin: data.user.login } : {}),
+        ...(typeof data.mergeable === 'boolean' ? { mergeable: data.mergeable } : {}),
+        ...(data.mergeable_state ? { mergeableState: data.mergeable_state } : {}),
     };
 }
 
@@ -1114,32 +1148,92 @@ export interface QaapGithubPullRequestReviewRecord {
     readonly author: string;
     readonly state: string;
     readonly body: string;
+    /** GitHub `user.type` (`User`, `Bot`, `Organization`). */
+    readonly authorType?: string;
+    /** GitHub `author_association` (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, …), upper case. */
+    readonly authorAssociation?: string;
+    /** `submitted_at`, epoch ms. */
+    readonly createdAt?: number;
 }
 
-/** `GET /repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100` keeping review id, state and body. */
+/** Most items a newest-pages listing returns (two pages of 100). */
+const GITHUB_NEWEST_PAGES_PER_PAGE = 100;
+
+/** The `page` of a `rel="last"` link in a GitHub `Link` header. Exported for tests. */
+export function parseGithubLastPage(link: string | null | undefined): number | undefined {
+    for (const part of (link ?? '').split(',')) {
+        if (!/rel="last"/.test(part)) {
+            continue;
+        }
+        const url = /<([^>]+)>/.exec(part)?.[1];
+        const page = url ? Number.parseInt(new URL(url).searchParams.get('page') ?? '', 10) : NaN;
+        return Number.isInteger(page) && page > 0 ? page : undefined;
+    }
+    return undefined;
+}
+
+/**
+ * The newest items of an ascending GitHub listing (reviews, issue comments, review comments): the
+ * first page tells the number of pages, then the last two pages are read. Reading only the first page
+ * would show the oldest 100 items forever, so nothing new is ever seen past item 100.
+ */
+async function githubGetNewestPages<T>(accessToken: string, url: string, what: string): Promise<T[]> {
+    const pageUrl = (page: number): string => {
+        const parsed = new URL(url);
+        parsed.searchParams.set('per_page', String(GITHUB_NEWEST_PAGES_PER_PAGE));
+        parsed.searchParams.set('page', String(page));
+        return parsed.toString();
+    };
+    const readPage = async (page: number): Promise<{ items: T[]; last?: number }> => {
+        const response = await fetchGithubRepositoryRequest(pageUrl(page), { headers: githubHeaders(accessToken) });
+        if (!response.ok) {
+            throw new GithubApiError(`GitHub ${what} failed (${response.status})`, response.status, isGithubRateLimitResponse(response));
+        }
+        const data = await response.json() as unknown;
+        return { items: Array.isArray(data) ? data as T[] : [], last: parseGithubLastPage(response.headers.get('link')) };
+    };
+    const first = await readPage(1);
+    if (!first.last || first.last <= 1) {
+        return first.items;
+    }
+    const previous = first.last - 1 === 1 ? first : await readPage(first.last - 1);
+    const last = await readPage(first.last);
+    return [...previous.items, ...last.items];
+}
+
+interface GithubRawAuthoredItem {
+    id?: number;
+    user?: { login?: string | null; type?: string | null } | null;
+    author_association?: string | null;
+    body?: string | null;
+    created_at?: string | null;
+    submitted_at?: string | null;
+}
+
+function githubAuthorFields(item: GithubRawAuthoredItem): { author: string; authorType?: string; authorAssociation?: string; createdAt?: number } {
+    const createdAt = Date.parse(item.created_at ?? item.submitted_at ?? '');
+    return {
+        author: item.user?.login?.trim() ?? '',
+        ...(item.user?.type ? { authorType: item.user.type } : {}),
+        ...(item.author_association ? { authorAssociation: item.author_association.toUpperCase() } : {}),
+        ...(Number.isFinite(createdAt) ? { createdAt } : {}),
+    };
+}
+
+/** The newest pull request reviews (`/pulls/{number}/reviews`), keeping id, author, state and body. */
 export async function fetchGithubPullRequestReviewRecords(
     accessToken: string,
     owner: string,
     repo: string,
     pullNumber: number,
 ): Promise<QaapGithubPullRequestReviewRecord[]> {
-    const data = await githubJsonRequest<Array<{
-        id?: number;
-        user?: { login?: string | null } | null;
-        state?: string | null;
-        body?: string | null;
-    }>>(
-        accessToken,
-        'GET',
-        `${githubRepoPath(owner, repo)}/pulls/${pullNumber}/reviews?per_page=100`,
-        undefined,
-        'read pull request reviews',
-    );
-    return (Array.isArray(data) ? data : [])
+    const data = await githubGetNewestPages<GithubRawAuthoredItem & { state?: string | null }>(
+        accessToken, `${githubRepoPath(owner, repo)}/pulls/${pullNumber}/reviews`, 'read pull request reviews');
+    return data
         .filter(item => typeof item?.id === 'number' && item.id > 0)
         .map(item => ({
             id: item.id!,
-            author: item.user?.login?.trim() ?? '',
+            ...githubAuthorFields(item),
             state: item.state?.trim() ?? '',
             body: item.body ?? '',
         }));
@@ -1148,15 +1242,20 @@ export async function fetchGithubPullRequestReviewRecords(
 /** One issue comment or inline review comment on a pull request (for PR watching). */
 export interface QaapGithubPullRequestCommentRecord {
     readonly id: number;
+    /** `issue`: the conversation tab; `review`: inline on the diff. The two id sequences are separate. */
+    readonly kind: 'issue' | 'review';
     readonly author: string;
     readonly body: string;
     readonly path?: string;
     readonly line?: number;
+    readonly authorType?: string;
+    readonly authorAssociation?: string;
+    readonly createdAt?: number;
 }
 
 /**
  * Fetches both issue comments (`/issues/{number}/comments`) and inline review comments
- * (`/pulls/{number}/comments`) for a pull request, returning the newest 100 of each.
+ * (`/pulls/{number}/comments`) for a pull request: the newest (up to 200) of each.
  */
 export async function fetchGithubPullRequestComments(
     accessToken: string,
@@ -1164,34 +1263,26 @@ export async function fetchGithubPullRequestComments(
     repo: string,
     pullNumber: number,
 ): Promise<QaapGithubPullRequestCommentRecord[]> {
-    interface RawIssueComment { id?: number; user?: { login?: string | null } | null; body?: string | null; }
-    interface RawReviewComment extends RawIssueComment { path?: string | null; line?: number | null; original_line?: number | null; }
+    interface RawReviewComment extends GithubRawAuthoredItem { path?: string | null; line?: number | null; original_line?: number | null; }
     const base = githubRepoPath(owner, repo);
     const [issueComments, reviewComments] = await Promise.all([
-        githubJsonRequest<RawIssueComment[]>(
-            accessToken, 'GET', `${base}/issues/${pullNumber}/comments?per_page=100`, undefined, 'read pull request issue comments',
-        ),
-        githubJsonRequest<RawReviewComment[]>(
-            accessToken, 'GET', `${base}/pulls/${pullNumber}/comments?per_page=100`, undefined, 'read pull request review comments',
-        ),
+        githubGetNewestPages<GithubRawAuthoredItem>(accessToken, `${base}/issues/${pullNumber}/comments`, 'read pull request issue comments'),
+        githubGetNewestPages<RawReviewComment>(accessToken, `${base}/pulls/${pullNumber}/comments`, 'read pull request review comments'),
     ]);
     const results: QaapGithubPullRequestCommentRecord[] = [];
-    for (const item of Array.isArray(issueComments) ? issueComments : []) {
+    for (const item of issueComments) {
         if (typeof item?.id === 'number' && item.id > 0) {
-            results.push({
-                id: item.id,
-                author: item.user?.login?.trim() ?? '',
-                body: item.body ?? '',
-            });
+            results.push({ id: item.id, kind: 'issue', ...githubAuthorFields(item), body: item.body ?? '' });
         }
     }
-    for (const item of Array.isArray(reviewComments) ? reviewComments : []) {
+    for (const item of reviewComments) {
         if (typeof item?.id === 'number' && item.id > 0) {
             const line = typeof item.line === 'number' ? item.line
                 : typeof item.original_line === 'number' ? item.original_line : undefined;
             results.push({
                 id: item.id,
-                author: item.user?.login?.trim() ?? '',
+                kind: 'review',
+                ...githubAuthorFields(item),
                 body: item.body ?? '',
                 ...(item.path ? { path: item.path } : {}),
                 ...(line !== undefined ? { line } : {}),
@@ -1199,6 +1290,136 @@ export async function fetchGithubPullRequestComments(
         }
     }
     return results;
+}
+
+/** A collaborator's effective permission on a repository (`maintain` folds into `write`, `triage` into `read`). */
+export type QaapGithubCollaboratorPermission = 'admin' | 'write' | 'read' | 'none';
+
+/**
+ * `GET /repos/{owner}/{repo}/collaborators/{username}/permission`. A login that is not a collaborator
+ * (404) has `none`.
+ */
+export async function fetchGithubCollaboratorPermission(
+    accessToken: string, owner: string, repo: string, login: string,
+): Promise<QaapGithubCollaboratorPermission> {
+    try {
+        const data = await githubJsonRequest<{ permission?: string | null }>(accessToken, 'GET',
+            `${githubRepoPath(owner, repo)}/collaborators/${encodeURIComponent(login)}/permission`, undefined, 'read collaborator permission');
+        const permission = data?.permission?.trim().toLowerCase();
+        return permission === 'admin' || permission === 'write' || permission === 'read' ? permission : 'none';
+    } catch (error) {
+        if (error instanceof GithubApiError && error.status === 404) {
+            return 'none';
+        }
+        throw error;
+    }
+}
+
+/** One annotation of a check run (`path:line: message`). */
+export interface QaapGithubCheckRunAnnotation {
+    readonly path?: string;
+    readonly line?: number;
+    readonly level?: string;
+    readonly title?: string;
+    readonly message: string;
+}
+
+/** `GET /repos/{owner}/{repo}/check-runs/{id}/annotations`, first `limit` items. */
+export async function fetchGithubCheckRunAnnotations(
+    accessToken: string, owner: string, repo: string, checkRunId: number, limit = 10,
+): Promise<QaapGithubCheckRunAnnotation[]> {
+    const data = await githubJsonRequest<Array<{
+        path?: string | null; start_line?: number | null; annotation_level?: string | null; title?: string | null; message?: string | null;
+    }>>(accessToken, 'GET', `${githubRepoPath(owner, repo)}/check-runs/${checkRunId}/annotations?per_page=${Math.min(50, Math.max(1, limit))}`,
+        undefined, 'read check run annotations');
+    return (Array.isArray(data) ? data : [])
+        .filter(item => !!item?.message)
+        .slice(0, limit)
+        .map(item => ({
+            message: item.message!,
+            ...(item.path ? { path: item.path } : {}),
+            ...(typeof item.start_line === 'number' ? { line: item.start_line } : {}),
+            ...(item.annotation_level ? { level: item.annotation_level } : {}),
+            ...(item.title ? { title: item.title } : {}),
+        }));
+}
+
+/** The tail of a GitHub Actions job log. */
+export interface QaapGithubJobLogTail {
+    readonly text: string;
+    /** Bytes were dropped before {@link text} (the log was longer than what was kept or read). */
+    readonly truncated: boolean;
+}
+
+/** Most bytes of a job log streamed before giving up (the kept tail is then of what was read). */
+const GITHUB_JOB_LOG_MAX_READ_BYTES = 64 * 1024 * 1024;
+const GITHUB_JOB_LOG_TIMEOUT_MS = 20_000;
+
+/**
+ * Downloads the log of a GitHub Actions job (`GET /repos/{owner}/{repo}/actions/jobs/{id}/logs`, a
+ * redirect to a signed blob URL) and keeps only its last `tailBytes`. The redirect is followed by hand
+ * so the token is never sent to the blob host; the body is streamed so a huge log never sits in memory.
+ */
+export async function fetchGithubActionsJobLogTail(
+    accessToken: string, owner: string, repo: string, jobId: number, tailBytes = 64 * 1024,
+): Promise<QaapGithubJobLogTail> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GITHUB_JOB_LOG_TIMEOUT_MS);
+    let kept = new Uint8Array(0);
+    try {
+        let response = await fetch(`${githubRepoPath(owner, repo)}/actions/jobs/${jobId}/logs`, {
+            headers: githubHeaders(accessToken),
+            redirect: 'manual',
+            signal: controller.signal,
+        });
+        if (response.status >= 300 && response.status < 400) {
+            const location = response.headers.get('location');
+            await response.body?.cancel().catch(() => undefined);
+            if (!location) {
+                throw new GithubApiError('GitHub job log redirect without a location', response.status, false);
+            }
+            response = await fetch(location, { headers: { 'User-Agent': 'Qaap-Theia' }, signal: controller.signal });
+        }
+        if (!response.ok || !response.body) {
+            throw new GithubApiError(`GitHub read job log failed (${response.status})`, response.status, isGithubRateLimitResponse(response));
+        }
+        const reader = response.body.getReader();
+        let read = 0;
+        let truncated = false;
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done || !value) {
+                break;
+            }
+            read += value.byteLength;
+            const merged = new Uint8Array(kept.byteLength + value.byteLength);
+            merged.set(kept, 0);
+            merged.set(value, kept.byteLength);
+            if (merged.byteLength > tailBytes) {
+                truncated = true;
+                kept = merged.slice(merged.byteLength - tailBytes);
+            } else {
+                kept = merged;
+            }
+            if (read >= GITHUB_JOB_LOG_MAX_READ_BYTES) {
+                truncated = true;
+                await reader.cancel().catch(() => undefined);
+                break;
+            }
+        }
+        return { text: new TextDecoder('utf-8', { fatal: false }).decode(kept), truncated };
+    } catch (error) {
+        if (controller.signal.aborted) {
+            // A slow blob: keep the tail read so far rather than nothing.
+            if (kept.byteLength > 0) {
+                return { text: new TextDecoder('utf-8', { fatal: false }).decode(kept), truncated: true };
+            }
+            throw new Error(`GitHub job log download timed out after ${Math.ceil(GITHUB_JOB_LOG_TIMEOUT_MS / 1000)} seconds`);
+        }
+        throw error;
+    } finally {
+        clearTimeout(timeout);
+    }
 }
 
 /**

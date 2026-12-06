@@ -85,6 +85,11 @@ suscrito a los eventos del store de conversaciones:
 - **Validación contra GitHub real:** `node scripts/qaap-task-pr-github-validate.mjs --repo owner/scratch`
   (solo `gh`, repo privado de pruebas).
 
+## Autofix del PR
+
+Si el PR falla en CI o recibe una revisión, el agente de la conversación puede arreglarlo solo, con un tope
+de intentos, detrás de `QAAP_PR_AUTOFIX`. Ver `doc/qaap-pr-autofix.md`.
+
 ## Fuera de este corte (siguiente)
 
 - **Plan visible y editable y fan-out a N subtareas en sandbox.** Hoy existe como modo `plan` del composer y como
