@@ -54,17 +54,34 @@ describe('QaapWorkHubRoutineStore load', () => {
         expect(replace).to.have.length(0);
     });
 
-    it('drops the untouched demo routines earlier builds seeded, and keeps them once used or edited', () => {
-        const seed = { ...ROUTINE, id: 'seed', title: 'Weekly drift check', enabled: false, lastRunState: undefined, lastRunTaskId: undefined };
+    it('drops the untouched demo routines earlier builds seeded, and keeps them once used, edited or user-created', () => {
+        const seed: QaapWorkHubRoutine = {
+            ...ROUTINE,
+            id: 'seed',
+            ownerLogin: undefined,
+            title: 'Weekly drift check',
+            enabled: false,
+            lastRunState: undefined,
+            lastRunTaskId: undefined,
+            scheduledFrom: undefined,
+        };
+        const userCreatedDisabled: QaapWorkHubRoutine = {
+            ...seed,
+            id: 'user-disabled',
+            title: 'Fix failing CI',
+            ownerLogin: 'alice',
+            scheduledFrom: 1,
+        };
         const { store, replace } = storeWith([
             seed,
             { ...seed, id: 'seed-run', lastRunAt: 5 },
             { ...seed, id: 'seed-edited', updatedAt: 9 },
+            userCreatedDisabled,
             { ...ROUTINE, id: 'mine', title: 'Weekly drift check', enabled: true, lastRunState: 'completed' },
         ]);
         (store as unknown as { loadFromDisk(): void }).loadFromDisk();
 
-        expect(store.list().map(routine => routine.id).sort()).to.deep.equal(['mine', 'seed-edited', 'seed-run']);
+        expect(store.list().map(routine => routine.id).sort()).to.deep.equal(['mine', 'seed-edited', 'seed-run', 'user-disabled']);
         expect(replace).to.have.length(1);
     });
 

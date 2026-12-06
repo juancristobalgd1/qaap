@@ -72,6 +72,8 @@ interface AutomationDraft {
     readonly schedule: QaapAutomationSchedule | undefined;
     /** Kept when the routine uses a schedule the editor cannot show (a custom cron or an interval). */
     readonly customSchedule?: Pick<QaapWorkHubRoutine, 'trigger' | 'cronExpression' | 'intervalHours' | 'oneShot'>;
+    /** Stored IANA timezone of an existing routine, preserved when editing from another browser timezone. */
+    readonly timezone?: string;
     /** Run without permission prompts (the routines default) or ask before changes. */
     readonly autoApprove: boolean;
     /** The stored routine being edited, for its History tab. */
@@ -654,6 +656,7 @@ export class QaapWorkHubAutomationsPage {
             cwd: routine.cwd,
             schedule,
             customSchedule: schedule ? undefined : routine,
+            timezone: routine.timezone,
             autoApprove: routine.autoApprove !== false,
             routine,
             // A retired harness (e.g. an old `qaiq` pick) runs on the default one: the editor shows that, not the retired id.
@@ -806,8 +809,9 @@ export class QaapWorkHubAutomationsPage {
         atWord.textContent = nls.localize('qaap/automations/scheduleAt', 'at');
         const zone = document.createElement('span');
         zone.className = 'qaap-work-hub-automations-schedule-zone';
-        zone.textContent = timezoneOffsetLabel(this.timezone());
-        zone.title = this.timezone();
+        const effectiveTimezone = draft.timezone || this.timezone();
+        zone.textContent = timezoneOffsetLabel(effectiveTimezone);
+        zone.title = effectiveTimezone;
         const summary = document.createElement('span');
         summary.className = 'qaap-work-hub-automations-schedule-summary';
 
@@ -974,7 +978,7 @@ export class QaapWorkHubAutomationsPage {
             return;
         }
         const scheduleFields = draft.schedule
-            ? { trigger: 'cron' as const, cronExpression: automationScheduleToCron(draft.schedule), timezone: this.timezone(), oneShot: false }
+            ? { trigger: 'cron' as const, cronExpression: automationScheduleToCron(draft.schedule), timezone: draft.timezone || this.timezone(), oneShot: false }
             : {};
         this.saving = true;
         this.draft = draft;

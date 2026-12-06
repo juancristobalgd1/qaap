@@ -451,4 +451,29 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(page.isVisible()).to.equal(false);
         expect(prompts).to.deep.equal(['Create a scheduled task for this project: ']);
     });
+
+    it('preserves the stored timezone when editing an existing automation from another timezone', async () => {
+        client.routines = [makeRoutine({ id: 'utc-task', cronExpression: '0 9 * * 1-5', timezone: 'UTC' })];
+        page.show();
+        await flush();
+        page.node.querySelector<HTMLButtonElement>('.qaap-work-hub-automations-task')!.click();
+        expect(page.node.querySelector<HTMLElement>('.qaap-work-hub-automations-schedule-zone')!.title).to.equal('UTC');
+        const name = page.node.querySelector<HTMLInputElement>('.qaap-work-hub-automations-title-input')!;
+        name.value = 'Updated title';
+        submitForm();
+        await flush();
+        expect(client.updated).to.deep.equal([{
+            id: 'utc-task',
+            body: {
+                title: 'Updated title',
+                prompt: 'Look for risks.',
+                cwd: '/workspace/repos/users/me/acme/api',
+                autoApprove: true,
+                trigger: 'cron',
+                cronExpression: '0 9 * * 1-5',
+                timezone: 'UTC',
+                oneShot: false,
+            },
+        }]);
+    });
 });

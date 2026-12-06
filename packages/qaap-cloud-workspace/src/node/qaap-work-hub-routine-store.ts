@@ -45,7 +45,11 @@ const LEGACY_SEEDED_ROUTINE_TITLES: ReadonlySet<string> = new Set([
 ]);
 
 function isUntouchedLegacySeed(routine: QaapWorkHubRoutine): boolean {
+    // Earlier builds seeded ownerless demo routines before `scheduledFrom` existed; every routine created by
+    // `create()` now sets `scheduledFrom`, so user-created routines with a matching title are never dropped.
     return LEGACY_SEEDED_ROUTINE_TITLES.has(routine.title)
+        && !routine.ownerLogin
+        && routine.scheduledFrom === undefined
         && !routine.enabled
         && routine.lastRunAt === undefined
         && routine.createdAt === routine.updatedAt;
