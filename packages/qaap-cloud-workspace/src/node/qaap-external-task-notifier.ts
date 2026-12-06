@@ -76,6 +76,11 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
             this.notify(conversationId, origin, `${pr.state}:${lastUser?.id ?? ''}`, { kind: pr.state });
             return;
         }
+        // A blocked turn (no write access, missing input) changes nothing and opens no PR: say so instead of staying silent.
+        if (conv.status === 'idle' && lastUser?.turnVerdict?.taskState === 'blocked') {
+            this.notify(conversationId, origin, `blocked:${lastUser.id}`, { kind: 'blocked' });
+            return;
+        }
         if (conv.status !== 'streaming' && lastUser && latestConversationTurnHasError(conv.messages)) {
             this.notify(conversationId, origin, `failed:${lastUser.id}`, { kind: 'failed' });
             return;
@@ -91,8 +96,9 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         if (!conv?.externalTask || conv.taskPullRequest?.number || conv.taskPullRequest?.lastError) {
             return;
         }
-        // A failed turn is told as "failed" by onConversationEvent, not as "no changes".
-        if (latestConversationTurnHasError(conv.messages)) {
+        // A failed or blocked turn is told by onConversationEvent, not as "no changes".
+        const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
+        if (latestConversationTurnHasError(conv.messages) || lastUser?.turnVerdict?.taskState === 'blocked') {
             return;
         }
         this.notify(conv.id, conv.externalTask, `no-changes:${outcome.lastUserMessageId ?? ''}`, { kind: 'no-changes' });
@@ -142,6 +148,7 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
                 return status.needsAttention ? `Draft PR #${status.number} opened: it needs attention.` : `PR #${status.number} opened.`;
             case 'no-changes': return 'Finished without changes: no pull request.';
             case 'failed': return 'The task failed. Open it to see why.';
+            case 'blocked': return 'The task is blocked and needs you. Open it to see what it needs.';
             case 'needs-sign-in': return 'Sign in again so Qaap can open the pull request.';
             case 'awaiting-consent': return 'Allow Qaap to open pull requests on this repository.';
             default: return undefined;
