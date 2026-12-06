@@ -593,6 +593,22 @@
   display: none;
 }
 
+/* Harness and model: the composer's agent pill, at the right end of the instructions bar. */
+.qaap-work-hub-automations-prompt-bar .qaap-work-hub-automations-model {
+  max-width: 50%;
+  min-width: 0;
+  margin-left: auto;
+}
+
+/* The composer's model picker popover, mounted on document.body while open (placed above the pill). */
+.qaap-work-hub-automations-picker {
+  position: fixed;
+}
+
+.qaap-work-hub-automations-picker[hidden] {
+  display: none;
+}
+
 /* ---- breadcrumb in the Work Hub header (replaces the conversation tabs while Automations is open) ---- */
 
 .theia-mobile-projects.theia-mod-work-hub-automations-active .qaap-work-hub-header-conversation-tabs {

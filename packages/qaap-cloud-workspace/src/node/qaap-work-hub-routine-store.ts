@@ -14,6 +14,7 @@ import {
     normalizeRoutineTimezone,
 } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-cron';
 import {
+    normalizeRoutineAgentModel,
     normalizeRoutineIntervalHours,
     normalizeRoutineRunMode,
     type QaapCreateWorkHubRoutineBody,
@@ -81,6 +82,7 @@ export class QaapWorkHubRoutineStore {
             prompt: body.prompt.trim(),
             cwd: body.cwd.trim(),
             agent: body.agent?.trim() || undefined,
+            agentModel: normalizeRoutineAgentModel(body.agentModel),
             trigger,
             intervalHours: normalizeRoutineIntervalHours(body.intervalHours),
             ...(trigger === 'cron' ? {
@@ -113,6 +115,9 @@ export class QaapWorkHubRoutineStore {
             prompt: patch.prompt !== undefined ? patch.prompt.trim() : existing.prompt,
             cwd: patch.cwd !== undefined ? patch.cwd.trim() : existing.cwd,
             agent: patch.agent !== undefined ? (patch.agent.trim() || undefined) : existing.agent,
+            agentModel: patch.agentModel === null
+                ? undefined
+                : patch.agentModel !== undefined ? normalizeRoutineAgentModel(patch.agentModel) : existing.agentModel,
             trigger,
             intervalHours: patch.intervalHours !== undefined
                 ? normalizeRoutineIntervalHours(patch.intervalHours)

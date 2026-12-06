@@ -118,4 +118,15 @@ describe('QaapWorkHubRoutineStore schedule anchor', () => {
         store.markRunStarted(created.id, 'task-2');
         expect(store.get(created.id)?.runCount).to.equal(2);
     });
+
+    it('keeps a well-formed model, drops a malformed one and clears it on null', () => {
+        const store = emptyStore();
+        const model = { provider: 'openai' as const, vendor: 'openai', modelId: 'gpt-5' };
+        const created = store.create({ title: 'T', prompt: 'P', cwd: '/repo', agent: 'codex', agentModel: model });
+        expect(created.agentModel).to.deep.equal(model);
+        const malformed = store.create({ title: 'T', prompt: 'P', cwd: '/repo', agentModel: { provider: 'evil', vendor: 'x', modelId: 'y' } as never });
+        expect(malformed.agentModel).to.equal(undefined);
+        expect(store.update(created.id, { title: 'Renamed' })?.agentModel).to.deep.equal(model);
+        expect(store.update(created.id, { agentModel: null })?.agentModel).to.equal(undefined);
+    });
 });

@@ -1773,6 +1773,9 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                     : undefined,
                 resolveHeaderTabsSlot: () => this.headerConversationTabsHost,
                 listProjects: () => this.automationsProjects(),
+                // The composer's harness/model catalog (Settings → Harness applies) and its sign-in dialog.
+                listModels: () => this.executionSurfaceTabsUi.listComposerPickerModels(this.resolveWorkHubSessionsSidebarProject()),
+                startSignIn: agentId => this.executionSurfaceTabsUi.startWorkHubAuxSideChatSignIn(agentId),
                 currentProjectCwd: () => this.resolveWorkHubSessionsSidebarProject()?.uri?.path.toString(),
                 onDidChangeVisibility: visible => MobileWorkHubSessionsSidebar.setAutomationsActiveIn(this.node.ownerDocument, visible),
             });

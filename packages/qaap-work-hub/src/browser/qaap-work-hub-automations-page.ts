@@ -28,6 +28,14 @@ import {
     type QaapAutomationTemplateIcon,
 } from '../common/qaap-work-hub-automations';
 import { QaapWorkHubAutomationsClient } from './qaap-work-hub-automations-client';
+import type { QaapWorkHubSideChatModelOption } from './qaap-work-hub-aux-side-chat-view';
+import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { QaapHarnessModelAvailability } from '@theia/qaap-shared-core/lib/common/qaap-harness-model-availability';
+import { populateAgentToolbarButton } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
+import { disposeQaapComposerModelPicker, renderQaapComposerModelPicker, type QaapComposerModelPickerProps } from '@theia/qaap-composer/lib/browser/qaap-composer-model-picker';
+import { placePickerAbove } from '@theia/qaap-composer/lib/browser/qaap-composer-picker-placement';
+import { QaapComposerModelPickerModel, type QaapPickerModel, type QaapPickerState } from '@theia/qaap-composer/lib/common/qaap-composer-model-picker-model';
+import { markStickyComposerPopoverAnchor, wireStickyComposerPopoverDismiss } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 
 /** A project an automation can run in. */
 export interface QaapWorkHubAutomationsProject {
@@ -46,6 +54,10 @@ export interface QaapWorkHubAutomationsPageOptions {
     client?: QaapWorkHubAutomationsClient;
     confirm?(title: string, message: string, ok: string): Promise<boolean>;
     timezone?(): string;
+    /** Harnesses and models of the composer's picker; without it the editor has no harness/model pill. */
+    listModels?(): Promise<readonly QaapWorkHubSideChatModelOption[]>;
+    /** Opens the harness sign-in the composer opens for the same agent. */
+    startSignIn?(agentId: string): void;
 }
 
 /** Fields of the scheduled task editor. */
@@ -61,6 +73,10 @@ interface AutomationDraft {
     readonly autoApprove: boolean;
     /** The stored routine being edited, for its History tab. */
     readonly routine?: QaapWorkHubRoutine;
+    /** Harness picked for the task; absent runs on the owner's default harness. */
+    readonly agentId?: string;
+    /** Model of {@link agentId}; absent runs on the harness default model. */
+    readonly agentModel?: QaapCreateAgentTaskQaiqModel;
 }
 
 /** Filter tabs over the created tasks, by the state of their last run. */
@@ -105,6 +121,17 @@ export class QaapWorkHubAutomationsPage {
     protected saving = false;
     protected editorTab: 'configuration' | 'history' = 'configuration';
     protected taskFilter: QaapAutomationsTaskFilter = 'all';
+    protected defaultAgent: string | undefined;
+    /** Composer picker catalog; `undefined` until the first load settles. */
+    protected models: readonly QaapWorkHubSideChatModelOption[] | undefined;
+    protected modelsLoad: Promise<void> | undefined;
+    protected readEditorDraft: (() => AutomationDraft) | undefined;
+    protected readonly pickerPanel: HTMLElement;
+    protected readonly pickerHost: HTMLElement;
+    protected pickerAnchor: HTMLButtonElement | undefined;
+    protected pickerDetach: (() => void) | undefined;
+    protected pickerQuery = '';
+    protected pickerRail: string | undefined;
     protected loadToken = 0;
 
     constructor(protected readonly options: QaapWorkHubAutomationsPageOptions) {
@@ -120,6 +147,14 @@ export class QaapWorkHubAutomationsPage {
         this.headerCrumbs = document.createElement('nav');
         this.headerCrumbs.className = 'qaap-work-hub-automations-header-crumbs';
         this.headerCrumbs.setAttribute('aria-label', nls.localize('qaap/automations/breadcrumb', 'Breadcrumb'));
+        // The composer's model picker popover: the same classes (size rules), mounted on document.body while open.
+        this.pickerPanel = document.createElement('div');
+        this.pickerPanel.className = 'qaap-sticky-composer-sheet-popover qaap-work-hub-automations-picker theia-mod-agent-picker theia-mod-model-picker';
+        this.pickerPanel.setAttribute('role', 'dialog');
+        this.pickerPanel.hidden = true;
+        this.pickerHost = document.createElement('div');
+        this.pickerHost.className = 'qaap-composer-model-picker-host';
+        this.pickerPanel.append(this.pickerHost);
         QaapWorkHubAutomationsPage.instances.add(this);
     }
 
@@ -159,6 +194,7 @@ export class QaapWorkHubAutomationsPage {
             return;
         }
         this.visible = false;
+        this.closePicker();
         this.node.hidden = true;
         this.setHostClasses(false);
         this.headerCrumbs.remove();
@@ -176,6 +212,7 @@ export class QaapWorkHubAutomationsPage {
     dispose(): void {
         QaapWorkHubAutomationsPage.instances.delete(this);
         this.hide();
+        this.pickerPanel.remove();
         this.node.removeEventListener('keydown', this.onKeyDown);
         this.node.remove();
         this.headerCrumbs.remove();
@@ -195,6 +232,7 @@ export class QaapWorkHubAutomationsPage {
             }
             this.routines = [...response.routines].sort((a, b) => b.createdAt - a.createdAt);
             this.agentConfigured = response.agentConfigured;
+            this.defaultAgent = response.defaultAgent;
             this.loadState = 'ready';
         } catch (error) {
             if (token !== this.loadToken) {
@@ -615,10 +653,13 @@ export class QaapWorkHubAutomationsPage {
             customSchedule: schedule ? undefined : routine,
             autoApprove: routine.autoApprove !== false,
             routine,
+            agentId: routine.agent,
+            agentModel: routine.agentModel,
         };
     }
 
     protected openEditor(draft: AutomationDraft): void {
+        this.ensureModelsLoaded();
         this.draft = draft;
         this.editorTab = 'configuration';
         this.editorError = '';
@@ -630,6 +671,7 @@ export class QaapWorkHubAutomationsPage {
     }
 
     protected closeEditor(): void {
+        this.closePicker();
         this.view = 'overview';
         this.draft = undefined;
         this.render();
@@ -824,6 +866,15 @@ export class QaapWorkHubAutomationsPage {
             this.withPillIcon(projectSelect, 'codicon-folder'),
             this.withPillIcon(permissionSelect, 'codicon-shield'),
         );
+        if (this.options.listModels) {
+            const modelButton = document.createElement('button');
+            modelButton.type = 'button';
+            modelButton.className = 'theia-mobile-projects-sticky-composer-agent qaap-work-hub-automations-model';
+            modelButton.setAttribute('aria-haspopup', 'dialog');
+            modelButton.addEventListener('click', () => this.togglePicker(modelButton));
+            this.renderModelButton(modelButton, draft);
+            composerBar.append(modelButton);
+        }
         const promptBox = document.createElement('div');
         promptBox.className = 'qaap-work-hub-automations-prompt';
         promptBox.append(promptInput, composerBar);
@@ -837,6 +888,7 @@ export class QaapWorkHubAutomationsPage {
             autoApprove: permissionSelect.value !== 'ask',
         });
 
+        this.readEditorDraft = readDraft;
         const configuration = document.createElement('div');
         configuration.className = 'qaap-work-hub-automations-configuration';
         configuration.hidden = this.editorTab !== 'configuration';
@@ -931,9 +983,15 @@ export class QaapWorkHubAutomationsPage {
         this.render();
         try {
             if (draft.id) {
-                this.replaceRoutine(await this.client.update(draft.id, { title, prompt, cwd: draft.cwd, autoApprove: draft.autoApprove, ...scheduleFields }));
+                this.replaceRoutine(await this.client.update(draft.id, {
+                    title, prompt, cwd: draft.cwd, autoApprove: draft.autoApprove, ...scheduleFields,
+                    ...(draft.agentId ? { agent: draft.agentId, agentModel: draft.agentModel ?? null } : {}),
+                }));
             } else {
-                const created = await this.client.create({ title, prompt, cwd: draft.cwd, enabled: true, autoApprove: draft.autoApprove, ...scheduleFields });
+                const created = await this.client.create({
+                    title, prompt, cwd: draft.cwd, enabled: true, autoApprove: draft.autoApprove, ...scheduleFields,
+                    ...(draft.agentId ? { agent: draft.agentId, ...(draft.agentModel ? { agentModel: draft.agentModel } : {}) } : {}),
+                });
                 this.routines = [created, ...this.routines];
             }
             this.loadState = 'ready';
@@ -956,6 +1014,194 @@ export class QaapWorkHubAutomationsPage {
             return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
         } catch {
             return 'UTC';
+        }
+    }
+
+    // ------------------------------------------------------------------ harness and model
+
+    protected ensureModelsLoaded(): void {
+        if (this.modelsLoad || !this.options.listModels) {
+            return;
+        }
+        this.modelsLoad = this.options.listModels()
+            .then(models => { this.models = models; })
+            .catch(() => { this.models = []; })
+            .then(() => {
+                this.refreshModelButton();
+                this.renderPicker();
+            });
+    }
+
+    /** Harness and model the task runs on: the picked ones, else the owner's default harness. */
+    protected draftSelection(draft: AutomationDraft): { agentId: string; agentModel?: QaapCreateAgentTaskQaiqModel; label: string } {
+        const agentId = draft.agentId ?? this.defaultAgent ?? '';
+        const option = draft.agentModel
+            ? this.models?.find(candidate => candidate.agentId === agentId && candidate.agentModel?.modelId === draft.agentModel?.modelId)
+            : undefined;
+        return { agentId, agentModel: draft.agentModel, label: option?.modelLabel ?? draft.agentModel?.modelId ?? '' };
+    }
+
+    protected agentLabel(agentId: string): string {
+        return this.models?.find(option => option.agentId === agentId)?.agentLabel ?? agentId;
+    }
+
+    protected renderModelButton(button: HTMLButtonElement, draft: AutomationDraft): void {
+        const selection = this.draftSelection(draft);
+        const harness = selection.agentId
+            ? this.agentLabel(selection.agentId)
+            : nls.localize('qaap/automations/defaultHarness', 'Default harness');
+        populateAgentToolbarButton(button, {
+            agentId: selection.agentId,
+            label: harness,
+            agentModel: selection.agentModel ? { ...selection.agentModel, label: selection.label } : undefined,
+        });
+        const title = selection.label ? `${harness} · ${selection.label}` : harness;
+        button.title = title;
+        button.setAttribute('aria-label', nls.localize('qaap/automations/harnessAndModel', 'Harness and model: {0}', title));
+        button.setAttribute('aria-expanded', String(!this.pickerPanel.hidden));
+    }
+
+    protected refreshModelButton(): void {
+        const button = this.inner.querySelector<HTMLButtonElement>('.qaap-work-hub-automations-model');
+        if (button && this.draft) {
+            this.renderModelButton(button, this.readEditorDraft?.() ?? this.draft);
+        }
+    }
+
+    protected togglePicker(anchor: HTMLButtonElement): void {
+        if (!this.pickerPanel.hidden) {
+            this.closePicker();
+            return;
+        }
+        this.ensureModelsLoaded();
+        this.pickerAnchor = anchor;
+        this.pickerPanel.hidden = false;
+        const doc = this.node.ownerDocument;
+        doc.body.append(this.pickerPanel);
+        markStickyComposerPopoverAnchor(anchor, true);
+        const dismiss = wireStickyComposerPopoverDismiss(this.pickerPanel, anchor, () => this.closePicker(), 'start');
+        const win = doc.defaultView;
+        const onResize = (): void => this.placePicker();
+        const onEscape = (event: KeyboardEvent): void => {
+            if (event.key === 'Escape' && !this.pickerPanel.hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.closePicker();
+            }
+        };
+        win?.addEventListener('resize', onResize);
+        // Capture on the window: the page's own Escape (leave the editor) must not run while the picker is open.
+        win?.addEventListener('keydown', onEscape, true);
+        this.pickerDetach = (): void => {
+            dismiss();
+            win?.removeEventListener('resize', onResize);
+            win?.removeEventListener('keydown', onEscape, true);
+        };
+        this.renderPicker();
+        anchor.setAttribute('aria-expanded', 'true');
+    }
+
+    protected closePicker(): void {
+        if (this.pickerPanel.hidden) {
+            return;
+        }
+        this.pickerDetach?.();
+        this.pickerDetach = undefined;
+        disposeQaapComposerModelPicker(this.pickerHost);
+        this.pickerHost.replaceChildren();
+        this.pickerPanel.hidden = true;
+        this.pickerPanel.remove();
+        if (this.pickerAnchor) {
+            markStickyComposerPopoverAnchor(this.pickerAnchor, false);
+            this.pickerAnchor.setAttribute('aria-expanded', 'false');
+        }
+        this.pickerAnchor = undefined;
+        this.pickerQuery = '';
+        this.pickerRail = undefined;
+    }
+
+    protected renderPicker(): void {
+        if (this.pickerPanel.hidden) {
+            return;
+        }
+        renderQaapComposerModelPicker(this.pickerHost, this.pickerProps());
+        this.placePicker();
+    }
+
+    protected placePicker(): void {
+        if (!this.pickerPanel.hidden && this.pickerPanel.isConnected && this.pickerAnchor) {
+            placePickerAbove(this.pickerPanel, this.pickerAnchor);
+        }
+    }
+
+    protected pickerProps(): QaapComposerModelPickerProps {
+        const models = this.models ?? [];
+        const harnesses = new Map<string, string>();
+        for (const option of models) {
+            harnesses.set(option.agentId, option.agentLabel);
+        }
+        const draft = this.readEditorDraft?.() ?? this.draft;
+        const selection = draft ? this.draftSelection(draft) : { agentId: this.defaultAgent ?? '', agentModel: undefined, label: '' };
+        const state: QaapPickerState = {
+            harnesses: Array.from(harnesses, ([id, label]) => ({ id, label })),
+            models: models.map(option => this.toPickerModel(option)),
+            favorites: QaapComposerModelPickerModel.readFavorites(this.storage()),
+            railSelection: this.pickerRail ?? (selection.agentId || models[0]?.agentId || 'favorites'),
+            query: this.pickerQuery,
+            currentAgentId: selection.agentId,
+            currentModelId: selection.agentModel?.modelId,
+            loading: this.models === undefined,
+        };
+        return {
+            state,
+            effort: {},
+            // The task's access is the Permissions pill next to this one: the picker omits its access block.
+            onSelectModel: (agentId, modelId) => this.chooseModel(agentId, modelId),
+            onSignIn: agentId => this.options.startSignIn?.(agentId),
+            onSelectEffort: () => undefined,
+            onSelectApproval: () => undefined,
+            onToggleFavorite: key => {
+                const storage = this.storage();
+                QaapComposerModelPickerModel.writeFavorites(storage,
+                    QaapComposerModelPickerModel.toggleFavorite(QaapComposerModelPickerModel.readFavorites(storage), key));
+                this.renderPicker();
+            },
+            onQuery: query => { this.pickerQuery = query; this.renderPicker(); },
+            onRail: rail => { this.pickerRail = rail; this.renderPicker(); },
+            onClose: () => this.closePicker(),
+        };
+    }
+
+    protected toPickerModel(option: QaapWorkHubSideChatModelOption): QaapPickerModel {
+        const availability = QaapHarnessModelAvailability.availability({ harnessEnabled: true, session: option.session, tier: option.tier });
+        return {
+            agentId: option.agentId,
+            modelId: option.agentModel?.modelId ?? option.modelLabel,
+            label: option.modelLabel,
+            available: availability.selectable,
+            unavailableReason: availability.selectable ? undefined : availability.reason,
+            tier: option.tier,
+            signInRequired: availability.reason === 'sign-in-required',
+        };
+    }
+
+    protected chooseModel(agentId: string, modelId: string): void {
+        const option = (this.models ?? []).find(candidate => candidate.agentId === agentId
+            && (candidate.agentModel?.modelId ?? candidate.modelLabel) === modelId);
+        if (!option || !this.draft) {
+            return;
+        }
+        const current = this.readEditorDraft?.() ?? this.draft;
+        this.draft = { ...current, agentId: option.agentId, agentModel: option.agentModel };
+        this.closePicker();
+        this.render();
+    }
+
+    protected storage(): Storage | undefined {
+        try {
+            return this.node.ownerDocument.defaultView?.localStorage;
+        } catch {
+            return undefined;
         }
     }
 

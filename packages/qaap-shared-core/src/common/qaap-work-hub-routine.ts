@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { cronSlotIsDue, normalizeRoutineCronExpression, normalizeRoutineTimezone } from './qaap-work-hub-cron';
+import type { QaapCreateAgentTaskQaiqModel } from './qaap-agent-task-client';
 
 /** HTTP base path for Work Hub routines (implemented in `@theia/qaap-cloud-workspace`). */
 export const QAAP_WORK_HUB_ROUTINE_API_PATH = '/qaap/api/work-hub-routines';
@@ -28,6 +29,8 @@ export interface QaapWorkHubRoutine {
     /** Absolute path where the VPS agent runs. */
     readonly cwd: string;
     readonly agent?: string;
+    /** Model of {@link agent} picked in the Automations editor; absent means the harness default. */
+    readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     readonly trigger: QaapWorkHubRoutineTrigger;
     /** Used when {@link trigger} is `interval` (minimum 1 hour). */
     readonly intervalHours: number;
@@ -71,6 +74,7 @@ export interface QaapCreateWorkHubRoutineBody {
     readonly prompt: string;
     readonly cwd: string;
     readonly agent?: string;
+    readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     readonly trigger?: QaapWorkHubRoutineTrigger;
     readonly intervalHours?: number;
     readonly cronExpression?: string;
@@ -86,6 +90,8 @@ export interface QaapUpdateWorkHubRoutineBody {
     readonly prompt?: string;
     readonly cwd?: string;
     readonly agent?: string;
+    /** `null` clears the model (back to the harness default). */
+    readonly agentModel?: QaapCreateAgentTaskQaiqModel | null;
     readonly trigger?: QaapWorkHubRoutineTrigger;
     readonly intervalHours?: number;
     readonly cronExpression?: string;
@@ -94,6 +100,21 @@ export interface QaapUpdateWorkHubRoutineBody {
     readonly runMode?: QaapWorkHubRoutineRunMode;
     readonly enabled?: boolean;
     readonly autoApprove?: boolean;
+}
+
+const AGENT_MODEL_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'gemini', 'ollama', 'anthropic', 'mistral']);
+
+/** A well-formed routine model from an untrusted body, or `undefined`. */
+export function normalizeRoutineAgentModel(value: unknown): QaapCreateAgentTaskQaiqModel | undefined {
+    if (!value || typeof value !== 'object') {
+        return undefined;
+    }
+    const { provider, vendor, modelId } = value as Record<string, unknown>;
+    if (typeof provider !== 'string' || !AGENT_MODEL_PROVIDERS.has(provider)
+        || typeof vendor !== 'string' || typeof modelId !== 'string' || !modelId.trim() || modelId.length > 300 || vendor.length > 200) {
+        return undefined;
+    }
+    return { provider: provider as QaapCreateAgentTaskQaiqModel['provider'], vendor, modelId: modelId.trim() };
 }
 
 export function normalizeRoutineIntervalHours(value: number | undefined): number {

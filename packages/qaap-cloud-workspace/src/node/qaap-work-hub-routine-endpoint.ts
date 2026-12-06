@@ -97,6 +97,7 @@ export class QaapWorkHubRoutineEndpoint implements BackendApplicationContributio
                 prompt: body.prompt,
                 cwd: resolved.cwd,
                 agent: body.agent,
+                agentModel: body.agentModel,
                 trigger: body.trigger,
                 intervalHours: body.intervalHours,
                 cronExpression: body.cronExpression,

@@ -81,8 +81,25 @@ const flush = async (): Promise<void> => {
 describe('QaapWorkHubAutomationsPage', () => {
 
     let disableJSDOM: (() => void) | undefined;
-    before(() => { disableJSDOM = enableJSDOM(); });
-    after(() => disableJSDOM?.());
+    let nodeAbortController: typeof AbortController | undefined;
+    before(() => {
+        disableJSDOM = enableJSDOM();
+        // The picker's dismiss wiring passes `{ signal }` to jsdom's addEventListener: Node's AbortSignal is rejected there.
+        nodeAbortController = globalThis.AbortController;
+        globalThis.AbortController = window.AbortController;
+        // jsdom has no layout frames: run the popover's frame callbacks at once.
+        window.requestAnimationFrame = (callback: FrameRequestCallback): number => {
+            callback(0);
+            return 0;
+        };
+        window.cancelAnimationFrame = (): void => undefined;
+    });
+    after(() => {
+        if (nodeAbortController) {
+            globalThis.AbortController = nodeAbortController;
+        }
+        disableJSDOM?.();
+    });
 
     let root: HTMLElement;
     let host: HTMLElement;
@@ -297,6 +314,47 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(text('.qaap-work-hub-automations-filter-empty')).to.deep.equal(['No tasks match this filter.']);
         choose('all');
         expect(titles()).to.deep.equal(['Never run', 'Running', 'Done']);
+    });
+
+    it('picks the harness and model with the composer picker and saves them with the task', async () => {
+        const opus = { provider: 'anthropic' as const, vendor: 'anthropic', modelId: 'claude-opus' };
+        const gpt = { provider: 'openai' as const, vendor: 'openai', modelId: 'gpt-5' };
+        page.dispose();
+        page = new QaapWorkHubAutomationsPage({
+            resolveHost: () => host,
+            listProjects: () => [{ label: 'acme/api', cwd: '/workspace/repos/users/me/acme/api' }],
+            currentProjectCwd: () => '/workspace/repos/users/me/acme/api',
+            client,
+            timezone: () => 'Europe/Madrid',
+            listModels: async () => [
+                { agentId: 'claude', agentLabel: 'Claude Code', modelLabel: 'Opus', agentModel: opus, tier: 'pro', session: 'signed-in' },
+                { agentId: 'codex', agentLabel: 'Codex', modelLabel: 'GPT-5', agentModel: gpt, tier: 'pro', session: 'signed-in' },
+            ],
+        });
+        page.show();
+        await flush();
+        page.node.querySelector<HTMLButtonElement>('[data-template-id="risk-scan"]')!.click();
+        await flush();
+        const pill = (): HTMLButtonElement => page.node.querySelector<HTMLButtonElement>('.qaap-work-hub-automations-model')!;
+        expect(pill()).to.not.equal(null);
+        expect(pill().title).to.equal('Default harness');
+        // jsdom has no layout: give the pill a box, or the popover closes as if its anchor had gone.
+        pill().getBoundingClientRect = (): DOMRect => ({ top: 600, bottom: 630, left: 700, right: 860, width: 160, height: 30, x: 700, y: 600, toJSON: () => ({}) }) as DOMRect;
+        pill().click();
+        const panel = document.body.querySelector<HTMLElement>('.qaap-work-hub-automations-picker')!;
+        expect(panel.hidden).to.equal(false);
+        // The Codex rail, then its model.
+        const rail = Array.from(panel.querySelectorAll<HTMLButtonElement>('.qaap-model-picker-rail-item')).find(item => item.title === 'Codex')!;
+        rail.click();
+        const row = Array.from(panel.querySelectorAll<HTMLElement>('.qaap-model-picker-row')).find(item => item.textContent?.includes('GPT-5'))!;
+        row.click();
+        expect(panel.isConnected).to.equal(false);
+        expect(pill().title).to.equal('Codex · GPT-5');
+        expect(page.node.querySelector<HTMLInputElement>('.qaap-work-hub-automations-title-input')!.value).to.equal('Risk scan');
+        submitForm();
+        await flush();
+        expect(client.created[0]).to.include({ agent: 'codex' });
+        expect(client.created[0].agentModel).to.deep.equal(gpt);
     });
 
     it('keeps a schedule the editor cannot show when only the text changes', async () => {
