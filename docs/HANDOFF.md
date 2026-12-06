@@ -14,7 +14,7 @@
 - Specs nuevos o ampliados en verde. Las suites completas tienen fallos que dependen del orden o de la carga (specs que no activan jsdom, timeouts con el build en paralelo); todos los ficheros afectados pasan en aislado salvo dos specs de qaap-work-hub y dos de qaap-shared-core que ya dependían del orden y no se han tocado.
 
 **Pendiente**
-- Verificar en staging el egress de la cola del log (`*.blob.core.windows.net` por Squid) y un E2E con un PR real.
+- E2E local hecho (`scripts/qaap-pr-autofix-e2e.mjs`, 17/17). En producción la cola del log no pasa Squid (Azure Blob bloqueado a propósito): el extracto lleva resumen y anotaciones. Mejora posible: descargar el log desde el plano de control.
 - Que el agente resuelva conflictos (worktree aparte de la cabeza del PR): fuera de este corte.
 
 ## 2026-12-04 — "View Preview" instantáneo (rama `perf/instant-view-preview`)

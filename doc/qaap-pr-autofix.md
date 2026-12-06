@@ -287,12 +287,19 @@ del agente con ese cwd y push de ese SHA.
   rojo vía `autofixBodyInput`.
 - `qaap-transcript` (fila del watch) y `qaap-work-hub` (menú de la tarea).
 
-## Pendiente de verificar en staging
+## Verificación y egress
 
-- **Egress del log.** La cola del log se descarga del blob firmado de Actions (`*.blob.core.windows.net`). Si el
-  backend del tenant sale por Squid y ese host no está en la allowlist, el extracto se queda en el resumen y
-  las anotaciones (se registra un aviso, no falla el turno). Comprobarlo con un PR real.
-- E2E con un PR real: CI rojo → turno → push → verde; review de un colaborador; agotamiento con comentario.
+- **E2E local:** `node scripts/qaap-pr-autofix-e2e.mjs` levanta el backend real con `QAAP_PR_AUTOFIX=1`, un `claude`
+  falso, un remoto git local y un stub de GitHub con CI. Comprueba dos escenarios, 17 aserciones:
+  - CI rojo en el commit de Qaap → turno con intento 1/N y extracto con anotación y cola del log, leída por la
+    redirección sin token → push → verde, sin más turnos ni comentario;
+  - CI siempre rojo → N turnos → "Needs you", etiqueta `qaap: needs attention` y un solo comentario con marcador.
+- **Egress del log en producción.** GitHub redirige el log del job a `productionresultssaN.blob.core.windows.net`
+  (comprobado: `productionresultssa16`). La allowlist de Squid deja fuera a propósito S3 y Azure Blob, y un comodín
+  `productionresultssa*` podría casar con una cuenta que no sea de GitHub y que registre cualquiera. Por eso no se
+  abre: en producción el extracto lleva el resumen del check y las anotaciones, y la cola del log se omite (se
+  registra un aviso, no falla el turno). Para tener el log haría falta descargarlo desde el plano de control, que no
+  pasa por Squid. Queda como mejora aparte.
 
 ## Fuera de este corte
 
