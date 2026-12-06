@@ -30,6 +30,7 @@ import {
 import { QaapWorkHubAuxPullRequestView, type QaapWorkHubAuxPullRequestWatchAction } from './qaap-work-hub-aux-pull-request-view';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QAAP_WORK_HUB_NO_SIDE_CHAT_HOST, QaapWorkHubAuxSideChatView, type QaapWorkHubAuxSideChatHost } from './qaap-work-hub-aux-side-chat-view';
+import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
 
 /** The execution surface (live widget host) a panel view is backed by: one per view. */
 export type QaapWorkHubAuxPanelSurface = QaapWorkHubAuxPanelSurfaceKind;
@@ -266,8 +267,18 @@ export class QaapWorkHubAuxPanel {
         spacer.className = 'qaap-work-hub-aux-panel-spacer';
         this.maximizeButton = codiconButton('qaap-work-hub-aux-panel-action qaap-work-hub-aux-panel-maximize', 'codicon-screen-full', '');
         this.maximizeButton.addEventListener('click', () => this.setMaximized(!this.model.maximized));
-        // No close button here: the chat-header toggle opens and closes the panel.
-        bar.append(this.menuButton, this.tabStrip, addButton, spacer, this.maximizeButton);
+        // The chat-header toggle, moved into the panel while it is open: it sits on the very spot the header's sits on
+        // while the panel is closed (that one hides meanwhile), so opening and closing never moves the pointer.
+        const toggleLabel = nls.localize('qaap/workHubAuxPanel/toggle', 'Toggle views panel');
+        const closeToggle = document.createElement('button');
+        closeToggle.type = 'button';
+        closeToggle.className = 'qaap-work-hub-aux-panel-close-toggle';
+        closeToggle.title = toggleLabel;
+        closeToggle.setAttribute('aria-label', toggleLabel);
+        closeToggle.setAttribute('aria-expanded', 'true');
+        closeToggle.append(createQaapWorkHubRightPanelGlyph());
+        closeToggle.addEventListener('click', () => this.hide());
+        bar.append(this.menuButton, this.tabStrip, addButton, spacer, this.maximizeButton, closeToggle);
 
         const body = document.createElement('div');
         body.className = 'qaap-work-hub-aux-panel-body';

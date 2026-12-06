@@ -451,11 +451,25 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel, released } = createHarness();
         panel.show();
         launcherOpen(panel, 'preview').click();
-        expect(panel.element.querySelector('.qaap-work-hub-aux-panel-close')).to.equal(null);
         panel.toggle();
         expect(released).to.deep.equal([true]);
         expect(panel.isOpen).to.equal(false);
         expect(panel.element.querySelector('.fake-surface')).to.equal(null);
+    });
+
+    it('carries the header toggle at the end of its tab bar while open, and closing from it is a user close', () => {
+        const { panel, released } = createHarness();
+        panel.show();
+        launcherOpen(panel, 'preview').click();
+        const bar = panel.element.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-tabbar')!;
+        const toggle = bar.lastElementChild as HTMLButtonElement;
+        expect(toggle.classList.contains('qaap-work-hub-aux-panel-close-toggle')).to.equal(true);
+        expect(toggle.getAttribute('aria-label')).to.equal('Toggle views panel');
+        expect(toggle.getAttribute('aria-expanded')).to.equal('true');
+        expect(toggle.querySelector('.qaap-glyph-right-panel')).to.not.equal(null);
+        toggle.click();
+        expect(released).to.deep.equal([true]);
+        expect(panel.isOpen).to.equal(false);
     });
 
     it('fades the tab strip only on the edges where tabs are hidden', () => {

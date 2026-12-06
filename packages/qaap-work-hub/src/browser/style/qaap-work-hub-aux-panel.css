@@ -34,6 +34,12 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
+  /* While the panel is open its own toggle (end of its tab bar) takes over: the chat header's would sit at the
+     panel's left edge, away from the spot the pointer used to open it. */
+  body.qaap-mod-work-hub-aux-panel-open:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header .qaap-mod-aux-panel-toggle {
+    display: none !important;
+  }
+
   /* The Work Hub surface is viewport-anchored (see the desktop grid block in
      qaap-work-hub-sessions-sidebar.css); stop it at the panel's left edge. The
      doubled id outranks every `right: 0 !important` inset the Work Hub chrome
@@ -178,6 +184,43 @@ body.qaap-mod-work-hub-aux-panel-maximized .qaap-work-hub-aux-panel-resize-handl
   background: transparent;
   color: var(--theia-descriptionForeground);
   cursor: pointer;
+}
+
+/* The panel's toggle: the chat-header toggle's size, padding, glyph and colour, on its exact spot. The header's sits
+   30px from the window's right edge and is centred on the 52px header row; the tab bar is centred on the same row
+   and pads 8px, hence the 22px margin. */
+.qaap-work-hub-aux-panel-close-toggle {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 36px;
+  margin-right: 22px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--theia-foreground);
+  cursor: pointer;
+}
+
+.qaap-work-hub-aux-panel-close-toggle svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.qaap-work-hub-aux-panel-close-toggle:hover,
+.qaap-work-hub-aux-panel-close-toggle:focus-visible {
+  background: var(--theia-toolbar-hoverBackground, color-mix(in srgb, var(--theia-foreground) 10%, transparent));
+  outline: none;
 }
 
 .qaap-work-hub-aux-panel-double-chevron {
