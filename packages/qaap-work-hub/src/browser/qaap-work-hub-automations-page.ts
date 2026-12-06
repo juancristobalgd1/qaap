@@ -63,6 +63,9 @@ interface AutomationDraft {
     readonly routine?: QaapWorkHubRoutine;
 }
 
+/** Filter tabs over the created tasks, by the state of their last run. */
+type QaapAutomationsTaskFilter = 'all' | 'running' | 'completed' | 'failed';
+
 export const QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS = 'theia-mod-has-work-hub-automations';
 /** On the Work Hub root while Automations is open: the chat composer steps aside (the tab bar stays). */
 export const QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS = 'theia-mod-work-hub-automations-active';
@@ -101,6 +104,7 @@ export class QaapWorkHubAutomationsPage {
     protected editorError = '';
     protected saving = false;
     protected editorTab: 'configuration' | 'history' = 'configuration';
+    protected taskFilter: QaapAutomationsTaskFilter = 'all';
     protected loadToken = 0;
 
     constructor(protected readonly options: QaapWorkHubAutomationsPageOptions) {
@@ -346,12 +350,49 @@ export class QaapWorkHubAutomationsPage {
         head.append(heading, this.createButton(
             nls.localize('qaap/automations/new', 'New scheduled task'), 'secondary', () => this.openEditor(this.blankDraft()), 'codicon-add'
         ));
+        const filters = document.createElement('div');
+        filters.className = 'qaap-work-hub-automations-filters';
+        filters.setAttribute('role', 'tablist');
+        filters.setAttribute('aria-label', nls.localize('qaap/automations/filterLabel', 'Filter tasks'));
+        const filterLabels: ReadonlyArray<[QaapAutomationsTaskFilter, string]> = [
+            ['all', nls.localize('qaap/automations/filter/all', 'All')],
+            ['running', nls.localize('qaap/automations/filter/running', 'In progress')],
+            ['completed', nls.localize('qaap/automations/filter/completed', 'Completed')],
+            ['failed', nls.localize('qaap/automations/filter/failed', 'Failed')],
+        ];
+        for (const [id, label] of filterLabels) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'qaap-work-hub-automations-filter';
+            tab.setAttribute('role', 'tab');
+            tab.dataset.filter = id;
+            tab.textContent = label;
+            const selected = this.taskFilter === id;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.classList.toggle('theia-mod-selected', selected);
+            tab.addEventListener('click', () => {
+                if (this.taskFilter !== id) {
+                    this.taskFilter = id;
+                    this.render();
+                }
+            });
+            filters.append(tab);
+        }
+        const visible = this.routines.filter(routine => this.taskFilter === 'all' || routine.lastRunState === this.taskFilter);
+        section.append(head, filters);
+        if (visible.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'qaap-work-hub-automations-empty-text qaap-work-hub-automations-filter-empty';
+            empty.textContent = nls.localize('qaap/automations/filterEmpty', 'No tasks match this filter.');
+            section.append(empty);
+            return section;
+        }
         const grid = document.createElement('div');
         grid.className = 'qaap-work-hub-automations-templates qaap-work-hub-automations-tasks';
-        for (const routine of this.routines) {
+        for (const routine of visible) {
             grid.append(this.createTaskCard(routine));
         }
-        section.append(head, grid);
+        section.append(grid);
         return section;
     }
 

@@ -272,6 +272,33 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(text('.qaap-work-hub-automations-task-runs')).to.deep.equal(['Ran 0 times', 'Last run failed']);
     });
 
+    it('filters the created tasks by the state of their last run', async () => {
+        client.routines = [
+            makeRoutine({ id: 'a', title: 'Never run', createdAt: 4 }),
+            makeRoutine({ id: 'b', title: 'Running', lastRunState: 'running', lastRunAt: 9, createdAt: 3 }),
+            makeRoutine({ id: 'c', title: 'Done', lastRunState: 'completed', lastRunAt: 8, createdAt: 2 }),
+            makeRoutine({ id: 'd', title: 'Broken', lastRunState: 'failed', lastRunAt: 7, createdAt: 1 }),
+        ];
+        page.show();
+        await flush();
+        const titles = (): string[] => text('.qaap-work-hub-automations-task .qaap-work-hub-automations-template-title');
+        expect(text('.qaap-work-hub-automations-filter')).to.deep.equal(['All', 'In progress', 'Completed', 'Failed']);
+        expect(titles()).to.deep.equal(['Never run', 'Running', 'Done', 'Broken']);
+        const choose = (filter: string): void => page.node.querySelector<HTMLButtonElement>(`[data-filter="${filter}"]`)!.click();
+        choose('running');
+        expect(titles()).to.deep.equal(['Running']);
+        expect(page.node.querySelector('[data-filter="running"]')!.getAttribute('aria-selected')).to.equal('true');
+        choose('completed');
+        expect(titles()).to.deep.equal(['Done']);
+        choose('failed');
+        expect(titles()).to.deep.equal(['Broken']);
+        client.routines = client.routines.filter(routine => routine.id !== 'd');
+        await page.reload();
+        expect(text('.qaap-work-hub-automations-filter-empty')).to.deep.equal(['No tasks match this filter.']);
+        choose('all');
+        expect(titles()).to.deep.equal(['Never run', 'Running', 'Done']);
+    });
+
     it('keeps a schedule the editor cannot show when only the text changes', async () => {
         client.routines = [makeRoutine({ cronExpression: '*/15 * * * *' })];
         page.show();

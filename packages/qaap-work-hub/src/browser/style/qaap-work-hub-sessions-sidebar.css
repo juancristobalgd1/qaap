@@ -1601,6 +1601,11 @@
   touch-action: manipulation;
 }
 
+/* "Choose" ends on the same right edge as the rows' update times ("3 h"). */
+.theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-variant-choose {
+  margin-right: 0;
+}
+
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mod-sessions-sidebar-projects-head {
   position: sticky;
   top: 0;
