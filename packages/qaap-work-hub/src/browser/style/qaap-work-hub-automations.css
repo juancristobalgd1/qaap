@@ -151,6 +151,10 @@
   text-align: center;
 }
 
+.qaap-work-hub-automations-task {
+  overflow: hidden;
+}
+
 .qaap-work-hub-automations-task.theia-mod-paused .qaap-work-hub-automations-template-title,
 .qaap-work-hub-automations-task.theia-mod-paused .qaap-work-hub-automations-template-description {
   opacity: 0.6;
@@ -190,11 +194,16 @@
   text-overflow: ellipsis;
 }
 
+/* Both chips stay inside the card: they shrink and truncate (ellipsis) instead of overflowing it. */
 .qaap-work-hub-automations-task-schedule {
   flex: 0 1 auto;
 }
 
 .qaap-work-hub-automations-task-runs {
+  flex: 0 1 auto;
+}
+
+.qaap-work-hub-automations-task-schedule .codicon {
   flex: 0 0 auto;
 }
 
@@ -308,7 +317,8 @@
 
 .qaap-work-hub-automations-templates {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Two columns while each card keeps room for its chips; one column in a narrow center column. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 16px;
 }
 

@@ -357,6 +357,25 @@ describe('QaapWorkHubAutomationsPage', () => {
         expect(client.created[0].agentModel).to.deep.equal(gpt);
     });
 
+    it('never shows a retired harness: an old qaiq task edits on the default harness', async () => {
+        client.routines = [makeRoutine({ agent: 'qaiq', agentModel: { provider: 'openai', vendor: 'openrouter', modelId: 'x' } })];
+        page.dispose();
+        page = new QaapWorkHubAutomationsPage({
+            resolveHost: () => host,
+            listProjects: () => [{ label: 'acme/api', cwd: '/workspace/repos/users/me/acme/api' }],
+            currentProjectCwd: () => undefined,
+            client,
+            listModels: async () => [],
+        });
+        page.show();
+        await flush();
+        page.node.querySelector<HTMLButtonElement>('.qaap-work-hub-automations-task')!.click();
+        await flush();
+        const pill = page.node.querySelector<HTMLButtonElement>('.qaap-work-hub-automations-model')!;
+        expect(pill.title).to.equal('Default harness');
+        expect(pill.textContent).to.not.contain('qaiq');
+    });
+
     it('keeps a schedule the editor cannot show when only the text changes', async () => {
         client.routines = [makeRoutine({ cronExpression: '*/15 * * * *' })];
         page.show();

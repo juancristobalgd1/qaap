@@ -31,6 +31,7 @@ import { QaapWorkHubAutomationsClient } from './qaap-work-hub-automations-client
 import type { QaapWorkHubSideChatModelOption } from './qaap-work-hub-aux-side-chat-view';
 import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { QaapHarnessModelAvailability } from '@theia/qaap-shared-core/lib/common/qaap-harness-model-availability';
+import { isUiHiddenVpsAgent } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
 import { populateAgentToolbarButton } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { disposeQaapComposerModelPicker, renderQaapComposerModelPicker, type QaapComposerModelPickerProps } from '@theia/qaap-composer/lib/browser/qaap-composer-model-picker';
 import { placePickerAbove } from '@theia/qaap-composer/lib/browser/qaap-composer-picker-placement';
@@ -463,7 +464,11 @@ export class QaapWorkHubAutomationsPage {
         schedule.title = scheduleText.textContent;
         const runs = document.createElement('span');
         runs.className = 'qaap-work-hub-automations-chip qaap-work-hub-automations-task-runs';
-        runs.textContent = this.runsChipLabel(routine);
+        const runsText = document.createElement('span');
+        runsText.className = 'qaap-work-hub-automations-chip-text';
+        runsText.textContent = this.runsChipLabel(routine);
+        runs.title = runsText.textContent;
+        runs.append(runsText);
         runs.classList.toggle('theia-mod-error', routine.lastRunState === 'failed');
         chips.append(schedule, runs);
         card.append(title, description, chips);
@@ -653,8 +658,9 @@ export class QaapWorkHubAutomationsPage {
             customSchedule: schedule ? undefined : routine,
             autoApprove: routine.autoApprove !== false,
             routine,
-            agentId: routine.agent,
-            agentModel: routine.agentModel,
+            // A retired harness (e.g. an old `qaiq` pick) runs on the default one: the editor shows that, not the retired id.
+            agentId: isUiHiddenVpsAgent(routine.agent) ? undefined : routine.agent,
+            agentModel: isUiHiddenVpsAgent(routine.agent) ? undefined : routine.agentModel,
         };
     }
 
@@ -1034,7 +1040,9 @@ export class QaapWorkHubAutomationsPage {
 
     /** Harness and model the task runs on: the picked ones, else the owner's default harness. */
     protected draftSelection(draft: AutomationDraft): { agentId: string; agentModel?: QaapCreateAgentTaskQaiqModel; label: string } {
-        const agentId = draft.agentId ?? this.defaultAgent ?? '';
+        const picked = draft.agentId && !isUiHiddenVpsAgent(draft.agentId) ? draft.agentId : undefined;
+        const fallback = this.defaultAgent && !isUiHiddenVpsAgent(this.defaultAgent) ? this.defaultAgent : undefined;
+        const agentId = picked ?? fallback ?? '';
         const option = draft.agentModel
             ? this.models?.find(candidate => candidate.agentId === agentId && candidate.agentModel?.modelId === draft.agentModel?.modelId)
             : undefined;
