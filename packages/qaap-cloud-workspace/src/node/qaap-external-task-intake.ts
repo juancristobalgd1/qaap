@@ -126,8 +126,13 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
             if (verified.ok || !verified.credentialRejected) {
                 break;
             }
+            // Same process in a shared backend: the launcher, the notifier and the task PR then skip this token too.
+            this.sessions.markTokenRejected(requester.token);
             requester = next;
             verified = await this.github.verify(event, requester.token);
+        }
+        if (!verified.ok && verified.credentialRejected) {
+            this.sessions.markTokenRejected(requester.token);
         }
         if (!verified.ok) {
             if (TOLD_REFUSALS.has(verified.reason)) {

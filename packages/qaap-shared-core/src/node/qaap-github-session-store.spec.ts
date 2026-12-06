@@ -182,6 +182,17 @@ describe('QaapGithubSessionStore (shared SQLite file across backends)', () => {
         expect(processB.listSessionsForLogin(undefined)).to.deep.equal([]);
     });
 
+    it('moves a token GitHub refused behind the user\'s other sessions', () => {
+        const store = new TestGithubSessionStore().start();
+        store.createSession({ accessToken: 'older', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        store.flushPendingPersist();
+        store.createSession({ accessToken: 'newest-revoked', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        expect(store.findAccessTokenForLogin('alice')).to.equal('newest-revoked');
+        store.markTokenRejected('newest-revoked');
+        expect(store.listSessionsForLogin('alice').map(session => session.accessToken)).to.deep.equal(['older', 'newest-revoked']);
+        expect(store.findAccessTokenForLogin('alice')).to.equal('older');
+    });
+
     it('puts a session not yet persisted first', () => {
         const store = new TestGithubSessionStore().start();
         store.createSession({ accessToken: 'stored', user: { provider: 'github', login: 'alice', name: 'Alice' } });

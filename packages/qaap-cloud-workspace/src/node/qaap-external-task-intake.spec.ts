@@ -35,6 +35,7 @@ describe('QaapExternalTaskIntake', () => {
     let verifyCalls: number;
     let verifyResult: any;
     let verifiedTokens: string[];
+    let rejectedTokens: string[];
     let sessions: { accessToken: string; user: { provider: string; login: string } }[];
     let launched: QaapExternalTaskIntakeRequest[];
     let intake: QaapExternalTaskIntake;
@@ -50,12 +51,14 @@ describe('QaapExternalTaskIntake', () => {
         verifyCalls = 0;
         verifyResult = { ok: true };
         verifiedTokens = [];
+        rejectedTokens = [];
         sessions = [{ accessToken: 'tok', user: { provider: 'github', login: 'Alice' } }];
         launched = [];
         intake = new QaapExternalTaskIntake();
         const fields = intake as any;
         fields.sessions = {
             listSessionsForLogin: (login: string) => sessions.filter(session => session.user.login.toLowerCase() === login.toLowerCase()),
+            markTokenRejected: (token: string) => { rejectedTokens.push(token); },
         };
         fields.github = {
             verify: async (_event: QaapExternalTaskTriggerEvent, token: string) => {
@@ -136,6 +139,7 @@ describe('QaapExternalTaskIntake', () => {
         const outcome = await intake.accept(event());
         expect(outcome).to.contain('dispatched');
         expect(verifiedTokens).to.deep.equal(['revoked', 'live']);
+        expect(rejectedTokens).to.deep.equal(['revoked']);
         expect(launched).to.have.length(1);
     });
 
@@ -144,10 +148,13 @@ describe('QaapExternalTaskIntake', () => {
         verifyResult = { ok: false, reason: 'failed', detail: 'Bad credentials', credentialRejected: true };
         await intake.accept(event({ deliveryId: 'x' }));
         expect(verifiedTokens).to.deep.equal(['a', 'b', 'c']);
+        expect(rejectedTokens).to.deep.equal(['a', 'b', 'c']);
         verifiedTokens = [];
+        rejectedTokens = [];
         verifyResult = { ok: false, reason: 'not-confirmed' };
         await intake.accept(event({ deliveryId: 'y' }));
         expect(verifiedTokens).to.deep.equal(['a']);
+        expect(rejectedTokens).to.deep.equal([]);
         expect(launched).to.have.length(0);
     });
 
