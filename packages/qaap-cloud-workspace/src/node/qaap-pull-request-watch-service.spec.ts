@@ -204,6 +204,7 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
         processedMarkerMessages: new Set<string>(),
         lastPolledAt: new Map<string, number>(),
         permissionCache: new Map(),
+        autofixWakeReservations: new Set<string>(),
         now: () => state.clock,
     });
     (service as unknown as { init(): void }).init();
@@ -660,6 +661,73 @@ describe('QaapPullRequestWatchService autofix', () => {
         await h.service.sweep(h.clock);
         expect(watchOf(h).autofix).to.include({ state: 'needs-you', stopReason: 'no-change' });
         expect(h.prComments).to.have.length(1);
+    });
+
+    it('a fix turn that ended in failed hands the PR back instead of staying active forever', async () => {
+        const h = await armed();
+        h.clock += 60_000;
+        h.checks = red();
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(1);
+        // Model fallbacks exhausted: the store settles the turn as `failed`, with no finished agent reply.
+        const conv = h.conversations.get('conv-1')!;
+        h.conversations.set('conv-1', { ...conv, status: 'failed' });
+        h.clock += 60_000;
+        await h.service.sweep(h.clock);
+        const autofix = watchOf(h).autofix!;
+        expect(autofix).to.include({ state: 'needs-you', stopReason: 'no-change' });
+        expect(autofix.lastAttemptMessageId).to.equal(undefined);
+        expect(h.prComments).to.have.length(1);
+        const notices = h.conversations.get('conv-1')!.messages.flatMap(message => message.traceEvents ?? [])
+            .map(event => (event as { message?: string }).message ?? '');
+        expect(notices.some(text => text.includes('did not change anything') && text.includes('It needs you now'))).to.equal(true);
+    });
+
+    it('counts a wake still downloading its excerpts in another conversation against the owner\'s limit', async () => {
+        process.env.QAAP_PR_AUTOFIX_MAX_ACTIVE = '1';
+        const h = await armed();
+        h.conversations.set('conv-2', makeConversation({ id: 'conv-2', linkedPullRequest: undefined }));
+        (h.service as unknown as { autofixWakeReservations: Set<string> }).autofixWakeReservations.add('conv-2');
+        h.clock += 60_000;
+        h.checks = red();
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).pendingEvents).to.have.length(1);
+        expect(watchOf(h).lastError).to.equal('autofix turns limit');
+    });
+
+    it('re-checks the owner\'s limit after the excerpts download, right before waking', async () => {
+        process.env.QAAP_PR_AUTOFIX_MAX_ACTIVE = '1';
+        const h = await armed();
+        const github = (h.service as unknown as { github: QaapPullRequestWatchGithub }).github;
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>(done => { release = done; });
+        let downloading: () => void = () => undefined;
+        const started = new Promise<void>(done => { downloading = done; });
+        (h.service as unknown as { github: QaapPullRequestWatchGithub }).github = {
+            ...github,
+            getJobLogTail: async (...args) => {
+                downloading();
+                await gate;
+                return github.getJobLogTail(...args);
+            },
+        };
+        h.clock += 60_000;
+        h.checks = red();
+        const sweep = h.service.sweep(h.clock);
+        await started;
+        // Meanwhile another autofix turn of the same owner started.
+        h.conversations.set('conv-2', makeConversation({
+            id: 'conv-2',
+            linkedPullRequest: undefined,
+            status: 'streaming',
+            messages: [{ id: 'w', role: 'user', content: 'fix', createdAt: 1, pullRequestWake: { mode: 'autofix', attempt: 1 } }],
+        }));
+        release();
+        await sweep;
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).pendingEvents).to.have.length(1);
+        expect(watchOf(h).lastError).to.equal('autofix turns limit');
     });
 
     it('two green polls in a row reset the attempts; the user writing resumes a stopped loop', async () => {

@@ -214,7 +214,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     protected readonly processedMarkerMessages = new Set<string>();
     /** Last poll per conversation in this process (a poll that changed nothing writes nothing). */
     protected readonly lastPolledAt = new Map<string, number>();
-    /** `owner/repo:login` → collaborator permission and when it was read. */
+    /** Conversations holding an autofix wake slot while their CI excerpts download (owner-wide limit). */
+    protected readonly autofixWakeReservations = new Set<string>();
+        /** `owner/repo:login` → collaborator permission and when it was read. */
     protected readonly permissionCache = new Map<string, { readonly permission: QaapGithubCollaboratorPermission; readonly at: number }>();
 
     @postConstruct()
@@ -797,10 +799,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             autofix = this.resumeAutofix(autofix);
         }
 
-        const quiet = this.isQuiescent(conv) && this.isSettled(conv);
         let failedCheckNames: string[] = [];
-        if (autofix.lastAttemptMessageId && quiet && this.attemptTurnFinished(conv, autofix.lastAttemptMessageId)) {
-            if (autofix.state === 'active' && autofix.lastAttemptKind === 'ci' && pr?.headSha === autofix.lastAttemptHeadSha) {
+        if (autofix.lastAttemptMessageId && this.isAttemptOver(conv) && this.attemptTurnFinished(conv, autofix.lastAttemptMessageId)) {
+            const turnFailed = conv.status === 'failed';
+            if (autofix.state === 'active' && (turnFailed || (autofix.lastAttemptKind === 'ci' && pr?.headSha === autofix.lastAttemptHeadSha))) {
                 autofix = this.stopAutofix(autofix, 'no-change', now);
             }
             autofix = { ...autofix, lastAttemptMessageId: undefined, lastAttemptEndedAt: now };
@@ -935,9 +937,28 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         const counted = !!ci;
         const attempt = counted ? autofix.attempts + 1 : undefined;
-        const excerpts = ci && ci.kind === 'checks-failed' ? await this.collectCiExcerpts(token, next, ci.checks) : undefined;
+        // Hold a slot while the excerpts download: concurrent polls of the same owner (arm, Retry, the sweep) all
+        // passed the limit check above, so each counts the others' reservations when it checks again below.
+        this.autofixWakeReservations.add(conv.id);
+        let excerpts: Awaited<ReturnType<QaapPullRequestWatchService['collectCiExcerpts']>> | undefined;
+        try {
+            excerpts = ci && ci.kind === 'checks-failed' ? await this.collectCiExcerpts(token, next, ci.checks) : undefined;
+        } finally {
+            this.autofixWakeReservations.delete(conv.id);
+        }
 
         const latest = this.store.get(conv.id);
+        if (latest && this.activeAutofixTurns(latest) >= resolvePullRequestAutofixMaxActive()) {
+            const live = latest.pullRequestWatch;
+            if (live?.state === 'watching' && live.mode === 'autofix') {
+                this.store.recordPullRequestWatch(conv.id, {
+                    ...live,
+                    pendingEvents: mergePullRequestWatchPendingEvents(live.pendingEvents, delivered),
+                    lastError: 'autofix turns limit',
+                });
+            }
+            return undefined;
+        }
         if (!latest || latest.pullRequestWatch?.state !== 'watching' || latest.pullRequestWatch.mode !== 'autofix'
             || !this.isQuiescent(latest) || !this.isSettled(latest) || stableJson(latest.pullRequestWatch) !== stableJson(conv.pullRequestWatch)) {
             // Something changed while the excerpts downloaded (Stop, Retry, the user typing): never write the old
@@ -1023,7 +1044,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         if (!autofix || autofix.state !== 'needs-you' || !autofix.stopReason || !autofix.stoppedAt || autofix.notifiedStopAt === autofix.stoppedAt) {
             return;
         }
-        const reason = describePullRequestAutofixStop(autofix.stopReason, autofix.maxAttempts);
+        const reason = this.describeStopForOwner(autofix.stopReason, autofix.maxAttempts);
         const latest = this.store.get(conversationId);
         const latestWatch = latest?.pullRequestWatch;
         if (!latest || !latestWatch?.autofix) {
@@ -1048,6 +1069,24 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             }));
         } catch (error) {
             console.warn(`[qaap-pr-autofix] could not comment on ${watch.owner}/${watch.repo}#${watch.number}:`, error instanceof Error ? error.message : error);
+        }
+    }
+
+    /**
+     * The stop reason as Qaap shows it (transcript notice and web push), localized. The comment on GitHub keeps
+     * {@link describePullRequestAutofixStop}, which is English on purpose.
+     */
+    protected describeStopForOwner(reason: QaapPullRequestAutofixStopReason, maxAttempts: number): string {
+        switch (reason) {
+            case 'max-attempts':
+                return nls.localize('qaap/prAutofix/stopMaxAttempts', 'Qaap tried to fix this pull request {0} times in a row and stopped.', String(maxAttempts));
+            case 'lifetime-limit':
+                return nls.localize('qaap/prAutofix/stopLifetimeLimit',
+                    'Qaap reached the total number of automatic fix attempts for this pull request and stopped.');
+            case 'no-change':
+                return nls.localize('qaap/prAutofix/stopNoChange', 'Qaap\'s last fix attempt did not change anything, so it stopped.');
+            case 'approval-required':
+                return nls.localize('qaap/prAutofix/stopApprovalRequired', 'Qaap did not start a fix: the task asks for approval on every tool call.');
         }
     }
 
@@ -1193,21 +1232,42 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             && !message.pullRequestWake);
     }
 
-    /** The wake message exists and an agent reply after it has finished. */
+    /** The wake message exists and an agent reply after it has finished (or the turn ended in `failed`). */
     protected attemptTurnFinished(conv: QaapAgentConversation, wakeMessageId: string): boolean {
         const index = conv.messages.findIndex(message => message.id === wakeMessageId);
         if (index < 0) {
             return true;
         }
-        return conv.messages.slice(index + 1).some(message => message.role === 'agent' && !message.runActive);
+        return conv.status === 'failed' || conv.messages.slice(index + 1).some(message => message.role === 'agent' && !message.runActive);
     }
 
-    /** Autofix turns of the same owner running right now in other conversations. */
+    /**
+     * The fix turn is over and its outcome can be judged: no run, queue or task left, and the task pull request
+     * synced. Unlike {@link isQuiescent} (the gate for starting a turn) a `failed` conversation counts as over, so a
+     * turn that exhausted its model fallbacks stops the loop (Retry) instead of leaving it active forever.
+     */
+    protected isAttemptOver(conv: QaapAgentConversation): boolean {
+        if (conv.status === 'failed') {
+            return (conv.pendingUserMessages?.length ?? 0) === 0
+                && this.store.getActiveTaskIdsForConversation(conv.id).length === 0
+                && this.isSettled(conv);
+        }
+        return this.isQuiescent(conv) && this.isSettled(conv);
+    }
+
+    /** Autofix turns of the same owner running right now, or about to start (a reserved wake), in other conversations. */
     protected activeAutofixTurns(conv: QaapAgentConversation): number {
         const owner = (conv.ownerLogin ?? '').toLowerCase();
         let active = 0;
         for (const other of this.store.conversations.values()) {
-            if (other.id === conv.id || other.status !== 'streaming' || (other.ownerLogin ?? '').toLowerCase() !== owner) {
+            if (other.id === conv.id || (other.ownerLogin ?? '').toLowerCase() !== owner) {
+                continue;
+            }
+            if (this.autofixWakeReservations.has(other.id)) {
+                active++;
+                continue;
+            }
+            if (other.status !== 'streaming') {
                 continue;
             }
             const lastUser = [...other.messages].reverse().find(message => message.role === 'user');
