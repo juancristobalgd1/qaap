@@ -152,8 +152,16 @@ class SpecTaskPullRequestService extends QaapTaskPullRequestService {
     initForTest(): void {
         this.init();
     }
+    /** When set, the push of the branch head fails with this message. */
+    pushFailure: string | undefined;
     protected override resolveToken(): string | undefined {
         return this.token;
+    }
+    protected override async pushCommit(destination: QaapTaskPullRequestDestination, token: string, sha: string, ref: string, cwd: string, force = false): Promise<void> {
+        if (this.pushFailure) {
+            throw new Error(this.pushFailure);
+        }
+        return super.pushCommit(destination, token, sha, ref, cwd, force);
     }
     protected override async resolveDestination(): Promise<QaapTaskPullRequestDestination | undefined> {
         return { owner: 'acme', repo: 'demo', localRemote: this.remote };
@@ -387,6 +395,30 @@ describe('QaapTaskPullRequestService', function (): void {
         // The same failure again is not re-announced.
         await service.sync('c1');
         expect(fake.records).to.have.length(1);
+    });
+
+    it('keeps a turn whose push failed for the next sync, instead of reporting it as no change', async () => {
+        const outcomes: string[] = [];
+        service.onDidSync(outcome => outcomes.push(outcome.outcome));
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        service.pushFailure = 'scratch directory is not private';
+
+        await service.sync('c1');
+        expect(fake.conv.taskPullRequest?.lastError).to.equal('scratch directory is not private');
+        expect(fake.conv.taskPullRequest?.lastUserMessageId).to.equal(undefined);
+        expect(github.methods()).to.deep.equal([]);
+        // The same failure again: nothing re-announced, and still no "no changes".
+        await service.sync('c1');
+        expect(fake.records).to.have.length(1);
+        expect(outcomes).to.deep.equal([]);
+
+        service.pushFailure = undefined;
+        await service.sync('c1');
+        expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts']);
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(fake.conv.taskPullRequest).to.include({ number: 7, lastUserMessageId: 'u1' });
+        expect(fake.conv.taskPullRequest?.lastError).to.equal(undefined);
     });
 
     it('stays off when QAAP_TASK_PR is 0', () => {

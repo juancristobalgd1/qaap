@@ -118,6 +118,13 @@ describe('QaapGithubExternalTaskSource', () => {
             expect(await source.verify(event(), 'tok')).to.include({ ok: false, reason: 'not-confirmed' });
         });
 
+        it('flags a rejected token (401) so the intake can try another session', async () => {
+            api.repositoryAccess = async () => { throw new GithubApiError('Bad credentials', 401); };
+            expect(await source.verify(event(), 'tok')).to.include({ ok: false, reason: 'failed', credentialRejected: true });
+            api.repositoryAccess = async () => { throw new GithubApiError('nope', 404); };
+            expect(await source.verify(event(), 'tok')).to.not.have.property('credentialRejected');
+        });
+
         it('maps rate limits and other errors to failed', async () => {
             api.repositoryAccess = async () => { throw new GithubApiError('slow down', 403, true); };
             expect(await source.verify(event(), 'tok')).to.include({ ok: false, reason: 'failed' });

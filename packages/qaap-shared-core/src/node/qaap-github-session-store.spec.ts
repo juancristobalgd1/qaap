@@ -166,6 +166,41 @@ describe('QaapGithubSessionStore (shared SQLite file across backends)', () => {
         expect(processA.listSessions().map(session => session.user.login)).to.deep.equal(['alice']);
     });
 
+    it('lists the sessions of a login newest first, one per token, for request-less work', async () => {
+        const processA = new TestGithubSessionStore().start();
+        processA.createSession({ accessToken: 'old', user: { provider: 'github', login: 'Alice', name: 'Alice' } });
+        processA.createSession({ accessToken: 'other-user', user: { provider: 'github', login: 'bob', name: 'Bob' } });
+        processA.flushPendingPersist();
+        await new Promise(resolve => setTimeout(resolve, 5));
+        processA.createSession({ accessToken: 'new', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        processA.createSession({ accessToken: 'new', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        processA.flushPendingPersist();
+        const processB = new TestGithubSessionStore().start();
+        expect(processB.listSessionsForLogin('ALICE').map(session => session.accessToken)).to.deep.equal(['new', 'old']);
+        expect(processB.findAccessTokenForLogin('alice')).to.equal('new');
+        expect(processB.listSessionsForLogin('carol')).to.deep.equal([]);
+        expect(processB.listSessionsForLogin(undefined)).to.deep.equal([]);
+    });
+
+    it('moves a token GitHub refused behind the user\'s other sessions', () => {
+        const store = new TestGithubSessionStore().start();
+        store.createSession({ accessToken: 'older', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        store.flushPendingPersist();
+        store.createSession({ accessToken: 'newest-revoked', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        expect(store.findAccessTokenForLogin('alice')).to.equal('newest-revoked');
+        store.markTokenRejected('newest-revoked');
+        expect(store.listSessionsForLogin('alice').map(session => session.accessToken)).to.deep.equal(['older', 'newest-revoked']);
+        expect(store.findAccessTokenForLogin('alice')).to.equal('older');
+    });
+
+    it('puts a session not yet persisted first', () => {
+        const store = new TestGithubSessionStore().start();
+        store.createSession({ accessToken: 'stored', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        store.flushPendingPersist();
+        store.createSession({ accessToken: 'unflushed', user: { provider: 'github', login: 'alice', name: 'Alice' } });
+        expect(store.listSessionsForLogin('alice').map(session => session.accessToken)).to.deep.equal(['unflushed', 'stored']);
+    });
+
     it('keeps an unflushed local session visible', () => {
         const store = new TestGithubSessionStore().start();
         const id = store.createSession(alice);

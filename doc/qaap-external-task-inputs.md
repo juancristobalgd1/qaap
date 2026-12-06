@@ -1,6 +1,7 @@
 # Entradas externas de tareas (H4.1)
 
-Estado: implementado para GitHub detrás de `QAAP_EXTERNAL_TASKS_GITHUB` (apagado por defecto), octubre 2026.
+Estado: implementado para GitHub detrás de `QAAP_EXTERNAL_TASKS_GITHUB` (apagado por defecto en el código), octubre 2026.
+En producción está encendido, con la GitHub App privada «Qaaq Tasks» como fuente de webhooks (diciembre 2026).
 Slack y Linear vienen después, detrás de la misma interfaz.
 
 Objetivo: lanzar una tarea de Qaap sin abrir la app y avisar al terminar. Un issue con la etiqueta `qaap`,
@@ -53,7 +54,7 @@ Las dos opciones caben en un solo VPS sin infraestructura nueva. Se elige el web
 - **El polling necesitaría** que el plano de control conociera los repos con opt-in. Esos viven en el
   SQLite de cada tenant.
 
-Coste: el operador configura el webhook (o una GitHub App) en cada repo u organización. Ver "Puesta en marcha".
+Coste: el operador crea una GitHub App y la instala en los repos (o configura un webhook en cada repo). Ver "Puesta en marcha".
 
 ## Quién puede disparar una tarea
 
@@ -70,7 +71,11 @@ Se acepta el disparo solo si se cumple todo esto:
    Se ignoran los senders de tipo `Bot` y los comentarios que llevan nuestro marcador
    `<!-- qaap:external-task -->`.
 2. **Usuario de Qaap con sesión.** El requester tiene una sesión de GitHub en Qaap (token en
-   `QaapGithubSessionStore`). Si no, no hay token con el que actuar.
+   `QaapGithubSessionStore`). Si no, no hay token con el que actuar. Un usuario suele tener muchas sesiones (una
+   por navegador) y GitHub solo mantiene vivos los tokens más recientes de cada usuario por app OAuth, así que el
+   plano de control prueba las sesiones de la más reciente a la más antigua (`listSessionsForLogin`, por
+   `updated_at`). Si GitHub responde 401, pasa a la siguiente, hasta 3. El token que GitHub acepta es el que viaja
+   al tenant.
 3. **Repo en la allowlist del operador.** Se aplica si existe `QAAP_EXTERNAL_TASKS_REPO_ALLOWLIST`, una
    lista separada por comas de `owner/repo` o `owner/*`.
 4. **Opt-in explícito de ese usuario para ese repo**, hecho desde la app y nunca desde un comentario. Se
@@ -192,27 +197,44 @@ Reglas del aviso:
 
 ## Puesta en marcha (operador)
 
-1. Generar un secreto (`openssl rand -hex 32`) y ponerlo como `QAAP_GITHUB_WEBHOOK_SECRET` en el VPS.
-2. Poner `QAAP_EXTERNAL_TASKS_GITHUB=1` y, opcionalmente:
-   - `QAAP_EXTERNAL_TASKS_REPO_ALLOWLIST`;
-   - `QAAP_EXTERNAL_TASKS_AGENT`, el agente de estas tareas. Por defecto se usa el agente por defecto del
-     usuario.
-3. En cada repo: Settings → Webhooks → Add webhook.
-   - **Payload URL:** `https://<host>/qaap/api/github/webhook`.
-   - **Content type:** `application/json`.
-   - **Secret:** el mismo valor del paso 1.
-   - **Eventos:** "Issues" e "Issue comments".
-4. Crear la etiqueta `qaap` en el repo.
-5. En Qaap, activar el opt-in del repo.
+**Vía recomendada: una GitHub App privada.** El secreto del webhook vive solo en los ajustes de la App y lo
+conoce solo el operador. Instalarla en un repo no lo revela. Con webhooks por repo, en cambio, cada admin que
+configura uno conoce el secreto global y podría falsificar eventos de cualquier repo. Además, la App sirve de
+allowlist natural: solo envían eventos los repos donde está instalada. No hace falta código: el payload de una
+App es el de un webhook más el campo `installation`, que se ignora. La App no usa clave privada ni tokens de
+instalación; Qaap sigue actuando con el token del requester.
+
+1. Generar un secreto (`openssl rand -hex 32`).
+2. Crear la App (https://github.com/settings/apps/new):
+   - **Webhook URL:** `https://<host>/qaap/api/github/webhook`; **Webhook secret:** el del paso 1.
+   - **Repository permissions:** *Issues: Read-only* (con *Metadata: Read-only*). Nada más.
+   - **Eventos:** *Issues* e *Issue comment*. **No** *Pull request*: lo atiende el inbox con otra lógica.
+   - **Where can this GitHub App be installed?:** *Only on this account* mientras sea solo para el operador.
+   - Sin callback ni clave privada.
+3. Poner en `/opt/qaap/.env` (copia antes; reinicio con `scripts/qaap-vps-safe-restart.sh`):
+   - `QAAP_GITHUB_WEBHOOK_SECRET` = el secreto del paso 1;
+   - `QAAP_EXTERNAL_TASKS_GITHUB=1`;
+   - opcionales: `QAAP_EXTERNAL_TASKS_REPO_ALLOWLIST`, los límites de la tabla y `QAAP_EXTERNAL_TASKS_AGENT`
+     (por defecto, el agente por defecto del usuario).
+4. Instalar la App en los repos (*Only select repositories*) y crear la etiqueta `qaap` en cada uno.
+5. En Qaap, activar el opt-in del repo: menú «⋯» de la tarjeta del proyecto en la barra lateral → "Start tasks
+   from GitHub issues". El repo tiene que estar clonado en el workspace del usuario.
+
+Alternativa sin App: Settings → Webhooks → Add webhook en cada repo, con la misma URL, `application/json`, el
+mismo secreto y los eventos "Issues" e "Issue comments".
+
+**Staging.** Una GitHub App solo tiene una URL de webhook. Para probar, se apunta a
+`https://staging.<host>/qaap/api/github/webhook` y se vuelve a la de producción al terminar. El workflow de
+staging reescribe `/opt/qaap-staging/staging.env` en cada despliegue, así que las variables de este apartado hay
+que volver a añadirlas después de desplegar staging.
 
 Las variables llegan al contenedor `theia` por `docker-compose.yml`. El plano de control pasa a los backends
 de tenant `QAAP_EXTERNAL_TASKS_GITHUB`, `QAAP_EXTERNAL_TASKS_AGENT` y `QAAP_EXTERNAL_TASKS_MAX_ACTIVE`; el
 secreto del webhook no sale nunca del plano de control. Si se activa o desactiva el flag, los backends de
 tenant se recrean.
 
-**Push móvil en modo por tenant:** hoy no llega. Las claves VAPID no se pasan a los tenants y las
-suscripciones se guardan en el tenant. Mientras se arregla, el aviso de una tarea externa es el comentario
-en el issue.
+**Push móvil en modo por tenant:** el backend del tenant no tiene claves VAPID ni suscripciones. Deja el aviso en
+su outbox (`QaapPushOutbox`) y el plano de control lo recoge y lo entrega (`3a81c08c8`).
 
 ## Fuera de este corte
 
@@ -222,9 +244,10 @@ en el issue.
   para tareas externas, y una nueva comprobación de push y opt-in justo antes de cada push.
 - **Revocar el opt-in** no cancela todavía las tareas en curso.
 
-- **GitHub App con secreto por instalación.** Hoy hay un único secreto global de webhook. Quien lo conozca
-  puede falsificar eventos de cualquier repo, pero solo disparan trabajo de requesters que hicieron opt-in
-  y tienen permiso push. Por eso el daño queda limitado a tareas que esa persona habría podido pedir.
+- **App pública para otros usuarios.** La App sigue teniendo un único secreto, pero solo lo conoce el operador.
+  Quien lo consiguiera podría falsificar eventos de cualquier repo, aunque solo dispararían trabajo de requesters
+  que hicieron opt-in y tienen permiso push: el daño queda limitado a tareas que esa persona habría podido pedir.
+  Abrirla a terceros pide además revisar la allowlist y los límites.
 - **Comentarios `@qaap` en PRs ajenos** (revisar o arreglar un PR que Qaap no abrió). En el PR de la propia
   tarea, el autofix (`doc/qaap-pr-autofix.md`) ya atiende el CI rojo, las revisiones de quien tiene permiso de
   escritura y los comentarios `@qaap` del dueño.

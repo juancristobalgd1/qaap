@@ -25,6 +25,8 @@ interface PersistedState {
 }
 
 const STORE_SCHEMA_VERSION = 1;
+/** Bound on the in-memory set of tokens GitHub refused. */
+const MAX_REJECTED_TOKENS = 1000;
 const OAUTH_STATE_MAX_AGE_MS = 10 * 60 * 1000;
 const PERSIST_DEBOUNCE_MS = 100;
 /**
@@ -63,6 +65,8 @@ export class QaapGithubSessionStore {
     protected readonly betaAccess = new QaapBetaAccessPolicy();
 
     protected readonly sessions = new Map<string, QaapGithubStoredSession>();
+    /** Tokens GitHub refused, oldest first (see {@link markTokenRejected}). */
+    protected readonly rejectedTokens = new Set<string>();
     protected readonly oauthStates = new Map<string, number>();
     /** Seals `accessToken` at rest. Throws at construction on a malformed `QAAP_SECRETS_KEYS` (fail at startup). */
     protected readonly secretCipher: QaapSecretCipher = QaapSecretCipher.fromEnvironment();
@@ -189,13 +193,69 @@ export class QaapGithubSessionStore {
      * `undefined` when that user has no live session. Never hand the result to an agent process.
      */
     findAccessTokenForLogin(login: string | undefined): string | undefined {
+        return this.listSessionsForLogin(login)[0]?.accessToken;
+    }
+
+    /**
+     * The GitHub sessions of `login` that carry a token, most recently written first, one per access token.
+     * A user signs in from many browsers and GitHub keeps only the newest tokens of a user per OAuth app,
+     * revoking older ones, so the first stored session is often dead: request-less work starts from the newest.
+     */
+    listSessionsForLogin(login: string | undefined): QaapGithubStoredSession[] {
         const wanted = login?.trim().toLowerCase();
         if (!wanted) {
-            return undefined;
+            return [];
         }
-        const session = this.listSessions().find(candidate => candidate.user.provider === 'github'
-            && candidate.user.login.toLowerCase() === wanted && !!candidate.accessToken);
-        return session?.accessToken;
+        this.syncSessionsFromStore();
+        const candidates: Array<{ session: QaapGithubStoredSession; writtenAt: number }> = [];
+        for (const [id, session] of this.sessions) {
+            if (session.user.provider === 'github' && session.user.login.toLowerCase() === wanted && !!session.accessToken
+                && this.betaAccess.allows(session.user.login)) {
+                candidates.push({ session, writtenAt: this.sessionWrittenAt(id) });
+            }
+        }
+        candidates.sort((left, right) => right.writtenAt > left.writtenAt ? 1 : right.writtenAt < left.writtenAt ? -1 : 0);
+        const tokens = new Set<string>();
+        const sessions: QaapGithubStoredSession[] = [];
+        for (const { session } of candidates) {
+            if (!tokens.has(session.accessToken)) {
+                tokens.add(session.accessToken);
+                sessions.push(session);
+            }
+        }
+        // Tokens GitHub already refused go last: a later caller (issue comments, the task PR) then uses the one that works.
+        return [...sessions.filter(session => !this.rejectedTokens.has(session.accessToken)),
+            ...sessions.filter(session => this.rejectedTokens.has(session.accessToken))];
+    }
+
+    /**
+     * Records that GitHub refused `token` (401), in memory only, so {@link listSessionsForLogin} and
+     * {@link findAccessTokenForLogin} prefer the user's other sessions. The session itself stays: its browser
+     * still gets the usual "sign in again" prompt.
+     */
+    markTokenRejected(token: string): void {
+        this.rejectedTokens.delete(token);
+        this.rejectedTokens.add(token);
+        while (this.rejectedTokens.size > MAX_REJECTED_TOKENS) {
+            const oldest = this.rejectedTokens.values().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.rejectedTokens.delete(oldest);
+        }
+    }
+
+    /** When a session row was last written; a session not yet persisted is the newest. */
+    protected sessionWrittenAt(sessionId: string): number {
+        const key = `session:${sessionId}`;
+        if (this.dirtyKeys.has(key)) {
+            return Number.POSITIVE_INFINITY;
+        }
+        try {
+            return this.getSqliteStore().getUpdatedAt(key) ?? 0;
+        } catch {
+            return 0;
+        }
     }
 
     deleteSession(sessionId: string | undefined): void {
