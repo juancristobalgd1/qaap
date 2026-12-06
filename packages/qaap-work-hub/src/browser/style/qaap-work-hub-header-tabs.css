@@ -111,6 +111,18 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-c
 
 }
 
+/* Mobile and touch: the close (sidebar toggle) button takes the app name's place at the left, where it sits on
+   desktop; search stays at the right. Settings and Pull requests keep their back button and title. */
+@media (max-width: 767px), (pointer: coarse) {
+  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .theia-mobile-work-hub-sessions-sidebar-head .theia-mobile-work-hub-sessions-sidebar-brand {
+    display: none;
+  }
+
+  body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests) .theia-mobile-work-hub-sessions-sidebar-head .theia-mobile-work-hub-sessions-sidebar-close {
+    order: -1;
+  }
+}
+
 /* ── The tab strip ── */
 .qaap-work-hub-conversation-tabs {
   display: flex;
