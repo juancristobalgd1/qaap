@@ -24,6 +24,11 @@ import {
 import {
     createImageContextFromDeviceFile,
 } from '../common/qaap-mobile-composer-device-attach';
+import {
+    QAAP_COMPOSER_ATTACHMENTS_DIR,
+    QAAP_COMPOSER_ATTACHMENTS_GITIGNORE,
+    composerAttachmentRelativePath,
+} from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 
 export {
     blobToBase64,
@@ -87,16 +92,31 @@ export function pickFilesFromDevice(options: {
     });
 }
 
+/**
+ * Makes sure the project's attachments folder exists and is ignored by git (its own `.gitignore` of `*`), so what
+ * the user drops into the composer never becomes part of the project.
+ */
+async function ensureComposerAttachmentsDir(root: URI, fileService: FileService): Promise<URI> {
+    const dir = root.resolve(QAAP_COMPOSER_ATTACHMENTS_DIR);
+    const gitignore = dir.resolve('.gitignore');
+    if (!await fileService.exists(gitignore)) {
+        await fileService.write(gitignore, QAAP_COMPOSER_ATTACHMENTS_GITIGNORE);
+    }
+    return dir;
+}
+
+/**
+ * Stores a dropped or picked file in the project's attachments folder (`.qaap-attachments/<id>/<name>`), never in
+ * the project tree: no user file is overwritten and git never sees it (see `qaap-composer-attachment-store.ts`).
+ */
 async function uploadDeviceFileToWorkspace(
     file: File,
     root: URI,
     fileService: FileService,
     workspaceService: WorkspaceService,
 ): Promise<AIVariableResolutionRequest | undefined> {
-    const targetUri = root.resolve(file.name);
-    if (await fileService.exists(targetUri)) {
-        await fileService.delete(targetUri);
-    }
+    await ensureComposerAttachmentsDir(root, fileService);
+    const targetUri = root.resolve(composerAttachmentRelativePath(generateUuid().slice(0, 8), file.name));
     await fileService.writeFile(targetUri, fileToStream(file));
     // Prefer a workspace-relative path when a root is open; otherwise fall back to the absolute file
     // URI, which the FILE_VARIABLE resolver still resolves (see FileVariableContribution.makeAbsolute).
@@ -170,9 +190,9 @@ function inlineImageToFile(image: QaapAttachComposerImageAttachment): File | und
 }
 
 /**
- * Persists inline base64 images (annotate-toolbar screenshots) into the workspace and returns
+ * Persists inline base64 images (annotate-toolbar screenshots) into the project's attachments folder and returns
  * path-based imageContext requests — same shape as device-picker attachments, so downstream
- * prompt/preview rendering works unchanged. Unique file names avoid clobbering user files.
+ * prompt/preview rendering works unchanged.
  */
 export async function uploadInlineComposerImagesToWorkspace(
     images: readonly QaapAttachComposerImageAttachment[],
@@ -234,7 +254,9 @@ export async function createFileContextFromDeviceFiles(
     for (const file of files) {
         formData.append('upload', file);
     }
-    const result = await fileUploadService.upload(root, { source: formData });
+    // Same rule as above: into the git-ignored attachments folder, never the project tree.
+    const attachmentsDir = root.resolve(QAAP_COMPOSER_ATTACHMENTS_DIR).resolve(generateUuid().slice(0, 8));
+    const result = await fileUploadService.upload(attachmentsDir, { source: formData });
     const requests: AIVariableResolutionRequest[] = [];
     for (const uriStr of result.uploaded) {
         const wsPath = await workspaceService.getWorkspaceRelativePath(new URI(uriStr));

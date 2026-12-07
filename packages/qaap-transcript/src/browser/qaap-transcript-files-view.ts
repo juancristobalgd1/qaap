@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QAAP_COMPOSER_ATTACHMENTS_DIR } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import URI from '@theia/core/lib/common/uri';
 import {
@@ -248,6 +249,8 @@ export function resolveTranscriptFilesViewMode(): TranscriptFilesViewMode {
 
 export const TRANSCRIPT_FILES_SKIP_DIRS = new Set([
     '.git',
+    // Composer attachments (git-ignored, not part of the project).
+    QAAP_COMPOSER_ATTACHMENTS_DIR,
     '.hg',
     '.svn',
     'node_modules',
