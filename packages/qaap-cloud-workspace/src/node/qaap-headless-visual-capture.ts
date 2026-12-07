@@ -945,6 +945,8 @@ export class QaapHeadlessVisualCaptureService {
                     'No runnable preview target was found. Add a supported entry point or .qaap/preview.json before requesting visual evidence.',
                 ),
                 target.id,
+                // Finding the app to preview is Qaap's job: a miss is a Qaap repair, not a change to ask of the project.
+                false,
             );
             return;
         }

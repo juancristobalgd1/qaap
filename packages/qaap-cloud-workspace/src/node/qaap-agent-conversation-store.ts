@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
+import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { QaapAgentClosingReport } from '../common/qaap-agent-closing-report';
 import { Emitter, Event } from '@theia/core/lib/common/event';
@@ -140,6 +141,9 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     @inject(QaapAgentTaskRunner)
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly taskRunner!: QaapAgentTaskRunner;
+    @inject(QaapSelfRepairOutbox) @optional()
+    protected readonly selfRepairOutbox: QaapSelfRepairOutbox | undefined;
+
     @inject(QaapBillingStore) @optional()
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly billingStore: QaapBillingStore | undefined;
@@ -504,7 +508,14 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         targetAgentMessageId: string,
         retryForCodeChanges: boolean = true,
     ): Promise<QaapAgentConversation | undefined> {
-        return recordVisualVerificationFailureExtracted(this, conversationId, reason, targetAgentMessageId, retryForCodeChanges);
+        const before = this.conversations.get(conversationId);
+        const result = await recordVisualVerificationFailureExtracted(this, conversationId, reason, targetAgentMessageId, retryForCodeChanges);
+        // A failure on Qaap's side (not the project's) is a "Qaap repair": queued for an issue in Qaap's repository
+        // instead of a repair turn in the user's session. Only a newly attached note counts, not a settled duplicate.
+        if (!retryForCodeChanges && result && result !== before) {
+            this.selfRepairOutbox?.enqueue({ kind: 'visual-capture', summary: reason, harness: before?.agentId });
+        }
+        return result;
     }
 
     recordGitAction(conversationId: string, metadata: ComposerGitActionDisplayMetadata, options: { readonly messageId?: string; readonly replaceMessageId?: string; readonly baselineCommit?: string; } = {}, ): QaapAgentConversation | undefined {

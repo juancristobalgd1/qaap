@@ -11,6 +11,8 @@ export const QAAP_TENANT_RUNTIME_API_PATH = `${QAAP_CLOUD_API_PATH}/runtime`;
  * header. Served under the runtime prefix, so the browser proxy never reaches it.
  */
 export const QAAP_TENANT_PUSH_OUTBOX_PATH = `${QAAP_TENANT_RUNTIME_API_PATH}/push/outbox`;
+/** Tenant-runtime outbox of "Qaap repair" reports the control plane drains (`qaap-self-repair-drainer.ts`). */
+export const QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH = `${QAAP_TENANT_RUNTIME_API_PATH}/self-repair/outbox`;
 /**
  * "Update now" action for the signed-in user's tenant backend (`POST`). What is pending is reported by
  * `updatePending` in the runtime status (`QAAP_TENANT_RUNTIME_API_PATH/status`). Served by the control
