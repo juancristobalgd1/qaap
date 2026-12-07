@@ -382,8 +382,11 @@ export class QaapPreviewPageInspector {
         httpStatus?: number,
     ): Promise<QaapAgentPreviewSnapshotResult> {
         const targetUrl = request.path ? new URL(request.path, baseUrl).toString() : baseUrl;
+        const hadSession = this.sessions.has(sessionKey);
         const session = await this.ensureLiveSession(sessionKey, targetUrl, request.viewport);
-        const startIdx = session.consoleEntries.length;
+        // On a brand-new session, ensureLiveSession() just performed the initial navigation to targetUrl;
+        // start from index 0 so console/page/network errors from that initial load are reported instead of skipped.
+        const startIdx = hadSession ? session.consoleEntries.length : 0;
         if (request.back) {
             await session.page.goBack({ waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => undefined);
         } else if (request.forward) {
@@ -408,8 +411,9 @@ export class QaapPreviewPageInspector {
         request: QaapPreviewInteractRequest,
         httpStatus?: number,
     ): Promise<QaapAgentPreviewSnapshotResult> {
+        const hadSession = this.sessions.has(sessionKey);
         const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport);
-        const startIdx = session.consoleEntries.length;
+        const startIdx = hadSession ? session.consoleEntries.length : 0;
         const { page } = session;
         const timeout = 10_000;
 

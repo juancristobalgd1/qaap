@@ -54,6 +54,7 @@ export interface QaapTrackableTerminalProcess {
     write(data: string): void;
     kill(signal?: string): void;
     createOutputStream(): NodeJS.ReadableStream;
+    onStart?(listener: () => void): { dispose(): void };
     onExit(listener: (event: { code?: number; signal?: string }) => void): { dispose(): void };
     onError(listener: (error: Error) => void): { dispose(): void };
 }
@@ -213,6 +214,13 @@ export class QaapAgentTerminalService {
         };
         this.terminals.set(processId, entry);
         this.attachOutputListener(entry);
+        // Real Theia TerminalProcess calls ProcessManager.register() from its base Process
+        // constructor before assigning `this.ringBuffer`. Retry on nextTick and onStart so
+        // the output stream attaches as soon as construction completes.
+        if (!entry.outputStream) {
+            process.onStart?.(() => this.attachOutputListener(entry));
+            globalThis.process.nextTick(() => this.attachOutputListener(entry));
+        }
 
         const markExited = (code?: number): void => {
             if (!entry.alive) {
@@ -234,6 +242,7 @@ export class QaapAgentTerminalService {
         if (!entry) {
             return;
         }
+        this.attachOutputListener(entry);
         if (meta.ownerLogin && !entry.ownerLogin) {
             entry.ownerLogin = normalizeOwner(meta.ownerLogin);
         }
@@ -254,6 +263,7 @@ export class QaapAgentTerminalService {
             if (!this.canAccess(entry, caller)) {
                 continue;
             }
+            this.attachOutputListener(entry);
             // Best-effort refresh cwd for live terminals if not recorded yet.
             const shellServer = this.getShellServer();
             if (entry.alive && !entry.cwd && shellServer?.getCwdURI) {
@@ -321,6 +331,7 @@ export class QaapAgentTerminalService {
         if (!entry) {
             throw new QaapAgentTerminalError('internal', `Integrated terminal #${terminalId} could not be tracked.`);
         }
+        this.attachOutputListener(entry);
 
         const waitMs = req.waitMs ?? DEFAULT_CREATE_WAIT_MS;
         if (req.command !== undefined && req.command.length > 0) {
@@ -428,6 +439,7 @@ export class QaapAgentTerminalService {
         if (!entry || !this.canAccess(entry, caller)) {
             throw new QaapAgentTerminalError('not-found', `No integrated terminal with id ${terminalId} is accessible.`);
         }
+        this.attachOutputListener(entry);
         return entry;
     }
 
@@ -443,8 +455,14 @@ export class QaapAgentTerminalService {
     }
 
     protected attachOutputListener(entry: TrackedTerminal): void {
+        if (entry.outputStream) {
+            return;
+        }
         try {
             const stream = entry.process.createOutputStream();
+            if (!stream) {
+                return;
+            }
             entry.outputStream = stream;
             stream.on('data', (chunk: Buffer | string) => {
                 const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');

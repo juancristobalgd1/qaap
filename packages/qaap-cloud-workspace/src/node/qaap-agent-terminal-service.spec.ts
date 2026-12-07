@@ -169,4 +169,34 @@ describe('QaapAgentTerminalService', () => {
         expect((await service.list(caller('bob'))).terminals).to.deep.equal([]);
         expect(() => service.read(caller('bob'), { terminalId: 77 })).to.throw(/No integrated terminal/);
     });
+
+    it('attaches output after construction when ProcessManager.register runs before ringBuffer is assigned', async () => {
+        // Mirrors real Theia TerminalProcess constructor order: super() calls ProcessManager.register()
+        // before `this.ringBuffer` is assigned, so synchronous createOutputStream() throws once.
+        let ringBufferReady = false;
+        const backing = new PassThrough();
+        const delayedProc: QaapTrackableTerminalProcess = {
+            id: 91,
+            pid: 9091,
+            killed: false,
+            write: () => undefined,
+            kill: () => undefined,
+            createOutputStream: () => {
+                if (!ringBufferReady) {
+                    throw new TypeError('Cannot read properties of undefined (reading \'getStream\')');
+                }
+                return backing;
+            },
+            onExit: () => ({ dispose: () => undefined }),
+            onError: () => ({ dispose: () => undefined }),
+        };
+
+        service.trackProcess(delayedProc, 'alice', 91, { cwd: tmpDir, title: 'Real TerminalProcess' });
+        ringBufferReady = true;
+        await new Promise<void>(resolve => process.nextTick(resolve));
+
+        backing.write('vite v6.0.0 ready in 120ms\r\n');
+        const read = service.read(caller('alice'), { terminalId: 91 });
+        expect(read.lines).to.deep.equal(['vite v6.0.0 ready in 120ms']);
+    });
 });
