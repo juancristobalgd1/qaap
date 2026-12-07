@@ -25,6 +25,9 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
     useSuiteJSDOM();
 
     let originalFetch: typeof globalThis.fetch;
+    // Animation frames are stubbed with timers; any still pending when a test ends are cancelled, so a popover or
+    // bottom-sheet position callback can never run after the suite has torn its jsdom down ("window is not defined").
+    const pendingFrames = new Set<ReturnType<typeof setTimeout>>();
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
@@ -34,13 +37,30 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         if (!HTMLElement.prototype.scrollTo) {
             HTMLElement.prototype.scrollTo = () => undefined;
         }
-        const raf = (callback: FrameRequestCallback): number => setTimeout(() => callback(performance.now()), 0) as unknown as number;
+        const raf = (callback: FrameRequestCallback): number => {
+            const handle = setTimeout(() => {
+                pendingFrames.delete(handle);
+                callback(performance.now());
+            }, 0);
+            pendingFrames.add(handle);
+            return handle as unknown as number;
+        };
         window.requestAnimationFrame = raf;
-        window.cancelAnimationFrame = (handle: number): void => clearTimeout(handle);
+        window.cancelAnimationFrame = (handle: number): void => {
+            const timer = handle as unknown as ReturnType<typeof setTimeout>;
+            pendingFrames.delete(timer);
+            clearTimeout(timer);
+        };
     });
 
     afterEach(() => {
         globalThis.fetch = originalFetch;
+        for (const handle of pendingFrames) {
+            clearTimeout(handle);
+        }
+        pendingFrames.clear();
+        // Close any sheet a test left open, so its listeners stop scheduling new frames.
+        document.body.replaceChildren();
     });
 
     function project(id: string, name: string, isCurrent = false): MobileProjectEntry {
