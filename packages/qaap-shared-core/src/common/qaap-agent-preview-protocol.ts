@@ -880,9 +880,20 @@ export interface QaapAgentPreviewLiveCommandEvent {
     readonly timestamp: number;
 }
 
+export interface QaapAgentPreviewLiveTerminalOpenEvent {
+    readonly kind: 'terminal-open';
+    readonly conversationId: string;
+    readonly terminalId: number;
+    readonly title?: string;
+    readonly cwd?: string;
+    readonly operation: 'create' | 'write';
+    readonly timestamp: number;
+}
+
 export type QaapAgentPreviewLiveEvent =
     | QaapAgentPreviewLiveEnsureOpenEvent
-    | QaapAgentPreviewLiveCommandEvent;
+    | QaapAgentPreviewLiveCommandEvent
+    | QaapAgentPreviewLiveTerminalOpenEvent;
 
 export interface QaapAgentPreviewLiveResultPayload {
     readonly requestId: string;

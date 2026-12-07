@@ -245,4 +245,44 @@ describe('QaapWorkHubPreviewLiveClient', () => {
         expect(posted).to.deep.equal([{ requestId: 'req-other', handled: false }]);
         client.dispose();
     });
+
+    it('auto-opens the right-side Terminal tab and attaches the agent terminal on desktop terminal-open events', () => {
+        const attached: Array<{ terminalId: number; title?: string; cwd?: string }> = [];
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'messages',
+            openAndMountPreview: () => undefined,
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => undefined,
+            openAndAttachTerminal: (_target, terminalId, options) => {
+                attached.push({ terminalId, title: options?.title, cwd: options?.cwd });
+            },
+        };
+
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+        });
+        client.handleEvent({
+            kind: 'terminal-open',
+            conversationId: 'conv-1',
+            terminalId: 800272424,
+            title: 'workspace',
+            cwd: '/Users/jc/.qaap/worktree',
+            operation: 'create',
+            timestamp: Date.now(),
+        });
+        client.handleEvent({
+            kind: 'terminal-open',
+            conversationId: 'conv-other',
+            terminalId: 999,
+            operation: 'create',
+            timestamp: Date.now(),
+        });
+
+        expect(attached).to.deep.equal([
+            { terminalId: 800272424, title: 'workspace', cwd: '/Users/jc/.qaap/worktree' },
+        ]);
+        client.dispose();
+    });
 });

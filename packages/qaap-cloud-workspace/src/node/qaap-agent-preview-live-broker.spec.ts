@@ -219,4 +219,27 @@ describe('QaapAgentPreviewLiveBroker', () => {
         expect(outcome).to.equal(undefined);
         expect(broker.hasClients('alice')).to.equal(false);
     });
+
+    it('broadcasts terminal-open events only to the owning user', () => {
+        const alice = createFakeSseClient();
+        const bob = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+        broker.attachStream('bob', bob.req as unknown as Request, bob.res as unknown as Response);
+
+        const delivered = broker.notifyTerminalOpen('alice', {
+            conversationId: 'conv-1',
+            terminalId: 800272424,
+            title: 'dev-shell',
+            cwd: '/workspace/app',
+            operation: 'create',
+        });
+
+        expect(delivered).to.equal(1);
+        const aliceEvents = extractLiveEvents(alice.res.chunks);
+        expect(aliceEvents).to.have.lengthOf(1);
+        expect(aliceEvents[0].kind).to.equal('terminal-open');
+        expect(aliceEvents[0].terminalId).to.equal(800272424);
+        expect(aliceEvents[0].title).to.equal('dev-shell');
+        expect(extractLiveEvents(bob.res.chunks)).to.have.lengthOf(0);
+    });
 });

@@ -14,6 +14,7 @@ import {
     type QaapAgentPreviewLiveEnsureOpenEvent,
     type QaapAgentPreviewLiveEvent,
     type QaapAgentPreviewLiveResultPayload,
+    type QaapAgentPreviewLiveTerminalOpenEvent,
     type QaapAgentPreviewSnapshotResult,
     type QaapPreviewConsoleRequest,
     type QaapPreviewEvaluateRequest,
@@ -57,6 +58,12 @@ export interface QaapWorkHubPreviewLiveHost {
     stagePreviewReady(target: QaapWorkHubPreviewLiveTarget, url: string): void;
     /** Returns the currently mounted embedded preview chrome, if any. */
     getMountedPreviewChrome(): EmbeddedAgentPreviewChrome | undefined;
+    /** Opens the right-side Terminal tab and attaches/focuses an existing backend PTY by id. */
+    openAndAttachTerminal?(
+        target: QaapWorkHubPreviewLiveTarget,
+        terminalId: number,
+        options?: { readonly title?: string; readonly cwd?: string },
+    ): void | Promise<void>;
 }
 
 export interface QaapWorkHubPreviewLiveClientDeps {
@@ -205,6 +212,10 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             this.handleEnsureOpen(event);
             return;
         }
+        if (event.kind === 'terminal-open') {
+            this.handleTerminalOpen(event);
+            return;
+        }
         if (event.kind === 'command') {
             this.commandChain = this.commandChain
                 .then(() => this.handleCommand(event))
@@ -256,6 +267,27 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         } else {
             this.host.stagePreviewReady(target, fullUrl);
         }
+    }
+
+    protected handleTerminalOpen(event: QaapAgentPreviewLiveTerminalOpenEvent): void {
+        if (!this.host.openAndAttachTerminal) {
+            return;
+        }
+        const target = this.matchesTarget(event.conversationId);
+        if (!target) {
+            return;
+        }
+        const auxLayout = this.isAuxLayout();
+        const onTerminalTab = this.host.getActiveTab(target.project) === 'terminal';
+        if (!auxLayout && !onTerminalTab) {
+            return;
+        }
+        void Promise.resolve(
+            this.host.openAndAttachTerminal(target, event.terminalId, {
+                title: event.title,
+                cwd: event.cwd,
+            }),
+        ).catch(() => undefined);
     }
 
     protected async handleCommand(event: QaapAgentPreviewLiveCommandEvent): Promise<void> {

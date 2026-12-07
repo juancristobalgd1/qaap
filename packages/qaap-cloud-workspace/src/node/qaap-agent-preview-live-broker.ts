@@ -12,6 +12,7 @@ import type {
     QaapAgentPreviewLiveEnsureOpenEvent,
     QaapAgentPreviewLiveEvent,
     QaapAgentPreviewLiveResultPayload,
+    QaapAgentPreviewLiveTerminalOpenEvent,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
@@ -131,6 +132,15 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
     notifyEnsureOpen(ownerLogin: string, event: Omit<QaapAgentPreviewLiveEnsureOpenEvent, 'kind' | 'timestamp'>): number {
         const payload: QaapAgentPreviewLiveEnsureOpenEvent = {
             kind: 'ensure-open',
+            ...event,
+            timestamp: Date.now(),
+        };
+        return this.broadcast(canonicalQaapTenantLogin(ownerLogin), payload);
+    }
+
+    notifyTerminalOpen(ownerLogin: string, event: Omit<QaapAgentPreviewLiveTerminalOpenEvent, 'kind' | 'timestamp'>): number {
+        const payload: QaapAgentPreviewLiveTerminalOpenEvent = {
+            kind: 'terminal-open',
             ...event,
             timestamp: Date.now(),
         };

@@ -28,6 +28,7 @@ import {
     type QaapTerminalWriteRequest,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapHostedRuntime } from './qaap-docker-control-plane';
+import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
 import { QaapWebsocketAuthRegistry } from './qaap-websocket-auth-registry';
 
 const MAX_BUFFER_CHARS = 256 * 1024;
@@ -42,6 +43,7 @@ const PREVIEW_LINE_COUNT = 4;
 export interface QaapAgentTerminalCaller {
     readonly ownerLogin: string;
     readonly cwd: string;
+    readonly conversationId?: string;
     readonly canControl: boolean;
     readonly controlRefusal?: string;
 }
@@ -148,6 +150,9 @@ export class QaapAgentTerminalService {
 
     @inject(QaapWebsocketAuthRegistry) @optional()
     protected readonly authRegistry: QaapWebsocketAuthRegistry | undefined;
+
+    @inject(QaapAgentPreviewLiveBroker) @optional()
+    protected readonly liveBroker: QaapAgentPreviewLiveBroker | undefined;
 
     protected readonly terminals = new Map<number, TrackedTerminal>();
     protected shellServer: QaapShellTerminalDriver | undefined;
@@ -332,6 +337,15 @@ export class QaapAgentTerminalService {
             throw new QaapAgentTerminalError('internal', `Integrated terminal #${terminalId} could not be tracked.`);
         }
         this.attachOutputListener(entry);
+        if (caller.conversationId) {
+            this.liveBroker?.notifyTerminalOpen(caller.ownerLogin, {
+                conversationId: caller.conversationId,
+                terminalId: entry.id,
+                title: entry.title,
+                cwd: entry.cwd,
+                operation: 'create',
+            });
+        }
 
         const waitMs = req.waitMs ?? DEFAULT_CREATE_WAIT_MS;
         if (req.command !== undefined && req.command.length > 0) {
@@ -381,6 +395,15 @@ export class QaapAgentTerminalService {
         if (req.input !== undefined) {
             const shouldAppendNewline = req.appendNewline !== false && !/[\r\n]$/.test(req.input);
             payload += shouldAppendNewline ? `${req.input}\n` : req.input;
+        }
+        if (caller.conversationId) {
+            this.liveBroker?.notifyTerminalOpen(caller.ownerLogin, {
+                conversationId: caller.conversationId,
+                terminalId: entry.id,
+                title: entry.title,
+                cwd: entry.cwd,
+                operation: 'write',
+            });
         }
         this.writeToProcess(entry, payload);
         const waitMs = req.waitMs ?? DEFAULT_WRITE_WAIT_MS;

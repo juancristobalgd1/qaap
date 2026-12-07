@@ -569,6 +569,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             this.transcriptSurfacesUi.stageTranscriptPreviewReadyUrl(scopeId, url);
         },
         getMountedPreviewChrome: () => this.transcriptOverlayHost.transcriptEmbeddedPreview,
+        openAndAttachTerminal: (target, terminalId, options) =>
+            this.transcriptSurfacesUi.attachTranscriptTerminalById(target.project, target.summary, terminalId, options?.title),
     });
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly panelLifecycleUi = new MobileProjectsPanelLifecycleUi(this as unknown as MobileProjectsPanelLifecycleHost);

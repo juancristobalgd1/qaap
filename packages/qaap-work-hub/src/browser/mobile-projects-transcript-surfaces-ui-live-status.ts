@@ -268,6 +268,130 @@ export async function launchAgentTuiInTranscriptTerminalExtracted(ctx: MobilePro
     }
 }
 
+const inFlightTerminalAttaches = new WeakMap<object, Map<string, Promise<void>>>();
+
+/**
+ * Opens the Work Hub Terminal tab (right-side aux panel on desktop) and attaches or focuses an
+ * existing backend PTY by `terminalId` (e.g. opened by an agent via `terminal_open`).
+ */
+export async function attachTranscriptTerminalByIdExtracted(
+    ctx: MobileProjectsTranscriptSurfacesUiContext,
+    project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO,
+    terminalId: number,
+    titleLabel?: string,
+): Promise<void> {
+    if (!Number.isInteger(terminalId) || terminalId < 0) {
+        return;
+    }
+    const workspaceKey = ctx.resolveTranscriptWorkspaceKey(project, summary);
+    const dedupeKey = `${workspaceKey ?? project.id}:${terminalId}`;
+    let map = inFlightTerminalAttaches.get(ctx.host);
+    if (!map) {
+        map = new Map();
+        inFlightTerminalAttaches.set(ctx.host, map);
+    }
+    const existingAttach = map.get(dedupeKey);
+    if (existingAttach) {
+        return existingAttach;
+    }
+
+    const work = (async () => {
+        // Prevent selectTranscriptTab -> ensureTranscriptTerminalTab from spawning a stray empty shell
+        // when this workspace had no terminals yet; we will attach directly to `terminalId`.
+        let seededSuppress = false;
+        if (workspaceKey) {
+            let preState = ctx.host.transcriptTerminalSlidesByWorkspace.get(workspaceKey);
+            if (!preState) {
+                preState = { surfaces: [], activeIndex: 0, restorePending: true, suppressAutoCreate: true };
+                ctx.host.transcriptTerminalSlidesByWorkspace.set(workspaceKey, preState);
+                seededSuppress = true;
+            } else if (preState.surfaces.length === 0 && !preState.suppressAutoCreate) {
+                preState.suppressAutoCreate = true;
+                seededSuppress = true;
+            }
+        }
+
+        ctx.host.executionSurfaceTabsUi.selectTranscriptTab('terminal', project, summary);
+        await ctx.ensureTranscriptTerminalTab(project, summary);
+
+        const resolvedKey = ctx.resolveTranscriptWorkspaceKey(project, summary);
+        const cwd = ctx.resolveTranscriptProjectCwd(project, summary);
+        const services = ctx.host.createTranscriptTerminalViewServices?.();
+        const host = ctx.executionTerminalHost();
+        if (!resolvedKey || !cwd || !services || !host?.isConnected) {
+            return;
+        }
+        ctx.ensureTranscriptTerminalChrome(host, resolvedKey, cwd, services, project, summary);
+
+        let state = ctx.host.transcriptTerminalSlidesByWorkspace.get(resolvedKey);
+        if (!state) {
+            state = { surfaces: [], activeIndex: 0 };
+            ctx.host.transcriptTerminalSlidesByWorkspace.set(resolvedKey, state);
+        }
+
+        const existingIndex = state.surfaces.findIndex(
+            candidate => !candidate.terminal.isDisposed && candidate.terminal.terminalId === terminalId,
+        );
+        if (existingIndex >= 0) {
+            state.suppressAutoCreate = false;
+            state.activeIndex = existingIndex;
+            const surface = state.surfaces[existingIndex];
+            if (titleLabel?.trim()) {
+                try {
+                    surface.terminal.title.label = titleLabel.trim();
+                    surface.terminal.title.caption = titleLabel.trim();
+                } catch {
+                    // Best-effort title update.
+                }
+            }
+            void ctx.persistTranscriptTerminalWorkspace(resolvedKey);
+            ctx.renderTranscriptTerminalSlides(resolvedKey);
+            return;
+        }
+
+        try {
+            const staging = createTranscriptTerminalStagingHost();
+            const surface = await createTranscriptTerminalSurface(staging, cwd, services, {
+                terminalId,
+                ...(titleLabel?.trim() ? { titleLabel: titleLabel.trim() } : {}),
+            });
+            registerTranscriptTerminalContext(ctx, resolvedKey, cwd, services, project, summary, surface);
+            const latestState = ctx.host.transcriptTerminalSlidesByWorkspace.get(resolvedKey) ?? state;
+            latestState.suppressAutoCreate = false;
+            const duplicateIdx = latestState.surfaces.findIndex(
+                candidate => !candidate.terminal.isDisposed && candidate.terminal.terminalId === surface.terminal.terminalId,
+            );
+            if (duplicateIdx >= 0) {
+                surface.dispose.dispose();
+                latestState.activeIndex = duplicateIdx;
+            } else {
+                latestState.surfaces.push(surface);
+                latestState.activeIndex = latestState.surfaces.length - 1;
+            }
+            ctx.host.transcriptTerminalSlidesByWorkspace.set(resolvedKey, latestState);
+            void ctx.persistTranscriptTerminalWorkspace(resolvedKey);
+            if (ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) === 'terminal'
+                && ctx.resolveTranscriptWorkspaceKey(project, summary) === resolvedKey) {
+                ctx.renderTranscriptTerminalSlides(resolvedKey);
+            }
+        } catch (error) {
+            if (seededSuppress) {
+                const latestState = ctx.host.transcriptTerminalSlidesByWorkspace.get(resolvedKey);
+                if (latestState) {
+                    latestState.suppressAutoCreate = false;
+                }
+            }
+            console.warn('[qaap-mobile-shell] failed to attach agent terminal in Work Hub', { terminalId, error });
+        }
+    })().finally(() => {
+        map?.delete(dedupeKey);
+    });
+
+    map.set(dedupeKey, work);
+    return work;
+}
+
 export function renderTranscriptTerminalSlidesExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, workspaceKey: TranscriptWorkspaceSurfaceKey): void {
     const slider = ctx.host.transcriptTerminalSlider;
     const state = ctx.host.transcriptTerminalSlidesByWorkspace.get(workspaceKey);
