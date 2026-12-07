@@ -21,6 +21,13 @@ export interface TranscriptPreviewMonacoEditor {
     dispose(): void;
     readonly readOnly: boolean;
     readonly onDidChangeContent: Event<void>;
+    /**
+     * Search inside the file (the inline editor has no find widget of its own): highlights every match of `query`
+     * (plain text, case-insensitive) and returns how many there are. An empty query clears the highlights.
+     */
+    search?(query: string): number;
+    /** Selects and scrolls to match `index` of the last {@link search}, marking it as the current one. */
+    revealMatch?(index: number): void;
 }
 
 /**
@@ -61,7 +68,9 @@ export async function createTranscriptPreviewMonacoEditor(
     disposables.push(editor);
 
     const model = editor.document.textEditorModel;
-    if (options?.initialText !== undefined && model.getValue() !== options.initialText) {
+    // The model is shared with any IDE editor open on the same file: never overwrite its unsaved edits with the
+    // text read from disk (that also marked the shared document dirty for no reason).
+    if (options?.initialText !== undefined && !editor.document.dirty && model.getValue() !== options.initialText) {
         model.setValue(options.initialText);
     }
 
@@ -85,6 +94,16 @@ export async function createTranscriptPreviewMonacoEditor(
     // refreshes on the pane size instead.
     (editor as unknown as { autoresize(): void }).autoresize = layoutToHost;
 
+    // In-file search: Monaco's own find highlight classes, so matches look like the IDE's.
+    let matches: ReturnType<typeof model.findMatches> = [];
+    let matchDecorations: string[] = [];
+    const paintMatches = (current: number): void => {
+        matchDecorations = editor.getControl().deltaDecorations(matchDecorations, matches.map((match, index) => ({
+            range: match.range,
+            options: { description: 'qaap-files-preview-find', className: index === current ? 'currentFindMatch' : 'findMatch', stickiness: 1 },
+        })));
+    };
+
     if (options?.focus) {
         editor.focus();
     }
@@ -98,5 +117,20 @@ export async function createTranscriptPreviewMonacoEditor(
         save: () => editor.document.save(),
         dispose: () => disposables.dispose(),
         onDidChangeContent: onDidChangeContentEmitter.event,
+        search: query => {
+            matches = query ? model.findMatches(query, false, false, false, null, false, 5000) : [];
+            paintMatches(-1);
+            return matches.length;
+        },
+        revealMatch: index => {
+            const match = matches[index];
+            if (!match) {
+                return;
+            }
+            paintMatches(index);
+            const control = editor.getControl();
+            control.setSelection(match.range);
+            control.revealRangeInCenterIfOutsideViewport(match.range);
+        },
     };
 }
