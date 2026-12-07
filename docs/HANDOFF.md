@@ -15,7 +15,7 @@
 
 **Pendiente**
 - `desktop-v0.1.24` publicada (pre-release) con los 5 instaladores. GitHub canceló el arm64 y también su reintento en `macos-14` por falta de runners; el dmg arm64 salió con `scripts/qaap-desktop-build-mac-arm64-local.sh` (Node 24 de nvm). Ese día GitHub tampoco disparó los workflows por push (deploy y release): se lanzaron con `workflow_dispatch`. El borrador `desktop-v0.1.23` (sin arm64) quedó obsoleto.
-- Qaaq Repair: falta el App ID y el «listo» del usuario; luego copia del `.env`, variables `QAAP_SELF_REPAIR_*` y reinicio solo con el script seguro.
+- Qaaq Repair ACTIVO en producción (7 dic): App «Qaaq Tasks» (ID 6085503) con Issues write aceptado en la instalación (todos los repos); issues activadas en el repo público `qaap` por decisión del usuario y etiqueta `qaap-repair` creada; `/opt/qaap/.env` con `QAAP_SELF_REPAIR_*` (clave inline con `\n`; copia `.env.bak-self-repair-202612072145`); reinicio con `qaap-vps-safe-restart.sh`. Prueba desde el contenedor: issue #701 creada por `app/qaaq-tasks` y cerrada. Copia local de la clave en `~/.qaap/secrets/qaaq-tasks.private-key.pem` (0600). Staging sin configurar (opcional: `staging.extra.env`).
 - Las patas macOS del CI se cancelan sin arrancar por falta de runners (7 dic); Windows quedó en verde en #698.
 
 **Siguiente fase (punto 7, decidido por el usuario: después)**
