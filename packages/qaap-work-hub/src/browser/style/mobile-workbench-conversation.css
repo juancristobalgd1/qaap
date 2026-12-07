@@ -2663,11 +2663,27 @@ button.theia-mobile-transcript-team-row:focus-visible {
   font-size: 16px;
 }
 
-/* The tree toggle leads the header as a soft square tile (two-squares "files" glyph). */
+/* The tree toggle leads the header as a soft square tile (lucide stacked-folders glyph). */
 .theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle.theia-mobile-transcript-files-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 8px;
   background: color-mix(in srgb, var(--theia-foreground, #fff) 7%, transparent);
   color: var(--theia-foreground);
+}
+
+.theia-mobile-transcript-files-tree-toggle > svg {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .theia-mobile-transcript-files-tree-toggle > svg {
+    width: 18px;
+    height: 18px;
+  }
 }
 
 /* Align with `.qaap-agent-preview-toolbar-*` (mini-browser / agent preview chrome).

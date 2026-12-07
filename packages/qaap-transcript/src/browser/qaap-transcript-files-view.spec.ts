@@ -394,7 +394,7 @@ describe('qaap-transcript-files-view', () => {
 
             const treeToggle = host.querySelector('.theia-mobile-transcript-files-tree-toggle');
             expect(treeToggle).to.exist;
-            expect(treeToggle?.classList.contains('codicon-copy')).to.be.true;
+            expect(treeToggle?.querySelector('svg')).to.exist;
             expect(treeToggle?.getAttribute('aria-pressed')).to.equal('true');
             expect(treeToggle?.getAttribute('aria-label')).to.equal('Hide file tree');
 
@@ -404,7 +404,7 @@ describe('qaap-transcript-files-view', () => {
             expect(overflowMenu).to.exist;
             expect(overflowMenu?.textContent ?? '').to.not.include('Show file tree');
             expect(overflowMenu?.textContent ?? '').to.not.include('Hide file tree');
-            expect(overflowMenu?.querySelector('.codicon-copy')).to.be.null;
+            expect(overflowMenu?.querySelector('svg path[d^="M20 17a2"]')).to.be.null;
         });
 
         it('relocates more-actions button to an external Work Hub header host', () => {

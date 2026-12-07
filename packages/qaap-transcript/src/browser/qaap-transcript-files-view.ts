@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { createLucideFoldersIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { QAAP_COMPOSER_ATTACHMENTS_DIR } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import URI from '@theia/core/lib/common/uri';
@@ -476,7 +477,8 @@ export function mountTranscriptFilesView(
     editToggleBtn.disabled = true;
     const treeToggleBtn = document.createElement('button');
     treeToggleBtn.type = 'button';
-    treeToggleBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-tree-toggle codicon codicon-copy';
+    treeToggleBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-tree-toggle';
+    treeToggleBtn.append(createLucideFoldersIcon());
     treeToggleBtn.title = services.localize('qaap/mobileProjects/filesTreeShow', 'Show file tree');
     treeToggleBtn.setAttribute('aria-label', treeToggleBtn.title);
     treeToggleBtn.setAttribute('aria-pressed', 'true');
