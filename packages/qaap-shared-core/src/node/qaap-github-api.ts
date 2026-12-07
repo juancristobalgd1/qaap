@@ -5,9 +5,13 @@
 
 import {
     QaapAuthSessionUser,
+    type QaapGithubIssueComment,
+    type QaapGithubIssueSummary,
     type QaapGithubMergePullRequestResponse,
     type QaapGithubPullRequestCheck,
     type QaapGithubPullRequestFile,
+    type QaapGithubPullRequestLabel,
+    type QaapGithubPullRequestPerson,
     type QaapGithubPullRequestReview,
     type QaapGithubPullRequestTimelineEvent,
     type QaapGithubPullRequestLine,
@@ -78,10 +82,14 @@ interface GithubSearchIssueItem {
     title: string;
     body?: string | null;
     html_url: string;
+    created_at?: string;
     updated_at: string;
     state: 'open' | 'closed';
     draft?: boolean;
-    user?: { login?: string | null } | null;
+    comments?: number;
+    user?: { login?: string | null; avatar_url?: string | null } | null;
+    labels?: Array<{ name?: string | null; color?: string | null }> | null;
+    assignees?: Array<{ login?: string | null; avatar_url?: string | null }> | null;
     repository_url?: string;
     pull_request?: { merged_at?: string | null; html_url?: string } | null;
 }
@@ -483,6 +491,176 @@ export async function searchGithubPullRequests(
         pullRequests,
         totalCount: Math.min(GITHUB_SEARCH_RESULT_CAP, Math.max(0, body.total_count ?? 0)),
         incompleteResults: body.incomplete_results === true,
+    };
+}
+
+export interface GithubIssueSearchPage {
+    issues: QaapGithubIssueSummary[];
+    totalCount: number;
+    incompleteResults: boolean;
+}
+
+export interface GithubIssueSearchOptions {
+    readonly query: string;
+    readonly sort: 'updated' | 'created' | 'comments';
+    readonly order: 'asc' | 'desc';
+    readonly page: number;
+    readonly perPage: number;
+    readonly timeoutMs?: number;
+}
+
+function mapGithubIssueLabels(raw: GithubSearchIssueItem['labels']): QaapGithubPullRequestLabel[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const labels: QaapGithubPullRequestLabel[] = [];
+    for (const entry of raw) {
+        const name = entry?.name?.trim();
+        if (!name) {
+            continue;
+        }
+        const color = entry.color?.trim().replace(/^#/, '');
+        labels.push({
+            name,
+            color: color && /^[0-9a-fA-F]{6}$/.test(color) ? color : undefined,
+        });
+    }
+    return labels;
+}
+
+function mapGithubIssuePeople(raw: GithubSearchIssueItem['assignees']): QaapGithubPullRequestPerson[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const people: QaapGithubPullRequestPerson[] = [];
+    for (const entry of raw) {
+        const login = entry?.login?.trim();
+        if (!login) {
+            continue;
+        }
+        people.push({
+            login,
+            avatarUrl: entry.avatar_url?.trim() || undefined,
+        });
+    }
+    return people;
+}
+
+function mapGithubIssueSummary(owner: string, repo: string, item: GithubSearchIssueItem): QaapGithubIssueSummary {
+    return {
+        owner,
+        repo,
+        number: item.number,
+        title: item.title,
+        body: item.body ?? undefined,
+        state: item.state === 'closed' ? 'closed' : 'open',
+        author: item.user?.login?.trim() || 'unknown',
+        authorAvatarUrl: item.user?.avatar_url?.trim() || undefined,
+        labels: mapGithubIssueLabels(item.labels),
+        assignees: mapGithubIssuePeople(item.assignees),
+        comments: typeof item.comments === 'number' && Number.isFinite(item.comments) ? Math.max(0, item.comments) : 0,
+        htmlUrl: item.html_url,
+        createdAt: item.created_at || item.updated_at,
+        updatedAt: item.updated_at,
+    };
+}
+
+/**
+ * One page of `GET /search/issues` for non-PR GitHub issues. Pages beyond the 1000-result cap
+ * (422) return empty instead of failing.
+ */
+export async function searchGithubIssues(
+    accessToken: string,
+    options: GithubIssueSearchOptions,
+): Promise<GithubIssueSearchPage> {
+    const url = new URL(`${resolveGithubApiBaseUrl()}/search/issues`);
+    url.searchParams.set('q', options.query);
+    url.searchParams.set('sort', options.sort);
+    url.searchParams.set('order', options.order);
+    url.searchParams.set('per_page', String(options.perPage));
+    url.searchParams.set('page', String(options.page));
+    const response = await fetchGithubRepositoryRequest(
+        url.toString(),
+        { headers: githubHeaders(accessToken) },
+        options.timeoutMs ?? resolveGithubApiTimeoutMs(),
+    );
+    if (response.status === 422) {
+        return { issues: [], totalCount: 0, incompleteResults: false };
+    }
+    if (!response.ok) {
+        const rateLimited = isGithubRateLimitResponse(response);
+        throw new GithubApiError(
+            rateLimited ? 'GitHub search rate limit reached' : `GitHub issue search API failed (${response.status})`,
+            response.status,
+            rateLimited,
+        );
+    }
+    const body = await response.json() as GithubSearchIssuesResponse;
+    const issues: QaapGithubIssueSummary[] = [];
+    for (const item of body.items ?? []) {
+        const repository = parseGithubRepositoryApiUrl(item.repository_url);
+        if (!repository || item.pull_request) {
+            continue;
+        }
+        issues.push(mapGithubIssueSummary(repository.owner, repository.repo, item));
+    }
+    return {
+        issues,
+        totalCount: Math.min(GITHUB_SEARCH_RESULT_CAP, Math.max(0, body.total_count ?? 0)),
+        incompleteResults: body.incomplete_results === true,
+    };
+}
+
+/** Full issue detail and comments (`GET /repos/{owner}/{repo}/issues/{number}` + `/comments`). */
+export async function fetchGithubIssueDetail(
+    accessToken: string,
+    owner: string,
+    repo: string,
+    number: number,
+    timeoutMs = resolveGithubApiTimeoutMs(),
+): Promise<{ issue: QaapGithubIssueSummary; comments: QaapGithubIssueComment[] }> {
+    const baseUrl = `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}`;
+    const [issueResponse, commentsResponse] = await Promise.all([
+        fetchGithubRepositoryRequest(baseUrl, { headers: githubHeaders(accessToken) }, timeoutMs),
+        fetchGithubRepositoryRequest(`${baseUrl}/comments?per_page=100`, { headers: githubHeaders(accessToken) }, timeoutMs)
+            .catch(() => undefined),
+    ]);
+    if (!issueResponse.ok) {
+        throw new GithubApiError(
+            `GitHub issue API failed (${issueResponse.status})`,
+            issueResponse.status,
+            isGithubRateLimitResponse(issueResponse),
+        );
+    }
+    const rawIssue = await issueResponse.json() as GithubSearchIssueItem;
+    if (rawIssue.pull_request) {
+        throw new GithubApiError('Item is a pull request, not an issue', 404, false);
+    }
+    let comments: QaapGithubIssueComment[] = [];
+    if (commentsResponse?.ok) {
+        const rawComments = await commentsResponse.json() as Array<{
+            id?: number;
+            body?: string | null;
+            html_url?: string;
+            created_at?: string;
+            updated_at?: string;
+            user?: { login?: string | null; avatar_url?: string | null } | null;
+        }>;
+        if (Array.isArray(rawComments)) {
+            comments = rawComments.map(entry => ({
+                id: Number(entry.id ?? 0),
+                author: entry.user?.login?.trim() || 'unknown',
+                authorAvatarUrl: entry.user?.avatar_url?.trim() || undefined,
+                body: String(entry.body ?? ''),
+                createdAt: String(entry.created_at ?? ''),
+                updatedAt: String(entry.updated_at ?? entry.created_at ?? ''),
+                htmlUrl: entry.html_url || undefined,
+            }));
+        }
+    }
+    return {
+        issue: mapGithubIssueSummary(owner, repo, rawIssue),
+        comments,
     };
 }
 

@@ -45,6 +45,7 @@ import {
     QAAP_WORK_HUB_SEARCH_COMMAND,
     QAAP_WORK_HUB_SEARCH_CHATS_COMMAND,
     QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND,
+    QAAP_WORK_HUB_OPEN_ISSUES_COMMAND,
     QAAP_WORK_HUB_TOGGLE_SIDEBAR_COMMAND,
     QAAP_WORK_HUB_TOGGLE_VIEWS_PANEL_COMMAND,
     QAAP_WORK_HUB_NEW_TAB_COMMAND,
@@ -81,6 +82,15 @@ function registerWorkHubShortcutCommands(ctx: MobileOneColumnShellContributionCo
         category: 'Work Hub',
     }, {
         execute: () => ctx.projectsPanel?.openAutomationsPage(),
+        isEnabled: onWorkHub,
+        isVisible: onWorkHub,
+    });
+    registry.registerCommand({
+        id: QAAP_WORK_HUB_OPEN_ISSUES_COMMAND,
+        label: nls.localize('qaap/workHub/openIssues', 'Open issues'),
+        category: 'Work Hub',
+    }, {
+        execute: () => ctx.projectsPanel?.openIssuesPage(),
         isEnabled: onWorkHub,
         isVisible: onWorkHub,
     });

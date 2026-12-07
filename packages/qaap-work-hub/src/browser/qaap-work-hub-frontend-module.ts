@@ -41,6 +41,7 @@ import '../../src/browser/style/qaap-work-hub-aux-side-chat.css';
 import '../../src/browser/style/qaap-work-hub-mobile-aux-sheet.css';
 import '../../src/browser/style/qaap-work-hub-keybindings.css';
 import '../../src/browser/style/qaap-work-hub-automations.css';
+import '../../src/browser/style/qaap-work-hub-issues.css';
 import '../../src/browser/style/qaap-user-mcp.css';
 import '@theia/qaap-transcript/src/browser/style/qaap-transcript-lobehub.css';
 import '@theia/qaap-agents-ui/src/browser/style/qaap-agent-setup-animations.css';
