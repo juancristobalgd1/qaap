@@ -52,32 +52,63 @@ export function gitHunkChangeLines(hunk: Pick<QaapGitHunk, 'lines'>): string[] {
         .map(line => `${line.type === 'add' ? '+' : '-'}${line.text}`);
 }
 
+/** Every line of a hunk with its patch prefix (` ` context, `+`, `-`): disambiguates hunks with equal changes. */
+export function gitHunkPatchLines(hunk: Pick<QaapGitHunk, 'lines'>): string[] {
+    return hunk.lines.map(line => `${line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' '}${line.text}`);
+}
+
+interface ParsedPatchHunk {
+    readonly changes: string[];
+    readonly lines: string[];
+}
+
+/** Hunks of a one-file patch: changed lines and all lines (file headers sit before the first `@@`). */
+export function parseGitPatchHunks(diffText: string): ParsedPatchHunk[] {
+    const hunks: ParsedPatchHunk[] = [];
+    let current: ParsedPatchHunk | undefined;
+    for (const line of diffText.split('\n')) {
+        if (line.startsWith('@@')) {
+            current = { changes: [], lines: [] };
+            hunks.push(current);
+            continue;
+        }
+        if (!current) {
+            continue;
+        }
+        // Inside a hunk every `+` / `-` line is content, even `+++i;` or a deleted `---` separator.
+        if (line.startsWith('+') || line.startsWith('-')) {
+            current.changes.push(line);
+            current.lines.push(line);
+        } else if (line.startsWith(' ')) {
+            current.lines.push(line);
+        }
+    }
+    return hunks;
+}
+
+const sameLines = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((line, i) => line === b[i]);
+
 /**
  * Index of the hunk in `diffText` whose changed lines are exactly `changes` (see {@link gitHunkChangeLines}), or
  * `-1`. Hunk indexes differ between diffs (HEAD vs working tree in the review UI, index vs working tree for
- * `git apply`), so a hunk picked in the UI is located by content in the diff the action applies to.
+ * `git apply`), so a hunk picked in the UI is located by content in the diff the action applies to. When several
+ * hunks have the same changes, `patchLines` (with context, see {@link gitHunkPatchLines}) must single one out;
+ * an ambiguous match answers `-1` rather than touching another location.
  */
-export function findGitHunkIndexByChanges(diffText: string, changes: readonly string[]): number {
+export function findGitHunkIndexByChanges(diffText: string, changes: readonly string[], patchLines?: readonly string[]): number {
     if (changes.length === 0) {
         return -1;
     }
-    const lines = diffText.split('\n');
-    let index = -1;
-    let current: string[] | undefined;
-    const matches = (candidate: string[] | undefined): boolean =>
-        !!candidate && candidate.length === changes.length && candidate.every((line, i) => line === changes[i]);
-    for (const line of lines) {
-        if (line.startsWith('@@')) {
-            if (matches(current)) {
-                return index;
-            }
-            index++;
-            current = [];
-        } else if (current && (line.startsWith('+') || line.startsWith('-')) && !line.startsWith('+++') && !line.startsWith('---')) {
-            current.push(line);
-        }
+    const hunks = parseGitPatchHunks(diffText);
+    const candidates = hunks.map((hunk, index) => ({ hunk, index })).filter(({ hunk }) => sameLines(hunk.changes, changes));
+    if (candidates.length === 1) {
+        return candidates[0].index;
     }
-    return matches(current) ? index : -1;
+    if (candidates.length > 1 && patchLines) {
+        const exact = candidates.filter(({ hunk }) => sameLines(hunk.lines, patchLines));
+        return exact.length === 1 ? exact[0].index : -1;
+    }
+    return -1;
 }
 
 export function buildSingleHunkPatch(diffText: string, hunkIndex: number): string | undefined {

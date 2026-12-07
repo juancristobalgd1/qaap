@@ -11,8 +11,8 @@ import * as path from 'path';
 import { QaapGitReviewEndpoint, isQaapTaskWorktreePath } from './qaap-git-review-endpoint';
 
 class TestGitReviewEndpoint extends QaapGitReviewEndpoint {
-    applyHunk(root: string, file: string, index: number, mode: 'stage' | 'discard', changes?: string[]): Promise<boolean> {
-        return this.applyFileHunk(root, file, index, mode, changes);
+    applyHunk(root: string, file: string, index: number, mode: 'stage' | 'discard', changes?: string[], lines?: string[]): Promise<boolean> {
+        return this.applyFileHunk(root, file, index, mode, changes, lines);
     }
 }
 
@@ -73,6 +73,33 @@ describe('QaapGitReviewEndpoint.applyFileHunk (integration, real git)', () => {
         const onDisk = fs.readFileSync(path.join(repo, 'f.txt'), 'utf8');
         expect(onDisk).to.contain('ADDED-TOP');
         expect(onDisk).to.not.contain('ADDED-BOTTOM');
+    });
+
+    it('with two hunks adding the same line, rejects the one whose context matches (never the other)', async () => {
+        fs.writeFileSync(path.join(repo, 'f.txt'), base.replace('line2\n', 'line2\nSAME\n').replace('line11\n', 'line11\nSAME\n'));
+        // Changes alone are ambiguous: refused, nothing touched.
+        expect(await endpoint.applyHunk(repo, 'f.txt', 0, 'discard', ['+SAME'])).to.equal(false);
+        // With the bottom hunk's context it reverts exactly that one.
+        const bottom = [' line9', ' line10', ' line11', '+SAME', ' line12'];
+        expect(await endpoint.applyHunk(repo, 'f.txt', 0, 'discard', ['+SAME'], bottom)).to.equal(true);
+        const onDisk = fs.readFileSync(path.join(repo, 'f.txt'), 'utf8');
+        expect(onDisk).to.contain('line2\nSAME\n');
+        expect(onDisk).to.not.contain('line11\nSAME\n');
+    });
+
+    it('treats +++ / --- lines inside a hunk as content', async () => {
+        fs.writeFileSync(path.join(repo, 'f.txt'), base.replace('line6\n', 'line6\n++i;\n'));
+        expect(await endpoint.applyHunk(repo, 'f.txt', 0, 'discard', ['+++i;'])).to.equal(true);
+        expect(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8')).to.equal(base);
+    });
+
+    it('rejecting the whole-file hunk of a new untracked file removes the file (only on an exact match)', async () => {
+        fs.writeFileSync(path.join(repo, 'f.txt'), base);
+        fs.writeFileSync(path.join(repo, 'new.txt'), 'hello\nworld\n');
+        expect(await endpoint.applyHunk(repo, 'new.txt', 0, 'discard', ['+hello'])).to.equal(false);
+        expect(fs.existsSync(path.join(repo, 'new.txt'))).to.equal(true);
+        expect(await endpoint.applyHunk(repo, 'new.txt', 0, 'discard', ['+hello', '+world'])).to.equal(true);
+        expect(fs.existsSync(path.join(repo, 'new.txt'))).to.equal(false);
     });
 
     it('refuses a hunk whose changed lines are no longer in the file', async () => {

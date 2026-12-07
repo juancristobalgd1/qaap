@@ -14,6 +14,7 @@ import {
     QAAP_GIT_REVIEW_API_PATH,
     buildSingleHunkPatch,
     findGitHunkIndexByChanges,
+    parseGitPatchHunks,
     computePrReadiness,
     isBinaryGitPatch,
     parseUnifiedDiff,
@@ -1689,12 +1690,22 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** Stage or discard a single hunk by index, from the authoritative unstaged diff of the file. */
-    protected async applyFileHunk(root: string, file: string, hunkIndex: number, mode: 'stage' | 'discard', hunkChanges?: readonly string[]): Promise<boolean> {
+    protected async applyFileHunk(
+        root: string,
+        file: string,
+        hunkIndex: number,
+        mode: 'stage' | 'discard',
+        hunkChanges?: readonly string[],
+        hunkLines?: readonly string[],
+    ): Promise<boolean> {
         // Working-tree-vs-index diff for the file; -U3 keeps enough context for a clean apply.
         const diffText = await this.git(root, ['diff', ...PATCH_SAFETY_FLAGS, '-U3', '--', file]);
-        // A hunk identified by its changed lines (the chat's per-hunk review) is located in this diff by content:
-        // its index in the HEAD-vs-working-tree diff the UI showed can differ once something is staged.
-        const resolvedIndex = hunkChanges ? findGitHunkIndexByChanges(diffText, hunkChanges) : hunkIndex;
+        // A hunk identified by its content (the chat's per-hunk review) is located in this diff: its index in the
+        // HEAD-vs-working-tree diff the UI showed can differ once something is staged; ambiguous matches refuse.
+        const resolvedIndex = hunkChanges ? findGitHunkIndexByChanges(diffText, hunkChanges, hunkLines) : hunkIndex;
+        if (resolvedIndex < 0 && hunkChanges && mode === 'discard' && !diffText.trim()) {
+            return this.discardUntrackedFileHunk(root, file, hunkChanges);
+        }
         const patch = buildSingleHunkPatch(diffText, resolvedIndex);
         if (!patch) {
             return false;
@@ -1705,6 +1716,25 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             ? ['apply', '--cached', '--recount', '-']
             : ['apply', '--reverse', '--recount', '-'];
         await this.gitStdin(root, args, patch);
+        return true;
+    }
+
+    /**
+     * Rejecting the hunk of a new untracked file (shown against /dev/null: one hunk, the whole file) removes the file,
+     * but only when the request's changed lines are exactly that whole-file hunk. The turn's checkpoint keeps it
+     * recoverable (rewind).
+     */
+    protected async discardUntrackedFileHunk(root: string, file: string, hunkChanges: readonly string[]): Promise<boolean> {
+        const state = await this.readFileDiffState(root, file);
+        if (!state?.untracked) {
+            return false;
+        }
+        const hunks = parseGitPatchHunks(await this.computeFileDiff(root, file, state));
+        const changes = hunks.length === 1 ? hunks[0].changes : [];
+        if (changes.length === 0 || changes.length !== hunkChanges.length || !changes.every((line, i) => line === hunkChanges[i])) {
+            return false;
+        }
+        await this.git(root, ['clean', '-f', '-q', '--', file]);
         return true;
     }
 
@@ -1723,13 +1753,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
         const file = this.sanitizeRelativePath(req.body?.file);
         const hunkChanges = this.parseHunkChanges(req.body?.hunkChanges);
+        const hunkLines = hunkChanges ? this.parseHunkLines(req.body?.hunkLines) : undefined;
         const hunkIndex = hunkChanges ? 0 : Number(req.body?.hunkIndex);
         if (!file || !Number.isInteger(hunkIndex) || hunkIndex < 0) {
             res.status(400).json({ error: 'Missing or invalid "file"/"hunkIndex" in request body.' });
             return;
         }
         try {
-            const applied = await this.applyFileHunk(root, file, hunkIndex, mode, hunkChanges);
+            const applied = await this.applyFileHunk(root, file, hunkIndex, mode, hunkChanges, hunkLines);
             if (!applied) {
                 res.status(409).json({ error: 'Hunk no longer exists — the file changed. Refresh the diff.' });
                 return;
@@ -1746,6 +1777,17 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             return undefined;
         }
         if (!value.every(line => typeof line === 'string' && line.length <= 10_000 && (line.startsWith('+') || line.startsWith('-')))) {
+            return undefined;
+        }
+        return value as string[];
+    }
+
+    /** `hunkLines`: every line of the hunk with its ` `/`+`/`-` prefix (same bounds as `hunkChanges`), or `undefined`. */
+    protected parseHunkLines(value: unknown): string[] | undefined {
+        if (!Array.isArray(value) || value.length === 0 || value.length > 10_000) {
+            return undefined;
+        }
+        if (!value.every(line => typeof line === 'string' && line.length <= 10_000 && /^[ +-]/.test(line))) {
             return undefined;
         }
         return value as string[];

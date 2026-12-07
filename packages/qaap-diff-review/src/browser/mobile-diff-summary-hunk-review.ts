@@ -7,6 +7,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     QAAP_GIT_REVIEW_API_PATH,
     gitHunkChangeLines,
+    gitHunkPatchLines,
     type QaapGitFileDiffResponse,
     type QaapGitHunk,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
@@ -56,7 +57,7 @@ export function createMobileDiffHunkReviewHttpServices(root: string, fetchImpl: 
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ root, file, hunkChanges: gitHunkChangeLines(hunk) }),
+                body: JSON.stringify({ root, file, hunkChanges: gitHunkChangeLines(hunk), hunkLines: gitHunkPatchLines(hunk) }),
             });
             if (!response.ok) {
                 const body = await response.json().catch(() => undefined) as { error?: string } | undefined;
