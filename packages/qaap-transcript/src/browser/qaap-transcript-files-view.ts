@@ -140,6 +140,15 @@ export function clampTranscriptFilesTreeSize(
     return Math.min(maxSize, Math.max(minPx, startSize - delta));
 }
 
+/** Last path segment of the files root (the project folder), for the header breadcrumb. */
+export function transcriptFilesRootName(rootUri: string): string {
+    try {
+        return new URI(rootUri).path.base;
+    } catch {
+        return '';
+    }
+}
+
 export function isTranscriptFilesTreeStacked(position: TranscriptFilesTreePosition): boolean {
     return position === 'bottom';
 }
@@ -451,7 +460,10 @@ export function mountTranscriptFilesView(
     const fileBreadcrumbLabel = document.createElement('span');
     fileBreadcrumbLabel.className = 'theia-mobile-transcript-files-file-breadcrumb-label';
     fileBreadcrumbLabel.textContent = '';
-    fileBreadcrumb.append(fileBreadcrumbIcon, fileBreadcrumbLabel);
+    // `project › folder › ` before the file: the open file's full location, like an editor breadcrumb.
+    const fileBreadcrumbPath = document.createElement('span');
+    fileBreadcrumbPath.className = 'theia-mobile-transcript-files-file-breadcrumb-path';
+    fileBreadcrumb.append(fileBreadcrumbPath, fileBreadcrumbIcon, fileBreadcrumbLabel);
 
     const editToggleBtn = document.createElement('button');
     editToggleBtn.type = 'button';
@@ -692,6 +704,19 @@ export function mountTranscriptFilesView(
         fileBreadcrumbIcon.className = `theia-mobile-transcript-files-file-breadcrumb-icon ${iconClass}`;
         fileBreadcrumbLabel.textContent = entry.name;
         fileBreadcrumb.title = entry.relativePath;
+        const segments = [
+            transcriptFilesRootName(state.rootUri),
+            ...entry.relativePath.split('/').filter(Boolean).slice(0, -1),
+        ].filter(Boolean);
+        fileBreadcrumbPath.replaceChildren(...segments.flatMap(segment => {
+            const name = document.createElement('span');
+            name.className = 'theia-mobile-transcript-files-file-breadcrumb-segment';
+            name.textContent = segment;
+            const separator = document.createElement('span');
+            separator.className = 'theia-mobile-transcript-files-file-breadcrumb-separator codicon codicon-chevron-right';
+            separator.setAttribute('aria-hidden', 'true');
+            return [name, separator];
+        }));
     };
 
     const syncTreeLayout = (): void => {
@@ -1517,9 +1542,10 @@ export function mountTranscriptFilesView(
             const { stacked, startSize } = splitDragSession;
             const startCoord = stacked ? startClientY : startClientX;
             const layoutRect = layout.getBoundingClientRect();
+            // Bottom tree: dragging down shrinks it. Side tree (on the left): dragging right grows it.
             const delta = stacked
                 ? clientY - startCoord
-                : clientX - startCoord;
+                : startCoord - clientX;
             const nextSize = clampTranscriptFilesTreeSize(
                 startSize,
                 delta,

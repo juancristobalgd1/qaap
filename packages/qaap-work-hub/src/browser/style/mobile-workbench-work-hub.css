@@ -15007,9 +15007,21 @@ body.theia-mod-work-hub-settings-resizing * {
   padding-left: 0;
 }
 
-/* The tree toggle leads the header: give the file name a small gap after it. */
+/* The tree toggle leads the header, then a hairline divider, then the breadcrumb. */
 .theia-mobile-execution-surface-sidebar-preview-header > .theia-mobile-transcript-files-tree-toggle + .theia-mobile-transcript-files-file-breadcrumb {
-  padding-left: 4px;
+  position: relative;
+  margin-left: 6px;
+  padding-left: 12px;
+}
+
+.theia-mobile-execution-surface-sidebar-preview-header > .theia-mobile-transcript-files-tree-toggle + .theia-mobile-transcript-files-file-breadcrumb::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 18px;
+  border-left: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.28));
+  transform: translateY(-50%);
 }
 
 .theia-mobile-execution-surface-sidebar-header > .theia-mobile-transcript-files-changes-header {
