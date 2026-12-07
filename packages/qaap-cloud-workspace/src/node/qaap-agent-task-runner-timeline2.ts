@@ -32,6 +32,7 @@ import { QaapQaiqProviderKeyMissingError } from './qaap-qaiq-provider-preflight'
 import { QaapAgentSignInRequiredError } from './qaap-agent-sign-in-preflight';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { awaitQaapAgentTaskSpawnGate } from './qaap-agent-task-spawn-gate';
+import { replaceAgentTerminalToolsPromptBlockWithCli } from '../common/qaap-agent-default-workflow';
 import {
     appendQaapDelegationLaunchArgs,
     applyQaapAgyPreviewMcp,
@@ -44,6 +45,7 @@ import {
     applyQaapOpencodeDelegation,
     applyQaapPiDelegation,
     applyQaapPreviewCli,
+    applyQaapTerminalCli,
     buildQaapDelegationMcpConfig,
     currentQaapDelegationMcpConfigOptions,
     buildQaapAgentMcpGuidance,
@@ -797,6 +799,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         let spawnCommand = task.command;
         let delegation: QaapDelegationWiring | undefined;
         let previewCliStaged = false;
+        let terminalCliStaged = false;
         // ACP delegation (`acp-stdio`): the 0600 file the bridge reads its session/new MCP servers from.
         let acpMcpServersFile: string | undefined;
         // ACP mode of this harness (per-harness flag): the turn runs through the ACP bridge, which prints Claude stream-json.
@@ -962,6 +965,20 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     previewCliStaged = applyQaapPreviewCli(childEnv, task.id, previewCli, owner, ctx.agentSandboxFor?.(task.cwd)) !== undefined;
                 }
             }
+            // Stage the `qaaq-terminal` CLI fallback whenever this turn did not receive the `terminal` MCP toolset
+            // (non-MCP harnesses, hosted non-ACP Antigravity, or fallback after MCP config drop).
+            const stageTerminalCliFallback = (): void => {
+                if (terminalCliStaged || delegation?.toolsets?.includes('terminal')) {
+                    return;
+                }
+                const terminalCli = ctx.applyAgentTerminalCliEnv?.(childEnv!, task, { fallback: true });
+                if (terminalCli) {
+                    const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                    const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                    terminalCliStaged = applyQaapTerminalCli(childEnv!, task.id, terminalCli, owner, ctx.agentSandboxFor?.(task.cwd)) !== undefined;
+                }
+            };
+            stageTerminalCliFallback();
             // Stage the sealed `qaaq-git` CLI after delegation/preview placement so cleanup tracks all dirs under task.id.
             const gitCli = ctx.applyAgentGitCliEnv?.(childEnv, task);
             if (gitCli) {
@@ -1018,6 +1035,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     delegation = undefined;
                     delete childEnv[QAAP_AGENT_DELEGATION_URL_ENV];
                     delete childEnv[QAAP_AGENT_DELEGATION_TOKEN_ENV];
+                    stageTerminalCliFallback();
                 }
                 if (ctx.runsInTaskSandbox?.() === true) {
                     console.info('[qaap-codex] task sandbox container: Codex own sandbox off (container isolates)');
@@ -1101,15 +1119,16 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         }
         if (stdinPrompt !== undefined) {
             ctx.stdinPrompts.delete(task.id);
+            const promptText = terminalCliStaged ? replaceAgentTerminalToolsPromptBlockWithCli(stdinPrompt.text) : stdinPrompt.text;
             try {
                 if (stdinPrompt.mode === 'plain') {
                     // Codex reads the complete instruction from stdin when its prompt argument is `-`.
-                    child.stdin?.end(stdinPrompt.text);
+                    child.stdin?.end(promptText);
                 } else {
                     ctx.qaiqStdioTasks.add(task.id);
                     // stream-json input: the prompt travels over stdin, which stays open
                     // for control_responses until the end-of-turn `result` message.
-                    child.stdin?.write(buildQaiqStdioPromptLine(stdinPrompt.text));
+                    child.stdin?.write(buildQaiqStdioPromptLine(promptText));
                 }
             } catch (error) {
                 logStream.write(`\n[qaap] failed to write prompt to agent stdin: ${error instanceof Error ? error.message : String(error)}\n`);

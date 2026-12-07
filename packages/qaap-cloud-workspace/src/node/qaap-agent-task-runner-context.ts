@@ -425,6 +425,14 @@ export interface QaapAgentTaskRunnerContext {
         task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>,
         options?: { readonly fallback?: boolean },
     ): { readonly url: string; readonly token: string } | undefined;
+    /** Transport carrying integrated terminal tools (`mcp`, `cli`, or `none`). */
+    agentTerminalToolsTransport?(agentId: string): import('@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol').QaapAgentTerminalTransport;
+    /** Issues terminal-only credentials for harnesses using the `qaaq-terminal` CLI fallback. */
+    applyAgentTerminalCliEnv?(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>,
+        options?: { readonly fallback?: boolean },
+    ): { readonly url: string; readonly token: string } | undefined;
     /** Whether turns get the sealed `qaaq-git` CLI (adds `qaaq-git` guidance to the prompt). */
     agentGitCliAvailable?(): boolean;
     /** Issues sealed-git CLI credentials (`qaaq-git`) for non-read-only agent turns. */

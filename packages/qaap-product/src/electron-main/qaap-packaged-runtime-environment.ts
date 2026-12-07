@@ -26,6 +26,7 @@ export const QAAP_PACKAGED_PLUGINS_FOLDER = 'plugins';
  * - `QAAP_DESKTOP=1`: the local desktop runtime (GitHub device flow, harness launch overrides).
  * - `QAAP_SKIP_AUTH=1`: the same single-user local mode as the dev run; the backend listens on loopback only
  *   and accepts the app window's token cookie, so there is no sign-in gate.
+ * - `QAAP_AGENT_PREVIEW_TOOLS=1`: enables the interactive integrated-browser preview MCP/CLI tools for all harnesses.
  * - `THEIA_DEFAULT_PLUGINS=local-dir:<resources>/plugins`: the bundled extensions (the dev run passes
  *   `--plugins=local-dir:../../plugins`).
  * No secret is involved. Nothing is added to a development run.
@@ -41,6 +42,9 @@ export function resolveQaapPackagedRuntimeEnvironment(context: QaapPackagedRunti
     }
     if (!context.env.QAAP_SKIP_AUTH) {
         additions.QAAP_SKIP_AUTH = '1';
+    }
+    if (!context.env.QAAP_AGENT_PREVIEW_TOOLS) {
+        additions.QAAP_AGENT_PREVIEW_TOOLS = '1';
     }
     const pluginsDirectory = path.join(context.resourcesPath, QAAP_PACKAGED_PLUGINS_FOLDER);
     if (!context.env.THEIA_DEFAULT_PLUGINS && directoryExists(pluginsDirectory)) {

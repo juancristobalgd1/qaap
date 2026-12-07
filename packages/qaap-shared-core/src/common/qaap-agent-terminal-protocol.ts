@@ -16,6 +16,14 @@
 
 export const QAAP_AGENT_TERMINAL_API_PATH = '/qaap/api/agent-terminal';
 
+/** Env vars staged for the `qaaq-terminal` CLI fallback (non-MCP harnesses & hosted non-ACP Antigravity). */
+export const QAAP_TERMINAL_URL_ENV = 'QAAP_TERMINAL_URL';
+export const QAAP_TERMINAL_TOKEN_FILE_ENV = 'QAAP_TERMINAL_TOKEN_FILE';
+export const QAAP_TERMINAL_CLI_EXIT_OK = 0;
+export const QAAP_TERMINAL_CLI_EXIT_FAILED = 2;
+
+export type QaapAgentTerminalTransport = 'mcp' | 'cli' | 'none';
+
 export type QaapAgentTerminalOperation = 'list' | 'create' | 'write' | 'read' | 'close';
 
 export const QAAP_AGENT_TERMINAL_ROUTES: Readonly<Record<QaapAgentTerminalOperation, string>> = {

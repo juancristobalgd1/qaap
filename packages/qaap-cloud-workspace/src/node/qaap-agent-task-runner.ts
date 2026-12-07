@@ -59,6 +59,7 @@ import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-br
 import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import type { QaapAgentTerminalTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { QAAP_USER_MCP_AGENT_TOOLS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpAgentService, resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-service';
 import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
@@ -2786,26 +2787,70 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /**
+     * Transport carrying integrated terminal tools for `agentId` (`mcp`, `cli`, or `none` when the terminal bridge
+     * or token service is absent, or for the raw `shell` agent). Harnesses without an MCP transport (and hosted
+     * non-ACP Antigravity) get the `qaaq-terminal` CLI fallback so every harness can drive integrated terminals.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentTerminalToolsTransport(agentId: string): QaapAgentTerminalTransport {
+        if (!this.agentTerminalService || !this.toolGateTokens || !this.helperApiUrl) {
+            return 'none';
+        }
+        const normalized = agentId.trim().toLowerCase();
+        if (normalized === SHELL_AGENT_ID) {
+            return 'none';
+        }
+        const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+        const transport = capabilities.previewMcp ?? capabilities.delegateMcp ?? 'none';
+        if (transport === 'antigravity-mcp-config' && isQaapHostedEnvironment() && normalized !== 'gemini') {
+            return 'cli';
+        }
+        return QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport) ? 'mcp' : 'cli';
+    }
+
+    /**
      * Whether this turn gets the integrated terminal tools (`terminal_list`, `terminal_create`, `terminal_write`,
      * `terminal_read`, `terminal_close`) over MCP. Available whenever the backend has the terminal bridge service
      * wired and the harness supports an MCP transport; read-only turns can still list/read (the endpoint enforces
      * read-only restrictions on create/write/close).
      */
     protected wantsAgentTerminalTools(task: QaapAgentDelegationTaskFields): boolean {
-        if (!this.agentTerminalService || !this.toolGateTokens || !this.helperApiUrl) {
-            return false;
-        }
-        const agentId = this.resolveTaskAgentId(task as QaapAgentTask);
-        const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
-        const transport = capabilities.previewMcp ?? capabilities.delegateMcp ?? 'none';
-        if (!QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
-            return false;
-        }
-        if (transport === 'antigravity-mcp-config' && isQaapHostedEnvironment() && agentId.trim().toLowerCase() !== 'gemini') {
+        if (this.agentTerminalToolsTransport(this.resolveTaskAgentId(task as QaapAgentTask)) !== 'mcp') {
             return false;
         }
         const sandbox = this.agentSandboxFor(task.cwd);
         return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Issues a dedicated `terminal`-only task token for the `qaaq-terminal` CLI fallback (non-MCP harnesses,
+     * hosted non-ACP Antigravity, or fallback when MCP config staging did not carry `terminal`).
+     * Uses its own token slot (`issueAgentTerminal`) so it never revokes `qaaq-preview` or MCP delegation tokens.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentTerminalCliEnv(
+        env: NodeJS.ProcessEnv,
+        task: QaapAgentDelegationTaskFields,
+        options?: { readonly fallback?: boolean },
+    ): { readonly url: string; readonly token: string } | undefined {
+        if (!this.agentTerminalService || !this.toolGateTokens) {
+            return undefined;
+        }
+        const transport = this.agentTerminalToolsTransport(this.resolveTaskAgentId(task as QaapAgentTask));
+        if (transport === 'none' || (!options?.fallback && transport !== 'cli')) {
+            return undefined;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        if (sandbox && !sandbox.sharedRoot) {
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        if (!origin) {
+            return undefined;
+        }
+        const token = this.toolGateTokens.issueAgentTerminal(task.id, task.ownerLogin, task.cwd);
+        addAgentReachableNoProxy(env, origin);
+        return { url: origin, token };
     }
 
     /**
