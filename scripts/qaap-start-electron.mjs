@@ -47,6 +47,8 @@ const env = loadElectronDotEnv(path.resolve(process.cwd(), '.env'), { ...process
 env.QAAP_SKIP_AUTH = env.QAAP_SKIP_AUTH || '1';
 // The desktop runtime serves the GitHub device-flow routes and lets a GitHub session import repositories.
 env.QAAP_DESKTOP = '1';
+// Enable the interactive integrated-browser preview MCP/CLI tools by default in the desktop app.
+env.QAAP_AGENT_PREVIEW_TOOLS = env.QAAP_AGENT_PREVIEW_TOOLS || '1';
 // The web OAuth public URL (`.env` shares it with `start:browser`) names a fixed origin such as
 // http://localhost:3000. The desktop backend listens on a loopback port chosen at launch and signs in
 // with the device flow, so that origin is another server: every reader of the variable (preview URLs,
