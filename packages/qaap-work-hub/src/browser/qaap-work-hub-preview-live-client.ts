@@ -93,6 +93,8 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
     protected activityClearTimer: number | undefined;
     protected activeActivityChrome: EmbeddedAgentPreviewChrome | undefined;
     protected commandChain: Promise<void> = Promise.resolve();
+    /** Preview IDs whose state has already been mutated in a Web same-origin iframe session. */
+    protected readonly mutatedIframePreviewIds = new Set<string>();
 
     constructor(
         protected readonly host: QaapWorkHubPreviewLiveHost,
@@ -462,12 +464,17 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         if (!frame || frame.style.display === 'none') {
             return undefined;
         }
-        // Console history and PNG screenshots on Web iframes are handled by Playwright.
+        // Console history on Web iframes is handled by Playwright.
         if (event.operation === 'console') {
             return undefined;
         }
         const wantsScreenshot = Boolean((event.request as { screenshot?: boolean }).screenshot);
-        if (wantsScreenshot) {
+        const alreadyOwnsIframeSession = this.mutatedIframePreviewIds.has(event.previewId);
+        // Before any iframe state has diverged from a fresh page load, decline screenshot requests
+        // so Playwright can capture a real PNG cleanly. Once the Web iframe already owns mutated
+        // session state, keep subsequent commands in the SAME iframe session so a screenshot request
+        // never silently reads or acts on a disconnected unmutated Playwright browser.
+        if (wantsScreenshot && !alreadyOwnsIframeSession) {
             return undefined;
         }
         let win: (Window & { eval(code: string): unknown }) | undefined;
@@ -504,7 +511,19 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                     }
                 }
                 await this.sleep(Math.min(Math.max(0, req.waitMs ?? 350), 5000));
-                return { handled: true, ok: true, result: this.readSameOriginIframeSnapshot(frame, event.httpStatus) };
+                return {
+                    handled: true,
+                    ok: true,
+                    result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                };
+            }
+
+            // Wait for a freshly-mounted iframe to finish loading its real preview document
+            // before running snapshot, interact, or evaluate.
+            await this.ensureIframeLoaded(frame, baseUrl);
+            win = frame.contentWindow as (Window & { eval(code: string): unknown }) | undefined;
+            if (!win || !win.document) {
+                return undefined;
             }
 
             if (event.operation === 'snapshot') {
@@ -517,21 +536,63 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                     }
                 }
                 await this.sleep(Math.min(Math.max(0, req.waitMs ?? 150), 5000));
-                return { handled: true, ok: true, result: this.readSameOriginIframeSnapshot(frame, event.httpStatus) };
+                return {
+                    handled: true,
+                    ok: true,
+                    result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                };
             }
 
             if (event.operation === 'interact') {
                 const req = event.request as QaapPreviewInteractRequest;
                 if (req.action === 'wait') {
                     await this.sleep(Math.min(Math.max(0, req.waitMs ?? 500), 5000));
-                    return { handled: true, ok: true, result: this.readSameOriginIframeSnapshot(frame, event.httpStatus) };
+                    return {
+                        handled: true,
+                        ok: true,
+                        result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                    };
                 }
                 if (req.action === 'press') {
-                    const active = win.document.activeElement ?? win.document.body;
-                    active?.dispatchEvent(new KeyboardEvent('keydown', { key: req.key ?? 'Enter', bubbles: true }));
-                    active?.dispatchEvent(new KeyboardEvent('keyup', { key: req.key ?? 'Enter', bubbles: true }));
+                    const key = (req.key ?? 'Enter').trim();
+                    const supportsDomPress = key === 'Enter' || key === 'Escape' || key === ' ' || key === 'Space';
+                    if (!supportsDomPress) {
+                        // Browser-managed keys (Tab, shortcuts, etc.) cannot execute default actions via synthetic JS events.
+                        return alreadyOwnsIframeSession
+                            ? { handled: true, ok: false, error: `Key press "${key}" requires native browser input (Desktop app or headless session).` }
+                            : undefined;
+                    }
+                    if (req.selector || req.text) {
+                        const focusScript = buildQaapBrowserInteractScript({
+                            action: 'click',
+                            selector: req.selector,
+                            text: req.text,
+                            performClickInDom: true,
+                        });
+                        const prepared = await this.runIframeInteractWithAutoWait(frame, focusScript);
+                        if (!prepared?.ok) {
+                            return { handled: true, ok: false, error: prepared?.error ?? 'Target element not found for press.' };
+                        }
+                    }
+                    const active = (win.document.activeElement ?? win.document.body) as HTMLElement | null;
+                    const normalizedKey = key === 'Space' ? ' ' : key;
+                    const downEvent = new KeyboardEvent('keydown', { key: normalizedKey, bubbles: true, cancelable: true });
+                    const notPrevented = active ? active.dispatchEvent(downEvent) : true;
+                    if (notPrevented && active && normalizedKey === 'Enter') {
+                        if (active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement) {
+                            active.click();
+                        } else if (active instanceof HTMLInputElement && active.form) {
+                            if (typeof active.form.requestSubmit === 'function') {
+                                active.form.requestSubmit();
+                            } else {
+                                active.form.submit();
+                            }
+                        }
+                    }
+                    active?.dispatchEvent(new KeyboardEvent('keyup', { key: normalizedKey, bubbles: true }));
+                    this.mutatedIframePreviewIds.add(event.previewId);
                 } else {
-                    const prepared = win.eval(buildQaapBrowserInteractScript({
+                    const script = buildQaapBrowserInteractScript({
                         action: req.action,
                         selector: req.selector,
                         text: req.text,
@@ -540,13 +601,19 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                         y: req.y,
                         deltaY: req.deltaY,
                         performClickInDom: true,
-                    })) as QaapBrowserPreparedTarget;
+                    });
+                    const prepared = await this.runIframeInteractWithAutoWait(frame, script);
                     if (!prepared?.ok) {
                         return { handled: true, ok: false, error: prepared?.error ?? `Could not perform ${req.action}.` };
                     }
+                    this.mutatedIframePreviewIds.add(event.previewId);
                 }
                 await this.sleep(Math.min(Math.max(0, req.waitMs ?? 300), 5000));
-                return { handled: true, ok: true, result: this.readSameOriginIframeSnapshot(frame, event.httpStatus) };
+                return {
+                    handled: true,
+                    ok: true,
+                    result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                };
             }
 
             if (event.operation === 'evaluate') {
@@ -563,6 +630,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                 if (!outcome?.ok) {
                     return { handled: true, ok: false, error: outcome?.error ?? 'JavaScript evaluation failed.' };
                 }
+                this.mutatedIframePreviewIds.add(event.previewId);
                 const result: QaapAgentPreviewEvaluateResult = {
                     url: win.location.href,
                     value: outcome.value ?? undefined,
@@ -581,7 +649,11 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         }
     }
 
-    protected readSameOriginIframeSnapshot(frame: HTMLIFrameElement, httpStatus?: number): QaapAgentPreviewSnapshotResult {
+    protected readSameOriginIframeSnapshot(
+        frame: HTMLIFrameElement,
+        httpStatus?: number,
+        screenshotRequested?: boolean,
+    ): QaapAgentPreviewSnapshotResult {
         const win = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
         if (!win) {
             throw new Error('Preview iframe is no longer available.');
@@ -593,12 +665,52 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             ...(httpStatus !== undefined ? { httpStatus } : {}),
             ...(pageData?.title ? { title: pageData.title } : {}),
             readiness: 'render_ready',
-            summary: `Page rendered at ${currentUrl}.`,
+            summary: screenshotRequested
+                ? `Page rendered at ${currentUrl} (live web iframe DOM state; pixel screenshot requires Desktop app).`
+                : `Page rendered at ${currentUrl}.`,
             issues: [],
             text: boundQaapBrowserSnapshotText(pageData?.text ?? ''),
             ...(Array.isArray(pageData?.elements) && pageData.elements.length > 0 ? { elements: pageData.elements } : {}),
             note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
         };
+    }
+
+    protected async ensureIframeLoaded(frame: HTMLIFrameElement, expectedBaseUrl: string): Promise<void> {
+        const deadline = Date.now() + 8000;
+        while (!this.disposed && frame.isConnected && Date.now() < deadline) {
+            try {
+                const win = frame.contentWindow;
+                const href = win?.location?.href ?? '';
+                const readyState = win?.document?.readyState ?? '';
+                if (href && href !== 'about:blank' && this.matchesPreviewBase(href, expectedBaseUrl) && readyState !== 'loading') {
+                    return;
+                }
+            } catch {
+                return;
+            }
+            await this.sleep(60);
+        }
+    }
+
+    protected async runIframeInteractWithAutoWait(
+        frame: HTMLIFrameElement,
+        script: string,
+        maxWaitMs: number = 2400,
+    ): Promise<QaapBrowserPreparedTarget> {
+        const deadline = Date.now() + maxWaitMs;
+        let last: QaapBrowserPreparedTarget = { ok: false, error: 'Target element not found.' };
+        while (!this.disposed) {
+            const win = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
+            if (!win) {
+                return { ok: false, error: 'Preview iframe is no longer available.' };
+            }
+            last = win.eval(script) as QaapBrowserPreparedTarget;
+            if (last?.ok || Date.now() >= deadline) {
+                return last;
+            }
+            await this.sleep(120);
+        }
+        return last;
     }
 
     protected waitForIframeLoad(frame: HTMLIFrameElement, timeoutMs: number): Promise<void> {

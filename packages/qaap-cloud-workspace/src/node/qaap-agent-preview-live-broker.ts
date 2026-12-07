@@ -30,7 +30,10 @@ interface LiveStreamClient {
 interface PendingLiveCommand {
     readonly requestId: string;
     readonly ownerKey: string;
-    remainingClients: number;
+    readonly payload: QaapAgentPreviewLiveCommandEvent;
+    /** Ordered remaining candidate clients to try sequentially (only ONE client executes a command at a time). */
+    readonly queue: LiveStreamClient[];
+    activeClient?: LiveStreamClient;
     readonly timer: ReturnType<typeof setTimeout>;
     readonly resolve: (outcome: QaapAgentPreviewLiveCommandOutcome | undefined) => void;
 }
@@ -144,6 +147,12 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         if (!set || set.size === 0) {
             return Promise.resolve(undefined);
         }
+        // Prefer the most recently connected client first, and dispatch sequentially to ONE client
+        // at a time so two open windows on the same conversation never execute duplicate clicks.
+        const candidates = [...set].filter(client => !client.closed).reverse();
+        if (candidates.length === 0) {
+            return Promise.resolve(undefined);
+        }
         const requestId = crypto.randomUUID();
         const payload: QaapAgentPreviewLiveCommandEvent = {
             kind: 'command',
@@ -151,15 +160,12 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             ...command,
             timestamp: Date.now(),
         };
-        const delivered = this.broadcast(ownerKey, payload);
-        if (delivered <= 0) {
-            return Promise.resolve(undefined);
-        }
         return new Promise<QaapAgentPreviewLiveCommandOutcome | undefined>(resolve => {
             const entry: PendingLiveCommand = {
                 requestId,
                 ownerKey,
-                remainingClients: delivered,
+                payload,
+                queue: candidates,
                 timer: setTimeout(() => {
                     this.settlePending(entry, undefined);
                 }, Math.max(1000, timeoutMs)),
@@ -167,6 +173,7 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             };
             entry.timer.unref?.();
             this.pending.set(requestId, entry);
+            this.dispatchToNextClient(entry);
         });
     }
 
@@ -177,10 +184,8 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             return false;
         }
         if (!payload.handled) {
-            entry.remainingClients -= 1;
-            if (entry.remainingClients <= 0) {
-                this.settlePending(entry, undefined);
-            }
+            entry.activeClient = undefined;
+            this.dispatchToNextClient(entry);
             return true;
         }
         if (payload.ok) {
@@ -194,6 +199,27 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             });
         }
         return true;
+    }
+
+    protected dispatchToNextClient(entry: PendingLiveCommand): void {
+        if (this.pending.get(entry.requestId) !== entry) {
+            return;
+        }
+        const frame = `event: preview-live\ndata: ${JSON.stringify(entry.payload)}\n\n`;
+        while (entry.queue.length > 0) {
+            const next = entry.queue.shift()!;
+            if (next.closed) {
+                continue;
+            }
+            try {
+                next.res.write(frame);
+                entry.activeClient = next;
+                return;
+            } catch {
+                this.closeClient(next);
+            }
+        }
+        this.settlePending(entry, undefined);
     }
 
     protected broadcast(ownerKey: string, event: QaapAgentPreviewLiveEvent): number {
@@ -241,11 +267,12 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             set.delete(client);
             if (set.size === 0) {
                 this.clientsByOwner.delete(client.ownerKey);
-                for (const entry of [...this.pending.values()]) {
-                    if (entry.ownerKey === client.ownerKey) {
-                        this.settlePending(entry, undefined);
-                    }
-                }
+            }
+        }
+        for (const entry of [...this.pending.values()]) {
+            if (entry.ownerKey === client.ownerKey && entry.activeClient === client) {
+                entry.activeClient = undefined;
+                this.dispatchToNextClient(entry);
             }
         }
         try {

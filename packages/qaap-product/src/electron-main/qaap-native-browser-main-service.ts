@@ -755,7 +755,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                 } else if (request.action === 'hover' && prepared.cx !== undefined && prepared.cy !== undefined) {
                     wc.sendInputEvent({ type: 'mouseMove', x: Math.round(prepared.cx), y: Math.round(prepared.cy) });
                 } else if (request.action === 'type') {
-                    await wc.insertText(request.value ?? '');
+                    await wc.insertText(request.value ?? request.text ?? '');
                 }
             }
         }

@@ -524,6 +524,7 @@ export async function handleIdentityProbeExtracted(ctx: QaapDevPreviewEndpointCo
             previewUrl,
             previewId,
             projectId: record.projectId,
+            ...(record.conversationId ? { conversationId: record.conversationId } : {}),
             ...(isQaapProcessPreviewIdentity(record) ? {
                 workspaceId: record.workspaceId,
                 processId: record.processId,

@@ -305,16 +305,19 @@ export function buildQaapBrowserInteractScript(params: {
         }
 
         let target = null;
+        const textIsInputContent = p.action === 'fill' || p.action === 'type' || p.action === 'select';
         if (p.selector) {
             target = queryBySelector(p.selector);
-        } else if (p.text) {
+        } else if (p.text && !textIsInputContent) {
             target = queryByText(p.text);
         } else if (p.action === 'type') {
             target = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         }
 
         if (!target) {
-            const desc = p.selector ? 'selector "' + p.selector + '"' : p.text ? 'text "' + p.text + '"' : 'target';
+            const desc = p.selector ? 'selector "' + p.selector + '"'
+                : (p.text && !textIsInputContent) ? 'text "' + p.text + '"'
+                : 'target';
             return { ok: false, error: 'Could not find visible element matching ' + desc + '.' };
         }
 
@@ -327,7 +330,7 @@ export function buildQaapBrowserInteractScript(params: {
 
         if (p.action === 'fill') {
             if (target instanceof HTMLElement) target.focus();
-            const nextVal = String(p.value ?? '');
+            const nextVal = String(p.value ?? p.text ?? '');
             if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
                 const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
                 const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
@@ -353,7 +356,7 @@ export function buildQaapBrowserInteractScript(params: {
                 return { ok: false, error: 'Target element is not a <select> element.' };
             }
             target.focus();
-            const wanted = String(p.value ?? '');
+            const wanted = String(p.value ?? p.text ?? '');
             const option = Array.from(target.options).find(opt => opt.value === wanted || opt.text.trim() === wanted);
             if (!option) {
                 return { ok: false, error: 'Option "' + wanted + '" not found in <select>.' };
@@ -367,7 +370,7 @@ export function buildQaapBrowserInteractScript(params: {
         if (p.action === 'type') {
             if (target instanceof HTMLElement) target.focus();
             if (p.performClickInDom) {
-                const nextText = String(p.value ?? '');
+                const nextText = String(p.value ?? p.text ?? '');
                 if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
                     const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
                     const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;

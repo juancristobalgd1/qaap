@@ -609,8 +609,8 @@ export function parseQaapPreviewInteractRequest(body: unknown): QaapPreviewParse
     if (action === 'press' && !input.key) {
         return { ok: false, error: 'press requires key (for example "Enter" or "Escape").' };
     }
-    if (action === 'click' && !input.selector && (x.value === undefined || y.value === undefined)) {
-        return { ok: false, error: 'click requires selector or both x and y coordinates.' };
+    if (action === 'click' && !input.selector && !input.text && (x.value === undefined || y.value === undefined)) {
+        return { ok: false, error: 'click requires selector, text, or both x and y coordinates.' };
     }
     if (action === 'select' && (!input.selector || (input.value === undefined && input.text === undefined))) {
         return { ok: false, error: 'select requires selector and value (or text).' };

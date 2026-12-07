@@ -421,6 +421,8 @@ export class QaapPreviewPageInspector {
             case 'click':
                 if (request.selector) {
                     await page.locator(request.selector).first().click({ timeout });
+                } else if (request.text) {
+                    await page.getByText(request.text).first().click({ timeout });
                 } else if (request.x !== undefined && request.y !== undefined) {
                     await page.mouse.click(request.x, request.y);
                 }
@@ -447,6 +449,8 @@ export class QaapPreviewPageInspector {
             case 'hover':
                 if (request.selector) {
                     await page.locator(request.selector).first().hover({ timeout });
+                } else if (request.text) {
+                    await page.getByText(request.text).first().hover({ timeout });
                 } else if (request.x !== undefined && request.y !== undefined) {
                     await page.mouse.move(request.x, request.y);
                 }

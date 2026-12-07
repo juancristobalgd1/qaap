@@ -151,7 +151,7 @@ describe('QaapAgentPreviewLiveBroker', () => {
         });
     });
 
-    it('falls back immediately (undefined) when all connected clients decline handling', async () => {
+    it('dispatches each command to only one client at a time and advances to the next only on decline', async () => {
         const tab1 = createFakeSseClient();
         const tab2 = createFakeSseClient();
         broker.attachStream('alice', tab1.req as unknown as Request, tab1.res as unknown as Response);
@@ -161,16 +161,45 @@ describe('QaapAgentPreviewLiveBroker', () => {
             conversationId: 'conv-1',
             previewId: 'prev-1',
             previewPath: '/qaap-preview/prev-1/',
-            operation: 'snapshot',
-            request: { screenshot: true },
+            operation: 'interact',
+            request: { action: 'click', selector: '#delete' },
         }, 10_000);
 
-        const requestId = String(extractLiveEvents(tab1.res.chunks)[0].requestId);
-        broker.submitResult('alice', { requestId, handled: false });
-        broker.submitResult('alice', { requestId, handled: false });
+        // Newest client (tab2) receives the command first; tab1 must NOT receive it yet.
+        expect(extractLiveEvents(tab2.res.chunks)).to.have.lengthOf(1);
+        expect(extractLiveEvents(tab1.res.chunks)).to.have.lengthOf(0);
+        const requestId = String(extractLiveEvents(tab2.res.chunks)[0].requestId);
 
+        // Once tab2 declines, tab1 receives the command.
+        broker.submitResult('alice', { requestId, handled: false });
+        expect(extractLiveEvents(tab1.res.chunks)).to.have.lengthOf(1);
+
+        // Once tab1 also declines, the broker falls back immediately to undefined.
+        broker.submitResult('alice', { requestId, handled: false });
         const outcome = await promise;
         expect(outcome).to.equal(undefined);
+    });
+
+    it('never delivers a command to a second tab when the first tab handles it', async () => {
+        const tab1 = createFakeSseClient();
+        const tab2 = createFakeSseClient();
+        broker.attachStream('alice', tab1.req as unknown as Request, tab1.res as unknown as Response);
+        broker.attachStream('alice', tab2.req as unknown as Request, tab2.res as unknown as Response);
+
+        const promise = broker.dispatchCommand('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'interact',
+            request: { action: 'click', selector: '#submit' },
+        }, 10_000);
+
+        const requestId = String(extractLiveEvents(tab2.res.chunks)[0].requestId);
+        broker.submitResult('alice', { requestId, handled: true, ok: true, result: { clicked: true } });
+
+        const outcome = await promise;
+        expect(outcome).to.deep.equal({ ok: true, result: { clicked: true } });
+        expect(extractLiveEvents(tab1.res.chunks)).to.have.lengthOf(0);
     });
 
     it('resolves pending commands to undefined if the last connected client disconnects', async () => {

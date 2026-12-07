@@ -675,8 +675,10 @@ export function mountEmbeddedAgentPreviewChrome(
 
     // Parent workbench under chrome before mounting annotate toolbar — otherwise
     // ensureAnnotateToolbar cannot resolve `.qaap-agent-preview-embedded-toolbar`.
-    // Order: Back, Forward, URL field, live agent badge, version label, Edit, Overflow.
-    toolbar.append(backBtn, forwardBtn, urlField, agentActivityBadge, versionLabel, workbench);
+    // Order: Back, Forward, URL field, version label, Edit, Overflow.
+    // The live agent activity badge is attached lazily only while an agent controls the browser
+    // so the idle toolbar DOM stays 1:1 with the toolbar skeleton.
+    toolbar.append(backBtn, forwardBtn, urlField, versionLabel, workbench);
     root.append(toolbar, body);
 
     if (surfaceHandle) {
@@ -1184,8 +1186,12 @@ export function mountEmbeddedAgentPreviewChrome(
             if (!trimmed) {
                 agentActivityBadge.hidden = true;
                 agentActivityText.textContent = '';
+                agentActivityBadge.remove();
                 toolbar.classList.remove('qaap-mod-agent-controlling');
                 return;
+            }
+            if (agentActivityBadge.parentElement !== toolbar) {
+                toolbar.insertBefore(agentActivityBadge, versionLabel);
             }
             agentActivityText.textContent = trimmed;
             agentActivityBadge.title = trimmed;
