@@ -11,6 +11,7 @@ import * as path from 'path';
 import type { QaapConversationCheckpoint } from '../common/qaap-agent-conversation';
 import {
     computeRewindPreview,
+    applyRewindRestore,
     planRewindRestore,
     QaapRewindConfirmationRequiredError,
     snapshotRewindWorkingTree,
@@ -120,6 +121,23 @@ describe('qaap-agent-conversation-rewind-preview-git', function (): void {
         expect(fs.readFileSync(path.join(cwd, 'user.txt'), 'utf8')).to.equal('one\n');
         expect(fs.readFileSync(path.join(cwd, 'keep.txt'), 'utf8')).to.equal('base\n');
         expect((await computeRewindPreview(git, conv, target)).preview.files).to.deep.equal([]);
+    });
+
+    it('a full restore (no selective options) removes the files the agent created after the checkpoint', async () => {
+        const target = await checkpoint('turn1');
+        write('agent.txt', 'one\ntwo\n');
+        write('src/new-module.ts', 'export const x = 1;\n');
+        const turn2 = await checkpoint('turn2');
+        write('notes.txt', 'the user\'s own untracked file\n');
+        const conv = { id: 'c', cwd, checkpoints: [target, turn2] };
+
+        // What the store's full restore does (captureUndoAndRestore without options).
+        const computation = await computeRewindPreview(git, conv, target);
+        await applyRewindRestore(git, target.commit, computation.files, computation.untracked);
+
+        expect(fs.readFileSync(path.join(cwd, 'agent.txt'), 'utf8')).to.equal('one\n');
+        expect(fs.existsSync(path.join(cwd, 'src/new-module.ts')), 'agent-created file removed').to.equal(false);
+        expect(fs.readFileSync(path.join(cwd, 'notes.txt'), 'utf8'), 'unrelated user file kept').to.equal('the user\'s own untracked file\n');
     });
 
     it('reports no restore when there is no checkpoint', async () => {
