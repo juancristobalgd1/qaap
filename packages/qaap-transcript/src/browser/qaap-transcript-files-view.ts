@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { createLucideFoldersIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { QAAP_COMPOSER_ATTACHMENTS_DIR } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import URI from '@theia/core/lib/common/uri';
@@ -138,6 +140,24 @@ export function clampTranscriptFilesTreeSize(
 ): number {
     const maxSize = Math.max(minPx, layoutSize * maxRatio);
     return Math.min(maxSize, Math.max(minPx, startSize - delta));
+}
+
+/** Platform path of a `file:` resource (what "Copy path" puts on the clipboard). */
+export function transcriptFileAbsolutePath(resourcePath: string): string {
+    try {
+        return new URI(resourcePath).path.fsPath();
+    } catch {
+        return resourcePath;
+    }
+}
+
+/** Last path segment of the files root (the project folder), for the header breadcrumb. */
+export function transcriptFilesRootName(rootUri: string): string {
+    try {
+        return new URI(rootUri).path.base;
+    } catch {
+        return '';
+    }
 }
 
 export function isTranscriptFilesTreeStacked(position: TranscriptFilesTreePosition): boolean {
@@ -359,6 +379,8 @@ export function mountTranscriptFilesView(
         expanded: new Set<string>([rootUri]),
         selected: undefined as TranscriptFileTreeEntry | undefined,
         filter: '',
+        /** Tree shows only files git reports as changed (and the folders that hold them). */
+        changedOnly: false,
         childrenByPath: new Map<string, readonly TranscriptFileTreeEntry[]>(),
         loadingPaths: new Set<string>(),
         failedPaths: new Set<string>(),
@@ -451,7 +473,10 @@ export function mountTranscriptFilesView(
     const fileBreadcrumbLabel = document.createElement('span');
     fileBreadcrumbLabel.className = 'theia-mobile-transcript-files-file-breadcrumb-label';
     fileBreadcrumbLabel.textContent = '';
-    fileBreadcrumb.append(fileBreadcrumbIcon, fileBreadcrumbLabel);
+    // `project › folder › ` before the file: the open file's full location, like an editor breadcrumb.
+    const fileBreadcrumbPath = document.createElement('span');
+    fileBreadcrumbPath.className = 'theia-mobile-transcript-files-file-breadcrumb-path';
+    fileBreadcrumb.append(fileBreadcrumbPath, fileBreadcrumbIcon, fileBreadcrumbLabel);
 
     const editToggleBtn = document.createElement('button');
     editToggleBtn.type = 'button';
@@ -462,7 +487,8 @@ export function mountTranscriptFilesView(
     editToggleBtn.disabled = true;
     const treeToggleBtn = document.createElement('button');
     treeToggleBtn.type = 'button';
-    treeToggleBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-tree-toggle codicon codicon-list-tree';
+    treeToggleBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-tree-toggle';
+    treeToggleBtn.append(createLucideFoldersIcon());
     treeToggleBtn.title = services.localize('qaap/mobileProjects/filesTreeShow', 'Show file tree');
     treeToggleBtn.setAttribute('aria-label', treeToggleBtn.title);
     treeToggleBtn.setAttribute('aria-pressed', 'true');
@@ -542,7 +568,27 @@ export function mountTranscriptFilesView(
     }
     const treeScroll = document.createElement('div');
     treeScroll.className = 'theia-mobile-transcript-files-tree-scroll';
-    treePane.append(treeToolbar, treeScroll);
+
+    // `project            [changed only] [refresh]` under the filter.
+    const treeHeader = document.createElement('div');
+    treeHeader.className = 'theia-mobile-transcript-files-tree-header';
+    const treeHeaderName = document.createElement('span');
+    treeHeaderName.className = 'theia-mobile-transcript-files-tree-header-name';
+    treeHeaderName.textContent = transcriptFilesRootName(rootUri);
+    treeHeaderName.title = treeHeaderName.textContent;
+    const changedOnlyBtn = document.createElement('button');
+    changedOnlyBtn.type = 'button';
+    changedOnlyBtn.className = 'theia-mobile-transcript-files-tree-header-action theia-mobile-transcript-files-changed-only codicon codicon-git-commit';
+    changedOnlyBtn.setAttribute('aria-pressed', 'false');
+    // Without SCM decorations there is nothing to tell changed files apart: no toggle.
+    changedOnlyBtn.hidden = !services.getFileDecoration;
+    const refreshTreeBtn = document.createElement('button');
+    refreshTreeBtn.type = 'button';
+    refreshTreeBtn.className = 'theia-mobile-transcript-files-tree-header-action theia-mobile-transcript-files-tree-refresh codicon codicon-refresh';
+    refreshTreeBtn.title = services.localize('qaap/mobileProjects/filesRefresh', 'Refresh');
+    refreshTreeBtn.setAttribute('aria-label', refreshTreeBtn.title);
+    treeHeader.append(treeHeaderName, changedOnlyBtn, refreshTreeBtn);
+    treePane.append(treeToolbar, treeHeader, treeScroll);
 
     const splitHandle = document.createElement('div');
     splitHandle.className = 'theia-mobile-transcript-files-split-handle';
@@ -692,6 +738,19 @@ export function mountTranscriptFilesView(
         fileBreadcrumbIcon.className = `theia-mobile-transcript-files-file-breadcrumb-icon ${iconClass}`;
         fileBreadcrumbLabel.textContent = entry.name;
         fileBreadcrumb.title = entry.relativePath;
+        const segments = [
+            transcriptFilesRootName(state.rootUri),
+            ...entry.relativePath.split('/').filter(Boolean).slice(0, -1),
+        ].filter(Boolean);
+        fileBreadcrumbPath.replaceChildren(...segments.flatMap(segment => {
+            const name = document.createElement('span');
+            name.className = 'theia-mobile-transcript-files-file-breadcrumb-segment';
+            name.textContent = segment;
+            const separator = document.createElement('span');
+            separator.className = 'theia-mobile-transcript-files-file-breadcrumb-separator codicon codicon-chevron-right';
+            separator.setAttribute('aria-hidden', 'true');
+            return [name, separator];
+        }));
     };
 
     const syncTreeLayout = (): void => {
@@ -849,9 +908,149 @@ export function mountTranscriptFilesView(
         detachNewMenuListeners();
     };
 
+    // Right-click (or long-press on touch) the header breadcrumb: copy the open file's path.
+    const pathMenu = document.createElement('div');
+    pathMenu.className = 'theia-mobile-transcript-files-menu theia-mobile-transcript-files-path-menu';
+    pathMenu.setAttribute('role', 'menu');
+    pathMenu.hidden = true;
+    const createPathMenuItem = (iconClass: string, label: string, resolveText: () => string | undefined): HTMLButtonElement => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'theia-mobile-transcript-files-menu-item';
+        item.setAttribute('role', 'menuitem');
+        const icon = document.createElement('span');
+        icon.className = `codicon ${iconClass}`;
+        icon.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        text.textContent = label;
+        item.append(icon, text);
+        item.addEventListener('click', () => {
+            const value = resolveText();
+            closePathMenu();
+            if (value) {
+                void copyTranscriptFilePath(value);
+            }
+        });
+        return item;
+    };
+    pathMenu.append(
+        createPathMenuItem(
+            'codicon-copy',
+            services.localize('qaap/mobileProjects/filesCopyPath', 'Copy path'),
+            () => state.selected && transcriptFileAbsolutePath(state.selected.resourcePath),
+        ),
+        createPathMenuItem(
+            'codicon-file-symlink-file',
+            services.localize('qaap/mobileProjects/filesCopyRelativePath', 'Copy relative path'),
+            () => state.selected?.relativePath,
+        ),
+    );
+    const copyTranscriptFilePath = async (value: string): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(value);
+            MobileSnackbar.show(services.localize('qaap/mobileProjects/filesPathCopied', 'Path copied'), { kind: 'success', duration: 1400 });
+        } catch {
+            MobileSnackbar.show(services.localize('qaap/mobileProjects/filesPathCopyFailed', 'Could not copy the path'), { kind: 'warning', duration: 2000 });
+        }
+    };
+    let pathMenuOpen = false;
+    const onPathMenuOutside = (event: Event): void => {
+        if (event.target instanceof Node && pathMenu.contains(event.target)) {
+            return;
+        }
+        closePathMenu();
+    };
+    const onPathMenuKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === 'Escape') {
+            closePathMenu();
+        }
+    };
+    const closePathMenu = (): void => {
+        if (!pathMenuOpen) {
+            return;
+        }
+        pathMenuOpen = false;
+        pathMenu.hidden = true;
+        pathMenu.remove();
+        document.removeEventListener('pointerdown', onPathMenuOutside, true);
+        document.removeEventListener('keydown', onPathMenuKeyDown);
+    };
+    const openPathMenu = (clientX: number, clientY: number): void => {
+        if (!state.selected) {
+            return;
+        }
+        closeMoreMenu();
+        closeNewMenu();
+        resolveMenuPortal().appendChild(pathMenu);
+        pathMenu.hidden = false;
+        scheduleMenuPosition(() => {
+            const margin = 8;
+            const width = Math.max(pathMenu.offsetWidth, 200);
+            const left = Math.max(margin, Math.min(clientX, window.innerWidth - width - margin));
+            let top = clientY + 4;
+            if (top > window.innerHeight - pathMenu.offsetHeight - margin) {
+                top = Math.max(margin, clientY - pathMenu.offsetHeight - 4);
+            }
+            pathMenu.style.left = `${left}px`;
+            pathMenu.style.top = `${top}px`;
+        });
+        if (!pathMenuOpen) {
+            pathMenuOpen = true;
+            document.addEventListener('pointerdown', onPathMenuOutside, true);
+            document.addEventListener('keydown', onPathMenuKeyDown);
+        }
+    };
+    const onBreadcrumbContextMenu = (event: MouseEvent): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPathMenu(event.clientX, event.clientY);
+    };
+    fileBreadcrumb.addEventListener('contextmenu', onBreadcrumbContextMenu);
+    disposables.push(Disposable.create(() => fileBreadcrumb.removeEventListener('contextmenu', onBreadcrumbContextMenu)));
+    // Touch long-press (iOS Safari fires no contextmenu): open after 500 ms unless the finger moved or lifted.
+    let breadcrumbPressTimer: number | undefined;
+    let breadcrumbPressStart: { x: number; y: number } | undefined;
+    const cancelBreadcrumbPress = (): void => {
+        if (breadcrumbPressTimer !== undefined) {
+            window.clearTimeout(breadcrumbPressTimer);
+            breadcrumbPressTimer = undefined;
+        }
+        breadcrumbPressStart = undefined;
+    };
+    const onBreadcrumbPointerDown = (event: PointerEvent): void => {
+        if (event.pointerType === 'mouse') {
+            return;
+        }
+        cancelBreadcrumbPress();
+        const start = { x: event.clientX, y: event.clientY };
+        breadcrumbPressStart = start;
+        breadcrumbPressTimer = window.setTimeout(() => {
+            breadcrumbPressTimer = undefined;
+            openPathMenu(start.x, start.y);
+        }, 500);
+    };
+    const onBreadcrumbPointerMove = (event: PointerEvent): void => {
+        if (breadcrumbPressStart && Math.hypot(event.clientX - breadcrumbPressStart.x, event.clientY - breadcrumbPressStart.y) > 10) {
+            cancelBreadcrumbPress();
+        }
+    };
+    fileBreadcrumb.addEventListener('pointerdown', onBreadcrumbPointerDown);
+    fileBreadcrumb.addEventListener('pointermove', onBreadcrumbPointerMove);
+    fileBreadcrumb.addEventListener('pointerup', cancelBreadcrumbPress);
+    fileBreadcrumb.addEventListener('pointercancel', cancelBreadcrumbPress);
+    disposables.push(Disposable.create(() => {
+        cancelBreadcrumbPress();
+        closePathMenu();
+        fileBreadcrumb.removeEventListener('pointerdown', onBreadcrumbPointerDown);
+        fileBreadcrumb.removeEventListener('pointermove', onBreadcrumbPointerMove);
+        fileBreadcrumb.removeEventListener('pointerup', cancelBreadcrumbPress);
+        fileBreadcrumb.removeEventListener('pointercancel', cancelBreadcrumbPress);
+    }));
+
     const closeAllMenus = (): void => {
         closeMoreMenu();
         closeNewMenu();
+        closePathMenu();
     };
 
     const onMoreMenuOutside = (event: Event): void => {
@@ -1266,12 +1465,21 @@ export function mountTranscriptFilesView(
         readonly depth: number;
     }
 
+    /** Git marks it (files: a status letter; folders: the bubbled colour of a changed child). */
+    const isChangedEntry = (entry: TranscriptFileTreeEntry): boolean => {
+        const decoration = services.getFileDecoration?.(entry.resourcePath, entry.isDirectory);
+        return !!decoration && !!(decoration.letter || decoration.color);
+    };
+
     const collectVisibleRows = async (): Promise<TreeRow[]> => {
         if (state.filter.trim()) {
             const all: TranscriptFileTreeEntry[] = [];
             const walk = async (resourcePath: string): Promise<void> => {
                 const children = await ensureChildren(resourcePath);
                 for (const child of children) {
+                    if (state.changedOnly && !isChangedEntry(child)) {
+                        continue;
+                    }
                     if (child.isDirectory) {
                         if (shouldSkipTranscriptFilesDirectory(child.name)) {
                             continue;
@@ -1296,8 +1504,12 @@ export function mountTranscriptFilesView(
                 if (child.isDirectory && shouldSkipTranscriptFilesDirectory(child.name)) {
                     continue;
                 }
+                if (state.changedOnly && !isChangedEntry(child)) {
+                    continue;
+                }
                 rows.push({ entry: child, depth });
-                if (child.isDirectory && state.expanded.has(child.resourcePath)) {
+                // Changed-only opens every changed folder, so each changed file is visible at once.
+                if (child.isDirectory && (state.changedOnly || state.expanded.has(child.resourcePath))) {
                     await walk(child.resourcePath, depth + 1);
                 }
             }
@@ -1394,6 +1606,8 @@ export function mountTranscriptFilesView(
                 empty.className = 'theia-mobile-transcript-files-tree-empty';
                 empty.textContent = state.filter.trim()
                     ? services.localize('qaap/mobileProjects/filesNoMatches', 'No matching files.')
+                    : state.changedOnly && state.childrenByPath.has(state.rootUri)
+                        ? services.localize('qaap/mobileProjects/filesNoChanges', 'No changed files.')
                     : !state.childrenByPath.has(state.rootUri)
                         ? services.localize('qaap/mobileProjects/filesLoadingTree', 'Loading files…')
                     : state.failedPaths.has(state.rootUri)
@@ -1423,6 +1637,30 @@ export function mountTranscriptFilesView(
     };
     filterInput.addEventListener('input', onFilterInput);
     disposables.push(Disposable.create(() => filterInput.removeEventListener('input', onFilterInput)));
+
+    const syncChangedOnlyButton = (): void => {
+        changedOnlyBtn.classList.toggle('theia-mod-active', state.changedOnly);
+        changedOnlyBtn.setAttribute('aria-pressed', String(state.changedOnly));
+        changedOnlyBtn.title = state.changedOnly
+            ? services.localize('qaap/mobileProjects/filesShowAll', 'Show all files')
+            : services.localize('qaap/mobileProjects/filesShowChangedOnly', 'Show changed files only');
+        changedOnlyBtn.setAttribute('aria-label', changedOnlyBtn.title);
+    };
+    syncChangedOnlyButton();
+    const onChangedOnlyClick = (): void => {
+        state.changedOnly = !state.changedOnly;
+        syncChangedOnlyButton();
+        void renderTree();
+    };
+    changedOnlyBtn.addEventListener('click', onChangedOnlyClick);
+    disposables.push(Disposable.create(() => changedOnlyBtn.removeEventListener('click', onChangedOnlyClick)));
+    const onRefreshTreeClick = (): void => {
+        state.childrenByPath.clear();
+        state.failedPaths.clear();
+        void renderTree();
+    };
+    refreshTreeBtn.addEventListener('click', onRefreshTreeClick);
+    disposables.push(Disposable.create(() => refreshTreeBtn.removeEventListener('click', onRefreshTreeClick)));
 
     const resolveNewItemParentPath = (): string | undefined => {
         if (state.selected) {
@@ -1517,9 +1755,10 @@ export function mountTranscriptFilesView(
             const { stacked, startSize } = splitDragSession;
             const startCoord = stacked ? startClientY : startClientX;
             const layoutRect = layout.getBoundingClientRect();
+            // Bottom tree: dragging down shrinks it. Side tree (on the left): dragging right grows it.
             const delta = stacked
                 ? clientY - startCoord
-                : clientX - startCoord;
+                : startCoord - clientX;
             const nextSize = clampTranscriptFilesTreeSize(
                 startSize,
                 delta,

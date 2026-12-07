@@ -121,11 +121,12 @@ describe('qaap-transcript-files-view', () => {
         window.localStorage.removeItem('qaap.transcriptFiles.treePosition.narrow');
     });
 
-    it('keeps the Files layout contract in CSS: side grid tracks, side/bottom tree borders', () => {
+    it('keeps the Files layout contract in CSS: side tree on the left, side/bottom tree borders', () => {
         const cssPath = path.join(__dirname, '..', '..', '..', 'qaap-work-hub', 'src', 'browser', 'style', 'mobile-workbench-conversation.css');
         const css = fs.readFileSync(cssPath, 'utf8');
-        expect(css).to.include('minmax(0, 1fr) 5px minmax(120px');
-        expect(css).to.match(/\.theia-mobile-transcript-files-layout\.theia-mod-tree-side\s*>\s*\.theia-mobile-transcript-files-tree\s*\{\s*border-left:/);
+        // tree | handle | preview: the side tree opens on the left of the preview.
+        expect(css).to.include('minmax(120px, var(--qaap-files-tree-width, 38%)) 5px minmax(0, 1fr)');
+        expect(css).to.match(/\.theia-mobile-transcript-files-layout\.theia-mod-tree-side\s*>\s*\.theia-mobile-transcript-files-tree\s*\{\s*order:\s*-2;\s*border-right:/);
         expect(css).to.match(/\.theia-mobile-transcript-files-layout\.theia-mod-tree-bottom\s*>\s*\.theia-mobile-transcript-files-tree\s*\{\s*border-top:/);
     });
 
@@ -307,6 +308,119 @@ describe('qaap-transcript-files-view', () => {
             expect(host.querySelector('.theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-more')).to.exist;
         });
 
+        it('shows the open file\'s full location in the header breadcrumb: project › folders › file', async () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const mount = mountTranscriptFilesView(host, '/repo', createServices());
+            try {
+                await mount.revealFilePath?.('legacy-mvp/app.html');
+                const segments = [...host.querySelectorAll('.theia-mobile-transcript-files-file-breadcrumb-segment')]
+                    .map(segment => segment.textContent);
+                expect(segments).to.deep.equal(['repo', 'legacy-mvp']);
+                expect(host.querySelectorAll('.theia-mobile-transcript-files-file-breadcrumb-separator')).to.have.lengthOf(2);
+                expect(host.querySelector('.theia-mobile-transcript-files-file-breadcrumb-label')?.textContent).to.equal('app.html');
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
+        it('right-clicking the header breadcrumb offers Copy path / Copy relative path for the open file', async () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const copied: string[] = [];
+            const clipboard = { writeText: async (value: string) => { copied.push(value); } };
+            for (const nav of new Set([window.navigator, (globalThis as { navigator?: Navigator }).navigator])) {
+                if (nav) {
+                    Object.defineProperty(nav, 'clipboard', { configurable: true, value: clipboard });
+                }
+            }
+            const mount = mountTranscriptFilesView(host, '/repo', createServices());
+            try {
+                await mount.revealFilePath?.('legacy-mvp/app.html');
+                const crumb = host.querySelector<HTMLElement>('.theia-mobile-transcript-files-file-breadcrumb')!;
+                crumb.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 20 }));
+                const menu = document.querySelector<HTMLElement>('.theia-mobile-transcript-files-path-menu');
+                expect(menu?.hidden).to.equal(false);
+                const items = [...menu!.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-files-menu-item')];
+                expect(items.map(item => item.textContent)).to.deep.equal(['Copy path', 'Copy relative path']);
+
+                items[1].click();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(copied).to.deep.equal(['legacy-mvp/app.html']);
+                expect(menu!.isConnected).to.equal(false);
+
+                crumb.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+                document.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-files-path-menu .theia-mobile-transcript-files-menu-item')[0].click();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(copied[1]).to.equal('/repo/legacy-mvp/app.html');
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
+        it('toggles the tree between all files and only the files git marks as changed', async () => {
+            const tree: Record<string, Array<{ name: string; isDirectory: boolean }>> = {
+                'file:///repo': [
+                    { name: 'src', isDirectory: true },
+                    { name: 'docs', isDirectory: true },
+                    { name: 'README.md', isDirectory: false },
+                ],
+                'file:///repo/src': [
+                    { name: 'a.ts', isDirectory: false },
+                    { name: 'b.ts', isDirectory: false },
+                ],
+                'file:///repo/docs': [{ name: 'guide.md', isDirectory: false }],
+            };
+            const host = document.createElement('div');
+            document.body.append(host);
+            const mount = mountTranscriptFilesView(host, '/repo', {
+                ...createServices(),
+                listDirectory: async resourcePath => (tree[resourcePath] ?? []).map(child => ({
+                    name: child.name,
+                    resourcePath: `${resourcePath}/${child.name}`,
+                    relativePath: child.name,
+                    isDirectory: child.isDirectory,
+                })),
+                getFileDecoration: resourcePath => resourcePath === 'file:///repo/src/a.ts'
+                    ? { letter: 'M', color: 'orange' }
+                    : resourcePath === 'file:///repo/src' ? { color: 'orange' } : undefined,
+            });
+            const labels = (): string[] => [...host.querySelectorAll('.theia-mobile-transcript-files-label')].map(label => label.textContent ?? '');
+            const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
+            try {
+                await settle();
+                expect(labels()).to.include.members(['src', 'docs', 'README.md']);
+                expect(host.querySelector('.theia-mobile-transcript-files-tree-header-name')?.textContent).to.equal('repo');
+
+                const toggle = host.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-changed-only')!;
+                expect(toggle.hidden).to.equal(false);
+                toggle.click();
+                await settle();
+                // Only the changed file, inside its folder, opened automatically.
+                expect(labels()).to.deep.equal(['src', 'a.ts']);
+                expect(toggle.getAttribute('aria-pressed')).to.equal('true');
+
+                toggle.click();
+                await settle();
+                expect(labels()).to.include.members(['src', 'docs', 'README.md']);
+                expect(labels()).to.not.include('a.ts');
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
+        it('hides the changed-only toggle when there is no SCM decoration source', () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const mount = mountTranscriptFilesView(host, '/repo', createServices());
+            try {
+                expect(host.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-changed-only')?.hidden).to.equal(true);
+                expect(host.querySelector('.theia-mobile-transcript-files-tree-refresh')).to.exist;
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
         it('exposes file tree toggle in the preview header, not overflow menu', () => {
             const host = document.createElement('div');
             document.body.append(host);
@@ -314,7 +428,7 @@ describe('qaap-transcript-files-view', () => {
 
             const treeToggle = host.querySelector('.theia-mobile-transcript-files-tree-toggle');
             expect(treeToggle).to.exist;
-            expect(treeToggle?.classList.contains('codicon-list-tree')).to.be.true;
+            expect(treeToggle?.querySelector('svg')).to.exist;
             expect(treeToggle?.getAttribute('aria-pressed')).to.equal('true');
             expect(treeToggle?.getAttribute('aria-label')).to.equal('Hide file tree');
 
@@ -324,7 +438,7 @@ describe('qaap-transcript-files-view', () => {
             expect(overflowMenu).to.exist;
             expect(overflowMenu?.textContent ?? '').to.not.include('Show file tree');
             expect(overflowMenu?.textContent ?? '').to.not.include('Hide file tree');
-            expect(overflowMenu?.querySelector('.codicon-list-tree')).to.be.null;
+            expect(overflowMenu?.querySelector('svg path[d^="M20 17a2"]')).to.be.null;
         });
 
         it('relocates more-actions button to an external Work Hub header host', () => {
