@@ -36,7 +36,7 @@ describe('qaap-visual-verification', () => {
         const markdown = buildQaapVisualVerificationFailureMarkdown('spawn error: spawn pnpm ENOENT', false);
         expect(markdown).to.contain('Screenshot unavailable');
         expect(markdown).to.contain('spawn pnpm ENOENT');
-        expect(markdown).to.contain('not the project files: no code change is needed');
+        expect(markdown).to.contain('a problem on Qaap\'s side, not in the project: it has been reported as a Qaap repair');
         expect(markdown).to.not.contain(QAAP_VISUAL_REPAIR_REQUIRED_MARKER);
     });
 

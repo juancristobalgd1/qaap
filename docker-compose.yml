@@ -126,6 +126,12 @@ services:
       # PR autofix (doc/qaap-pr-autofix.md): failed CI and reviews on a task pull request wake its agent, up
       # to a cap of attempts. Off by default; passed on to tenant backends (turning it off recreates them).
       QAAP_PR_AUTOFIX: ${QAAP_PR_AUTOFIX:-0}
+      # Qaap repair (doc/qaap-self-repair.md): failures on Qaap's side become issues in Qaap's own repository.
+      # Control plane only (tenant backends just queue reports); unset QAAP_SELF_REPAIR_REPO keeps it off.
+      QAAP_SELF_REPAIR_REPO: ${QAAP_SELF_REPAIR_REPO:-}
+      QAAP_SELF_REPAIR_GITHUB_APP_ID: ${QAAP_SELF_REPAIR_GITHUB_APP_ID:-}
+      QAAP_SELF_REPAIR_GITHUB_APP_PRIVATE_KEY: ${QAAP_SELF_REPAIR_GITHUB_APP_PRIVATE_KEY:-}
+      QAAP_SELF_REPAIR_GITHUB_TOKEN: ${QAAP_SELF_REPAIR_GITHUB_TOKEN:-}
       QAAP_PR_AUTOFIX_MAX_ATTEMPTS: ${QAAP_PR_AUTOFIX_MAX_ATTEMPTS:-}
       QAAP_PR_AUTOFIX_MAX_ACTIVE: ${QAAP_PR_AUTOFIX_MAX_ACTIVE:-}
       QAAP_PR_AUTOFIX_SETTLE_MS: ${QAAP_PR_AUTOFIX_SETTLE_MS:-}

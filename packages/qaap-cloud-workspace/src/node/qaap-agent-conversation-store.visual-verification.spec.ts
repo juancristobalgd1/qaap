@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
 import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -256,19 +257,36 @@ describe('QaapAgentConversationStore visual verification', () => {
         expect(store.createdTasks).to.have.length(2);
     });
 
-    it('records preview launch failures without spawning code repair tasks', async () => {
+    it('records preview launch failures without spawning code repair tasks, as one Qaap repair report', async () => {
+        const outbox = new QaapSelfRepairOutbox();
+        Object.assign(store, { selfRepairOutbox: outbox });
         const failed = await store.recordVisualVerificationFailure(
             'conversation-1',
-            'The dev server did not become ready: spawn error: spawn pnpm ENOENT',
+            'The dev server did not become ready: spawn error: spawn pnpm ENOENT in /workspace/repos/users/alice/o/r',
             'agent-1',
             false,
         );
         const content = failed?.messages.find(message => message.id === 'agent-1')?.content ?? '';
         expect(content).to.contain('[QAAP visual verification]');
         expect(content).to.contain('Screenshot unavailable');
+        expect(content).to.contain('reported as a Qaap repair');
         expect(content).to.not.contain('[QAAP repair required]');
         expect(failed?.messages.at(-1)?.visualRepairAttempt).to.equal(undefined);
         expect(store.createdTasks).to.have.length(0);
+        // A second report for the same, already settled reply is not a new occurrence.
+        await store.recordVisualVerificationFailure('conversation-1', 'Again.', 'agent-1', false);
+        const reports = outbox.drain();
+        expect(reports).to.have.length(1);
+        // Only the fixed category leaves the backend, never the message (it named the project's path).
+        expect(reports[0]).to.include({ kind: 'visual-capture', category: 'dev-server-not-ready' });
+        expect(JSON.stringify(reports[0])).to.not.contain('alice');
+    });
+
+    it('does not report a project-side failure (the repair loop handles it)', async () => {
+        const outbox = new QaapSelfRepairOutbox();
+        Object.assign(store, { selfRepairOutbox: outbox });
+        await store.recordVisualVerificationFailure('conversation-1', 'The page threw: ReferenceError: x is not defined', 'agent-1');
+        expect(outbox.size()).to.equal(0);
     });
 
     it('attaches a walked flow with one image per captured route', async () => {

@@ -39,7 +39,7 @@ import {
     isQaapAgentPreviewToolsEnabled,
     QAAP_AGENT_PREVIEW_TOOLS_ENV,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
-import { QAAP_TENANT_PUSH_OUTBOX_PATH, QAAP_TENANT_RUNTIME_API_PATH, type QaapTenantBackendUpdateStatus } from '../common/qaap-cloud-api-types';
+import { QAAP_TENANT_PUSH_OUTBOX_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH, type QaapTenantBackendUpdateStatus } from '../common/qaap-cloud-api-types';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
@@ -2289,6 +2289,15 @@ export class QaapDockerOrchestrator {
         }
         const target = this.getTenantBackendTarget(ownerLogin) ?? await this.inspectRunningTenantBackendTarget(ownerLogin);
         return target ? this.fetchSignedTenantJson(target, QAAP_TENANT_PUSH_OUTBOX_PATH, timeoutMs) : undefined;
+    }
+
+    /** Drains the tenant backend's "Qaap repair" outbox (same signed probe as the push outbox); `undefined` when unreachable. */
+    async fetchTenantSelfRepairOutbox(ownerLogin: string, timeoutMs: number): Promise<unknown> {
+        if (!this.isBackendPerTenantEnabled() || !ownerLogin.trim()) {
+            return undefined;
+        }
+        const target = this.getTenantBackendTarget(ownerLogin) ?? await this.inspectRunningTenantBackendTarget(ownerLogin);
+        return target ? this.fetchSignedTenantJson(target, QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH, timeoutMs) : undefined;
     }
 
     /** GET a tenant runtime path with the tenant-scoped signed probe; `undefined` on any failure or non-200. */

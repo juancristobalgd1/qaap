@@ -133,6 +133,10 @@ import { QaapWebPushService } from './qaap-web-push-service';
 import { QaapPushOutbox } from './qaap-push-outbox';
 import { QaapPushOutboxEndpoint } from './qaap-push-outbox-endpoint';
 import { QaapPushDrainer } from './qaap-push-drainer';
+import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
+import { QaapSelfRepairOutboxEndpoint } from './qaap-self-repair-outbox-endpoint';
+import { QaapSelfRepairReporter } from './qaap-self-repair-reporter';
+import { QaapSelfRepairDrainer } from './qaap-self-repair-drainer';
 import { QaapWorkHubRoutineEndpoint } from './qaap-work-hub-routine-endpoint';
 import { QaapAgentAutomationsEndpoint } from './qaap-agent-automations-endpoint';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
@@ -358,6 +362,14 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapPushOutboxEndpoint);
     bind(QaapPushDrainer).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapPushDrainer);
+    // "Qaap repair": failures on Qaap's side are queued here and filed as issues in Qaap's repository by the drainer,
+    // which runs only where the GitHub credentials live (control plane or a single backend; QAAP_SELF_REPAIR_REPO).
+    bind(QaapSelfRepairOutbox).toSelf().inSingletonScope();
+    bind(QaapSelfRepairOutboxEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapSelfRepairOutboxEndpoint);
+    bind(QaapSelfRepairReporter).toSelf().inSingletonScope();
+    bind(QaapSelfRepairDrainer).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapSelfRepairDrainer);
     bind(QaapPreviewShareStore).toSelf().inSingletonScope();
     bind(QaapDevcontainerResolver).toSelf().inSingletonScope();
     bind(QaapTaskSandboxService).toSelf().inSingletonScope();

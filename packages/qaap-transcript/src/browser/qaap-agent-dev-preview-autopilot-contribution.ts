@@ -235,10 +235,12 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
                 console.warn('[qaap-visual-verification] automatic capture failed:', error);
                 if (needsVisualVerification && outOfBudget && targetAgentMessageId) {
                     const message = error instanceof Error ? error.message : String(error);
+                    // The capture tooling failed, not the project: reported as a Qaap repair, no repair turn.
                     await reportPreviewVisualVerificationFailure(
                         summary.id,
                         `Automatic capture failed: ${message}`,
                         targetAgentMessageId,
+                        false,
                     ).catch(() => undefined);
                 }
             } finally {

@@ -205,8 +205,8 @@ export function buildQaapVisualVerificationFailureMarkdown(reason: string, retry
         );
     } else {
         lines.push(nls.localize(
-            'qaap/visualVerification/retryPreviewInfrastructure',
-            'This is about Qaap\'s preview or its capture, not the project files: no code change is needed for it. Retry the preview if it does not open.',
+            'qaap/visualVerification/reportedAsQaapRepair',
+            'This is a problem on Qaap\'s side, not in the project: it has been reported as a Qaap repair, so no change is needed here.',
         ));
     }
     return lines.join('\n');
