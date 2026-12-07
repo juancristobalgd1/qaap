@@ -80,11 +80,31 @@ export function resolveStoredTranscriptReadMessageIndex(
     return index >= 0 ? index : undefined;
 }
 
+/** Live persistence per scroller, so a conversation switch can save it before swapping rows. */
+const activeReadPositionFreezers = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * Records the reader's position for the conversation currently mounted in `scroller`, then stops
+ * that persistence from writing again. Call before the scroller's rows are replaced by another
+ * conversation: from then on the rows no longer belong to the persisted conversation, and the
+ * disposer (which runs after the swap) would otherwise store a row of the new conversation under
+ * the old id, so switching back could never restore the position.
+ */
+export function freezeTranscriptReadPosition(scroller: HTMLElement): void {
+    const freeze = activeReadPositionFreezers.get(scroller);
+    activeReadPositionFreezers.delete(scroller);
+    freeze?.();
+}
+
 export function attachTranscriptReadPositionPersistence(scroller: HTMLElement, conversationId: string): Disposable {
     let timer: number | undefined;
+    let frozen = false;
 
     const persist = (): void => {
         timer = undefined;
+        if (frozen) {
+            return;
+        }
         const scrollerRect = scroller.getBoundingClientRect();
         const row = [...scroller.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)]
             .find(candidate => candidate.getBoundingClientRect().bottom >= scrollerRect.top + 8);
@@ -109,14 +129,23 @@ export function attachTranscriptReadPositionPersistence(scroller: HTMLElement, c
         timer = window.setTimeout(persist, 180);
     };
 
-    scroller.addEventListener('scroll', schedule, { passive: true });
-    window.requestAnimationFrame(persist);
-
-    return Disposable.create(() => {
+    const freeze = (): void => {
         if (timer !== undefined) {
             window.clearTimeout(timer);
         }
         persist();
+        frozen = true;
+    };
+
+    scroller.addEventListener('scroll', schedule, { passive: true });
+    activeReadPositionFreezers.set(scroller, freeze);
+    window.requestAnimationFrame(persist);
+
+    return Disposable.create(() => {
+        if (activeReadPositionFreezers.get(scroller) === freeze) {
+            activeReadPositionFreezers.delete(scroller);
+        }
+        freeze();
         scroller.removeEventListener('scroll', schedule);
     });
 }

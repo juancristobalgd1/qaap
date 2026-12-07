@@ -69,6 +69,8 @@ export type MobileProjectsTranscriptMessagesRenderUiContextMember =
     | 'transcriptAgentSegmentsCacheKey'
     | 'transcriptAgentSegmentsCacheKeyByMessage'
     | 'transcriptContextCompactionBoundaryIndex'
+    | 'transcriptDetachedRowPool'
+    | 'transcriptPendingOpeningRestoreConversationId'
     | 'transcriptRowRenderKey'
     | 'transcriptScrollChromeBoundConversationId'
     | 'transcriptSegmentsSignature'
