@@ -45,6 +45,102 @@ export interface QaapNativeBrowserClient {
     onStateChanged(event: QaapNativeBrowserStateEvent): void;
 }
 
+export interface QaapNativeBrowserInteractiveElement {
+    readonly tag: string;
+    readonly role?: string;
+    readonly text?: string;
+    readonly selector: string;
+}
+
+export interface QaapNativeBrowserConsoleEntry {
+    readonly kind: 'error' | 'warn' | 'log' | 'network';
+    readonly text: string;
+    readonly url?: string;
+    readonly status?: number;
+    readonly timestamp: string;
+}
+
+export interface QaapNativeBrowserSnapshotRequest {
+    readonly path?: string;
+    readonly baseUrl?: string;
+    readonly screenshot?: boolean;
+    readonly fullPage?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+    readonly waitMs?: number;
+    readonly httpStatus?: number;
+}
+
+export interface QaapNativeBrowserNavigateRequest {
+    readonly path?: string;
+    readonly baseUrl?: string;
+    readonly reload?: boolean;
+    readonly back?: boolean;
+    readonly forward?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+    readonly waitMs?: number;
+    readonly screenshot?: boolean;
+    readonly httpStatus?: number;
+}
+
+export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait';
+
+export interface QaapNativeBrowserInteractRequest {
+    readonly action: QaapNativeBrowserInteractAction;
+    readonly baseUrl?: string;
+    readonly selector?: string;
+    readonly text?: string;
+    readonly value?: string;
+    readonly key?: string;
+    readonly x?: number;
+    readonly y?: number;
+    readonly deltaY?: number;
+    readonly waitMs?: number;
+    readonly screenshot?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+    readonly httpStatus?: number;
+}
+
+export interface QaapNativeBrowserEvaluateRequest {
+    readonly expression: string;
+    readonly baseUrl?: string;
+    readonly awaitPromise?: boolean;
+    readonly timeoutMs?: number;
+}
+
+export interface QaapNativeBrowserConsoleRequest {
+    readonly level?: 'all' | 'error' | 'warn' | 'log' | 'network';
+    readonly limit?: number;
+    readonly clear?: boolean;
+}
+
+export interface QaapNativeBrowserSnapshotResult {
+    readonly url: string;
+    readonly httpStatus?: number;
+    readonly title?: string;
+    readonly readiness: 'render_ready' | 'failed';
+    readonly summary: string;
+    readonly issues: readonly string[];
+    readonly text: string;
+    readonly elements?: readonly QaapNativeBrowserInteractiveElement[];
+    readonly note: string;
+    readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+}
+
+export interface QaapNativeBrowserEvaluateResult {
+    readonly url: string;
+    readonly value: unknown;
+    readonly truncated?: boolean;
+    readonly errors: readonly string[];
+    readonly note: string;
+}
+
+export interface QaapNativeBrowserConsoleResult {
+    readonly url?: string;
+    readonly entries: readonly QaapNativeBrowserConsoleEntry[];
+    readonly totalBuffered: number;
+    readonly note: string;
+}
+
 export interface QaapNativeBrowserService extends JsonRpcServer<QaapNativeBrowserClient> {
     ensureView(options: QaapNativeBrowserEnsureOptions): Promise<QaapNativeBrowserStateEvent>;
     navigate(viewId: string, url: string, options?: { readonly hard?: boolean }): Promise<void>;
@@ -56,6 +152,11 @@ export interface QaapNativeBrowserService extends JsonRpcServer<QaapNativeBrowse
     openDevTools(viewId: string): Promise<void>;
     destroyView(viewId: string): Promise<void>;
     destroyAllForOwner(ownerWebContentsId?: number): Promise<void>;
+    agentSnapshot?(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentNavigate?(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentInteract?(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
+    agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;
 }
 
 /** Minimum dimension (CSS px) required before showing a native WebContentsView. */

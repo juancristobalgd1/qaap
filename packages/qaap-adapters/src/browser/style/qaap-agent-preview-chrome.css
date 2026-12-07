@@ -949,3 +949,58 @@ body.qaap-mod-preview-maximized #theia-main-content-panel.qaap-mod-preview-maxim
     animation: qaap-preview-frame-loading-in 160ms ease 250ms forwards;
   }
 }
+
+/* Compact live agent-control indicator in the embedded browser toolbar (always visible above native WebContentsView). */
+.qaap-preview-agent-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 180px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--theia-focusBorder, #3b82f6);
+  background: color-mix(in srgb, var(--theia-focusBorder, #3b82f6) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theia-focusBorder, #3b82f6) 32%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qaap-preview-agent-activity[hidden] {
+  display: none;
+}
+
+.qaap-preview-agent-activity-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--theia-focusBorder, #3b82f6);
+  flex-shrink: 0;
+  animation: qaap-preview-agent-pulse 1.2s ease-in-out infinite;
+}
+
+.qaap-preview-agent-activity-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes qaap-preview-agent-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-preview-agent-activity-dot {
+    animation: none;
+  }
+}

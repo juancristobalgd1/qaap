@@ -64,6 +64,10 @@ export const QAAP_AGENT_PREVIEW_API_PATH = '/qaap/api/agent-preview';
 export const QAAP_USER_PREVIEW_API_PATH = '/qaap/api/preview';
 /** GET route under {@link QAAP_USER_PREVIEW_API_PATH} exposing server preview feature flags to the frontend. */
 export const QAAP_USER_PREVIEW_CONFIG_ROUTE = '/config';
+/** GET SSE route under {@link QAAP_USER_PREVIEW_API_PATH} streaming live agent preview events & commands to the user's integrated browser. */
+export const QAAP_USER_PREVIEW_LIVE_STREAM_ROUTE = '/live-stream';
+/** POST route under {@link QAAP_USER_PREVIEW_API_PATH} returning the live integrated browser's command result. */
+export const QAAP_USER_PREVIEW_LIVE_RESULT_ROUTE = '/live-result';
 
 /** Feature-flag snapshot exposed by `GET /qaap/api/preview/config` to drive Phase 3 frontend switch-over. */
 export interface QaapPreviewConfigResponse {
@@ -836,5 +840,100 @@ export class QaapAgentPreviewError extends Error {
     constructor(readonly code: QaapAgentPreviewErrorCode, message: string) {
         super(message);
         this.name = 'QaapAgentPreviewError';
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Live integrated browser relay (backend <-> frontend Work Hub Browser panel)
+// ---------------------------------------------------------------------------------------------
+
+export type QaapAgentPreviewLiveBrowserOperation = 'snapshot' | 'navigate' | 'interact' | 'evaluate' | 'console';
+
+export interface QaapAgentPreviewLiveEnsureOpenEvent {
+    readonly kind: 'ensure-open';
+    readonly conversationId: string;
+    readonly previewId: string;
+    readonly previewPath: string;
+    readonly url?: string;
+    readonly path?: string;
+    readonly operation: QaapAgentPreviewOperation;
+    readonly actionLabel?: string;
+    readonly timestamp: number;
+}
+
+export interface QaapAgentPreviewLiveCommandEvent {
+    readonly kind: 'command';
+    readonly requestId: string;
+    readonly conversationId: string;
+    readonly previewId: string;
+    readonly previewPath: string;
+    readonly url?: string;
+    readonly operation: QaapAgentPreviewLiveBrowserOperation;
+    readonly request:
+        | QaapPreviewSnapshotRequest
+        | QaapPreviewNavigateRequest
+        | QaapPreviewInteractRequest
+        | QaapPreviewEvaluateRequest
+        | QaapPreviewConsoleRequest;
+    readonly httpStatus?: number;
+    readonly actionLabel?: string;
+    readonly timestamp: number;
+}
+
+export type QaapAgentPreviewLiveEvent =
+    | QaapAgentPreviewLiveEnsureOpenEvent
+    | QaapAgentPreviewLiveCommandEvent;
+
+export interface QaapAgentPreviewLiveResultPayload {
+    readonly requestId: string;
+    readonly handled: boolean;
+    readonly ok?: boolean;
+    readonly result?: unknown;
+    readonly error?: string;
+}
+
+/** Concise label describing an agent browser action for the integrated Browser toolbar pill. */
+export function describeQaapAgentPreviewAction(
+    operation: QaapAgentPreviewOperation,
+    request?: unknown,
+): string {
+    const rec = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>;
+    switch (operation) {
+        case 'start':
+            return 'Opening preview';
+        case 'restart':
+            return 'Restarting preview';
+        case 'navigate': {
+            if (rec.back) { return 'Going back'; }
+            if (rec.forward) { return 'Going forward'; }
+            if (rec.reload) { return 'Reloading'; }
+            const targetPath = typeof rec.path === 'string' && rec.path.trim() ? rec.path.trim() : '/';
+            return `Navigating to ${targetPath.slice(0, 32)}`;
+        }
+        case 'interact': {
+            const action = typeof rec.action === 'string' ? rec.action : 'interact';
+            const target = typeof rec.text === 'string' && rec.text.trim()
+                ? rec.text.trim().slice(0, 24)
+                : typeof rec.selector === 'string' && rec.selector.trim()
+                    ? rec.selector.trim().slice(0, 24)
+                    : undefined;
+            if (action === 'click') { return target ? `Clicking ${target}` : 'Clicking'; }
+            if (action === 'fill') { return target ? `Filling ${target}` : 'Filling field'; }
+            if (action === 'type') { return 'Typing'; }
+            if (action === 'press') { return typeof rec.key === 'string' ? `Pressing ${rec.key}` : 'Pressing key'; }
+            if (action === 'select') { return target ? `Selecting ${target}` : 'Selecting option'; }
+            if (action === 'hover') { return target ? `Hovering ${target}` : 'Hovering'; }
+            if (action === 'scroll') { return 'Scrolling'; }
+            if (action === 'wait') { return 'Waiting'; }
+            return 'Interacting';
+        }
+        case 'evaluate':
+            return 'Running script';
+        case 'snapshot':
+            return 'Inspecting page';
+        case 'console':
+            return 'Reading console';
+        default:
+            return 'Controlling browser';
     }
 }

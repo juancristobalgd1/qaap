@@ -1,0 +1,193 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import { EventEmitter } from 'events';
+import type { Request, Response } from '@theia/core/shared/express';
+import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
+
+interface FakeSseClient {
+    readonly req: EventEmitter;
+    readonly res: EventEmitter & {
+        chunks: string[];
+        headers: Record<string, string>;
+        statusCode?: number;
+        writableEnded: boolean;
+        status(code: number): FakeSseClient['res'];
+        setHeader(name: string, value: string): void;
+        flushHeaders(): void;
+        write(chunk: string): boolean;
+        end(): void;
+    };
+    close(): void;
+}
+
+function createFakeSseClient(): FakeSseClient {
+    const req = new EventEmitter();
+    const res = Object.assign(new EventEmitter(), {
+        chunks: [] as string[],
+        headers: {} as Record<string, string>,
+        statusCode: undefined as number | undefined,
+        writableEnded: false,
+        status(code: number) {
+            res.statusCode = code;
+            return res;
+        },
+        setHeader(name: string, value: string) {
+            res.headers[name.toLowerCase()] = value;
+        },
+        flushHeaders() { /* noop */ },
+        write(chunk: string) {
+            res.chunks.push(chunk);
+            return true;
+        },
+        end() {
+            res.writableEnded = true;
+            res.emit('close');
+        },
+    });
+    return {
+        req,
+        res,
+        close: () => {
+            req.emit('close');
+            res.end();
+        },
+    };
+}
+
+function extractLiveEvents(chunks: readonly string[]): Array<Record<string, unknown>> {
+    const events: Array<Record<string, unknown>> = [];
+    for (const chunk of chunks) {
+        if (!chunk.startsWith('event: preview-live\n')) {
+            continue;
+        }
+        const match = chunk.match(/^event: preview-live\ndata: (.+)\n\n$/);
+        if (match) {
+            events.push(JSON.parse(match[1]) as Record<string, unknown>);
+        }
+    }
+    return events;
+}
+
+describe('QaapAgentPreviewLiveBroker', () => {
+    let broker: QaapAgentPreviewLiveBroker;
+
+    beforeEach(() => {
+        broker = new QaapAgentPreviewLiveBroker();
+    });
+
+    afterEach(() => {
+        broker.dispose();
+    });
+
+    it('returns undefined immediately when no live browser client is connected', async () => {
+        const outcome = await broker.dispatchCommand('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'snapshot',
+            request: {},
+        });
+        expect(outcome).to.equal(undefined);
+    });
+
+    it('streams ensure-open events only to the matching owner', () => {
+        const alice = createFakeSseClient();
+        const bob = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+        broker.attachStream('bob', bob.req as unknown as Request, bob.res as unknown as Response);
+
+        const delivered = broker.notifyEnsureOpen('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'start',
+            actionLabel: 'Opening preview',
+        });
+
+        expect(delivered).to.equal(1);
+        const aliceEvents = extractLiveEvents(alice.res.chunks);
+        const bobEvents = extractLiveEvents(bob.res.chunks);
+        expect(aliceEvents).to.have.lengthOf(1);
+        expect(aliceEvents[0].kind).to.equal('ensure-open');
+        expect(aliceEvents[0].previewId).to.equal('prev-1');
+        expect(bobEvents).to.have.lengthOf(0);
+    });
+
+    it('relays live commands and settles when the owning client submits a handled result', async () => {
+        const alice = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+
+        const promise = broker.dispatchCommand('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'interact',
+            request: { action: 'click', text: 'Start' },
+            actionLabel: 'Clicking Start',
+        });
+
+        const events = extractLiveEvents(alice.res.chunks);
+        expect(events).to.have.lengthOf(1);
+        const requestId = String(events[0].requestId);
+
+        // Another owner cannot settle alice's pending command.
+        expect(broker.submitResult('bob', { requestId, handled: true, ok: true, result: { spoofed: true } })).to.equal(false);
+
+        expect(broker.submitResult('alice', {
+            requestId,
+            handled: true,
+            ok: true,
+            result: { url: 'http://127.0.0.1/qaap-preview/prev-1/', readiness: 'render_ready' },
+        })).to.equal(true);
+
+        const outcome = await promise;
+        expect(outcome).to.deep.equal({
+            ok: true,
+            result: { url: 'http://127.0.0.1/qaap-preview/prev-1/', readiness: 'render_ready' },
+        });
+    });
+
+    it('falls back immediately (undefined) when all connected clients decline handling', async () => {
+        const tab1 = createFakeSseClient();
+        const tab2 = createFakeSseClient();
+        broker.attachStream('alice', tab1.req as unknown as Request, tab1.res as unknown as Response);
+        broker.attachStream('alice', tab2.req as unknown as Request, tab2.res as unknown as Response);
+
+        const promise = broker.dispatchCommand('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'snapshot',
+            request: { screenshot: true },
+        }, 10_000);
+
+        const requestId = String(extractLiveEvents(tab1.res.chunks)[0].requestId);
+        broker.submitResult('alice', { requestId, handled: false });
+        broker.submitResult('alice', { requestId, handled: false });
+
+        const outcome = await promise;
+        expect(outcome).to.equal(undefined);
+    });
+
+    it('resolves pending commands to undefined if the last connected client disconnects', async () => {
+        const alice = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+
+        const promise = broker.dispatchCommand('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'evaluate',
+            request: { expression: '1 + 1' },
+        }, 10_000);
+
+        alice.close();
+        const outcome = await promise;
+        expect(outcome).to.equal(undefined);
+        expect(broker.hasClients('alice')).to.equal(false);
+    });
+});

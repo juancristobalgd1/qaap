@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { json } from 'body-parser';
@@ -15,6 +15,8 @@ import {
     QAAP_AGENT_PREVIEW_ROUTES,
     QAAP_USER_PREVIEW_API_PATH,
     QAAP_USER_PREVIEW_CONFIG_ROUTE,
+    QAAP_USER_PREVIEW_LIVE_RESULT_ROUTE,
+    QAAP_USER_PREVIEW_LIVE_STREAM_ROUTE,
     QaapAgentPreviewError,
     isQaapAgentPreviewToolsEnabled,
     isQaapPreviewAgentDrivenEnabled,
@@ -29,6 +31,7 @@ import {
     parseQaapPreviewStatusRequest,
     parseQaapPreviewStopRequest,
     type QaapAgentPreviewErrorCode,
+    type QaapAgentPreviewLiveResultPayload,
     type QaapAgentPreviewOperation,
     type QaapPreviewConfigResponse,
     type QaapPreviewParseResult,
@@ -37,11 +40,14 @@ import { QAAP_DEFAULT_PREVIEW_CONVERSATION_ID, normalizeQaapPreviewConversationI
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
 import { QaapAgentPreviewService, type QaapAgentPreviewCaller } from './qaap-agent-preview-service';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
 const BODY_LIMIT = '64kb';
+/** Live results may carry a base64 PNG screenshot (up to ~1.4 MB encoded). */
+const LIVE_RESULT_BODY_LIMIT = '2mb';
 
 /** Parser per operation. */
 const PARSERS: Readonly<Record<QaapAgentPreviewOperation, (body: unknown) => QaapPreviewParseResult<unknown>>> = {
@@ -83,9 +89,18 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
 
+    @inject(QaapAgentPreviewLiveBroker) @optional()
+    protected readonly liveBroker?: QaapAgentPreviewLiveBroker;
+
     configure(app: Application): void {
         app.get(`${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_CONFIG_ROUTE}`, (req, res) => {
             this.handleConfig(req, res);
+        });
+        app.get(`${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_LIVE_STREAM_ROUTE}`, (req, res) => {
+            this.handleLiveStream(req, res);
+        });
+        app.post(`${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_LIVE_RESULT_ROUTE}`, json({ limit: LIVE_RESULT_BODY_LIMIT }), (req, res) => {
+            this.handleLiveResult(req, res);
         });
         for (const operation of Object.keys(QAAP_AGENT_PREVIEW_ROUTES) as QaapAgentPreviewOperation[]) {
             const route = QAAP_AGENT_PREVIEW_ROUTES[operation];
@@ -112,6 +127,48 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
             agentDriven: isQaapPreviewAgentDrivenEnabled(env),
         };
         res.json(response);
+    }
+
+    /** Opens an SSE stream so the user's Work Hub Browser panel receives live agent preview events & commands. */
+    protected handleLiveStream(req: Request, res: Response): void {
+        if (!this.liveBroker) {
+            this.fail(res, 'disabled', 'Live preview streaming is unavailable.');
+            return;
+        }
+        const ctx = this.auth.authenticate(req);
+        if (ctx.kind === 'unauthorized') {
+            this.fail(res, 'unauthorized', 'Not signed in.');
+            return;
+        }
+        const ownerLogin = canonicalQaapTenantLogin(ctx.userLogin);
+        this.liveBroker.attachStream(ownerLogin, req, res);
+    }
+
+    /** Receives the result (or decline) of a live browser command executed in the user's integrated Browser. */
+    protected handleLiveResult(req: Request, res: Response): void {
+        if (!this.liveBroker) {
+            this.fail(res, 'disabled', 'Live preview streaming is unavailable.');
+            return;
+        }
+        const ctx = this.auth.authenticate(req);
+        if (ctx.kind === 'unauthorized') {
+            this.fail(res, 'unauthorized', 'Not signed in.');
+            return;
+        }
+        const body = req.body as Partial<QaapAgentPreviewLiveResultPayload> | undefined;
+        if (!body || typeof body.requestId !== 'string' || !body.requestId.trim() || typeof body.handled !== 'boolean') {
+            this.fail(res, 'invalid-request', 'requestId and handled (boolean) are required.');
+            return;
+        }
+        const ownerLogin = canonicalQaapTenantLogin(ctx.userLogin);
+        const accepted = this.liveBroker.submitResult(ownerLogin, {
+            requestId: body.requestId.trim(),
+            handled: body.handled,
+            ...(typeof body.ok === 'boolean' ? { ok: body.ok } : {}),
+            ...(body.result !== undefined ? { result: body.result } : {}),
+            ...(typeof body.error === 'string' ? { error: body.error } : {}),
+        });
+        res.json({ accepted });
     }
 
     protected async handle(

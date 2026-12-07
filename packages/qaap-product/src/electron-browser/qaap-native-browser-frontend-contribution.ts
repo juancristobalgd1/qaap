@@ -121,6 +121,11 @@ export class QaapNativeBrowserFrontendContribution implements FrontendApplicatio
             destroyView: (viewId: string) => this.service.destroyView(viewId),
             subscribe: (viewId: string, listener: (event: QaapNativeBrowserStateEvent) => void) =>
                 this.dispatcher.subscribe(viewId, listener),
+            ...(this.service.agentSnapshot ? { agentSnapshot: (viewId, request) => this.service.agentSnapshot!(viewId, request) } : {}),
+            ...(this.service.agentNavigate ? { agentNavigate: (viewId, request) => this.service.agentNavigate!(viewId, request) } : {}),
+            ...(this.service.agentInteract ? { agentInteract: (viewId, request) => this.service.agentInteract!(viewId, request) } : {}),
+            ...(this.service.agentEvaluate ? { agentEvaluate: (viewId, request) => this.service.agentEvaluate!(viewId, request) } : {}),
+            ...(this.service.agentConsole ? { agentConsole: (viewId, request) => this.service.agentConsole!(viewId, request) } : {}),
         };
 
         this.disposables.push(registerQaapNativeBrowserBridge(bridge));

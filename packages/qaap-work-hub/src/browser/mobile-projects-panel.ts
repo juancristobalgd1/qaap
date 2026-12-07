@@ -93,6 +93,8 @@ import { } from '@theia/qaap-composer/lib/browser/qaap-preview-annotation-compos
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { MobileProjectsExecutionSurfaceTabsUi, resolveWorkHubAuxPanelForSettingsToggle, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
+import { QaapWorkHubPreviewLiveClient } from './qaap-work-hub-preview-live-client';
+import { clearQaapPreviewDismissedByUser, qaapProjectPreviewDirectory } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
 import { type MobileProjectsTranscriptOverlayHost } from './mobile-projects-transcript-overlay-host';
 import { TranscriptOverlayController } from './mobile-projects-transcript-overlay-controller';
 import { bindTranscriptOverlayStateAccessors } from '@theia/qaap-transcript-overlay/lib/browser/mobile-projects-transcript-overlay-state';
@@ -517,6 +519,57 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly hubRenderUi = new MobileProjectsHubRenderUi(this as unknown as MobileProjectsHubRenderHost);
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly overlayFactoryUi = new MobileProjectsOverlayFactoryUi(this as unknown as MobileProjectsOverlayFactoryHost);
+    /** Live SSE client that opens the right-side Browser panel and executes agent browser commands visibly. */
+    public readonly previewLiveClient = new QaapWorkHubPreviewLiveClient({
+        isVisible: () => this.visible && this.executionSurfaceTabsUi.isRenderedOnScreen(),
+        getActiveTarget: () => {
+            const target = this.executionSurfaceTabsUi.resolveWorkHubAuxPanelTarget();
+            if (target) {
+                return { project: target.project, summary: target.summary };
+            }
+            const overlay = this.transcriptOverlayHost;
+            if (overlay.transcriptOpenProject && overlay.transcriptOpenSummary) {
+                return { project: overlay.transcriptOpenProject, summary: overlay.transcriptOpenSummary };
+            }
+            return undefined;
+        },
+        getActiveTab: project => this.executionSurfaceTabsUi.executionSurfaceTabForProject(project),
+        openAndMountPreview: (target, url, options) => {
+            const overlay = this.transcriptOverlayHost;
+            const directory = qaapProjectPreviewDirectory(this.projectsService, target.project);
+            clearQaapPreviewDismissedByUser(directory);
+            overlay.transcriptPreviewSuppressedByUser = false;
+            overlay.transcriptPreviewRequestPending = false;
+            overlay.transcriptPreviewRequestRunning = false;
+            const updatedProject: MobileProjectEntry = { ...target.project, previewUrl: url };
+            this.projects = this.projects.map(candidate => candidate.id === updatedProject.id ? updatedProject : candidate);
+            if (overlay.transcriptOpenProject?.id === updatedProject.id) {
+                overlay.transcriptOpenProject = updatedProject;
+            }
+            void this.projectsService.recordProjectPreviewUrl(updatedProject, url).catch(() => undefined);
+            const scopeId = this.transcriptSurfacesUi.previewScopeId(target.summary);
+            this.transcriptSurfacesUi.setProbeReadyPreviewUrl(scopeId, url);
+            this.executionSurfaceTabsUi.selectTranscriptTab('preview', updatedProject, target.summary);
+            const host = this.transcriptSurfacesUi.executionPreviewHost();
+            if (host) {
+                const prevChrome = overlay.transcriptEmbeddedPreview;
+                const prevUrl = prevChrome?.getCurrentUrl();
+                this.transcriptSurfacesUi.mountTranscriptEmbeddedPreview(host, url, updatedProject, target.summary);
+                if (options?.hardReload && prevChrome && prevChrome === overlay.transcriptEmbeddedPreview && prevUrl === url) {
+                    if (prevChrome.hardReload) {
+                        prevChrome.hardReload();
+                    } else {
+                        prevChrome.reload();
+                    }
+                }
+            }
+        },
+        stagePreviewReady: (target, url) => {
+            const scopeId = this.transcriptSurfacesUi.previewScopeId(target.summary);
+            this.transcriptSurfacesUi.stageTranscriptPreviewReadyUrl(scopeId, url);
+        },
+        getMountedPreviewChrome: () => this.transcriptOverlayHost.transcriptEmbeddedPreview,
+    });
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly panelLifecycleUi = new MobileProjectsPanelLifecycleUi(this as unknown as MobileProjectsPanelLifecycleHost);
     /** @internal Used by the extracted mobile-projects-panel-* modules. */

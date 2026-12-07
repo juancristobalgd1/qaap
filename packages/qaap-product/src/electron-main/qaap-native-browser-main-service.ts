@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { BrowserWindow, shell, webContents, WebContentsView, type WebContents } from 'electron';
+import { BrowserWindow, shell, webContents, WebContentsView, type Session, type WebContents } from 'electron';
 import { injectable } from '@theia/core/shared/inversify';
 import type { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import {
@@ -12,17 +12,45 @@ import {
     sanitizeQaapNativeBrowserBounds,
     type QaapNativeBrowserBounds,
     type QaapNativeBrowserClient,
+    type QaapNativeBrowserConsoleEntry,
+    type QaapNativeBrowserConsoleRequest,
+    type QaapNativeBrowserConsoleResult,
     type QaapNativeBrowserEnsureOptions,
+    type QaapNativeBrowserEvaluateRequest,
+    type QaapNativeBrowserEvaluateResult,
+    type QaapNativeBrowserInteractRequest,
+    type QaapNativeBrowserNavigateRequest,
     type QaapNativeBrowserService,
+    type QaapNativeBrowserSnapshotRequest,
+    type QaapNativeBrowserSnapshotResult,
     type QaapNativeBrowserStateEvent,
 } from '@theia/qaap-adapters/lib/common/qaap-native-browser-protocol';
+import {
+    QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+    boundQaapBrowserSnapshotText,
+    buildQaapBrowserEvaluateScript,
+    buildQaapBrowserInteractScript,
+    buildQaapBrowserPageReadScript,
+    resolveQaapPreviewRouteUrl,
+    type QaapBrowserPageReadPayload,
+    type QaapBrowserPreparedTarget,
+} from '@theia/qaap-adapters/lib/common/qaap-browser-agent-scripts';
+
+const MAX_CONSOLE_ENTRIES = 200;
+const DEFAULT_NAVIGATE_SETTLE_MS = 500;
+const DEFAULT_INTERACT_SETTLE_MS = 320;
+const DEFAULT_LOAD_WAIT_MS = 15_000;
+const MAX_WAIT_MS = 5000;
+const MAX_SCREENSHOT_BYTES = 1_000_000;
 
 interface ManagedNativeBrowserView {
     readonly viewId: string;
+    readonly webContentsId: number;
     readonly ownerWebContentsId: number;
     readonly window: BrowserWindow;
     readonly view: WebContentsView;
     readonly shellOrigin?: string;
+    readonly consoleEntries: QaapNativeBrowserConsoleEntry[];
     url: string;
     title?: string;
     loading: boolean;
@@ -45,6 +73,8 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
 
     protected client: QaapNativeBrowserClient | undefined;
     protected readonly views = new Map<string, ManagedNativeBrowserView>();
+    protected readonly viewsByWebContentsId = new Map<number, ManagedNativeBrowserView>();
+    protected readonly wiredWebRequestSessions = new WeakSet<Session>();
     protected readonly windowCleanupWired = new Set<number>();
 
     setClient(client: QaapNativeBrowserClient | undefined): void {
@@ -150,12 +180,15 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
         win.contentView.addChildView(view);
 
+        const wc = view.webContents;
         const entry: ManagedNativeBrowserView = {
             viewId: options.viewId,
+            webContentsId: wc.id,
             ownerWebContentsId,
             window: win,
             view,
             shellOrigin: options.shellOrigin,
+            consoleEntries: [],
             url: '',
             loading: false,
             focused: false,
@@ -164,14 +197,45 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             destroyed: false,
         };
         this.views.set(options.viewId, entry);
+        this.viewsByWebContentsId.set(wc.id, entry);
+        this.ensureSessionNetworkCapture(wc.session);
 
-        const wc = view.webContents;
         this.applyNavigationPolicy(wc, entry);
         wc.setWindowOpenHandler(({ url }) => {
             if (isAllowedQaapNativeBrowserUrl(url, entry.shellOrigin)) {
                 void shell.openExternal(url);
             }
             return { action: 'deny' };
+        });
+
+        wc.on('console-message', (details, legacyLevel, legacyMessage) => {
+            if (entry.destroyed) {
+                return;
+            }
+            const rawLevel = typeof details?.level === 'string'
+                ? details.level
+                : legacyLevel === 3 ? 'error' : legacyLevel === 2 ? 'warning' : 'info';
+            const text = typeof details?.message === 'string' ? details.message : String(legacyMessage ?? '');
+            const kind: QaapNativeBrowserConsoleEntry['kind'] = rawLevel === 'error'
+                ? 'error'
+                : rawLevel === 'warning'
+                    ? 'warn'
+                    : 'log';
+            this.pushConsoleEntry(entry, {
+                kind,
+                text: text.slice(0, 600),
+                timestamp: new Date().toISOString(),
+            });
+        });
+        wc.on('render-process-gone', (_event, details) => {
+            if (entry.destroyed) {
+                return;
+            }
+            this.pushConsoleEntry(entry, {
+                kind: 'error',
+                text: `render-process-gone: ${details?.reason ?? 'crashed'}`,
+                timestamp: new Date().toISOString(),
+            });
         });
 
         wc.on('did-start-loading', () => {
@@ -223,6 +287,12 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                 return;
             }
             entry.loading = false;
+            this.pushConsoleEntry(entry, {
+                kind: 'network',
+                text: `load failed (${errorCode}): ${errorDescription}`,
+                url: validatedURL.slice(0, 300),
+                timestamp: new Date().toISOString(),
+            });
             this.emitState(entry, { code: errorCode, description: errorDescription, url: validatedURL });
         });
         wc.on('focus', () => {
@@ -372,6 +442,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         }
         entry.destroyed = true;
         this.views.delete(entry.viewId);
+        this.viewsByWebContentsId.delete(entry.webContentsId);
         try {
             if (!entry.window.isDestroyed()) {
                 entry.window.contentView.removeChildView(entry.view);
@@ -386,5 +457,401 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         } catch {
             // Ignore close errors during shutdown.
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Live agent browser automation (drives the exact visible WebContentsView in real time)
+    // ---------------------------------------------------------------------------------------------
+
+    protected pushConsoleEntry(entry: ManagedNativeBrowserView, item: QaapNativeBrowserConsoleEntry): void {
+        entry.consoleEntries.push(item);
+        if (entry.consoleEntries.length > MAX_CONSOLE_ENTRIES) {
+            entry.consoleEntries.splice(0, entry.consoleEntries.length - MAX_CONSOLE_ENTRIES);
+        }
+    }
+
+    protected ensureSessionNetworkCapture(sess: Session | undefined): void {
+        if (!sess || this.wiredWebRequestSessions.has(sess)) {
+            return;
+        }
+        this.wiredWebRequestSessions.add(sess);
+        try {
+            sess.webRequest.onCompleted(details => {
+                if (details.webContentsId === undefined || details.statusCode < 400) {
+                    return;
+                }
+                const entry = this.viewsByWebContentsId.get(details.webContentsId);
+                if (!entry || entry.destroyed) {
+                    return;
+                }
+                this.pushConsoleEntry(entry, {
+                    kind: 'network',
+                    status: details.statusCode,
+                    url: details.url.slice(0, 300),
+                    text: `HTTP ${details.statusCode} ${details.url.slice(0, 260)}`,
+                    timestamp: new Date().toISOString(),
+                });
+            });
+            sess.webRequest.onErrorOccurred(details => {
+                if (details.webContentsId === undefined || details.error === 'net::ERR_ABORTED') {
+                    return;
+                }
+                const entry = this.viewsByWebContentsId.get(details.webContentsId);
+                if (!entry || entry.destroyed) {
+                    return;
+                }
+                this.pushConsoleEntry(entry, {
+                    kind: 'network',
+                    url: details.url.slice(0, 300),
+                    text: `request failed: ${details.error}`,
+                    timestamp: new Date().toISOString(),
+                });
+            });
+        } catch {
+            // Best-effort: tests with stubbed sessions may omit webRequest.
+        }
+    }
+
+    protected requireLiveView(viewId: string): ManagedNativeBrowserView {
+        const entry = this.views.get(viewId);
+        if (!entry || entry.destroyed || entry.view.webContents.isDestroyed()) {
+            throw new Error(`Native browser view "${viewId}" is not active.`);
+        }
+        return entry;
+    }
+
+    protected sleep(ms: number): Promise<void> {
+        return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+    }
+
+    protected waitForViewReady(entry: ManagedNativeBrowserView, timeoutMs: number = DEFAULT_LOAD_WAIT_MS): Promise<void> {
+        const wc = entry.view.webContents;
+        if (!wc.isLoadingMainFrame()) {
+            return Promise.resolve();
+        }
+        return new Promise(resolve => {
+            let settled = false;
+            const finish = (): void => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                wc.removeListener('did-finish-load', finish);
+                wc.removeListener('did-stop-loading', finish);
+                wc.removeListener('did-fail-load', finish);
+                resolve();
+            };
+            const timer = setTimeout(finish, timeoutMs);
+            wc.once('did-finish-load', finish);
+            wc.once('did-stop-loading', finish);
+            wc.once('did-fail-load', finish);
+        });
+    }
+
+    protected async readViewSnapshot(
+        entry: ManagedNativeBrowserView,
+        options: { readonly httpStatus?: number; readonly screenshot?: boolean; readonly issueStartIndex?: number },
+    ): Promise<QaapNativeBrowserSnapshotResult> {
+        const wc = entry.view.webContents;
+        const pageData = await wc.executeJavaScript(buildQaapBrowserPageReadScript(), true)
+            .catch(() => ({ title: entry.title ?? '', text: '', elements: [], url: wc.getURL() || entry.url })) as QaapBrowserPageReadPayload;
+        const currentUrl = pageData?.url || wc.getURL() || entry.url;
+        const sinceIndex = options.issueStartIndex ?? 0;
+        const recentErrors = entry.consoleEntries
+            .slice(sinceIndex)
+            .filter(item => item.kind === 'error' || item.kind === 'network')
+            .slice(-15)
+            .map(item => item.text);
+
+        let image: QaapNativeBrowserSnapshotResult['image'];
+        if (options.screenshot) {
+            try {
+                const nativeImage = await wc.capturePage();
+                let png = nativeImage.toPNG();
+                if (png.length > MAX_SCREENSHOT_BYTES) {
+                    const size = nativeImage.getSize();
+                    const scale = Math.sqrt(MAX_SCREENSHOT_BYTES / Math.max(png.length, 1));
+                    const resized = nativeImage.resize({
+                        width: Math.max(320, Math.round(size.width * scale)),
+                        quality: 'good',
+                    });
+                    png = resized.toPNG();
+                }
+                if (png.length > 0) {
+                    image = { data: png.toString('base64'), mimeType: 'image/png' };
+                }
+            } catch {
+                // Capture can fail transiently while a view is hidden; return DOM snapshot cleanly.
+            }
+        }
+
+        const readiness: QaapNativeBrowserSnapshotResult['readiness'] = recentErrors.length > 0 ? 'failed' : 'render_ready';
+        const summary = recentErrors.length > 0
+            ? `Page loaded at ${currentUrl} with ${recentErrors.length} runtime/network error(s).`
+            : `Page rendered at ${currentUrl}.`;
+
+        return {
+            url: currentUrl,
+            ...(options.httpStatus !== undefined ? { httpStatus: options.httpStatus } : {}),
+            ...(pageData?.title ? { title: pageData.title } : {}),
+            readiness,
+            summary,
+            issues: recentErrors,
+            text: boundQaapBrowserSnapshotText(pageData?.text ?? ''),
+            ...(Array.isArray(pageData?.elements) && pageData.elements.length > 0 ? { elements: pageData.elements } : {}),
+            note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+            ...(image ? { image } : {}),
+        };
+    }
+
+    protected async ensureViewLoaded(entry: ManagedNativeBrowserView, baseUrl?: string): Promise<void> {
+        const wc = entry.view.webContents;
+        const current = wc.getURL() || entry.url;
+        if ((!current || current === 'about:blank') && baseUrl && isAllowedQaapNativeBrowserUrl(baseUrl, entry.shellOrigin)) {
+            await this.navigate(entry.viewId, baseUrl);
+        }
+        await this.waitForViewReady(entry);
+    }
+
+    async agentSnapshot(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult> {
+        const entry = this.requireLiveView(viewId);
+        const startIdx = entry.consoleEntries.length;
+        await this.ensureViewLoaded(entry, request.baseUrl);
+        const base = request.baseUrl || entry.view.webContents.getURL() || entry.url;
+        if (request.path && base) {
+            const targetUrl = resolveQaapPreviewRouteUrl(base, request.path);
+            if (isAllowedQaapNativeBrowserUrl(targetUrl, entry.shellOrigin) && targetUrl !== entry.view.webContents.getURL()) {
+                await this.navigate(viewId, targetUrl);
+                await this.waitForViewReady(entry);
+            }
+        }
+        const waitMs = Math.min(Math.max(0, request.waitMs ?? 200), MAX_WAIT_MS);
+        if (waitMs > 0) {
+            await this.sleep(waitMs);
+        }
+        return this.readViewSnapshot(entry, {
+            httpStatus: request.httpStatus,
+            screenshot: request.screenshot,
+            issueStartIndex: startIdx,
+        });
+    }
+
+    async agentNavigate(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult> {
+        const entry = this.requireLiveView(viewId);
+        const wc = entry.view.webContents;
+        const startIdx = entry.consoleEntries.length;
+        const base = request.baseUrl || wc.getURL() || entry.url;
+        if (request.back) {
+            if (wc.navigationHistory.canGoBack()) {
+                wc.navigationHistory.goBack();
+                await this.waitForViewReady(entry);
+            }
+        } else if (request.forward) {
+            if (wc.navigationHistory.canGoForward()) {
+                wc.navigationHistory.goForward();
+                await this.waitForViewReady(entry);
+            }
+        } else if (request.reload) {
+            wc.reloadIgnoringCache();
+            await this.waitForViewReady(entry);
+        } else if (base) {
+            const targetUrl = resolveQaapPreviewRouteUrl(base, request.path);
+            if (!isAllowedQaapNativeBrowserUrl(targetUrl, entry.shellOrigin)) {
+                throw new Error(`Navigation target "${targetUrl}" is not allowed.`);
+            }
+            if (targetUrl !== wc.getURL()) {
+                await this.navigate(viewId, targetUrl);
+            }
+            await this.waitForViewReady(entry);
+        }
+        const waitMs = Math.min(Math.max(0, request.waitMs ?? DEFAULT_NAVIGATE_SETTLE_MS), MAX_WAIT_MS);
+        if (waitMs > 0) {
+            await this.sleep(waitMs);
+        }
+        return this.readViewSnapshot(entry, {
+            httpStatus: request.httpStatus,
+            screenshot: request.screenshot,
+            issueStartIndex: startIdx,
+        });
+    }
+
+    /**
+     * Executes an interaction script with Playwright-like auto-wait (up to ~2.4s) so SPA hydration
+     * or animations right after `preview_start` / route changes don't flake with "element not found".
+     */
+    protected async runInteractScriptWithAutoWait(
+        wc: WebContents,
+        script: string,
+        maxWaitMs: number = 2400,
+    ): Promise<QaapBrowserPreparedTarget> {
+        const deadline = Date.now() + maxWaitMs;
+        let last: QaapBrowserPreparedTarget = { ok: false, error: 'Target element not found.' };
+        while (true) {
+            last = await wc.executeJavaScript(script, true) as QaapBrowserPreparedTarget;
+            if (last?.ok || Date.now() >= deadline) {
+                return last;
+            }
+            await this.sleep(150);
+        }
+    }
+
+    async agentInteract(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult> {
+        const entry = this.requireLiveView(viewId);
+        const wc = entry.view.webContents;
+        await this.ensureViewLoaded(entry, request.baseUrl);
+        const startIdx = entry.consoleEntries.length;
+
+        if (request.action === 'wait') {
+            const ms = Math.min(Math.max(0, request.waitMs ?? 500), MAX_WAIT_MS);
+            await this.sleep(ms);
+            return this.readViewSnapshot(entry, {
+                httpStatus: request.httpStatus,
+                screenshot: request.screenshot,
+                issueStartIndex: startIdx,
+            });
+        }
+
+        if (request.action === 'press') {
+            if (request.selector || request.text) {
+                const prepared = await this.runInteractScriptWithAutoWait(
+                    wc,
+                    buildQaapBrowserInteractScript({
+                        action: 'click',
+                        selector: request.selector,
+                        text: request.text,
+                        performClickInDom: true,
+                    }),
+                );
+                if (!prepared?.ok) {
+                    throw new Error(prepared?.error ?? 'Target element not found for press.');
+                }
+            }
+            this.dispatchNativeKeyPress(wc, request.key ?? 'Enter');
+        } else {
+            const prepared = await this.runInteractScriptWithAutoWait(
+                wc,
+                buildQaapBrowserInteractScript({
+                    action: request.action,
+                    selector: request.selector,
+                    text: request.text,
+                    value: request.value,
+                    x: request.x,
+                    y: request.y,
+                    deltaY: request.deltaY,
+                    performClickInDom: false,
+                }),
+            );
+            if (!prepared?.ok) {
+                throw new Error(prepared?.error ?? `Could not perform ${request.action}.`);
+            }
+            if (!prepared.performedInDom) {
+                if (request.action === 'click' && prepared.cx !== undefined && prepared.cy !== undefined) {
+                    const x = Math.round(prepared.cx);
+                    const y = Math.round(prepared.cy);
+                    wc.sendInputEvent({ type: 'mouseMove', x, y });
+                    wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+                    wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+                } else if (request.action === 'hover' && prepared.cx !== undefined && prepared.cy !== undefined) {
+                    wc.sendInputEvent({ type: 'mouseMove', x: Math.round(prepared.cx), y: Math.round(prepared.cy) });
+                } else if (request.action === 'type') {
+                    await wc.insertText(request.value ?? '');
+                }
+            }
+        }
+
+        const waitMs = Math.min(Math.max(0, request.waitMs ?? DEFAULT_INTERACT_SETTLE_MS), MAX_WAIT_MS);
+        await this.waitForViewReady(entry, 4000);
+        if (waitMs > 0) {
+            await this.sleep(waitMs);
+        }
+        return this.readViewSnapshot(entry, {
+            httpStatus: request.httpStatus,
+            screenshot: request.screenshot,
+            issueStartIndex: startIdx,
+        });
+    }
+
+    protected dispatchNativeKeyPress(wc: WebContents, rawKey: string): void {
+        const parts = rawKey.split('+').map(part => part.trim()).filter(Boolean);
+        const keyPart = parts.pop() || 'Enter';
+        const modifiers: Array<'shift' | 'control' | 'alt' | 'meta'> = [];
+        for (const mod of parts) {
+            const lower = mod.toLowerCase();
+            if (lower === 'shift') {
+                modifiers.push('shift');
+            } else if (lower === 'control' || lower === 'ctrl') {
+                modifiers.push('control');
+            } else if (lower === 'alt' || lower === 'option') {
+                modifiers.push('alt');
+            } else if (lower === 'meta' || lower === 'cmd' || lower === 'command') {
+                modifiers.push('meta');
+            }
+        }
+        const keyMap: Readonly<Record<string, string>> = {
+            Enter: 'Return',
+            ArrowUp: 'Up',
+            ArrowDown: 'Down',
+            ArrowLeft: 'Left',
+            ArrowRight: 'Right',
+            ' ': 'Space',
+        };
+        const keyCode = keyMap[keyPart] ?? keyPart;
+        wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+        if (keyPart.length === 1 && !modifiers.some(m => m === 'control' || m === 'meta' || m === 'alt')) {
+            wc.sendInputEvent({ type: 'char', keyCode: keyPart, modifiers });
+        }
+        wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+    }
+
+    async agentEvaluate(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult> {
+        const entry = this.requireLiveView(viewId);
+        const wc = entry.view.webContents;
+        await this.ensureViewLoaded(entry, request.baseUrl);
+        const startIdx = entry.consoleEntries.length;
+        const timeoutMs = Math.min(Math.max(500, request.timeoutMs ?? 5000), 15_000);
+        const evalPromise = wc.executeJavaScript(
+            buildQaapBrowserEvaluateScript(request.expression, request.awaitPromise !== false),
+            true,
+        ) as Promise<{ readonly ok: boolean; readonly value?: unknown; readonly truncated?: boolean; readonly error?: string }>;
+        const outcome = await Promise.race([
+            evalPromise,
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`JavaScript evaluation timed out after ${timeoutMs}ms.`)), timeoutMs)),
+        ]);
+        if (!outcome?.ok) {
+            throw new Error(outcome?.error ?? 'JavaScript evaluation failed.');
+        }
+        const recentErrors = entry.consoleEntries
+            .slice(startIdx)
+            .filter(item => item.kind === 'error' || item.kind === 'network')
+            .slice(-10)
+            .map(item => item.text);
+        return {
+            url: wc.getURL() || entry.url,
+            value: outcome.value ?? null,
+            ...(outcome.truncated ? { truncated: true } : {}),
+            errors: recentErrors,
+            note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+        };
+    }
+
+    async agentConsole(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult> {
+        const entry = this.requireLiveView(viewId);
+        const level = request.level ?? 'all';
+        const limit = request.limit ?? 100;
+        const filtered = level === 'all'
+            ? entry.consoleEntries
+            : entry.consoleEntries.filter(item => item.kind === level);
+        const sliced = filtered.slice(-limit);
+        const totalBuffered = entry.consoleEntries.length;
+        if (request.clear) {
+            entry.consoleEntries.length = 0;
+        }
+        return {
+            url: entry.view.webContents.getURL() || entry.url,
+            entries: sliced,
+            totalBuffered,
+            note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+        };
     }
 }

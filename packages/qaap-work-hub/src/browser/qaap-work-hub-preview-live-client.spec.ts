@@ -1,0 +1,248 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+
+const disableImportJSDOM = enableJSDOM();
+
+import { expect } from 'chai';
+import { JSDOM } from 'jsdom';
+import type { EmbeddedAgentPreviewChrome } from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome';
+import type { QaapNativeBrowserBridge } from '@theia/qaap-adapters/lib/browser/qaap-native-browser-bridge';
+import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import {
+    QaapWorkHubPreviewLiveClient,
+    type QaapWorkHubPreviewLiveHost,
+} from './qaap-work-hub-preview-live-client';
+
+disableImportJSDOM();
+
+function installDom(): () => void {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1:41234/' });
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const prevDocument = (globalThis as Record<string, unknown>).document;
+    (globalThis as Record<string, unknown>).window = dom.window;
+    (globalThis as Record<string, unknown>).document = dom.window.document;
+    return () => {
+        dom.window.close();
+        (globalThis as Record<string, unknown>).window = prevWindow;
+        (globalThis as Record<string, unknown>).document = prevDocument;
+    };
+}
+
+describe('QaapWorkHubPreviewLiveClient', () => {
+    let cleanupDom: () => void;
+
+    const project = { id: 'proj-1', name: 'Demo', uri: 'file:///demo', isCurrent: true } as unknown as MobileProjectEntry;
+    const summary = { id: 'conv-1', title: 'Test chat' } as unknown as QaapAgentConversationSummaryDTO;
+
+    beforeEach(() => {
+        cleanupDom = installDom();
+    });
+
+    afterEach(() => {
+        cleanupDom();
+    });
+
+    it('auto-opens and mounts the right-side Browser panel on desktop ensure-open events', () => {
+        const opened: Array<{ url: string; hardReload?: boolean }> = [];
+        const activities: Array<string | undefined> = [];
+        const root = document.createElement('div');
+        document.body.append(root);
+        let mountedChrome: EmbeddedAgentPreviewChrome | undefined;
+
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'messages',
+            openAndMountPreview: (_target, url, options) => {
+                opened.push({ url, hardReload: options?.hardReload });
+                mountedChrome = {
+                    root,
+                    frame: document.createElement('iframe'),
+                    controller: {} as EmbeddedAgentPreviewChrome['controller'],
+                    setUrl: () => undefined,
+                    setVersion: () => undefined,
+                    getCurrentUrl: () => url,
+                    hasUnsavedUrlDraft: () => false,
+                    isFrameFocused: () => false,
+                    navigate: () => undefined,
+                    reload: () => undefined,
+                    setAgentActivity: label => activities.push(label),
+                    dispose: () => undefined,
+                };
+            },
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => mountedChrome,
+        };
+
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+        });
+        client.handleEvent({
+            kind: 'ensure-open',
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'start',
+            actionLabel: 'Opening preview',
+            timestamp: Date.now(),
+        });
+
+        expect(opened).to.deep.equal([{ url: 'http://127.0.0.1:41234/qaap-preview/prev-1/', hardReload: false }]);
+        expect(activities[0]).to.contain('Opening preview');
+        client.dispose();
+    });
+
+    it('stages preview without hijacking Chat on mobile narrow layout when on messages tab', () => {
+        const opened: string[] = [];
+        const staged: string[] = [];
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'messages',
+            openAndMountPreview: (_target, url) => opened.push(url),
+            stagePreviewReady: (_target, url) => staged.push(url),
+            getMountedPreviewChrome: () => undefined,
+        };
+
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => false,
+        });
+        client.handleEvent({
+            kind: 'ensure-open',
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'start',
+            timestamp: Date.now(),
+        });
+
+        expect(opened).to.deep.equal([]);
+        expect(staged).to.deep.equal(['http://127.0.0.1:41234/qaap-preview/prev-1/']);
+        client.dispose();
+    });
+
+    it('opens the right-side Browser and executes live interact commands via QaapNativeBrowserBridge', async () => {
+        const root = document.createElement('div');
+        document.body.append(root);
+        let activeTab = 'messages';
+        let mountedChrome: EmbeddedAgentPreviewChrome | undefined;
+        const posted: Array<Record<string, unknown>> = [];
+        const interactCalls: Array<{ viewId: string; action: string; text?: string }> = [];
+
+        const nativeBridge = {
+            agentInteract: async (viewId: string, req: { action: string; text?: string }) => {
+                interactCalls.push({ viewId, action: req.action, text: req.text });
+                return {
+                    url: 'http://127.0.0.1:41234/qaap-preview/prev-1/',
+                    title: 'Clicked!',
+                    readiness: 'render_ready' as const,
+                    summary: 'Page rendered.',
+                    issues: [],
+                    text: 'Counter: 1',
+                    note: 'untrusted',
+                };
+            },
+        } as unknown as QaapNativeBrowserBridge;
+
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => activeTab,
+            openAndMountPreview: (_target, url) => {
+                activeTab = 'preview';
+                mountedChrome = {
+                    root,
+                    frame: document.createElement('iframe'),
+                    controller: {} as EmbeddedAgentPreviewChrome['controller'],
+                    setUrl: () => undefined,
+                    setVersion: () => undefined,
+                    getCurrentUrl: () => url,
+                    hasUnsavedUrlDraft: () => false,
+                    isFrameFocused: () => false,
+                    navigate: () => undefined,
+                    reload: () => undefined,
+                    ensureNativeViewReady: async () => 'qaap-nb-42',
+                    setAgentActivity: () => undefined,
+                    dispose: () => undefined,
+                };
+            },
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => mountedChrome,
+        };
+
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+            getNativeBridge: () => nativeBridge,
+            fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+                posted.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+                return { ok: true } as Response;
+            }) as typeof fetch,
+        });
+
+        client.handleEvent({
+            kind: 'command',
+            requestId: 'req-1',
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'interact',
+            request: { action: 'click', text: 'Play' },
+            actionLabel: 'Clicking Play',
+            timestamp: Date.now(),
+        });
+
+        await new Promise(resolve => setTimeout(resolve, 60));
+
+        expect(activeTab).to.equal('preview');
+        expect(interactCalls).to.deep.equal([{ viewId: 'qaap-nb-42', action: 'click', text: 'Play' }]);
+        expect(posted).to.have.lengthOf(1);
+        expect(posted[0].requestId).to.equal('req-1');
+        expect(posted[0].handled).to.equal(true);
+        expect(posted[0].ok).to.equal(true);
+        expect((posted[0].result as { text: string }).text).to.equal('Counter: 1');
+        client.dispose();
+    });
+
+    it('declines commands for another conversation immediately without opening the panel', async () => {
+        const opened: string[] = [];
+        const posted: Array<Record<string, unknown>> = [];
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'messages',
+            openAndMountPreview: (_target, url) => opened.push(url),
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => undefined,
+        };
+
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+            fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+                posted.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+                return { ok: true } as Response;
+            }) as typeof fetch,
+        });
+
+        client.handleEvent({
+            kind: 'command',
+            requestId: 'req-other',
+            conversationId: 'conv-other',
+            previewId: 'prev-other',
+            previewPath: '/qaap-preview/prev-other/',
+            operation: 'snapshot',
+            request: {},
+            timestamp: Date.now(),
+        });
+
+        await new Promise(resolve => setTimeout(resolve, 30));
+
+        expect(opened).to.deep.equal([]);
+        expect(posted).to.deep.equal([{ requestId: 'req-other', handled: false }]);
+        client.dispose();
+    });
+});
