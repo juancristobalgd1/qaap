@@ -368,7 +368,8 @@ describe('qaap-transcript-files-view', () => {
                 crumb.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
                 document.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-files-path-menu .theia-mobile-transcript-files-menu-item')[0].click();
                 await new Promise(resolve => setTimeout(resolve, 0));
-                expect(copied[1]).to.equal('/repo/legacy-mvp/app.html');
+                // Native separators: the absolute path is what the OS shell expects (backslashes on Windows).
+                expect(copied[1]).to.equal(path.normalize('/repo/legacy-mvp/app.html'));
             } finally {
                 mount.dispose.dispose();
             }
