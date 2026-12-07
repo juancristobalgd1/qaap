@@ -55,6 +55,7 @@ import {
 import {
     createGithubRepository,
     exchangeGithubCode,
+    fetchGithubIssueDetail,
     fetchGithubPullRequestDetail,
     fetchGithubPullRequestNumberForBranch,
     fetchGithubPullRequests,
@@ -62,11 +63,19 @@ import {
     fetchGithubRepository,
     fetchGithubUser,
     mergeGithubPullRequest,
+    searchGithubIssues,
 } from './qaap-github-api';
 import { seedEmptyRepository } from './qaap-github-seed-empty-repository';
 import { QaapHostedGitFetch, type QaapHostedGitFetchResult } from './qaap-hosted-git-fetch';
 import { QaapHostedGitPush } from './qaap-hosted-git-push';
 import { QaapGithubPullRequestSearchService } from './qaap-github-pull-request-search-service';
+import {
+    buildGithubIssueSearchQuery,
+    githubIssueSortParams,
+    parseGithubIssueInvolvementFilter,
+    parseGithubIssueSort,
+    parseGithubIssueStateFilter,
+} from '@theia/qaap-adapters/lib/common/qaap-github-issue-search';
 import {
     parseGithubPullRequestStateFilter,
     parseGithubPullRequestViewFilter,
@@ -263,6 +272,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestDetail(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/by-branch`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestByBranch(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/merge`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleMergeGithubPullRequest(req, res)));
+        app.get(`${QAAP_GITHUB_API_PATH}/issues`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubIssues(req, res)));
+        app.get(`${QAAP_GITHUB_API_PATH}/issues/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubIssueDetail(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/project-sessions`, (req, res) => this.handleProjectSessions(req, res));
         app.post(`${QAAP_GITHUB_API_PATH}/project-sessions`, (req, res) => this.handleUpsertProjectSession(req, res));
     }
@@ -1062,6 +1073,135 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 return;
             }
             res.status(status === 404 ? 404 : 502).json({ error: err instanceof Error ? err.message : 'Failed to load pull request' });
+        }
+    }
+
+    /**
+     * Searches GitHub issues across the user's Work Hub repositories (or involvement when none are scoped).
+     * Query params: `state=open|closed|all`, `involvement=all|assigned|created|mentioned`,
+     * `sort=updated|newest|oldest|comments`, `q=<text>`, `label=<name>`, `repos=owner/name,...`, `page=1`.
+     */
+    protected async handleSearchGithubIssues(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ error: 'Not signed in', signedIn: false, issues: [], page: 1, hasMore: false, totalCount: 0 });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.json({ issues: [], page: 1, hasMore: false, totalCount: 0, signedIn: true });
+            return;
+        }
+        const softAuth = this.isSoftAuthQuery(req);
+        const stored = auth.session;
+        const rawPage = Number.parseInt(typeof req.query.page === 'string' ? req.query.page : '1', 10);
+        const page = Number.isInteger(rawPage) && rawPage > 0 ? Math.min(34, rawPage) : 1;
+        const perPage = 30;
+        const state = parseGithubIssueStateFilter(req.query.state);
+        const involvement = parseGithubIssueInvolvementFilter(req.query.involvement);
+        const sort = parseGithubIssueSort(req.query.sort);
+        const { sort: apiSort, order: apiOrder } = githubIssueSortParams(sort);
+        const repositories = this.parseGithubReposQuery(req.query.repos).map(repo => repo.fullName);
+        const query = buildGithubIssueSearchQuery({
+            login: stored.user.login,
+            state,
+            involvement,
+            repositories,
+            search: typeof req.query.q === 'string' ? req.query.q : undefined,
+            label: typeof req.query.label === 'string' ? req.query.label : undefined,
+        });
+        if (!query) {
+            res.json({ issues: [], page, hasMore: false, totalCount: 0, signedIn: true });
+            return;
+        }
+        try {
+            const result = await searchGithubIssues(stored.accessToken, {
+                query,
+                sort: apiSort,
+                order: apiOrder,
+                page,
+                perPage,
+            });
+            const hasMore = page * perPage < result.totalCount;
+            res.json({
+                issues: result.issues,
+                page,
+                hasMore,
+                totalCount: result.totalCount,
+                incompleteResults: result.incompleteResults,
+                signedIn: true,
+            });
+        } catch (err) {
+            const status = (err as { status?: number }).status;
+            const rateLimited = (err as { rateLimited?: boolean }).rateLimited === true;
+            if (status === 401) {
+                const code = this.reportDesktopCredentialRejected(auth) ? 'github_sign_in_required' : 'session_expired';
+                res.status(softAuth ? 200 : 401).json({
+                    error: 'GitHub session expired',
+                    code,
+                    signedIn: false,
+                    issues: [],
+                    page: 1,
+                    hasMore: false,
+                    totalCount: 0,
+                });
+                return;
+            }
+            if (rateLimited) {
+                res.status(429).json({
+                    error: 'GitHub search rate limit reached. Try again in a minute.',
+                    signedIn: true,
+                    rateLimited: true,
+                    issues: [],
+                    page,
+                    hasMore: false,
+                    totalCount: 0,
+                });
+                return;
+            }
+            const message = err instanceof Error ? err.message : 'Failed to load issues';
+            res.status(502).json({ error: message, signedIn: true, issues: [], page, hasMore: false, totalCount: 0 });
+        }
+    }
+
+    /** Full detail and comments for one GitHub issue. */
+    protected async handleGithubIssueDetail(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ error: 'Not signed in', comments: [] });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.status(503).json({ error: 'GitHub sign-in required', comments: [] });
+            return;
+        }
+        const segment = (value: unknown): string | undefined => {
+            try {
+                return this.cleanGithubPathSegment(typeof value === 'string' ? value : undefined);
+            } catch {
+                return undefined;
+            }
+        };
+        const owner = segment(req.query.owner);
+        const repo = segment(req.query.repo);
+        const number = Number(req.query.number);
+        if (!owner || !repo || !Number.isInteger(number) || number <= 0) {
+            res.status(400).json({ error: 'Invalid issue', comments: [] });
+            return;
+        }
+        try {
+            const detail = await fetchGithubIssueDetail(auth.session.accessToken, owner, repo, number);
+            res.json(detail);
+        } catch (err) {
+            const status = (err as { status?: number }).status;
+            if (status === 401) {
+                this.reportDesktopCredentialRejected(auth);
+                res.status(401).json({ error: 'GitHub session expired', signedIn: false, comments: [] });
+                return;
+            }
+            res.status(status === 404 ? 404 : 502).json({
+                error: err instanceof Error ? err.message : 'Failed to load issue',
+                comments: [],
+            });
         }
     }
 

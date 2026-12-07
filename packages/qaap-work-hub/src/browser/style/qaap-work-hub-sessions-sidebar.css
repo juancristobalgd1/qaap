@@ -584,7 +584,7 @@
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -769,15 +769,16 @@
   background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
 }
 
+.theia-mobile-work-hub-sessions-sidebar-issues-button,
 .theia-mobile-work-hub-sessions-sidebar-pull-requests-button,
 .theia-mobile-work-hub-sessions-sidebar-usage-button,
 .theia-mobile-work-hub-sessions-sidebar-settings-button {
   display: inline-flex;
-  flex: 0 0 44px;
+  flex: 0 0 36px;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: none;
   border-radius: 8px;
@@ -788,6 +789,11 @@
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-issues-button.theia-mod-active {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  color: var(--theia-foreground);
 }
 
 /* Already inside Settings or Pull requests: hide the footer icon that would only reopen the current view. */
@@ -850,6 +856,8 @@
   color: var(--theia-foreground);
 }
 
+.theia-mobile-work-hub-sessions-sidebar-issues-button:hover,
+.theia-mobile-work-hub-sessions-sidebar-issues-button:focus-visible,
 .theia-mobile-work-hub-sessions-sidebar-pull-requests-button:hover,
 .theia-mobile-work-hub-sessions-sidebar-pull-requests-button:focus-visible,
 .theia-mobile-work-hub-sessions-sidebar-usage-button:hover,

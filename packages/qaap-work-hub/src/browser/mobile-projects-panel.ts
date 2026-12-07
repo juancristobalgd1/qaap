@@ -109,6 +109,8 @@ import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetail
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
 import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs, type QaapConversationTabsAction } from './qaap-work-hub-conversation-tabs';
 import { QaapWorkHubAutomationsPage, type QaapWorkHubAutomationsProject } from './qaap-work-hub-automations-page';
+import { QaapWorkHubIssuesPage, type QaapWorkHubIssuesProject } from './qaap-work-hub-issues-page';
+import type { QaapGithubIssueSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     MobileProjectsProjectRowsUi,
     MOBILE_PROJECTS_CONVERSATIONS_COLLAPSED_LIMIT,
@@ -323,7 +325,11 @@ import {
 } from './mobile-projects-panel-init';
 import type { MobileViewToggleId } from '@theia/qaap-shared-core/lib/common/qaap-mobile-work-surface-preference';
 import { ensurePullRequestsSurfaceCss } from './ensure-pull-requests-surface-css';
-import { QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND, QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND } from '../common/qaap-work-hub-command-palette';
+import {
+    QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND,
+    QAAP_WORK_HUB_OPEN_ISSUES_COMMAND,
+    QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND,
+} from '../common/qaap-work-hub-command-palette';
 
 export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** Max conversation rows per repo card before "More" expands the list. */
@@ -446,6 +452,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public sessionsSidebar: MobileWorkHubSessionsSidebar | undefined;
     protected automationsPage: QaapWorkHubAutomationsPage | undefined;
+    protected issuesPage: QaapWorkHubIssuesPage | undefined;
     /** Project session groups expanded in the sessions sidebar accordion. */
     protected readonly sessionsSidebarExpandedProjectIds = new Set<string>();
     /** Per-project visible session count in the sidebar (undefined → default collapsed limit). */
@@ -1018,6 +1025,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     dispose(): void {
         this.automationsPage?.dispose();
         this.automationsPage = undefined;
+        this.issuesPage?.dispose();
+        this.issuesPage = undefined;
         this.shellSnapshotWriter.dispose();
         this.disabledHarnessesSubscription?.dispose();
         this.disabledHarnessesSubscription = undefined;
@@ -1518,6 +1527,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     protected async onWorkHubSessionsSidebarNewChat(): Promise<void> {
         this.closeAutomationsPage();
+        this.closeIssuesPage();
         this.closePullRequestDetail();
         await this.sessionsSidebarUi.onWorkHubSessionsSidebarNewChat();
     }
@@ -1755,6 +1765,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public async openConversationSummary(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO,): Promise<void> {
         this.closeAutomationsPage();
+        this.closeIssuesPage();
         return openConversationSummaryExtracted(this, project, summary);
     }
 
@@ -1781,13 +1792,80 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                 onDidChangeVisibility: visible => MobileWorkHubSessionsSidebar.setAutomationsActiveIn(this.node.ownerDocument, visible),
             });
         }
+        this.closeIssuesPage();
         this.closePullRequestDetail();
         this.automationsPage.show();
     }
 
-    /** Closes Automations, opens a fresh chat on the active project, and prefills the composer to create a scheduled task. */
+    /** Shows GitHub Issues in the center column, over the chat. */
+    openIssuesPage(): void {
+        if (this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS)) {
+            void this.commands.executeCommand(QAAP_WORK_HUB_OPEN_ISSUES_COMMAND);
+            return;
+        }
+        if (!this.issuesPage) {
+            this.issuesPage = new QaapWorkHubIssuesPage({
+                resolveHost: () => this.isVisible()
+                    ? this.node.querySelector<HTMLElement>(':scope > .theia-mobile-projects-scroll') ?? undefined
+                    : undefined,
+                resolveHeaderTabsSlot: () => this.headerConversationTabsHost,
+                listProjects: () => this.issuesProjects(),
+                workOnIssue: (issue, initialPrompt) => this.openIssueChatDraft(issue, initialPrompt),
+                onDidChangeVisibility: visible => MobileWorkHubSessionsSidebar.setIssuesActiveIn(this.node.ownerDocument, visible),
+            });
+        }
+        this.closeAutomationsPage();
+        this.closePullRequestDetail();
+        this.issuesPage.show();
+    }
+
+    closeIssuesPage(): void {
+        QaapWorkHubIssuesPage.hideAll();
+    }
+
+    isIssuesPageVisible(): boolean {
+        return this.issuesPage?.isVisible() === true;
+    }
+
+    /** GitHub-backed projects for the Issues source filter and repo scoping. */
+    protected issuesProjects(): QaapWorkHubIssuesProject[] {
+        const seen = new Set<string>();
+        const result: QaapWorkHubIssuesProject[] = [];
+        for (const project of this.projects) {
+            const fullName = project.github?.fullName?.trim();
+            if (!fullName || project.worktreeSourceCwd) {
+                continue;
+            }
+            const key = fullName.toLowerCase();
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+            result.push({
+                label: fullName,
+                repoFullName: fullName,
+                cwd: project.uri?.path.toString(),
+            });
+        }
+        return result;
+    }
+
+    /** Closes Issues, switches to the matching repository project if present, and prefills a fresh chat composer. */
+    protected async openIssueChatDraft(issue: QaapGithubIssueSummary, initialPrompt: string): Promise<void> {
+        const repoKey = `${issue.owner}/${issue.repo}`.toLowerCase();
+        const matchingProject = this.projects.find(project =>
+            !project.worktreeSourceCwd && project.github?.fullName?.toLowerCase() === repoKey,
+        );
+        if (matchingProject) {
+            await this.selectSessionsSidebarProject(matchingProject);
+        }
+        await this.openAutomationsChatDraft(initialPrompt);
+    }
+
+    /** Closes Automations/Issues, opens a fresh chat on the active project, and prefills the composer. */
     protected async openAutomationsChatDraft(initialPrompt: string): Promise<void> {
         this.closeAutomationsPage();
+        this.closeIssuesPage();
         this.closePullRequestDetail();
         await this.sessionsSidebarUi.onWorkHubSessionsSidebarNewChat();
         this.stickyComposerDraft = initialPrompt;

@@ -27,6 +27,9 @@ export interface MobileProjectsSessionsSidebarHost {
     /** Automations (scheduled tasks) in the center column; the sidebar entry is shown when the host has it. */
     openAutomationsPage?(): void;
     closeAutomationsPage?(): void;
+    /** GitHub Issues in the center column. */
+    openIssuesPage?(): void;
+    closeIssuesPage?(): void;
     openPreferencesSheet?: (query?: string) => Promise<void>;
     sessionsSidebar: MobileWorkHubSessionsSidebar | undefined;
     sessionsSidebarExpandedProjectIds: Set<string>;

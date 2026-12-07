@@ -157,21 +157,38 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         sidebar.node.remove();
     });
 
-    it('places the Pull requests icon button in the footer immediately left of Usage and opens Pull requests on click', () => {
+    it('places the Issues and Pull requests icon buttons in the footer immediately left of Usage and triggers their handlers on click', () => {
+        let issuesOpened = 0;
         const sidebar = new MobileWorkHubSessionsSidebar({
             renderSessionList: () => undefined,
             renderPullRequestList: host => { host.textContent = 'Pull requests'; },
             onNewChat: () => undefined,
             onClose: () => undefined,
+            onIssues: () => { issuesOpened++; },
         });
         document.body.append(sidebar.node);
 
         const footer = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot') as HTMLElement;
         const children = Array.from(footer.children).map(child => child.className);
+        const issuesIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-issues-button'));
         const prIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-pull-requests-button'));
         const usageIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-usage-button'));
-        expect(prIndex).to.be.greaterThan(-1);
+        expect(issuesIndex).to.be.greaterThan(-1);
+        expect(issuesIndex).to.equal(prIndex - 1);
         expect(prIndex).to.equal(usageIndex - 1);
+
+        const issuesButton = footer.querySelector('.theia-mobile-work-hub-sessions-sidebar-issues-button') as HTMLButtonElement;
+        expect(issuesButton.textContent).to.equal('');
+        expect(issuesButton.classList.contains('codicon-issues')).to.equal(true);
+        expect(issuesButton.getAttribute('aria-label')).to.equal('Issues');
+        issuesButton.click();
+        expect(issuesOpened).to.equal(1);
+        sidebar.setIssuesActive(true);
+        expect(issuesButton.classList.contains('theia-mod-active')).to.equal(true);
+        expect(issuesButton.getAttribute('aria-current')).to.equal('page');
+        sidebar.setIssuesActive(false);
+        expect(issuesButton.classList.contains('theia-mod-active')).to.equal(false);
+        expect(issuesButton.hasAttribute('aria-current')).to.equal(false);
 
         const prButton = footer.querySelector('.theia-mobile-work-hub-sessions-sidebar-pull-requests-button') as HTMLButtonElement;
         expect(prButton.textContent).to.equal('');

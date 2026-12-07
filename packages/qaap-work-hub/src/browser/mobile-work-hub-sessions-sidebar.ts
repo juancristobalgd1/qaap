@@ -95,6 +95,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     onPullRequestsBack?: () => void;
     /** Opens Automations (scheduled tasks) in the center column. Without it the sidebar has no Automations entry. */
     onAutomations?: () => void;
+    /** Opens GitHub Issues in the center column. */
+    onIssues?: () => void;
     onStartNewProject?: () => void;
     isEmbedded?: () => boolean;
     /** Skip DOM rebuild when live ticks did not change visible sidebar rows. */
@@ -157,6 +159,7 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly settingsSectionLabel: HTMLElement;
     protected readonly settingsNav: HTMLElement;
     protected readonly accountBtn: HTMLButtonElement;
+    protected readonly issuesBtn: HTMLButtonElement;
     protected readonly pullRequestsBtn: HTMLButtonElement;
     protected readonly usageBtn: HTMLButtonElement;
     protected readonly settingsBtn: HTMLButtonElement;
@@ -396,6 +399,19 @@ export class MobileWorkHubSessionsSidebar {
             ev.stopPropagation();
             this.delegate.onAccountMenu?.(this.accountBtn);
         });
+        this.issuesBtn = document.createElement('button');
+        this.issuesBtn.type = 'button';
+        this.issuesBtn.className = 'theia-mobile-work-hub-sessions-sidebar-issues-button codicon codicon-issues';
+        this.issuesBtn.title = nls.localize('qaap/sessionsSidebar/issues', 'Issues');
+        this.issuesBtn.setAttribute('aria-label', this.issuesBtn.title);
+        this.issuesBtn.addEventListener('click', event => {
+            event.stopPropagation();
+            if (this.sidebarMode === 'pullRequests') {
+                this.showSessions();
+            }
+            this.hideForMobileOverlay();
+            this.delegate.onIssues?.();
+        });
         this.pullRequestsBtn = document.createElement('button');
         this.pullRequestsBtn.type = 'button';
         this.pullRequestsBtn.className = 'theia-mobile-work-hub-sessions-sidebar-pull-requests-button codicon codicon-git-pull-request';
@@ -441,7 +457,7 @@ export class MobileWorkHubSessionsSidebar {
                 this.showSessions();
             }
         });
-        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
+        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.issuesBtn, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
 
@@ -1392,6 +1408,18 @@ export class MobileWorkHubSessionsSidebar {
      */
     static setAutomationsActiveIn(root: ParentNode, active: boolean): void {
         for (const entry of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-automations'))) {
+            MobileWorkHubSessionsSidebar.markAutomationsEntry(entry, active);
+        }
+    }
+
+    /** Marks the Issues footer icon button as the page on screen. */
+    setIssuesActive(active: boolean): void {
+        MobileWorkHubSessionsSidebar.markAutomationsEntry(this.issuesBtn, active);
+    }
+
+    /** Marks the Issues footer icon button of every sessions sidebar under `root`. */
+    static setIssuesActiveIn(root: ParentNode, active: boolean): void {
+        for (const entry of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-issues-button'))) {
             MobileWorkHubSessionsSidebar.markAutomationsEntry(entry, active);
         }
     }

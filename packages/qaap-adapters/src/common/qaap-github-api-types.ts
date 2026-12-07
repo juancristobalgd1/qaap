@@ -359,6 +359,64 @@ export interface QaapGithubMergePullRequestResponse {
     sha?: string;
 }
 
+/** State filter for the Work Hub Issues navigator. */
+export type QaapGithubIssueStateFilter = 'open' | 'closed' | 'all';
+
+/** Involvement filter for the Work Hub Issues navigator. */
+export type QaapGithubIssueInvolvementFilter = 'all' | 'assigned' | 'created' | 'mentioned';
+
+/** Sort order for the Work Hub Issues navigator. */
+export type QaapGithubIssueSort = 'updated' | 'newest' | 'oldest' | 'comments';
+
+export interface QaapGithubIssueSummary {
+    readonly owner: string;
+    readonly repo: string;
+    readonly number: number;
+    readonly title: string;
+    readonly body?: string;
+    readonly state: 'open' | 'closed';
+    readonly author: string;
+    readonly authorAvatarUrl?: string;
+    readonly labels: readonly QaapGithubPullRequestLabel[];
+    readonly assignees: readonly QaapGithubPullRequestPerson[];
+    readonly comments: number;
+    readonly htmlUrl: string;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+}
+
+export interface QaapGithubIssueComment {
+    readonly id: number;
+    readonly author: string;
+    readonly authorAvatarUrl?: string;
+    readonly body: string;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+    readonly htmlUrl?: string;
+}
+
+export interface QaapGithubIssueSearchResponse {
+    readonly issues: QaapGithubIssueSummary[];
+    /** 1-based page that was served. */
+    readonly page: number;
+    /** True when GitHub has further pages matching the query. */
+    readonly hasMore: boolean;
+    /** Total count reported by GitHub search (capped at 1000). */
+    readonly totalCount: number;
+    /** False when the request was rejected because the session is missing/expired. */
+    readonly signedIn: boolean;
+    /** GitHub search rate limit was hit. */
+    readonly rateLimited?: boolean;
+    /** GitHub reported `incomplete_results`. */
+    readonly incompleteResults?: boolean;
+    readonly error?: string;
+}
+
+export interface QaapGithubIssueDetailResponse {
+    readonly issue?: QaapGithubIssueSummary;
+    readonly comments: QaapGithubIssueComment[];
+}
+
 /** GitHub pull request linked to an agent conversation thread. */
 export interface QaapLinkedPullRequest {
     readonly owner: string;

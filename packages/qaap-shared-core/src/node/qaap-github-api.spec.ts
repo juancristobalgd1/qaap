@@ -14,6 +14,7 @@ import {
     fetchGithubPullRequestComments,
     fetchGithubPullRequestReviewRecords,
     parseGithubLastPage,
+    fetchGithubIssueDetail,
     fetchGithubPullRequestChecks,
     fetchGithubUser,
     fetchGithubPullRequestReviews,
@@ -26,6 +27,7 @@ import {
     fetchGithubRepositoryRequest,
     resolveGithubApiBaseUrl,
     resolveGithubApiTimeoutMs,
+    searchGithubIssues,
     searchGithubPullRequests,
 } from './qaap-github-api';
 
@@ -400,6 +402,129 @@ describe('searchGithubPullRequests', () => {
 
         handler = async () => new Response('{}', { status: 422 });
         expect((await searchGithubPullRequests('token', 'is:pr involves:octo', 40, 30)).pullRequests).to.deep.equal([]);
+    });
+});
+
+describe('searchGithubIssues & fetchGithubIssueDetail', () => {
+    const originalFetch = globalThis.fetch;
+    let handler: (url: string) => Promise<Response>;
+    let lastUrl = '';
+
+    beforeEach(() => {
+        globalThis.fetch = ((input: RequestInfo | URL) => {
+            lastUrl = String(input);
+            return handler(lastUrl);
+        }) as typeof fetch;
+    });
+
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+    });
+
+    it('searches non-PR issues and maps labels, assignees, and comments', async () => {
+        handler = async () => new Response(JSON.stringify({
+            total_count: 2,
+            incomplete_results: false,
+            items: [
+                {
+                    number: 42,
+                    title: 'Fix login redirect',
+                    body: 'Redirects to /login twice',
+                    html_url: 'https://github.com/octo/app/issues/42',
+                    created_at: '2026-10-01T00:00:00Z',
+                    updated_at: '2026-10-02T00:00:00Z',
+                    state: 'open',
+                    comments: 3,
+                    user: { login: 'octo', avatar_url: 'https://avatars.example/octo.png' },
+                    labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'invalid', color: 'nothex' }],
+                    assignees: [{ login: 'dev', avatar_url: 'https://avatars.example/dev.png' }],
+                    repository_url: 'https://api.github.com/repos/octo/app',
+                },
+                {
+                    number: 99,
+                    title: 'PR should be filtered',
+                    html_url: 'https://github.com/octo/app/pull/99',
+                    updated_at: '2026-10-02T00:00:00Z',
+                    state: 'open',
+                    repository_url: 'https://api.github.com/repos/octo/app',
+                    pull_request: { html_url: 'https://github.com/octo/app/pull/99' },
+                },
+            ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+        const page = await searchGithubIssues('token', {
+            query: 'is:issue is:open repo:octo/app',
+            sort: 'created',
+            order: 'desc',
+            page: 1,
+            perPage: 30,
+        });
+        const url = new URL(lastUrl);
+        expect(url.pathname).to.equal('/search/issues');
+        expect(url.searchParams.get('q')).to.equal('is:issue is:open repo:octo/app');
+        expect(url.searchParams.get('sort')).to.equal('created');
+        expect(url.searchParams.get('order')).to.equal('desc');
+        expect(page.totalCount).to.equal(2);
+        expect(page.issues).to.have.lengthOf(1);
+        expect(page.issues[0]).to.deep.equal({
+            owner: 'octo',
+            repo: 'app',
+            number: 42,
+            title: 'Fix login redirect',
+            body: 'Redirects to /login twice',
+            state: 'open',
+            author: 'octo',
+            authorAvatarUrl: 'https://avatars.example/octo.png',
+            labels: [{ name: 'bug', color: 'd73a4a' }, { name: 'invalid', color: undefined }],
+            assignees: [{ login: 'dev', avatarUrl: 'https://avatars.example/dev.png' }],
+            comments: 3,
+            htmlUrl: 'https://github.com/octo/app/issues/42',
+            createdAt: '2026-10-01T00:00:00Z',
+            updatedAt: '2026-10-02T00:00:00Z',
+        });
+    });
+
+    it('loads issue detail alongside comments', async () => {
+        handler = async url => {
+            if (url.endsWith('/comments?per_page=100')) {
+                return new Response(JSON.stringify([
+                    {
+                        id: 101,
+                        body: 'Reproduced locally.',
+                        html_url: 'https://github.com/octo/app/issues/42#issuecomment-101',
+                        created_at: '2026-10-02T01:00:00Z',
+                        updated_at: '2026-10-02T01:00:00Z',
+                        user: { login: 'dev', avatar_url: 'https://avatars.example/dev.png' },
+                    },
+                ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return new Response(JSON.stringify({
+                number: 42,
+                title: 'Fix login redirect',
+                body: 'Full body',
+                html_url: 'https://github.com/octo/app/issues/42',
+                created_at: '2026-10-01T00:00:00Z',
+                updated_at: '2026-10-02T00:00:00Z',
+                state: 'open',
+                comments: 1,
+                user: { login: 'octo' },
+                labels: [],
+                assignees: [],
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        };
+
+        const detail = await fetchGithubIssueDetail('token', 'octo', 'app', 42);
+        expect(detail.issue.number).to.equal(42);
+        expect(detail.issue.body).to.equal('Full body');
+        expect(detail.comments).to.deep.equal([{
+            id: 101,
+            author: 'dev',
+            authorAvatarUrl: 'https://avatars.example/dev.png',
+            body: 'Reproduced locally.',
+            createdAt: '2026-10-02T01:00:00Z',
+            updatedAt: '2026-10-02T01:00:00Z',
+            htmlUrl: 'https://github.com/octo/app/issues/42#issuecomment-101',
+        }]);
     });
 });
 

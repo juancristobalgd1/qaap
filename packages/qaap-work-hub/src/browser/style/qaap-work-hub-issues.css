@@ -1,0 +1,622 @@
+/* *****************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ * *****************************************************************************/
+
+/* Issues: full-page GitHub Issues navigator shown in the Work Hub's center column. */
+
+.theia-mobile-projects-scroll.theia-mod-has-work-hub-issues {
+  position: relative;
+  overflow: hidden;
+}
+
+.qaap-work-hub-issues {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: var(--theia-editor-background);
+  color: var(--theia-foreground);
+  font-family: var(--theia-ui-font-family, sans-serif);
+}
+
+.qaap-work-hub-issues[hidden] {
+  display: none;
+}
+
+/* Issues is not a chat: hide the sticky composer and FAB while open. */
+.theia-mobile-projects.theia-mod-work-hub-issues-active .theia-mobile-projects-sticky-composer,
+.theia-mobile-projects.theia-mod-work-hub-issues-active .theia-mobile-projects-fab {
+  display: none !important;
+}
+
+.qaap-work-hub-issues-inner {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1020px;
+  margin: 0 auto;
+  padding: 28px 36px 56px;
+}
+
+/* ---- toolbar (T3 Code-inspired single row) ---- */
+
+.qaap-work-hub-issues-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.qaap-work-hub-issues-search {
+  display: flex;
+  flex: 1 1 160px;
+  align-items: center;
+  gap: 8px;
+  min-width: 140px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.qaap-work-hub-issues-search:focus-within {
+  border-color: color-mix(in srgb, var(--theia-foreground) 28%, transparent);
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-work-hub-issues-search-icon {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 13px;
+}
+
+.qaap-work-hub-issues-search-input::placeholder {
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.qaap-work-hub-issues-tool-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.qaap-work-hub-issues-tool-btn:hover,
+.qaap-work-hub-issues-tool-btn:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  border-color: color-mix(in srgb, var(--theia-foreground) 20%, transparent);
+  outline: none;
+}
+
+.qaap-work-hub-issues-tool-btn.theia-mod-active {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-color: color-mix(in srgb, var(--theia-foreground) 24%, transparent);
+}
+
+.qaap-work-hub-issues-tool-icon {
+  font-size: 14px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-tool-caret {
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-refresh-btn {
+  width: 34px;
+  padding: 0;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-refresh-btn:hover,
+.qaap-work-hub-issues-refresh-btn:focus-visible {
+  color: var(--theia-foreground);
+}
+
+/* ---- provider header ---- */
+
+.qaap-work-hub-issues-provider-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-provider-icon {
+  font-size: 15px;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-provider-name {
+  font-weight: 500;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-provider-dot {
+  opacity: 0.6;
+}
+
+/* ---- empty / status states ---- */
+
+.qaap-work-hub-issues-empty,
+.qaap-work-hub-issues-status {
+  margin: 0;
+  padding: 2px 0;
+  font-size: 13px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-status.theia-mod-error {
+  color: var(--theia-errorForeground, #f48771);
+}
+
+/* ---- issue rows ---- */
+
+.qaap-work-hub-issues-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--theia-foreground) 2%, transparent);
+}
+
+.qaap-work-hub-issues-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  transition: background-color 120ms ease;
+}
+
+.qaap-work-hub-issues-row:last-child {
+  border-bottom: none;
+}
+
+.qaap-work-hub-issues-row:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.qaap-work-hub-issues-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qaap-work-hub-issues-state-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  font-size: 16px;
+}
+
+.qaap-work-hub-issues-state-icon.theia-mod-open {
+  color: #3fb950;
+}
+
+.qaap-work-hub-issues-state-icon.theia-mod-closed {
+  color: #a371f7;
+}
+
+.qaap-work-hub-issues-row-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.qaap-work-hub-issues-row-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qaap-work-hub-issues-row-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--theia-foreground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-work-hub-issues-row-meta {
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-labels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.qaap-work-hub-issues-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  border: 1px solid color-mix(in srgb, var(--qaap-issue-label-color, var(--theia-foreground)) 35%, transparent);
+  background: color-mix(in srgb, var(--qaap-issue-label-color, var(--theia-foreground)) 14%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-row-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.qaap-work-hub-issues-comments-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-work-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.qaap-work-hub-issues-work-btn:hover,
+.qaap-work-hub-issues-work-btn:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  outline: none;
+}
+
+.qaap-work-hub-issues-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.qaap-work-hub-issues-more-btn {
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.qaap-work-hub-issues-more-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+/* ---- detail view ---- */
+
+.qaap-work-hub-issues-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.qaap-work-hub-issues-detail-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.qaap-work-hub-issues-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qaap-work-hub-issues-primary-btn {
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 9px;
+  background: var(--theia-button-background, #238636);
+  color: var(--theia-button-foreground, #ffffff);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.qaap-work-hub-issues-primary-btn:hover,
+.qaap-work-hub-issues-primary-btn:focus-visible {
+  background: var(--theia-button-hoverBackground, #2ea043);
+  outline: none;
+}
+
+.qaap-work-hub-issues-detail-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-detail-number {
+  font-weight: 400;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-state-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.qaap-work-hub-issues-state-pill.theia-mod-open {
+  background: #238636;
+}
+
+.qaap-work-hub-issues-state-pill.theia-mod-closed {
+  background: #8957e5;
+}
+
+.qaap-work-hub-issues-detail-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qaap-work-hub-issues-detail-body {
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--theia-foreground) 2%, transparent);
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qaap-work-hub-issues-comments-heading {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-comment {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--theia-foreground) 2%, transparent);
+}
+
+.qaap-work-hub-issues-comment-head {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-comment-body {
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- popovers ---- */
+
+.qaap-work-hub-issues-popover {
+  position: fixed;
+  z-index: 1200;
+  min-width: 190px;
+  max-width: 280px;
+  max-height: min(360px, calc(100vh - 32px));
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  border-radius: 10px;
+  background: var(--theia-menu-background, var(--theia-editor-background));
+  color: var(--theia-menu-foreground, var(--theia-foreground));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  font-family: var(--theia-ui-font-family, sans-serif);
+}
+
+.qaap-work-hub-issues-popover.theia-mod-wide {
+  min-width: 210px;
+}
+
+.qaap-work-hub-issues-popover-section {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-popover-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+}
+
+.qaap-work-hub-issues-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qaap-work-hub-issues-popover-item:hover,
+.qaap-work-hub-issues-popover-item:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  outline: none;
+}
+
+.qaap-work-hub-issues-popover-check {
+  display: inline-flex;
+  flex: 0 0 14px;
+  width: 14px;
+  font-size: 13px;
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-popover-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- breadcrumb in the Work Hub header (replaces conversation tabs while Issues is open) ---- */
+
+.theia-mobile-projects.theia-mod-work-hub-issues-active .qaap-work-hub-header-conversation-tabs {
+  display: none !important;
+}
+
+.qaap-work-hub-issues-header-crumbs {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.theia-mobile-projects.theia-mod-work-hub-issues-active .qaap-work-hub-issues-header-crumbs {
+  display: inline-flex;
+}
+
+.qaap-work-hub-issues-crumb-link {
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-family: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.qaap-work-hub-issues-crumb-link:hover,
+.qaap-work-hub-issues-crumb-link:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-issues-crumb-separator {
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-issues-crumb-current {
+  overflow: hidden;
+  padding: 4px 2px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--theia-foreground);
+}
+
+@media (max-width: 767px) {
+  .qaap-work-hub-issues-inner {
+    padding: 20px 16px 40px;
+  }
+
+  .qaap-work-hub-issues-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .qaap-work-hub-issues-row-actions {
+    justify-content: flex-end;
+  }
+}
