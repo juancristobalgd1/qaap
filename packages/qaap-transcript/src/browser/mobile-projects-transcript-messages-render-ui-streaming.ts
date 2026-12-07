@@ -337,6 +337,8 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
         const normalizedForKeys = ctx.normalizeConversationFailuresCached(conv);
         const seamIndex = ctx.transcriptContextCompactionBoundaryIndex(normalizedForKeys);
         const fragment = document.createDocumentFragment();
+        // Pooled rows are reused only for the very conversation context they were built for.
+        const rowContextKey = ctx.transcriptDetachedRowPool.contextKey(normalizedForKeys);
         let reusedRowCount = 0;
         for (let index = 0; index < conv.messages.length; index++) {
             const isTail = index === conv.messages.length - 1;
@@ -352,7 +354,7 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
                 ctx.transcriptDetachedRowPool.take(key!);
             } else if (key) {
                 // Revisit: the row this conversation showed before the switch, unchanged since.
-                reused = ctx.transcriptDetachedRowPool.take(key);
+                reused = ctx.transcriptDetachedRowPool.take(key, rowContextKey);
             }
             if (reused) {
                 reused.classList.remove('theia-mod-streaming', 'theia-mod-new-message');
@@ -363,6 +365,7 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             const row = ctx.createTranscriptMessageRowAtIndex(conv, index);
             if (key && row.hasAttribute(TRANSCRIPT_MESSAGE_ID_ATTR)) {
                 row.dataset.qaapRowRenderKey = key;
+                ctx.transcriptDetachedRowPool.stamp(row, rowContextKey);
             }
             fragment.append(row);
         }

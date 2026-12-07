@@ -39,27 +39,20 @@ import type { MobileProjectsTranscriptMessagesToolUi } from './mobile-projects-t
 import type { MobileProjectsTranscriptMessagesUserUi } from './mobile-projects-transcript-messages-user-ui';
 import type { WorkHubTranscriptBridge } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
 import { buildTranscriptAgentFailureDialogOptionsExtracted, clearTranscriptEmptyQuickActionsExtracted, createTranscriptAgentFailureRowExtracted, createTranscriptMessageRowExtracted, ensureLiveStatusBeforeRemovingActivityRowExtracted, syncTranscriptActivityRowExtracted, tryPatchStreamingAgentTextContentExtracted } from './mobile-projects-transcript-messages-render-ui-activity';
-import { applyTranscriptScrollAfterMutationExtracted, buildTranscriptVirtualFooterExtracted, createTranscriptContextCompactionRowExtracted, createTranscriptMessageRowAtIndexExtracted, findAppendedUserMessageIndexExtracted, findLastUserMessageIndexExtracted, normalizeConversationFailuresCachedExtracted, positionTranscriptVirtualListAtUserTurnExtracted, resolveTranscriptAgentSegmentsExtracted, resolveTranscriptMessageHostExtracted, restoreTranscriptOpeningPositionVirtualExtracted, restoreTranscriptScrollAnchorExtracted, scheduleTranscriptScrollAfterMutationExtracted, scrollTranscriptTurnStartIntoReadingPositionExtracted, scrollTranscriptVirtualListToIndexExtracted, setTranscriptAgentSegmentsCacheEntryExtracted, shouldFollowTranscriptTailExtracted, transcriptAgentSegmentsCacheKeyExtracted, transcriptContextCompactionBoundaryIndexExtracted, transcriptRowRenderKeyExtracted, transcriptSegmentsSignatureExtracted, transcriptTextSignatureExtracted, withDerivedTranscriptSegmentsExtracted } from './mobile-projects-transcript-messages-render-ui-render';
+import { applyTranscriptScrollAfterMutationExtracted, buildTranscriptVirtualFooterExtracted, createTranscriptContextCompactionRowExtracted, createTranscriptMessageRowAtIndexExtracted, findAppendedUserMessageIndexExtracted, findLastUserMessageIndexExtracted, normalizeConversationFailuresCachedExtracted, positionTranscriptVirtualListAtUserTurnExtracted, resolveTranscriptAgentSegmentsExtracted, resolveTranscriptMessageHostExtracted, restoreTranscriptOpeningPositionVirtualExtracted, restoreTranscriptScrollAnchorExtracted, scheduleTranscriptScrollAfterMutationExtracted, scrollTranscriptTurnStartIntoReadingPositionExtracted, scrollTranscriptVirtualListToIndexExtracted, setTranscriptAgentSegmentsCacheEntryExtracted, shouldFollowTranscriptTailExtracted, syncTranscriptAgentSegmentsCacheExtracted, transcriptAgentSegmentsCacheKeyExtracted, transcriptContextCompactionBoundaryIndexExtracted, transcriptRowRenderKeyExtracted, transcriptSegmentsSignatureExtracted, transcriptTextSignatureExtracted, withDerivedTranscriptSegmentsExtracted } from './mobile-projects-transcript-messages-render-ui-render';
 import { createTranscriptEmptyWelcomeExtracted, prepareTranscriptReadingAnchorWindowExtracted, renderTranscriptMessagesExtracted, renderTranscriptMessagesVirtualExtracted, restoreTranscriptOpeningPositionExtracted, scrollTranscriptToLastUserTurnExtracted } from './mobile-projects-transcript-messages-render-ui-streaming';
 import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from './qaap-transcript-harness-switch-row';
-import { QaapBoundedLruMap } from '@theia/qaap-shared-core/lib/browser/qaap-bounded-lru-map';
 import { QaapTranscriptDetachedRowPool } from './qaap-transcript-detached-row-pool';
 import { attachTranscriptScrollChromeExtracted, markTranscriptMessageRowExtracted, settleVisuallySettledAgentTranscriptExtracted, tryPatchStreamingTranscriptMessagesExtracted, tryPatchStreamingTranscriptVirtualExtracted } from './mobile-projects-transcript-messages-render-ui-timeline';
-
-/** Segment-cache entries kept across all conversations (one per message snapshot). */
-export const TRANSCRIPT_AGENT_SEGMENTS_CACHE_LIMIT = 2_000;
 
 /** Options accepted by {@link MobileProjectsTranscriptMessagesToolUi.createTranscriptAgentFailureDialog}. */
 export type TranscriptAgentFailureDialogOptions = NonNullable<Parameters<MobileProjectsTranscriptMessagesToolUi['createTranscriptAgentFailureDialog']>[2]>;
 
 export class MobileProjectsTranscriptMessagesRenderUi {
-    /**
-     * Resolved segments per message snapshot, shared by every conversation: keys embed the
-     * conversation id and a content signature, so switching away and back does not re-parse
-     * (bounded LRU instead of a per-conversation cache cleared on every switch).
-     */
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
-    public readonly transcriptAgentSegmentsCache = new QaapBoundedLruMap<string, readonly QaapAgentMessageSegmentDTO[]>(TRANSCRIPT_AGENT_SEGMENTS_CACHE_LIMIT);
+    public readonly transcriptAgentSegmentsCache = new Map<string, readonly QaapAgentMessageSegmentDTO[]>();
+    /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
+    public transcriptAgentSegmentsCacheConversationId: string | undefined;
     /**
      * Tracks the most recent cache key inserted per message (`${conv.id}|${msg.id}`).
      * The cache key embeds a content signature that changes every streamed token, so
@@ -69,7 +62,7 @@ export class MobileProjectsTranscriptMessagesRenderUi {
      * entry per message while still caching finished messages across re-renders.
      */
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
-    public readonly transcriptAgentSegmentsCacheKeyByMessage = new QaapBoundedLruMap<string, string>(TRANSCRIPT_AGENT_SEGMENTS_CACHE_LIMIT);
+    public readonly transcriptAgentSegmentsCacheKeyByMessage = new Map<string, string>();
     /** Settled rows of the conversations switched away from, reused when switching back. */
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
     public readonly transcriptDetachedRowPool = new QaapTranscriptDetachedRowPool();
@@ -110,6 +103,11 @@ export class MobileProjectsTranscriptMessagesRenderUi {
 
     resolveTranscriptAgentSegments(conv: QaapAgentConversationDTO, msg: QaapAgentMessageDTO,): QaapAgentMessageSegmentDTO[] | undefined {
         return resolveTranscriptAgentSegmentsExtracted(this, conv, msg);
+    }
+
+    /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
+    public syncTranscriptAgentSegmentsCache(conversationId: string): void {
+        syncTranscriptAgentSegmentsCacheExtracted(this, conversationId);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */

@@ -63,8 +63,7 @@ export function resolveTranscriptMessageHostExtracted(ctx: MobileProjectsTranscr
 
 export function resolveTranscriptAgentSegmentsExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, conv: QaapAgentConversationDTO,
     msg: QaapAgentMessageDTO,): QaapAgentMessageSegmentDTO[] | undefined {
-    // Bounded LRU shared by all conversations (keys embed the conversation id): a switch no
-    // longer clears it, so revisiting a conversation reuses its parsed segments.
+    ctx.syncTranscriptAgentSegmentsCache(conv.id);
     const cacheKey = ctx.transcriptAgentSegmentsCacheKey(conv, msg);
     const cached = ctx.transcriptAgentSegmentsCache.get(cacheKey);
     if (cached) {
@@ -99,6 +98,15 @@ export function resolveTranscriptAgentSegmentsExtracted(ctx: MobileProjectsTrans
     }
     ctx.setTranscriptAgentSegmentsCacheEntry(conv, msg, cacheKey, []);
     return undefined;
+}
+
+export function syncTranscriptAgentSegmentsCacheExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, conversationId: string): void {
+    if (ctx.transcriptAgentSegmentsCacheConversationId === conversationId && ctx.transcriptAgentSegmentsCache.size < 1_000) {
+        return;
+    }
+    ctx.transcriptAgentSegmentsCacheConversationId = conversationId;
+    ctx.transcriptAgentSegmentsCache.clear();
+    ctx.transcriptAgentSegmentsCacheKeyByMessage.clear();
 }
 
 export function setTranscriptAgentSegmentsCacheEntryExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, conv: QaapAgentConversationDTO,

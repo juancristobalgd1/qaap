@@ -11,7 +11,6 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { Disposable } from '@theia/core/lib/common/disposable';
-import * as cliTranscriptStream from '@theia/qaap-shared-core/lib/common/qaap-cli-transcript-stream';
 import type { QaapAgentConversationDTO, QaapAgentMessageDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
     enableTranscriptRenderMetrics,
@@ -125,17 +124,6 @@ describe('qaap-transcript-conversation-switch', () => {
         return { count: () => builds };
     }
 
-    function countParses(): { readonly count: () => number; readonly dispose: () => void } {
-        let parses = 0;
-        const target = cliTranscriptStream as { parseAgentLogForTranscript: typeof cliTranscriptStream.parseAgentLogForTranscript };
-        const original = target.parseAgentLogForTranscript;
-        target.parseAgentLogForTranscript = (...args) => {
-            parses++;
-            return original(...args);
-        };
-        return { count: () => parses, dispose: () => { target.parseAgentLogForTranscript = original; } };
-    }
-
     /** Layout stub: rows listed in `above` sit above the viewport, the rest stack from `top`. */
     function stubLayout(above: ReadonlySet<string>): void {
         const original = Element.prototype.getBoundingClientRect;
@@ -182,22 +170,40 @@ describe('qaap-transcript-conversation-switch', () => {
         chatHost.remove();
     });
 
-    it('revisiting a conversation does not re-parse its agent output', () => {
+    it('rebuilds pooled rows when the run settled while another conversation was open', () => {
+        const { renderUi, host } = createRenderUi();
+        (host as { retryOpenTranscriptConversation?: () => Promise<void> }).retryOpenTranscriptConversation = async () => undefined;
+        const chatHost = createChatHost();
+        const running: QaapAgentConversationDTO = { ...settled('conv-a', 2), status: 'streaming' };
+        renderUi.renderTranscriptMessages(chatHost, running);
+        const runningUserRow = rowFor(chatHost, 'conv-a-u1');
+        expect(runningUserRow?.querySelector<HTMLButtonElement>('.theia-mod-edit')?.disabled).to.equal(true);
+        expect(runningUserRow?.querySelector('.theia-mod-retry') ?? undefined).to.equal(undefined);
+        renderUi.renderTranscriptMessages(chatHost, settled('conv-b', 2));
+
+        // A finishes while B is open; switching back must not reuse its running-state controls.
+        renderUi.renderTranscriptMessages(chatHost, settled('conv-a', 2));
+
+        const userRow = rowFor(chatHost, 'conv-a-u1');
+        expect(userRow).to.not.equal(runningUserRow);
+        expect(userRow?.querySelector<HTMLButtonElement>('.theia-mod-edit')?.disabled).to.equal(false);
+        expect(userRow?.querySelector<HTMLButtonElement>('.theia-mod-undo')?.disabled).to.equal(false);
+        expect(userRow?.querySelector('.theia-mod-retry') ?? undefined).to.not.equal(undefined);
+        expect(rowFor(chatHost, 'conv-a-u0')?.querySelector<HTMLButtonElement>('.theia-mod-edit')?.disabled).to.equal(false);
+        chatHost.remove();
+    });
+
+    it('rebuilds pooled rows when the conversation got new messages while closed', () => {
         const { renderUi } = createRenderUi();
         const chatHost = createChatHost();
-        const parses = countParses();
-        try {
-            const a = settled('conv-a', 3);
-            renderUi.renderTranscriptMessages(chatHost, a);
-            expect(parses.count()).to.equal(3);
-            renderUi.renderTranscriptMessages(chatHost, settled('conv-b', 3));
-            const beforeRevisit = parses.count();
-            renderUi.renderTranscriptMessages(chatHost, a);
-            expect(parses.count()).to.equal(beforeRevisit);
-        } finally {
-            parses.dispose();
-            chatHost.remove();
-        }
+        renderUi.renderTranscriptMessages(chatHost, settled('conv-a', 2));
+        const firstUserRow = rowFor(chatHost, 'conv-a-u0');
+        renderUi.renderTranscriptMessages(chatHost, settled('conv-b', 2));
+
+        renderUi.renderTranscriptMessages(chatHost, settled('conv-a', 3));
+
+        expect(rowFor(chatHost, 'conv-a-u0')).to.not.equal(firstUserRow);
+        chatHost.remove();
     });
 
     it('rebuilds a message that changed while the conversation was closed', () => {
