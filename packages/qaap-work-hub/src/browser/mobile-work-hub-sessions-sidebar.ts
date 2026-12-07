@@ -97,6 +97,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     onAutomations?: () => void;
     /** Opens GitHub Issues in the center column. */
     onIssues?: () => void;
+    /** Closes GitHub Issues and returns to the app (footer Back button). */
+    onIssuesBack?: () => void;
     onStartNewProject?: () => void;
     isEmbedded?: () => boolean;
     /** Skip DOM rebuild when live ticks did not change visible sidebar rows. */
@@ -453,6 +455,10 @@ export class MobileWorkHubSessionsSidebar {
         this.footBackBtn.addEventListener('click', () => {
             if (this.sidebarMode === 'settings') {
                 this.settingsOptions?.onBack();
+            } else if (this.sidebarMode === 'pullRequests') {
+                this.showSessions();
+            } else if (this.root.classList.contains('theia-mod-issues')) {
+                this.delegate.onIssuesBack?.();
             } else {
                 this.showSessions();
             }
@@ -874,7 +880,7 @@ export class MobileWorkHubSessionsSidebar {
         this.root.classList.remove('theia-mod-pull-requests');
         this.root.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/label', 'Sessions and projects'));
         this.backBtn.hidden = true;
-        this.footBackBtn.hidden = true;
+        this.footBackBtn.hidden = !this.root.classList.contains('theia-mod-issues');
         this.searchBtn.hidden = false;
         this.settingsSearchBtn.hidden = true;
         this.pullRequestSearchBtn.hidden = true;
@@ -1412,15 +1418,30 @@ export class MobileWorkHubSessionsSidebar {
         }
     }
 
-    /** Marks the Issues footer icon button as the page on screen. */
+    /** Marks the Issues page as active on screen and toggles the footer "Back to app" control. */
     setIssuesActive(active: boolean): void {
-        MobileWorkHubSessionsSidebar.markAutomationsEntry(this.issuesBtn, active);
+        MobileWorkHubSessionsSidebar.markIssuesSidebar(this.root, active);
     }
 
-    /** Marks the Issues footer icon button of every sessions sidebar under `root`. */
+    /** Marks the Issues state on every sessions sidebar under `root`. */
     static setIssuesActiveIn(root: ParentNode, active: boolean): void {
-        for (const entry of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-issues-button'))) {
-            MobileWorkHubSessionsSidebar.markAutomationsEntry(entry, active);
+        for (const sidebar of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar'))) {
+            MobileWorkHubSessionsSidebar.markIssuesSidebar(sidebar, active);
+        }
+    }
+
+    protected static markIssuesSidebar(sidebar: HTMLElement, active: boolean): void {
+        sidebar.classList.toggle('theia-mod-issues', active);
+        const issuesButton = sidebar.querySelector<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-issues-button');
+        if (issuesButton) {
+            MobileWorkHubSessionsSidebar.markAutomationsEntry(issuesButton, active);
+        }
+        const footBack = sidebar.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-sessions-sidebar-foot-back');
+        if (footBack) {
+            const keepBack = active
+                || sidebar.classList.contains('theia-mod-settings')
+                || sidebar.classList.contains('theia-mod-pull-requests');
+            footBack.hidden = !keepBack;
         }
     }
 

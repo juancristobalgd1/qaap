@@ -796,15 +796,17 @@
   color: var(--theia-foreground);
 }
 
-/* Already inside Settings or Pull requests: hide the footer icon that would only reopen the current view. */
+/* Already inside Settings, Pull requests or Issues: hide the footer icon that would only reopen the current view. */
 .theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-settings-button,
-.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-pull-requests-button {
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-pull-requests-button,
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-issues .theia-mobile-work-hub-sessions-sidebar-issues-button {
   display: none;
 }
 
-/* Settings and Pull requests: "Back to app" takes the account button's place (Profile is a Settings section). */
+/* Settings, Pull requests and Issues: "Back to app" takes the account button's place. */
 .theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-account-btn,
-.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-account-btn {
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-account-btn,
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-issues .theia-mobile-work-hub-sessions-sidebar-account-btn {
   display: none;
 }
 

@@ -161,6 +161,7 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
             },
             onAutomations: ctx.host.openAutomationsPage ? () => ctx.host.openAutomationsPage?.() : undefined,
             onIssues: ctx.host.openIssuesPage ? () => ctx.host.openIssuesPage?.() : undefined,
+            onIssuesBack: () => { ctx.host.closeIssuesPage?.(); },
             onPullRequestsBack: () => { ctx.closePullRequestDetail?.(); },
             isEmbedded: () => (!isDesktopSessionsSidebarLayout() || document.body.classList.contains('theia-mobile-mod-desktop-ide')) && ctx.host.sessionsSidebarContainer?.() !== undefined,
         });
