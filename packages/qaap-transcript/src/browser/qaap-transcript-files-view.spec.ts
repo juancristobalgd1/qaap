@@ -453,6 +453,7 @@ describe('qaap-transcript-files-view', () => {
             document.body.append(host);
             const searched: string[] = [];
             const revealed: number[] = [];
+            let emitMatches: ((count: number) => void) | undefined;
             const mount = mountTranscriptFilesView(host, '/repo', {
                 ...createServices(),
                 readFile: async () => 'const a = 1;',
@@ -467,6 +468,10 @@ describe('qaap-transcript-files-view', () => {
                     onDidChangeContent: () => ({ dispose: () => undefined }),
                     search: (query: string) => { searched.push(query); return query ? 3 : 0; },
                     revealMatch: (index: number) => { revealed.push(index); },
+                    onDidChangeSearchMatches: (listener: (count: number) => void) => {
+                        emitMatches = listener;
+                        return { dispose: () => { emitMatches = undefined; } };
+                    },
                 }),
             });
             try {
@@ -490,6 +495,10 @@ describe('qaap-transcript-files-view', () => {
                 expect(bar.querySelector('.theia-mobile-transcript-files-findbar-count')?.textContent).to.equal('1/3');
                 input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
                 input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true }));
+                expect(revealed).to.deep.equal([0, 1, 0]);
+                // An edit under the open search: the count follows, the selection does not jump.
+                emitMatches?.(5);
+                expect(bar.querySelector('.theia-mobile-transcript-files-findbar-count')?.textContent).to.equal('1/5');
                 expect(revealed).to.deep.equal([0, 1, 0]);
                 input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
                 expect(bar.hidden).to.equal(true);

@@ -1416,6 +1416,16 @@ export function mountTranscriptFilesView(
     ): void => {
         state.previewMonacoEditor = editor;
         syncFindButton();
+        if (editor.onDidChangeSearchMatches) {
+            disposables.push(editor.onDidChangeSearchMatches(count => {
+                if (state.previewMonacoEditor !== editor) {
+                    return;
+                }
+                findMatchCount = count;
+                findMatchIndex = count > 0 ? Math.max(0, Math.min(findMatchIndex, count - 1)) : -1;
+                syncFindCount();
+            }));
+        }
         state.previewText = editor.getText();
         disposables.push(Disposable.create(() => {
             if (state.previewMonacoEditor === editor) {
