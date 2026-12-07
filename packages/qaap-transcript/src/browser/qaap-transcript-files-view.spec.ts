@@ -443,6 +443,73 @@ describe('qaap-transcript-files-view', () => {
             }
         });
 
+        it('previews an image inline from its bytes, and offers Find in file only where Monaco is mounted', async () => {
+            const originalCreate = URL.createObjectURL;
+            const originalRevoke = URL.revokeObjectURL;
+            const revoked: string[] = [];
+            URL.createObjectURL = () => 'blob:qaap-test-image';
+            URL.revokeObjectURL = (url: string) => { revoked.push(url); };
+            const host = document.createElement('div');
+            document.body.append(host);
+            const searched: string[] = [];
+            const revealed: number[] = [];
+            let emitMatches: ((count: number) => void) | undefined;
+            const mount = mountTranscriptFilesView(host, '/repo', {
+                ...createServices(),
+                readFile: async () => 'const a = 1;',
+                readFileBytes: async () => new Uint8Array([137, 80, 78, 71]),
+                createMonacoPreviewEditor: async () => ({
+                    readOnly: true,
+                    getText: () => 'const a = 1;',
+                    focus: () => undefined,
+                    layout: () => undefined,
+                    save: async () => undefined,
+                    dispose: () => undefined,
+                    onDidChangeContent: () => ({ dispose: () => undefined }),
+                    search: (query: string) => { searched.push(query); return query ? 3 : 0; },
+                    revealMatch: (index: number) => { revealed.push(index); },
+                    onDidChangeSearchMatches: (listener: (count: number) => void) => {
+                        emitMatches = listener;
+                        return { dispose: () => { emitMatches = undefined; } };
+                    },
+                }),
+            });
+            try {
+                const findBtn = host.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-find')!;
+                await mount.revealFilePath?.('assets/logo.png');
+                const image = host.querySelector<HTMLImageElement>('.theia-mobile-transcript-files-image-preview img');
+                expect(image?.getAttribute('src')).to.equal('blob:qaap-test-image');
+                expect(findBtn.disabled, 'no find widget on an image').to.equal(true);
+
+                await mount.revealFilePath?.('src/a.ts');
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(revoked, 'the image URL is released when another file opens').to.include('blob:qaap-test-image');
+                expect(findBtn.disabled).to.equal(false);
+                findBtn.click();
+                const bar = host.querySelector<HTMLElement>('.theia-mobile-transcript-files-findbar')!;
+                const input = bar.querySelector<HTMLInputElement>('input')!;
+                expect(bar.hidden).to.equal(false);
+                input.value = 'const';
+                input.dispatchEvent(new window.Event('input'));
+                expect(searched).to.deep.equal(['const']);
+                expect(bar.querySelector('.theia-mobile-transcript-files-findbar-count')?.textContent).to.equal('1/3');
+                input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+                input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true }));
+                expect(revealed).to.deep.equal([0, 1, 0]);
+                // An edit under the open search: the count follows, the selection does not jump.
+                emitMatches?.(5);
+                expect(bar.querySelector('.theia-mobile-transcript-files-findbar-count')?.textContent).to.equal('1/5');
+                expect(revealed).to.deep.equal([0, 1, 0]);
+                input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+                expect(bar.hidden).to.equal(true);
+                expect(searched[searched.length - 1]).to.equal('');
+            } finally {
+                mount.dispose.dispose();
+                URL.createObjectURL = originalCreate;
+                URL.revokeObjectURL = originalRevoke;
+            }
+        });
+
         it('toggles the tree between all files and only the files git marks as changed', async () => {
             const tree: Record<string, Array<{ name: string; isDirectory: boolean }>> = {
                 'file:///repo': [

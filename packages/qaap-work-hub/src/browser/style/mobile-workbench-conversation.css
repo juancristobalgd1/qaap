@@ -2887,6 +2887,105 @@ body>.theia-mobile-transcript-files-menu {
   display: none !important;
 }
 
+/* In-file search bar under the preview header. */
+.theia-mobile-transcript-files-findbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 8px 6px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.25));
+  border-radius: var(--q-radius-chip, 9px);
+  background: var(--theia-input-background, var(--theia-editor-background));
+}
+
+.theia-mobile-transcript-files-findbar[hidden] {
+  display: none;
+}
+
+.theia-mobile-transcript-files-findbar-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--theia-input-foreground, var(--theia-foreground));
+  font: inherit;
+  font-size: 12px;
+}
+
+.theia-mobile-transcript-files-findbar-count {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--theia-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.theia-mobile-transcript-files-findbar-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+}
+
+.theia-mobile-transcript-files-findbar-button:hover:not(:disabled),
+.theia-mobile-transcript-files-findbar-button:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground, #fff) 7%, transparent);
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-transcript-files-findbar-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Image files preview inline: centred on a checkerboard (transparency shows), size under it. */
+.theia-mobile-transcript-files-image-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 12px;
+}
+
+.theia-mobile-transcript-files-image-preview > img {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--theia-foreground) 7%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--theia-foreground) 7%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--theia-foreground) 7%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--theia-foreground) 7%, transparent) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.theia-mobile-transcript-files-image-meta {
+  font-size: 11px;
+  color: var(--theia-descriptionForeground);
+  font-variant-numeric: tabular-nums;
+}
+
+.theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-find:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .theia-mobile-transcript-files-retry {
   display: block;
   margin-top: 10px;
