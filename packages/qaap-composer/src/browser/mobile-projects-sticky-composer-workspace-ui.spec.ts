@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { clearPreferDesktopIde, markPreferDesktopIde } from '@theia/qaap-shared-core/lib/common/qaap-mobile-work-surface-preference';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 
 // Modules below may touch the DOM while loading; it is removed again after the imports
@@ -440,12 +439,17 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
     });
 
     describe('inside the IDE (one project only; several is the Work Hub)', () => {
-        beforeEach(() => markPreferDesktopIde());
-        afterEach(() => clearPreferDesktopIde());
+        // The IDE check is the protected seam, so no global surface state (body classes, session storage) leaks into
+        // the popover wiring of later tests.
+        class IdeWorkspaceUi extends MobileProjectsStickyComposerWorkspaceUi {
+            protected override isProjectPickerLockedToIde(): boolean {
+                return true;
+            }
+        }
 
         it('lists only the project the IDE has open, with no add/open actions', () => {
             const projects = [project('ide', 'Kalea', true), project('next', 'Next')];
-            const ui = new MobileProjectsStickyComposerWorkspaceUi(createHost(projects));
+            const ui = new IdeWorkspaceUi(createHost(projects));
 
             ui.openComposerWorkspaceProjectSheet(projects[0]);
 
@@ -463,7 +467,7 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
             let opened: string | undefined;
             host.openEmptyMobileChatSheet = async entry => { opened = entry.id; };
             host.openProject = async entry => { opened = entry.id; };
-            const ui = new MobileProjectsStickyComposerWorkspaceUi(host);
+            const ui = new IdeWorkspaceUi(host);
 
             await ui.selectComposerWorkspaceProject(other, current);
 
