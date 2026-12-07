@@ -99,3 +99,23 @@ describe('MobileProjectsConversations live summary refresh', () => {
         }
     });
 });
+
+describe('MobileProjectsConversations WebSocket reconnect backoff', () => {
+    let disableJSDOM: (() => void) | undefined;
+    let conversations: typeof import('./mobile-projects-conversations');
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+        conversations = require('./mobile-projects-conversations');
+    });
+
+    after(() => disableJSDOM?.());
+
+    it('retries fast at first, then slows to minutes once the socket keeps failing (SSE carries the feed meanwhile)', () => {
+        const { resolveWebSocketReconnectMaxDelayMs, WS_RECONNECT_FAST_ATTEMPTS, WS_RECONNECT_MAX_MS, WS_RECONNECT_SLOW_MAX_MS } = conversations;
+        expect(resolveWebSocketReconnectMaxDelayMs(0)).to.equal(WS_RECONNECT_MAX_MS);
+        expect(resolveWebSocketReconnectMaxDelayMs(WS_RECONNECT_FAST_ATTEMPTS - 1)).to.equal(WS_RECONNECT_MAX_MS);
+        expect(resolveWebSocketReconnectMaxDelayMs(WS_RECONNECT_FAST_ATTEMPTS)).to.equal(WS_RECONNECT_SLOW_MAX_MS);
+        expect(WS_RECONNECT_SLOW_MAX_MS).to.be.greaterThan(WS_RECONNECT_MAX_MS);
+    });
+});

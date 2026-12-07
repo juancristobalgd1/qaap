@@ -1,0 +1,147 @@
+# One desktop installer build (called by qaap-desktop-release.yml for each platform, and again for the macOS arm64
+# retry). Builds, packages and uploads the installers of one platform to the draft release.
+name: Qaap desktop build
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: Runner image
+        required: true
+        type: string
+      builder_args:
+        description: electron-builder platform/arch arguments
+        required: true
+        type: string
+      expected:
+        description: Space-separated installer files that must exist after packaging
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # Node 24 ships npm 11, the version that wrote package-lock.json (npm 10 accepts lockfiles npm 11 rejects).
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+
+      - name: Use Python 3.13
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+
+      - name: Install native-keymap build deps
+        shell: bash
+        run: bash scripts/qaap-ci-install-native-deps.sh
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          bash scripts/qaap-npm-ci-retry.sh
+          # package-lock.json is generated on Linux/macOS and omits the optional Windows-only
+          # @vscode/windows-ca-certs package that examples/electron esbuild bundles on Windows.
+          if [[ "${RUNNER_OS}" == "Windows" && ! -f node_modules/@vscode/windows-ca-certs/build/Release/crypt32.node ]]; then
+            fallback_dir="$(mktemp -d)"
+            ca_tarball="${fallback_dir}/windows-ca-certs.tgz"
+            addon_tarball="${fallback_dir}/node-addon-api.tgz"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 120 \
+              'https://registry.npmjs.org/@vscode/windows-ca-certs/-/windows-ca-certs-0.3.4.tgz' \
+              -o "${ca_tarball}"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 120 \
+              'https://registry.npmjs.org/node-addon-api/-/node-addon-api-8.9.1.tgz' \
+              -o "${addon_tarball}"
+            verify_integrity() {
+              local actual
+              actual="$(node -e "const fs=require('fs'),crypto=require('crypto'); process.stdout.write('sha512-'+crypto.createHash('sha512').update(fs.readFileSync(process.argv[1])).digest('base64'))" "$1")"
+              test "${actual}" = "$2"
+            }
+            verify_integrity "${ca_tarball}" \
+              'sha512-DcDLjBpu8srh6wUiZqEMyhXHzNDO81ecZOttL3+1u3Iht4CS6Qtxy5WkTPX/aDgbheASO/MK8yg6uLq58RzEWg=='
+            verify_integrity "${addon_tarball}" \
+              'sha512-4eUQWVPCUUUiBjLnHS3cXWeC6ryoPUc0U3rP7IuzapoGbzMqd/r6KKO0clr0b+snQhsrueFEhCZDdK+LK7hxKg=='
+            mkdir -p "${fallback_dir}/ca" "${fallback_dir}/addon"
+            tar -xzf "${ca_tarball}" -C "${fallback_dir}/ca"
+            tar -xzf "${addon_tarball}" -C "${fallback_dir}/addon"
+            rm -rf node_modules/@vscode/windows-ca-certs
+            mkdir -p node_modules/@vscode/windows-ca-certs/node_modules/node-addon-api
+            cp -R "${fallback_dir}/ca/package/." node_modules/@vscode/windows-ca-certs/
+            cp -R "${fallback_dir}/addon/package/." node_modules/@vscode/windows-ca-certs/node_modules/node-addon-api/
+            workspace_dir="${PWD}"
+            pushd node_modules/@vscode/windows-ca-certs
+            node "${workspace_dir}/node_modules/node-gyp/bin/node-gyp.js" rebuild
+            popd
+          fi
+          node node_modules/electron/install.js
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
+
+      - name: Compile
+        shell: bash
+        run: npm run compile
+        env:
+          NODE_OPTIONS: --max_old_space_size=4096
+
+      # The VS Code extensions the app needs to start; electron-builder copies ../../plugins into the installer.
+      - name: Download plugins
+        shell: bash
+        run: npm run download:plugins -- --rate-limit 3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Production bundle
+        shell: bash
+        working-directory: examples/electron
+        run: npm run build:production
+        env:
+          NODE_OPTIONS: --max_old_space_size=4096
+
+      - name: Package installers
+        shell: bash
+        working-directory: examples/electron
+        run: npx electron-builder --config electron-builder.yml --publish never -c.extraMetadata.version="${VERSION}" ${{ inputs.builder_args }}
+        env:
+          VERSION: ${{ inputs.version }}
+          # Unsigned on purpose: stop electron-builder from looking for a signing identity on the runner.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Check the installers exist
+        shell: bash
+        working-directory: examples/electron/build/installers
+        run: |
+          ls -la
+          for file in ${{ inputs.expected }}; do
+            test -s "${file}" || { echo "::error::Missing installer ${file}"; exit 1; }
+          done
+
+      - name: Upload to the release
+        shell: bash
+        working-directory: examples/electron/build/installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          shopt -s nullglob
+          # Installers, differential-update blockmaps and the electron-updater feed files (latest*.yml).
+          files=(*.dmg *.exe *.AppImage *.deb *.blockmap latest*.yml)
+          echo "Uploading: ${files[*]}"
+          gh release upload "${TAG}" "${files[@]}" --clobber

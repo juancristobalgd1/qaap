@@ -21,6 +21,19 @@ describe('mobile-snackbar', () => {
         disableJSDOM = undefined;
     });
 
+    it('findVisibleStickyComposer skips a composer mounted under a hidden panel (the collapsed IDE chat)', () => {
+        const hidden = document.createElement('div');
+        hidden.className = 'theia-mobile-projects-sticky-composer';
+        hidden.getClientRects = () => [] as unknown as DOMRectList;
+        const visible = document.createElement('div');
+        visible.className = 'theia-mobile-projects-sticky-composer';
+        visible.getClientRects = () => [{}] as unknown as DOMRectList;
+        document.body.append(hidden, visible);
+        expect(MobileSnackbar.findVisibleStickyComposer()).to.equal(visible);
+        visible.remove();
+        expect(MobileSnackbar.findVisibleStickyComposer()).to.equal(undefined);
+    });
+
     function snackbar(): HTMLElement {
         return document.querySelector<HTMLElement>('.theia-mobile-snackbar')!;
     }

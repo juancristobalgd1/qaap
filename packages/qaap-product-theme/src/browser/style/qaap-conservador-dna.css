@@ -16,6 +16,8 @@
   --q-radius-card: 14px;
   --q-radius-composer: 18px;
   --q-radius-pill: 99px;
+  /* Suggestion chips and composer pills: a rounded rectangle that still reads as soft (~30% of a 30px row). */
+  --q-radius-chip: 9px;
   --q-font-sans: 'Inter Tight', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --q-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 

@@ -163,6 +163,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     @inject(MobileProjectsConversationFlags)
     protected readonly conversationFlags: MobileProjectsConversationFlags;
     protected workHubPanel: MobileProjectsPanel | undefined;
+    /** Built in `init`, used by {@link ensureWorkHubPanel} on first show. */
+    protected workHubPanelFactory: MobileProjectsPanelFactory | undefined;
+    protected workHubHost: LuminoWidget | undefined;
     protected preferencesSheet: MobileWorkHubPreferencesSheet | undefined;
     protected billingSheet: MobileWorkHubBillingSheet | undefined;
     protected toolbarMenuButton: HTMLButtonElement | undefined;
@@ -203,7 +206,8 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         layout.addWidget(host);
         this.toDispose.push(Disposable.create(() => host.dispose()));
 
-        const factory = new MobileProjectsPanelFactory({
+        this.workHubHost = host;
+        this.workHubPanelFactory = new MobileProjectsPanelFactory({
             deps: {
                 projectsService: this.projectsService,
                 commands: this.commands,
@@ -280,31 +284,56 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
             },
         });
 
-        this.workHubPanel = factory.create(true);
-        this.workHubPanel.node.classList.add(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS);
-        host.node.appendChild(this.workHubPanel.node);
-        this.resetWorkHubHostScroll(host.node);
-        this.toDispose.push(this.composerPromptService.trackPanel(this.workHubPanel));
         this.toDispose.push(Disposable.create(() => {
             this.workHubPanel?.dispose();
             this.workHubPanel?.node.parentElement?.removeChild(this.workHubPanel.node);
             this.workHubPanel = undefined;
         }));
+        this.toDispose.push(this.progressBarFactory({ container: this.node, insertMode: 'prepend', locationId: 'ai-chat' }));
+    }
 
-        void this.workHubPanel.show({ preferredHubView: 'tasks' });
+    /**
+     * Builds the Work Hub inside this view the first time it is shown. The classic IDE layout creates this widget
+     * at startup (`initializeLayout` / layout restore) even while its right panel stays collapsed; building the
+     * panel eagerly then ran a second complete Work Hub (fetches, live streams, a second sticky composer) beside the
+     * main one for a view the user may never open.
+     */
+    protected ensureWorkHubPanel(): MobileProjectsPanel | undefined {
+        if (this.workHubPanel || !this.workHubPanelFactory || !this.workHubHost || this.isDisposed) {
+            return this.workHubPanel;
+        }
+        const host = this.workHubHost;
+        const panel = this.workHubPanel = this.workHubPanelFactory.create(true);
+        panel.node.classList.add(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS);
+        host.node.appendChild(panel.node);
+        this.resetWorkHubHostScroll(host.node);
+        this.toDispose.push(this.composerPromptService.trackPanel(panel));
+        void panel.show({ preferredHubView: 'tasks' });
         window.requestAnimationFrame(() => this.resetWorkHubHostScroll(host.node));
         this.installToolbarOverflowMenu();
         window.requestAnimationFrame(() => this.installToolbarOverflowMenu());
-        this.toDispose.push(this.progressBarFactory({ container: this.node, insertMode: 'prepend', locationId: 'ai-chat' }));
+        if (this.isAttached) {
+            panel.refreshStickyComposerAfterAttach();
+        }
+        return panel;
+    }
+
+    protected override onAfterShow(msg: Message): void {
+        super.onAfterShow(msg);
+        this.ensureWorkHubPanel();
     }
 
     protected override onActivateRequest(msg: Message): void {
         super.onActivateRequest(msg);
+        this.ensureWorkHubPanel();
         this.focusWorkHubChatView();
     }
 
     protected override onAfterAttach(msg: Message): void {
         super.onAfterAttach(msg);
+        if (this.isVisible) {
+            this.ensureWorkHubPanel();
+        }
         // The panel creates its execution shell in @postConstruct init(), before the widget is
         // attached to the DOM. At that point chatHost?.isConnected is false, so renderStickyComposer()
         // hides the composer. Re-render after attach to show it now that elements are live.
@@ -333,7 +362,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     }
 
     protected navigateWorkHub(view: MobileProjectsHubView): void {
-        this.workHubPanel?.navigateHubTab(view);
+        this.ensureWorkHubPanel()?.navigateHubTab(view);
     }
 
     protected async openWorkHubPreferencesSheet(query?: string): Promise<void> {

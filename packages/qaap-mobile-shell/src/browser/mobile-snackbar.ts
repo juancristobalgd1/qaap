@@ -51,6 +51,16 @@ export namespace MobileSnackbar {
      * it is located by selector so this lowest layer does not import it.
      */
     export const STICKY_COMPOSER_SELECTOR = '.theia-mobile-projects-sticky-composer:not([hidden])';
+
+    /**
+     * The sticky composer the user actually sees. Several can be mounted at once (the Work Hub's, and the IDE chat
+     * panel's while its side panel is collapsed): the first in document order may sit under a `display: none`
+     * ancestor, so it is skipped unless it has a layout box.
+     */
+    export function findVisibleStickyComposer(doc: Document = document): HTMLElement | undefined {
+        return Array.from(doc.querySelectorAll<HTMLElement>(STICKY_COMPOSER_SELECTOR))
+            .find(composer => composer.getClientRects().length > 0);
+    }
     /** CSS custom property holding how far the visible composer reaches up from the viewport bottom. */
     export const COMPOSER_LIFT_PROPERTY = '--theia-mobile-snackbar-composer-lift';
 
@@ -74,7 +84,7 @@ export namespace MobileSnackbar {
         if (!host || typeof window === 'undefined') {
             return;
         }
-        const composer = document.querySelector<HTMLElement>(STICKY_COMPOSER_SELECTOR) ?? undefined;
+        const composer = findVisibleStickyComposer();
         const composerTop = composer?.getBoundingClientRect().top;
         const lift = composerTop === undefined || composer!.getClientRects().length === 0
             ? 0

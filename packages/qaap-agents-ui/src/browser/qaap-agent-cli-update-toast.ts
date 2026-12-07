@@ -9,6 +9,7 @@
  * Only one toast is mounted at a time; `pendingCount` groups the other outdated CLIs into the title.
  */
 
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { nls } from '@theia/core/lib/common/nls';
 import { appendAgentBrandIcon } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
 import type { QaapAgentCliUpdateInfo } from '../common/qaap-agent-cli-update';
@@ -154,7 +155,7 @@ export function showAgentCliUpdateToast(
     // obscures the primary input surface on desktop or when the viewport
     // changes height.
     const updatePosition = (): void => {
-        const composer = document.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer:not([hidden])');
+        const composer = MobileSnackbar.findVisibleStickyComposer();
         const composerTop = composer?.getBoundingClientRect().top;
         const lift = composerTop === undefined
             ? 0
@@ -163,7 +164,7 @@ export function showAgentCliUpdateToast(
     };
     updatePosition();
     window.addEventListener('resize', updatePosition, { passive: true });
-    const composer = document.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer:not([hidden])');
+    const composer = MobileSnackbar.findVisibleStickyComposer();
     const resizeObserver = typeof ResizeObserver === 'undefined' || !composer
         ? undefined
         : new ResizeObserver(updatePosition);
