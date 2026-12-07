@@ -42,6 +42,10 @@ import {
     QAAP_PREVIEW_URL_ENV,
     type QaapAgentMcpToolset,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import {
+    QAAP_TERMINAL_TOKEN_FILE_ENV,
+    QAAP_TERMINAL_URL_ENV,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -60,6 +64,8 @@ export const QAAP_DELEGATE_MCP_FILE = 'qaap-delegate-mcp.mjs';
 
 /** File name of the standalone preview CLI fallback under `resources/`. */
 export const QAAP_PREVIEW_CLI_FILE = 'qaaq-preview.mjs';
+/** File name of the standalone integrated-terminal CLI fallback under `resources/`. */
+export const QAAP_TERMINAL_CLI_FILE = 'qaaq-terminal.mjs';
 export const QAAP_GIT_CLI_FILE = 'qaaq-git.mjs';
 export const QAAP_BG_CLI_FILE = 'qaaq-bg.mjs';
 
@@ -144,6 +150,11 @@ export function resolveQaapDelegateMcpPath(): string {
 /** Where the standalone preview CLI script lives on this server. */
 export function resolveQaapPreviewCliPath(): string {
     return resolveQaapCloudWorkspaceResource(QAAP_PREVIEW_CLI_FILE);
+}
+
+/** Where the standalone integrated-terminal CLI script lives on this server. */
+export function resolveQaapTerminalCliPath(): string {
+    return resolveQaapCloudWorkspaceResource(QAAP_TERMINAL_CLI_FILE);
 }
 
 export function resolveQaapGitCliPath(): string {
@@ -348,6 +359,72 @@ export function applyQaapPreviewCli(
         return { binDir: wrapper.dir, tokenFile };
     } catch (error) {
         console.warn(`[qaap-preview] could not stage qaaq-preview CLI; the turn runs without it (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
+        return undefined;
+    }
+}
+
+/** Credentials for a turn using the `qaaq-terminal` CLI fallback (non-MCP harnesses & hosted non-ACP Antigravity). */
+export interface QaapTerminalCliWiring {
+    readonly url: string;
+    readonly token: string;
+}
+
+/**
+ * Stages the `qaaq-terminal` CLI executable and its 0600 per-task token file (on host or below a sandbox's
+ * `sharedRoot`) and wires `PATH`, `QAAP_TERMINAL_URL` and `QAAP_TERMINAL_TOKEN_FILE` on `env`.
+ * Every directory created is tracked under `taskId` so `releaseQaapDelegationMcpConfigFile(taskId)` cleans it up.
+ */
+export function applyQaapTerminalCli(
+    env: NodeJS.ProcessEnv,
+    taskId: string,
+    wiring: QaapTerminalCliWiring,
+    owner: AgentPromptOwner | undefined,
+    sandbox?: Pick<QaapTaskSandbox, 'name' | 'sharedRoot'>,
+): { readonly binDir: string; readonly tokenFile: string } | undefined {
+    try {
+        let baseDir: string | undefined;
+        let nodeBin = process.execPath;
+        let electronRunAsNode = typeof process.versions.electron === 'string';
+        let scriptPath = resolveQaapTerminalCliPath();
+        if (sandbox) {
+            if (!sandbox.sharedRoot) {
+                throw new Error(`The task sandbox ${sandbox.name} shares no directory with the backend.`);
+            }
+            baseDir = ensureQaapDelegationSandboxBase(sandbox.sharedRoot, owner);
+            sweepSandboxBaseThrottled(baseDir, owner);
+            const staged = writeAgentPromptFile(fs.readFileSync(scriptPath, 'utf8'), owner, {
+                fileName: QAAP_TERMINAL_CLI_FILE, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}term-cli-`, baseDir,
+            });
+            rememberConfigDir(taskId, staged.dir);
+            scriptPath = staged.file;
+            nodeBin = QAAP_DELEGATION_SANDBOX_NODE;
+            electronRunAsNode = false;
+        }
+        const tokenFile = writeQaapDelegationTokenFile(taskId, wiring.token, owner, baseDir);
+        const quotePosix = (value: string): string => `'${value.replace(/'/g, '\'\\\'\'')}'`;
+        const wrapperContent = process.platform === 'win32'
+            ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
+            : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
+        const wrapperName = process.platform === 'win32' ? 'qaaq-terminal.cmd' : 'qaaq-terminal';
+        const wrapperMode = process.platform === 'win32' ? 0o600 : 0o700;
+        const wrapper = writeAgentPromptFile(wrapperContent, owner, {
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}term-bin-`, mode: wrapperMode, ...(baseDir ? { baseDir } : {}),
+        });
+        rememberConfigDir(taskId, wrapper.dir);
+        if (process.platform !== 'win32') {
+            try {
+                fs.chmodSync(wrapper.file, 0o700);
+            } catch {
+                // Already created 0o700 by the owner script when uid-dropped.
+            }
+        }
+        env[QAAP_TERMINAL_URL_ENV] = wiring.url;
+        env[QAAP_TERMINAL_TOKEN_FILE_ENV] = tokenFile;
+        const pathSep = process.platform === 'win32' ? ';' : ':';
+        env.PATH = env.PATH ? `${wrapper.dir}${pathSep}${env.PATH}` : wrapper.dir;
+        return { binDir: wrapper.dir, tokenFile };
+    } catch (error) {
+        console.warn(`[qaap-terminal] could not stage qaaq-terminal CLI; the turn runs without it (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
         return undefined;
     }
 }

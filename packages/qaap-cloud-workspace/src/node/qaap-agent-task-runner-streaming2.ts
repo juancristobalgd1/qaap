@@ -436,6 +436,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             && approvalPolicyId !== 'full-access';
         const previewTransport = ctx.agentPreviewToolsTransport?.(id)
             ?? (ctx.agentPreviewToolsAvailable?.(id) ? 'mcp' : 'none');
+        const terminalTransport = ctx.agentTerminalToolsTransport?.(id) ?? 'none';
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
             runnerPrompt,
             id,
@@ -444,6 +445,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 userQuery,
                 ...(agentQuestions ? { agentQuestions: true } : {}),
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
+                ...(terminalTransport !== 'none' ? { terminalTools: terminalTransport } : {}),
                 ...(ctx.agentGitCliAvailable?.() ? { gitCli: true } : {}),
                 ...(ctx.agentBgCliAvailable?.(cwd) ? { bgCli: true } : {}),
             },

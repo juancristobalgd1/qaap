@@ -44,6 +44,7 @@ import {
     applyQaapOpencodeDelegation,
     applyQaapPiDelegation,
     applyQaapPreviewCli,
+    applyQaapTerminalCli,
     buildQaapDelegationMcpConfig,
     currentQaapDelegationMcpConfigOptions,
     buildQaapAgentMcpGuidance,
@@ -960,6 +961,16 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
                     const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
                     previewCliStaged = applyQaapPreviewCli(childEnv, task.id, previewCli, owner, ctx.agentSandboxFor?.(task.cwd)) !== undefined;
+                }
+            }
+            // Stage the `qaaq-terminal` CLI fallback whenever this turn did not receive the `terminal` MCP toolset
+            // (non-MCP harnesses, hosted non-ACP Antigravity, or fallback after MCP config drop).
+            if (!delegation?.toolsets?.includes('terminal')) {
+                const terminalCli = ctx.applyAgentTerminalCliEnv?.(childEnv, task, { fallback: true });
+                if (terminalCli) {
+                    const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                    const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                    applyQaapTerminalCli(childEnv, task.id, terminalCli, owner, ctx.agentSandboxFor?.(task.cwd));
                 }
             }
             // Stage the sealed `qaaq-git` CLI after delegation/preview placement so cleanup tracks all dirs under task.id.
