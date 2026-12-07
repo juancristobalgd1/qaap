@@ -11,8 +11,8 @@ import * as path from 'path';
 import { QaapGitReviewEndpoint } from './qaap-git-review-endpoint';
 
 class TestGitReviewEndpoint extends QaapGitReviewEndpoint {
-    applyHunk(root: string, file: string, index: number, mode: 'stage' | 'discard'): Promise<boolean> {
-        return this.applyFileHunk(root, file, index, mode);
+    applyHunk(root: string, file: string, index: number, mode: 'stage' | 'discard', changes?: string[]): Promise<boolean> {
+        return this.applyFileHunk(root, file, index, mode, changes);
     }
 }
 
@@ -62,5 +62,22 @@ describe('QaapGitReviewEndpoint.applyFileHunk (integration, real git)', () => {
         const ok = await endpoint.applyHunk(repo, 'f.txt', 9, 'stage');
         expect(ok).to.equal(false);
         expect(git('diff', '--cached')).to.equal('');
+    });
+
+    it('discards a hunk located by its changed lines even when another hunk is staged (indexes shifted)', async () => {
+        // Stage the top change: the unstaged diff now has only the bottom hunk (index 0), while the HEAD-vs-tree
+        // diff the chat showed still lists it as index 1.
+        await endpoint.applyHunk(repo, 'f.txt', 0, 'stage');
+        const ok = await endpoint.applyHunk(repo, 'f.txt', 1, 'discard', ['+ADDED-BOTTOM']);
+        expect(ok).to.equal(true);
+        const onDisk = fs.readFileSync(path.join(repo, 'f.txt'), 'utf8');
+        expect(onDisk).to.contain('ADDED-TOP');
+        expect(onDisk).to.not.contain('ADDED-BOTTOM');
+    });
+
+    it('refuses a hunk whose changed lines are no longer in the file', async () => {
+        const ok = await endpoint.applyHunk(repo, 'f.txt', 0, 'discard', ['+NOT-THERE']);
+        expect(ok).to.equal(false);
+        expect(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8')).to.equal(edited);
     });
 });

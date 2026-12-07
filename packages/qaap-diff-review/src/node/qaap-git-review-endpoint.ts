@@ -13,6 +13,7 @@ import * as path from 'path';
 import {
     QAAP_GIT_REVIEW_API_PATH,
     buildSingleHunkPatch,
+    findGitHunkIndexByChanges,
     computePrReadiness,
     isBinaryGitPatch,
     parseUnifiedDiff,
@@ -1672,10 +1673,13 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** Stage or discard a single hunk by index, from the authoritative unstaged diff of the file. */
-    protected async applyFileHunk(root: string, file: string, hunkIndex: number, mode: 'stage' | 'discard'): Promise<boolean> {
+    protected async applyFileHunk(root: string, file: string, hunkIndex: number, mode: 'stage' | 'discard', hunkChanges?: readonly string[]): Promise<boolean> {
         // Working-tree-vs-index diff for the file; -U3 keeps enough context for a clean apply.
         const diffText = await this.git(root, ['diff', ...PATCH_SAFETY_FLAGS, '-U3', '--', file]);
-        const patch = buildSingleHunkPatch(diffText, hunkIndex);
+        // A hunk identified by its changed lines (the chat's per-hunk review) is located in this diff by content:
+        // its index in the HEAD-vs-working-tree diff the UI showed can differ once something is staged.
+        const resolvedIndex = hunkChanges ? findGitHunkIndexByChanges(diffText, hunkChanges) : hunkIndex;
+        const patch = buildSingleHunkPatch(diffText, resolvedIndex);
         if (!patch) {
             return false;
         }
@@ -1702,13 +1706,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             return;
         }
         const file = this.sanitizeRelativePath(req.body?.file);
-        const hunkIndex = Number(req.body?.hunkIndex);
+        const hunkChanges = this.parseHunkChanges(req.body?.hunkChanges);
+        const hunkIndex = hunkChanges ? 0 : Number(req.body?.hunkIndex);
         if (!file || !Number.isInteger(hunkIndex) || hunkIndex < 0) {
             res.status(400).json({ error: 'Missing or invalid "file"/"hunkIndex" in request body.' });
             return;
         }
         try {
-            const applied = await this.applyFileHunk(root, file, hunkIndex, mode);
+            const applied = await this.applyFileHunk(root, file, hunkIndex, mode, hunkChanges);
             if (!applied) {
                 res.status(409).json({ error: 'Hunk no longer exists — the file changed. Refresh the diff.' });
                 return;
@@ -1717,6 +1722,17 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         } catch (error) {
             res.status(500).json({ error: this.errorMessage(error) });
         }
+    }
+
+    /** `hunkChanges`: the hunk's `+`/`-` lines (≤ 5000 lines of ≤ 10k chars), or `undefined` when absent or malformed. */
+    protected parseHunkChanges(value: unknown): string[] | undefined {
+        if (!Array.isArray(value) || value.length === 0 || value.length > 5000) {
+            return undefined;
+        }
+        if (!value.every(line => typeof line === 'string' && line.length <= 10_000 && (line.startsWith('+') || line.startsWith('-')))) {
+            return undefined;
+        }
+        return value as string[];
     }
 
     /** Reject absolute paths and parent-directory traversal so git stays inside the repo. */

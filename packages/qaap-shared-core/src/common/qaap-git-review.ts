@@ -45,6 +45,41 @@ export interface QaapGitIdentity {
  * authoritative `git diff` output — never from a reconstructed structure — so the result always
  * round-trips through `git apply`. `git apply --recount` absorbs any line-count drift.
  */
+/** The `+` / `-` lines of a hunk, in order (context lines and the `@@` numbers left out). */
+export function gitHunkChangeLines(hunk: Pick<QaapGitHunk, 'lines'>): string[] {
+    return hunk.lines
+        .filter(line => line.type !== 'ctx')
+        .map(line => `${line.type === 'add' ? '+' : '-'}${line.text}`);
+}
+
+/**
+ * Index of the hunk in `diffText` whose changed lines are exactly `changes` (see {@link gitHunkChangeLines}), or
+ * `-1`. Hunk indexes differ between diffs (HEAD vs working tree in the review UI, index vs working tree for
+ * `git apply`), so a hunk picked in the UI is located by content in the diff the action applies to.
+ */
+export function findGitHunkIndexByChanges(diffText: string, changes: readonly string[]): number {
+    if (changes.length === 0) {
+        return -1;
+    }
+    const lines = diffText.split('\n');
+    let index = -1;
+    let current: string[] | undefined;
+    const matches = (candidate: string[] | undefined): boolean =>
+        !!candidate && candidate.length === changes.length && candidate.every((line, i) => line === changes[i]);
+    for (const line of lines) {
+        if (line.startsWith('@@')) {
+            if (matches(current)) {
+                return index;
+            }
+            index++;
+            current = [];
+        } else if (current && (line.startsWith('+') || line.startsWith('-')) && !line.startsWith('+++') && !line.startsWith('---')) {
+            current.push(line);
+        }
+    }
+    return matches(current) ? index : -1;
+}
+
 export function buildSingleHunkPatch(diffText: string, hunkIndex: number): string | undefined {
     if (hunkIndex < 0) {
         return undefined;
