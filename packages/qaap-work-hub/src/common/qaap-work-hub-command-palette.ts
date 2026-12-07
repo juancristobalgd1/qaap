@@ -79,6 +79,9 @@ export function isWorkHubCommandPaletteCommand(command: Command, options?: { rea
 /** Opens the Work Hub search dialog on its Chats tab (the sessions sidebar's Search button). */
 export const QAAP_WORK_HUB_SEARCH_CHATS_COMMAND = 'qaap.workHub.searchChats';
 
+/** Opens Automations (scheduled agent tasks) in the Work Hub's center column. */
+export const QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND = 'qaap.workHub.openAutomations';
+
 /** Shows or hides the Work Hub sessions sidebar (the left one), on every Work Hub layout. */
 export const QAAP_WORK_HUB_TOGGLE_SIDEBAR_COMMAND = 'qaap.workHub.toggleSidebar';
 
@@ -99,6 +102,7 @@ export const QAAP_WORK_HUB_PREVIOUS_TAB_COMMAND = 'qaap.workHub.previousTab';
 export const QAAP_WORK_HUB_UNIFIED_PALETTE_COMMAND_IDS: readonly string[] = [
     QAAP_WORK_HUB_NEW_AGENT_COMMAND,
     QAAP_WORK_HUB_SEARCH_CHATS_COMMAND,
+    QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND,
     QAAP_WORK_HUB_NEW_TAB_COMMAND,
     QAAP_WORK_HUB_CLOSE_TAB_COMMAND,
     QAAP_WORK_HUB_REOPEN_CLOSED_TAB_COMMAND,

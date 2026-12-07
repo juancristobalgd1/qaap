@@ -50,6 +50,19 @@ describe('qaap-work-hub-routine', () => {
         expect(routineIsDue({ ...routine, lastRunAt: slot }, slot + 60_000)).to.equal(false);
     });
 
+    it('routineIsDue waits for the first slot after scheduledFrom', () => {
+        const slot = Date.UTC(2026, 11, 7, 9, 0, 0); // a Monday, 09:00 UTC
+        const routine = sampleRoutine({ trigger: 'cron', cronExpression: '0 9 * * 1-5', timezone: 'UTC' });
+        // Created after Monday's slot: nothing is due until Tuesday 09:00.
+        const createdAfterSlot = { ...routine, scheduledFrom: slot + 60 * 60 * 1000 };
+        expect(routineIsDue(createdAfterSlot, slot + 2 * 60 * 60 * 1000)).to.equal(false);
+        expect(routineIsDue(createdAfterSlot, slot + 24 * 60 * 60 * 1000 + 60_000)).to.equal(true);
+        // Interval routines count from the anchor too.
+        const interval = sampleRoutine({ trigger: 'interval', intervalHours: 24, scheduledFrom: slot });
+        expect(routineIsDue(interval, slot + 23 * 60 * 60 * 1000)).to.equal(false);
+        expect(routineIsDue(interval, slot + 24 * 60 * 60 * 1000)).to.equal(true);
+    });
+
     it('isConversationAutoApproveEnabled defaults to true unless explicitly false', () => {
         expect(isConversationAutoApproveEnabled({})).to.equal(true);
         expect(isConversationAutoApproveEnabled({ autoApprove: undefined })).to.equal(true);

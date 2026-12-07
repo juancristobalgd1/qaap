@@ -146,11 +146,18 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
             },
             storageScope: () => ctx.host.projectsService.getCurrentWorkspaceCwd(),
             onAccountMenu: anchor => { ctx.onSessionsSidebarAccountClick(anchor); },
-            onSettings: () => ctx.host.openPreferencesSheet?.(),
+            onSettings: () => {
+                ctx.host.closeAutomationsPage?.();
+                return ctx.host.openPreferencesSheet?.();
+            },
             onSearch: () => { void ctx.openSessionsSidebarSearch(); },
             onPullRequestSearch: anchor => { ctx.togglePullRequestSearch(anchor); },
             onPullRequestSearchClose: () => { ctx.closePullRequestSearch?.(); },
-            onPullRequests: () => { void ctx.openSessionsSidebarPullRequests(); },
+            onPullRequests: () => {
+                ctx.host.closeAutomationsPage?.();
+                void ctx.openSessionsSidebarPullRequests();
+            },
+            onAutomations: ctx.host.openAutomationsPage ? () => ctx.host.openAutomationsPage?.() : undefined,
             onPullRequestsBack: () => { ctx.closePullRequestDetail?.(); },
             isEmbedded: () => (!isDesktopSessionsSidebarLayout() || document.body.classList.contains('theia-mobile-mod-desktop-ide')) && ctx.host.sessionsSidebarContainer?.() !== undefined,
         });
@@ -442,6 +449,7 @@ export function collectParentIdsExtracted(ctx: MobileProjectsSessionsSidebarUiCo
 }
 
 export function beginSessionsSidebarConversationActivationExtracted(ctx: MobileProjectsSessionsSidebarUiContext, conversationId: string): void {
+    ctx.host.closeAutomationsPage?.();
     ctx.sessionsSidebarInteractionUntil = Date.now() + SESSIONS_SIDEBAR_INTERACTION_GUARD_MS;
     ctx.sessionsSidebarOpeningConversationId = conversationId;
     if (ctx.sessionsSidebarOpeningTimer !== undefined) {

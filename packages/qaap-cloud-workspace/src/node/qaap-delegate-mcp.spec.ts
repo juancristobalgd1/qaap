@@ -16,6 +16,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { AddressInfo } from 'net';
 import * as protocol from '../common/qaap-agent-delegation-protocol';
+import * as automationsProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import * as userProtocol from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { importQaapDelegateShim, startQaapDelegateShim, type QaapShimMessage } from './test/qaap-delegate-mcp-client';
@@ -63,6 +64,13 @@ describe('qaap-delegate-mcp drift guard', () => {
         expect(shim.TOOLSETS_ENV).to.equal(previewProtocol.QAAP_AGENT_MCP_TOOLSETS_ENV);
         expect(shim.PREVIEW_START_MAX_SEC).to.equal(previewProtocol.QAAP_PREVIEW_START_MAX_TIMEOUT_SEC);
         expect(shim.PREVIEW_STATUS_MAX_SEC).to.equal(previewProtocol.QAAP_PREVIEW_STATUS_MAX_WAIT_SEC);
+    });
+
+    it('duplicated automations constants equal the automations protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect({ ...(shim.AUTOMATIONS_TOOLS as object) }).to.deep.equal({ ...automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS });
+        expect({ ...(shim.AUTOMATIONS_ROUTES as object) }).to.deep.equal({ ...automationsProtocol.QAAP_AGENT_AUTOMATIONS_ROUTES });
+        expect(shim.AUTOMATIONS_API_PATH).to.equal(automationsProtocol.QAAP_AGENT_AUTOMATIONS_API_PATH);
     });
 });
 
@@ -195,9 +203,30 @@ describe('qaap-delegate-mcp over stdio', function (): void {
         };
         const delegate = Object.keys(protocol.QAAP_AGENT_DELEGATION_TOOLS).sort();
         const preview = Object.keys(previewProtocol.QAAP_AGENT_PREVIEW_TOOLS).sort();
+        const automations = Object.keys(automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS).sort();
         expect(await names({})).to.deep.equal(delegate);
         expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'preview' })).to.deep.equal(preview);
-        expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'delegate,preview' })).to.deep.equal([...delegate, ...preview].sort());
+        expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'automations' })).to.deep.equal(automations);
+        expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'delegate,preview,automations' })).to.deep.equal([...delegate, ...preview, ...automations].sort());
+    });
+
+    it('forwards automations tools to the automations routes and refuses unlisted tools', async () => {
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'automations' }));
+        try {
+            for (const [op, route] of Object.entries(automationsProtocol.QAAP_AGENT_AUTOMATIONS_ROUTES)) {
+                handler = respondJson(200, { ok: true });
+                const tool = Object.keys(automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS)
+                    .find(candidate => automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS[candidate] === op)!;
+                const reply = await shim.request('tools/call', { name: tool, arguments: {} });
+                expect(reply.result.isError, tool).to.equal(undefined);
+                const request = received[received.length - 1];
+                expect(request.url).to.equal(`${automationsProtocol.QAAP_AGENT_AUTOMATIONS_API_PATH}${route}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+            }
+            expect((await shim.request('tools/call', { name: 'preview_start', arguments: {} })).error.code).to.equal(-32602);
+        } finally {
+            await shim.close();
+        }
     });
 
     it('forwards preview tools to the preview routes, refuses tools of an unlisted toolset, and returns screenshots as images', async () => {

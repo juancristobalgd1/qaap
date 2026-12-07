@@ -152,4 +152,28 @@ describe('QaapWorkHubRoutineRunner ownership', () => {
         expect(() => runner.runNow(ROUTINE.id)).to.throw('no harness available');
         expect(marked).to.deep.equal([{ id: ROUTINE.id, state: 'failed' }]);
     });
+
+    it('runs on the picked model while the routine keeps the harness it was picked for', () => {
+        const model = { provider: 'anthropic' as const, vendor: 'anthropic', modelId: 'claude-opus' };
+        const requests: Array<Record<string, unknown>> = [];
+        const run = (routine: QaapWorkHubRoutine): void => {
+            const runner = Object.create(QaapWorkHubRoutineRunner.prototype) as QaapWorkHubRoutineRunner;
+            Object.assign(runner, {
+                taskToRoutine: new Map(),
+                store: { get: () => routine, markRunStarted: () => routine },
+                taskRunner: {
+                    defaultAgent: () => 'codex',
+                    create: (request: Record<string, unknown>) => {
+                        requests.push(request);
+                        return { id: 'task-1' };
+                    },
+                },
+            });
+            runner.runNow(routine.id);
+        };
+        run({ ...ROUTINE, agent: 'claude', agentModel: model });
+        // A retired harness falls back to the owner's default: the model picked for it does not apply there.
+        run({ ...ROUTINE, agent: 'qaiq', agentModel: model });
+        expect(requests.map(request => [request.agent, request.agentModel])).to.deep.equal([['claude', model], ['codex', undefined]]);
+    });
 });

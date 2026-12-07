@@ -194,8 +194,8 @@ export function buildQaapAccountMenuEntries(
                 commandId: QAAP_AUTH_SIGN_IN_GITHUB_COMMAND,
             },
             { kind: 'separator' },
-            ...settings,
             ...(billing ? [billing] : []),
+            ...settings,
         ];
     }
     return [
@@ -208,9 +208,9 @@ export function buildQaapAccountMenuEntries(
                 : { commandId: WORKBENCH_SHOW_COMMANDS }),
         },
         { kind: 'separator' },
-        ...settings,
-        ...usage,
         ...(billing ? [billing] : []),
+        ...usage,
+        ...settings,
         ...ideWorkbenchLinks,
         { kind: 'separator' },
         {

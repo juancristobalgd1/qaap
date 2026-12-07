@@ -22,6 +22,7 @@ import { isQaapUpdateHoverCardSupported, QaapUpdateHoverCard } from './qaap-upda
 import { ensurePullRequestsSurfaceCss } from './ensure-pull-requests-surface-css';
 import { TASK_TITLE_OVERFLOW_CLASS } from './mobile-projects-task-title-marquee';
 import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
+import { createLucideCalendarClockIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { UsageDialog } from './usage-dialog';
 
 export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-sessions-sidebar-open';
@@ -74,6 +75,9 @@ const DESKTOP_SIDEBAR_MIN_WIDTH = 240;
 const DESKTOP_SIDEBAR_MAX_WIDTH = 460;
 const DESKTOP_SIDEBAR_DEFAULT_WIDTH = 328;
 
+/** Holder of the Automations entry's calendar-clock SVG in the sidebar nav. */
+const QAAP_AUTOMATIONS_NAV_ICON_CLASS = 'qaap-automations-nav-icon';
+
 export interface MobileWorkHubSessionsSidebarDelegate {
     renderSessionList(host: HTMLElement): void;
     renderPullRequestList?(host: HTMLElement): void;
@@ -89,6 +93,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     onPullRequestSearchClose?: () => void;
     onPullRequests?: () => void;
     onPullRequestsBack?: () => void;
+    /** Opens Automations (scheduled tasks) in the center column. Without it the sidebar has no Automations entry. */
+    onAutomations?: () => void;
     onStartNewProject?: () => void;
     isEmbedded?: () => boolean;
     /** Skip DOM rebuild when live ticks did not change visible sidebar rows. */
@@ -128,6 +134,7 @@ export interface MobileWorkHubSettingsSidebarOptions {
 export class MobileWorkHubSessionsSidebar {
     protected visible = false;
     protected sidebarMode: 'sessions' | 'pullRequests' | 'settings' = 'sessions';
+    protected automationsNavButton: HTMLButtonElement | undefined;
     protected scrollTouchDispose: Disposable = Disposable.NULL;
     protected dismissHintTimer: number | undefined;
     protected readonly root: HTMLElement;
@@ -150,6 +157,7 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly settingsSectionLabel: HTMLElement;
     protected readonly settingsNav: HTMLElement;
     protected readonly accountBtn: HTMLButtonElement;
+    protected readonly pullRequestsBtn: HTMLButtonElement;
     protected readonly usageBtn: HTMLButtonElement;
     protected readonly settingsBtn: HTMLButtonElement;
     /** Built lazily on first open; the sidebar only owns the entry point. */
@@ -388,6 +396,15 @@ export class MobileWorkHubSessionsSidebar {
             ev.stopPropagation();
             this.delegate.onAccountMenu?.(this.accountBtn);
         });
+        this.pullRequestsBtn = document.createElement('button');
+        this.pullRequestsBtn.type = 'button';
+        this.pullRequestsBtn.className = 'theia-mobile-work-hub-sessions-sidebar-pull-requests-button codicon codicon-git-pull-request';
+        this.pullRequestsBtn.title = nls.localize('qaap/sessionsSidebar/pullRequests', 'Pull requests');
+        this.pullRequestsBtn.setAttribute('aria-label', this.pullRequestsBtn.title);
+        this.pullRequestsBtn.addEventListener('click', event => {
+            event.stopPropagation();
+            this.showPullRequests();
+        });
         this.usageBtn = document.createElement('button');
         this.usageBtn.type = 'button';
         this.usageBtn.className = 'theia-mobile-work-hub-sessions-sidebar-usage-button codicon codicon-graph';
@@ -424,7 +441,7 @@ export class MobileWorkHubSessionsSidebar {
                 this.showSessions();
             }
         });
-        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.usageBtn, this.settingsBtn);
+        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
 
@@ -440,11 +457,7 @@ export class MobileWorkHubSessionsSidebar {
                     this.delegate.onNewChat();
                 },
             ),
-            this.createNavButton(
-                'codicon-git-pull-request',
-                nls.localize('qaap/sessionsSidebar/pullRequests', 'Pull requests'),
-                () => this.showPullRequests(),
-            ),
+            ...this.createAutomationsNavButton(),
         );
         this.settingsHost = document.createElement('div');
         this.settingsHost.className = 'theia-mobile-work-hub-sessions-sidebar-settings';
@@ -1345,6 +1358,51 @@ export class MobileWorkHubSessionsSidebar {
                 this.dismissHint.hidden = true;
             }
         }, 220);
+    }
+
+    /** "Automations" under "New task": opens scheduled tasks in the center column (calendar-clock icon). */
+    protected createAutomationsNavButton(): HTMLButtonElement[] {
+        if (!this.delegate.onAutomations) {
+            return [];
+        }
+        const button = this.createNavButton(
+            QAAP_AUTOMATIONS_NAV_ICON_CLASS,
+            nls.localize('qaap/sessionsSidebar/automations', 'Automations'),
+            () => {
+                this.hideForMobileOverlay();
+                this.delegate.onAutomations?.();
+            },
+        );
+        button.classList.add('theia-mod-automations');
+        button.querySelector(`.${QAAP_AUTOMATIONS_NAV_ICON_CLASS}`)?.append(createLucideCalendarClockIcon());
+        this.automationsNavButton = button;
+        return [button];
+    }
+
+    /** Marks the Automations entry as the page on screen. */
+    setAutomationsActive(active: boolean): void {
+        if (this.automationsNavButton) {
+            MobileWorkHubSessionsSidebar.markAutomationsEntry(this.automationsNavButton, active);
+        }
+    }
+
+    /**
+     * Marks the Automations entry of every sessions sidebar under `root`: the page lives in the Work Hub panel, while
+     * the shared sidebar may have been created by another panel instance.
+     */
+    static setAutomationsActiveIn(root: ParentNode, active: boolean): void {
+        for (const entry of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-automations'))) {
+            MobileWorkHubSessionsSidebar.markAutomationsEntry(entry, active);
+        }
+    }
+
+    protected static markAutomationsEntry(entry: HTMLElement, active: boolean): void {
+        entry.classList.toggle('theia-mod-active', active);
+        if (active) {
+            entry.setAttribute('aria-current', 'page');
+        } else {
+            entry.removeAttribute('aria-current');
+        }
     }
 
     protected createNavButton(iconClass: string, label: string, onClick?: () => void): HTMLButtonElement {

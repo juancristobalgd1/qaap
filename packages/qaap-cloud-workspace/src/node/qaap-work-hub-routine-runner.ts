@@ -68,11 +68,21 @@ export class QaapWorkHubRoutineRunner {
         return this.taskRunner.defaultAgent(routine.ownerLogin);
     }
 
+    /** The picked model, only while the routine still runs on the harness it was picked for. */
+    protected routineModel(routine: QaapWorkHubRoutine): { agentModel?: QaapWorkHubRoutine['agentModel'] } {
+        const stored = routine.agent?.trim();
+        if (!routine.agentModel || !stored || stored !== this.routineAgent(routine)) {
+            return {};
+        }
+        return { agentModel: routine.agentModel };
+    }
+
     protected runViaTask(routine: QaapWorkHubRoutine): QaapWorkHubRoutine {
         const task = this.taskRunner.create({
             cwd: routine.cwd,
             prompt: routine.prompt,
             agent: this.routineAgent(routine),
+            ...this.routineModel(routine),
             title: routine.title,
             autoApprove: resolveRoutineAutoApprove(routine.autoApprove),
         }, routine.ownerLogin);
@@ -96,7 +106,7 @@ export class QaapWorkHubRoutineRunner {
                     existing.id,
                     routine.prompt,
                     agent,
-                    undefined,
+                    this.routineModel(routine).agentModel,
                     routineAutoApprove,
                 );
                 conversationId = conv.id;
@@ -108,6 +118,7 @@ export class QaapWorkHubRoutineRunner {
             const conv = this.conversationStore.create({
                 cwd: routine.cwd,
                 agent,
+                ...this.routineModel(routine),
                 title: routine.title,
                 message: routine.prompt,
                 ...(routine.autoApprove === false ? { autoApprove: false } : {}),

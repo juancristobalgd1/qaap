@@ -376,8 +376,14 @@ export class MobileProjectsExecutionSurfaceTabsUi {
         if (!parent) {
             return [];
         }
-        // Every harness the main composer's picker offers (Settings → Harness applies), each with its own models.
-        const project = this.resolveExecutionSurfaceProject();
+        return this.listComposerPickerModels(this.resolveExecutionSurfaceProject());
+    }
+
+    /**
+     * @internal Every harness the main composer's picker offers (Settings → Harness applies), each with its own models,
+     * for pickers outside the composer (side chat, Automations). Availability follows the server's answer per model.
+     */
+    async listComposerPickerModels(project: MobileProjectEntry | undefined): Promise<readonly QaapWorkHubSideChatModelOption[]> {
         const composerAgents = this.host.stickyComposerAgentsUi;
         let catalog = composerAgents.getLoadedStickyComposerAgents();
         if (catalog.length === 0 && project) {

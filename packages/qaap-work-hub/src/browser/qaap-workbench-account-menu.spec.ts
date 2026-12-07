@@ -91,9 +91,9 @@ describe('buildQaapAccountMenuEntries', () => {
             });
             expect(hub.filter(e => e.kind === 'action').map(e => e.label)).to.deep.equal([
                 'Command Palette…',
-                'Settings',
-                'Usage',
                 'Billing',
+                'Usage',
+                'Settings',
                 'Sign Out',
             ]);
             await hub.find(e => e.kind === 'action' && e.label === 'Usage')?.run?.();

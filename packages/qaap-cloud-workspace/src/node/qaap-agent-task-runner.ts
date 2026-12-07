@@ -64,9 +64,10 @@ import { QaapUserMcpAgentService, resolveQaapUserMcpAgentOwner } from './user-mc
 import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
 import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
 import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapDelegationMcpConfigFile, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
+import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
 
 /** Task fields the delegation wiring reads. */
-type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace'>;
+type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace' | 'startedByPerson'>;
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { QaapProjectFolderTrustStore, resolveProjectFolderTrustRoot } from './qaap-project-folder-trust-store';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
@@ -309,6 +310,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** Maps a backend-created task worktree to its project root for the trust lookup. */
     @inject(QaapHostedWorktreeRegistry) @optional()
     protected readonly hostedWorktrees: QaapHostedWorktreeRegistry | undefined;
+
+    /** Scheduled tasks store: when present, attended human chat turns receive the `automations` MCP toolset. */
+    @inject(QaapWorkHubRoutineStore) @optional()
+    protected readonly routineStore: QaapWorkHubRoutineStore | undefined;
 
     /** Each user's last turn per agent, shown in the harness settings (see listHarnessStatuses). */
     @inject(QaapAgentLastTurnStore) @optional()
@@ -2572,6 +2577,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         const wantsDelegate = this.wantsAgentDelegation(task);
         const wantsPreview = this.wantsAgentPreviewTools(task);
+        const wantsAutomations = this.wantsAgentAutomationsTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
         const skip = (reason: string): undefined => {
             if (wantsUser) {
@@ -2585,6 +2591,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const toolsets: QaapAgentMcpToolset[] = [
             ...(wantsDelegate ? ['delegate' as const] : []),
             ...(wantsPreview ? ['preview' as const] : []),
+            ...(wantsAutomations ? ['automations' as const] : []),
             ...(wantsUser ? ['user' as const] : []),
         ];
         if (toolsets.length === 0) {
@@ -2620,7 +2627,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             env.MCP_TOOL_TIMEOUT = String(QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS);
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
-        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('user') ? { toolsets } : {};
+        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         return {
             transport: transport as QaapDelegationWiring['transport'],
@@ -2765,6 +2772,29 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      */
     protected wantsAgentPreviewTools(task: QaapAgentDelegationTaskFields): boolean {
         if (this.agentPreviewToolsTransport(this.resolveTaskAgentId(task as QaapAgentTask)) !== 'mcp') {
+            return false;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Whether this turn gets the scheduled-task tools (`qaaq_create_scheduled_task`, `qaaq_list_scheduled_tasks`):
+     * ONLY attended, writable human chat turns (`startedByPerson === true`, never routines, PR autofix, external
+     * GitHub issue triggers, delegated children, or read-only turns) on harnesses with an MCP transport.
+     */
+    protected wantsAgentAutomationsTools(task: QaapAgentDelegationTaskFields): boolean {
+        if (!this.routineStore || !this.toolGateTokens || !this.helperApiUrl
+            || task.startedByPerson !== true || task.delegationRole === 'child' || task.readOnlyWorkspace) {
+            return false;
+        }
+        const agentId = this.resolveTaskAgentId(task as QaapAgentTask);
+        const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+        const transport = capabilities.previewMcp ?? capabilities.delegateMcp ?? 'none';
+        if (!QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
+            return false;
+        }
+        if (transport === 'antigravity-mcp-config' && isQaapHostedEnvironment() && agentId.trim().toLowerCase() !== 'gemini') {
             return false;
         }
         const sandbox = this.agentSandboxFor(task.cwd);

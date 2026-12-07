@@ -64,6 +64,59 @@ export function createLucideCommandIcon(): SVGSVGElement {
     ]);
 }
 
+function appendLucideCircles(svg: SVGSVGElement, circles: ReadonlyArray<readonly [number, number, number]>): SVGSVGElement {
+    for (const [cx, cy, r] of circles) {
+        svg.append(svgEl('circle', { cx: String(cx), cy: String(cy), r: String(r) }));
+    }
+    return svg;
+}
+
+/** lucide-calendar-clock — Automations (scheduled tasks). */
+export function createLucideCalendarClockIcon(): SVGSVGElement {
+    return appendLucideCircles(createLucideSvg([
+        'M16 14v2.2l1.6 1',
+        'M16 2v4',
+        'M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5',
+        'M3 10h5',
+        'M8 2v4',
+    ]), [[16, 16, 6]]);
+}
+
+/** lucide-target — a brief that aims at the day's work. */
+export function createLucideTargetIcon(): SVGSVGElement {
+    return appendLucideCircles(createLucideSvg([]), [[12, 12, 10], [12, 12, 6], [12, 12, 2]]);
+}
+
+/** lucide-activity — a pulse line (risk scans, health checks). */
+export function createLucideActivityIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2',
+    ]);
+}
+
+/** lucide-file-text — a written document (release notes). */
+export function createLucideFileTextIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z',
+        'M14 2v4a2 2 0 0 0 2 2h4',
+        'M10 9H8',
+        'M16 13H8',
+        'M16 17H8',
+    ]);
+}
+
+/** lucide-list — a checklist of items (documentation sync). */
+export function createLucideListIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M3 12h.01',
+        'M3 18h.01',
+        'M3 6h.01',
+        'M8 12h13',
+        'M8 18h13',
+        'M8 6h13',
+    ]);
+}
+
 /** lucide-arrow-up-down — sort / reorder indicator. */
 export function createLucideSortIcon(): SVGSVGElement {
     return createLucideSvg([

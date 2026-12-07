@@ -769,6 +769,7 @@
   background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
 }
 
+.theia-mobile-work-hub-sessions-sidebar-pull-requests-button,
 .theia-mobile-work-hub-sessions-sidebar-usage-button,
 .theia-mobile-work-hub-sessions-sidebar-settings-button {
   display: inline-flex;
@@ -789,8 +790,9 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Already inside Settings: the footer gear would only reopen the current view. */
-.theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-settings-button {
+/* Already inside Settings or Pull requests: hide the footer icon that would only reopen the current view. */
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-settings .theia-mobile-work-hub-sessions-sidebar-settings-button,
+.theia-mobile-work-hub-sessions-sidebar.theia-mod-pull-requests .theia-mobile-work-hub-sessions-sidebar-pull-requests-button {
   display: none;
 }
 
@@ -848,6 +850,8 @@
   color: var(--theia-foreground);
 }
 
+.theia-mobile-work-hub-sessions-sidebar-pull-requests-button:hover,
+.theia-mobile-work-hub-sessions-sidebar-pull-requests-button:focus-visible,
 .theia-mobile-work-hub-sessions-sidebar-usage-button:hover,
 .theia-mobile-work-hub-sessions-sidebar-usage-button:focus-visible,
 .theia-mobile-work-hub-sessions-sidebar-settings-button:hover,
@@ -1599,6 +1603,11 @@
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-variant-choose,
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-variant-discard {
   touch-action: manipulation;
+}
+
+/* "Choose" ends on the same right edge as the rows' update times ("3 h"). */
+.theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-variant-choose {
+  margin-right: 0;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mod-sessions-sidebar-projects-head {

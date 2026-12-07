@@ -126,6 +126,62 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         expect(sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot .theia-workbench-account-btn')).to.not.equal(null);
     });
 
+    it('lists Automations right under New task only when the host offers it, and marks it while open', () => {
+        const plain = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        expect(plain.node.querySelector('.theia-mod-automations')).to.equal(null);
+
+        let opened = 0;
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+            onAutomations: () => { opened++; },
+        });
+        document.body.append(sidebar.node);
+        const labels = Array.from(sidebar.node.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-nav-item')).map(item => item.textContent);
+        expect(labels).to.deep.equal(['New task', 'Automations']);
+        const entry = sidebar.node.querySelector<HTMLButtonElement>('.theia-mod-automations')!;
+        expect(entry.querySelector('.qaap-automations-nav-icon svg')).to.not.equal(null);
+        entry.click();
+        expect(opened).to.equal(1);
+        sidebar.setAutomationsActive(true);
+        expect(entry.classList.contains('theia-mod-active')).to.equal(true);
+        expect(entry.getAttribute('aria-current')).to.equal('page');
+        sidebar.setAutomationsActive(false);
+        expect(entry.classList.contains('theia-mod-active')).to.equal(false);
+        expect(entry.hasAttribute('aria-current')).to.equal(false);
+        sidebar.node.remove();
+    });
+
+    it('places the Pull requests icon button in the footer immediately left of Usage and opens Pull requests on click', () => {
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            renderPullRequestList: host => { host.textContent = 'Pull requests'; },
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+
+        const footer = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-foot') as HTMLElement;
+        const children = Array.from(footer.children).map(child => child.className);
+        const prIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-pull-requests-button'));
+        const usageIndex = children.findIndex(name => name.includes('theia-mobile-work-hub-sessions-sidebar-usage-button'));
+        expect(prIndex).to.be.greaterThan(-1);
+        expect(prIndex).to.equal(usageIndex - 1);
+
+        const prButton = footer.querySelector('.theia-mobile-work-hub-sessions-sidebar-pull-requests-button') as HTMLButtonElement;
+        expect(prButton.textContent).to.equal('');
+        expect(prButton.classList.contains('codicon-git-pull-request')).to.equal(true);
+        expect(prButton.getAttribute('aria-label')).to.equal('Pull requests');
+        prButton.click();
+        expect(sidebar.isPullRequestsModeActive()).to.equal(true);
+        sidebar.node.remove();
+    });
+
     describe('backend update chip', () => {
         const originalFetch = (global as { fetch?: unknown }).fetch;
 
