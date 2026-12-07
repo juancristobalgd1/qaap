@@ -19,6 +19,7 @@ import {
 import { recordTranscriptRenderMetric } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-render-metrics';
 import { attachTranscriptScrollToBottomButton } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-to-bottom';
 import {
+    freezeTranscriptReadPosition,
     restoreTranscriptReadPosition,
 } from './qaap-transcript-read-position';
 import { type QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -203,9 +204,15 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             }
         }
         if (!conversationSwitched && ctx.tryPatchStreamingTranscriptMessages(host, conv)) {
+            // The patch placed the rows itself: a later full render is no longer an opening.
+            ctx.transcriptPendingOpeningRestoreConversationId = undefined;
             return;
         }
-        if (isStreamingTranscriptTailUnchanged(ctx.host.transcriptLastConv, conv)) {
+        // Only skip when the host already shows this conversation. The open/switch path seeds
+        // `transcriptLastConv` with the target document before rendering it, so without the
+        // `conversationSwitched` guard a streaming target was skipped and the previous
+        // conversation (or the idle shell) stayed on screen until the next SSE tick.
+        if (!conversationSwitched && isStreamingTranscriptTailUnchanged(ctx.host.transcriptLastConv, conv)) {
             recordTranscriptRenderMetric('render_skip_unchanged_tail');
             ctx.host.transcriptLastConv = conv;
             ctx.clearTranscriptEmptyQuickActions(ctx.resolveTranscriptMessageHost(host), conv);
@@ -219,8 +226,16 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
         const scroll = ctx.resolveTranscriptScrollController(messageHost);
         const openingConversation = scroll.conversationId !== conv.id;
         if (openingConversation) {
+            // Save where the reader left the outgoing conversation while its rows are still
+            // mounted; the persistence disposer runs only after the swap, when it would record a
+            // row of the incoming conversation under the outgoing id.
+            freezeTranscriptReadPosition(messageHost);
             scroll.beginConversation(conv.id);
             scroll.markProgrammaticScroll(200);
+        }
+        if (conversationSwitched) {
+            // Keep the outgoing conversation's settled rows: switching back reuses them below.
+            ctx.transcriptDetachedRowPool.stash(messageHost);
         }
         const sameConversation = previousConversation?.id === conv.id;
         const previousLastMessageId = previousConversation?.messages.at(-1)?.id;
@@ -229,6 +244,16 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             && nextLastMessage?.role === 'user'
             && !!nextLastMessage.id
             && nextLastMessage.id !== previousLastMessageId;
+        // An opening render of an empty placeholder (cache not trusted yet) cannot place the
+        // reader; the first render that brings the messages restores the opening position instead
+        // of keeping the placeholder's scroll offset.
+        const restoringOpening = !newTurnStarted && (
+            openingConversation
+            || (ctx.transcriptPendingOpeningRestoreConversationId === conv.id && conv.messages.length > 0)
+        );
+        ctx.transcriptPendingOpeningRestoreConversationId = restoringOpening && conv.messages.length === 0
+            ? conv.id
+            : undefined;
         ctx.host.transcriptLastConv = conv;
         const showQuickActions = shouldShowTranscriptEmptyQuickActions(conv, previousConversation);
         const isEmptyChat = conv.messages.length === 0 && resolveTranscriptEffectiveStatus(conv) !== 'streaming';
@@ -271,13 +296,13 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             return;
         }
         if (shouldVirtualize) {
-            ctx.renderTranscriptMessagesVirtual(host, conv, { openingConversation, newTurnStarted });
+            ctx.renderTranscriptMessagesVirtual(host, conv, { openingConversation: restoringOpening, newTurnStarted });
             return;
         }
         ctx.host.transcriptUi.disposeList();
         messageHost.classList.remove('theia-mod-virtual-scroll');
         const shouldFollowTail = ctx.shouldFollowTranscriptTail(messageHost);
-        const anchor = shouldFollowTail || newTurnStarted || openingConversation
+        const anchor = shouldFollowTail || newTurnStarted || restoringOpening
             ? undefined
             : ctx.captureTranscriptScrollAnchor(messageHost);
         messageHost.classList.toggle('theia-mod-empty-chat', false);
@@ -318,9 +343,18 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             const key = isTail || index === seamIndex
                 ? undefined
                 : ctx.transcriptRowRenderKey(normalizedForKeys, index);
-            const reused = key ? reusableRows.get(key) : undefined;
-            if (reused && !reused.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}, .${TRANSCRIPT_APPROVAL_CARD_CLASS}`)) {
+            let reused = key ? reusableRows.get(key) : undefined;
+            if (reused?.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}, .${TRANSCRIPT_APPROVAL_CARD_CLASS}`)) {
+                reused = undefined;
+            } else if (reused) {
                 reusableRows.delete(key!);
+                // A row stays mounted in exactly one place: never also hand it out from the pool.
+                ctx.transcriptDetachedRowPool.take(key!);
+            } else if (key) {
+                // Revisit: the row this conversation showed before the switch, unchanged since.
+                reused = ctx.transcriptDetachedRowPool.take(key);
+            }
+            if (reused) {
                 reused.classList.remove('theia-mod-streaming', 'theia-mod-new-message');
                 fragment.append(reused);
                 reusedRowCount++;
@@ -395,7 +429,7 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             ctx.scrollTranscriptToLastUserTurn(messageHost, { asPositionTurn: true });
         } else if (newTurnStarted && shouldFollowTail) {
             ctx.scrollTranscriptFollowTail(messageHost);
-        } else if (openingConversation && !ctx.hasExplicitTranscriptMessageHash()) {
+        } else if (restoringOpening && !ctx.hasExplicitTranscriptMessageHash()) {
             scroll.beginRestore();
             scroll.markProgrammaticScroll(200);
             if (!ctx.restoreTranscriptOpeningPosition(messageHost, conv)) {
