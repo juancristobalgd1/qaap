@@ -290,6 +290,7 @@ export class QaapWorkHubIssuesPage {
             this.loadError = '';
             this.rateLimited = false;
         }
+        this.syncRefreshSpinner();
         this.renderContentOnly();
         try {
             const response = await this.client.searchIssues({
@@ -320,7 +321,13 @@ export class QaapWorkHubIssuesPage {
             this.loadState = 'error';
             this.loadError = err instanceof Error ? err.message : nls.localize('qaap/issues/loadError', 'Could not load issues.');
         }
-        this.render();
+        this.syncRefreshSpinner();
+        this.renderContentOnly();
+    }
+
+    protected syncRefreshSpinner(): void {
+        const icon = this.inner.querySelector<HTMLElement>('.qaap-work-hub-issues-refresh-btn .codicon');
+        icon?.classList.toggle('codicon-modifier-spin', this.loadState === 'loading');
     }
 
     protected mergeIssues(existing: readonly QaapGithubIssueSummary[], incoming: readonly QaapGithubIssueSummary[]): QaapGithubIssueSummary[] {
@@ -1094,10 +1101,17 @@ export class QaapWorkHubIssuesPage {
 }
 
 export function buildWorkOnIssuePrompt(issue: Pick<QaapGithubIssueSummary, 'owner' | 'repo' | 'number' | 'title' | 'htmlUrl' | 'body'>): string {
-    const header = `Work on GitHub issue ${issue.owner}/${issue.repo}#${issue.number}: ${issue.title}`;
+    const header = nls.localize(
+        'qaap/issues/workOnIssuePrompt',
+        'Work on GitHub issue {0}/{1}#{2}: {3}',
+        issue.owner,
+        issue.repo,
+        issue.number,
+        issue.title,
+    );
     const parts = [header];
     if (issue.htmlUrl) {
-        parts.push(`URL: ${issue.htmlUrl}`);
+        parts.push(nls.localize('qaap/issues/workOnIssueUrl', 'URL: {0}', issue.htmlUrl));
     }
     const body = issue.body?.trim();
     if (body) {

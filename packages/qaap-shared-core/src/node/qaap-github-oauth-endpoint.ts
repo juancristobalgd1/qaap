@@ -70,8 +70,9 @@ import { QaapHostedGitFetch, type QaapHostedGitFetchResult } from './qaap-hosted
 import { QaapHostedGitPush } from './qaap-hosted-git-push';
 import { QaapGithubPullRequestSearchService } from './qaap-github-pull-request-search-service';
 import {
-    buildGithubIssueSearchQuery,
+    buildGithubIssueSearchQueries,
     githubIssueSortParams,
+    mergeGithubIssueSummaries,
     parseGithubIssueInvolvementFilter,
     parseGithubIssueSort,
     parseGithubIssueStateFilter,
@@ -1101,7 +1102,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const sort = parseGithubIssueSort(req.query.sort);
         const { sort: apiSort, order: apiOrder } = githubIssueSortParams(sort);
         const repositories = this.parseGithubReposQuery(req.query.repos).map(repo => repo.fullName);
-        const query = buildGithubIssueSearchQuery({
+        const queries = buildGithubIssueSearchQueries({
             login: stored.user.login,
             state,
             involvement,
@@ -1109,25 +1110,52 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             search: typeof req.query.q === 'string' ? req.query.q : undefined,
             label: typeof req.query.label === 'string' ? req.query.label : undefined,
         });
-        if (!query) {
+        if (queries.length === 0) {
             res.json({ issues: [], page, hasMore: false, totalCount: 0, signedIn: true });
             return;
         }
         try {
-            const result = await searchGithubIssues(stored.accessToken, {
-                query,
-                sort: apiSort,
-                order: apiOrder,
-                page,
-                perPage,
-            });
-            const hasMore = page * perPage < result.totalCount;
+            const lists: Array<Awaited<ReturnType<typeof searchGithubIssues>>['issues']> = [];
+            let totalCount = 0;
+            let hasMore = false;
+            let incompleteResults = false;
+            let rateLimited = false;
+            // Sequential on purpose: GitHub's secondary rate limits punish concurrent search bursts.
+            for (const query of queries) {
+                try {
+                    const result = await searchGithubIssues(stored.accessToken, {
+                        query,
+                        sort: apiSort,
+                        order: apiOrder,
+                        page,
+                        perPage,
+                    });
+                    lists.push(result.issues);
+                    totalCount += result.totalCount;
+                    if (page * perPage < result.totalCount) {
+                        hasMore = true;
+                    }
+                    if (result.incompleteResults) {
+                        incompleteResults = true;
+                    }
+                } catch (err) {
+                    if ((err as { status?: number }).status === 401 || lists.length === 0) {
+                        throw err;
+                    }
+                    rateLimited = rateLimited || (err as { rateLimited?: boolean }).rateLimited === true;
+                    incompleteResults = true;
+                    if (rateLimited) {
+                        break;
+                    }
+                }
+            }
             res.json({
-                issues: result.issues,
+                issues: mergeGithubIssueSummaries(lists, sort),
                 page,
                 hasMore,
-                totalCount: result.totalCount,
-                incompleteResults: result.incompleteResults,
+                totalCount,
+                incompleteResults,
+                rateLimited: rateLimited || undefined,
                 signedIn: true,
             });
         } catch (err) {

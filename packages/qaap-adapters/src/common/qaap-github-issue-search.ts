@@ -7,6 +7,7 @@ import type {
     QaapGithubIssueInvolvementFilter,
     QaapGithubIssueSort,
     QaapGithubIssueStateFilter,
+    QaapGithubIssueSummary,
 } from './qaap-github-api-types';
 import {
     GITHUB_SEARCH_QUERY_MAX_LENGTH,
@@ -94,18 +95,19 @@ function uniqueValidRepositories(repositories: readonly string[] | undefined): s
 }
 
 /**
- * Builds a single GitHub `GET /search/issues` query string (`is:issue ...`) within GitHub's 256-character cap.
- * Returns `undefined` when there is neither a valid repository scope nor a valid signed-in login (so we never
- * query all of public GitHub unscoped).
+ * Builds one or more GitHub `GET /search/issues` queries (`is:issue ...`), each within GitHub's
+ * 256-character cap, packing every requested `repo:` qualifier across bounded chunks so no project
+ * is silently dropped when many repositories or a long search string are active.
+ * Returns `[]` when there is neither a valid repository scope nor a valid signed-in login.
  */
-export function buildGithubIssueSearchQuery(input: GithubIssueSearchQueryInput): string | undefined {
+export function buildGithubIssueSearchQueries(input: GithubIssueSearchQueryInput): string[] {
     const login = typeof input.login === 'string' ? input.login.trim() : '';
     const validLogin = isValidGithubLogin(login) ? login : undefined;
     const repos = uniqueValidRepositories(input.repositories);
     const involvement = input.involvement ?? 'all';
 
     if (repos.length === 0 && !validLogin) {
-        return undefined;
+        return [];
     }
 
     const fixedParts: string[] = ['is:issue'];
@@ -126,7 +128,7 @@ export function buildGithubIssueSearchQuery(input: GithubIssueSearchQueryInput):
             fixedParts.push(`involves:${validLogin}`);
         }
     } else if (involvement !== 'all') {
-        return undefined;
+        return [];
     }
 
     const labelQualifier = formatLabelQualifier(input.label);
@@ -134,35 +136,89 @@ export function buildGithubIssueSearchQuery(input: GithubIssueSearchQueryInput):
         fixedParts.push(labelQualifier);
     }
 
+    const fixed = fixedParts.join(' ');
     const searchText = sanitizeGithubIssueSearchText(input.search);
-
-    // Reserve room for fixed qualifiers + search text first, then pack as many `repo:` scopes as fit.
-    let base = fixedParts.join(' ');
     const searchSuffix = searchText ? ` ${searchText}` : '';
-    let addedRepos = 0;
+
+    if (repos.length === 0) {
+        const full = `${fixed}${searchSuffix}`;
+        return [full.length <= GITHUB_SEARCH_QUERY_MAX_LENGTH ? full : full.slice(0, GITHUB_SEARCH_QUERY_MAX_LENGTH).trim()];
+    }
+
+    const queries: string[] = [];
+    let current = fixed;
+    let count = 0;
     for (const repo of repos) {
-        const candidate = `${base} repo:${repo}`;
-        if (candidate.length + searchSuffix.length > GITHUB_SEARCH_QUERY_MAX_LENGTH) {
-            break;
+        const qualifier = `repo:${repo}`;
+        const candidate = `${current} ${qualifier}`;
+        if (candidate.length + searchSuffix.length > GITHUB_SEARCH_QUERY_MAX_LENGTH && count > 0) {
+            queries.push(`${current}${searchSuffix}`);
+            current = fixed;
+            count = 0;
         }
-        base = candidate;
-        addedRepos += 1;
-    }
-
-    // If repos were requested but none fit alongside a very long search string, prioritize at least one repo scope.
-    if (repos.length > 0 && addedRepos === 0) {
-        const withFirstRepo = `${fixedParts.join(' ')} repo:${repos[0]}`;
-        if (withFirstRepo.length > GITHUB_SEARCH_QUERY_MAX_LENGTH) {
-            return undefined;
+        const nextCandidate = `${current} ${qualifier}`;
+        if (nextCandidate.length + searchSuffix.length <= GITHUB_SEARCH_QUERY_MAX_LENGTH) {
+            current = nextCandidate;
+            count += 1;
+            continue;
         }
-        const remaining = GITHUB_SEARCH_QUERY_MAX_LENGTH - withFirstRepo.length - 1;
-        return remaining > 0 && searchText
-            ? `${withFirstRepo} ${searchText.slice(0, remaining).trim()}`
-            : withFirstRepo;
+        // Single repo + long search text: keep the repo qualifier and truncate search text to fit.
+        if (nextCandidate.length <= GITHUB_SEARCH_QUERY_MAX_LENGTH) {
+            const remaining = GITHUB_SEARCH_QUERY_MAX_LENGTH - nextCandidate.length - 1;
+            queries.push(remaining > 0 && searchText
+                ? `${nextCandidate} ${searchText.slice(0, remaining).trim()}`
+                : nextCandidate);
+        }
     }
+    if (count > 0) {
+        queries.push(`${current}${searchSuffix}`);
+    }
+    return queries;
+}
 
-    const full = `${base}${searchSuffix}`;
-    return full.length <= GITHUB_SEARCH_QUERY_MAX_LENGTH
-        ? full
-        : full.slice(0, GITHUB_SEARCH_QUERY_MAX_LENGTH).trim();
+/** First bounded GitHub issue search query for `input`, or `undefined` when unscoped. */
+export function buildGithubIssueSearchQuery(input: GithubIssueSearchQueryInput): string | undefined {
+    return buildGithubIssueSearchQueries(input)[0];
+}
+
+function issueTimestampMs(iso: string): number {
+    const value = Date.parse(iso);
+    return Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY;
+}
+
+/** Deduplicates issues across chunked repository queries and orders them according to `sort`. */
+export function mergeGithubIssueSummaries(
+    lists: ReadonlyArray<readonly QaapGithubIssueSummary[]>,
+    sort: QaapGithubIssueSort,
+): QaapGithubIssueSummary[] {
+    const merged = new Map<string, QaapGithubIssueSummary>();
+    for (const list of lists) {
+        for (const issue of list) {
+            const key = `${issue.owner}/${issue.repo}#${issue.number}`.toLowerCase();
+            if (!merged.has(key)) {
+                merged.set(key, issue);
+            }
+        }
+    }
+    const items = Array.from(merged.values());
+    items.sort((a, b) => {
+        if (sort === 'comments') {
+            const diff = b.comments - a.comments;
+            if (diff !== 0) {
+                return diff;
+            }
+        } else if (sort === 'newest') {
+            const diff = issueTimestampMs(b.createdAt) - issueTimestampMs(a.createdAt);
+            if (diff !== 0) {
+                return diff;
+            }
+        } else if (sort === 'oldest') {
+            const diff = issueTimestampMs(a.createdAt) - issueTimestampMs(b.createdAt);
+            if (diff !== 0) {
+                return diff;
+            }
+        }
+        return issueTimestampMs(b.updatedAt) - issueTimestampMs(a.updatedAt);
+    });
+    return items;
 }

@@ -241,4 +241,27 @@ describe('QaapWorkHubIssuesPage', () => {
         expect(worked[0].issue.number).to.equal(12);
         expect(worked[0].prompt).to.equal(buildWorkOnIssuePrompt(issue));
     });
+
+    it('preserves search input element and focus when reload completes', async () => {
+        page = new QaapWorkHubIssuesPage({
+            resolveHost: () => host,
+            resolveHeaderTabsSlot: () => headerTabsSlot,
+            listProjects: () => [{ label: 'acme/web', repoFullName: 'acme/web' }],
+            client,
+        });
+
+        page.show();
+        await flushPromises();
+
+        const searchInput = page.node.querySelector<HTMLInputElement>('.qaap-work-hub-issues-search-input')!;
+        searchInput.focus();
+        searchInput.value = 'login';
+        searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+
+        await page.reload();
+
+        const searchInputAfter = page.node.querySelector<HTMLInputElement>('.qaap-work-hub-issues-search-input')!;
+        expect(searchInputAfter).to.equal(searchInput);
+        expect(document.activeElement).to.equal(searchInput);
+    });
 });
