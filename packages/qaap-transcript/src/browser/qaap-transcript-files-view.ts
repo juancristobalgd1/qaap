@@ -470,12 +470,13 @@ export function mountTranscriptFilesView(
     moreBtn.setAttribute('aria-label', moreBtn.title);
     moreBtn.setAttribute('aria-haspopup', 'menu');
     moreBtn.setAttribute('aria-expanded', 'false');
-    // Lock + tree stay in the preview header; ⋮ starts here and may relocate to the Work Hub header.
-    previewActions.append(editToggleBtn, treeToggleBtn, moreBtn);
+    // The tree toggle leads the header, left of the file name; lock + ⋮ stay on the right
+    // (⋮ starts here and may relocate to the Work Hub header).
+    previewActions.append(editToggleBtn, moreBtn);
     if (canShowChanges) {
-        previewHeader.append(viewModeSwitch, fileBreadcrumb, previewActions);
+        previewHeader.append(viewModeSwitch, treeToggleBtn, fileBreadcrumb, previewActions);
     } else {
-        previewHeader.append(fileBreadcrumb, previewActions);
+        previewHeader.append(treeToggleBtn, fileBreadcrumb, previewActions);
     }
     const previewBody = document.createElement('div');
     previewBody.className = 'theia-mobile-transcript-files-preview-body';

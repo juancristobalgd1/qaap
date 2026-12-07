@@ -2628,7 +2628,9 @@ button.theia-mobile-transcript-team-row:focus-visible {
   font-size: 16px;
 }
 
-/* Align with `.qaap-agent-preview-toolbar-*` (mini-browser / agent preview chrome). */
+/* Align with `.qaap-agent-preview-toolbar-*` (mini-browser / agent preview chrome).
+ * The tree toggle leads the header (left of the file name) with the same compact look. */
+.theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle,
 .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action {
   width: 28px;
   height: 28px;
@@ -2641,10 +2643,13 @@ button.theia-mobile-transcript-team-row:focus-visible {
   color: var(--theia-icon-foreground, var(--theia-descriptionForeground));
 }
 
+.theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle.codicon::before,
 .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action.codicon::before {
   font-size: 16px;
 }
 
+.theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle:hover,
+.theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle:focus-visible,
 .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action:hover,
 .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action:focus-visible {
   background: var(--theia-toolbar-hoverBackground, color-mix(in srgb, var(--theia-foreground, #fff) 6%, transparent));
@@ -2653,6 +2658,7 @@ button.theia-mobile-transcript-team-row:focus-visible {
 
 @media (max-width: 767px),
 (pointer: coarse) {
+  .theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle,
   .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action {
     width: 32px;
     height: 32px;
@@ -2660,6 +2666,7 @@ button.theia-mobile-transcript-team-row:focus-visible {
     min-height: 32px;
   }
 
+  .theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle.codicon::before,
   .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action.codicon::before {
     font-size: 18px;
   }
@@ -3859,7 +3866,8 @@ body>.theia-mobile-transcript-files-menu {
   padding: 5px 10px 5px 7px;
   scroll-snap-align: start;
   border: 1px solid var(--q-line-soft, color-mix(in srgb, var(--theia-foreground) 8%, transparent));
-  border-radius: var(--q-radius-pill, 99px);
+  /* Rounded rectangle, not a full pill: ~30% of the 30px height still reads as soft/oval. */
+  border-radius: 9px;
   background: var(--theia-input-background, var(--theia-editor-background));
   color: var(--qaap-muted, var(--q-muted, var(--theia-descriptionForeground)));
   font: inherit;

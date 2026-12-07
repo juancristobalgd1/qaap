@@ -295,16 +295,19 @@ describe('qaap-transcript-files-view', () => {
             const fileBreadcrumb = host.querySelector('.theia-mobile-transcript-files-file-breadcrumb');
             expect(header).to.exist;
             expect(actions).to.exist;
-            // File breadcrumb (icon + name) sits left of the actions in the header.
+            // The tree toggle leads the header, then the file breadcrumb (icon + name), then the actions.
+            const treeToggle = host.querySelector('.theia-mobile-transcript-files-tree-toggle');
             expect(fileBreadcrumb).to.exist;
-            expect(header?.firstElementChild).to.equal(fileBreadcrumb);
-            expect(host.querySelector('.theia-mobile-transcript-files-edit-toggle.codicon-lock')).to.exist;
-            expect(host.querySelector('.theia-mobile-transcript-files-tree-toggle')).to.exist;
+            expect(treeToggle).to.exist;
+            expect(header?.firstElementChild).to.equal(treeToggle);
+            expect(treeToggle?.nextElementSibling).to.equal(fileBreadcrumb);
+            expect(actions?.contains(treeToggle ?? null)).to.be.false;
+            expect(host.querySelector('.theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-edit-toggle.codicon-lock')).to.exist;
             // ⋯ defaults to preview actions until Work Hub relocates it via attachMoreActionsHost.
             expect(host.querySelector('.theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-more')).to.exist;
         });
 
-        it('exposes file tree toggle in preview actions, not overflow menu', () => {
+        it('exposes file tree toggle in the preview header, not overflow menu', () => {
             const host = document.createElement('div');
             document.body.append(host);
             mountTranscriptFilesView(host, '/repo', createServices());

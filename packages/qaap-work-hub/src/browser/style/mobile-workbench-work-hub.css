@@ -14992,6 +14992,11 @@ body.theia-mod-work-hub-settings-resizing * {
   padding-left: 0;
 }
 
+/* The tree toggle leads the header: give the file name a small gap after it. */
+.theia-mobile-execution-surface-sidebar-preview-header > .theia-mobile-transcript-files-tree-toggle + .theia-mobile-transcript-files-file-breadcrumb {
+  padding-left: 4px;
+}
+
 .theia-mobile-execution-surface-sidebar-header > .theia-mobile-transcript-files-changes-header {
   flex: 1 1 auto;
   min-width: 0;
@@ -15022,6 +15027,7 @@ body.theia-mod-work-hub-settings-resizing * {
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+  .theia-mobile-execution-surface-sidebar-header > .theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle,
   .theia-mobile-execution-surface-sidebar-header > .theia-mobile-transcript-files-preview-header .theia-mobile-transcript-files-preview-actions .theia-mobile-transcript-files-action {
     width: 28px;
     height: 28px;
