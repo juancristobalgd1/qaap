@@ -8,7 +8,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { QaapGitReviewEndpoint } from './qaap-git-review-endpoint';
+import { QaapGitReviewEndpoint, isQaapTaskWorktreePath } from './qaap-git-review-endpoint';
 
 class TestGitReviewEndpoint extends QaapGitReviewEndpoint {
     applyHunk(root: string, file: string, index: number, mode: 'stage' | 'discard', changes?: string[]): Promise<boolean> {
@@ -79,5 +79,37 @@ describe('QaapGitReviewEndpoint.applyFileHunk (integration, real git)', () => {
         const ok = await endpoint.applyHunk(repo, 'f.txt', 0, 'discard', ['+NOT-THERE']);
         expect(ok).to.equal(false);
         expect(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8')).to.equal(edited);
+    });
+});
+
+describe('QaapGitReviewEndpoint repository root of a removed task worktree', () => {
+    class RootProbe extends QaapGitReviewEndpoint {
+        probe(raw: string): { status?: number; body?: { error?: string } } {
+            const out: { status?: number; body?: { error?: string } } = {};
+            const res = {
+                status(code: number) { out.status = code; return this; },
+                json(body: { error?: string }) { out.body = body; return this; },
+            };
+            void this.resolveRepositoryRoot(raw, {} as never, res as never);
+            return out;
+        }
+    }
+    const endpoint = new RootProbe();
+
+    it('answers 410 with a clear message for a missing qaap-worktrees path', () => {
+        const result = endpoint.probe(path.join(os.tmpdir(), 'qaap-worktrees', '_dev', 'gone-0000'));
+        expect(result.status).to.equal(410);
+        expect(result.body?.error).to.contain('no longer exists');
+    });
+
+    it('keeps the generic 400 for any other missing path (no existence oracle outside qaap-worktrees)', () => {
+        const result = endpoint.probe(path.join(os.tmpdir(), 'somewhere-else', 'missing-0000'));
+        expect(result.status).to.equal(400);
+    });
+
+    it('recognises task worktree paths on POSIX and Windows', () => {
+        expect(isQaapTaskWorktreePath('/tmp/qaap-worktrees/alice/abc')).to.equal(true);
+        expect(isQaapTaskWorktreePath('C:\\Users\\a\\.qaap\\qaap-worktrees\\a\\b')).to.equal(true);
+        expect(isQaapTaskWorktreePath('/workspace/repos/users/alice/repo')).to.equal(false);
     });
 });

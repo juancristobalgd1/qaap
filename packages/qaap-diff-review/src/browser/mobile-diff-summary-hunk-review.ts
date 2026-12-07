@@ -96,7 +96,7 @@ export function attachMobileDiffHunkReview(
             diff = await services.loadFileDiff(file);
         } catch (error) {
             // 400/404: the turn ran in a workspace that no longer exists (a removed task worktree).
-            const gone = error instanceof MobileDiffHunkLoadError && (error.status === 400 || error.status === 404);
+            const gone = error instanceof MobileDiffHunkLoadError && (error.status === 410 || error.status === 400 || error.status === 404);
             panel.replaceChildren(statusLine(gone
                 ? nls.localize('qaap/mobileProjects/transcriptHunksWorkspaceGone', 'The workspace of this turn is no longer available.')
                 : nls.localize('qaap/mobileProjects/transcriptHunksFailed', 'Could not load the changes of this file.')));

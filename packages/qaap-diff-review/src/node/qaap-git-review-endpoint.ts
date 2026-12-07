@@ -154,6 +154,16 @@ const COMMIT_CONTEXT_DIFF_LIMIT = 24_000;
  * Exposes read-only `git` working-tree information for the mobile diff-review surface.
  * The agent (or the user) writes to the workspace on disk; this endpoint reports what changed.
  */
+
+/** Shown when a conversation's task worktree no longer exists. */
+export const QAAP_GIT_REVIEW_WORKSPACE_GONE_MESSAGE =
+    'The workspace of this conversation no longer exists: its task worktree was removed (merged, discarded or cleaned up).';
+
+/** `{root}/qaap-worktrees/{tenant}/{slug}…`: a Qaap task worktree path (see qaap-project-removal-identity.ts). */
+export function isQaapTaskWorktreePath(fsPath: string): boolean {
+    return fsPath.replace(/\\/g, '/').split('/').includes('qaap-worktrees');
+}
+
 @injectable()
 export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     /** Task worktree snapshots per repository root (see `snapshotTaskTree`). */
@@ -685,6 +695,12 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
 
     protected async resolveRepositoryRoot(raw: string, req: Request, res: Response): Promise<string | undefined> {
         const root = raw ? path.resolve(raw) : '';
+        if (root && path.isAbsolute(root) && !this.isExistingDirectory(root) && isQaapTaskWorktreePath(root)) {
+            // A conversation that ran in a task worktree since removed (merged, discarded or garbage-collected): say
+            // so instead of "invalid root". Limited to Qaap's own worktree folders so it reveals nothing elsewhere.
+            res.status(410).json({ error: QAAP_GIT_REVIEW_WORKSPACE_GONE_MESSAGE });
+            return undefined;
+        }
         if (!root || !path.isAbsolute(root) || !this.isExistingDirectory(root)) {
             res.status(400).json({ error: 'Missing or invalid "root" query parameter.' });
             return undefined;
