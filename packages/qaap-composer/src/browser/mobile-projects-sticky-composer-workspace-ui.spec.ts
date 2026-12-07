@@ -438,6 +438,44 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         expect(activated).to.equal('other');
     });
 
+    describe('inside the IDE (one project only; several is the Work Hub)', () => {
+        // The IDE check is the protected seam, so no global surface state (body classes, session storage) leaks into
+        // the popover wiring of later tests.
+        class IdeWorkspaceUi extends MobileProjectsStickyComposerWorkspaceUi {
+            protected override isProjectPickerLockedToIde(): boolean {
+                return true;
+            }
+        }
+
+        it('lists only the project the IDE has open, with no add/open actions', () => {
+            const projects = [project('ide', 'Kalea', true), project('next', 'Next')];
+            const ui = new IdeWorkspaceUi(createHost(projects));
+
+            ui.openComposerWorkspaceProjectSheet(projects[0]);
+
+            const labels = [...document.body.querySelectorAll<HTMLElement>('.theia-mobile-sticky-composer-sheet-option-label')]
+                .map(label => label.textContent?.trim());
+            expect(labels).to.deep.equal(['Kalea']);
+            expect(document.body.querySelector('.theia-mobile-sticky-composer-sheet-hint')?.textContent).to.contain('Work Hub');
+            expect(document.body.querySelector('button.theia-mobile-sticky-composer-sheet-option')).to.equal(null);
+        });
+
+        it('refuses to switch to another project', async () => {
+            const current = project('ide', 'Kalea', true);
+            const other = project('other', 'Other');
+            const host = createHost([current, other], { agentsHubInlineActive: true, transcriptOpenProject: current });
+            let opened: string | undefined;
+            host.openEmptyMobileChatSheet = async entry => { opened = entry.id; };
+            host.openProject = async entry => { opened = entry.id; };
+            const ui = new IdeWorkspaceUi(host);
+
+            await ui.selectComposerWorkspaceProject(other, current);
+
+            expect(opened).to.equal(undefined);
+            expect(host.agentsHubSelectedProjectId).to.not.equal('other');
+        });
+    });
+
     it('selectComposerWorkspaceProject ignores selecting the already active project', async () => {
         const current = project('mockup', 'Mockup', true);
         const host = createHost([current], {

@@ -2117,6 +2117,21 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   color: var(--theia-descriptionForeground);
 }
 
+/* IDE project picker: the one open project is shown, not pickable. */
+.theia-mobile-sticky-composer-sheet-option.theia-mod-locked {
+  /* A div, not a button: give it the button's border-box so width: 100% + padding stays inside the list. */
+  box-sizing: border-box;
+  cursor: default;
+}
+
+.theia-mobile-sticky-composer-sheet-hint {
+  margin: 4px 0 2px;
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+}
+
 .theia-mobile-sticky-composer-sheet-option.theia-mod-action .theia-mobile-sticky-composer-sheet-option-icon {
   flex: 0 0 auto;
   font-size: 14px;
