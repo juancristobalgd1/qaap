@@ -1615,8 +1615,13 @@
   touch-action: manipulation;
 }
 
-/* "Choose" ends on the same right edge as the rows' update times ("3 h"). */
+/* "Choose" ends on the same right edge as "Discard" above it (same padding, no side margin). */
+.theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-variant-side {
+  margin-right: 0;
+}
+
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-variant-choose {
+  align-self: flex-end;
   margin-right: 0;
 }
 
