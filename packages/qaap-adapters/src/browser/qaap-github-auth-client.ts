@@ -472,6 +472,42 @@ export async function fetchQaapGithubPullRequests(
     }
 }
 
+/** One `#` reference of a repository's pull request list. */
+export interface QaapGithubRepositoryPullRequestRef {
+    readonly number: number;
+    readonly title: string;
+    readonly state: 'open' | 'closed' | 'merged';
+}
+
+/**
+ * The most recently updated pull requests of one repository, any state (the composer's `#` menu). Scoped to the
+ * repository on GitHub's side, so other activity of the account never displaces them.
+ */
+export async function fetchQaapGithubRepositoryPullRequests(
+    owner: string,
+    repo: string,
+): Promise<{ readonly signedIn: boolean; readonly pullRequests: readonly QaapGithubRepositoryPullRequestRef[] }> {
+    const params = new URLSearchParams({ owner, repo });
+    const response = await fetchQaapOrTimeoutError(
+        `${QAAP_GITHUB_API_PATH}/pull-requests/repository?${params.toString()}`,
+        qaapAuthenticatedFetchInit(),
+        QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS,
+        () => nls.localize('qaap/githubPullRequests/timedOut', 'Loading GitHub pull requests took too long. Please try again.'),
+    );
+    if (response.status === 401) {
+        return { signedIn: false, pullRequests: [] };
+    }
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response, `Failed to load GitHub pull requests (${response.status})`);
+    }
+    const body = await response.json() as { signedIn?: boolean; pullRequests?: unknown };
+    const pullRequests = Array.isArray(body.pullRequests)
+        ? body.pullRequests.filter((pr): pr is QaapGithubRepositoryPullRequestRef =>
+            !!pr && typeof (pr as QaapGithubRepositoryPullRequestRef).number === 'number' && typeof (pr as QaapGithubRepositoryPullRequestRef).title === 'string')
+        : [];
+    return { signedIn: body.signedIn !== false, pullRequests };
+}
+
 export interface QaapGithubPullRequestSearchRequest {
     readonly state: QaapGithubPullRequestStateFilter;
     readonly view: QaapGithubPullRequestViewFilter;

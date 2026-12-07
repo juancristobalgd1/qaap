@@ -28,7 +28,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { MobileProjectsTranscriptStickyComposerUi } from './mobile-projects-transcript-sticky-composer-ui';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
-import { searchQaapGithubPullRequests } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { fetchQaapGithubRepositoryPullRequests } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { parseQaapWorkspaceRepoRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import {
     buildStickyComposerPullRequestOptions,
@@ -127,14 +127,12 @@ export class MobileProjectsStickyComposerContextUi {
         // A refresh keeps showing the previous list (and is not started again while it runs) instead of the loading row.
         this.pullRequestLists.set(key, { state: previous ?? { kind: 'loading' }, loadedAt: Date.now() });
         const [owner, name] = fullName.split('/');
-        void searchQaapGithubPullRequests({ state: 'all', view: 'all', repositories: [fullName] }).then(response => {
+        // Scoped to the repository on GitHub's side: an account-wide search page could be filled by other repositories.
+        void fetchQaapGithubRepositoryPullRequests(owner ?? '', name ?? '').then(response => {
             if (!response.signedIn) {
                 return { kind: 'signed-out' } as const;
             }
-            const pullRequests = response.pullRequests
-                .filter(pr => pr.owner.toLowerCase() === owner?.toLowerCase() && pr.repo.toLowerCase() === name?.toLowerCase())
-                .map(pr => ({ number: pr.number, title: pr.title, state: pr.state }));
-            return { kind: 'ready', pullRequests } as const;
+            return { kind: 'ready', pullRequests: response.pullRequests.map(pr => ({ number: pr.number, title: pr.title, state: pr.state })) } as const;
         }, (error: unknown) => ({
             kind: 'error',
             message: error instanceof Error && error.message

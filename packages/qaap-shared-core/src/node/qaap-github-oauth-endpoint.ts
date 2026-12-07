@@ -58,6 +58,7 @@ import {
     fetchGithubIssueDetail,
     fetchGithubPullRequestDetail,
     fetchGithubPullRequestNumberForBranch,
+    fetchGithubRepositoryPullRequestRefs,
     fetchGithubPullRequests,
     fetchGithubRepositories,
     fetchGithubRepository,
@@ -272,6 +273,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/search`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubPullRequests(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestDetail(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/by-branch`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestByBranch(req, res)));
+        app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/repository`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubRepositoryPullRequests(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/merge`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleMergeGithubPullRequest(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/issues`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubIssues(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/issues/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubIssueDetail(req, res)));
@@ -1274,6 +1276,48 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 return;
             }
             res.status(status === 404 ? 404 : 502).json({ error: err instanceof Error ? err.message : 'Failed to load pull request' });
+        }
+    }
+
+    /**
+     * `?owner=&repo=`: the repository's most recently updated pull requests, any state, as `#number title` references
+     * (the composer's `#` menu). GitHub answers only what the session's token can see.
+     */
+    protected async handleGithubRepositoryPullRequests(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ signedIn: false, pullRequests: [] });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.json({ signedIn: false, pullRequests: [] });
+            return;
+        }
+        const segment = (value: unknown): string | undefined => {
+            try {
+                return this.cleanGithubPathSegment(typeof value === 'string' ? value : undefined);
+            } catch {
+                return undefined;
+            }
+        };
+        const owner = segment(req.query.owner);
+        const repo = segment(req.query.repo);
+        if (!owner || !repo) {
+            res.status(400).json({ error: 'Invalid repository' });
+            return;
+        }
+        try {
+            const pullRequests = await fetchGithubRepositoryPullRequestRefs(auth.session.accessToken, owner, repo);
+            res.setHeader('cache-control', 'no-store');
+            res.json({ signedIn: true, pullRequests });
+        } catch (err) {
+            const status = (err as { status?: number }).status;
+            if (status === 401) {
+                this.reportDesktopCredentialRejected(auth);
+                res.status(401).json({ signedIn: false, pullRequests: [] });
+                return;
+            }
+            res.status(status === 404 ? 404 : 502).json({ error: err instanceof Error ? err.message : 'Failed to load pull requests' });
         }
     }
 

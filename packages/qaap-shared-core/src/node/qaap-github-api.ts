@@ -735,6 +735,36 @@ export async function fetchGithubPullRequestNumberForBranch(accessToken: string,
     return pickGithubPullRequestNumberForBranch(Array.isArray(pulls) ? pulls : []);
 }
 
+/** One row of a repository's pull request list: just enough to reference it (`#687 title`). */
+export interface QaapGithubRepositoryPullRequestRef {
+    readonly number: number;
+    readonly title: string;
+    readonly state: 'open' | 'closed' | 'merged';
+}
+
+/**
+ * The most recently updated pull requests of one repository, any state (`GET /repos/{owner}/{repo}/pulls?state=all`),
+ * scoped to that repository before pagination, unlike the account-wide search.
+ */
+export async function fetchGithubRepositoryPullRequestRefs(
+    accessToken: string,
+    owner: string,
+    repo: string,
+    perPage = 30,
+): Promise<QaapGithubRepositoryPullRequestRef[]> {
+    const url = new URL(`${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`);
+    url.searchParams.set('state', 'all');
+    url.searchParams.set('sort', 'updated');
+    url.searchParams.set('direction', 'desc');
+    url.searchParams.set('per_page', String(Math.max(1, Math.min(100, perPage))));
+    const pulls = await githubGetJson<Array<Pick<GithubPullResponse, 'number' | 'title' | 'state' | 'merged_at'>>>(accessToken, url.toString());
+    return (Array.isArray(pulls) ? pulls : []).map(pull => ({
+        number: pull.number,
+        title: pull.title,
+        state: pull.merged_at ? 'merged' : pull.state,
+    }));
+}
+
 async function githubGetJson<T>(accessToken: string, url: string): Promise<T> {
     const response = await fetchGithubRepositoryRequest(url, { headers: githubHeaders(accessToken) });
     if (!response.ok) {
