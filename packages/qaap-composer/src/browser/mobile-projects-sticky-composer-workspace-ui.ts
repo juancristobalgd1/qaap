@@ -14,6 +14,7 @@ import {
     type QaapGitChangesResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
+import { peekPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile-projects-open';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { attachSheetListEdgeFades } from './mobile-projects-sticky-composer-sheet-edge-fades';
 import { createComposerWorkspaceSheetNavGroup, type ComposerWorkspaceSheetNavKind } from './qaap-sticky-composer-workspace-bar';
@@ -309,11 +310,22 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         });
     }
 
+    /**
+     * The IDE works on the one project it has open: its chat cannot switch to, add or open another project
+     * (several projects at once is what the Work Hub is for).
+     */
+    protected isProjectPickerLockedToIde(): boolean {
+        return peekPreferDesktopIde();
+    }
+
     async selectComposerWorkspaceProject(
         entry: MobileProjectEntry,
         contextProject: MobileProjectEntry,
     ): Promise<void> {
         if (entry.id === contextProject.id) {
+            return;
+        }
+        if (this.isProjectPickerLockedToIde() && !entry.isCurrent) {
             return;
         }
         this.host.agentsHubSelectedProjectId = entry.id;
@@ -364,6 +376,19 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         const list = document.createElement('div');
         list.className = 'theia-mobile-sticky-composer-sheet-list';
         attachSheetListEdgeFades(list);
+
+        if (this.isProjectPickerLockedToIde()) {
+            this.appendIdeLockedProjectList(list, project);
+            panel.append(list);
+            this.mountComposerWorkspaceSheetPresentation(panel, {
+                transcriptOverlay,
+                anchor,
+                align: this.resolveWorkspacePopoverAlign(anchor),
+                variant: 'project',
+            });
+            window.requestAnimationFrame(() => this.syncWorkspacePopoverPosition());
+            return;
+        }
 
         const actionsLabel = document.createElement('div');
         actionsLabel.className = 'theia-mobile-sticky-composer-sheet-section-label';
@@ -458,6 +483,38 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         });
         window.requestAnimationFrame(() => this.syncWorkspacePopoverPosition());
     }
+    /** IDE project list: only the project the IDE has open, plus where to go to work on several. */
+    protected appendIdeLockedProjectList(list: HTMLElement, project: MobileProjectEntry): void {
+        const ideProject = this.host.projects.find(entry => entry.isCurrent) ?? project;
+        const label = document.createElement('div');
+        label.className = 'theia-mobile-sticky-composer-sheet-section-label';
+        label.textContent = nls.localize('qaap/composerWorkspace/projectSheetIdeOpen', 'Open in the IDE');
+        list.append(label);
+
+        const option = document.createElement('div');
+        option.className = 'theia-mobile-sticky-composer-sheet-option theia-mod-selected theia-mod-locked';
+        option.setAttribute('aria-current', 'true');
+        const content = document.createElement('span');
+        content.className = 'theia-mobile-sticky-composer-sheet-option-content';
+        const name = document.createElement('span');
+        name.className = 'theia-mobile-sticky-composer-sheet-option-label';
+        name.textContent = ideProject.name;
+        const check = document.createElement('span');
+        check.className = 'codicon codicon-check theia-mobile-sticky-composer-sheet-option-check';
+        check.setAttribute('aria-hidden', 'true');
+        content.append(name, check);
+        option.append(content);
+        list.append(option);
+
+        const hint = document.createElement('p');
+        hint.className = 'theia-mobile-sticky-composer-sheet-hint';
+        hint.textContent = nls.localize(
+            'qaap/composerWorkspace/projectSheetIdeHint',
+            'The IDE works on this project only. To work on several projects, use the Work Hub.',
+        );
+        list.append(hint);
+    }
+
     openComposerWorkspaceDestinationSheet(
         project: MobileProjectEntry,
         transcriptOverlay = false,

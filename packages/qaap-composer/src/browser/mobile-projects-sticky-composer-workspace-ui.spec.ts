@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { clearPreferDesktopIde, markPreferDesktopIde } from '@theia/qaap-shared-core/lib/common/qaap-mobile-work-surface-preference';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 
 // Modules below may touch the DOM while loading; it is removed again after the imports
@@ -436,6 +437,39 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         await ui.selectComposerWorkspaceProject(other, current);
 
         expect(activated).to.equal('other');
+    });
+
+    describe('inside the IDE (one project only; several is the Work Hub)', () => {
+        beforeEach(() => markPreferDesktopIde());
+        afterEach(() => clearPreferDesktopIde());
+
+        it('lists only the project the IDE has open, with no add/open actions', () => {
+            const projects = [project('ide', 'Kalea', true), project('next', 'Next')];
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(createHost(projects));
+
+            ui.openComposerWorkspaceProjectSheet(projects[0]);
+
+            const labels = [...document.body.querySelectorAll<HTMLElement>('.theia-mobile-sticky-composer-sheet-option-label')]
+                .map(label => label.textContent?.trim());
+            expect(labels).to.deep.equal(['Kalea']);
+            expect(document.body.querySelector('.theia-mobile-sticky-composer-sheet-hint')?.textContent).to.contain('Work Hub');
+            expect(document.body.querySelector('button.theia-mobile-sticky-composer-sheet-option')).to.equal(null);
+        });
+
+        it('refuses to switch to another project', async () => {
+            const current = project('ide', 'Kalea', true);
+            const other = project('other', 'Other');
+            const host = createHost([current, other], { agentsHubInlineActive: true, transcriptOpenProject: current });
+            let opened: string | undefined;
+            host.openEmptyMobileChatSheet = async entry => { opened = entry.id; };
+            host.openProject = async entry => { opened = entry.id; };
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(host);
+
+            await ui.selectComposerWorkspaceProject(other, current);
+
+            expect(opened).to.equal(undefined);
+            expect(host.agentsHubSelectedProjectId).to.not.equal('other');
+        });
     });
 
     it('selectComposerWorkspaceProject ignores selecting the already active project', async () => {
