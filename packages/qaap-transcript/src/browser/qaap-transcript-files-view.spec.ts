@@ -19,6 +19,7 @@ import {
     findTranscriptReadmeEntry,
     isTranscriptFilesTreeStacked,
     isTranscriptPreviewableTextFile,
+    looksLikeTranscriptBinaryText,
     mountTranscriptFilesView,
     resolveTranscriptFilesTreePosition,
     resolveTranscriptFilesTreeVisible,
@@ -74,6 +75,21 @@ describe('qaap-transcript-files-view', () => {
     it('detects previewable text files', () => {
         expect(isTranscriptPreviewableTextFile('README.md')).to.be.true;
         expect(isTranscriptPreviewableTextFile('image.png')).to.be.false;
+    });
+
+    it('previews every text file, not a fixed extension list: extensionless, dotfiles and uncommon types', () => {
+        for (const file of ['Dockerfile', 'Makefile', 'LICENSE', '.gitignore', '.env.example', 'manifest.webmanifest',
+            'src/App.vue', 'db/schema.sql', 'package-lock.lock', 'data/rows.csv', 'prisma/schema.prisma']) {
+            expect(isTranscriptPreviewableTextFile(file), file).to.be.true;
+        }
+        for (const file of ['logo.PNG', 'font.woff2', 'bundle.zip', 'doc.pdf', 'app.wasm']) {
+            expect(isTranscriptPreviewableTextFile(file), file).to.be.false;
+        }
+    });
+
+    it('spots binary content that slipped past the extension check', () => {
+        expect(looksLikeTranscriptBinaryText('plain text\nsecond line')).to.be.false;
+        expect(looksLikeTranscriptBinaryText('PK\u0003\u0004\u0000\u0000binary')).to.be.true;
     });
 
     it('defaults tree position by viewport width', () => {
@@ -353,6 +369,75 @@ describe('qaap-transcript-files-view', () => {
                 document.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-files-path-menu .theia-mobile-transcript-files-menu-item')[0].click();
                 await new Promise(resolve => setTimeout(resolve, 0));
                 expect(copied[1]).to.equal('/repo/legacy-mvp/app.html');
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
+        it('shows the text at once and never a blank pane while (or if) the Monaco viewer is slow', async () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            let resolveEditor: (() => void) | undefined;
+            const mount = mountTranscriptFilesView(host, '/repo', {
+                ...createServices(),
+                readFile: async () => 'const answer = 42;',
+                // Never resolves on its own: the code view must already show the text.
+                createMonacoPreviewEditor: () => new Promise(resolve => { resolveEditor = () => resolve(undefined); }),
+            });
+            try {
+                await mount.revealFilePath?.('src/answer.ts');
+                const body = host.querySelector('.theia-mobile-transcript-files-preview-body')!;
+                expect(body.querySelector('.theia-mobile-transcript-files-loading')).to.equal(null);
+                expect(body.textContent).to.contain('const answer = 42;');
+                expect(body.querySelector<HTMLElement>('.theia-mobile-transcript-files-monaco-host')?.hidden).to.equal(true);
+                resolveEditor?.();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                // Monaco gave nothing back: the text stays, the pending host goes.
+                expect(body.textContent).to.contain('const answer = 42;');
+                expect(body.querySelector('.theia-mobile-transcript-files-monaco-host')).to.equal(null);
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
+        it('re-opens a recently read file instantly from the cache, and turns a failed read into Retry', async () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            let mode: 'fail' | 'ok' | 'hang' = 'fail';
+            const mount = mountTranscriptFilesView(host, '/repo', {
+                ...createServices(),
+                readFile: resourcePath => {
+                    if (mode === 'fail') {
+                        return Promise.reject(new Error('connection dropped'));
+                    }
+                    if (mode === 'hang') {
+                        return new Promise<string>(() => undefined);
+                    }
+                    return Promise.resolve(`text of ${resourcePath.split('/').pop()}`);
+                },
+            });
+            const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 10));
+            try {
+                await mount.revealFilePath?.('a.txt');
+                const body = host.querySelector('.theia-mobile-transcript-files-preview-body')!;
+                const retry = body.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-retry');
+                expect(body.querySelector('.theia-mobile-transcript-files-error')).to.exist;
+                expect(retry, 'a failed read offers Retry').to.exist;
+
+                mode = 'ok';
+                retry!.click();
+                await tick();
+                expect(body.textContent).to.contain('text of a.txt');
+
+                await mount.revealFilePath?.('b.txt');
+                expect(body.textContent).to.contain('text of b.txt');
+
+                // The backend stops answering: a.txt still opens at once from the cache, no Loading.
+                mode = 'hang';
+                void mount.revealFilePath?.('a.txt');
+                await tick();
+                expect(body.querySelector('.theia-mobile-transcript-files-loading')).to.equal(null);
+                expect(body.textContent).to.contain('text of a.txt');
             } finally {
                 mount.dispose.dispose();
             }
