@@ -505,6 +505,11 @@ export interface EmbeddedAgentPreviewChromeOptions extends QaapAgentPreviewChrom
     readonly readOnlyUrl?: boolean;
     readonly onNavigate?: (url: string, meta?: { readonly source: 'user' | 'programmatic' }) => void;
     /**
+     * Called after the shown page changed on its own (frame load, in-page navigation, native view
+     * state update), so hosts can refresh labels derived from {@link EmbeddedAgentPreviewChrome.getPageTitle}.
+     */
+    readonly onPageChange?: () => void;
+    /**
      * Resolves a URL the user typed before navigating (e.g. claims a `/qaap-dev/:port` target for
      * this workspace and returns its identity URL). Without it an unclaimed port answered 403.
      */
@@ -532,6 +537,8 @@ export interface EmbeddedAgentPreviewChrome extends Disposable {
     setVersion(version: QaapPreviewVersionLabelSource | undefined): void;
     /** URL actually loaded in the frame — never the (possibly half-typed) URL field value. */
     getCurrentUrl(): string;
+    /** Title of the shown page when readable (same-origin frame or native view); `undefined` otherwise. */
+    getPageTitle?(): string | undefined;
     /** True while the URL field is focused or holds an uncommitted user edit (survives transient blur). */
     hasUnsavedUrlDraft(): boolean;
     /** True while the user is focused/typing inside the previewed page (iframe or Electron WebContentsView). */
@@ -818,6 +825,7 @@ export function mountEmbeddedAgentPreviewChrome(
             if (!event.loading && currentUrl && currentUrl !== 'about:blank') {
                 previewController?.recordVisit();
             }
+            options.onPageChange?.();
         }));
         if (typeof ResizeObserver !== 'undefined') {
             const resizeObserver = new ResizeObserver(() => scheduleNativeBoundsSync());
@@ -1134,6 +1142,7 @@ export function mountEmbeddedAgentPreviewChrome(
         syncHistoryButtons();
         surfaceHandle?.picker.onFrameLoad();
         controller.recordVisit();
+        options.onPageChange?.();
     }));
 
     const api: EmbeddedAgentPreviewChrome = {
@@ -1147,6 +1156,7 @@ export function mountEmbeddedAgentPreviewChrome(
             renderQaapPreviewVersionLabel(versionLabel, version);
         },
         getCurrentUrl: () => currentUrl,
+        getPageTitle: () => adapter.getPageTitle(),
         hasUnsavedUrlDraft: () => urlDraftDirty || document.activeElement === urlInput,
         isFrameFocused: () => nativeFocused || document.activeElement === frame,
         navigate: (url: string) => adapter.navigate(url),

@@ -23,6 +23,7 @@ export type MobileProjectsTranscriptSurfacesUiContextMember =
     | 'bootstrapAppliesToProject'
     | 'bootstrapPreviewUrlForProject'
     | 'bootstrapRunningPreviewUrl'
+    | 'browserTabs'
     | 'cancelPreviewAgentTurn'
     | 'claimTranscriptPreviewExecution'
     | 'clearMismatchedProjectPreviewUrl'

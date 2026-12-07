@@ -549,6 +549,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             void this.projectsService.recordProjectPreviewUrl(updatedProject, url).catch(() => undefined);
             const scopeId = this.transcriptSurfacesUi.previewScopeId(target.summary);
             this.transcriptSurfacesUi.setProbeReadyPreviewUrl(scopeId, url);
+            this.transcriptSurfacesUi.showPrimaryBrowserTab(target.summary);
             this.executionSurfaceTabsUi.selectTranscriptTab('preview', updatedProject, target.summary);
             const host = this.transcriptSurfacesUi.executionPreviewHost();
             if (host) {
@@ -568,7 +569,11 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             const scopeId = this.transcriptSurfacesUi.previewScopeId(target.summary);
             this.transcriptSurfacesUi.stageTranscriptPreviewReadyUrl(scopeId, url);
         },
-        getMountedPreviewChrome: () => this.transcriptOverlayHost.transcriptEmbeddedPreview,
+        getMountedPreviewChrome: () => {
+            // Only agent browser commands ask for the chrome: let the user watch them on the preview tab.
+            this.transcriptSurfacesUi.showPrimaryBrowserTab();
+            return this.transcriptOverlayHost.transcriptEmbeddedPreview;
+        },
         openAndAttachTerminal: (target, terminalId, options) =>
             this.transcriptSurfacesUi.attachTranscriptTerminalById(target.project, target.summary, terminalId, options?.title),
     });

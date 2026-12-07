@@ -1,3 +1,4 @@
+import { attachTranscriptBrowserTabsExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 import { stripQaapPreviewCacheBustParam } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-transcript';
 import { resolveTranscriptTypedPreviewUrlExtracted } from './mobile-projects-transcript-surfaces-ui-tool-pills';
@@ -178,6 +179,8 @@ export function disposePreviewForConversationExtracted(ctx: MobileProjectsTransc
         }
         ctx.disposeTranscriptEmbeddedPreview(scopeId);
         ctx.clearPreviewRuntimeForConversation(scopeId);
+        // The conversation's preview is gone for good: so are its extra browser tabs.
+        ctx.browserTabs.dispose(scopeId);
 }
 
 export function disposeTranscriptTerminalSlidesForConversationExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry,
@@ -190,6 +193,9 @@ export function disposeTranscriptTerminalSlidesForConversationExtracted(ctx: Mob
 
 export function suspendTranscriptPreviewIframeExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext): void {
         ctx.stopTranscriptPreviewIdentityWatch();
+        // Extra browser tabs are parked (kept alive) with the primary preview; the next Browser
+        // render for the conversation attaches them again.
+        ctx.browserTabs.detach();
         const chrome = ctx.host.transcriptEmbeddedPreview;
         if (!chrome) {
             return;
@@ -273,6 +279,7 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
         ctx.transcriptPreviewProjectId = project.id;
         ctx.transcriptPreviewConversationScopeId = conversationScopeId;
         ctx.scheduleTranscriptPreviewIdentityWatch(project);
+        attachTranscriptBrowserTabsExtracted(ctx, project, summary, host);
 
         let chrome = ctx.embeddedPreviewByConversationScopeId.get(conversationScopeId);
         if (chrome) {

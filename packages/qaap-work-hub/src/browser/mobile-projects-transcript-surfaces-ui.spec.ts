@@ -1224,10 +1224,14 @@ describe('MobileProjectsTranscriptSurfacesUi — execution host resolution with 
         };
         const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
 
-        expect(ui.executionPreviewHost()).to.equal(dockedHost);
+        // The preview mounts into the project-preview tab panel of the docked Browser surface.
+        const primary = ui.executionPreviewHost();
+        expect(primary?.parentElement).to.equal(dockedHost);
+        expect(primary?.classList.contains('theia-mod-primary-browser-tab')).to.equal(true);
 
         host.transcriptPreviewHost = staleInlineHost;
-        expect(ui.executionPreviewHost()).to.equal(dockedHost);
+        expect(ui.executionPreviewHost()).to.equal(primary);
+        expect(staleInlineHost.children).to.have.length(0);
     });
 
     it('prefers the connected docked sidebar terminal host when terminal sidebar is open', () => {

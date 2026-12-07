@@ -18,6 +18,7 @@ import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qa
 import { probeQaapDevPreviewPort, waitForQaapDevPreviewPort } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import { ensureTranscriptDevPreview, extractDevPreviewPortFromUrl } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
 import { ensureTranscriptSurfaceCss } from './ensure-transcript-surface-css';
+import { attachTranscriptBrowserTabsExtracted, transcriptBrowserTabForOpenUrlExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { getSameOriginPreviewProxyPort } from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -255,6 +256,7 @@ export function mountTranscriptEmptyPreviewExtracted(ctx: MobileProjectsTranscri
         composerSession: ctx.host.resolveAnnotationComposerSession(),
     });
     ctx.wireTranscriptPreviewAnnotationScope(project, 'about:blank');
+    attachTranscriptBrowserTabsExtracted(ctx, project, summary, host);
     ctx.host.transcriptEmbeddedPreview.root.classList.add('theia-mod-empty-preview');
     const input = ctx.host.transcriptEmbeddedPreview.root.querySelector<HTMLInputElement>('.theia-mini-browser-url-field input');
     if (input) {
@@ -858,14 +860,16 @@ export async function revealTranscriptReviewFileExtracted(ctx: MobileProjectsTra
     }
 }
 
-/** How long to wait for an async project preview mount before reusing / mounting the chrome. */
+/** How long to wait for the Browser surface (drawer / right panel) to show before opening the link. */
 const OPEN_URL_PREVIEW_MOUNT_WAIT_MS = 2500;
 
 /**
- * Opens any http(s) URL (e.g. a link in the chat) in the transcript's own Browser tab: reveals the
- * tab, reuses or mounts the embedded preview chrome and navigates it. External pages load directly;
- * pages that refuse framing get the blocked-frame card with "Open in new tab". The URL never becomes
- * the project's preview URL. Returns false when there is no preview host to open it in.
+ * Opens any http(s) URL (e.g. a link in the chat) in the transcript's own Browser surface: reveals
+ * it and loads the URL in a browser tab. While the project preview tab is active the link opens in a
+ * new tab (the last extra tab once at the cap), so the dev preview is never hijacked; while an extra
+ * tab is active, that tab navigates. Pages that refuse framing get the blocked-frame card with
+ * "Open in new tab". The URL never becomes the project's preview URL. Returns false when there is
+ * no Browser surface to open it in.
  */
 export async function openUrlInTranscriptBrowserExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext,
     project: MobileProjectEntry,
@@ -878,24 +882,32 @@ export async function openUrlInTranscriptBrowserExtracted(ctx: MobileProjectsTra
     // Narrow layouts show Browser in the full-screen execution drawer (what "Change view → Browser"
     // opens); wide layouts show it inline and ignore this.
     ctx.host.executionSurfaceTabsUi.openExecutionSurfaceSidebarWhenReady?.('preview', project, summary, 'transcript');
-    // The drawer / Browser surface mounts a moment after the switch, and the project's preview may
-    // mount asynchronously too; navigating a chrome that is about to be replaced would lose the URL,
-    // so wait for a connected, visible chrome first.
+    // The drawer / Browser surface mounts a moment after the switch: wait for a connected, visible
+    // surface first so the tab is created where the user will see it.
     const deadline = Date.now() + OPEN_URL_PREVIEW_MOUNT_WAIT_MS;
-    const visibleChrome = () => {
-        const current = ctx.host.transcriptEmbeddedPreview;
-        return current?.root.isConnected && current.root.getClientRects().length > 0 ? current : undefined;
-    };
-    let chrome = visibleChrome();
-    while (!chrome && Date.now() < deadline) {
-        await new Promise<void>(resolve => window.setTimeout(resolve, 100));
-        chrome = visibleChrome();
-    }
-    if (!chrome) {
+    const visibleHost = (): HTMLElement | undefined => {
         const host = ctx.executionPreviewHost();
-        if (!host) {
-            return false;
-        }
+        const surface = host?.parentElement ?? host;
+        return host?.isConnected && surface && surface.getClientRects().length > 0 ? host : undefined;
+    };
+    let host = visibleHost();
+    while (!host && Date.now() < deadline) {
+        await new Promise<void>(resolve => window.setTimeout(resolve, 100));
+        host = visibleHost();
+    }
+    host ??= ctx.executionPreviewHost();
+    if (!host) {
+        return false;
+    }
+    const routed = transcriptBrowserTabForOpenUrlExtracted(ctx, project, summary, host);
+    const target = await resolveTranscriptTypedPreviewUrlExtracted(ctx, summary, url) ?? url;
+    if (routed) {
+        await ctx.browserTabs.navigateTab(routed.scopeId, routed.tab.id, target);
+        return true;
+    }
+    // A host without the tab layout: fall back to the single embedded chrome.
+    let chrome = ctx.host.transcriptEmbeddedPreview;
+    if (!chrome?.root.isConnected || !host.contains(chrome.root)) {
         mountTranscriptEmptyPreviewExtracted(ctx, host, project, summary);
         chrome = ctx.host.transcriptEmbeddedPreview;
     }
@@ -905,7 +917,6 @@ export async function openUrlInTranscriptBrowserExtracted(ctx: MobileProjectsTra
     chrome.root.classList.remove('theia-mod-empty-preview');
     chrome.root.classList.add(USER_NAVIGATED_PREVIEW_CLASS);
     chrome.root.querySelector('.theia-mobile-transcript-preview-empty-overlay')?.remove();
-    const target = await resolveTranscriptTypedPreviewUrlExtracted(ctx, summary, url) ?? url;
     await chrome.navigate(target);
     return true;
 }

@@ -22,6 +22,7 @@ import { clearQaapPreviewDismissedByUser, isQaapPreviewDismissedByUser } from '@
 import { QAAP_DISABLED_HARNESSES_PREF } from '@theia/qaap-shared-core/lib/common/qaap-harness-preferences';
 import { MobileProjectsStickyComposerAgentsUi } from '@theia/qaap-composer/lib/browser/mobile-projects-sticky-composer-agents-ui';
 import { QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY } from './mobile-work-hub-sessions-sidebar';
+import { QaapTranscriptBrowserTabs } from './qaap-transcript-browser-tabs';
 import {
     clearPendingTranscriptFilesViewMode,
     readPendingTranscriptFilesViewMode,
@@ -490,6 +491,68 @@ describe('mobile-projects-execution-surface-tabs-ui', () => {
             ui.dismissExecutionSurfaceSidebar();
             expect(toolbar.parentElement).to.equal(previewHost);
         } finally {
+            root.remove();
+            document.querySelectorAll('.theia-mobile-execution-surface-sidebar, .theia-mobile-execution-surface-sidebar-backdrop').forEach(element => element.remove());
+        }
+    });
+
+    it('shows the toolbar of the active browser tab in the drawer header and hands the others back', async () => {
+        const project = { id: 'p-preview-tabs', name: 'Preview tabs' } as MobileProjectEntry;
+        const summary = { id: 'conv-preview-tabs' } as MobileProjectsExecutionSurfaceTabsHost['transcriptOpenSummary'];
+        const root = document.createElement('div');
+        const previewHost = document.createElement('div');
+        previewHost.className = 'theia-mobile-transcript-preview';
+        root.append(previewHost);
+        document.body.append(root);
+        const makeChrome = (host: HTMLElement) => {
+            const chromeRoot = document.createElement('div');
+            chromeRoot.className = 'qaap-agent-preview-embedded';
+            const chromeToolbar = document.createElement('div');
+            chromeToolbar.className = 'qaap-agent-preview-embedded-toolbar';
+            chromeRoot.append(chromeToolbar, document.createElement('iframe'));
+            host.replaceChildren(chromeRoot);
+            return chromeRoot;
+        };
+        const tabs = new QaapTranscriptBrowserTabs({ storage: () => undefined });
+        const primary = tabs.ensureLayout(previewHost);
+        const primaryToolbar = makeChrome(primary).querySelector<HTMLElement>('.qaap-agent-preview-embedded-toolbar')!;
+        let extraToolbar: HTMLElement | undefined;
+        tabs.attach('conv-preview-tabs', previewHost, {
+            primaryLabel: 'Preview tabs',
+            createChrome: host => {
+                const chromeRoot = makeChrome(host);
+                extraToolbar = chromeRoot.querySelector<HTMLElement>('.qaap-agent-preview-embedded-toolbar')!;
+                return {
+                    root: chromeRoot,
+                    frame: chromeRoot.querySelector('iframe')!,
+                    getCurrentUrl: () => 'about:blank',
+                    navigate: () => undefined,
+                    dispose: () => host.replaceChildren(),
+                };
+            },
+        });
+        try {
+            const host = createHost({ root, transcriptPreviewHost: previewHost });
+            const ui = createUi(host);
+            ui.openExecutionSurfaceSidebar('preview', project, summary!, 'transcript');
+            const header = host.executionSurfaceSidebar!.element.querySelector('.theia-mobile-execution-surface-sidebar-header')!;
+            expect(header.querySelector('.qaap-agent-preview-embedded-toolbar')).to.equal(primaryToolbar);
+
+            const extra = tabs.addTab('conv-preview-tabs')!;
+            await new Promise(resolve => window.setTimeout(resolve, 0));
+            expect(header.querySelectorAll('.qaap-agent-preview-embedded-toolbar')).to.have.length(1);
+            expect(header.querySelector('.qaap-agent-preview-embedded-toolbar')).to.equal(extraToolbar);
+            expect(primary.contains(primaryToolbar)).to.equal(true);
+
+            tabs.activate('conv-preview-tabs', 'primary');
+            await new Promise(resolve => window.setTimeout(resolve, 0));
+            expect(header.querySelector('.qaap-agent-preview-embedded-toolbar')).to.equal(primaryToolbar);
+            expect(extra.panel.contains(extraToolbar!)).to.equal(true);
+
+            ui.dismissExecutionSurfaceSidebar();
+            expect(primary.contains(primaryToolbar)).to.equal(true);
+        } finally {
+            tabs.disposeAll();
             root.remove();
             document.querySelectorAll('.theia-mobile-execution-surface-sidebar, .theia-mobile-execution-surface-sidebar-backdrop').forEach(element => element.remove());
         }

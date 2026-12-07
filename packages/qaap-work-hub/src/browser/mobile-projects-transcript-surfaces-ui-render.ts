@@ -237,13 +237,16 @@ export function executionPreviewHostExtracted(ctx: MobileProjectsTranscriptSurfa
     // Mount into it instead of returning undefined or a sibling inline host
     // after a shell rebuild (mirrors executionFilesHostExtracted).
     const sidebar = ctx.host.executionSurfaceSidebar;
-    if (sidebar?.activeTab === 'preview' && sidebar.activeHost?.isConnected) {
-        return sidebar.activeHost;
-    }
-    return ctx.executionSurfaceHost(
-        ctx.host.transcriptPreviewHost,
-        ctx.host.projectDetailSurfaceTargets?.previewHost,
-    );
+    const surfaceHost = sidebar?.activeTab === 'preview' && sidebar.activeHost?.isConnected
+        ? sidebar.activeHost
+        : ctx.executionSurfaceHost(
+            ctx.host.transcriptPreviewHost,
+            ctx.host.projectDetailSurfaceTargets?.previewHost,
+        );
+    // The Browser surface holds a tab strip and one panel per browser tab; the project preview
+    // (and every caller of this host) lives in the first panel, so mounting or clearing it never
+    // touches the strip or the extra tabs.
+    return surfaceHost ? ctx.browserTabs.ensureLayout(surfaceHost) : undefined;
 }
 
 export function executionFilesHostExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext): HTMLElement | undefined {

@@ -15161,6 +15161,11 @@ body.theia-mod-work-hub-settings-resizing * {
   overflow: visible !important;
 }
 
+/* Browser tab panels must not clip the history overlay either. */
+.theia-mobile-execution-surface-sidebar[data-surface='preview'] .theia-mobile-transcript-browser-tab-panel {
+  overflow: visible;
+}
+
 .theia-mobile-execution-surface-sidebar[data-surface='preview'] .qaap-agent-preview-history.qaap-mod-history-popover {
   z-index: 2147483026;
 }

@@ -1,3 +1,4 @@
+import { QAAP_BROWSER_TAB_HIDDEN_CLASS, QAAP_BROWSER_TAB_PANEL_CLASS } from './qaap-transcript-browser-tabs';
 import type { MobileProjectsExecutionSurfaceTabsUiContext } from './mobile-projects-execution-surface-tabs-ui-context';
 // Extracted from mobile-projects-execution-surface-tabs-ui.ts
 
@@ -340,6 +341,12 @@ function restoreExecutionSurfaceSidebarToolbarHostExtracted(sidebar: MobileProje
 
 function resolveExecutionSurfaceSidebarToolbarHostExtracted(activeSurface: string, host: HTMLElement): HTMLElement | undefined {
     if (activeSurface === 'preview') {
+        // With browser tabs, the header shows the toolbar of the tab on screen and nothing else
+        // (falling back to a hidden tab's toolbar would swap the two back and forth forever).
+        if (host.querySelector(`:scope > .${QAAP_BROWSER_TAB_PANEL_CLASS}`)) {
+            return host.querySelector<HTMLElement>(
+                `:scope > .${QAAP_BROWSER_TAB_PANEL_CLASS}:not(.${QAAP_BROWSER_TAB_HIDDEN_CLASS}) .qaap-agent-preview-embedded-toolbar`) ?? undefined;
+        }
         return host.querySelector<HTMLElement>('.qaap-agent-preview-embedded-toolbar') ?? undefined;
     }
     if (activeSurface === 'terminal') {
@@ -357,6 +364,17 @@ function promoteExecutionSurfaceSidebarToolbarExtracted(sidebar: MobileProjectsE
     const header = sidebar.element?.querySelector<HTMLElement>('.theia-mobile-execution-surface-sidebar-header');
     const close = header?.querySelector<HTMLElement>('.theia-mobile-execution-surface-sidebar-close');
     const toolbar = activeHost && resolveExecutionSurfaceSidebarToolbarHostExtracted(sidebar.activeTab, activeHost);
+    const promoted = sidebar.toolbarHost as HTMLElement | undefined;
+    const promotedPlaceholder = sidebar.toolbarPlaceholder as Comment | undefined;
+    if (promoted && !toolbar && promotedPlaceholder?.isConnected && activeHost && !activeHost.contains(promotedPlaceholder)
+        && promotedPlaceholder.parentElement?.closest(`.${QAAP_BROWSER_TAB_PANEL_CLASS}`)) {
+        // The promoted toolbar's browser tab left this surface (parked with its conversation):
+        // hand the toolbar back to it instead of showing another conversation's address bar.
+        promoted.classList.remove('theia-mobile-execution-surface-sidebar-toolbar');
+        promotedPlaceholder.replaceWith(promoted);
+        sidebar.toolbarHost = undefined;
+        sidebar.toolbarPlaceholder = undefined;
+    }
     // Once promoted, the real toolbar lives in the header, not in the surface host: look there too,
     // or the skeleton was re-added next to it (duplicated, greyed-out controls).
     const headerHasRealToolbar = !!header?.querySelector(
@@ -375,9 +393,19 @@ function promoteExecutionSurfaceSidebarToolbarExtracted(sidebar: MobileProjectsE
     if (currentToolbar && currentToolbar !== toolbar) {
         // A terminal/preview host can recreate its toolbar after interaction.
         // Drop the stale promoted copy before moving the fresh one into the
-        // drawer header, otherwise both bars remain visible.
-        currentToolbar.remove();
+        // drawer header, otherwise both bars remain visible. The toolbar of
+        // another browser tab (its chrome is still alive) goes back to that tab.
+        const previousPlaceholder = sidebar.toolbarPlaceholder as Comment | undefined;
+        const previousPanel = previousPlaceholder?.parentElement?.closest(`.${QAAP_BROWSER_TAB_PANEL_CLASS}`);
+        if (previousPlaceholder?.isConnected && previousPanel && previousPanel !== toolbar.closest(`.${QAAP_BROWSER_TAB_PANEL_CLASS}`)) {
+            currentToolbar.classList.remove('theia-mobile-execution-surface-sidebar-toolbar');
+            previousPlaceholder.replaceWith(currentToolbar);
+        } else {
+            currentToolbar.remove();
+            previousPlaceholder?.remove();
+        }
         sidebar.toolbarHost = undefined;
+        sidebar.toolbarPlaceholder = undefined;
     }
     if (!sidebar.toolbarPlaceholder?.isConnected) {
         const placeholder = document.createComment('qaap execution surface toolbar host');
