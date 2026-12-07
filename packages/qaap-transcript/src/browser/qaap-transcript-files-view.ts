@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { createLucideFoldersIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { QAAP_COMPOSER_ATTACHMENTS_DIR } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
@@ -139,6 +140,15 @@ export function clampTranscriptFilesTreeSize(
 ): number {
     const maxSize = Math.max(minPx, layoutSize * maxRatio);
     return Math.min(maxSize, Math.max(minPx, startSize - delta));
+}
+
+/** Platform path of a `file:` resource (what "Copy path" puts on the clipboard). */
+export function transcriptFileAbsolutePath(resourcePath: string): string {
+    try {
+        return new URI(resourcePath).path.fsPath();
+    } catch {
+        return resourcePath;
+    }
 }
 
 /** Last path segment of the files root (the project folder), for the header breadcrumb. */
@@ -898,9 +908,149 @@ export function mountTranscriptFilesView(
         detachNewMenuListeners();
     };
 
+    // Right-click (or long-press on touch) the header breadcrumb: copy the open file's path.
+    const pathMenu = document.createElement('div');
+    pathMenu.className = 'theia-mobile-transcript-files-menu theia-mobile-transcript-files-path-menu';
+    pathMenu.setAttribute('role', 'menu');
+    pathMenu.hidden = true;
+    const createPathMenuItem = (iconClass: string, label: string, resolveText: () => string | undefined): HTMLButtonElement => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'theia-mobile-transcript-files-menu-item';
+        item.setAttribute('role', 'menuitem');
+        const icon = document.createElement('span');
+        icon.className = `codicon ${iconClass}`;
+        icon.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        text.textContent = label;
+        item.append(icon, text);
+        item.addEventListener('click', () => {
+            const value = resolveText();
+            closePathMenu();
+            if (value) {
+                void copyTranscriptFilePath(value);
+            }
+        });
+        return item;
+    };
+    pathMenu.append(
+        createPathMenuItem(
+            'codicon-copy',
+            services.localize('qaap/mobileProjects/filesCopyPath', 'Copy path'),
+            () => state.selected && transcriptFileAbsolutePath(state.selected.resourcePath),
+        ),
+        createPathMenuItem(
+            'codicon-file-symlink-file',
+            services.localize('qaap/mobileProjects/filesCopyRelativePath', 'Copy relative path'),
+            () => state.selected?.relativePath,
+        ),
+    );
+    const copyTranscriptFilePath = async (value: string): Promise<void> => {
+        try {
+            await navigator.clipboard.writeText(value);
+            MobileSnackbar.show(services.localize('qaap/mobileProjects/filesPathCopied', 'Path copied'), { kind: 'success', duration: 1400 });
+        } catch {
+            MobileSnackbar.show(services.localize('qaap/mobileProjects/filesPathCopyFailed', 'Could not copy the path'), { kind: 'warning', duration: 2000 });
+        }
+    };
+    let pathMenuOpen = false;
+    const onPathMenuOutside = (event: Event): void => {
+        if (event.target instanceof Node && pathMenu.contains(event.target)) {
+            return;
+        }
+        closePathMenu();
+    };
+    const onPathMenuKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === 'Escape') {
+            closePathMenu();
+        }
+    };
+    const closePathMenu = (): void => {
+        if (!pathMenuOpen) {
+            return;
+        }
+        pathMenuOpen = false;
+        pathMenu.hidden = true;
+        pathMenu.remove();
+        document.removeEventListener('pointerdown', onPathMenuOutside, true);
+        document.removeEventListener('keydown', onPathMenuKeyDown);
+    };
+    const openPathMenu = (clientX: number, clientY: number): void => {
+        if (!state.selected) {
+            return;
+        }
+        closeMoreMenu();
+        closeNewMenu();
+        resolveMenuPortal().appendChild(pathMenu);
+        pathMenu.hidden = false;
+        scheduleMenuPosition(() => {
+            const margin = 8;
+            const width = Math.max(pathMenu.offsetWidth, 200);
+            const left = Math.max(margin, Math.min(clientX, window.innerWidth - width - margin));
+            let top = clientY + 4;
+            if (top > window.innerHeight - pathMenu.offsetHeight - margin) {
+                top = Math.max(margin, clientY - pathMenu.offsetHeight - 4);
+            }
+            pathMenu.style.left = `${left}px`;
+            pathMenu.style.top = `${top}px`;
+        });
+        if (!pathMenuOpen) {
+            pathMenuOpen = true;
+            document.addEventListener('pointerdown', onPathMenuOutside, true);
+            document.addEventListener('keydown', onPathMenuKeyDown);
+        }
+    };
+    const onBreadcrumbContextMenu = (event: MouseEvent): void => {
+        event.preventDefault();
+        event.stopPropagation();
+        openPathMenu(event.clientX, event.clientY);
+    };
+    fileBreadcrumb.addEventListener('contextmenu', onBreadcrumbContextMenu);
+    disposables.push(Disposable.create(() => fileBreadcrumb.removeEventListener('contextmenu', onBreadcrumbContextMenu)));
+    // Touch long-press (iOS Safari fires no contextmenu): open after 500 ms unless the finger moved or lifted.
+    let breadcrumbPressTimer: number | undefined;
+    let breadcrumbPressStart: { x: number; y: number } | undefined;
+    const cancelBreadcrumbPress = (): void => {
+        if (breadcrumbPressTimer !== undefined) {
+            window.clearTimeout(breadcrumbPressTimer);
+            breadcrumbPressTimer = undefined;
+        }
+        breadcrumbPressStart = undefined;
+    };
+    const onBreadcrumbPointerDown = (event: PointerEvent): void => {
+        if (event.pointerType === 'mouse') {
+            return;
+        }
+        cancelBreadcrumbPress();
+        const start = { x: event.clientX, y: event.clientY };
+        breadcrumbPressStart = start;
+        breadcrumbPressTimer = window.setTimeout(() => {
+            breadcrumbPressTimer = undefined;
+            openPathMenu(start.x, start.y);
+        }, 500);
+    };
+    const onBreadcrumbPointerMove = (event: PointerEvent): void => {
+        if (breadcrumbPressStart && Math.hypot(event.clientX - breadcrumbPressStart.x, event.clientY - breadcrumbPressStart.y) > 10) {
+            cancelBreadcrumbPress();
+        }
+    };
+    fileBreadcrumb.addEventListener('pointerdown', onBreadcrumbPointerDown);
+    fileBreadcrumb.addEventListener('pointermove', onBreadcrumbPointerMove);
+    fileBreadcrumb.addEventListener('pointerup', cancelBreadcrumbPress);
+    fileBreadcrumb.addEventListener('pointercancel', cancelBreadcrumbPress);
+    disposables.push(Disposable.create(() => {
+        cancelBreadcrumbPress();
+        closePathMenu();
+        fileBreadcrumb.removeEventListener('pointerdown', onBreadcrumbPointerDown);
+        fileBreadcrumb.removeEventListener('pointermove', onBreadcrumbPointerMove);
+        fileBreadcrumb.removeEventListener('pointerup', cancelBreadcrumbPress);
+        fileBreadcrumb.removeEventListener('pointercancel', cancelBreadcrumbPress);
+    }));
+
     const closeAllMenus = (): void => {
         closeMoreMenu();
         closeNewMenu();
+        closePathMenu();
     };
 
     const onMoreMenuOutside = (event: Event): void => {

@@ -2426,6 +2426,13 @@ button.theia-mobile-transcript-team-row:focus-visible {
   overflow: hidden;
 }
 
+/* Long-press opens the Copy path menu: no native text selection / iOS callout on the breadcrumb. */
+.theia-mobile-transcript-files-file-breadcrumb {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 .theia-mobile-transcript-files-file-breadcrumb[hidden] {
   display: none !important;
 }

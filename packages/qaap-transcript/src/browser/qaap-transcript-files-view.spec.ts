@@ -324,6 +324,40 @@ describe('qaap-transcript-files-view', () => {
             }
         });
 
+        it('right-clicking the header breadcrumb offers Copy path / Copy relative path for the open file', async () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const copied: string[] = [];
+            const clipboard = { writeText: async (value: string) => { copied.push(value); } };
+            for (const nav of new Set([window.navigator, (globalThis as { navigator?: Navigator }).navigator])) {
+                if (nav) {
+                    Object.defineProperty(nav, 'clipboard', { configurable: true, value: clipboard });
+                }
+            }
+            const mount = mountTranscriptFilesView(host, '/repo', createServices());
+            try {
+                await mount.revealFilePath?.('legacy-mvp/app.html');
+                const crumb = host.querySelector<HTMLElement>('.theia-mobile-transcript-files-file-breadcrumb')!;
+                crumb.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 20 }));
+                const menu = document.querySelector<HTMLElement>('.theia-mobile-transcript-files-path-menu');
+                expect(menu?.hidden).to.equal(false);
+                const items = [...menu!.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-files-menu-item')];
+                expect(items.map(item => item.textContent)).to.deep.equal(['Copy path', 'Copy relative path']);
+
+                items[1].click();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(copied).to.deep.equal(['legacy-mvp/app.html']);
+                expect(menu!.isConnected).to.equal(false);
+
+                crumb.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+                document.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-files-path-menu .theia-mobile-transcript-files-menu-item')[0].click();
+                await new Promise(resolve => setTimeout(resolve, 0));
+                expect(copied[1]).to.equal('/repo/legacy-mvp/app.html');
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
         it('toggles the tree between all files and only the files git marks as changed', async () => {
             const tree: Record<string, Array<{ name: string; isDirectory: boolean }>> = {
                 'file:///repo': [
