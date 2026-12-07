@@ -309,9 +309,8 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             submitComposerFollowUp(draft, 'interrupt');
         },
         getMentionOptions: () => ctx.host.stickyComposerContextUi.resolveComposerMentionOptions(ctx.host.transcriptComposerBackendAgents, false),
-        getVariableOptions: ctx.host.getComposerVariables
-            ? () => ctx.host.stickyComposerContextUi.resolveComposerVariableOptions()
-            : undefined,
+        getVariableOptions: () => ctx.host.stickyComposerContextUi.resolveComposerPullRequestOptions(ctx.host.transcriptComposerProject),
+        subscribeTokenOptionsChanged: listener => ctx.host.stickyComposerContextUi.onDidChangeTokenOptions(listener),
         getSkillOptions: ctx.host.getComposerSkills
             ? () => ctx.host.stickyComposerContextUi.resolveComposerSkillOptions()
             : undefined,

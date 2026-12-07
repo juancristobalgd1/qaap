@@ -29,6 +29,7 @@ import {
     resolveGithubApiTimeoutMs,
     searchGithubIssues,
     searchGithubPullRequests,
+    fetchGithubRepositoryPullRequestRefs,
 } from './qaap-github-api';
 
 describe('resolveGithubApiBaseUrl', () => {
@@ -112,6 +113,27 @@ describe('GitHub API wrappers with a stubbed fetch', () => {
 
     afterEach(() => {
         globalThis.fetch = originalFetch;
+    });
+
+    it('lists one repository\'s pull requests, any state and newest first, with merged ones told apart', async () => {
+        let requested = '';
+        handler = async url => {
+            requested = url;
+            return new Response(JSON.stringify([
+                { number: 687, title: 'Open one', state: 'open', merged_at: null },
+                { number: 683, title: 'Merged one', state: 'closed', merged_at: '2026-12-06T22:00:00Z' },
+                { number: 679, title: 'Closed one', state: 'closed', merged_at: null },
+            ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        };
+        const refs = await fetchGithubRepositoryPullRequestRefs('token', 'juancristobalgd1', 'qaap');
+        expect(refs).to.deep.equal([
+            { number: 687, title: 'Open one', state: 'open' },
+            { number: 683, title: 'Merged one', state: 'merged' },
+            { number: 679, title: 'Closed one', state: 'closed' },
+        ]);
+        const url = new URL(requested);
+        expect(url.pathname).to.equal('/repos/juancristobalgd1/qaap/pulls');
+        expect(Object.fromEntries(url.searchParams)).to.deep.equal({ state: 'all', sort: 'updated', direction: 'desc', per_page: '30' });
     });
 
     function repository(index: number): QaapGithubRepositorySummary {

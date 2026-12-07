@@ -34,6 +34,12 @@ export interface StickyComposerTokenOption {
     /** Payload after the trigger character (e.g. `qaiq `, `fileContext:`). */
     readonly insertBody: string;
     readonly description?: string;
+    /** A row that only informs (loading, signed out, empty): shown, never inserted. */
+    readonly disabled?: boolean;
+    /** Extra text the query matches anywhere in (a pull request title), beyond the label prefix. */
+    readonly searchText?: string;
+    /** `#` pull request rows: colours the pull request icon by state. */
+    readonly pullRequestState?: 'open' | 'closed' | 'merged';
 }
 
 export function buildStickyComposerMentionOptions(
@@ -137,9 +143,13 @@ export function filterTokenOptions(
         return [...options];
     }
     return options.filter(option => {
+        if (option.disabled) {
+            return true;
+        }
         const body = option.insertBody.trim().toLowerCase();
         const label = option.label.toLowerCase();
-        return body.startsWith(needle) || label.startsWith(needle) || option.id.toLowerCase().startsWith(needle);
+        return body.startsWith(needle) || label.startsWith(needle) || option.id.toLowerCase().startsWith(needle)
+            || (option.searchText?.toLowerCase().includes(needle) ?? false);
     });
 }
 
@@ -192,6 +202,8 @@ export function attachStickyComposerMentionUi(options: {
     variableButtonTitle?: string;
     /** Injected by the browser caller so the popover shows edge fades only while it is open. */
     attachScrollFades?: StickyComposerScrollFadesAttach;
+    /** Options that load later (the `#` pull requests) call back here; the open menu repaints with them. */
+    subscribeOptionsChanged?: (listener: () => void) => { dispose(): void };
 }): StickyComposerTokenUi {
     const {
         inputWrap,
@@ -210,6 +222,7 @@ export function attachStickyComposerMentionUi(options: {
         mentionButtonTitle,
         variableButtonTitle,
         attachScrollFades,
+        subscribeOptionsChanged,
     } = options;
     inputWrap.classList.add('theia-mod-mention-host');
 
@@ -232,7 +245,7 @@ export function attachStickyComposerMentionUi(options: {
         variableBtn.setAttribute('aria-label', title);
         variableBtn.setAttribute('aria-haspopup', 'listbox');
         variableBtn.setAttribute('aria-expanded', 'false');
-        variableBtn.innerHTML = '<span class="codicon codicon-symbol-variable" aria-hidden="true"></span>';
+        variableBtn.innerHTML = '<span class="codicon codicon-git-pull-request" aria-hidden="true"></span>';
     }
 
     const popover = document.createElement('div');
@@ -488,14 +501,30 @@ export function attachStickyComposerMentionUi(options: {
                 icon.className = 'codicon codicon-book theia-mobile-projects-sticky-composer-mention-option-icon';
                 icon.setAttribute('aria-hidden', 'true');
                 main.prepend(icon);
+            } else if (token.trigger === '#' && !token.disabled) {
+                const state = token.pullRequestState ?? 'open';
+                const icon = document.createElement('span');
+                icon.className = `codicon ${state === 'merged' ? 'codicon-git-merge' : state === 'closed' ? 'codicon-git-pull-request-closed' : 'codicon-git-pull-request'} `
+                    + `theia-mobile-projects-sticky-composer-mention-option-icon theia-mod-pr-${state}`;
+                icon.setAttribute('aria-hidden', 'true');
+                main.prepend(icon);
             }
             const label = document.createElement('span');
             label.className = 'theia-mobile-projects-sticky-composer-mention-option-label';
             label.textContent = token.label;
             main.append(label);
+            if (token.disabled) {
+                btn.disabled = true;
+                btn.classList.add('theia-mod-placeholder');
+                btn.setAttribute('aria-disabled', 'true');
+                btn.append(main);
+                list.append(btn);
+                continue;
+            }
             const hint = document.createElement('span');
             hint.className = 'theia-mobile-projects-sticky-composer-mention-option-hint';
             hint.textContent = token.description?.trim() || `${token.trigger}${token.insertBody.trimEnd()}`;
+            btn.title = token.description?.trim() ? `${token.label} ${token.description.trim()}` : token.label;
             btn.append(main, hint);
             bindStickyComposerControlClick(btn, ev => {
                 ev.preventDefault();
@@ -526,6 +555,9 @@ export function attachStickyComposerMentionUi(options: {
     };
 
     const commitToken = (token: StickyComposerTokenOption): void => {
+        if (token.disabled) {
+            return;
+        }
         const caret = input.selectionStart ?? input.value.length;
         const applied = applyStickyComposerToken(input.value, caret, token);
         input.value = applied.value;
@@ -625,7 +657,8 @@ export function attachStickyComposerMentionUi(options: {
         }
         const buttons = [
             ...list.querySelectorAll<HTMLButtonElement>(
-                '.theia-mobile-projects-sticky-composer-mention-option, '
+                // Informative rows (loading, signed out) are not choices: arrows skip them and Enter still sends.
+                '.theia-mobile-projects-sticky-composer-mention-option:not(:disabled), '
                 + '.theia-mobile-projects-sticky-composer-slash-option, '
                 + '.theia-mobile-projects-sticky-composer-plugin-picker-option',
             ),
@@ -683,6 +716,7 @@ export function attachStickyComposerMentionUi(options: {
     input.addEventListener('input', onInput);
     input.addEventListener('blur', onBlur);
     input.addEventListener('keydown', onKeyDown);
+    const optionsSubscription = subscribeOptionsChanged?.(() => refresh());
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     window.visualViewport?.addEventListener('resize', onViewportChange);
@@ -695,6 +729,7 @@ export function attachStickyComposerMentionUi(options: {
         show,
         hide,
         dispose: () => {
+            optionsSubscription?.dispose();
             clearDismissTimer();
             input.removeEventListener('input', onInput);
             input.removeEventListener('blur', onBlur);

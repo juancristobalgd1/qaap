@@ -123,7 +123,10 @@ export class MobileProjectsStickyComposerColumnUi {
         inputPlaceholder?: string;
         /** Label above the input for a draft that was restored, not sent (see qaap-composer-restored-draft). */
         getMentionOptions?: () => readonly StickyComposerTokenOption[];
+        /** The `#` menu: the project's pull requests. */
         getVariableOptions?: () => readonly StickyComposerTokenOption[];
+        /** Options that load later repaint the open menu. */
+        subscribeTokenOptionsChanged?: (listener: () => void) => { dispose(): void };
         getSkillOptions?: () => readonly StickyComposerTokenOption[];
         getSlashMenuSections?: () => readonly StickyComposerSlashSection[];
         onSlashAction?: (actionId: import('../common/qaap-sticky-composer-slash-menu').StickyComposerSlashActionId, prompt: string) => void | Promise<void>;
@@ -436,7 +439,8 @@ export class MobileProjectsStickyComposerColumnUi {
                 afterInputChange: options.afterInputChange,
                 mentionButtonTitle: nls.localize('qaap/mobileProjects/stickyComposerMention', 'Mention agent (@)'),
                 attachScrollFades: scroller => attachQaapScrollEdgeFades(scroller),
-                variableButtonTitle: nls.localize('qaap/mobileProjects/stickyComposerVariable', 'Insert variable (#)'),
+                variableButtonTitle: nls.localize('qaap/mobileProjects/stickyComposerPullRequest', 'Reference a pull request (#)'),
+                subscribeOptionsChanged: options.subscribeTokenOptionsChanged,
             });
             modelLabelListeners.add(input, Disposable.create(() => mentionUi.dispose()));
         }

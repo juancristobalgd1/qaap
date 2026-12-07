@@ -10,7 +10,6 @@ import {
     applyStickyComposerToken,
     buildStickyComposerMentionOptions,
     buildStickyComposerSkillOptions,
-    buildStickyComposerVariableOptions,
     type StickyComposerTokenOption,
 } from '../common/qaap-sticky-composer-mention';
 import { buildStickyComposerSlashSections, type StickyComposerSlashSection } from '../common/qaap-sticky-composer-slash-menu';
@@ -29,6 +28,15 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { MobileProjectsTranscriptStickyComposerUi } from './mobile-projects-transcript-sticky-composer-ui';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
+import { fetchQaapGithubRepositoryPullRequests } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { parseQaapWorkspaceRepoRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import {
+    buildStickyComposerPullRequestOptions,
+    type StickyComposerPullRequestListState,
+} from '../common/qaap-sticky-composer-pull-request-options';
+
+/** A project's pull request list is reused this long before the `#` menu asks GitHub again. */
+const PULL_REQUEST_LIST_TTL_MS = 60_000;
 
 /**
  * Surfaces a failed device attachment. Logs the real error (there is no console on mobile) and shows
@@ -73,7 +81,70 @@ export interface MobileProjectsStickyComposerContextHost {
 }
 
 export class MobileProjectsStickyComposerContextUi {
+    /** `#` menu pull requests per repository (`owner/name`, lower case). */
+    protected readonly pullRequestLists = new Map<string, { state: StickyComposerPullRequestListState; loadedAt: number }>();
+    protected readonly tokenOptionListeners = new Set<() => void>();
+
     constructor(protected readonly host: MobileProjectsStickyComposerContextHost) { }
+
+    /** Open `@ # /` menus repaint when options that load later (the `#` pull requests) arrive. */
+    onDidChangeTokenOptions(listener: () => void): { dispose(): void } {
+        this.tokenOptionListeners.add(listener);
+        return { dispose: () => { this.tokenOptionListeners.delete(listener); } };
+    }
+
+    /**
+     * The `#` menu: the pull requests of the project's GitHub repository, newest first (the first open of the menu loads
+     * them; a row says so meanwhile). Replaces the IDE's `#` variables list, which the Work Hub composer does not use.
+     */
+    resolveComposerPullRequestOptions(project: MobileProjectEntry | undefined): StickyComposerTokenOption[] {
+        const fullName = project ? this.projectRepositoryFullName(project) : undefined;
+        if (!fullName) {
+            return buildStickyComposerPullRequestOptions({ kind: 'no-repository' });
+        }
+        const key = fullName.toLowerCase();
+        const cached = this.pullRequestLists.get(key);
+        const stale = !cached || (cached.state.kind !== 'loading' && Date.now() - cached.loadedAt > PULL_REQUEST_LIST_TTL_MS);
+        if (stale) {
+            this.loadPullRequests(fullName, key, cached?.state.kind === 'ready' ? cached.state : undefined);
+        }
+        return buildStickyComposerPullRequestOptions(this.pullRequestLists.get(key)?.state ?? { kind: 'loading' });
+    }
+
+    /** `owner/name` of the project's GitHub repository: its GitHub metadata, else its clone path (local workspaces). */
+    protected projectRepositoryFullName(project: MobileProjectEntry): string | undefined {
+        const fromGithub = project.github?.fullName?.trim();
+        if (fromGithub) {
+            return fromGithub;
+        }
+        // A task worktree belongs to its source clone; a local clone sits at `…/{owner}/{repo}`.
+        const path = project.worktreeSourceCwd ?? project.uri?.path.toString();
+        const clone = path ? parseQaapWorkspaceRepoRoot(path) : undefined;
+        return clone ? `${clone.owner}/${clone.repo}` : undefined;
+    }
+
+    protected loadPullRequests(fullName: string, key: string, previous: StickyComposerPullRequestListState | undefined): void {
+        // A refresh keeps showing the previous list (and is not started again while it runs) instead of the loading row.
+        this.pullRequestLists.set(key, { state: previous ?? { kind: 'loading' }, loadedAt: Date.now() });
+        const [owner, name] = fullName.split('/');
+        // Scoped to the repository on GitHub's side: an account-wide search page could be filled by other repositories.
+        void fetchQaapGithubRepositoryPullRequests(owner ?? '', name ?? '').then(response => {
+            if (!response.signedIn) {
+                return { kind: 'signed-out' } as const;
+            }
+            return { kind: 'ready', pullRequests: response.pullRequests.map(pr => ({ number: pr.number, title: pr.title, state: pr.state })) } as const;
+        }, (error: unknown) => ({
+            kind: 'error',
+            message: error instanceof Error && error.message
+                ? error.message
+                : nls.localize('qaap/composer/pullRequests/failed', 'Pull requests could not be loaded'),
+        }) as const).then(state => {
+            this.pullRequestLists.set(key, { state, loadedAt: Date.now() });
+            for (const listener of [...this.tokenOptionListeners]) {
+                listener();
+            }
+        });
+    }
 
     async onStickyComposerAttach(
         project: MobileProjectEntry,
@@ -246,9 +317,6 @@ export class MobileProjectsStickyComposerContextUi {
             coderOnly ? [] : backendAgents,
             coder ? { name: coder.name } : undefined,
         );
-    }
-    resolveComposerVariableOptions(): StickyComposerTokenOption[] {
-        return buildStickyComposerVariableOptions(this.host.getComposerVariables?.() ?? []);
     }
     resolveComposerSkillOptions(): StickyComposerTokenOption[] {
         return buildStickyComposerSkillOptions(this.host.getComposerSkills?.() ?? []);
