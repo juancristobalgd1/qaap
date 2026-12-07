@@ -15,13 +15,19 @@ import {
     QAAP_PREVIEW_START_DEFAULT_TIMEOUT_SEC,
     QaapAgentPreviewError,
     isQaapPreviewServiceEnabled,
+    type QaapAgentPreviewConsoleResult,
+    type QaapAgentPreviewEvaluateResult,
     type QaapAgentPreviewFailure,
     type QaapAgentPreviewFailureKind,
     type QaapAgentPreviewLogsResult,
     type QaapAgentPreviewSnapshotResult,
     type QaapAgentPreviewState,
     type QaapAgentPreviewStatus,
+    type QaapPreviewConsoleRequest,
+    type QaapPreviewEvaluateRequest,
+    type QaapPreviewInteractRequest,
     type QaapPreviewLogsRequest,
+    type QaapPreviewNavigateRequest,
     type QaapPreviewSnapshotRequest,
     type QaapPreviewStartRequest,
     type QaapPreviewStatusRequest,
@@ -366,6 +372,63 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not load the page in its headless browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
         }
+    }
+
+    async navigate(caller: QaapAgentPreviewCaller, request: QaapPreviewNavigateRequest): Promise<QaapAgentPreviewSnapshotResult> {
+        const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        try {
+            return await this.inspector.navigate(entry.key, baseUrl, request, entry.httpStatus);
+        } catch (error) {
+            throw new QaapAgentPreviewError('internal',
+                `Qaap could not navigate the preview browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+    }
+
+    async interact(caller: QaapAgentPreviewCaller, request: QaapPreviewInteractRequest): Promise<QaapAgentPreviewSnapshotResult> {
+        const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        try {
+            return await this.inspector.interact(entry.key, baseUrl, request, entry.httpStatus);
+        } catch (error) {
+            throw new QaapAgentPreviewError('internal',
+                `Qaap could not perform browser interaction (${request.action}): ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+    }
+
+    async evaluate(caller: QaapAgentPreviewCaller, request: QaapPreviewEvaluateRequest): Promise<QaapAgentPreviewEvaluateResult> {
+        const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        try {
+            return await this.inspector.evaluate(entry.key, baseUrl, request);
+        } catch (error) {
+            throw new QaapAgentPreviewError('internal',
+                `Qaap could not evaluate JavaScript in the preview browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+    }
+
+    async console(caller: QaapAgentPreviewCaller, request: QaapPreviewConsoleRequest): Promise<QaapAgentPreviewConsoleResult> {
+        const key = this.keyOf(caller);
+        const entry = this.entries.get(key);
+        if (entry) {
+            entry.lastUseAt = this.now();
+        }
+        return this.inspector.console(key, request);
+    }
+
+    protected async requireReadyPreviewForBrowser(
+        caller: QaapAgentPreviewCaller,
+    ): Promise<{ entry: QaapAgentPreviewEntry; baseUrl: string }> {
+        const entry = this.entries.get(this.keyOf(caller)) ?? await this.findLiveUserPreview(caller, undefined);
+        if (!entry) {
+            throw new QaapAgentPreviewError('not-found', 'No preview runs for this conversation: call preview_start first.');
+        }
+        entry.lastUseAt = this.now();
+        await this.refresh(entry);
+        if (entry.status !== 'ready') {
+            throw new QaapAgentPreviewError('not-found', `The preview is ${entry.status}, not ready: call preview_status or preview_start first.`);
+        }
+        this.registry.touchPreview(entry.identity.previewId, entry.ownerLogin);
+        const host = await this.previewEndpoint.resolveTargetHost(entry.port, entry.ownerLogin) ?? '127.0.0.1';
+        const baseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${entry.port}/`;
+        return { entry, baseUrl };
     }
 
     // -----------------------------------------------------------------------------------------
@@ -765,6 +828,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
 
     /** Stops the process, releases the registration and the sandbox lease; keeps the entry for post-mortem logs. */
     protected async retire(entry: QaapAgentPreviewEntry, reason: 'stopped' | 'restarted' | 'idle'): Promise<void> {
+        await this.inspector.closeSession?.(entry.key)?.catch(() => undefined);
         if (entry.ownership === 'user' && !this.supervisor.describe(entry.identity.previewId)) {
             // Not ours to kill here: replacing it happens through the conversation supersede on the next launch.
             entry.status = 'stopped';

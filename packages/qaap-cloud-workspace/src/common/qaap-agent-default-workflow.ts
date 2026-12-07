@@ -353,7 +353,8 @@ export function buildAgentPreviewToolsPromptBlock(transport: 'mcp' | 'cli' = 'mc
     }
     return [
         PREVIEW_TOOLS_MARKER,
-        'You run this project\'s app with the qaaq preview tools: preview_start, preview_status, preview_logs, preview_restart, preview_stop and preview_snapshot.'
+        'You run and interact with this project\'s app using the qaaq preview tools: preview_start, preview_status, preview_logs, preview_restart, preview_stop,'
+            + ' preview_snapshot, preview_navigate, preview_interact, preview_evaluate and preview_console.'
             + ' Qaap supervises the process, so it keeps running after your turn and the user sees it in the Preview tab.',
         '- When the user wants the app running, started, previewed, opened or checked, in any wording or language ("run it", "start it", "get it running",'
             + ' "levántala", "ponla en marcha", "arráncala"), call preview_start. Without arguments it runs the detected entry point; pass script or argv'
@@ -366,8 +367,9 @@ export function buildAgentPreviewToolsPromptBlock(transport: 'mcp' | 'cli' = 'mc
             + ' Repeat until it is ready, or until the cause is outside the project (a secret only the user has, out of memory); then tell the user exactly what is missing.',
         '- On "starting" (timeout) call preview_status with waitSec instead of starting it again. After changing .env, config or dependencies that hot reload'
             + ' does not pick up, call preview_restart.',
-        '- Before you tell the user the app works, call preview_snapshot on the page you changed and read its issues and text. Ask for a screenshot only when'
-            + ' the layout matters.',
+        '- Before you tell the user the app works, call preview_snapshot on the page you changed and read its issues, interactive elements and text.'
+            + ' To test interactive user flows (clicking buttons, filling forms, navigating routes, checking JS state or console errors), use preview_navigate,'
+            + ' preview_interact, preview_evaluate and preview_console on the persistent browser session. Ask for a screenshot only when the layout matters.',
         '- Never say the app is running unless preview_start or preview_status returned "ready" in this turn. Never cite localhost, 127.0.0.1 or a port to the'
             + ' user: say it is live in the Preview tab.',
         '- If the app needs a command Qaap does not detect, write .qaap/preview.json at the project root (version 1, argv form, for example'

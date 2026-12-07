@@ -15,6 +15,7 @@ import { FILE_VARIABLE } from '@theia/ai-core/lib/browser/file-variable-contribu
 import { IMAGE_CONTEXT_VARIABLE } from '@theia/ai-chat/lib/common/image-context-variable';
 import { TASK_CONTEXT_VARIABLE } from '@theia/ai-chat/lib/browser/task-context-variable';
 import { QuickInputService, nls } from '@theia/core';
+import { showWorkHubInputDialog } from '@theia/qaap-mobile-shell/lib/browser/qaap-work-hub-dialog';
 import { FileUploadService } from '@theia/filesystem/lib/common/upload/file-upload';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
@@ -607,7 +608,13 @@ async function useGenericArgumentPicker(
             );
             input = picked?.label;
         } else {
-            input = await quickInputService.input({ placeHolder });
+            input = await showWorkHubInputDialog({
+                title: variable.label || variable.name,
+                prompt: placeHolder,
+                placeholder: placeHolder,
+                allowEmpty: argument.isOptional === true,
+                confirmLabel: nls.localize('qaap/contextAttach/add', 'Add'),
+            });
         }
         if (!input && !argument.isOptional) {
             return undefined;

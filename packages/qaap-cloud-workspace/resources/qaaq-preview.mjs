@@ -26,6 +26,10 @@ export const PREVIEW_ROUTES = Object.freeze({
     stop: '/stop',
     restart: '/restart',
     snapshot: '/snapshot',
+    navigate: '/navigate',
+    interact: '/interact',
+    evaluate: '/evaluate',
+    console: '/console',
 });
 
 const USAGE = [
@@ -39,6 +43,10 @@ const USAGE = [
     '  restart  [--cwd <dir>] [--script <name>] [--port <n>] [--ready-path </path>] [--timeout <sec>] [-- <argv...>]',
     '  stop                                        Stop the running preview',
     '  snapshot [--path </path>] [--viewport desktop|mobile] [--wait-ms <n>] [--screenshot]',
+    '  navigate [--path </path>] [--reload] [--back] [--forward] [--viewport desktop|mobile] [--wait-ms <n>] [--screenshot]',
+    '  interact --action <click|fill|type|press|select|hover|scroll|wait> [--selector <css>] [--value <v>] [--text <t>] [--key <k>] [--x <n>] [--y <n>] [--delta-y <n>] [--wait-ms <n>] [--screenshot]',
+    '  evaluate --expression <js> [--no-await] [--timeout-ms <n>]',
+    '  console  [--level all|error|warn|log|network] [--limit <n>] [--clear]',
     '',
     'Exit codes: 0 ready/ok, 2 failed/exited/error, 3 still starting (run `qaaq-preview wait`).',
 ].join('\n');
@@ -47,6 +55,14 @@ function parsePositiveInt(raw, flag) {
     const num = Number(raw);
     if (!Number.isInteger(num) || num < 0) {
         throw new Error(`${flag} expects a non-negative integer, got "${raw}".`);
+    }
+    return num;
+}
+
+function parseIntValue(raw, flag) {
+    const num = Number(raw);
+    if (!Number.isInteger(num)) {
+        throw new Error(`${flag} expects an integer, got "${raw}".`);
     }
     return num;
 }
@@ -83,7 +99,7 @@ export function parsePreviewCliArgs(argv) {
     }
 
     if (!Object.prototype.hasOwnProperty.call(PREVIEW_ROUTES, operation)) {
-        throw new Error(`Unknown command "${cmd}". Expected start, wait, status, logs, restart, stop, or snapshot.`);
+        throw new Error(`Unknown command "${cmd}". Expected start, wait, status, logs, restart, stop, snapshot, navigate, interact, evaluate, or console.`);
     }
 
     for (let i = 0; i < args.length; i++) {
@@ -111,17 +127,51 @@ export function parsePreviewCliArgs(argv) {
             body.stream = takeValue(i++, arg);
         } else if (operation === 'logs' && arg === '--grep') {
             body.grep = takeValue(i++, arg);
-        } else if (operation === 'snapshot' && arg === '--path') {
+        } else if ((operation === 'snapshot' || operation === 'navigate') && arg === '--path') {
             body.path = takeValue(i++, arg);
-        } else if (operation === 'snapshot' && arg === '--viewport') {
+        } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact') && arg === '--viewport') {
             body.viewport = takeValue(i++, arg);
-        } else if (operation === 'snapshot' && arg === '--wait-ms') {
+        } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact') && arg === '--wait-ms') {
             body.waitMs = parsePositiveInt(takeValue(i++, arg), arg);
-        } else if (operation === 'snapshot' && arg === '--screenshot') {
+        } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact') && arg === '--screenshot') {
             body.screenshot = true;
             includeImage = true;
         } else if (operation === 'snapshot' && arg === '--full-page') {
             body.fullPage = true;
+        } else if (operation === 'navigate' && arg === '--reload') {
+            body.reload = true;
+        } else if (operation === 'navigate' && arg === '--back') {
+            body.back = true;
+        } else if (operation === 'navigate' && arg === '--forward') {
+            body.forward = true;
+        } else if (operation === 'interact' && arg === '--action') {
+            body.action = takeValue(i++, arg);
+        } else if (operation === 'interact' && arg === '--selector') {
+            body.selector = takeValue(i++, arg);
+        } else if (operation === 'interact' && arg === '--text') {
+            body.text = takeValue(i++, arg);
+        } else if (operation === 'interact' && arg === '--value') {
+            body.value = takeValue(i++, arg);
+        } else if (operation === 'interact' && arg === '--key') {
+            body.key = takeValue(i++, arg);
+        } else if (operation === 'interact' && arg === '--x') {
+            body.x = parsePositiveInt(takeValue(i++, arg), arg);
+        } else if (operation === 'interact' && arg === '--y') {
+            body.y = parsePositiveInt(takeValue(i++, arg), arg);
+        } else if (operation === 'interact' && arg === '--delta-y') {
+            body.deltaY = parseIntValue(takeValue(i++, arg), arg);
+        } else if (operation === 'evaluate' && arg === '--expression') {
+            body.expression = takeValue(i++, arg);
+        } else if (operation === 'evaluate' && arg === '--no-await') {
+            body.awaitPromise = false;
+        } else if (operation === 'evaluate' && arg === '--timeout-ms') {
+            body.timeoutMs = parsePositiveInt(takeValue(i++, arg), arg);
+        } else if (operation === 'console' && arg === '--level') {
+            body.level = takeValue(i++, arg);
+        } else if (operation === 'console' && arg === '--limit') {
+            body.limit = parsePositiveInt(takeValue(i++, arg), arg);
+        } else if (operation === 'console' && arg === '--clear') {
+            body.clear = true;
         } else {
             throw new Error(`Unknown option "${arg}" for "${cmd}".`);
         }

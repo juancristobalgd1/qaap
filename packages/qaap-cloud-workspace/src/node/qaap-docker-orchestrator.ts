@@ -35,6 +35,10 @@ import {
     QAAP_AGENT_DELEGATION_MAX_CONCURRENT_ENV,
     QAAP_AGENT_DELEGATION_WAIT_CAP_ENV,
 } from '../common/qaap-agent-delegation-protocol';
+import {
+    isQaapAgentPreviewToolsEnabled,
+    QAAP_AGENT_PREVIEW_TOOLS_ENV,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_TENANT_PUSH_OUTBOX_PATH, QAAP_TENANT_RUNTIME_API_PATH, type QaapTenantBackendUpdateStatus } from '../common/qaap-cloud-api-types';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
@@ -1274,6 +1278,19 @@ export class QaapDockerOrchestrator {
     }
 
     /**
+     * Agent interactive browser preview tools (`QAAP_AGENT_PREVIEW_TOOLS`): forwarded to tenant backends
+     * so every harness can inspect and interact with the running preview.
+     */
+    protected tenantBackendPreviewToolsEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+        return isQaapAgentPreviewToolsEnabled(env) ? [`${QAAP_AGENT_PREVIEW_TOOLS_ENV}=1`] : [];
+    }
+
+    protected tenantBackendPreviewToolsEnvIsCurrent(containerEnv: ReadonlySet<string>, expected: string[] = this.tenantBackendPreviewToolsEnv()): boolean {
+        return expected.every(entry => containerEnv.has(entry))
+            && [...containerEnv].every(entry => !entry.startsWith(`${QAAP_AGENT_PREVIEW_TOOLS_ENV}=`) || expected.includes(entry));
+    }
+
+    /**
      * ACP harness flags (doc/qaap-acp-bridge.md): the tenant backend spawns the agents and reads
      * `QAAP_HARNESS_ACP_<FLAVOR>` there, so each flag the control plane has on must reach it. Only the
      * normalized `=1` passes, never the raw value.
@@ -1759,6 +1776,7 @@ export class QaapDockerOrchestrator {
                 ...this.tenantBackendPublicUrlEnv(),
                 ...this.tenantBackendTaskSandboxEnv(),
                 ...this.tenantBackendDelegationEnv(),
+                ...this.tenantBackendPreviewToolsEnv(),
                 ...this.tenantBackendHarnessAcpEnv(),
                 ...this.tenantBackendExternalTaskEnv(),
                 ...this.tenantBackendPrAutofixEnv(),
@@ -2485,6 +2503,7 @@ export class QaapDockerOrchestrator {
             ...this.tenantBackendPublicUrlEnv(),
             ...this.tenantBackendTaskSandboxEnv(),
             ...this.tenantBackendDelegationEnv(),
+            ...this.tenantBackendPreviewToolsEnv(),
             ...this.tenantBackendHarnessAcpEnv(),
             ...this.tenantBackendExternalTaskEnv(),
             ...this.tenantBackendPrAutofixEnv(),
@@ -2508,6 +2527,7 @@ export class QaapDockerOrchestrator {
             && (this.tenantBackendTaskSandboxEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_TASK_SANDBOX=')))
             // Delegation: turning the flag off (or dropping a limit) must recreate backends still carrying it.
             && this.tenantBackendDelegationEnvIsCurrent(env)
+            && this.tenantBackendPreviewToolsEnvIsCurrent(env)
             && this.tenantBackendHarnessAcpEnvIsCurrent(env)
             // Same for GitHub issue tasks: a backend still running the opt-in and intake after the flag went off.
             && (this.tenantBackendExternalTaskEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_EXTERNAL_TASKS_')))

@@ -72,7 +72,17 @@ export interface QaapPreviewConfigResponse {
     readonly agentDriven: boolean;
 }
 
-export type QaapAgentPreviewOperation = 'start' | 'status' | 'logs' | 'stop' | 'restart' | 'snapshot';
+export type QaapAgentPreviewOperation =
+    | 'start'
+    | 'status'
+    | 'logs'
+    | 'stop'
+    | 'restart'
+    | 'snapshot'
+    | 'navigate'
+    | 'interact'
+    | 'evaluate'
+    | 'console';
 
 /** Route (relative to the API path) per operation. All are `POST` with a JSON body. */
 export const QAAP_AGENT_PREVIEW_ROUTES: Readonly<Record<QaapAgentPreviewOperation, string>> = {
@@ -82,6 +92,10 @@ export const QAAP_AGENT_PREVIEW_ROUTES: Readonly<Record<QaapAgentPreviewOperatio
     stop: '/stop',
     restart: '/restart',
     snapshot: '/snapshot',
+    navigate: '/navigate',
+    interact: '/interact',
+    evaluate: '/evaluate',
+    console: '/console',
 };
 
 /** MCP tool name → operation. The shim lists exactly these tools for the `preview` toolset. */
@@ -92,17 +106,22 @@ export const QAAP_AGENT_PREVIEW_TOOLS: Readonly<Record<string, QaapAgentPreviewO
     'preview_stop': 'stop',
     'preview_restart': 'restart',
     'preview_snapshot': 'snapshot',
+    'preview_navigate': 'navigate',
+    'preview_interact': 'interact',
+    'preview_evaluate': 'evaluate',
+    'preview_console': 'console',
 };
 
-/** Operations that never change a process: allowed in plan mode, read-only turns and delegated children. */
-export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOperation> = new Set(['status', 'logs', 'snapshot']);
+/** Operations that never change a process or mutate page state: allowed in plan mode, read-only turns and delegated children. */
+export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOperation> = new Set(['status', 'logs', 'snapshot', 'console']);
 
 /**
  * Name of the toolset in `QAAP_AGENT_MCP_TOOLSETS` (the shim's env) and in the runner's wiring. `user` lists the
  * tools of the user's own MCP servers (`u_<alias>__<tool>`, `qaap-user-mcp-protocol.ts`); its token scope is `mcp`.
  * `automations` exposes `qaaq_create_scheduled_task` and `qaaq_list_scheduled_tasks` for attended human chat turns.
+ * `terminal` exposes `terminal_list`, `terminal_create`, `terminal_write`, `terminal_read`, `terminal_close`.
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'user' | 'automations';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'terminal' | 'user' | 'automations';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 
@@ -135,7 +154,7 @@ export function isQaapAgentPreviewToolCall(toolName: string | undefined, serverN
     return qaapAgentPreviewMcpOperation(toolName, serverName) !== undefined;
 }
 
-const TRANSCRIPT_PREVIEW_TOOL_PATTERN = /^(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaaq_[0-9a-f]{16}_|qaaq_[0-9a-f]{16}[_/-])?(preview_(?:start|status|logs|stop|restart|snapshot))$/;
+const TRANSCRIPT_PREVIEW_TOOL_PATTERN = /^(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaaq_[0-9a-f]{16}_|qaaq_[0-9a-f]{16}[_/-])?(preview_(?:start|status|logs|stop|restart|snapshot|navigate|interact|evaluate|console))$/;
 
 /**
  * Recognizes a Qaap preview tool name as persisted in a transcript (where the per-turn nonce is not
@@ -190,6 +209,50 @@ export interface QaapPreviewSnapshotRequest {
     readonly fullPage?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
     readonly waitMs?: number;
+}
+
+export interface QaapPreviewNavigateRequest {
+    readonly path?: string;
+    readonly reload?: boolean;
+    readonly back?: boolean;
+    readonly forward?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+    readonly waitMs?: number;
+    readonly screenshot?: boolean;
+}
+
+export type QaapPreviewInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait';
+
+export const QAAP_PREVIEW_INTERACT_ACTIONS: readonly QaapPreviewInteractAction[] = [
+    'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait',
+];
+
+export interface QaapPreviewInteractRequest {
+    readonly action: QaapPreviewInteractAction;
+    readonly selector?: string;
+    readonly text?: string;
+    readonly value?: string;
+    readonly key?: string;
+    readonly x?: number;
+    readonly y?: number;
+    readonly deltaY?: number;
+    readonly waitMs?: number;
+    readonly screenshot?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+}
+
+export interface QaapPreviewEvaluateRequest {
+    readonly expression: string;
+    readonly awaitPromise?: boolean;
+    readonly timeoutMs?: number;
+}
+
+export type QaapPreviewConsoleLevel = 'all' | 'error' | 'warn' | 'log' | 'network';
+
+export interface QaapPreviewConsoleRequest {
+    readonly level?: QaapPreviewConsoleLevel;
+    readonly limit?: number;
+    readonly clear?: boolean;
 }
 
 export const QAAP_PREVIEW_START_DEFAULT_TIMEOUT_SEC = 90;
@@ -436,6 +499,198 @@ export function parseQaapPreviewSnapshotRequest(body: unknown): QaapPreviewParse
     };
 }
 
+/** Validates a `preview_navigate` body. */
+export function parseQaapPreviewNavigateRequest(body: unknown): QaapPreviewParseResult<QaapPreviewNavigateRequest> {
+    const input = body === undefined || body === null ? {} : body;
+    if (!isRecord(input)) {
+        return { ok: false, error: 'The request must be a JSON object.' };
+    }
+    const extra = unknownKeys(input, ['path', 'reload', 'back', 'forward', 'viewport', 'waitMs', 'screenshot']);
+    if (extra) {
+        return { ok: false, error: `Unknown field: ${extra}.` };
+    }
+    const pathValue = urlPath(input, 'path');
+    if (!pathValue.ok) {
+        return pathValue;
+    }
+    const reload = optionalBool(input, 'reload');
+    if (!reload.ok) {
+        return reload;
+    }
+    const back = optionalBool(input, 'back');
+    if (!back.ok) {
+        return back;
+    }
+    const forward = optionalBool(input, 'forward');
+    if (!forward.ok) {
+        return forward;
+    }
+    const screenshot = optionalBool(input, 'screenshot');
+    if (!screenshot.ok) {
+        return screenshot;
+    }
+    if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
+        return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
+    }
+    const waitMs = optionalInt(input, 'waitMs', 0, QAAP_PREVIEW_SNAPSHOT_MAX_WAIT_MS);
+    if (!waitMs.ok) {
+        return waitMs;
+    }
+    return {
+        ok: true,
+        value: {
+            ...(pathValue.value !== undefined ? { path: pathValue.value } : {}),
+            ...(reload.value !== undefined ? { reload: reload.value } : {}),
+            ...(back.value !== undefined ? { back: back.value } : {}),
+            ...(forward.value !== undefined ? { forward: forward.value } : {}),
+            ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+            ...(waitMs.value !== undefined ? { waitMs: waitMs.value } : {}),
+            ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
+        },
+    };
+}
+
+/** Validates a `preview_interact` body. */
+export function parseQaapPreviewInteractRequest(body: unknown): QaapPreviewParseResult<QaapPreviewInteractRequest> {
+    const input = body === undefined || body === null ? {} : body;
+    if (!isRecord(input)) {
+        return { ok: false, error: 'The request must be a JSON object.' };
+    }
+    const extra = unknownKeys(input, ['action', 'selector', 'text', 'value', 'key', 'x', 'y', 'deltaY', 'waitMs', 'screenshot', 'viewport']);
+    if (extra) {
+        return { ok: false, error: `Unknown field: ${extra}.` };
+    }
+    if (typeof input.action !== 'string' || !(QAAP_PREVIEW_INTERACT_ACTIONS as readonly string[]).includes(input.action)) {
+        return { ok: false, error: `action must be one of: ${QAAP_PREVIEW_INTERACT_ACTIONS.join(', ')}.` };
+    }
+    const action = input.action as QaapPreviewInteractAction;
+    if (input.selector !== undefined && (typeof input.selector !== 'string' || !input.selector.trim() || input.selector.length > 512 || hasControl(input.selector))) {
+        return { ok: false, error: 'selector must be a non-empty string of at most 512 characters.' };
+    }
+    if (input.text !== undefined && (typeof input.text !== 'string' || input.text.length > 4096 || input.text.includes('\0'))) {
+        return { ok: false, error: 'text must be a string of at most 4096 characters.' };
+    }
+    if (input.value !== undefined && (typeof input.value !== 'string' || input.value.length > 4096 || input.value.includes('\0'))) {
+        return { ok: false, error: 'value must be a string of at most 4096 characters.' };
+    }
+    if (input.key !== undefined && (typeof input.key !== 'string' || !input.key.trim() || input.key.length > 64 || hasControl(input.key))) {
+        return { ok: false, error: 'key must be a key name such as "Enter", "Escape" or "Tab".' };
+    }
+    const x = optionalInt(input, 'x', 0, 4096);
+    if (!x.ok) {
+        return x;
+    }
+    const y = optionalInt(input, 'y', 0, 4096);
+    if (!y.ok) {
+        return y;
+    }
+    const deltaY = optionalInt(input, 'deltaY', -10000, 10000);
+    if (!deltaY.ok) {
+        return deltaY;
+    }
+    const waitMs = optionalInt(input, 'waitMs', 0, QAAP_PREVIEW_SNAPSHOT_MAX_WAIT_MS);
+    if (!waitMs.ok) {
+        return waitMs;
+    }
+    const screenshot = optionalBool(input, 'screenshot');
+    if (!screenshot.ok) {
+        return screenshot;
+    }
+    if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
+        return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
+    }
+    if ((action === 'fill' || action === 'type') && !input.selector && input.text === undefined && input.value === undefined) {
+        return { ok: false, error: `${action} requires selector and text/value.` };
+    }
+    if (action === 'press' && !input.key) {
+        return { ok: false, error: 'press requires key (for example "Enter" or "Escape").' };
+    }
+    if (action === 'click' && !input.selector && (x.value === undefined || y.value === undefined)) {
+        return { ok: false, error: 'click requires selector or both x and y coordinates.' };
+    }
+    if (action === 'select' && (!input.selector || (input.value === undefined && input.text === undefined))) {
+        return { ok: false, error: 'select requires selector and value (or text).' };
+    }
+    return {
+        ok: true,
+        value: {
+            action,
+            ...(input.selector !== undefined ? { selector: (input.selector as string).trim() } : {}),
+            ...(input.text !== undefined ? { text: input.text as string } : {}),
+            ...(input.value !== undefined ? { value: input.value as string } : {}),
+            ...(input.key !== undefined ? { key: (input.key as string).trim() } : {}),
+            ...(x.value !== undefined ? { x: x.value } : {}),
+            ...(y.value !== undefined ? { y: y.value } : {}),
+            ...(deltaY.value !== undefined ? { deltaY: deltaY.value } : {}),
+            ...(waitMs.value !== undefined ? { waitMs: waitMs.value } : {}),
+            ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
+            ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+        },
+    };
+}
+
+/** Validates a `preview_evaluate` body. */
+export function parseQaapPreviewEvaluateRequest(body: unknown): QaapPreviewParseResult<QaapPreviewEvaluateRequest> {
+    const input = body === undefined || body === null ? {} : body;
+    if (!isRecord(input)) {
+        return { ok: false, error: 'The request must be a JSON object.' };
+    }
+    const extra = unknownKeys(input, ['expression', 'awaitPromise', 'timeoutMs']);
+    if (extra) {
+        return { ok: false, error: `Unknown field: ${extra}.` };
+    }
+    if (typeof input.expression !== 'string' || !input.expression.trim() || input.expression.length > 8192 || input.expression.includes('\0')) {
+        return { ok: false, error: 'expression must be a non-empty JavaScript string of at most 8192 characters.' };
+    }
+    const awaitPromise = optionalBool(input, 'awaitPromise');
+    if (!awaitPromise.ok) {
+        return awaitPromise;
+    }
+    const timeoutMs = optionalInt(input, 'timeoutMs', 100, 10_000);
+    if (!timeoutMs.ok) {
+        return timeoutMs;
+    }
+    return {
+        ok: true,
+        value: {
+            expression: input.expression,
+            ...(awaitPromise.value !== undefined ? { awaitPromise: awaitPromise.value } : {}),
+            ...(timeoutMs.value !== undefined ? { timeoutMs: timeoutMs.value } : {}),
+        },
+    };
+}
+
+/** Validates a `preview_console` body. */
+export function parseQaapPreviewConsoleRequest(body: unknown): QaapPreviewParseResult<QaapPreviewConsoleRequest> {
+    const input = body === undefined || body === null ? {} : body;
+    if (!isRecord(input)) {
+        return { ok: false, error: 'The request must be a JSON object.' };
+    }
+    const extra = unknownKeys(input, ['level', 'limit', 'clear']);
+    if (extra) {
+        return { ok: false, error: `Unknown field: ${extra}.` };
+    }
+    if (input.level !== undefined && !['all', 'error', 'warn', 'log', 'network'].includes(String(input.level))) {
+        return { ok: false, error: 'level must be "all", "error", "warn", "log" or "network".' };
+    }
+    const limit = optionalInt(input, 'limit', 1, 200);
+    if (!limit.ok) {
+        return limit;
+    }
+    const clear = optionalBool(input, 'clear');
+    if (!clear.ok) {
+        return clear;
+    }
+    return {
+        ok: true,
+        value: {
+            ...(input.level !== undefined ? { level: input.level as QaapPreviewConsoleLevel } : {}),
+            ...(limit.value !== undefined ? { limit: limit.value } : {}),
+            ...(clear.value !== undefined ? { clear: clear.value } : {}),
+        },
+    };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Results
 // ---------------------------------------------------------------------------------------------
@@ -520,6 +775,21 @@ export interface QaapAgentPreviewLogsResult {
     readonly note: string;
 }
 
+export interface QaapPreviewInteractiveElement {
+    readonly tag: string;
+    readonly role?: string;
+    readonly text?: string;
+    readonly selector: string;
+}
+
+export interface QaapPreviewConsoleEntry {
+    readonly kind: 'error' | 'warn' | 'log' | 'network';
+    readonly text: string;
+    readonly timestamp: string;
+    readonly status?: number;
+    readonly url?: string;
+}
+
 export interface QaapAgentPreviewSnapshotResult {
     readonly url: string;
     readonly httpStatus?: number;
@@ -529,9 +799,25 @@ export interface QaapAgentPreviewSnapshotResult {
     readonly issues: readonly string[];
     /** Visible page text, truncated. */
     readonly text: string;
+    /** Visible interactive elements (buttons, links, inputs) with ready-to-use selectors. */
+    readonly elements?: readonly QaapPreviewInteractiveElement[];
     readonly note: string;
     /** PNG screenshot, base64, only when requested. The shim turns it into MCP image content. */
     readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+}
+
+export interface QaapAgentPreviewEvaluateResult {
+    readonly url: string;
+    readonly value: unknown;
+    readonly errors: readonly string[];
+    readonly note: string;
+}
+
+export interface QaapAgentPreviewConsoleResult {
+    readonly url?: string;
+    readonly entries: readonly QaapPreviewConsoleEntry[];
+    readonly totalBuffered: number;
+    readonly note: string;
 }
 
 export type QaapAgentPreviewErrorCode = 'disabled' | 'unauthorized' | 'forbidden' | 'invalid-request' | 'read-only' | 'not-found' | 'internal';

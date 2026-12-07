@@ -93,6 +93,9 @@ services:
       # evaluates the flag, so the control plane passes it (and the two optional limits) on to tenant
       # backends; changing any of them recreates the tenants.
       QAAP_AGENT_DELEGATION: ${QAAP_AGENT_DELEGATION:-0}
+      # Agent interactive browser preview tools (preview_start, preview_snapshot, preview_navigate, preview_interact,
+      # preview_evaluate, preview_console). Enabled by default and forwarded to tenant backends.
+      QAAP_AGENT_PREVIEW_TOOLS: ${QAAP_AGENT_PREVIEW_TOOLS:-1}
       # ACP harnesses through the bridge (doc/qaap-acp-bridge.md); off by default, forwarded to tenant backends.
       QAAP_HARNESS_ACP_OPENCODE: ${QAAP_HARNESS_ACP_OPENCODE:-0}
       QAAP_HARNESS_ACP_COPILOT: ${QAAP_HARNESS_ACP_COPILOT:-0}

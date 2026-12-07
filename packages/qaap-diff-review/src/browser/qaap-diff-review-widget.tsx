@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
+import { showWorkHubInputDialog } from '@theia/qaap-mobile-shell/lib/browser/qaap-work-hub-dialog';
 import { codicon, ConfirmDialog, LabelProvider, Message, open, OpenerService, ReactWidget } from '@theia/core/lib/browser';
 import { QuickInputService } from '@theia/core/lib/common/quick-pick-service';
 import { CommandRegistry, CommandService } from '@theia/core/lib/common/command';
@@ -1349,10 +1350,11 @@ export class QaapDiffReviewWidget extends ReactWidget {
             let message = generated?.message;
             // A plain commit without a message opens the git extension's own input, when it runs on this page.
             if (!message && (action !== 'commit' || !this.commandRegistry.getCommand(GIT_COMMIT))) {
-                message = (await this.quickInputService.input({
+                message = (await showWorkHubInputDialog({
                     title: nls.localize('qaap/mobileProjects/commitMessageTitle', 'Commit message'),
-                    placeHolder: nls.localize('qaap/mobileProjects/commitMessagePlaceholder', 'Describe your changes'),
+                    placeholder: nls.localize('qaap/mobileProjects/commitMessagePlaceholder', 'Describe your changes'),
                     prompt: nls.localize('qaap/mobileProjects/commitMessagePrompt', 'Message for this commit'),
+                    confirmLabel: nls.localize('qaap/mobileProjects/commitConfirm', 'Commit'),
                 }))?.trim();
                 if (!message) {
                     return;
@@ -1361,11 +1363,12 @@ export class QaapDiffReviewWidget extends ReactWidget {
             const needsBranch = action === 'create-branch-commit' || action === 'create-branch-commit-push';
             let branchName: string | undefined;
             if (needsBranch) {
-                branchName = (await this.quickInputService.input({
+                branchName = (await showWorkHubInputDialog({
                     title: nls.localize('qaap/mobileProjects/newBranchTitle', 'Create branch'),
                     value: generated?.branchName,
-                    placeHolder: nls.localize('qaap/mobileProjects/newBranchPlaceholder', 'feature/my-change'),
+                    placeholder: nls.localize('qaap/mobileProjects/newBranchPlaceholder', 'feature/my-change'),
                     prompt: nls.localize('qaap/mobileProjects/newBranchPrompt', 'Name for the new branch'),
+                    confirmLabel: nls.localize('qaap/mobileProjects/newBranchConfirm', 'Create branch'),
                 }))?.trim();
                 if (!branchName) {
                     return;

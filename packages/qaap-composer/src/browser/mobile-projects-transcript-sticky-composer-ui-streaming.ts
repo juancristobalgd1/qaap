@@ -16,6 +16,7 @@ import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaa
 import { formatCommitFeedback } from '@theia/qaap-diff-review/lib/common/qaap-commit-feedback';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { showWorkHubInputDialog } from '@theia/qaap-mobile-shell/lib/browser/qaap-work-hub-dialog';
 import {
     QAAP_GIT_REVIEW_API_PATH,
     type QaapGitChangedFile,
@@ -421,10 +422,11 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         const generated = await ctx.host.commitMessageAi?.generate(cwd);
         let message = generated?.message;
         if (!message) {
-            message = (await ctx.host.quickInputService?.input({
+            message = (await showWorkHubInputDialog({
                 title: nls.localize('qaap/mobileProjects/commitMessageTitle', 'Commit message'),
-                placeHolder: nls.localize('qaap/mobileProjects/commitMessagePlaceholder', 'Describe your changes'),
+                placeholder: nls.localize('qaap/mobileProjects/commitMessagePlaceholder', 'Describe your changes'),
                 prompt: nls.localize('qaap/mobileProjects/commitMessagePrompt', 'Message for this commit'),
+                confirmLabel: nls.localize('qaap/mobileProjects/commitConfirm', 'Commit'),
             }))?.trim();
         }
         if (!message) {
@@ -433,14 +435,13 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         const needsBranch = action === 'create-branch-commit' || action === 'create-branch-commit-push';
         let branchName: string | undefined;
         if (needsBranch) {
-            branchName = ctx.host.quickInputService
-                ? (await ctx.host.quickInputService.input({
-                    title: nls.localize('qaap/mobileProjects/newBranchTitle', 'Create branch'),
-                    value: generated?.branchName,
-                    placeHolder: nls.localize('qaap/mobileProjects/newBranchPlaceholder', 'feature/my-change'),
-                    prompt: nls.localize('qaap/mobileProjects/newBranchPrompt', 'Name for the new branch'),
-                }))?.trim()
-                : generated?.branchName;
+            branchName = (await showWorkHubInputDialog({
+                title: nls.localize('qaap/mobileProjects/newBranchTitle', 'Create branch'),
+                value: generated?.branchName,
+                placeholder: nls.localize('qaap/mobileProjects/newBranchPlaceholder', 'feature/my-change'),
+                prompt: nls.localize('qaap/mobileProjects/newBranchPrompt', 'Name for the new branch'),
+                confirmLabel: nls.localize('qaap/mobileProjects/newBranchConfirm', 'Create branch'),
+            }))?.trim();
             if (!branchName) {
                 return;
             }
