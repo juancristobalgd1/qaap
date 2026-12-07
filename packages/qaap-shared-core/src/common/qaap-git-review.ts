@@ -45,6 +45,28 @@ export interface QaapGitIdentity {
  * authoritative `git diff` output — never from a reconstructed structure — so the result always
  * round-trips through `git apply`. `git apply --recount` absorbs any line-count drift.
  */
+/**
+ * The path the git review endpoints expect (relative to the repository `root`) for a path an agent tool reported:
+ * an absolute path inside `root` loses the `root/` prefix; a relative path is kept. Separators become `/`.
+ * Returns undefined for an absolute path outside `root` (the endpoints would reject it anyway).
+ */
+export function toGitReviewRepoRelativePath(root: string, file: string): string | undefined {
+    const normalize = (value: string): string => value.trim().replace(/\\/g, '/');
+    const cleanFile = normalize(file);
+    const isAbsolute = cleanFile.startsWith('/') || /^[a-zA-Z]:\//.test(cleanFile);
+    if (!isAbsolute) {
+        return cleanFile.replace(/^\.\//, '') || undefined;
+    }
+    const cleanRoot = normalize(root).replace(/\/+$/, '');
+    const windows = /^[a-zA-Z]:\//.test(cleanRoot);
+    const fileKey = windows ? cleanFile.toLowerCase() : cleanFile;
+    const rootKey = windows ? cleanRoot.toLowerCase() : cleanRoot;
+    if (!cleanRoot || !fileKey.startsWith(`${rootKey}/`)) {
+        return undefined;
+    }
+    return cleanFile.slice(cleanRoot.length + 1) || undefined;
+}
+
 /** The `+` / `-` lines of a hunk, in order (context lines and the `@@` numbers left out). */
 export function gitHunkChangeLines(hunk: Pick<QaapGitHunk, 'lines'>): string[] {
     return hunk.lines

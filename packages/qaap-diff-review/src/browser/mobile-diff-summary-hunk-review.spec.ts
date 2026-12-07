@@ -6,7 +6,13 @@
 import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import type { QaapGitFileDiffResponse, QaapGitHunk } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
-import { attachMobileDiffHunkReview, resetMobileDiffHunkReviewStateForTests, type MobileDiffHunkReviewServices } from './mobile-diff-summary-hunk-review';
+import {
+    attachMobileDiffHunkReview,
+    createMobileDiffHunkReviewHttpServices,
+    MobileDiffHunkLoadError,
+    resetMobileDiffHunkReviewStateForTests,
+    type MobileDiffHunkReviewServices,
+} from './mobile-diff-summary-hunk-review';
 
 describe('mobile-diff-summary-hunk-review', () => {
     let disableJSDOM: (() => void) | undefined;
@@ -92,5 +98,34 @@ describe('mobile-diff-summary-hunk-review', () => {
         await settle();
         expect(panel().querySelector('.theia-mobile-diff-summary-hunks-status.theia-mod-error')?.textContent).to.contain('no longer exists');
         expect(panel().querySelector<HTMLButtonElement>('.theia-mod-reject')!.disabled).to.equal(false);
+    });
+    it('sends the git endpoints a repo-relative path for an absolute tool path, and labels the row with the short path', async () => {
+        const calls: Array<{ url: string; body?: string }> = [];
+        const fetchStub = (async (url: string, init?: { body?: string }) => {
+            calls.push({ url, body: init?.body });
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ path: 'server.js', binary: false, kind: 'text', hunks: [top] }),
+            };
+        }) as unknown as typeof fetch;
+        const root = '/work/_dev/qa-sandbox/notes-mobile';
+        const services = createMobileDiffHunkReviewHttpServices(root, fetchStub);
+        await services.loadFileDiff(`${root}/server.js`);
+        await services.rejectHunk(`${root}/server.js`, top);
+        expect(new URL(calls[0].url, 'http://x').searchParams.get('file')).to.equal('server.js');
+        expect(JSON.parse(calls[1].body!).file).to.equal('server.js');
+
+        let outside: unknown;
+        await services.loadFileDiff('/elsewhere/server.js').catch(error => { outside = error; });
+        expect(outside).to.be.instanceOf(MobileDiffHunkLoadError);
+        expect(calls).to.have.length(2);
+
+        const list = document.createElement('div');
+        const row = document.createElement('div');
+        list.append(row);
+        document.body.append(list);
+        attachMobileDiffHunkReview(row, `${root}/server.js`, root, services, 'qa-sandbox/notes-mobile/server.js');
+        expect(row.querySelector('.theia-mobile-diff-summary-hunk-toggle')!.getAttribute('title')).to.contain('qa-sandbox/notes-mobile/server.js');
     });
 });

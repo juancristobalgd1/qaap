@@ -44,6 +44,7 @@ import {
     isLobeWorkflowProcessText as isLobeWorkflowProcessTextHelper,
     resolveConversationElapsedMs as resolveConversationElapsedMsHelper,
     scrollTranscriptStreamingTraceIntoView as scrollTranscriptStreamingTraceIntoViewHelper,
+    type TranscriptChangedFileEntry,
 } from './mobile-projects-transcript-messages-artifacts-helpers';
 import { appendFreeModelTimeoutHint as appendFreeModelTimeoutHintHelper } from './mobile-projects-transcript-messages-artifacts-helpers';
 import { bindMobileExecutionEventTimelineFileOpenExtracted, collectMobileClosingNarrativeTextsBeforeExtracted, createTranscriptAgentSegmentsRowExtracted, didExecutionToolSegmentsChangeExtracted, isClosingNarrativeSegmentSkippedExtracted, removeTranscriptLiveStatusWithOrbExtracted, renderMobileExecutionEventTimelineExtracted, resolveLastAgentMessageExtracted, resolveMobileClosingErrorCardRetryExtracted, resolveMobileClosingNarrativeActionExtracted, resolveRunStopHandlerExtracted, resolveTranscriptRowAgentMessageExtracted, resolveTurnProvenanceExtracted, shouldShowMobileDiffSummaryExtracted } from './mobile-projects-transcript-messages-artifacts-ui-render';
@@ -352,17 +353,7 @@ export class MobileProjectsTranscriptMessagesArtifactsUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-messages-artifacts-ui-* modules. */
-    public enrichChangedFilesWithComposerGitStats(files: ReadonlyArray<{
-        readonly path: string;
-        readonly kind: 'edited' | 'created';
-        readonly added?: number;
-        readonly removed?: number;
-    }>,): Array<{
-        readonly path: string;
-        readonly kind: 'edited' | 'created';
-        readonly added?: number;
-        readonly removed?: number;
-    }> {
+    public enrichChangedFilesWithComposerGitStats<T extends TranscriptChangedFileEntry>(files: ReadonlyArray<T>): T[] {
         return enrichChangedFilesWithComposerGitStatsExtracted(this, files);
     }
 

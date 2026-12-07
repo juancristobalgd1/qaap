@@ -328,20 +328,18 @@ export function scrollTranscriptStreamingTraceIntoView(
     target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
-export function enrichChangedFilesWithComposerGitStats(
-    files: ReadonlyArray<{
-        readonly path: string;
-        readonly kind: 'edited' | 'created';
-        readonly added?: number;
-        readonly removed?: number;
-    }>,
-    gitFiles: ReadonlyArray<{ readonly path: string; readonly added?: number; readonly removed?: number }> | undefined,
-): Array<{
+/** A changed file of a turn; extra fields (such as the tool's full path) are kept as they are. */
+export interface TranscriptChangedFileEntry {
     readonly path: string;
     readonly kind: 'edited' | 'created';
     readonly added?: number;
     readonly removed?: number;
-}> {
+}
+
+export function enrichChangedFilesWithComposerGitStats<T extends TranscriptChangedFileEntry>(
+    files: ReadonlyArray<T>,
+    gitFiles: ReadonlyArray<{ readonly path: string; readonly added?: number; readonly removed?: number }> | undefined,
+): T[] {
     if (!gitFiles?.length) {
         return [...files];
     }
