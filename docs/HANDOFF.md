@@ -14,7 +14,7 @@
 - #700: volver a una conversación reutiliza sus filas (pool LRU de 300, cada fila sellada con el estado de la conversación) y conserva la posición de lectura. Ganancia medida modesta (revisitas ~108–127 ms frente a 125–150 ms): el resto del coste está fuera de construir filas; hay que perfilarlo.
 
 **Pendiente**
-- Release de escritorio tras el despliegue: primera prueba real del reintento arm64. Si aun así falta `Qaap-mac-arm64.dmg`, ejecutar el script local en un Mac Apple Silicon.
+- `desktop-v0.1.24` publicada (pre-release) con los 5 instaladores. GitHub canceló el arm64 y también su reintento en `macos-14` por falta de runners; el dmg arm64 salió con `scripts/qaap-desktop-build-mac-arm64-local.sh` (Node 24 de nvm). Ese día GitHub tampoco disparó los workflows por push (deploy y release): se lanzaron con `workflow_dispatch`. El borrador `desktop-v0.1.23` (sin arm64) quedó obsoleto.
 - Qaaq Repair: falta el App ID y el «listo» del usuario; luego copia del `.env`, variables `QAAP_SELF_REPAIR_*` y reinicio solo con el script seguro.
 - Las patas macOS del CI se cancelan sin arrancar por falta de runners (7 dic); Windows quedó en verde en #698.
 
