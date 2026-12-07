@@ -8,7 +8,7 @@ import {
 import { planConversationRewind } from '../common/qaap-agent-conversation-rewind';
 import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
-import { applyRewindRestore, computeRewindPreview, planRewindRestore, type QaapRewindGitRunner } from './qaap-agent-conversation-rewind-preview-git';
+import { computeRewindPreview, planRewindRestore, restoreWorktreeToCheckpoint, type QaapRewindGitRunner } from './qaap-agent-conversation-rewind-preview-git';
 
 /** Tenant-wrapped async git in `cwd` (same invocation as `mutatingGit`, 64 MiB output buffer). */
 function rewindGitRunner(ctx: QaapAgentConversationStoreContext, cwd: string): QaapRewindGitRunner {
@@ -43,13 +43,9 @@ function captureUndoAndRestore(ctx: QaapAgentConversationStoreContext, conv: Qaa
         if (applySelective) {
             await applySelective();
         } else {
-            // Full restore: every file that differs from the checkpoint, through the same classification as the
-            // selective path. A bare `git restore --source <commit> -- .` rewrote the files the checkpoint has but
-            // left the ones created after it in place, so the workspace never really went back. The undo checkpoint
-            // captured above holds them, so this stays reversible.
-            const git = rewindGitRunner(ctx, cwd);
-            const computation = await computeRewindPreview(git, conv, checkpoint);
-            await applyRewindRestore(git, checkpoint.commit, computation.files, computation.untracked);
+            // Full restore: contents and modes of the whole tree, then the files created after the checkpoint
+            // removed (a bare `git restore -- .` left those in place). The undo checkpoint above keeps it reversible.
+            await restoreWorktreeToCheckpoint(rewindGitRunner(ctx, cwd), conv, checkpoint);
         }
         return undo ? { ...undo, restoredFrom: checkpoint.commit } : undefined;
     });
