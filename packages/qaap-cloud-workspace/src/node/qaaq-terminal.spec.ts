@@ -17,7 +17,10 @@ import {
     QAAP_TERMINAL_URL_ENV,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
-import { appendAgentDefaultWorkflowToPrompt } from '../common/qaap-agent-default-workflow';
+import {
+    appendAgentDefaultWorkflowToPrompt,
+    replaceAgentTerminalToolsPromptBlockWithCli,
+} from '../common/qaap-agent-default-workflow';
 import { applyQaapTerminalCli, releaseQaapDelegationMcpConfigFile, resolveQaapTerminalCliPath } from './qaap-agent-delegation-launch';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 
@@ -159,5 +162,10 @@ describe('qaaq-terminal CLI fallback & harness prompt parity', () => {
         const cliPrompt = appendAgentDefaultWorkflowToPrompt('Fix the button', 'antigravity', { previewTools: 'cli', terminalTools: 'cli' });
         expect(cliPrompt).to.include('qaaq-preview navigate').and.to.include('qaaq-preview interact').and.to.include('qaaq-preview console');
         expect(cliPrompt).to.include('[QAAP terminal tools]').and.to.include('qaaq-terminal list').and.to.include('qaaq-terminal write');
+
+        const mcpOpencodePrompt = appendAgentDefaultWorkflowToPrompt('Fix the button', 'opencode', { previewTools: 'mcp', terminalTools: 'mcp' });
+        expect(mcpOpencodePrompt).to.include('qaaq-terminal');
+        const swappedToCli = replaceAgentTerminalToolsPromptBlockWithCli(mcpOpencodePrompt);
+        expect(swappedToCli).to.include('qaaq-terminal list').and.to.not.include('terminal_list');
     });
 });
