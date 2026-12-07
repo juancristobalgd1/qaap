@@ -25,6 +25,7 @@ import { QAAP_DEFAULT_PREVIEW_CONVERSATION_ID } from '@theia/qaap-shared-core/li
 import {
     QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
     boundQaapBrowserSnapshotText,
+    buildQaapBrowserAgentAuraScript,
     buildQaapBrowserEvaluateScript,
     buildQaapBrowserInteractScript,
     buildQaapBrowserPageReadScript,
@@ -67,7 +68,7 @@ export interface QaapWorkHubPreviewLiveClientDeps {
 
 const STREAM_URL = `${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_LIVE_STREAM_ROUTE}`;
 const RESULT_URL = `${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_LIVE_RESULT_ROUTE}`;
-const ACTIVITY_CLEAR_DELAY_MS = 1800;
+const ACTIVITY_CLEAR_DELAY_MS = 2600;
 const MOUNT_WAIT_MAX_MS = 1600;
 const MOUNT_WAIT_POLL_MS = 40;
 const RECONNECT_MIN_MS = 1200;
@@ -118,6 +119,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             this.activityClearTimer = undefined;
         }
         this.activeActivityChrome?.setAgentActivity?.(undefined);
+        this.setIframeAgentAura(this.activeActivityChrome?.frame, false);
         this.activeActivityChrome = undefined;
         this.closeSource();
     }
@@ -492,6 +494,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         try {
             if (event.operation === 'navigate') {
                 const req = event.request as QaapPreviewNavigateRequest;
+                this.setIframeAgentAura(frame, true);
                 if (req.back) {
                     win.history.back();
                 } else if (req.forward) {
@@ -510,6 +513,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                         await this.waitForIframeLoad(frame, 8000);
                     }
                 }
+                this.setIframeAgentAura(frame, true);
                 await this.sleep(Math.min(Math.max(0, req.waitMs ?? 350), 5000));
                 return {
                     handled: true,
@@ -535,6 +539,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                         await this.waitForIframeLoad(frame, 8000);
                     }
                 }
+                this.setIframeAgentAura(frame, true);
                 await this.sleep(Math.min(Math.max(0, req.waitMs ?? 150), 5000));
                 return {
                     handled: true,
@@ -546,6 +551,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             if (event.operation === 'interact') {
                 const req = event.request as QaapPreviewInteractRequest;
                 if (req.action === 'wait') {
+                    this.setIframeAgentAura(frame, true);
                     await this.sleep(Math.min(Math.max(0, req.waitMs ?? 500), 5000));
                     return {
                         handled: true,
@@ -618,6 +624,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
 
             if (event.operation === 'evaluate') {
                 const req = event.request as QaapPreviewEvaluateRequest;
+                this.setIframeAgentAura(frame, true);
                 const timeoutMs = Math.min(Math.max(500, req.timeoutMs ?? 5000), 15_000);
                 const outcome = await Promise.race([
                     Promise.resolve(win.eval(buildQaapBrowserEvaluateScript(req.expression, req.awaitPromise !== false))) as Promise<{
@@ -704,13 +711,28 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             if (!win) {
                 return { ok: false, error: 'Preview iframe is no longer available.' };
             }
-            last = win.eval(script) as QaapBrowserPreparedTarget;
+            last = await Promise.resolve(win.eval(script)) as QaapBrowserPreparedTarget;
             if (last?.ok || Date.now() >= deadline) {
                 return last;
             }
             await this.sleep(120);
         }
         return last;
+    }
+
+    protected setIframeAgentAura(frame: HTMLIFrameElement | undefined, active: boolean): void {
+        if (!frame || frame.style.display === 'none') {
+            return;
+        }
+        try {
+            const win = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
+            if (!win || !win.document) {
+                return;
+            }
+            win.eval(buildQaapBrowserAgentAuraScript(active));
+        } catch {
+            // Cross-origin iframe or disconnected document — outer chrome border still glows cleanly.
+        }
     }
 
     protected waitForIframeLoad(frame: HTMLIFrameElement, timeoutMs: number): Promise<void> {
@@ -748,6 +770,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         }
         if (this.activeActivityChrome && this.activeActivityChrome !== chrome) {
             this.activeActivityChrome.setAgentActivity?.(undefined);
+            this.setIframeAgentAura(this.activeActivityChrome.frame, false);
         }
         this.activeActivityChrome = chrome;
         chrome.setAgentActivity?.(label);
@@ -764,6 +787,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             this.activityClearTimer = undefined;
             if (this.activeActivityChrome === chrome) {
                 chrome.setAgentActivity?.(undefined);
+                this.setIframeAgentAura(chrome.frame, false);
                 this.activeActivityChrome = undefined;
             }
         }, ACTIVITY_CLEAR_DELAY_MS);

@@ -28,6 +28,7 @@ import {
 import {
     QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
     boundQaapBrowserSnapshotText,
+    buildQaapBrowserAgentAuraScript,
     buildQaapBrowserEvaluateScript,
     buildQaapBrowserInteractScript,
     buildQaapBrowserPageReadScript,
@@ -614,6 +615,13 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         await this.waitForViewReady(entry);
     }
 
+    protected setViewAgentAura(wc: WebContents, active: boolean, holdMs?: number): void {
+        if (wc.isDestroyed()) {
+            return;
+        }
+        void wc.executeJavaScript(buildQaapBrowserAgentAuraScript(active, holdMs), true).catch(() => undefined);
+    }
+
     async agentSnapshot(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult> {
         const entry = this.requireLiveView(viewId);
         const startIdx = entry.consoleEntries.length;
@@ -626,6 +634,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                 await this.waitForViewReady(entry);
             }
         }
+        this.setViewAgentAura(entry.view.webContents, true);
         const waitMs = Math.min(Math.max(0, request.waitMs ?? 200), MAX_WAIT_MS);
         if (waitMs > 0) {
             await this.sleep(waitMs);
@@ -642,6 +651,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         const wc = entry.view.webContents;
         const startIdx = entry.consoleEntries.length;
         const base = request.baseUrl || wc.getURL() || entry.url;
+        this.setViewAgentAura(wc, true);
         if (request.back) {
             if (wc.navigationHistory.canGoBack()) {
                 wc.navigationHistory.goBack();
@@ -665,6 +675,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             }
             await this.waitForViewReady(entry);
         }
+        this.setViewAgentAura(wc, true);
         const waitMs = Math.min(Math.max(0, request.waitMs ?? DEFAULT_NAVIGATE_SETTLE_MS), MAX_WAIT_MS);
         if (waitMs > 0) {
             await this.sleep(waitMs);
@@ -703,6 +714,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         const startIdx = entry.consoleEntries.length;
 
         if (request.action === 'wait') {
+            this.setViewAgentAura(wc, true);
             const ms = Math.min(Math.max(0, request.waitMs ?? 500), MAX_WAIT_MS);
             await this.sleep(ms);
             return this.readViewSnapshot(entry, {
@@ -808,6 +820,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         const entry = this.requireLiveView(viewId);
         const wc = entry.view.webContents;
         await this.ensureViewLoaded(entry, request.baseUrl);
+        this.setViewAgentAura(wc, true);
         const startIdx = entry.consoleEntries.length;
         const timeoutMs = Math.min(Math.max(500, request.timeoutMs ?? 5000), 15_000);
         const evalPromise = wc.executeJavaScript(

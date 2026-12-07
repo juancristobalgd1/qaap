@@ -1188,6 +1188,7 @@ export function mountEmbeddedAgentPreviewChrome(
                 agentActivityText.textContent = '';
                 agentActivityBadge.remove();
                 toolbar.classList.remove('qaap-mod-agent-controlling');
+                root.classList.remove('qaap-mod-agent-controlling');
                 return;
             }
             if (agentActivityBadge.parentElement !== toolbar) {
@@ -1197,6 +1198,7 @@ export function mountEmbeddedAgentPreviewChrome(
             agentActivityBadge.title = trimmed;
             agentActivityBadge.hidden = false;
             toolbar.classList.add('qaap-mod-agent-controlling');
+            root.classList.add('qaap-mod-agent-controlling');
         },
         dispose: () => {
             if (nativeBridge && nativeViewId && nativeViewEnsured) {

@@ -13,6 +13,7 @@ export const QAAP_BROWSER_AGENT_UNTRUSTED_NOTE =
 
 export const QAAP_BROWSER_SNAPSHOT_TEXT_MAX_CHARS = 4000;
 export const QAAP_BROWSER_EVALUATE_MAX_CHARS = 32_000;
+export const QAAP_AGENT_LIVE_STAGE_ID = '__qaap_agent_live_stage__';
 
 /** Collapses whitespace runs and truncates visible page text for a tool result. */
 export function boundQaapBrowserSnapshotText(text: string, max: number = QAAP_BROWSER_SNAPSHOT_TEXT_MAX_CHARS): string {
@@ -81,14 +82,415 @@ export const QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
 })()`;
 
 /**
+ * Persistent Shadow-DOM live visual stage injected into the previewed page during agent control.
+ * Renders:
+ * 1. An Apple Intelligence-inspired flowing iridescent border glow around the entire viewport.
+ * 2. A smooth human-like animated pointer cursor that glides from its last coordinates to the
+ *    target element, highlights the target, and plays a tactile click press + dual ripple.
+ * Lives inside an isolated Shadow DOM (`pointer-events: none; aria-hidden="true"`) so it never
+ * interferes with app layout, CSS, hit-testing, or `document.body.innerText` snapshots.
+ */
+const QAAP_AGENT_STAGE_HELPER = `
+function ensureQaapAgentStage() {
+    try {
+        const hostId = '${QAAP_AGENT_LIVE_STAGE_ID}';
+        const existingApi = window.__qaapAgentStage;
+        const existingHost = document.getElementById(hostId);
+        if (existingApi && existingHost && existingHost.isConnected) {
+            return existingApi;
+        }
+        if (existingHost) existingHost.remove();
+
+        const host = document.createElement('div');
+        host.id = hostId;
+        host.setAttribute('aria-hidden', 'true');
+        host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;contain:layout style;';
+
+        const root = typeof host.attachShadow === 'function'
+            ? host.attachShadow({ mode: 'open' })
+            : host;
+
+        const style = document.createElement('style');
+        style.textContent = [
+            '@property --qaap-ai-a1 { syntax: "<angle>"; initial-value: 0deg; inherits: false; }',
+            '@property --qaap-ai-a2 { syntax: "<angle>"; initial-value: 140deg; inherits: false; }',
+            '@keyframes qaap-ai-spin-1 { from { --qaap-ai-a1: 0deg; } to { --qaap-ai-a1: 360deg; } }',
+            '@keyframes qaap-ai-spin-2 { from { --qaap-ai-a2: 360deg; } to { --qaap-ai-a2: 0deg; } }',
+            '@keyframes qaap-ai-breathe { 0%, 100% { opacity: 0.68; transform: scale(1); } 50% { opacity: 0.96; transform: scale(1.006); } }',
+            '@keyframes qaap-ai-dot { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.76); opacity: 0.65; } }',
+            '.stage { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }',
+            '.ai-border {',
+            '  position: fixed; inset: 0; pointer-events: none; overflow: hidden;',
+            '  opacity: 0; transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);',
+            '}',
+            '.ai-border.is-active { opacity: 1; }',
+            /* IMPORTANT: filter: blur() MUST live on the unmasked parent wrapper so it blurs AFTER the child mask,
+               creating a true organic, deeply feathered Apple Intelligence edge bloom with zero hard edges. */
+            '.ai-blur-deep {',
+            '  position: fixed; inset: -16px; pointer-events: none;',
+            '  filter: blur(26px) saturate(1.55);',
+            '  animation: qaap-ai-breathe 3.2s ease-in-out infinite;',
+            '}',
+            '.ai-ring-deep {',
+            '  position: absolute; inset: 0; padding: 24px; box-sizing: border-box;',
+            '  background: conic-gradient(from var(--qaap-ai-a1, 0deg),'
+            + ' #bc82f3 0deg, #f5b9ea 52deg, #ff6778 108deg, #ffba71 164deg, #57c7ff 226deg, #8d99ff 292deg, #bc82f3 360deg);',
+            '  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);',
+            '  -webkit-mask-composite: xor;',
+            '  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);',
+            '  mask-composite: exclude;',
+            '  animation: qaap-ai-spin-1 4.4s linear infinite;',
+            '}',
+            '.ai-blur-mid {',
+            '  position: fixed; inset: -8px; pointer-events: none;',
+            '  filter: blur(11px) saturate(1.45); opacity: 0.82;',
+            '}',
+            '.ai-ring-mid {',
+            '  position: absolute; inset: 0; padding: 11px; box-sizing: border-box;',
+            '  background: conic-gradient(from var(--qaap-ai-a2, 140deg),'
+            + ' #57c7ff 0deg, #8d99ff 62deg, #bc82f3 128deg, #ff6778 192deg, #ffba71 252deg, #f5b9ea 310deg, #57c7ff 360deg);',
+            '  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);',
+            '  -webkit-mask-composite: xor;',
+            '  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);',
+            '  mask-composite: exclude;',
+            '  animation: qaap-ai-spin-2 6.2s linear infinite;',
+            '}',
+            '.ai-blur-rim {',
+            '  position: fixed; inset: -1px; pointer-events: none;',
+            '  filter: blur(1.6px) saturate(1.35); opacity: 0.78;',
+            '}',
+            '.ai-ring-rim {',
+            '  position: absolute; inset: 0; padding: 2.5px; box-sizing: border-box;',
+            '  background: conic-gradient(from var(--qaap-ai-a1, 0deg),'
+            + ' #f5b9ea 0deg, #ffba71 68deg, #57c7ff 145deg, #bc82f3 225deg, #ff6778 300deg, #f5b9ea 360deg);',
+            '  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);',
+            '  -webkit-mask-composite: xor;',
+            '  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);',
+            '  mask-composite: exclude;',
+            '  animation: qaap-ai-spin-1 4.4s linear infinite;',
+            '}',
+            '.target-box {',
+            '  position: fixed; left: 0; top: 0; width: 0; height: 0; opacity: 0; pointer-events: none;',
+            '  border-radius: 10px; box-sizing: border-box;',
+            '  border: 1.5px solid rgba(216, 180, 254, 0.78);',
+            '  background: linear-gradient(135deg, rgba(188, 130, 243, 0.12), rgba(87, 199, 255, 0.10));',
+            '  box-shadow: 0 0 0 3px rgba(188, 130, 243, 0.16), 0 0 20px rgba(87, 199, 255, 0.28);',
+            '  transition: opacity 280ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);',
+            '}',
+            '.target-box.is-visible { opacity: 1; }',
+            '.ripple-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }',
+            '.ripple {',
+            '  position: fixed; width: 32px; height: 32px; margin-left: -16px; margin-top: -16px;',
+            '  border-radius: 9999px; box-sizing: border-box; pointer-events: none;',
+            '  border: 2px solid #8d99ff;',
+            '  background: radial-gradient(circle, rgba(188, 130, 243, 0.34) 0%, rgba(87, 199, 255, 0.16) 60%, transparent 100%);',
+            '  transform: scale(0.35); opacity: 0.98;',
+            '  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1), opacity 540ms ease;',
+            '}',
+            '.ripple.is-outer {',
+            '  border-color: #f5b9ea; background: transparent;',
+            '  transition: transform 640ms cubic-bezier(0.16, 1, 0.3, 1), opacity 660ms ease;',
+            '}',
+            '.cursor-wrap {',
+            '  position: fixed; left: 0; top: 0; pointer-events: none; opacity: 0;',
+            '  will-change: transform, opacity;',
+            '  transform: translate3d(-100px, -100px, 0);',
+            '}',
+            '.cursor-wrap.is-visible { opacity: 1; }',
+            '.cursor-pointer {',
+            '  position: relative; width: 24px; height: 24px; margin-left: -3px; margin-top: -2px; transform-origin: 3px 2px;',
+            '  transition: transform 95ms cubic-bezier(0.3, 0, 0.2, 1);',
+            '  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.42)) drop-shadow(0 0 6px rgba(141, 153, 255, 0.45));',
+            '}',
+            '.cursor-wrap.is-pressing .cursor-pointer {',
+            '  transform: scale(0.80);',
+            '}',
+            '.cursor-tip-halo {',
+            '  position: absolute; left: -3px; top: -4px; width: 12px; height: 12px; border-radius: 999px;',
+            '  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, rgba(188, 130, 243, 0.65) 45%, transparent 75%);',
+            '  opacity: 0.75; transform: scale(0.85); transition: transform 140ms ease, opacity 140ms ease;',
+            '}',
+            '.cursor-wrap.is-pressing .cursor-tip-halo { transform: scale(1.65); opacity: 1; }',
+            '.cursor-tag {',
+            '  position: absolute; left: 20px; top: 18px; display: inline-flex; align-items: center; gap: 6px;',
+            '  padding: 3px 9px 3px 7px; border-radius: 999px; white-space: nowrap;',
+            '  background: rgba(15, 23, 42, 0.88); color: #f8fafc;',
+            '  border: 1px solid rgba(188, 130, 243, 0.55);',
+            '  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(87, 199, 255, 0.22);',
+            '  font: 600 11px/15px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;',
+            '  letter-spacing: 0.01em;',
+            '  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;',
+            '}',
+            '.cursor-tag.is-flip-x { left: auto; right: 8px; }',
+            '.cursor-tag.is-flip-y { top: -26px; }',
+            '.cursor-tag-dot {',
+            '  width: 6px; height: 6px; border-radius: 999px; flex: 0 0 auto;',
+            '  background: linear-gradient(135deg, #bc82f3, #ff6778, #57c7ff);',
+            '  animation: qaap-ai-dot 1.2s ease-in-out infinite;',
+            '}',
+            '@media (prefers-reduced-motion: reduce) {',
+            '  .ai-blur-deep, .ai-ring-deep, .ai-ring-mid, .ai-ring-rim, .cursor-tag-dot { animation: none !important; }',
+            '  .cursor-wrap, .cursor-pointer, .target-box, .ripple { transition-duration: 0.01ms !important; }',
+            '}',
+        ].join('\\n');
+
+        const stage = document.createElement('div');
+        stage.className = 'stage';
+
+        const aiBorder = document.createElement('div');
+        aiBorder.className = 'ai-border';
+        const aiBlurDeep = document.createElement('div');
+        aiBlurDeep.className = 'ai-blur-deep';
+        const aiRingDeep = document.createElement('div');
+        aiRingDeep.className = 'ai-ring-deep';
+        aiBlurDeep.appendChild(aiRingDeep);
+        const aiBlurMid = document.createElement('div');
+        aiBlurMid.className = 'ai-blur-mid';
+        const aiRingMid = document.createElement('div');
+        aiRingMid.className = 'ai-ring-mid';
+        aiBlurMid.appendChild(aiRingMid);
+        const aiBlurRim = document.createElement('div');
+        aiBlurRim.className = 'ai-blur-rim';
+        const aiRingRim = document.createElement('div');
+        aiRingRim.className = 'ai-ring-rim';
+        aiBlurRim.appendChild(aiRingRim);
+        aiBorder.appendChild(aiBlurDeep);
+        aiBorder.appendChild(aiBlurMid);
+        aiBorder.appendChild(aiBlurRim);
+
+        const targetBox = document.createElement('div');
+        targetBox.className = 'target-box';
+
+        const rippleLayer = document.createElement('div');
+        rippleLayer.className = 'ripple-layer';
+
+        const cursorWrap = document.createElement('div');
+        cursorWrap.className = 'cursor-wrap';
+        const cursorPointer = document.createElement('div');
+        cursorPointer.className = 'cursor-pointer';
+        const tipHalo = document.createElement('div');
+        tipHalo.className = 'cursor-tip-halo';
+        cursorPointer.appendChild(tipHalo);
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('width', '24');
+        svg.setAttribute('height', '24');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('fill', 'none');
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('d', 'M3.2 2.4L19.4 10.7C20.2 11.1 20.1 12.3 19.2 12.6L12.7 14.5L9.9 20.6C9.5 21.4 8.3 21.3 8.1 20.4L2.6 3.5C2.4 2.8 2.6 2.1 3.2 2.4Z');
+        path.setAttribute('fill', '#0f172a');
+        path.setAttribute('stroke', '#ffffff');
+        path.setAttribute('stroke-width', '1.7');
+        path.setAttribute('stroke-linejoin', 'round');
+        svg.appendChild(path);
+        cursorPointer.appendChild(svg);
+
+        const cursorTag = document.createElement('div');
+        cursorTag.className = 'cursor-tag';
+        const tagDot = document.createElement('span');
+        tagDot.className = 'cursor-tag-dot';
+        const tagText = document.createElement('span');
+        tagText.textContent = 'Agent';
+        cursorTag.appendChild(tagDot);
+        cursorTag.appendChild(tagText);
+
+        cursorWrap.appendChild(cursorPointer);
+        cursorWrap.appendChild(cursorTag);
+
+        stage.appendChild(aiBorder);
+        stage.appendChild(targetBox);
+        stage.appendChild(rippleLayer);
+        stage.appendChild(cursorWrap);
+        root.appendChild(style);
+        root.appendChild(stage);
+        (document.documentElement || document.body).appendChild(host);
+
+        const POS_KEY = '__qaap_agent_cursor_pos__';
+        let borderTimer = 0;
+        let cursorFadeTimer = 0;
+        let boxFadeTimer = 0;
+        let pos = null;
+
+        try {
+            const raw = window.sessionStorage ? window.sessionStorage.getItem(POS_KEY) : null;
+            if (raw) {
+                const saved = JSON.parse(raw);
+                if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) && (Date.now() - (saved.t || 0)) < 15000) {
+                    pos = { x: saved.x, y: saved.y };
+                }
+            }
+        } catch {}
+
+        const isReducedMotion = () => {
+            try {
+                return typeof window.matchMedia === 'function'
+                    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            } catch {
+                return false;
+            }
+        };
+
+        const wait = (ms) => ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
+
+        const nextFrame = () => typeof window.requestAnimationFrame === 'function'
+            ? new Promise(r => window.requestAnimationFrame(() => r()))
+            : Promise.resolve();
+
+        const savePos = (x, y) => {
+            pos = { x, y };
+            try {
+                if (window.sessionStorage) {
+                    window.sessionStorage.setItem(POS_KEY, JSON.stringify({ x, y, t: Date.now() }));
+                }
+            } catch {}
+        };
+
+        const api = {
+            setBorder(active, holdMs) {
+                if (borderTimer) { clearTimeout(borderTimer); borderTimer = 0; }
+                if (!active) {
+                    aiBorder.classList.remove('is-active');
+                    cursorWrap.classList.remove('is-visible');
+                    targetBox.classList.remove('is-visible');
+                    return;
+                }
+                aiBorder.classList.add('is-active');
+                const ttl = typeof holdMs === 'number' && holdMs > 0 ? holdMs : 3600;
+                borderTimer = setTimeout(() => {
+                    borderTimer = 0;
+                    aiBorder.classList.remove('is-active');
+                }, ttl);
+            },
+            showTargetBox(rect) {
+                if (boxFadeTimer) { clearTimeout(boxFadeTimer); boxFadeTimer = 0; }
+                if (!rect || rect.width <= 0 || rect.height <= 0) {
+                    targetBox.classList.remove('is-visible');
+                    return;
+                }
+                targetBox.style.left = Math.max(0, Math.round(rect.left - 4)) + 'px';
+                targetBox.style.top = Math.max(0, Math.round(rect.top - 4)) + 'px';
+                targetBox.style.width = Math.round(rect.width + 8) + 'px';
+                targetBox.style.height = Math.round(rect.height + 8) + 'px';
+                targetBox.classList.add('is-visible');
+                boxFadeTimer = setTimeout(() => {
+                    boxFadeTimer = 0;
+                    targetBox.classList.remove('is-visible');
+                }, 850);
+            },
+            spawnRipple(x, y) {
+                if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+                const inner = document.createElement('div');
+                inner.className = 'ripple';
+                inner.style.left = Math.round(x) + 'px';
+                inner.style.top = Math.round(y) + 'px';
+                const outer = document.createElement('div');
+                outer.className = 'ripple is-outer';
+                outer.style.left = Math.round(x) + 'px';
+                outer.style.top = Math.round(y) + 'px';
+                rippleLayer.appendChild(inner);
+                rippleLayer.appendChild(outer);
+                const trigger = () => {
+                    inner.style.transform = 'scale(1.85)';
+                    inner.style.opacity = '0';
+                    outer.style.transform = 'scale(2.55)';
+                    outer.style.opacity = '0';
+                };
+                if (typeof window.requestAnimationFrame === 'function') {
+                    window.requestAnimationFrame(() => window.requestAnimationFrame(trigger));
+                } else {
+                    trigger();
+                }
+                setTimeout(() => { inner.remove(); outer.remove(); }, 700);
+            },
+            async moveAndAct(opts) {
+                const vw = Math.max(window.innerWidth || 800, 1);
+                const vh = Math.max(window.innerHeight || 600, 1);
+                const tx = Math.max(4, Math.min(vw - 4, Math.round(opts.x)));
+                const ty = Math.max(4, Math.min(vh - 4, Math.round(opts.y)));
+                const label = String(opts.label || 'Agent').slice(0, 32);
+
+                api.setBorder(true, 4200);
+                if (cursorFadeTimer) { clearTimeout(cursorFadeTimer); cursorFadeTimer = 0; }
+
+                tagText.textContent = label;
+                cursorTag.classList.toggle('is-flip-x', tx > vw - 145);
+                cursorTag.classList.toggle('is-flip-y', ty > vh - 58);
+
+                let sx;
+                let sy;
+                if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+                    sx = Math.max(4, Math.min(vw - 4, Math.round(pos.x)));
+                    sy = Math.max(4, Math.min(vh - 4, Math.round(pos.y)));
+                } else {
+                    // Graceful initial entry point offset from target so the very first action visibly glides in.
+                    const offsetX = tx > vw * 0.62 ? -150 : 150;
+                    const offsetY = ty > vh * 0.65 ? -105 : 105;
+                    sx = Math.max(20, Math.min(vw - 20, tx + offsetX));
+                    sy = Math.max(20, Math.min(vh - 20, ty + offsetY));
+                }
+
+                const reduced = isReducedMotion();
+                const dist = Math.hypot(tx - sx, ty - sy);
+                const dur = reduced ? 0 : Math.min(440, Math.max(190, Math.round(170 + dist * 0.42)));
+
+                cursorWrap.style.transition = 'none';
+                cursorWrap.style.transform = 'translate3d(' + sx + 'px,' + sy + 'px,0)';
+                cursorWrap.classList.add('is-visible');
+                void cursorWrap.offsetWidth;
+
+                if (opts.rect) {
+                    api.showTargetBox(opts.rect);
+                }
+
+                if (dur > 0 && dist > 2) {
+                    await nextFrame();
+                    cursorWrap.style.transition = 'transform ' + dur + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+                    cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
+                    await wait(dur + 18);
+                } else {
+                    cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
+                }
+
+                savePos(tx, ty);
+
+                if (opts.press) {
+                    cursorWrap.classList.add('is-pressing');
+                    api.spawnRipple(tx, ty);
+                    await wait(reduced ? 0 : 75);
+                    if (typeof opts.onPress === 'function') {
+                        opts.onPress();
+                    }
+                    await wait(reduced ? 0 : 70);
+                    cursorWrap.classList.remove('is-pressing');
+                } else if (typeof opts.onPress === 'function') {
+                    opts.onPress();
+                }
+
+                cursorFadeTimer = setTimeout(() => {
+                    cursorFadeTimer = 0;
+                    cursorWrap.classList.remove('is-visible');
+                }, 2400);
+            },
+        };
+
+        window.__qaapAgentStage = api;
+        return api;
+    } catch {
+        return null;
+    }
+}
+`;
+
+/**
  * Shared JS snippet (embedded inside executed scripts) that resolves a target element using:
  * - Standard CSS selectors
  * - Playwright-style `tag:has-text("...")` and `text=...`
  * - Visible interactive element lookup by `text`
- * And paints a crisp, pointer-events-none visual highlight + click ripple so the user can
- * watch every agent interaction happen live in their integrated browser.
+ * Paired with the persistent Shadow DOM Apple Intelligence border + animated pointer stage.
  */
 const RESOLVE_AND_HIGHLIGHT_HELPERS = `
+${QAAP_AGENT_STAGE_HELPER}
 function isVisibleEl(el) {
     if (!el || !(el instanceof Element)) return false;
     const rect = el.getBoundingClientRect();
@@ -151,85 +553,22 @@ function queryByText(rawText) {
     }
     return best;
 }
-function paintQaapAgentHighlight(rect, cx, cy, badgeText) {
-    try {
-        const hostId = '__qaap_agent_live_highlight__';
-        const prev = document.getElementById(hostId);
-        if (prev) prev.remove();
-        const layer = document.createElement('div');
-        layer.id = hostId;
-        layer.setAttribute('aria-hidden', 'true');
-        layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
-        if (rect && rect.width > 0 && rect.height > 0) {
-            const box = document.createElement('div');
-            box.style.cssText = [
-                'position:fixed',
-                'left:' + Math.max(0, Math.round(rect.left - 3)) + 'px',
-                'top:' + Math.max(0, Math.round(rect.top - 3)) + 'px',
-                'width:' + Math.round(rect.width + 6) + 'px',
-                'height:' + Math.round(rect.height + 6) + 'px',
-                'border:2px solid #3b82f6',
-                'border-radius:8px',
-                'background:rgba(59,130,246,0.12)',
-                'box-shadow:0 0 0 4px rgba(59,130,246,0.22)',
-                'transition:opacity 420ms ease, transform 220ms ease',
-                'box-sizing:border-box',
-            ].join(';');
-            layer.appendChild(box);
-        }
-        if (Number.isFinite(cx) && Number.isFinite(cy)) {
-            const ripple = document.createElement('div');
-            ripple.style.cssText = [
-                'position:fixed',
-                'left:' + Math.round(cx - 14) + 'px',
-                'top:' + Math.round(cy - 14) + 'px',
-                'width:28px',
-                'height:28px',
-                'border-radius:9999px',
-                'border:2px solid #2563eb',
-                'background:rgba(59,130,246,0.28)',
-                'transform:scale(0.55)',
-                'opacity:1',
-                'transition:transform 480ms cubic-bezier(0.16,1,0.3,1), opacity 520ms ease',
-                'box-sizing:border-box',
-            ].join(';');
-            layer.appendChild(ripple);
-            requestAnimationFrame(() => {
-                ripple.style.transform = 'scale(1.85)';
-                ripple.style.opacity = '0';
-            });
-        }
-        if (badgeText) {
-            const pill = document.createElement('div');
-            pill.textContent = String(badgeText).slice(0, 48);
-            const pillTop = Math.max(8, Math.round((rect ? rect.top : cy) - 28));
-            const pillLeft = Math.max(8, Math.min(window.innerWidth - 180, Math.round((rect ? rect.left : cx))));
-            pill.style.cssText = [
-                'position:fixed',
-                'left:' + pillLeft + 'px',
-                'top:' + pillTop + 'px',
-                'padding:2px 8px',
-                'border-radius:999px',
-                'background:#1d4ed8',
-                'color:#ffffff',
-                'font:600 11px/16px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif',
-                'box-shadow:0 4px 12px rgba(0,0,0,0.28)',
-                'white-space:nowrap',
-                'transition:opacity 360ms ease',
-            ].join(';');
-            layer.appendChild(pill);
-        }
-        (document.documentElement || document.body).appendChild(layer);
-        setTimeout(() => {
-            layer.style.transition = 'opacity 320ms ease';
-            layer.style.opacity = '0';
-            setTimeout(() => layer.remove(), 340);
-        }, 620);
-    } catch {
-        // Never break interaction if page CSP/DOM blocks overlay.
-    }
-}
 `;
+
+/**
+ * Builds a lightweight script that activates or clears the Apple Intelligence-style
+ * flowing viewport border inside the rendered page (used across snapshot/navigate/evaluate/idle).
+ */
+export function buildQaapBrowserAgentAuraScript(active: boolean, holdMs: number = 3800): string {
+    return `(() => {
+        ${QAAP_AGENT_STAGE_HELPER}
+        const stage = ensureQaapAgentStage();
+        if (stage) {
+            stage.setBorder(${active ? 'true' : 'false'}, ${Math.max(0, Math.round(holdMs))});
+        }
+        return true;
+    })()`;
+}
 
 export interface QaapBrowserPreparedTarget {
     readonly ok: boolean;
@@ -243,9 +582,10 @@ export interface QaapBrowserPreparedTarget {
 }
 
 /**
- * Builds the script that resolves the target element (or coordinates), scrolls it into view,
- * paints the live animated highlight overlay, and performs DOM-native actions (`fill`, `select`, `scroll`)
- * or returns exact viewport coordinates for native Electron input events (`click`, `hover`, `type`).
+ * Builds an async script that resolves the target element (or coordinates), scrolls it into view,
+ * animates the Apple Intelligence viewport border + smooth human-like cursor glide & click press,
+ * and performs DOM-native actions (`fill`, `select`, `scroll`, or `click` when `performClickInDom`)
+ * or returns exact viewport coordinates for native Electron input events right at press peak.
  */
 export function buildQaapBrowserInteractScript(params: {
     readonly action: QaapNativeBrowserInteractAction;
@@ -258,16 +598,18 @@ export function buildQaapBrowserInteractScript(params: {
     readonly performClickInDom?: boolean;
 }): string {
     const serialized = JSON.stringify(params);
-    return `(() => {
+    return `(async () => {
         ${RESOLVE_AND_HIGHLIGHT_HELPERS}
         const p = ${serialized};
-        const badgeLabel = p.action === 'click' ? 'Agent · Click'
-            : p.action === 'hover' ? 'Agent · Hover'
-            : p.action === 'fill' ? 'Agent · Fill'
-            : p.action === 'type' ? 'Agent · Type'
-            : p.action === 'select' ? 'Agent · Select'
-            : p.action === 'scroll' ? 'Agent · Scroll'
+        const badgeLabel = p.action === 'click' ? 'Click'
+            : p.action === 'hover' ? 'Hover'
+            : p.action === 'fill' ? 'Fill'
+            : p.action === 'type' ? 'Type'
+            : p.action === 'select' ? 'Select'
+            : p.action === 'scroll' ? 'Scroll'
             : 'Agent';
+
+        const stage = ensureQaapAgentStage();
 
         if (p.action === 'scroll') {
             let target = null;
@@ -275,24 +617,56 @@ export function buildQaapBrowserInteractScript(params: {
             const delta = typeof p.deltaY === 'number' ? p.deltaY : 400;
             if (target) {
                 target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+                const r = target.getBoundingClientRect();
+                if (stage) {
+                    await stage.moveAndAct({
+                        x: r.left + r.width / 2,
+                        y: r.top + r.height / 2,
+                        rect: r,
+                        label: badgeLabel,
+                        press: false,
+                    });
+                }
                 if (target.scrollHeight > target.clientHeight) {
                     target.scrollBy({ top: delta, behavior: 'smooth' });
                 }
-                const r = target.getBoundingClientRect();
-                paintQaapAgentHighlight(r, r.left + r.width / 2, r.top + r.height / 2, badgeLabel);
             } else {
+                if (stage) {
+                    await stage.moveAndAct({
+                        x: (window.innerWidth || 800) / 2,
+                        y: (window.innerHeight || 600) / 2,
+                        label: badgeLabel,
+                        press: false,
+                    });
+                }
                 window.scrollBy({ top: delta, behavior: 'smooth' });
-                paintQaapAgentHighlight(null, window.innerWidth / 2, window.innerHeight / 2, badgeLabel);
             }
             return { ok: true, performedInDom: true };
         }
 
         if (p.action === 'click' && p.x !== undefined && p.y !== undefined && !p.selector && !p.text) {
-            const hit = document.elementFromPoint(p.x, p.y);
-            paintQaapAgentHighlight(hit ? hit.getBoundingClientRect() : null, p.x, p.y, badgeLabel);
-            if (p.performClickInDom && hit instanceof HTMLElement) {
-                hit.focus?.();
-                hit.click();
+            const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(p.x, p.y) : null;
+            let performed = false;
+            const doDomClick = () => {
+                if (p.performClickInDom && hit instanceof HTMLElement) {
+                    hit.focus?.();
+                    hit.click();
+                    performed = true;
+                }
+            };
+            if (stage) {
+                await stage.moveAndAct({
+                    x: p.x,
+                    y: p.y,
+                    rect: hit ? hit.getBoundingClientRect() : null,
+                    label: badgeLabel,
+                    press: true,
+                    onPress: doDomClick,
+                });
+            } else {
+                doDomClick();
+            }
+            if (performed) {
                 return { ok: true, cx: p.x, cy: p.y, inViewport: true, performedInDom: true };
             }
             return {
@@ -326,89 +700,132 @@ export function buildQaapBrowserInteractScript(params: {
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
         const inViewport = rect.width > 0 && rect.height > 0 && cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight;
-        paintQaapAgentHighlight(rect, cx, cy, badgeLabel);
 
         if (p.action === 'fill') {
-            if (target instanceof HTMLElement) target.focus();
+            const isEditableInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+            const isEditableContent = target instanceof HTMLElement && target.isContentEditable;
+            if (!isEditableInput && !isEditableContent) {
+                return { ok: false, error: 'Target element is not an input, textarea, or contenteditable field.' };
+            }
             const nextVal = String(p.value ?? p.text ?? '');
-            if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-                const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-                const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                if (setter) {
-                    setter.call(target, nextVal);
-                } else {
-                    target.value = nextVal;
+            const doFill = () => {
+                if (target instanceof HTMLElement) target.focus();
+                if (isEditableInput) {
+                    const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                    if (setter) {
+                        setter.call(target, nextVal);
+                    } else {
+                        target.value = nextVal;
+                    }
+                    target.dispatchEvent(new Event('input', { bubbles: true }));
+                    target.dispatchEvent(new Event('change', { bubbles: true }));
+                } else if (isEditableContent) {
+                    target.textContent = nextVal;
+                    target.dispatchEvent(new Event('input', { bubbles: true }));
                 }
-                target.dispatchEvent(new Event('input', { bubbles: true }));
-                target.dispatchEvent(new Event('change', { bubbles: true }));
-                return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
+            };
+            if (stage) {
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doFill });
+            } else {
+                doFill();
             }
-            if (target instanceof HTMLElement && target.isContentEditable) {
-                target.textContent = nextVal;
-                target.dispatchEvent(new Event('input', { bubbles: true }));
-                return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
-            }
-            return { ok: false, error: 'Target element is not an input, textarea, or contenteditable field.' };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
         }
 
         if (p.action === 'select') {
             if (!(target instanceof HTMLSelectElement)) {
                 return { ok: false, error: 'Target element is not a <select> element.' };
             }
-            target.focus();
             const wanted = String(p.value ?? p.text ?? '');
             const option = Array.from(target.options).find(opt => opt.value === wanted || opt.text.trim() === wanted);
             if (!option) {
                 return { ok: false, error: 'Option "' + wanted + '" not found in <select>.' };
             }
-            target.value = option.value;
-            target.dispatchEvent(new Event('input', { bubbles: true }));
-            target.dispatchEvent(new Event('change', { bubbles: true }));
+            const doSelect = () => {
+                target.focus();
+                target.value = option.value;
+                target.dispatchEvent(new Event('input', { bubbles: true }));
+                target.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            if (stage) {
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doSelect });
+            } else {
+                doSelect();
+            }
             return { ok: true, cx, cy, inViewport, tag: 'select', performedInDom: true };
         }
 
         if (p.action === 'type') {
-            if (target instanceof HTMLElement) target.focus();
-            if (p.performClickInDom) {
-                const nextText = String(p.value ?? p.text ?? '');
-                if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-                    const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-                    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                    const combined = (target.value || '') + nextText;
-                    if (setter) setter.call(target, combined);
-                    else target.value = combined;
-                    target.dispatchEvent(new Event('input', { bubbles: true }));
-                    target.dispatchEvent(new Event('change', { bubbles: true }));
-                    return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
+            let performed = false;
+            const doType = () => {
+                if (target instanceof HTMLElement) target.focus();
+                if (p.performClickInDom) {
+                    const nextText = String(p.value ?? p.text ?? '');
+                    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+                        const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                        const combined = (target.value || '') + nextText;
+                        if (setter) setter.call(target, combined);
+                        else target.value = combined;
+                        target.dispatchEvent(new Event('input', { bubbles: true }));
+                        target.dispatchEvent(new Event('change', { bubbles: true }));
+                        performed = true;
+                    }
                 }
+            };
+            if (stage) {
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doType });
+            } else {
+                doType();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: false };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: performed };
         }
 
         if (p.action === 'hover') {
-            if (p.performClickInDom) {
-                target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: cx, clientY: cy }));
-                target.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cx, clientY: cy }));
-                target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cx, clientY: cy }));
-                target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: cx, clientY: cy }));
-                return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
+            let performed = false;
+            const doHover = () => {
+                if (p.performClickInDom) {
+                    if (typeof PointerEvent === 'function') {
+                        target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, clientX: cx, clientY: cy }));
+                        target.dispatchEvent(new PointerEvent('pointerenter', { bubbles: false, clientX: cx, clientY: cy }));
+                    }
+                    target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: cx, clientY: cy }));
+                    target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: cx, clientY: cy }));
+                    performed = true;
+                }
+            };
+            if (stage) {
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: false, onPress: doHover });
+            } else {
+                doHover();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: false };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: performed };
         }
 
         if (p.action === 'click') {
-            if (p.performClickInDom || !inViewport) {
-                if (target instanceof HTMLElement) {
-                    target.focus?.();
-                    target.click();
-                } else {
-                    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+            const shouldClickInDom = Boolean(p.performClickInDom || !inViewport);
+            const doClick = () => {
+                if (shouldClickInDom) {
+                    if (target instanceof HTMLElement) {
+                        target.focus?.();
+                        target.click();
+                    } else {
+                        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+                    }
                 }
-                return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
+            };
+            if (stage) {
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doClick });
+            } else {
+                doClick();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: false };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: shouldClickInDom };
         }
 
+        if (stage) {
+            stage.setBorder(true, 3800);
+        }
         return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: false };
     })()`;
 }

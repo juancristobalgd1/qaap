@@ -954,16 +954,21 @@ body.qaap-mod-preview-maximized #theia-main-content-panel.qaap-mod-preview-maxim
 .qaap-preview-agent-activity {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 180px;
-  padding: 2px 8px;
+  gap: 6px;
+  max-width: 196px;
+  padding: 2px 9px 2px 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
   line-height: 16px;
-  color: var(--theia-textLink-foreground, #60a5fa);
-  background: color-mix(in srgb, var(--theia-textLink-foreground, #3b82f6) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--theia-textLink-foreground, #3b82f6) 38%, transparent);
+  color: var(--theia-foreground, #f8fafc);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, #bc82f3 20%, transparent),
+    color-mix(in srgb, #57c7ff 18%, transparent)
+  );
+  border: 1px solid color-mix(in srgb, #bc82f3 55%, #57c7ff 45%);
+  box-shadow: 0 0 12px color-mix(in srgb, #bc82f3 26%, transparent);
   white-space: nowrap;
   flex-shrink: 0;
   overflow: hidden;
@@ -975,10 +980,11 @@ body.qaap-mod-preview-maximized #theia-main-content-panel.qaap-mod-preview-maxim
 }
 
 .qaap-preview-agent-activity-dot {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
-  background: var(--theia-textLink-foreground, #60a5fa);
+  background: linear-gradient(135deg, #bc82f3, #ff6778, #57c7ff);
+  box-shadow: 0 0 6px rgba(188, 130, 243, 0.75);
   flex-shrink: 0;
   animation: qaap-preview-agent-pulse 1.2s ease-in-out infinite;
 }
@@ -988,19 +994,48 @@ body.qaap-mod-preview-maximized #theia-main-content-panel.qaap-mod-preview-maxim
   text-overflow: ellipsis;
 }
 
+/* Subtle ambient inner edge bloom on the outer frame slot so loading/navigation/cross-origin Web
+   frames stay softly lit without adding any hard rectangular border on top of the in-page glow. */
+.qaap-agent-preview-embedded.qaap-mod-agent-controlling .qaap-preview-frame-slot {
+  overflow: hidden;
+}
+
+.qaap-agent-preview-embedded.qaap-mod-agent-controlling .qaap-preview-frame-slot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  box-shadow:
+    inset 0 0 32px 2px rgba(188, 130, 243, 0.28),
+    inset 0 0 16px 0 rgba(87, 199, 255, 0.24),
+    inset 0 0 8px 0 rgba(255, 103, 120, 0.16);
+  animation: qaap-preview-ai-ambient 2.8s ease-in-out infinite;
+}
+
+@keyframes qaap-preview-ai-ambient {
+  0%, 100% {
+    opacity: 0.6;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 @keyframes qaap-preview-agent-pulse {
   0%, 100% {
     opacity: 1;
     transform: scale(1);
   }
   50% {
-    opacity: 0.4;
+    opacity: 0.45;
     transform: scale(0.75);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .qaap-preview-agent-activity-dot {
+  .qaap-preview-agent-activity-dot,
+  .qaap-agent-preview-embedded.qaap-mod-agent-controlling .qaap-preview-frame-slot::after {
     animation: none;
   }
 }
