@@ -370,6 +370,44 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(surfaceProjectId).to.equal('card-proj');
     });
 
+    it('onWorkHubSessionsSidebarNewChat closes Automations and Issues before showing the New task composer', async () => {
+        const cardProject = { id: 'card-proj', name: 'Card Repo', status: 'idle', isCurrent: true } as MobileProjectEntry;
+        const closed: string[] = [];
+        let activated = false;
+        const host = {
+            projects: [cardProject],
+            sessionsSidebar: { hide: () => undefined },
+            closeAutomationsPage: () => { closed.push('automations'); },
+            closeIssuesPage: () => { closed.push('issues'); },
+            shouldUseAgentsHubLanding: () => true,
+            isProjectDetailView: () => false,
+            visible: true,
+            activateAgentsHubProject: async () => { activated = true; },
+            resetAgentsHubIdleTranscriptShell: () => undefined,
+            projectsService: { getProjectCwd: () => '/tmp/card-repo' },
+            activeTasks: { getDefaultAgent: () => 'codex' },
+            transcriptStickyComposerUi: {
+                resolvePinnedAgentIdForProject: () => undefined,
+                resetToProjectComposerDefaults: () => undefined,
+            },
+            executionSurfaceTabsUi: { setExecutionSurfaceTab: () => undefined },
+            renderHeader: () => undefined,
+            renderSubtitle: () => undefined,
+            stickyComposerRenderUi: { renderStickyComposer: () => undefined },
+            resolveAgentsHubShellProject: () => cardProject,
+            resolveHomePinnedProject: () => undefined,
+            conversationIndexUi: { countRunningTasks: () => 0 },
+            compareChatInboxProjectOrder: () => 0,
+        } as unknown as MobileProjectsSessionsSidebarHost;
+        const ui = new MobileProjectsSessionsSidebarUi(host);
+
+        await ui.onWorkHubSessionsSidebarNewChat();
+
+        expect(closed).to.include('automations');
+        expect(closed).to.include('issues');
+        expect(activated).to.equal(true);
+    });
+
     it('openEmptyMobileChatSheet keeps the docked desktop sidebar as it is, and closes the mobile drawer', async () => {
         const run = async (desktop: boolean): Promise<number> => {
             const previous = window.matchMedia;

@@ -201,6 +201,9 @@ export function onSessionsSidebarViewModeChangeExtracted(ctx: MobileProjectsSess
 }
 
 export async function onWorkHubSessionsSidebarNewChatExtracted(ctx: MobileProjectsSessionsSidebarUiContext): Promise<void> {
+    ctx.host.closeAutomationsPage?.();
+    ctx.host.closeIssuesPage?.();
+    ctx.host.closePullRequestDetail?.();
     const project = ctx.resolveWorkHubSessionsSidebarProject();
     if (!project) {
         await ctx.host.onNewClick();
@@ -247,6 +250,9 @@ async function scopeIdleComposerToProject(ctx: MobileProjectsSessionsSidebarUiCo
 }
 
 export async function openEmptyMobileChatSheetExtracted(ctx: MobileProjectsSessionsSidebarUiContext, project: MobileProjectEntry): Promise<void> {
+    ctx.host.closeAutomationsPage?.();
+    ctx.host.closeIssuesPage?.();
+    ctx.host.closePullRequestDetail?.();
     // A drawer over the content closes so the new chat shows; the desktop sidebar docked beside it keeps the
     // state the user left it in (open stays open, closed stays closed), like opening a conversation does.
     const docked = isDesktopSessionsSidebarLayout() && !document.body.classList.contains('theia-mobile-mod-desktop-ide');
