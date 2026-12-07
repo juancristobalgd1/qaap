@@ -6,13 +6,17 @@
 - #690–#695: árbol de archivos a la izquierda con breadcrumb `proyecto › carpeta › archivo` y copiar ruta (clic derecho / pulsación larga), filtro «solo modificados», adjuntos del composer en `.qaap-attachments/` (ignorado por git, nunca pisa archivos del proyecto), selector de proyecto bloqueado en el IDE, chips y píldoras con radio `--q-radius-chip`, previews de archivos instantáneas (sin lista cerrada de extensiones, caché, timeout + Retry).
 - Escritorio: v0.1.21 publicada con las 5 plataformas; v0.1.22 sin arm64 (4 cancelaciones de GitHub por capacidad); v0.1.23 en curso.
 
-**En curso (PRs pequeñas, en este orden)**
-- B `chore/qaap-delivery-arm64-tests`: workflow reutilizable `qaap-desktop-build.yml` + reintento arm64 en `macos-14` + publicación solo con los 5 instaladores; script `scripts/qaap-desktop-build-mac-arm64-local.sh`; specs migradas a `useSuiteAnimationFrameStub()`; token `--q-radius-chip`.
-- A (fallos): composer duplicado (el chat del IDE se crea al arrancar y deja su composer montado aunque el panel esté oculto; selectores sin acotar en `qaap-project-bootstrap-contribution.ts:792` y `qaap-agent-cli-update-toast.ts:157,166`); recarga bloqueada (veto `beforeunload` de Theia por editor sucio: sospecha `model.setValue(initialText)` del visor Monaco de Files ensucia el modelo); WebSocket de conversaciones reintentando cada 30 s en local (verificar con curl: 101/403/cierre por engine.io a 1 s).
-- C: vista previa de imágenes y búsqueda dentro del archivo en Files; limpieza automática de `.qaap-attachments` antiguos. («Create from the chat» de Automations ya estaba hecho en #683.)
-- D: cambio de conversación instantáneo (hoy: `forcePoll` en cada cambio, caché de segmentos de una sola conversación, reconstrucción completa del DOM) conservando el scroll guardado.
-- E: aceptar/rechazar cada hunk en la tarjeta «Changes this turn» del chat (backend `/stage-hunk` y `/discard-hunk` ya existe en `qaap-git-review-endpoint.ts`).
-- F: checkpoints por turno ya existen (`refs/qaap/checkpoints/...`, restore y rewind); falta que restaurar borre los archivos creados después del checkpoint (hoy `git restore --source` no los elimina) y hacerlo visible por turno.
+**Hecho después (todo fusionado en master el 7 dic)**
+- #696: recarga de la pestaña arreglada (el UA de la preview de T3 contiene `Electron/` y activaba el veto `beforeunload` de escritorio; ahora el escritorio se detecta por `window.electronTheiaCore`); un solo composer (el panel de chat del IDE se crea al mostrarse, no al arrancar); reconexión del WebSocket de conversaciones con backoff hasta 5 min (el SSE cubre mientras); workflow reutilizable `qaap-desktop-build.yml` + reintento arm64 en `macos-14` + publicar solo con los 5 instaladores; script `scripts/qaap-desktop-build-mac-arm64-local.sh`; `useSuiteAnimationFrameStub()`; token `--q-radius-chip`.
+- #697: vista previa de imágenes y buscar en el archivo (Cmd/Ctrl+F) en Files; `.qaap-attachments` de más de 30 días se borran una vez por sesión.
+- #698: restaurar un checkpoint completo borra los archivos creados después (y conserva el bit de ejecución). Arregló además tres specs que fallaban solo en Windows en master (copiar ruta, automations, terminal del agente: rutas nativas y nombres 8.3).
+- #699: Keep/Reject por hunk en «Changes this turn» del chat (hunks localizados por contenido; archivos sin seguimiento solo con coincidencia exacta); un worktree de tarea borrado responde 410 y la UI dice «The workspace of this turn is no longer available.» en vez de «changes request failed (400)».
+- #700: volver a una conversación reutiliza sus filas (pool LRU de 300, cada fila sellada con el estado de la conversación) y conserva la posición de lectura. Ganancia medida modesta (revisitas ~108–127 ms frente a 125–150 ms): el resto del coste está fuera de construir filas; hay que perfilarlo.
+
+**Pendiente**
+- Release de escritorio tras el despliegue: primera prueba real del reintento arm64. Si aun así falta `Qaap-mac-arm64.dmg`, ejecutar el script local en un Mac Apple Silicon.
+- Qaaq Repair: falta el App ID y el «listo» del usuario; luego copia del `.env`, variables `QAAP_SELF_REPAIR_*` y reinicio solo con el script seguro.
+- Las patas macOS del CI se cancelan sin arrancar por falta de runners (7 dic); Windows quedó en verde en #698.
 
 **Siguiente fase (punto 7, decidido por el usuario: después)**
 - Camino principal E2E con Playwright en móvil y escritorio (proyecto → tarea → agente → preview → diff → PR → merge) con capturas.
