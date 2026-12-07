@@ -324,6 +324,69 @@ describe('qaap-transcript-files-view', () => {
             }
         });
 
+        it('toggles the tree between all files and only the files git marks as changed', async () => {
+            const tree: Record<string, Array<{ name: string; isDirectory: boolean }>> = {
+                'file:///repo': [
+                    { name: 'src', isDirectory: true },
+                    { name: 'docs', isDirectory: true },
+                    { name: 'README.md', isDirectory: false },
+                ],
+                'file:///repo/src': [
+                    { name: 'a.ts', isDirectory: false },
+                    { name: 'b.ts', isDirectory: false },
+                ],
+                'file:///repo/docs': [{ name: 'guide.md', isDirectory: false }],
+            };
+            const host = document.createElement('div');
+            document.body.append(host);
+            const mount = mountTranscriptFilesView(host, '/repo', {
+                ...createServices(),
+                listDirectory: async resourcePath => (tree[resourcePath] ?? []).map(child => ({
+                    name: child.name,
+                    resourcePath: `${resourcePath}/${child.name}`,
+                    relativePath: child.name,
+                    isDirectory: child.isDirectory,
+                })),
+                getFileDecoration: resourcePath => resourcePath === 'file:///repo/src/a.ts'
+                    ? { letter: 'M', color: 'orange' }
+                    : resourcePath === 'file:///repo/src' ? { color: 'orange' } : undefined,
+            });
+            const labels = (): string[] => [...host.querySelectorAll('.theia-mobile-transcript-files-label')].map(label => label.textContent ?? '');
+            const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
+            try {
+                await settle();
+                expect(labels()).to.include.members(['src', 'docs', 'README.md']);
+                expect(host.querySelector('.theia-mobile-transcript-files-tree-header-name')?.textContent).to.equal('repo');
+
+                const toggle = host.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-changed-only')!;
+                expect(toggle.hidden).to.equal(false);
+                toggle.click();
+                await settle();
+                // Only the changed file, inside its folder, opened automatically.
+                expect(labels()).to.deep.equal(['src', 'a.ts']);
+                expect(toggle.getAttribute('aria-pressed')).to.equal('true');
+
+                toggle.click();
+                await settle();
+                expect(labels()).to.include.members(['src', 'docs', 'README.md']);
+                expect(labels()).to.not.include('a.ts');
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
+        it('hides the changed-only toggle when there is no SCM decoration source', () => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const mount = mountTranscriptFilesView(host, '/repo', createServices());
+            try {
+                expect(host.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-changed-only')?.hidden).to.equal(true);
+                expect(host.querySelector('.theia-mobile-transcript-files-tree-refresh')).to.exist;
+            } finally {
+                mount.dispose.dispose();
+            }
+        });
+
         it('exposes file tree toggle in the preview header, not overflow menu', () => {
             const host = document.createElement('div');
             document.body.append(host);
@@ -331,7 +394,7 @@ describe('qaap-transcript-files-view', () => {
 
             const treeToggle = host.querySelector('.theia-mobile-transcript-files-tree-toggle');
             expect(treeToggle).to.exist;
-            expect(treeToggle?.classList.contains('codicon-list-tree')).to.be.true;
+            expect(treeToggle?.classList.contains('codicon-copy')).to.be.true;
             expect(treeToggle?.getAttribute('aria-pressed')).to.equal('true');
             expect(treeToggle?.getAttribute('aria-label')).to.equal('Hide file tree');
 
@@ -341,7 +404,7 @@ describe('qaap-transcript-files-view', () => {
             expect(overflowMenu).to.exist;
             expect(overflowMenu?.textContent ?? '').to.not.include('Show file tree');
             expect(overflowMenu?.textContent ?? '').to.not.include('Hide file tree');
-            expect(overflowMenu?.querySelector('.codicon-list-tree')).to.be.null;
+            expect(overflowMenu?.querySelector('.codicon-copy')).to.be.null;
         });
 
         it('relocates more-actions button to an external Work Hub header host', () => {

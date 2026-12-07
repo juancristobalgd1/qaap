@@ -368,6 +368,8 @@ export function mountTranscriptFilesView(
         expanded: new Set<string>([rootUri]),
         selected: undefined as TranscriptFileTreeEntry | undefined,
         filter: '',
+        /** Tree shows only files git reports as changed (and the folders that hold them). */
+        changedOnly: false,
         childrenByPath: new Map<string, readonly TranscriptFileTreeEntry[]>(),
         loadingPaths: new Set<string>(),
         failedPaths: new Set<string>(),
@@ -474,7 +476,7 @@ export function mountTranscriptFilesView(
     editToggleBtn.disabled = true;
     const treeToggleBtn = document.createElement('button');
     treeToggleBtn.type = 'button';
-    treeToggleBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-tree-toggle codicon codicon-list-tree';
+    treeToggleBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-tree-toggle codicon codicon-copy';
     treeToggleBtn.title = services.localize('qaap/mobileProjects/filesTreeShow', 'Show file tree');
     treeToggleBtn.setAttribute('aria-label', treeToggleBtn.title);
     treeToggleBtn.setAttribute('aria-pressed', 'true');
@@ -554,7 +556,27 @@ export function mountTranscriptFilesView(
     }
     const treeScroll = document.createElement('div');
     treeScroll.className = 'theia-mobile-transcript-files-tree-scroll';
-    treePane.append(treeToolbar, treeScroll);
+
+    // `project            [changed only] [refresh]` under the filter.
+    const treeHeader = document.createElement('div');
+    treeHeader.className = 'theia-mobile-transcript-files-tree-header';
+    const treeHeaderName = document.createElement('span');
+    treeHeaderName.className = 'theia-mobile-transcript-files-tree-header-name';
+    treeHeaderName.textContent = transcriptFilesRootName(rootUri);
+    treeHeaderName.title = treeHeaderName.textContent;
+    const changedOnlyBtn = document.createElement('button');
+    changedOnlyBtn.type = 'button';
+    changedOnlyBtn.className = 'theia-mobile-transcript-files-tree-header-action theia-mobile-transcript-files-changed-only codicon codicon-git-commit';
+    changedOnlyBtn.setAttribute('aria-pressed', 'false');
+    // Without SCM decorations there is nothing to tell changed files apart: no toggle.
+    changedOnlyBtn.hidden = !services.getFileDecoration;
+    const refreshTreeBtn = document.createElement('button');
+    refreshTreeBtn.type = 'button';
+    refreshTreeBtn.className = 'theia-mobile-transcript-files-tree-header-action theia-mobile-transcript-files-tree-refresh codicon codicon-refresh';
+    refreshTreeBtn.title = services.localize('qaap/mobileProjects/filesRefresh', 'Refresh');
+    refreshTreeBtn.setAttribute('aria-label', refreshTreeBtn.title);
+    treeHeader.append(treeHeaderName, changedOnlyBtn, refreshTreeBtn);
+    treePane.append(treeToolbar, treeHeader, treeScroll);
 
     const splitHandle = document.createElement('div');
     splitHandle.className = 'theia-mobile-transcript-files-split-handle';
@@ -1291,12 +1313,21 @@ export function mountTranscriptFilesView(
         readonly depth: number;
     }
 
+    /** Git marks it (files: a status letter; folders: the bubbled colour of a changed child). */
+    const isChangedEntry = (entry: TranscriptFileTreeEntry): boolean => {
+        const decoration = services.getFileDecoration?.(entry.resourcePath, entry.isDirectory);
+        return !!decoration && !!(decoration.letter || decoration.color);
+    };
+
     const collectVisibleRows = async (): Promise<TreeRow[]> => {
         if (state.filter.trim()) {
             const all: TranscriptFileTreeEntry[] = [];
             const walk = async (resourcePath: string): Promise<void> => {
                 const children = await ensureChildren(resourcePath);
                 for (const child of children) {
+                    if (state.changedOnly && !isChangedEntry(child)) {
+                        continue;
+                    }
                     if (child.isDirectory) {
                         if (shouldSkipTranscriptFilesDirectory(child.name)) {
                             continue;
@@ -1321,8 +1352,12 @@ export function mountTranscriptFilesView(
                 if (child.isDirectory && shouldSkipTranscriptFilesDirectory(child.name)) {
                     continue;
                 }
+                if (state.changedOnly && !isChangedEntry(child)) {
+                    continue;
+                }
                 rows.push({ entry: child, depth });
-                if (child.isDirectory && state.expanded.has(child.resourcePath)) {
+                // Changed-only opens every changed folder, so each changed file is visible at once.
+                if (child.isDirectory && (state.changedOnly || state.expanded.has(child.resourcePath))) {
                     await walk(child.resourcePath, depth + 1);
                 }
             }
@@ -1419,6 +1454,8 @@ export function mountTranscriptFilesView(
                 empty.className = 'theia-mobile-transcript-files-tree-empty';
                 empty.textContent = state.filter.trim()
                     ? services.localize('qaap/mobileProjects/filesNoMatches', 'No matching files.')
+                    : state.changedOnly && state.childrenByPath.has(state.rootUri)
+                        ? services.localize('qaap/mobileProjects/filesNoChanges', 'No changed files.')
                     : !state.childrenByPath.has(state.rootUri)
                         ? services.localize('qaap/mobileProjects/filesLoadingTree', 'Loading files…')
                     : state.failedPaths.has(state.rootUri)
@@ -1448,6 +1485,30 @@ export function mountTranscriptFilesView(
     };
     filterInput.addEventListener('input', onFilterInput);
     disposables.push(Disposable.create(() => filterInput.removeEventListener('input', onFilterInput)));
+
+    const syncChangedOnlyButton = (): void => {
+        changedOnlyBtn.classList.toggle('theia-mod-active', state.changedOnly);
+        changedOnlyBtn.setAttribute('aria-pressed', String(state.changedOnly));
+        changedOnlyBtn.title = state.changedOnly
+            ? services.localize('qaap/mobileProjects/filesShowAll', 'Show all files')
+            : services.localize('qaap/mobileProjects/filesShowChangedOnly', 'Show changed files only');
+        changedOnlyBtn.setAttribute('aria-label', changedOnlyBtn.title);
+    };
+    syncChangedOnlyButton();
+    const onChangedOnlyClick = (): void => {
+        state.changedOnly = !state.changedOnly;
+        syncChangedOnlyButton();
+        void renderTree();
+    };
+    changedOnlyBtn.addEventListener('click', onChangedOnlyClick);
+    disposables.push(Disposable.create(() => changedOnlyBtn.removeEventListener('click', onChangedOnlyClick)));
+    const onRefreshTreeClick = (): void => {
+        state.childrenByPath.clear();
+        state.failedPaths.clear();
+        void renderTree();
+    };
+    refreshTreeBtn.addEventListener('click', onRefreshTreeClick);
+    disposables.push(Disposable.create(() => refreshTreeBtn.removeEventListener('click', onRefreshTreeClick)));
 
     const resolveNewItemParentPath = (): string | undefined => {
         if (state.selected) {

@@ -2663,6 +2663,13 @@ button.theia-mobile-transcript-team-row:focus-visible {
   font-size: 16px;
 }
 
+/* The tree toggle leads the header as a soft square tile (two-squares "files" glyph). */
+.theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle.theia-mobile-transcript-files-action {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--theia-foreground, #fff) 7%, transparent);
+  color: var(--theia-foreground);
+}
+
 /* Align with `.qaap-agent-preview-toolbar-*` (mini-browser / agent preview chrome).
  * The tree toggle leads the header (left of the file name) with the same compact look. */
 .theia-mobile-transcript-files-preview-header > .theia-mobile-transcript-files-tree-toggle,
@@ -2989,6 +2996,65 @@ body>.theia-mobile-transcript-files-menu {
   align-items: center;
   gap: 4px;
   margin: 10px 10px 8px;
+}
+
+/* `project            [changed only] [refresh]` row under the filter. */
+.theia-mobile-transcript-files-tree-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 26px;
+  margin: 0 8px 4px 14px;
+}
+
+.theia-mobile-transcript-files-tree-header-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-transcript-files-tree-header-action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-size: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-transcript-files-tree-header-action[hidden] {
+  display: none;
+}
+
+/* Vertical commit glyph, like a branch line with a commit on it. */
+.theia-mobile-transcript-files-changed-only.codicon::before {
+  display: inline-block;
+  transform: rotate(90deg);
+}
+
+.theia-mobile-transcript-files-tree-header-action:hover,
+.theia-mobile-transcript-files-tree-header-action:focus-visible {
+  background: var(--theia-toolbar-hoverBackground, color-mix(in srgb, var(--theia-foreground, #fff) 6%, transparent));
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-transcript-files-changed-only.theia-mod-active {
+  background: color-mix(in srgb, var(--theia-foreground, #fff) 10%, transparent);
+  color: var(--theia-foreground);
 }
 
 /* Filter input — inline style matching the agent-sheet search field. */
