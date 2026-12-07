@@ -26,6 +26,9 @@ export const QAAP_SELF_REPAIR_APP_PRIVATE_KEY_FILE_ENV = 'QAAP_SELF_REPAIR_GITHU
 /** Alternative to the App: a token allowed to write issues on that repository only. */
 export const QAAP_SELF_REPAIR_TOKEN_ENV = 'QAAP_SELF_REPAIR_GITHUB_TOKEN';
 
+/** Upper bound of open `qaap-repair` issue pages read at startup (100 per page). */
+export const QAAP_SELF_REPAIR_MAX_ISSUE_PAGES = 20;
+
 /** A fingerprint writes to GitHub at most once per window; occurrences in between are counted and noted next time. */
 export const QAAP_SELF_REPAIR_WRITE_WINDOW_MS = 60 * 60 * 1000;
 
@@ -105,14 +108,21 @@ export class QaapSelfRepairReporter {
         if (this.openIssuesLoaded) {
             return;
         }
-        const issues = await this.request<Array<{ number: number; body?: string | null; pull_request?: unknown }>>(
-            'GET', `/repos/${repo.owner}/${repo.name}/issues?state=open&labels=${QAAP_SELF_REPAIR_LABEL}&per_page=100`);
-        for (const issue of Array.isArray(issues) ? issues : []) {
-            const match = issue.pull_request ? undefined : /<!-- qaap-repair:([a-f0-9]{16}) -->/.exec(issue.body ?? '');
-            if (match) {
-                const state = this.fingerprints.get(match[1]) ?? { pending: 0 };
-                state.issueNumber ??= issue.number;
-                this.fingerprints.set(match[1], state);
+        // Every page: a fingerprint missed here would get a duplicate issue after a restart.
+        for (let page = 1; page <= QAAP_SELF_REPAIR_MAX_ISSUE_PAGES; page++) {
+            const issues = await this.request<Array<{ number: number; body?: string | null; pull_request?: unknown }>>(
+                'GET', `/repos/${repo.owner}/${repo.name}/issues?state=open&labels=${QAAP_SELF_REPAIR_LABEL}&per_page=100&page=${page}`);
+            const list = Array.isArray(issues) ? issues : [];
+            for (const issue of list) {
+                const match = issue.pull_request ? undefined : /<!-- qaap-repair:([a-f0-9]{16}) -->/.exec(issue.body ?? '');
+                if (match) {
+                    const state = this.fingerprints.get(match[1]) ?? { pending: 0 };
+                    state.issueNumber ??= issue.number;
+                    this.fingerprints.set(match[1], state);
+                }
+            }
+            if (list.length < 100) {
+                break;
             }
         }
         this.openIssuesLoaded = true;

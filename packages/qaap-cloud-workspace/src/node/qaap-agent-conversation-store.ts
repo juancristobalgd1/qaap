@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
+import { classifyQaapVisualCaptureFailure } from './qaap-self-repair-report';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { QaapAgentClosingReport } from '../common/qaap-agent-closing-report';
 import { Emitter, Event } from '@theia/core/lib/common/event';
@@ -513,7 +514,8 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         // A failure on Qaap's side (not the project's) is a "Qaap repair": queued for an issue in Qaap's repository
         // instead of a repair turn in the user's session. Only a newly attached note counts, not a settled duplicate.
         if (!retryForCodeChanges && result && result !== before) {
-            this.selfRepairOutbox?.enqueue({ kind: 'visual-capture', summary: reason, harness: before?.agentId });
+            // Only the fixed category leaves the backend: the reason may quote project output.
+            this.selfRepairOutbox?.enqueue({ kind: 'visual-capture', category: classifyQaapVisualCaptureFailure(reason), harness: before?.agentId });
         }
         return result;
     }

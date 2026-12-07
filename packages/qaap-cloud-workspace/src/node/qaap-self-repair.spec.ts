@@ -7,11 +7,13 @@ import { expect } from 'chai';
 import { createVerify, generateKeyPairSync } from 'crypto';
 import { QaapSelfRepairOutbox, QAAP_SELF_REPAIR_OUTBOX_CAPACITY } from './qaap-self-repair-outbox';
 import {
+    classifyQaapVisualCaptureFailure,
     parseQaapSelfRepairReport,
     qaapSelfRepairFingerprint,
     qaapSelfRepairIssueBody,
+    qaapSelfRepairIssueTitle,
     qaapSelfRepairMarker,
-    sanitizeQaapSelfRepairText,
+    type QaapSelfRepairCategory,
     type QaapSelfRepairReport,
 } from './qaap-self-repair-report';
 import { QaapSelfRepairReporter, QAAP_SELF_REPAIR_WRITE_WINDOW_MS, type QaapSelfRepairFetch } from './qaap-self-repair-reporter';
@@ -32,8 +34,8 @@ interface RecordedCall {
     readonly body?: Record<string, unknown>;
 }
 
-function report(summary: string, at = 1_000): QaapSelfRepairReport {
-    return { kind: 'visual-capture', summary, occurredAt: at, harness: 'claude', build: 'abc1234' };
+function report(category: QaapSelfRepairCategory, at = 1_000): QaapSelfRepairReport {
+    return { kind: 'visual-capture', category, occurredAt: at, harness: 'claude', build: 'abc1234' };
 }
 
 describe('qaap-self-repair', () => {
@@ -55,49 +57,55 @@ describe('qaap-self-repair', () => {
     });
 
     describe('report', () => {
-        it('anonymises paths, URLs, e-mails, tokens and preview ids', () => {
-            const text = sanitizeQaapSelfRepairText(
-                'Failed at /Users/alice/.qaap/workspaces/users/alice/o/r/src/app.ts via https://qaaq.dev/qaap-preview/u-alice-w-x-y-1234567/ '
-                + 'for alice@example.com with ghp_abcdefghijklmnopqrstuvwxyz123456 on u-juancris-w-workspac-p\n  next line',
-            );
-            expect(text).to.equal('Failed at <path> via <url> for <email> with <redacted> on <preview> next line');
+        it('classifies Qaap-side capture failures into fixed categories from the messages Qaap writes', () => {
+            const cases: Array<[string, QaapSelfRepairCategory]> = [
+                ['Automatic capture failed: canvas empty in src/secret-project/Page.tsx', 'capture-failed'],
+                ['Vista previa no disponible', 'capture-failed'],
+                ['Qaap could not capture the preview this time (the page did not finish loading for the headless browser).', 'capture-incomplete'],
+                ['No runnable preview target was found. Add a supported entry point or .qaap/preview.json before requesting visual evidence.', 'no-preview-target'],
+                ['The dev server did not become ready for the capture: Error: ACME_API_KEY missing at acme-billing/src/index.ts:3', 'dev-server-not-ready'],
+                ['The dev preview did not become ready, so no screenshot could be captured.', 'preview-not-ready'],
+                ['The recorded video could not be stored (size cap or storage limit reached).', 'video-not-stored'],
+                ['Something entirely different', 'other'],
+            ];
+            expect(cases.map(([reason]) => classifyQaapVisualCaptureFailure(reason))).to.deep.equal(cases.map(([, category]) => category));
         });
 
-        it('fingerprints the same failure alike whatever its numbers or quoted values', () => {
-            const a = qaapSelfRepairFingerprint(report('The dev server did not become ready on port 5173 after 30 s'));
-            const b = qaapSelfRepairFingerprint(report('The dev server did not become ready on port 4321 after 45 s'));
-            const c = qaapSelfRepairFingerprint(report('No runnable preview target was found.'));
-            expect(a).to.equal(b);
-            expect(a).to.not.equal(c);
-            expect(a).to.match(/^[a-f0-9]{16}$/);
+        it('fingerprints by kind and category', () => {
+            expect(qaapSelfRepairFingerprint(report('no-preview-target'))).to.equal(qaapSelfRepairFingerprint(report('no-preview-target', 99)));
+            expect(qaapSelfRepairFingerprint(report('no-preview-target'))).to.not.equal(qaapSelfRepairFingerprint(report('capture-failed')));
+            expect(qaapSelfRepairFingerprint(report('other'))).to.match(/^[a-f0-9]{16}$/);
         });
 
-        it('puts the fingerprint marker in the issue body and no user data', () => {
-            const body = qaapSelfRepairIssueBody(report('Automatic capture failed'), 'abcdef0123456789');
+        it('writes the issue from the category and the allowlisted metadata only', () => {
+            const body = qaapSelfRepairIssueBody(report('dev-server-not-ready'), 'abcdef0123456789');
             expect(body.startsWith(qaapSelfRepairMarker('abcdef0123456789'))).to.equal(true);
-            expect(body).to.contain('Automatic capture failed');
+            expect(body).to.contain('`dev-server-not-ready`');
             expect(body).to.contain('claude');
+            expect(qaapSelfRepairIssueTitle(report('no-preview-target'))).to.equal('Qaap repair: No runnable preview target was found for the project');
         });
 
-        it('accepts only the documented shape from a tenant, sanitised again', () => {
-            expect(parseQaapSelfRepairReport({ kind: 'visual-capture', summary: 'at /home/bob/x', occurredAt: 5, harness: 'codex', build: 'x'.repeat(80) }))
-                .to.deep.equal({ kind: 'visual-capture', summary: 'at <path>', occurredAt: 5, harness: 'codex', build: undefined });
-            expect(parseQaapSelfRepairReport({ kind: 'other', summary: 'x', occurredAt: 5 })).to.equal(undefined);
-            expect(parseQaapSelfRepairReport({ kind: 'visual-capture', summary: 'x' })).to.equal(undefined);
+        it('accepts only the documented shape from a tenant: a known category and short metadata, no free text', () => {
+            expect(parseQaapSelfRepairReport({
+                kind: 'visual-capture', category: 'capture-failed', occurredAt: 5, harness: 'codex', build: 'x'.repeat(80), summary: 'leaked stderr',
+            })).to.deep.equal({ kind: 'visual-capture', category: 'capture-failed', occurredAt: 5, harness: 'codex', build: undefined });
+            expect(parseQaapSelfRepairReport({ kind: 'visual-capture', category: 'made-up', occurredAt: 5 })).to.equal(undefined);
+            expect(parseQaapSelfRepairReport({ kind: 'other', category: 'other', occurredAt: 5 })).to.equal(undefined);
+            expect(parseQaapSelfRepairReport({ kind: 'visual-capture', category: 'other' })).to.equal(undefined);
             expect(parseQaapSelfRepairReport('nope')).to.equal(undefined);
         });
     });
 
     describe('outbox', () => {
-        it('queues sanitised reports with the build, caps them and empties on drain', () => {
+        it('queues category reports with the build, caps them and empties on drain', () => {
             process.env.QAAP_BUILD_SHA = 'deadbee';
             const outbox = new QaapSelfRepairOutbox();
             for (let index = 0; index < QAAP_SELF_REPAIR_OUTBOX_CAPACITY + 5; index++) {
-                outbox.enqueue({ kind: 'visual-capture', summary: `failure ${index} in /tmp/x`, harness: 'pi' }, 10);
+                outbox.enqueue({ kind: 'visual-capture', category: index === 5 ? 'no-preview-target' : 'other', harness: 'pi' }, 10);
             }
             const drained = outbox.drain(20);
             expect(drained).to.have.length(QAAP_SELF_REPAIR_OUTBOX_CAPACITY);
-            expect(drained[0]).to.deep.equal({ kind: 'visual-capture', summary: 'failure 5 in <path>', occurredAt: 10, harness: 'pi', build: 'deadbee' });
+            expect(drained[0]).to.deep.equal({ kind: 'visual-capture', category: 'no-preview-target', occurredAt: 10, harness: 'pi', build: 'deadbee' });
             expect(outbox.size()).to.equal(0);
         });
     });
@@ -132,33 +140,53 @@ describe('qaap-self-repair', () => {
                 ? { status: 200, body: [] }
                 : call.url.endsWith('/issues') ? { status: 201, body: { number: 42 } } : { status: 201, body: {} });
 
-            await reporter.file([report('No runnable preview target was found.', 1_000)], 1_000);
-            await reporter.file([report('No runnable preview target was found.', 2_000), report('No runnable preview target was found.', 3_000)], 3_000);
-            await reporter.file([report('No runnable preview target was found.', 9_000)], 1_000 + QAAP_SELF_REPAIR_WRITE_WINDOW_MS + 1);
+            await reporter.file([report('no-preview-target', 1_000)], 1_000);
+            await reporter.file([report('no-preview-target', 2_000), report('no-preview-target', 3_000)], 3_000);
+            await reporter.file([report('no-preview-target', 9_000)], 1_000 + QAAP_SELF_REPAIR_WRITE_WINDOW_MS + 1);
 
             expect(calls.map(call => `${call.method} ${call.url.replace('https://api.github.com', '')}`)).to.deep.equal([
-                'GET /repos/juancristobalgd1/qaap/issues?state=open&labels=qaap-repair&per_page=100',
+                'GET /repos/juancristobalgd1/qaap/issues?state=open&labels=qaap-repair&per_page=100&page=1',
                 'POST /repos/juancristobalgd1/qaap/issues',
                 'POST /repos/juancristobalgd1/qaap/issues/42/comments',
             ]);
             expect(calls[1].headers.Authorization).to.equal('Bearer secret-token');
             expect(calls[1].body?.labels).to.deep.equal(['qaap-repair']);
-            expect(String(calls[1].body?.title)).to.contain('Qaap repair: Visual verification could not capture the preview');
+            expect(String(calls[1].body?.title)).to.equal('Qaap repair: No runnable preview target was found for the project');
             expect(String(calls[2].body?.body)).to.contain('3 more times');
         });
 
         it('reuses an open issue found by its marker after a restart', async () => {
             process.env.QAAP_SELF_REPAIR_REPO = 'juancristobalgd1/qaap';
             process.env.QAAP_SELF_REPAIR_GITHUB_TOKEN = 'secret-token';
-            const failure = report('Automatic capture failed: canvas empty');
+            const failure = report('capture-failed');
             const marker = qaapSelfRepairMarker(qaapSelfRepairFingerprint(failure));
             const { reporter, calls } = reporterWith(call => call.method === 'GET'
                 ? { status: 200, body: [{ number: 7, body: `${marker}\\nold` }, { number: 8, body: marker, pull_request: {} }] }
                 : { status: 201, body: {} });
             await reporter.file([failure]);
             expect(calls.map(call => call.method + ' ' + call.url.split('/repos/juancristobalgd1/qaap')[1])).to.deep.equal([
-                'GET /issues?state=open&labels=qaap-repair&per_page=100',
+                'GET /issues?state=open&labels=qaap-repair&per_page=100&page=1',
                 'POST /issues/7/comments',
+            ]);
+        });
+
+        it('reads every page of open repair issues before deciding to open a new one', async () => {
+            process.env.QAAP_SELF_REPAIR_REPO = 'juancristobalgd1/qaap';
+            process.env.QAAP_SELF_REPAIR_GITHUB_TOKEN = 'secret-token';
+            const failure = report('video-not-stored');
+            const marker = qaapSelfRepairMarker(qaapSelfRepairFingerprint(failure));
+            const filler = Array.from({ length: 100 }, (_, index) => ({ number: 1000 + index, body: 'unrelated' }));
+            const { reporter, calls } = reporterWith(call => {
+                if (call.method !== 'GET') {
+                    return { status: 201, body: {} };
+                }
+                return call.url.endsWith('page=1') ? { status: 200, body: filler } : { status: 200, body: [{ number: 55, body: marker }] };
+            });
+            await reporter.file([failure]);
+            expect(calls.map(call => call.method + ' ' + call.url.split('/repos/juancristobalgd1/qaap')[1])).to.deep.equal([
+                'GET /issues?state=open&labels=qaap-repair&per_page=100&page=1',
+                'GET /issues?state=open&labels=qaap-repair&per_page=100&page=2',
+                'POST /issues/55/comments',
             ]);
         });
 
@@ -176,8 +204,8 @@ describe('qaap-self-repair', () => {
                 }
                 return call.method === 'GET' ? { status: 200, body: [] } : { status: 201, body: { number: 1 } };
             });
-            await reporter.file([report('first failure')]);
-            await reporter.file([report('another, different failure')]);
+            await reporter.file([report('capture-failed')]);
+            await reporter.file([report('capture-incomplete')]);
             const paths = calls.map(call => `${call.method} ${call.url.replace('https://api.github.com', '')}`);
             expect(paths.filter(entry => entry.includes('access_tokens'))).to.have.length(1);
             expect(paths[0]).to.equal('GET /repos/juancristobalgd1/qaap/installation');
@@ -195,7 +223,7 @@ describe('qaap-self-repair', () => {
             const warn = console.warn;
             console.warn = () => undefined;
             try {
-                await reporter.file([report('x')]);
+                await reporter.file([report('other')]);
             } finally {
                 console.warn = warn;
             }

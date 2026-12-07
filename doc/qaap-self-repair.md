@@ -15,15 +15,18 @@ Failures in the project itself (render errors, a page that throws) keep the exis
 
 ## Privacy
 
-A report carries only:
-- the failure kind and the failure message;
-- the harness;
+A report carries a **fixed failure category** and allowlisted metadata only:
+- the kind and the category (`capture-failed`, `capture-incomplete`, `no-preview-target`, `dev-server-not-ready`,
+  `preview-not-ready`, `video-not-stored`, `other`);
+- the harness id;
 - `QAAP_BUILD_SHA`;
 - a timestamp.
 
-Before anything leaves the backend, the message is stripped of absolute paths, URLs (preview hosts carry the login),
-e-mail addresses, tokens and preview ids (`sanitizeQaapSelfRepairText`). The control plane sanitises again on
-receipt. No login, project name, prompt or code is included.
+The failure's text never leaves the backend. Messages can quote project output (a dev server's stderr, route names),
+which no pattern-based redaction can make safe, so the backend maps each message Qaap writes to its category
+(`classifyQaapVisualCaptureFailure`) and sends only that. The control plane accepts only known categories and short
+metadata from tenants. No login, project name, message, path, URL, prompt or code is included: reproduce from the
+category and the code path that writes it.
 
 ## Flow
 

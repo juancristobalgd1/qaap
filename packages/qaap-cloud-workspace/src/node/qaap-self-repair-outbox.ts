@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { injectable } from '@theia/core/shared/inversify';
-import { sanitizeQaapSelfRepairText, type QaapSelfRepairReport } from './qaap-self-repair-report';
+import { qaapSelfRepairMetadata, type QaapSelfRepairReport } from './qaap-self-repair-report';
 
 export const QAAP_SELF_REPAIR_OUTBOX_CAPACITY = 50;
 export const QAAP_SELF_REPAIR_OUTBOX_TTL_MS = 6 * 60 * 60 * 1000;
@@ -23,10 +23,10 @@ export class QaapSelfRepairOutbox {
         this.prune(now);
         this.entries.push({
             kind: report.kind,
-            summary: sanitizeQaapSelfRepairText(report.summary),
+            category: report.category,
             occurredAt: report.occurredAt ?? now,
-            harness: report.harness,
-            build: process.env.QAAP_BUILD_SHA?.trim() || undefined,
+            harness: qaapSelfRepairMetadata(report.harness),
+            build: qaapSelfRepairMetadata(process.env.QAAP_BUILD_SHA?.trim()),
         });
         if (this.entries.length > QAAP_SELF_REPAIR_OUTBOX_CAPACITY) {
             this.entries.splice(0, this.entries.length - QAAP_SELF_REPAIR_OUTBOX_CAPACITY);

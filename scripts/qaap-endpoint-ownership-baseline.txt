@@ -16,6 +16,12 @@ packages/qaap-cloud-workspace/src/node/qaap-push-outbox-endpoint.ts :: GET QAAP_
 # by a user session: the caller is the control plane. 401 without a valid probe, 404 outside
 # tenant-backend mode.
 
+packages/qaap-cloud-workspace/src/node/qaap-self-repair-outbox-endpoint.ts :: GET QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH
+# Tenant "Qaap repair" outbox, drained by the control plane (QaapSelfRepairDrainer). Same scheme
+# as the push outbox: authenticated by the per-tenant signed probe (QaapTenantBusyProbe.verify),
+# not by a user session, since the caller is the control plane. 401 without a valid probe, 404
+# outside tenant-backend mode. Entries are fixed failure categories, no user data.
+
 packages/qaap-remote/src/node/qaap-remote-ssh-tenant-endpoint.ts :: POST QAAP_REMOTE_SSH_TENANT_CONNECT_PATH
 # Tenant-backend door of "open an SSH connection", called by the control plane only (F2b-1). Authenticated by an HMAC over
 # the login, a timestamp, a one-use nonce and the SHA-256 of the exact body, made with the tenant-scoped secret

@@ -277,8 +277,9 @@ describe('QaapAgentConversationStore visual verification', () => {
         await store.recordVisualVerificationFailure('conversation-1', 'Again.', 'agent-1', false);
         const reports = outbox.drain();
         expect(reports).to.have.length(1);
-        expect(reports[0].kind).to.equal('visual-capture');
-        expect(reports[0].summary).to.equal('The dev server did not become ready: spawn error: spawn pnpm ENOENT in <path>');
+        // Only the fixed category leaves the backend, never the message (it named the project's path).
+        expect(reports[0]).to.include({ kind: 'visual-capture', category: 'dev-server-not-ready' });
+        expect(JSON.stringify(reports[0])).to.not.contain('alice');
     });
 
     it('does not report a project-side failure (the repair loop handles it)', async () => {
