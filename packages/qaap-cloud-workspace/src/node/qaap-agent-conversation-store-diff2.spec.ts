@@ -31,7 +31,12 @@ describe('qaap-agent-conversation-store-diff2 rewind', () => {
             agUiStreamByTaskId: new Map(),
             taskToConversation: new Map(),
             runSerializedGit: <T>(_cwd: string, job: () => Promise<T>): Promise<T> => job(),
-            mutatingGit: async (): Promise<QaapGitRunResult> => ({ status: repositoryStatus, stdout: '', stderr: '' }),
+            // A full restore snapshots the working tree first (write-tree); everything else answers empty.
+            mutatingGit: async (_cwd: string, args: readonly string[]): Promise<QaapGitRunResult> => ({
+                status: repositoryStatus,
+                stdout: args.includes('write-tree') ? '4b825dc642cb6eb9a060e54bf8d69288fbee4904\n' : '',
+                stderr: '',
+            }),
             captureCheckpoint: async () => undefined,
             fire: () => undefined,
             persist: async () => undefined,

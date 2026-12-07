@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as path from 'path';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import {
     QAAP_AGENT_AUTOMATIONS_API_PATH,
@@ -107,7 +108,8 @@ describe('QaapAgentAutomationsEndpoint & wiring', () => {
         expect(created.status).to.equal(201);
         expect(created.body).to.include({
             title: 'Morning brief',
-            cwd: '/repos/alice/app',
+            // The trust root is resolved to an absolute native path (drive letter on Windows).
+            cwd: path.resolve('/repos/alice/app'),
             trigger: 'cron',
             cronExpression: '0 9 * * 1-5',
             timezone: 'Europe/Madrid',

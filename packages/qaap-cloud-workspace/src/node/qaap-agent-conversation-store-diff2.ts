@@ -8,8 +8,7 @@ import {
 import { planConversationRewind } from '../common/qaap-agent-conversation-rewind';
 import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
-import { QAAP_GIT_ADD_ALL_TIMEOUT_MS } from './qaap-agent-conversation-store-git';
-import { computeRewindPreview, planRewindRestore, type QaapRewindGitRunner } from './qaap-agent-conversation-rewind-preview-git';
+import { computeRewindPreview, planRewindRestore, restoreWorktreeToCheckpoint, type QaapRewindGitRunner } from './qaap-agent-conversation-rewind-preview-git';
 
 /** Tenant-wrapped async git in `cwd` (same invocation as `mutatingGit`, 64 MiB output buffer). */
 function rewindGitRunner(ctx: QaapAgentConversationStoreContext, cwd: string): QaapRewindGitRunner {
@@ -44,15 +43,9 @@ function captureUndoAndRestore(ctx: QaapAgentConversationStoreContext, conv: Qaa
         if (applySelective) {
             await applySelective();
         } else {
-            const restore = await ctx.mutatingGit(
-                cwd,
-                ['restore', '--source', checkpoint.commit, '--worktree', '--', '.'],
-                undefined,
-                QAAP_GIT_ADD_ALL_TIMEOUT_MS,
-            );
-            if (restore.status !== 0) {
-                throw new Error(`Restore failed: ${(restore.stderr || '').trim() || 'git restore error'}`);
-            }
+            // Full restore: contents and modes of the whole tree, then the files created after the checkpoint
+            // removed (a bare `git restore -- .` left those in place). The undo checkpoint above keeps it reversible.
+            await restoreWorktreeToCheckpoint(rewindGitRunner(ctx, cwd), conv, checkpoint);
         }
         return undo ? { ...undo, restoredFrom: checkpoint.commit } : undefined;
     });

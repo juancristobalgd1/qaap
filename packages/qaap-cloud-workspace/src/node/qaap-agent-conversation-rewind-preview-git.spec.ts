@@ -13,6 +13,7 @@ import {
     computeRewindPreview,
     planRewindRestore,
     QaapRewindConfirmationRequiredError,
+    restoreWorktreeToCheckpoint,
     snapshotRewindWorkingTree,
     type QaapRewindGitRunner,
 } from './qaap-agent-conversation-rewind-preview-git';
@@ -120,6 +121,36 @@ describe('qaap-agent-conversation-rewind-preview-git', function (): void {
         expect(fs.readFileSync(path.join(cwd, 'user.txt'), 'utf8')).to.equal('one\n');
         expect(fs.readFileSync(path.join(cwd, 'keep.txt'), 'utf8')).to.equal('base\n');
         expect((await computeRewindPreview(git, conv, target)).preview.files).to.deep.equal([]);
+    });
+
+    it('a full restore (no selective options) removes the files the agent created after the checkpoint', async () => {
+        const target = await checkpoint('turn1');
+        write('agent.txt', 'one\ntwo\n');
+        write('src/new-module.ts', 'export const x = 1;\n');
+        const turn2 = await checkpoint('turn2');
+        write('notes.txt', 'the user\'s own untracked file\n');
+        const conv = { id: 'c', cwd, checkpoints: [target, turn2] };
+
+        // The store's full restore (captureUndoAndRestore without options).
+        await restoreWorktreeToCheckpoint(git, conv, target);
+
+        expect(fs.readFileSync(path.join(cwd, 'agent.txt'), 'utf8')).to.equal('one\n');
+        expect(fs.existsSync(path.join(cwd, 'src/new-module.ts')), 'agent-created file removed').to.equal(false);
+        expect(fs.readFileSync(path.join(cwd, 'notes.txt'), 'utf8'), 'unrelated user file kept').to.equal('the user\'s own untracked file\n');
+    });
+
+    it('a full restore puts back an executable bit the agent dropped (mode-only change)', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.chmodSync(path.join(cwd, 'keep.txt'), 0o755);
+        spawnGit(['add', '-A']);
+        spawnGit(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'exec']);
+        const target = await checkpoint('turn1');
+        fs.chmodSync(path.join(cwd, 'keep.txt'), 0o644);
+        const turn2 = await checkpoint('turn2');
+        await restoreWorktreeToCheckpoint(git, { id: 'c', cwd, checkpoints: [target, turn2] }, target);
+        expect(fs.statSync(path.join(cwd, 'keep.txt')).mode & 0o111, 'executable again').to.not.equal(0);
     });
 
     it('reports no restore when there is no checkpoint', async () => {

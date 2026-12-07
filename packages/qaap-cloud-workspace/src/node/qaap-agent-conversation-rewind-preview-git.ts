@@ -288,6 +288,26 @@ export async function applyRewindRestore(
     }
 }
 
+/**
+ * Full restore of the working tree to `checkpoint` (no selective options): the whole-tree `git restore` puts back
+ * contents and modes (an executable bit the agent dropped comes back, which the per-file classification does not
+ * see), then the files the agent turns created after the checkpoint are removed (`action: 'delete'`), which the
+ * whole-tree restore leaves in place. Unrelated untracked user files are kept: only classified paths are deleted.
+ */
+export async function restoreWorktreeToCheckpoint(
+    git: QaapRewindGitRunner,
+    conv: Pick<QaapAgentConversation, 'id' | 'cwd' | 'checkpoints'>,
+    checkpoint: QaapConversationCheckpoint,
+): Promise<void> {
+    // Classified before anything changes: the deletions are the files that exist now but not in the checkpoint.
+    const computation = await computeRewindPreview(git, conv, checkpoint);
+    await runOrThrow(git, ['restore', '--source', checkpoint.commit, '--worktree', '--', '.'], 'Restore', undefined, QAAP_GIT_ADD_ALL_TIMEOUT_MS);
+    const deletions = computation.files.filter(file => file.action === 'delete');
+    if (deletions.length > 0) {
+        await applyRewindRestore(git, checkpoint.commit, deletions, computation.untracked);
+    }
+}
+
 /** Thrown when an `all` restore includes unsafe files without `confirmUnsafe` (HTTP 409). */
 export class QaapRewindConfirmationRequiredError extends Error {
     constructor(message: string) {

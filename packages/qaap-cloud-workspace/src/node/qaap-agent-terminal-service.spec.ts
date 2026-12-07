@@ -136,7 +136,8 @@ describe('QaapAgentTerminalService', () => {
         });
         expect(created.terminalId).to.equal(10);
         expect(created.title).to.equal('Tests');
-        expect(created.cwd).to.equal(fs.realpathSync(subDir));
+        // Native realpath, like the service: expands Windows 8.3 short names (RUNNER~1) in the temp dir.
+        expect(created.cwd).to.equal(fs.realpathSync.native(subDir));
         const proc = processes.get(10)!;
         expect(proc.written).to.deep.equal(['npm test\n']);
 
