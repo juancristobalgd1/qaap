@@ -198,6 +198,26 @@ describe('QaapTranscriptBrowserTabs', () => {
         expect(stripLabels(surface)).to.deep.equal(['todo-app']);
     });
 
+    it('leaves Enter/Space on a tab\'s close button to the button instead of activating the tab', () => {
+        const binding = createBinding([]);
+        const tabs = new QaapTranscriptBrowserTabs({ storage: () => storage });
+        const surface = createSurfaceHost();
+        tabs.attach('conv-1', surface, binding);
+        const first = tabs.addTab('conv-1')!;
+        tabs.addTab('conv-1');
+        tabs.activate('conv-1', QAAP_PRIMARY_BROWSER_TAB_ID);
+        const close = surface.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-browser-tab-close')[0];
+        const view = surface.ownerDocument.defaultView!;
+        const onClose = new view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+        close.dispatchEvent(onClose);
+        expect(onClose.defaultPrevented).to.equal(false);
+        expect(tabs.activeTabId('conv-1')).to.equal(QAAP_PRIMARY_BROWSER_TAB_ID);
+        // The same key on the tab itself still activates it.
+        const tabEl = close.closest<HTMLElement>('.theia-mobile-transcript-browser-tab')!;
+        tabEl.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        expect(tabs.activeTabId('conv-1')).to.equal(first.id);
+    });
+
     it(`caps extra tabs at ${QAAP_BROWSER_TABS_MAX_EXTRA} and disables "+" at the cap`, () => {
         const tabs = new QaapTranscriptBrowserTabs({ storage: () => storage });
         const surface = createSurfaceHost();

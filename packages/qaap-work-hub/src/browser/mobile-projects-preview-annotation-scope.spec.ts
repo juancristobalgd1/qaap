@@ -93,4 +93,22 @@ describe('preview annotation scope', () => {
         expect(store.listScope(otherProject)).to.deep.equal([]);
         expect(store.listForConversation(otherProject.workspaceId, otherProject.threadId)).to.deep.equal([]);
     });
+
+    it('scopes an extra browser tab to its own page and frame, not the project preview', () => {
+        const frame = document.createElement('iframe');
+        Object.defineProperty(frame, 'clientWidth', { value: 640 });
+        Object.defineProperty(frame, 'clientHeight', { value: 480 });
+        const tab = resolvePreviewAnnotationScopeExtracted(
+            ctxFor('http://127.0.0.1:3002/dashboard', 'conv-1'),
+            project,
+            'https://docs.example.com/guide?x=1#intro',
+            frame,
+        );
+        expect(tab.previewUrl).to.equal('https://docs.example.com');
+        expect(tab.route).to.equal('/guide?x=1#intro');
+        expect(tab.viewportWidth).to.equal(640);
+        expect(tab.viewportHeight).to.equal(480);
+        // Without a frame the project preview's live URL still wins.
+        expect(scopeAt('http://127.0.0.1:3002/dashboard').route).to.equal('/dashboard');
+    });
 });

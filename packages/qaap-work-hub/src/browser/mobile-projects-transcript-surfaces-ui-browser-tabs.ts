@@ -90,7 +90,8 @@ export function createTranscriptBrowserTabChromeExtracted(ctx: MobileProjectsTra
         openExternal: target => {
             window.open(target, '_blank', 'noopener,noreferrer');
         },
-        getAnnotationScope: () => ctx.resolvePreviewAnnotationScope(project, chrome.getCurrentUrl() || 'about:blank'),
+        // This tab's own page and frame, not the project preview's (markers are filtered by URL and route).
+        getAnnotationScope: () => ctx.resolvePreviewAnnotationScope(project, chrome.getCurrentUrl() || 'about:blank', chrome.frame),
         composerSession: ctx.host.resolveAnnotationComposerSession(),
     });
     const input = chrome.root.querySelector<HTMLInputElement>('.theia-mini-browser-url-field input');

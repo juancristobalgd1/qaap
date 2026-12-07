@@ -451,7 +451,7 @@ export class MobileProjectsTranscriptSurfacesUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
-    public resolvePreviewAnnotationScope(project: MobileProjectEntry, previewUrl: string): {
+    public resolvePreviewAnnotationScope(project: MobileProjectEntry, previewUrl: string, frame?: HTMLIFrameElement): {
         previewId: string;
         workspaceId: string;
         threadId: string;
@@ -461,7 +461,7 @@ export class MobileProjectsTranscriptSurfacesUi {
         viewportWidth: number;
         viewportHeight: number;
     } {
-        return resolvePreviewAnnotationScopeExtracted(this, project, previewUrl);
+        return resolvePreviewAnnotationScopeExtracted(this, project, previewUrl, frame);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */

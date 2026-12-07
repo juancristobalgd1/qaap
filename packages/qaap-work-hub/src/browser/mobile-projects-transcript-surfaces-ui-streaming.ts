@@ -363,7 +363,12 @@ export function wireTranscriptPreviewAnnotationScopeExtracted(ctx: MobileProject
         surface?.picker.setComposerSession(ctx.host.resolveAnnotationComposerSession());
 }
 
-export function resolvePreviewAnnotationScopeExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry, previewUrl: string): {
+/**
+ * The annotation scope of a preview page. Without `frame` it describes the project preview (its live URL wins over
+ * `previewUrl`); with `frame` (an extra browser tab) it describes that tab's own page: `previewUrl` and the frame.
+ */
+export function resolvePreviewAnnotationScopeExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry, previewUrl: string,
+    frame?: HTMLIFrameElement): {
         previewId: string;
         workspaceId: string;
         threadId: string;
@@ -373,7 +378,7 @@ export function resolvePreviewAnnotationScopeExtracted(ctx: MobileProjectsTransc
         viewportWidth: number;
         viewportHeight: number;
     } {
-        const live = ctx.getTranscriptEmbeddedPreviewUrl() || previewUrl;
+        const live = frame ? previewUrl : ctx.getTranscriptEmbeddedPreviewUrl() || previewUrl;
         let stablePreviewUrl = previewUrl;
         let route = '/';
         try {
@@ -387,7 +392,7 @@ export function resolvePreviewAnnotationScopeExtracted(ctx: MobileProjectsTransc
         }
         const narrow = typeof matchMedia === 'function'
             && matchMedia('(max-width: 767px), (pointer: coarse)').matches;
-        const frame = ctx.host.transcriptEmbeddedPreview?.frame;
+        const sizeFrame = frame ?? ctx.host.transcriptEmbeddedPreview?.frame;
         const identity = ctx.resolveTranscriptPreviewIdentity(project, ctx.host.transcriptOpenSummary);
         return {
             previewId: buildQaapPreviewId(identity),
@@ -398,8 +403,8 @@ export function resolvePreviewAnnotationScopeExtracted(ctx: MobileProjectsTransc
             previewUrl: stablePreviewUrl,
             route,
             viewportMode: narrow ? 'mobile' : 'desktop',
-            viewportWidth: frame?.clientWidth || window.innerWidth,
-            viewportHeight: frame?.clientHeight || window.innerHeight,
+            viewportWidth: sizeFrame?.clientWidth || window.innerWidth,
+            viewportHeight: sizeFrame?.clientHeight || window.innerHeight,
         };
 }
 

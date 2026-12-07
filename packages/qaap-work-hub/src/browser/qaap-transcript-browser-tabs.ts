@@ -596,6 +596,10 @@ export class QaapTranscriptBrowserTabs {
         const activate = (): void => this.activate(scopeId, tabId);
         tab.addEventListener('click', activate);
         tab.addEventListener('keydown', event => {
+            // Only keys on the tab itself: Enter/Space on the close button must reach its own click.
+            if (event.target !== tab) {
+                return;
+            }
             if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 activate();
