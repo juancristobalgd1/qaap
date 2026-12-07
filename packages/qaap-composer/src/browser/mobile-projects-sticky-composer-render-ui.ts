@@ -558,9 +558,8 @@ export class MobileProjectsStickyComposerRenderUi {
             },
             afterInputChange: () => { /* sticky draft persisted in setDraft */ },
             getMentionOptions: () => this.host.stickyComposerContextUi.resolveComposerMentionOptions(this.host.stickyComposerBackendAgents, isChatSurface),
-            getVariableOptions: this.host.getComposerVariables
-                ? () => this.host.stickyComposerContextUi.resolveComposerVariableOptions()
-                : undefined,
+            getVariableOptions: () => this.host.stickyComposerContextUi.resolveComposerPullRequestOptions(project),
+            subscribeTokenOptionsChanged: listener => this.host.stickyComposerContextUi.onDidChangeTokenOptions(listener),
             getSkillOptions: this.host.getComposerSkills
                 ? () => this.host.stickyComposerContextUi.resolveComposerSkillOptions()
                 : undefined,

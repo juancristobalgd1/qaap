@@ -7361,6 +7361,51 @@ body.qaap-theme-dark .theia-qaap-agent-brand-icon.theia-mod-theme-adaptive .thei
   white-space: nowrap;
 }
 
+/* `#` pull requests, as T3 Code lists them: icon, number, then the title right after it (truncated). */
+.theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='#'] {
+  justify-content: flex-start;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='#'] .theia-mobile-projects-sticky-composer-mention-option-main {
+  flex: 0 0 auto;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='#'] .theia-mobile-projects-sticky-composer-mention-option-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  text-align: left;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option-icon.theia-mod-pr-open {
+  color: var(--theia-charts-green);
+  opacity: 1;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option-icon.theia-mod-pr-merged {
+  color: var(--theia-charts-purple);
+  opacity: 1;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option-icon.theia-mod-pr-closed {
+  color: var(--theia-errorForeground);
+  opacity: 1;
+}
+
+/* Informative row (loading, signed out, no repository): not a choice. */
+.theia-mobile-projects-sticky-composer-mention-option.theia-mod-placeholder {
+  cursor: default;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-projects-sticky-composer-mention-option.theia-mod-placeholder:hover {
+  background: transparent;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option.theia-mod-placeholder .theia-mobile-projects-sticky-composer-mention-option-label {
+  font-weight: 400;
+}
+
 .theia-mobile-projects-sticky-composer-agent,
 .theia-mobile-projects-sticky-composer-mode {
   flex: 0 1 auto;
