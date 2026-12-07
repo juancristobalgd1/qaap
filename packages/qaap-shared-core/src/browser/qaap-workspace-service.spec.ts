@@ -156,6 +156,38 @@ describe('QaapWorkspaceService default workspace', () => {
     });
 });
 
+describe('QaapWorkspaceService unload hooks', () => {
+    let disableJSDOM: () => void;
+    before(() => { disableJSDOM = enableJSDOM(); });
+    after(() => disableJSDOM());
+
+    it('never vetoes a reload in a browser, even one built on Electron (user agent says "Electron")', async () => {
+        const originalUserAgent = navigator.userAgent;
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: `${originalUserAgent} Electron/44.1` });
+        try {
+            const service = new TestWorkspaceService(FileStat.dir(REPO));
+            expect(service.onWillStop()).to.equal(undefined);
+            service.onStop();
+            expect(service.mostRecent).to.deep.equal([REPO.toString()]);
+        } finally {
+            Object.defineProperty(navigator, 'userAgent', { configurable: true, value: originalUserAgent });
+        }
+    });
+
+    it('keeps the upstream unload action in the real desktop shell (preload exposes electronTheiaCore)', async () => {
+        const originalUserAgent = navigator.userAgent;
+        Object.defineProperty(navigator, 'userAgent', { configurable: true, value: `${originalUserAgent} Electron/44.1` });
+        (window as { electronTheiaCore?: unknown }).electronTheiaCore = {};
+        try {
+            const service = new TestWorkspaceService(FileStat.dir(REPO));
+            expect(service.onWillStop()?.reason).to.equal('Set workspace root as most recently used');
+        } finally {
+            delete (window as { electronTheiaCore?: unknown }).electronTheiaCore;
+            Object.defineProperty(navigator, 'userAgent', { configurable: true, value: originalUserAgent });
+        }
+    });
+});
+
 describe('QaapWindowTitleRootName', () => {
     it('names the window after the pinned project folder', () => {
         expect(QaapWindowTitleRootName.fromHubProjectRoot(new URI('file:///workspace/repos/users/alice/acme/vyyq'))).to.equal('vyyq');

@@ -1,5 +1,25 @@
 # Handoff
 
+## 2026-12-07 — Plan de fluidez del flujo de trabajo (antes de los plugins)
+
+**Hecho hoy (en producción)**
+- #690–#695: árbol de archivos a la izquierda con breadcrumb `proyecto › carpeta › archivo` y copiar ruta (clic derecho / pulsación larga), filtro «solo modificados», adjuntos del composer en `.qaap-attachments/` (ignorado por git, nunca pisa archivos del proyecto), selector de proyecto bloqueado en el IDE, chips y píldoras con radio `--q-radius-chip`, previews de archivos instantáneas (sin lista cerrada de extensiones, caché, timeout + Retry).
+- Escritorio: v0.1.21 publicada con las 5 plataformas; v0.1.22 sin arm64 (4 cancelaciones de GitHub por capacidad); v0.1.23 en curso.
+
+**En curso (PRs pequeñas, en este orden)**
+- B `chore/qaap-delivery-arm64-tests`: workflow reutilizable `qaap-desktop-build.yml` + reintento arm64 en `macos-14` + publicación solo con los 5 instaladores; script `scripts/qaap-desktop-build-mac-arm64-local.sh`; specs migradas a `useSuiteAnimationFrameStub()`; token `--q-radius-chip`.
+- A (fallos): composer duplicado (el chat del IDE se crea al arrancar y deja su composer montado aunque el panel esté oculto; selectores sin acotar en `qaap-project-bootstrap-contribution.ts:792` y `qaap-agent-cli-update-toast.ts:157,166`); recarga bloqueada (veto `beforeunload` de Theia por editor sucio: sospecha `model.setValue(initialText)` del visor Monaco de Files ensucia el modelo); WebSocket de conversaciones reintentando cada 30 s en local (verificar con curl: 101/403/cierre por engine.io a 1 s).
+- C: vista previa de imágenes y búsqueda dentro del archivo en Files; limpieza automática de `.qaap-attachments` antiguos. («Create from the chat» de Automations ya estaba hecho en #683.)
+- D: cambio de conversación instantáneo (hoy: `forcePoll` en cada cambio, caché de segmentos de una sola conversación, reconstrucción completa del DOM) conservando el scroll guardado.
+- E: aceptar/rechazar cada hunk en la tarjeta «Changes this turn» del chat (backend `/stage-hunk` y `/discard-hunk` ya existe en `qaap-git-review-endpoint.ts`).
+- F: checkpoints por turno ya existen (`refs/qaap/checkpoints/...`, restore y rewind); falta que restaurar borre los archivos creados después del checkpoint (hoy `git restore --source` no los elimina) y hacerlo visible por turno.
+
+**Siguiente fase (punto 7, decidido por el usuario: después)**
+- Camino principal E2E con Playwright en móvil y escritorio (proyecto → tarea → agente → preview → diff → PR → merge) con capturas.
+- Presupuestos de rendimiento que fallen el CI: primer token, abrir archivo < 200 ms, cambio de conversación, fps de scroll del transcript (harness H4.2 existente).
+- Auditoría de textos de error (la frase diaria del chat vacío, p. ej. «404: Limits not found.», es intencionada: no tocar).
+- Benchmark frente a T3 Code / Cursor con tareas reales (piloto ADE existente) y sesiones de QA con el bot Fo (requiere autorizar su MCP).
+
 ## 2026-12-06 (noche) — Automations en el Work Hub (rama `feat/work-hub-automations`, PR #683)
 
 **Hecho**

@@ -39,6 +39,8 @@ export interface TranscriptFilesViewServices {
     listDirectory(resourcePath: string): Promise<readonly TranscriptFileTreeEntry[]>;
     relativePathForResource(resourcePath: string, rootUri: string): string;
     readFile(resourcePath: string): Promise<string>;
+    /** Raw bytes of a file (image previews). Without it images keep the "not available" note. */
+    readFileBytes?(resourcePath: string): Promise<Uint8Array>;
     resolveFileIcon?(resourcePath: string, isDirectory: boolean): string;
     /** SCM / git decoration for `resourcePath` (Explorer parity). */
     getFileDecoration?(resourcePath: string, isDirectory: boolean): TranscriptFileDecoration | undefined;
@@ -339,6 +341,31 @@ export function isTranscriptPreviewableTextFile(path: string): boolean {
     return !TRANSCRIPT_BINARY_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
 }
 
+const TRANSCRIPT_IMAGE_MIME_TYPES: Record<string, string> = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon',
+};
+/** Largest image the Files view decodes inline. */
+const FILES_PREVIEW_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+
+/** MIME type of an image the Files view can show inline, or `undefined`. (SVG previews as text.) */
+export function transcriptImageMimeType(path: string): string | undefined {
+    const base = path.slice(path.lastIndexOf('/') + 1);
+    const dot = base.lastIndexOf('.');
+    return dot > 0 ? TRANSCRIPT_IMAGE_MIME_TYPES[base.slice(dot + 1).toLowerCase()] : undefined;
+}
+
+/** `512 B`, `14.2 KB`, `3.1 MB`. */
+export function formatTranscriptFileSize(bytes: number): string {
+    if (bytes < 1024) {
+        return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** NUL bytes near the start: binary content that slipped past the extension check. */
 export function looksLikeTranscriptBinaryText(text: string): boolean {
     return text.slice(0, 8000).includes('\u0000');
@@ -523,7 +550,13 @@ export function mountTranscriptFilesView(
     moreBtn.setAttribute('aria-expanded', 'false');
     // The tree toggle leads the header, left of the file name; lock + ⋮ stay on the right
     // (⋮ starts here and may relocate to the Work Hub header).
-    previewActions.append(editToggleBtn, moreBtn);
+    const findBtn = document.createElement('button');
+    findBtn.type = 'button';
+    findBtn.className = 'theia-mobile-transcript-files-action theia-mobile-transcript-files-find codicon codicon-search';
+    findBtn.title = services.localize('qaap/mobileProjects/filesFindInFile', 'Find in file');
+    findBtn.setAttribute('aria-label', findBtn.title);
+    findBtn.disabled = true;
+    previewActions.append(findBtn, editToggleBtn, moreBtn);
     if (canShowChanges) {
         previewHeader.append(viewModeSwitch, treeToggleBtn, fileBreadcrumb, previewActions);
     } else {
@@ -531,7 +564,33 @@ export function mountTranscriptFilesView(
     }
     const previewBody = document.createElement('div');
     previewBody.className = 'theia-mobile-transcript-files-preview-body';
-    previewPane.append(previewHeader, previewBody);
+    // In-file search bar (opened by the header's Find button or Cmd/Ctrl+F in the preview).
+    const findBar = document.createElement('div');
+    findBar.className = 'theia-mobile-transcript-files-findbar';
+    findBar.hidden = true;
+    findBar.setAttribute('role', 'search');
+    const findInput = document.createElement('input');
+    findInput.type = 'search';
+    findInput.className = 'theia-mobile-transcript-files-findbar-input';
+    findInput.placeholder = services.localize('qaap/mobileProjects/filesFindPlaceholder', 'Find in file');
+    findInput.setAttribute('aria-label', findInput.placeholder);
+    findInput.spellcheck = false;
+    const findCount = document.createElement('span');
+    findCount.className = 'theia-mobile-transcript-files-findbar-count';
+    findCount.setAttribute('aria-live', 'polite');
+    const createFindBarButton = (iconClass: string, label: string): HTMLButtonElement => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `theia-mobile-transcript-files-findbar-button codicon ${iconClass}`;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        return button;
+    };
+    const findPrevBtn = createFindBarButton('codicon-arrow-up', services.localize('qaap/mobileProjects/filesFindPrevious', 'Previous match'));
+    const findNextBtn = createFindBarButton('codicon-arrow-down', services.localize('qaap/mobileProjects/filesFindNext', 'Next match'));
+    const findCloseBtn = createFindBarButton('codicon-close', services.localize('qaap/mobileProjects/filesFindClose', 'Close'));
+    findBar.append(findInput, findCount, findPrevBtn, findNextBtn, findCloseBtn);
+    previewPane.append(previewHeader, findBar, previewBody);
 
     let previewHeaderHost: HTMLElement | undefined;
     let changesHeaderActionHost: HTMLElement | undefined;
@@ -1264,6 +1323,71 @@ export function mountTranscriptFilesView(
         }
     };
 
+    /** Search works where the Monaco viewer/editor is mounted (it holds the text model searched). */
+    let findMatchCount = 0;
+    let findMatchIndex = -1;
+    const runFind = (): void => {
+        const editor = state.previewMonacoEditor;
+        const query = findInput.value;
+        findMatchCount = editor?.search?.(query) ?? 0;
+        findMatchIndex = findMatchCount > 0 ? 0 : -1;
+        if (findMatchIndex >= 0) {
+            editor?.revealMatch?.(findMatchIndex);
+        }
+        syncFindCount();
+    };
+    const stepFind = (delta: number): void => {
+        if (findMatchCount === 0) {
+            return;
+        }
+        findMatchIndex = (findMatchIndex + delta + findMatchCount) % findMatchCount;
+        state.previewMonacoEditor?.revealMatch?.(findMatchIndex);
+        syncFindCount();
+    };
+    const syncFindCount = (): void => {
+        findCount.textContent = findInput.value
+            ? (findMatchCount > 0 ? `${findMatchIndex + 1}/${findMatchCount}` : services.localize('qaap/mobileProjects/filesFindNone', 'No results'))
+            : '';
+        findPrevBtn.disabled = findMatchCount < 2;
+        findNextBtn.disabled = findMatchCount < 2;
+    };
+    const openFindBar = (): void => {
+        if (!state.previewMonacoEditor?.search) {
+            return;
+        }
+        findBar.hidden = false;
+        findInput.focus();
+        findInput.select();
+        if (findInput.value) {
+            runFind();
+        }
+    };
+    const closeFindBar = (): void => {
+        findBar.hidden = true;
+        state.previewMonacoEditor?.search?.('');
+        findMatchCount = 0;
+        findMatchIndex = -1;
+        syncFindCount();
+    };
+    const syncFindButton = (): void => {
+        findBtn.disabled = !state.previewMonacoEditor?.search;
+        if (findBtn.disabled && !findBar.hidden) {
+            findBar.hidden = true;
+        } else if (!findBar.hidden && findInput.value) {
+            // A new file under an open bar: search it too.
+            runFind();
+        }
+    };
+
+    let previewImageUrl: string | undefined;
+    const revokePreviewImage = (): void => {
+        if (previewImageUrl) {
+            URL.revokeObjectURL(previewImageUrl);
+            previewImageUrl = undefined;
+        }
+    };
+    disposables.push(Disposable.create(revokePreviewImage));
+
     const disposePreviewMonacoEditor = (): string | undefined => {
         syncPreviewTextFromEditor();
         const text = state.previewText;
@@ -1271,6 +1395,7 @@ export function mountTranscriptFilesView(
             state.previewMonacoEditor.dispose();
             state.previewMonacoEditor = undefined;
         }
+        syncFindButton();
         return text;
     };
 
@@ -1290,6 +1415,17 @@ export function mountTranscriptFilesView(
         requestId: number,
     ): void => {
         state.previewMonacoEditor = editor;
+        syncFindButton();
+        if (editor.onDidChangeSearchMatches) {
+            disposables.push(editor.onDidChangeSearchMatches(count => {
+                if (state.previewMonacoEditor !== editor) {
+                    return;
+                }
+                findMatchCount = count;
+                findMatchIndex = count > 0 ? Math.max(0, Math.min(findMatchIndex, count - 1)) : -1;
+                syncFindCount();
+            }));
+        }
         state.previewText = editor.getText();
         disposables.push(Disposable.create(() => {
             if (state.previewMonacoEditor === editor) {
@@ -1474,6 +1610,49 @@ export function mountTranscriptFilesView(
         const requestId = ++state.previewRequestId;
         state.selected = entry;
         syncPreviewEditUi();
+        revokePreviewImage();
+        const imageMimeType = transcriptImageMimeType(entry.relativePath);
+        if (imageMimeType && services.readFileBytes) {
+            renderPreviewLoading();
+            try {
+                const bytes = await services.readFileBytes(entry.resourcePath);
+                if (requestId !== state.previewRequestId) {
+                    return;
+                }
+                if (bytes.byteLength > FILES_PREVIEW_IMAGE_MAX_BYTES) {
+                    throw new Error('too large');
+                }
+                previewImageUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: imageMimeType }));
+                previewBody.replaceChildren();
+                const frame = document.createElement('div');
+                frame.className = 'theia-mobile-transcript-files-image-preview';
+                const image = document.createElement('img');
+                image.src = previewImageUrl;
+                image.alt = entry.name;
+                image.decoding = 'async';
+                const meta = document.createElement('div');
+                meta.className = 'theia-mobile-transcript-files-image-meta';
+                image.addEventListener('load', () => {
+                    meta.textContent = `${image.naturalWidth} × ${image.naturalHeight} · ${formatTranscriptFileSize(bytes.byteLength)}`;
+                }, { once: true });
+                frame.append(image, meta);
+                previewBody.append(frame);
+            } catch {
+                if (requestId === state.previewRequestId) {
+                    renderPreviewError(services.localize(
+                        'qaap/mobileProjects/filesReadFailed',
+                        'Could not read {0}',
+                        entry.relativePath,
+                    ), () => { void loadPreview(entry); });
+                }
+            } finally {
+                if (requestId === state.previewRequestId) {
+                    renderTree();
+                    syncTreeLayout();
+                }
+            }
+            return;
+        }
         if (!isTranscriptPreviewableTextFile(entry.relativePath)) {
             previewBody.replaceChildren();
             const note = document.createElement('div');
@@ -1762,6 +1941,45 @@ export function mountTranscriptFilesView(
     };
     filterInput.addEventListener('input', onFilterInput);
     disposables.push(Disposable.create(() => filterInput.removeEventListener('input', onFilterInput)));
+
+    const onFindClick = (): void => {
+        if (findBar.hidden) {
+            openFindBar();
+        } else {
+            closeFindBar();
+        }
+    };
+    findBtn.addEventListener('click', onFindClick);
+    findInput.addEventListener('input', runFind);
+    findPrevBtn.addEventListener('click', () => stepFind(-1));
+    findNextBtn.addEventListener('click', () => stepFind(1));
+    findCloseBtn.addEventListener('click', closeFindBar);
+    const onFindKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            stepFind(event.shiftKey ? -1 : 1);
+        } else if (event.key === 'Escape') {
+            event.preventDefault();
+            closeFindBar();
+            state.previewMonacoEditor?.focus();
+        }
+    };
+    findInput.addEventListener('keydown', onFindKeyDown);
+    // Cmd/Ctrl+F while the preview has focus opens the bar instead of the browser's page search.
+    const onPreviewKeyDown = (event: KeyboardEvent): void => {
+        if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f' && state.previewMonacoEditor?.search) {
+            event.preventDefault();
+            event.stopPropagation();
+            openFindBar();
+        }
+    };
+    previewPane.addEventListener('keydown', onPreviewKeyDown, true);
+    disposables.push(Disposable.create(() => {
+        findBtn.removeEventListener('click', onFindClick);
+        findInput.removeEventListener('input', runFind);
+        findInput.removeEventListener('keydown', onFindKeyDown);
+        previewPane.removeEventListener('keydown', onPreviewKeyDown, true);
+    }));
 
     const syncChangedOnlyButton = (): void => {
         changedOnlyBtn.classList.toggle('theia-mod-active', state.changedOnly);

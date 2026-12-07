@@ -241,4 +241,27 @@ describe('qaap-mobile-composer-device-attach', () => {
         expect(resolved, 'FILE_VARIABLE should resolve the absolute-URI arg').to.not.equal(undefined);
         expect(resolved.contextValue).to.equal('device-file-body');
     });
+
+    it('prunes attachment folders older than 30 days once per project per session, keeping recent ones and the .gitignore', async () => {
+        const { pruneOldComposerAttachments, resetComposerAttachmentPruneStateForTests, QAAP_COMPOSER_ATTACHMENT_MAX_AGE_MS } = loadAttach();
+        resetComposerAttachmentPruneStateForTests();
+        const now = 1_800_000_000_000;
+        const dir = new URI('file:///proj/.qaap-attachments');
+        const deleted: string[] = [];
+        const fileService = {
+            resolve: async () => ({
+                children: [
+                    { resource: dir.resolve('old11111'), isDirectory: true, mtime: now - QAAP_COMPOSER_ATTACHMENT_MAX_AGE_MS - 1 },
+                    { resource: dir.resolve('new22222'), isDirectory: true, mtime: now - 1000 },
+                    { resource: dir.resolve('.gitignore'), isDirectory: false, mtime: 0 },
+                ],
+            }),
+            delete: async (uri: URI) => { deleted.push(uri.path.base); },
+        };
+        expect(await pruneOldComposerAttachments(dir, fileService as never, now)).to.equal(1);
+        expect(deleted).to.deep.equal(['old11111']);
+        // Second call in the same session: no second sweep.
+        expect(await pruneOldComposerAttachments(dir, fileService as never, now)).to.equal(0);
+        expect(deleted).to.deep.equal(['old11111']);
+    });
 });

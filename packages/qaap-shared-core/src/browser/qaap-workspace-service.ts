@@ -97,6 +97,26 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
         return super.setWorkspace(workspaceStat);
     }
 
+    /**
+     * Theia's `environment.electron.is()` sniffs the user agent, so a browser that is itself built on Electron (the
+     * T3 Code preview pane, other embedded webviews) looks like the desktop app. The desktop-only unload veto
+     * ("Set workspace root as most recently used") then cancelled every reload and navigation of the web app
+     * (`beforeunload` + `preventDefault`, no dialog without user activation). Only the real desktop shell, whose
+     * preload exposes `electronTheiaCore`, keeps the upstream Electron behaviour; any browser records the most recent
+     * workspace fire-and-forget on stop, as upstream does for browsers.
+     */
+    override onWillStop(): ReturnType<WorkspaceService['onWillStop']> {
+        return isQaapDesktopShell() ? super.onWillStop() : undefined;
+    }
+
+    override onStop(): void {
+        if (isQaapDesktopShell()) {
+            super.onStop();
+            return;
+        }
+        this.setMostRecentlyUsedWorkspace();
+    }
+
     protected startsHubWithoutWorkspace(): boolean {
         return window.location.hash.length <= 1 && !peekPreferDesktopIde() && !matchesMobileOneColumnLayout();
     }
@@ -124,6 +144,11 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
         this.onWorkspaceLocationChangedEmitter.fire(stat);
         return true;
     }
+}
+
+/** The real Qaap desktop app: its preload exposes `electronTheiaCore` (a browser built on Electron does not). */
+export function isQaapDesktopShell(): boolean {
+    return typeof window !== 'undefined' && typeof (window as { electronTheiaCore?: unknown }).electronTheiaCore !== 'undefined';
 }
 
 /** Binds {@link QaapWorkspaceService} as the single workspace service, also behind the collaboration binding. */

@@ -16,18 +16,16 @@ import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/li
 import { MobileProjectsStickyComposerWorkspaceUi, type MobileProjectsStickyComposerWorkspaceHost } from './mobile-projects-sticky-composer-workspace-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { COMPOSER_BRANCH_SHEET_ROW_SELECTOR } from './qaap-composer-branch-sheet-row';
-import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { useSuiteAnimationFrameStub, useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
 
 describe('MobileProjectsStickyComposerWorkspaceUi', () => {
 
     useSuiteJSDOM();
+    useSuiteAnimationFrameStub();
 
     let originalFetch: typeof globalThis.fetch;
-    // Animation frames are stubbed with timers; any still pending when a test ends are cancelled, so a popover or
-    // bottom-sheet position callback can never run after the suite has torn its jsdom down ("window is not defined").
-    const pendingFrames = new Set<ReturnType<typeof setTimeout>>();
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
@@ -37,28 +35,10 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         if (!HTMLElement.prototype.scrollTo) {
             HTMLElement.prototype.scrollTo = () => undefined;
         }
-        const raf = (callback: FrameRequestCallback): number => {
-            const handle = setTimeout(() => {
-                pendingFrames.delete(handle);
-                callback(performance.now());
-            }, 0);
-            pendingFrames.add(handle);
-            return handle as unknown as number;
-        };
-        window.requestAnimationFrame = raf;
-        window.cancelAnimationFrame = (handle: number): void => {
-            const timer = handle as unknown as ReturnType<typeof setTimeout>;
-            pendingFrames.delete(timer);
-            clearTimeout(timer);
-        };
     });
 
     afterEach(() => {
         globalThis.fetch = originalFetch;
-        for (const handle of pendingFrames) {
-            clearTimeout(handle);
-        }
-        pendingFrames.clear();
         // Close any sheet a test left open, so its listeners stop scheduling new frames.
         document.body.replaceChildren();
     });

@@ -884,7 +884,12 @@ export class MobileProjectsAgentsHubInlineUi {
         this.host.transcriptLiveUi.stopTranscriptLiveWatch();
         const chatHost = this.host.agentsHubInlineChatHost;
         const project = this.resolveAgentsHubShellProject();
-        if (chatHost && project && this.host.agentsHubShellActive) {
+        if (this.host.replacingTranscriptSheet) {
+            // Switching to another conversation: the opener renders the target into this same
+            // host right after. Painting the idle shell here first was a wasted full render (or,
+            // with another run streaming in the project, a full render of that run) per switch.
+            this.host.transcriptConversationCache.delete(QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID);
+        } else if (chatHost && project && this.host.agentsHubShellActive) {
             this.host.transcriptConversationCache.delete(QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID);
             this.renderAgentsHubShellChat(chatHost, project, this.resolveAgentsHubShellSummary(project));
         } else if (chatHost) {

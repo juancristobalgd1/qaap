@@ -19,7 +19,7 @@ import { resolveMessagePreviewText } from '../common/qaap-agent-message-content'
 import { isSuccessfulAgentTurn } from '../common/qaap-agent-turn-outcome';
 import { goalLoopSummaryFields } from '../common/qaap-agent-goal-loop-labels';
 import { normalizeCwd } from './mobile-projects-active-tasks';
-import { SSE_RECONNECT_BASE_MS, SSE_RECONNECT_MAX_MS, WS_RECONNECT_MAX_MS } from './mobile-projects-conversations';
+import { SSE_RECONNECT_BASE_MS, SSE_RECONNECT_MAX_MS, resolveWebSocketReconnectMaxDelayMs } from './mobile-projects-conversations';
 import { resolveQaapRetryBackoffDelayMs } from '@theia/qaap-adapters/lib/common/qaap-retry-backoff';
 import { refreshControlPlaneConnectionToken } from './qaap-ws-connection-token-refresh';
 import type { ConversationMessageDeltaEvent, ConversationMessageEvent, ConversationServerEvent } from './mobile-projects-conversations';
@@ -133,7 +133,7 @@ export function scheduleWebSocketReconnectExtracted(ctx: MobileProjectsConversat
         const refreshed = refreshControlPlaneConnectionToken();
         const delay = resolveQaapRetryBackoffDelayMs(ctx.wsReconnectAttempt, {
             baseDelayMs: 1_000,
-            maxDelayMs: WS_RECONNECT_MAX_MS,
+            maxDelayMs: resolveWebSocketReconnectMaxDelayMs(ctx.wsReconnectAttempt),
         });
         ctx.wsReconnectAttempt++;
         ctx.wsReconnectHandle = window.setTimeout(() => {

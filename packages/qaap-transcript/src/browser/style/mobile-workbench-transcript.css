@@ -3461,6 +3461,135 @@ body.qaap-theme-light .theia-mobile-tool-group.running .theia-mobile-tool-group-
   margin-top: 0;
 }
 
+/* Per-hunk review under a file row of "Changes this turn": chevron, hunks with Keep / Reject. */
+.theia-mobile-diff-summary-hunk-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theia-mobile-diff-summary-hunk-toggle:hover,
+.theia-mobile-diff-summary-hunk-toggle:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-diff-summary-hunks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 8px 22px;
+}
+
+.theia-mobile-diff-summary-hunks[hidden] {
+  display: none;
+}
+
+.theia-mobile-diff-summary-hunks-status {
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-diff-summary-hunks-status.theia-mod-error {
+  color: var(--theia-errorForeground);
+}
+
+.theia-mobile-diff-summary-hunk {
+  border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.22));
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.theia-mobile-diff-summary-hunk.theia-mod-kept {
+  opacity: 0.6;
+}
+
+.theia-mobile-diff-summary-hunk-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+}
+
+.theia-mobile-diff-summary-hunk-header {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 11px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-diff-summary-hunk-action {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.3));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.theia-mobile-diff-summary-hunk-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.theia-mobile-diff-summary-hunk-action.theia-mod-keep:hover:not(:disabled) {
+  border-color: var(--theia-gitDecoration-addedResourceForeground);
+  color: var(--theia-gitDecoration-addedResourceForeground);
+}
+
+.theia-mobile-diff-summary-hunk-action.theia-mod-reject:hover:not(:disabled) {
+  border-color: var(--theia-gitDecoration-deletedResourceForeground);
+  color: var(--theia-gitDecoration-deletedResourceForeground);
+}
+
+.theia-mobile-diff-summary-hunk-lines {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 280px;
+  overflow: auto;
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.theia-mobile-diff-summary-hunk-line {
+  display: block;
+  padding: 0 10px;
+  white-space: pre;
+}
+
+.theia-mobile-diff-summary-hunk-line.theia-mod-add {
+  background: var(--theia-diffEditor-insertedLineBackground);
+}
+
+.theia-mobile-diff-summary-hunk-line.theia-mod-del {
+  background: var(--theia-diffEditor-removedLineBackground);
+}
+
+.theia-mobile-diff-summary-hunk-line.theia-mod-more {
+  color: var(--theia-descriptionForeground);
+}
+
 .theia-mobile-diff-summary-file {
   display: flex;
   align-items: center;

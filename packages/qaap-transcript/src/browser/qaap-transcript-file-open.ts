@@ -198,6 +198,10 @@ export function createTranscriptFilesViewServices(
             const content = await fileService.readFile(new URI(resourcePath));
             return content.value.toString();
         },
+        readFileBytes: async resourcePath => {
+            const content = await fileService.readFile(new URI(resourcePath));
+            return content.value.buffer;
+        },
         resolveFileIcon: labelProvider
             ? (resourcePath, isDirectory) => {
                 if (isDirectory) {

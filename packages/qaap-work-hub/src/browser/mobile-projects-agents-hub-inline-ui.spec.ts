@@ -18,40 +18,19 @@ import {
     MobileProjectsAgentsHubInlineUi,
     type MobileProjectsAgentsHubInlineHost,
 } from './mobile-projects-agents-hub-inline-ui';
+import { useSuiteAnimationFrameStub } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
 
 describe('mobile-projects-agents-hub-inline-ui', () => {
 
     let disableJSDOM: (() => void) | undefined;
-    let previousRequestAnimationFrame: typeof requestAnimationFrame | undefined;
-    let previousCancelAnimationFrame: typeof cancelAnimationFrame | undefined;
 
     before(() => {
         disableJSDOM = enableJSDOM();
     });
 
-    beforeEach(() => {
-        previousRequestAnimationFrame = (global as unknown as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame;
-        previousCancelAnimationFrame = (global as unknown as { cancelAnimationFrame?: typeof cancelAnimationFrame }).cancelAnimationFrame;
-        const raf = (callback: FrameRequestCallback): number => setTimeout(() => callback(performance.now()), 0) as unknown as number;
-        const caf = (handle: number): void => clearTimeout(handle);
-        (global as unknown as { requestAnimationFrame: typeof requestAnimationFrame }).requestAnimationFrame = raf;
-        (global as unknown as { cancelAnimationFrame: typeof cancelAnimationFrame }).cancelAnimationFrame = caf;
-        window.requestAnimationFrame = raf;
-        window.cancelAnimationFrame = caf;
-    });
-
-    afterEach(() => {
-        if (previousRequestAnimationFrame) {
-            (global as unknown as { requestAnimationFrame: typeof requestAnimationFrame }).requestAnimationFrame = previousRequestAnimationFrame;
-            window.requestAnimationFrame = previousRequestAnimationFrame;
-        }
-        if (previousCancelAnimationFrame) {
-            (global as unknown as { cancelAnimationFrame: typeof cancelAnimationFrame }).cancelAnimationFrame = previousCancelAnimationFrame;
-            window.cancelAnimationFrame = previousCancelAnimationFrame;
-        }
-    });
+    useSuiteAnimationFrameStub();
 
     after(() => {
         disableJSDOM?.();
@@ -599,6 +578,95 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
             await ui.openAgentsHubInlineTranscript(project, { ...openSummary(), id: 'conv-new' });
             expect(shownTab).to.equal('messages');
             expect(mountedTab).to.equal('messages');
+        } finally {
+            executionRoot.remove();
+        }
+    });
+
+    it('switching conversations paints only the target, never the idle shell or another run in between', async () => {
+        const project = {
+            id: 'proj-1',
+            name: 'demo',
+            status: 'working',
+            isCurrent: true,
+        } as MobileProjectEntry;
+        const executionRoot = document.createElement('div');
+        const chatHost = document.createElement('div');
+        executionRoot.append(chatHost);
+        document.body.append(executionRoot);
+        const renderedIds: string[] = [];
+        try {
+            const host = createHost({
+                projects: [project],
+                agentsHubInlineActive: true,
+                agentsHubShellActive: true,
+                transcriptOpenSummaryId: 'conv-old',
+                transcriptOpenSummary: { ...openSummary(), id: 'conv-old' },
+                transcriptOpenProject: project,
+                agentsHubInlineExecutionRoot: executionRoot,
+                agentsHubInlineChatHost: chatHost,
+                transcriptChatHost: chatHost,
+                agentsHubSelectedProjectId: 'proj-1',
+                // Another run streaming in the same project: the idle shell would adopt and paint it.
+                conversationsForProject: () => [{ ...openSummary(), id: 'conv-other-run', status: 'streaming' }],
+                executionSurfaceTabsUi: {
+                    closeExecutionTabOverflowMenu: () => undefined,
+                    executionSurfaceTabForProject: () => 'messages',
+                    setExecutionSurfaceTab: () => undefined,
+                    showOnlyExecutionSurfaceTab: () => undefined,
+                    showMessagesKeepingDock: () => undefined,
+                    mountTranscriptSurfaceTab: () => undefined,
+                    buildTranscriptTabStrip: () => document.createElement('div'),
+                    refreshExecutionSurfaceTabStripState: () => undefined,
+                    syncExecutionSurfaceChrome: () => undefined,
+                    restoreActiveExecutionSurface: () => undefined,
+                } as unknown as MobileProjectsAgentsHubInlineHost['executionSurfaceTabsUi'],
+                transcriptComposerUi: {
+                    closeTranscriptComposerSheets: () => undefined,
+                    refreshTranscriptComposerAgents: async () => undefined,
+                } as unknown as MobileProjectsAgentsHubInlineHost['transcriptComposerUi'],
+                transcriptStickyComposerUi: {
+                    flushTranscriptComposerDraft: () => undefined,
+                    flushTranscriptComposerPrefs: async () => undefined,
+                } as unknown as MobileProjectsAgentsHubInlineHost['transcriptStickyComposerUi'],
+                transcriptLiveUi: {
+                    clearTranscriptSemanticProgressClock: () => undefined,
+                    ensureTranscriptConversationRefresh: () => undefined,
+                    stopTranscriptLiveWatch: () => undefined,
+                    scheduleTranscriptConversationRefresh: () => undefined,
+                    refreshOpenTranscriptConversation: async () => undefined,
+                    peekCachedOpenTranscript: () => undefined,
+                    applyCachedTranscriptOnOpen: () => false,
+                    isTrustedOpenTranscriptCache: () => false,
+                } as unknown as MobileProjectsAgentsHubInlineHost['transcriptLiveUi'],
+                transcriptMessagesUi: {
+                    renderTranscriptMessages: (_host: HTMLElement, conv: QaapAgentConversationDTO) => { renderedIds.push(conv.id); },
+                } as unknown as MobileProjectsAgentsHubInlineHost['transcriptMessagesUi'],
+                transcriptSheetUi: {
+                    closeTranscriptSheet: () => undefined,
+                    summaryToTranscriptPlaceholder: (summary: QaapAgentConversationSummaryDTO) => ({
+                        id: summary.id,
+                        cwd: summary.cwd,
+                        agentId: summary.agentId,
+                        title: summary.title,
+                        status: summary.status,
+                        createdAt: summary.createdAt,
+                        updatedAt: summary.updatedAt,
+                        messages: [],
+                    }),
+                } as unknown as MobileProjectsAgentsHubInlineHost['transcriptSheetUi'],
+                stickyComposerRenderUi: {
+                    renderStickyComposer: () => undefined,
+                } as unknown as MobileProjectsAgentsHubInlineHost['stickyComposerRenderUi'],
+                transcriptUi: {
+                    disposeList: () => undefined,
+                } as unknown as MobileProjectsAgentsHubInlineHost['transcriptUi'],
+            });
+            const ui = new MobileProjectsAgentsHubInlineUi(host);
+            ui.syncAgentsHubInlineExecutionHeader = () => undefined;
+            await ui.openAgentsHubInlineTranscript(project, { ...openSummary(), id: 'conv-new' });
+            expect(renderedIds).to.deep.equal(['conv-new']);
+            expect(host.replacingTranscriptSheet).to.equal(false);
         } finally {
             executionRoot.remove();
         }

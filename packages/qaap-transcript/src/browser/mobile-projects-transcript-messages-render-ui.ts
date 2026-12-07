@@ -42,6 +42,7 @@ import { buildTranscriptAgentFailureDialogOptionsExtracted, clearTranscriptEmpty
 import { applyTranscriptScrollAfterMutationExtracted, buildTranscriptVirtualFooterExtracted, createTranscriptContextCompactionRowExtracted, createTranscriptMessageRowAtIndexExtracted, findAppendedUserMessageIndexExtracted, findLastUserMessageIndexExtracted, normalizeConversationFailuresCachedExtracted, positionTranscriptVirtualListAtUserTurnExtracted, resolveTranscriptAgentSegmentsExtracted, resolveTranscriptMessageHostExtracted, restoreTranscriptOpeningPositionVirtualExtracted, restoreTranscriptScrollAnchorExtracted, scheduleTranscriptScrollAfterMutationExtracted, scrollTranscriptTurnStartIntoReadingPositionExtracted, scrollTranscriptVirtualListToIndexExtracted, setTranscriptAgentSegmentsCacheEntryExtracted, shouldFollowTranscriptTailExtracted, syncTranscriptAgentSegmentsCacheExtracted, transcriptAgentSegmentsCacheKeyExtracted, transcriptContextCompactionBoundaryIndexExtracted, transcriptRowRenderKeyExtracted, transcriptSegmentsSignatureExtracted, transcriptTextSignatureExtracted, withDerivedTranscriptSegmentsExtracted } from './mobile-projects-transcript-messages-render-ui-render';
 import { createTranscriptEmptyWelcomeExtracted, prepareTranscriptReadingAnchorWindowExtracted, renderTranscriptMessagesExtracted, renderTranscriptMessagesVirtualExtracted, restoreTranscriptOpeningPositionExtracted, scrollTranscriptToLastUserTurnExtracted } from './mobile-projects-transcript-messages-render-ui-streaming';
 import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from './qaap-transcript-harness-switch-row';
+import { QaapTranscriptDetachedRowPool } from './qaap-transcript-detached-row-pool';
 import { attachTranscriptScrollChromeExtracted, markTranscriptMessageRowExtracted, settleVisuallySettledAgentTranscriptExtracted, tryPatchStreamingTranscriptMessagesExtracted, tryPatchStreamingTranscriptVirtualExtracted } from './mobile-projects-transcript-messages-render-ui-timeline';
 
 /** Options accepted by {@link MobileProjectsTranscriptMessagesToolUi.createTranscriptAgentFailureDialog}. */
@@ -62,6 +63,15 @@ export class MobileProjectsTranscriptMessagesRenderUi {
      */
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
     public readonly transcriptAgentSegmentsCacheKeyByMessage = new Map<string, string>();
+    /** Settled rows of the conversations switched away from, reused when switching back. */
+    /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
+    public readonly transcriptDetachedRowPool = new QaapTranscriptDetachedRowPool();
+    /**
+     * Conversation whose opening render showed an empty placeholder: its first render with
+     * messages still restores the opening position (saved read position or last user turn).
+     */
+    /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
+    public transcriptPendingOpeningRestoreConversationId: string | undefined;
     /**
      * Tracks which conversation the full scroll chrome (scroll-to-bottom button, scroll pin,
      * intent observer, inline search, read position, activity timeline, row defer observer) is

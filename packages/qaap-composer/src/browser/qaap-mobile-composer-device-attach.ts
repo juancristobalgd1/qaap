@@ -102,7 +102,53 @@ async function ensureComposerAttachmentsDir(root: URI, fileService: FileService)
     if (!await fileService.exists(gitignore)) {
         await fileService.write(gitignore, QAAP_COMPOSER_ATTACHMENTS_GITIGNORE);
     }
+    void pruneOldComposerAttachments(dir, fileService);
     return dir;
+}
+
+/** Attachment folders older than this are removed (their chips in old transcripts then show no thumbnail). */
+export const QAAP_COMPOSER_ATTACHMENT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** Folders already pruned this session: the sweep runs at most once per project per page load. */
+const prunedAttachmentDirs = new Set<string>();
+
+/**
+ * Removes `.qaap-attachments/<id>/` folders last modified more than {@link QAAP_COMPOSER_ATTACHMENT_MAX_AGE_MS}
+ * ago, so attachments do not pile up in the project folder forever. Best effort and fire-and-forget: a failure
+ * only means nothing was pruned this time. The folder's own `.gitignore` is kept.
+ */
+export async function pruneOldComposerAttachments(
+    dir: URI,
+    fileService: Pick<FileService, 'resolve' | 'delete'>,
+    now: number = Date.now(),
+): Promise<number> {
+    const key = dir.toString();
+    if (prunedAttachmentDirs.has(key)) {
+        return 0;
+    }
+    prunedAttachmentDirs.add(key);
+    let removed = 0;
+    try {
+        const stat = await fileService.resolve(dir, { resolveMetadata: true });
+        for (const child of stat.children ?? []) {
+            if (!child.isDirectory || typeof child.mtime !== 'number' || now - child.mtime <= QAAP_COMPOSER_ATTACHMENT_MAX_AGE_MS) {
+                continue;
+            }
+            try {
+                await fileService.delete(child.resource, { recursive: true });
+                removed++;
+            } catch {
+                // Keep going: one locked folder must not stop the sweep.
+            }
+        }
+    } catch {
+        // No folder yet, or the backend refused the listing: nothing to prune.
+    }
+    return removed;
+}
+
+/** Tests only: forget which folders were pruned this session. */
+export function resetComposerAttachmentPruneStateForTests(): void {
+    prunedAttachmentDirs.clear();
 }
 
 /**

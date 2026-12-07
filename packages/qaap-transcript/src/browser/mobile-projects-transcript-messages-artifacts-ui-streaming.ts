@@ -1,4 +1,5 @@
 import type { MobileProjectsTranscriptMessagesArtifactsUiContext } from './mobile-projects-transcript-messages-artifacts-ui-context';
+import { createMobileDiffHunkReviewHttpServices } from '@theia/qaap-diff-review/lib/browser/mobile-diff-summary-hunk-review';
 import { resolveAgentMessageTiming } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { resolveTurnCheckpointStats } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { resolveTranscriptDiscardChangesHandler } from './mobile-projects-transcript-messages-artifacts-ui-render';
@@ -249,6 +250,10 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                     }
                 },
                 {
+                    // Expand a file to Keep / Reject each hunk right here, against the conversation's repository.
+                    hunkReview: turn?.conv?.cwd
+                        ? { scope: turn.conv.cwd, services: createMobileDiffHunkReviewHttpServices(turn.conv.cwd) }
+                        : undefined,
                     // A file row opens that file's change in Changes (the Review button opens the whole list).
                     onOpenFile: ctx.host.openTranscriptReviewFile
                         ? filePath => {
