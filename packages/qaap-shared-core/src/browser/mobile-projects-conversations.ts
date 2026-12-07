@@ -37,6 +37,18 @@ export const SSE_RECONNECT_BASE_MS = 1_000;
 export const SSE_RECONNECT_MAX_MS = 30_000;
 /** Exponential backoff cap for WebSocket reconnects. */
 export const WS_RECONNECT_MAX_MS = 30_000;
+/**
+ * After this many failed reconnects in a row the socket is clearly unavailable for now (SSE keeps the feed live
+ * meanwhile), so retries slow down towards {@link WS_RECONNECT_SLOW_MAX_MS} instead of failing every 30 s for hours
+ * (each failure is a console error). A successful open resets the count.
+ */
+export const WS_RECONNECT_FAST_ATTEMPTS = 6;
+export const WS_RECONNECT_SLOW_MAX_MS = 5 * 60_000;
+
+/** Backoff cap for the next WebSocket reconnect after `attempt` consecutive failures. */
+export function resolveWebSocketReconnectMaxDelayMs(attempt: number): number {
+    return attempt < WS_RECONNECT_FAST_ATTEMPTS ? WS_RECONNECT_MAX_MS : WS_RECONNECT_SLOW_MAX_MS;
+}
 
 interface ConversationCreatedEvent {
     readonly type: 'created' | 'updated';

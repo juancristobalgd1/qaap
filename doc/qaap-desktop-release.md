@@ -9,6 +9,14 @@ The desktop app (`examples/electron`) is packaged with electron-builder and publ
    o lanza el workflow a mano (`workflow_dispatch`, campo `tag`).
 2. El workflow compila, empaqueta en 4 runners (macos-15 arm64, macos-15-intel x64, windows-2022, ubuntu-22.04), sube todo a un
    borrador de release y, al final, lo publica **marcado como pre-release**. La versión de la app sale del tag (`X.Y.Z`).
+   Los pasos de cada build viven en `.github/workflows/qaap-desktop-build.yml` (workflow reutilizable).
+3. **macOS arm64 sin runner.** Los runners arm64 de GitHub cancelan a menudo por capacidad ("not acquired by Runner of type
+   hosted"). Si tras la primera pasada falta `Qaap-mac-arm64.dmg`, el workflow lo reintenta una vez en `macos-14`. La
+   publicación solo ocurre con los 5 instaladores en la release; si falta alguno, queda en borrador.
+   - No se compila arm64 en el runner Intel a propósito: el paquete lleva los módulos nativos tal cual se instalaron
+     (`npmRebuild: false`), así que un host x64 metería binarios x64 en la app arm64.
+   - Último recurso, en un Mac Apple Silicon: `scripts/qaap-desktop-build-mac-arm64-local.sh desktop-vX.Y.Z` compila en un
+     worktree temporal del tag, sube el dmg arm64 a la release y la publica si ya están todos (necesita ~8 GB libres y `gh`).
 
 ## Artefactos (nombres fijos, sin versión)
 

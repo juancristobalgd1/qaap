@@ -19,13 +19,14 @@ import {
     findComposerBranchSheetRow,
     updateComposerBranchSheetRowUncommittedChanges,
 } from './qaap-composer-branch-sheet-row';
-import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { useSuiteAnimationFrameStub, useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
 
 describe('qaap-composer-branch-sheet-row', () => {
 
     useSuiteJSDOM();
+    useSuiteAnimationFrameStub();
 
     beforeEach(() => {
         document.body.replaceChildren();
@@ -39,9 +40,6 @@ describe('qaap-composer-branch-sheet-row', () => {
             (globalThis as typeof globalThis & { PointerEvent: typeof PointerEvent }).PointerEvent =
                 PointerEventPolyfill as unknown as typeof PointerEvent;
         }
-        const raf = (callback: FrameRequestCallback): number => setTimeout(() => callback(performance.now()), 0) as unknown as number;
-        window.requestAnimationFrame = raf;
-        window.cancelAnimationFrame = (handle: number): void => clearTimeout(handle);
         Object.assign(navigator, {
             clipboard: {
                 writeText: async (text: string) => {

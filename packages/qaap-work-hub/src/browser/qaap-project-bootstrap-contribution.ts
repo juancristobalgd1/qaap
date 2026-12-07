@@ -789,9 +789,9 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
      * banner floats above the composer instead of over the transcript tail (mirrors the snackbar).
      */
     protected updateBannerComposerLift(node: HTMLElement): void {
-        const composer = document.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer:not([hidden])');
+        const composer = MobileSnackbar.findVisibleStickyComposer();
         const composerTop = composer?.getBoundingClientRect().top;
-        const lift = composerTop === undefined || composer!.getClientRects().length === 0
+        const lift = composerTop === undefined
             ? 0
             : Math.max(0, window.innerHeight - composerTop);
         node.style.setProperty('--qaap-project-bootstrap-composer-lift', `${Math.round(lift)}px`);
