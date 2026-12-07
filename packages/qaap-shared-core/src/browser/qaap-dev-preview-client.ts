@@ -366,6 +366,7 @@ export async function probeQaapIdentityPreview(
         previewId: typeof body.previewId === 'string' ? body.previewId : previewId,
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : undefined,
         projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
+        conversationId: typeof body.conversationId === 'string' ? body.conversationId : undefined,
         processId: typeof body.processId === 'string' ? body.processId : undefined,
         state,
     };

@@ -197,6 +197,15 @@ export async function previewUrlMatchesProjectExtracted(
                 if (!probe.ready) {
                     return false;
                 }
+                const openConvId = ctx.host.transcriptOpenSummary?.id?.trim()
+                    || ctx.host.transcriptOpenSummaryId?.trim()
+                    || ctx.host.transcriptLastConv?.id?.trim();
+                if (probe.conversationId
+                    && probe.conversationId !== 'default'
+                    && openConvId
+                    && probe.conversationId === openConvId) {
+                    return true;
+                }
                 if (probe.projectId) {
                     return claimMatches(probe.projectId);
                 }

@@ -31,6 +31,7 @@ import type { TranscriptWorkspaceSurfacesCache } from '@theia/qaap-transcript-ov
 import type { MobileProjectsTranscriptComposerUi } from '@theia/qaap-composer/lib/browser/mobile-projects-transcript-composer-ui';
 import type { MobileProjectsTranscriptLiveUi } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-live-ui';
 import type { MobileProjectsTranscriptSheetUi } from './mobile-projects-transcript-sheet-ui';
+import type { QaapWorkHubPreviewLiveClient } from './qaap-work-hub-preview-live-client';
 
 /** Panel surface for show/hide/dispose and live subscription wiring. */
 export interface MobileProjectsPanelLifecycleHost {
@@ -79,6 +80,7 @@ export interface MobileProjectsPanelLifecycleHost {
     transcriptSheetUi: MobileProjectsTranscriptSheetUi;
     conversationFlags?: MobileProjectsConversationFlags;
     unreadTrackerUi?: MobileProjectsUnreadTrackerUi;
+    previewLiveClient?: QaapWorkHubPreviewLiveClient;
 
     closeCardMenu(): void;
     stickyComposerSheetsUi: import('@theia/qaap-composer/lib/browser/mobile-projects-sticky-composer-sheets-ui').MobileProjectsStickyComposerSheetsUi;
@@ -143,6 +145,7 @@ export class MobileProjectsPanelLifecycleUi {
         this.host.inboxStreamDispose = Disposable.NULL;
         this.host.chatServiceDispose.dispose();
         this.host.chatServiceDispose = Disposable.NULL;
+        this.host.previewLiveClient?.dispose();
         this.disposeChatSessionModelListeners();
         this.host.transcriptSheetUi.closeTranscriptSheet();
         if (this.host.sessionsSidebar) {
@@ -195,6 +198,7 @@ export class MobileProjectsPanelLifecycleUi {
         document.addEventListener('pointerdown', this.host.onDocumentPointerDown, true);
         this.updateAccountAvatar();
         this.startVisibleHubServices();
+        this.host.previewLiveClient?.start();
         this.subscribeToActiveTasks();
         this.host.syncLandingHubListChrome();
         this.host.maybeInstallWorkHubPerfProbe();
@@ -294,6 +298,7 @@ export class MobileProjectsPanelLifecycleUi {
         this.host.inboxStreamDispose = Disposable.NULL;
         this.host.chatServiceDispose.dispose();
         this.host.chatServiceDispose = Disposable.NULL;
+        this.host.previewLiveClient?.stop();
         this.disposeChatSessionModelListeners();
         this.host.transcriptSheetUi.closeTranscriptSheet();
         this.host.visible = false;

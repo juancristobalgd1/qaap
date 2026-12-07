@@ -14,12 +14,15 @@ import {
     QAAP_PREVIEW_LOGS_DEFAULT_LINES,
     QAAP_PREVIEW_START_DEFAULT_TIMEOUT_SEC,
     QaapAgentPreviewError,
+    describeQaapAgentPreviewAction,
     isQaapPreviewServiceEnabled,
     type QaapAgentPreviewConsoleResult,
     type QaapAgentPreviewEvaluateResult,
     type QaapAgentPreviewFailure,
     type QaapAgentPreviewFailureKind,
+    type QaapAgentPreviewLiveBrowserOperation,
     type QaapAgentPreviewLogsResult,
+    type QaapAgentPreviewOperation,
     type QaapAgentPreviewSnapshotResult,
     type QaapAgentPreviewState,
     type QaapAgentPreviewStatus,
@@ -46,6 +49,7 @@ import { normalizeQaapPublicUrl } from '@theia/qaap-shared-core/lib/node/qaap-gi
 import type { QaapPreviewLogRing } from '../common/qaap-preview-supervisor-types';
 import { resolveHeadlessCaptureAppTarget } from './qaap-headless-visual-capture';
 import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
+import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
 import {
     classifyQaapPreviewHttpStatus,
     extractQaapAnnouncedPorts,
@@ -211,6 +215,9 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
     @inject(QaapPreviewPageInspector)
     protected readonly inspector: QaapPreviewPageInspector;
 
+    @inject(QaapAgentPreviewLiveBroker) @optional()
+    protected readonly liveBroker?: QaapAgentPreviewLiveBroker;
+
     protected readonly entries = new Map<string, QaapAgentPreviewEntry>();
     /** Serializes start/stop/restart per conversation preview. */
     protected readonly locks = new Map<string, Promise<unknown>>();
@@ -298,7 +305,11 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             }
             return this.launch(caller, plan);
         });
-        return this.awaitReadiness(entry, timeoutMs);
+        const state = await this.awaitReadiness(entry, timeoutMs);
+        if (state.status === 'ready' && caller.ownership === 'agent') {
+            this.notifyLiveEnsureOpen(caller, entry, request.restart ? 'restart' : 'start', request, state.url);
+        }
+        return state;
     }
 
     async restart(caller: QaapAgentPreviewCaller, request: QaapPreviewStartRequest): Promise<QaapAgentPreviewState> {
@@ -364,6 +375,13 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         if (entry.status !== 'ready') {
             throw new QaapAgentPreviewError('not-found', `The preview is ${entry.status}, not ready: call preview_status or preview_start first.`);
         }
+        const live = await this.tryLiveBrowserCommand<QaapAgentPreviewSnapshotResult>(caller, entry, 'snapshot', request);
+        if (live) {
+            return live;
+        }
+        if (caller.ownership === 'agent') {
+            this.notifyLiveEnsureOpen(caller, entry, 'snapshot', request, undefined, request.path);
+        }
         const host = await this.previewEndpoint.resolveTargetHost(entry.port, entry.ownerLogin) ?? '127.0.0.1';
         const url = `http://${host.includes(':') ? `[${host}]` : host}:${entry.port}${request.path ?? '/'}`;
         try {
@@ -376,6 +394,13 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
 
     async navigate(caller: QaapAgentPreviewCaller, request: QaapPreviewNavigateRequest): Promise<QaapAgentPreviewSnapshotResult> {
         const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        const live = await this.tryLiveBrowserCommand<QaapAgentPreviewSnapshotResult>(caller, entry, 'navigate', request);
+        if (live) {
+            return live;
+        }
+        if (caller.ownership === 'agent') {
+            this.notifyLiveEnsureOpen(caller, entry, 'navigate', request, undefined, request.path);
+        }
         try {
             return await this.inspector.navigate(entry.key, baseUrl, request, entry.httpStatus);
         } catch (error) {
@@ -386,6 +411,13 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
 
     async interact(caller: QaapAgentPreviewCaller, request: QaapPreviewInteractRequest): Promise<QaapAgentPreviewSnapshotResult> {
         const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        const live = await this.tryLiveBrowserCommand<QaapAgentPreviewSnapshotResult>(caller, entry, 'interact', request);
+        if (live) {
+            return live;
+        }
+        if (caller.ownership === 'agent') {
+            this.notifyLiveEnsureOpen(caller, entry, 'interact', request);
+        }
         try {
             return await this.inspector.interact(entry.key, baseUrl, request, entry.httpStatus);
         } catch (error) {
@@ -396,6 +428,11 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
 
     async evaluate(caller: QaapAgentPreviewCaller, request: QaapPreviewEvaluateRequest): Promise<QaapAgentPreviewEvaluateResult> {
         const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        const liveTimeout = Math.min((request.timeoutMs ?? 5000) + 6000, 22_000);
+        const live = await this.tryLiveBrowserCommand<QaapAgentPreviewEvaluateResult>(caller, entry, 'evaluate', request, liveTimeout);
+        if (live) {
+            return live;
+        }
         try {
             return await this.inspector.evaluate(entry.key, baseUrl, request);
         } catch (error) {
@@ -406,11 +443,83 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
 
     async console(caller: QaapAgentPreviewCaller, request: QaapPreviewConsoleRequest): Promise<QaapAgentPreviewConsoleResult> {
         const key = this.keyOf(caller);
-        const entry = this.entries.get(key);
+        const entry = this.entries.get(key) ?? await this.findLiveUserPreview(caller, undefined);
         if (entry) {
             entry.lastUseAt = this.now();
+            const live = await this.tryLiveBrowserCommand<QaapAgentPreviewConsoleResult>(caller, entry, 'console', request, 4000);
+            if (live) {
+                return live;
+            }
         }
         return this.inspector.console(key, request);
+    }
+
+    protected previewPathFor(entry: QaapAgentPreviewEntry): string {
+        return `${QAAP_IDENTITY_PREVIEW_PREFIX}/${encodeURIComponent(entry.identity.previewId)}/`;
+    }
+
+    protected notifyLiveEnsureOpen(
+        caller: QaapAgentPreviewCaller,
+        entry: QaapAgentPreviewEntry,
+        operation: QaapAgentPreviewOperation,
+        request?: unknown,
+        publicUrl?: string,
+        subPath?: string,
+    ): void {
+        if (!this.liveBroker?.hasClients(caller.ownerLogin)) {
+            return;
+        }
+        const previewPath = this.previewPathFor(entry);
+        const url = publicUrl ?? this.publicUrlFor(previewPath);
+        this.liveBroker.notifyEnsureOpen(caller.ownerLogin, {
+            conversationId: caller.conversationId,
+            previewId: entry.identity.previewId,
+            previewPath,
+            ...(url ? { url } : {}),
+            ...(subPath ? { path: subPath } : {}),
+            operation,
+            actionLabel: describeQaapAgentPreviewAction(operation, request),
+        });
+    }
+
+    protected async tryLiveBrowserCommand<T>(
+        caller: QaapAgentPreviewCaller,
+        entry: QaapAgentPreviewEntry,
+        operation: QaapAgentPreviewLiveBrowserOperation,
+        request:
+            | QaapPreviewSnapshotRequest
+            | QaapPreviewNavigateRequest
+            | QaapPreviewInteractRequest
+            | QaapPreviewEvaluateRequest
+            | QaapPreviewConsoleRequest,
+        timeoutMs?: number,
+    ): Promise<T | undefined> {
+        if (!this.liveBroker?.hasClients(caller.ownerLogin)) {
+            return undefined;
+        }
+        const previewPath = this.previewPathFor(entry);
+        const url = this.publicUrlFor(previewPath);
+        const outcome = await this.liveBroker.dispatchCommand(
+            caller.ownerLogin,
+            {
+                conversationId: caller.conversationId,
+                previewId: entry.identity.previewId,
+                previewPath,
+                ...(url ? { url } : {}),
+                operation,
+                request,
+                ...(entry.httpStatus !== undefined ? { httpStatus: entry.httpStatus } : {}),
+                actionLabel: describeQaapAgentPreviewAction(operation, request),
+            },
+            timeoutMs,
+        );
+        if (!outcome) {
+            return undefined;
+        }
+        if (!outcome.ok) {
+            throw new QaapAgentPreviewError('internal', outcome.error);
+        }
+        return outcome.result as T;
     }
 
     protected async requireReadyPreviewForBrowser(

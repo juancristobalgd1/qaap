@@ -539,6 +539,12 @@ export interface EmbeddedAgentPreviewChrome extends Disposable {
     navigate(url: string): void | Promise<void>;
     reload(): void;
     hardReload?(): void;
+    /** Returns the native Electron WebContentsView id when backed by the desktop bridge. */
+    getNativeViewId?(): string | undefined;
+    /** Ensures the native Electron WebContentsView is mounted & synced, returning its viewId. */
+    ensureNativeViewReady?(url?: string): Promise<string | undefined>;
+    /** Shows or clears a compact live agent-control indicator pill in the preview toolbar. */
+    setAgentActivity?(label: string | undefined): void;
 }
 
 let nativeBrowserViewCounter = 0;
@@ -571,6 +577,18 @@ export function mountEmbeddedAgentPreviewChrome(
     const versionLabel = document.createElement('span');
     versionLabel.className = 'qaap-preview-version-label';
     renderQaapPreviewVersionLabel(versionLabel, undefined);
+
+    const agentActivityBadge = document.createElement('span');
+    agentActivityBadge.className = 'qaap-preview-agent-activity';
+    agentActivityBadge.setAttribute('role', 'status');
+    agentActivityBadge.setAttribute('aria-live', 'polite');
+    agentActivityBadge.hidden = true;
+    const agentActivityDot = document.createElement('span');
+    agentActivityDot.className = 'qaap-preview-agent-activity-dot';
+    agentActivityDot.setAttribute('aria-hidden', 'true');
+    const agentActivityText = document.createElement('span');
+    agentActivityText.className = 'qaap-preview-agent-activity-text';
+    agentActivityBadge.append(agentActivityDot, agentActivityText);
 
     const urlInput = document.createElement('input');
     urlInput.type = 'text';
@@ -658,6 +676,8 @@ export function mountEmbeddedAgentPreviewChrome(
     // Parent workbench under chrome before mounting annotate toolbar — otherwise
     // ensureAnnotateToolbar cannot resolve `.qaap-agent-preview-embedded-toolbar`.
     // Order: Back, Forward, URL field, version label, Edit, Overflow.
+    // The live agent activity badge is attached lazily only while an agent controls the browser
+    // so the idle toolbar DOM stays 1:1 with the toolbar skeleton.
     toolbar.append(backBtn, forwardBtn, urlField, versionLabel, workbench);
     root.append(toolbar, body);
 
@@ -708,6 +728,7 @@ export function mountEmbeddedAgentPreviewChrome(
     const nativeBridge = getQaapNativeBrowserBridge();
     const nativeViewId = nativeBridge ? `qaap-nb-${++nativeBrowserViewCounter}` : undefined;
     let nativeViewEnsured = false;
+    let nativeEnsurePromise: Promise<unknown> | undefined;
     let nativeTitle: string | undefined;
     let nativeFocused = false;
     let nativeCanGoBack = false;
@@ -874,7 +895,11 @@ export function mountEmbeddedAgentPreviewChrome(
                 setFrameLoading(true);
                 if (!nativeViewEnsured) {
                     nativeViewEnsured = true;
-                    void nativeBridge.ensureView(nativeViewId, next).then(() => scheduleNativeBoundsSync());
+                    nativeEnsurePromise = nativeBridge.ensureView(nativeViewId, next)
+                        .then(() => {
+                            scheduleNativeBoundsSync();
+                        })
+                        .catch(() => undefined);
                 } else {
                     void nativeBridge.navigate(nativeViewId, next, navOptions);
                     scheduleNativeBoundsSync();
@@ -1127,6 +1152,54 @@ export function mountEmbeddedAgentPreviewChrome(
         navigate: (url: string) => adapter.navigate(url),
         reload: () => adapter.reload(),
         hardReload: () => adapter.hardReload(),
+        getNativeViewId: () => nativeViewId,
+        ensureNativeViewReady: async (url?: string) => {
+            if (!nativeBridge || !nativeViewId) {
+                return undefined;
+            }
+            const target = url ? normalizePreviewNavigateUrl(url) : currentUrl;
+            if (!nativeViewEnsured && target && target !== 'about:blank') {
+                nativeViewEnsured = true;
+                currentUrl = target;
+                syncUrlInput(sanitizePreviewDisplayUrl(target));
+                nativeEnsurePromise = nativeBridge.ensureView(nativeViewId, target)
+                    .then(() => {
+                        scheduleNativeBoundsSync();
+                    })
+                    .catch(() => undefined);
+            }
+            if (nativeEnsurePromise) {
+                await nativeEnsurePromise;
+            }
+            // Wait one animation frame when the slot has not yet laid out, so WebContentsView
+            // receives real non-zero bounds before native click coordinates or capturePage run.
+            const rect = frameSlot.getBoundingClientRect();
+            if ((rect.width < QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX || rect.height < QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX)
+                && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+                await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+            }
+            syncNativeBoundsNow();
+            return nativeViewEnsured ? nativeViewId : undefined;
+        },
+        setAgentActivity: (label: string | undefined) => {
+            const trimmed = label?.trim();
+            if (!trimmed) {
+                agentActivityBadge.hidden = true;
+                agentActivityText.textContent = '';
+                agentActivityBadge.remove();
+                toolbar.classList.remove('qaap-mod-agent-controlling');
+                root.classList.remove('qaap-mod-agent-controlling');
+                return;
+            }
+            if (agentActivityBadge.parentElement !== toolbar) {
+                toolbar.insertBefore(agentActivityBadge, versionLabel);
+            }
+            agentActivityText.textContent = trimmed;
+            agentActivityBadge.title = trimmed;
+            agentActivityBadge.hidden = false;
+            toolbar.classList.add('qaap-mod-agent-controlling');
+            root.classList.add('qaap-mod-agent-controlling');
+        },
         dispose: () => {
             if (nativeBridge && nativeViewId && nativeViewEnsured) {
                 nativeViewEnsured = false;

@@ -38,6 +38,7 @@ import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { QaapToolGateEndpoint } from './qaap-tool-gate-endpoint';
 import { QaapAgentDelegationEndpoint } from './qaap-agent-delegation-endpoint';
 import { QaapAgentPreviewEndpoint } from './qaap-agent-preview-endpoint';
+import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
 import { QaapAgentGitEndpoint } from './qaap-agent-git-endpoint';
 import { QaapAgentBgEndpoint } from './qaap-agent-bg-endpoint';
 import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
@@ -503,6 +504,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     // Agent preview tools (doc/qaap-agent-preview-tools-design.md): routes answer 404 unless QAAP_PREVIEW_SERVICE /
     // QAAP_AGENT_PREVIEW_TOOLS is on; the service only arms its idle reaper when enabled.
     bind(QaapPreviewPageInspector).toSelf().inSingletonScope();
+    bind(QaapAgentPreviewLiveBroker).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentPreviewLiveBroker);
     bind(QaapAgentPreviewService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPreviewService);
     bind(QaapAgentPreviewEndpoint).toSelf().inSingletonScope();

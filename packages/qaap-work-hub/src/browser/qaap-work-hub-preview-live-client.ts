@@ -1,0 +1,844 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { nls } from '@theia/core/lib/common/nls';
+import {
+    QAAP_USER_PREVIEW_API_PATH,
+    QAAP_USER_PREVIEW_LIVE_RESULT_ROUTE,
+    QAAP_USER_PREVIEW_LIVE_STREAM_ROUTE,
+    type QaapAgentPreviewEvaluateResult,
+    type QaapAgentPreviewLiveCommandEvent,
+    type QaapAgentPreviewLiveEnsureOpenEvent,
+    type QaapAgentPreviewLiveEvent,
+    type QaapAgentPreviewLiveResultPayload,
+    type QaapAgentPreviewLiveTerminalOpenEvent,
+    type QaapAgentPreviewSnapshotResult,
+    type QaapPreviewConsoleRequest,
+    type QaapPreviewEvaluateRequest,
+    type QaapPreviewInteractRequest,
+    type QaapPreviewNavigateRequest,
+    type QaapPreviewSnapshotRequest,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { QAAP_DEFAULT_PREVIEW_CONVERSATION_ID } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
+import {
+    QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+    boundQaapBrowserSnapshotText,
+    buildQaapBrowserAgentAuraScript,
+    buildQaapBrowserEvaluateScript,
+    buildQaapBrowserInteractScript,
+    buildQaapBrowserPageReadScript,
+    resolveQaapPreviewRouteUrl,
+    type QaapBrowserPageReadPayload,
+    type QaapBrowserPreparedTarget,
+} from '@theia/qaap-adapters/lib/common/qaap-browser-agent-scripts';
+import { getQaapNativeBrowserBridge, type QaapNativeBrowserBridge } from '@theia/qaap-adapters/lib/browser/qaap-native-browser-bridge';
+import type { EmbeddedAgentPreviewChrome } from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome';
+import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { isQaapWorkHubAuxPanelLayout } from './qaap-work-hub-aux-panel';
+
+export interface QaapWorkHubPreviewLiveTarget {
+    readonly project: MobileProjectEntry;
+    readonly summary: QaapAgentConversationSummaryDTO;
+}
+
+export interface QaapWorkHubPreviewLiveHost {
+    /** True when this Work Hub instance is visible on screen (not a hidden twin in classic IDE). */
+    isVisible(): boolean;
+    /** Active project + conversation currently shown in the Work Hub transcript. */
+    getActiveTarget(): QaapWorkHubPreviewLiveTarget | undefined;
+    /** Active execution tab for `project` (e.g. `'preview'`, `'messages'`). */
+    getActiveTab(project: MobileProjectEntry): string;
+    /** Opens the right-side Browser panel (or updates the visible Browser tab) and mounts `url`. */
+    openAndMountPreview(target: QaapWorkHubPreviewLiveTarget, url: string, options?: { readonly hardReload?: boolean }): void;
+    /** Stages a ready preview URL without hijacking mobile full-screen Chat. */
+    stagePreviewReady(target: QaapWorkHubPreviewLiveTarget, url: string): void;
+    /** Returns the currently mounted embedded preview chrome, if any. */
+    getMountedPreviewChrome(): EmbeddedAgentPreviewChrome | undefined;
+    /** Opens the right-side Terminal tab and attaches/focuses an existing backend PTY by id. */
+    openAndAttachTerminal?(
+        target: QaapWorkHubPreviewLiveTarget,
+        terminalId: number,
+        options?: { readonly title?: string; readonly cwd?: string },
+    ): void | Promise<void>;
+}
+
+export interface QaapWorkHubPreviewLiveClientDeps {
+    readonly eventSourceFactory?: (url: string) => EventSource | undefined;
+    readonly fetchImpl?: typeof fetch;
+    readonly getNativeBridge?: () => QaapNativeBrowserBridge | undefined;
+    readonly isAuxPanelLayout?: () => boolean;
+}
+
+const STREAM_URL = `${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_LIVE_STREAM_ROUTE}`;
+const RESULT_URL = `${QAAP_USER_PREVIEW_API_PATH}${QAAP_USER_PREVIEW_LIVE_RESULT_ROUTE}`;
+const ACTIVITY_CLEAR_DELAY_MS = 2600;
+const MOUNT_WAIT_MAX_MS = 1600;
+const MOUNT_WAIT_POLL_MS = 40;
+const RECONNECT_MIN_MS = 1200;
+const RECONNECT_MAX_MS = 15_000;
+
+/**
+ * Connects the Work Hub UI to `/qaap/api/preview/live-stream` so:
+ * 1. Whenever an agent starts or interacts with a preview, the right-side Browser panel opens
+ *    automatically on desktop Work Hub and loads the live app.
+ * 2. Interactive browser commands (`navigate`, `interact`, `evaluate`, `snapshot`, `console`)
+ *    execute directly inside the user's visible integrated Browser (`WebContentsView` on Electron
+ *    Desktop, or same-origin `<iframe>` on Web) with live visual feedback.
+ * 3. When this window does not own the conversation (or cannot execute natively, e.g. cross-origin
+ *    screenshot on Web), it declines immediately (`handled: false`) so the backend falls back cleanly
+ *    to headless Playwright without delay.
+ */
+export class QaapWorkHubPreviewLiveClient implements Disposable {
+
+    protected source: EventSource | undefined;
+    protected disposed = false;
+    protected reconnectTimer: number | undefined;
+    protected reconnectDelayMs = RECONNECT_MIN_MS;
+    protected activityClearTimer: number | undefined;
+    protected activeActivityChrome: EmbeddedAgentPreviewChrome | undefined;
+    protected commandChain: Promise<void> = Promise.resolve();
+    /** Preview IDs whose state has already been mutated in a Web same-origin iframe session. */
+    protected readonly mutatedIframePreviewIds = new Set<string>();
+
+    constructor(
+        protected readonly host: QaapWorkHubPreviewLiveHost,
+        protected readonly deps: QaapWorkHubPreviewLiveClientDeps = {},
+    ) { }
+
+    start(): void {
+        if (this.disposed || this.source) {
+            return;
+        }
+        this.connect();
+    }
+
+    stop(): void {
+        if (this.reconnectTimer !== undefined) {
+            window.clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = undefined;
+        }
+        if (this.activityClearTimer !== undefined) {
+            window.clearTimeout(this.activityClearTimer);
+            this.activityClearTimer = undefined;
+        }
+        this.activeActivityChrome?.setAgentActivity?.(undefined);
+        this.setIframeAgentAura(this.activeActivityChrome?.frame, false);
+        this.activeActivityChrome = undefined;
+        this.closeSource();
+    }
+
+    dispose(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.disposed = true;
+        this.stop();
+    }
+
+    protected connect(): void {
+        if (this.disposed || this.source) {
+            return;
+        }
+        const factory = this.deps.eventSourceFactory
+            ?? (url => (typeof EventSource === 'undefined' ? undefined : new EventSource(url, { withCredentials: true })));
+        let source: EventSource | undefined;
+        try {
+            source = factory(STREAM_URL);
+        } catch {
+            this.scheduleReconnect();
+            return;
+        }
+        if (!source) {
+            return;
+        }
+        this.source = source;
+        source.addEventListener('ready', () => {
+            this.reconnectDelayMs = RECONNECT_MIN_MS;
+        });
+        source.addEventListener('preview-live', event => {
+            this.reconnectDelayMs = RECONNECT_MIN_MS;
+            const raw = (event as MessageEvent).data;
+            if (typeof raw !== 'string') {
+                return;
+            }
+            let parsed: QaapAgentPreviewLiveEvent;
+            try {
+                parsed = JSON.parse(raw) as QaapAgentPreviewLiveEvent;
+            } catch {
+                return;
+            }
+            this.handleEvent(parsed);
+        });
+        source.onerror = () => {
+            this.closeSource();
+            this.scheduleReconnect();
+        };
+    }
+
+    protected closeSource(): void {
+        if (!this.source) {
+            return;
+        }
+        try {
+            this.source.close();
+        } catch {
+            // Ignore close errors.
+        }
+        this.source = undefined;
+    }
+
+    protected scheduleReconnect(): void {
+        if (this.disposed || this.reconnectTimer !== undefined || typeof window === 'undefined') {
+            return;
+        }
+        const delay = this.reconnectDelayMs;
+        this.reconnectDelayMs = Math.min(this.reconnectDelayMs * 2, RECONNECT_MAX_MS);
+        this.reconnectTimer = window.setTimeout(() => {
+            this.reconnectTimer = undefined;
+            this.connect();
+        }, delay);
+    }
+
+    /** Public seam for deterministic unit testing without needing a real EventSource. */
+    handleEvent(event: QaapAgentPreviewLiveEvent): void {
+        if (this.disposed) {
+            return;
+        }
+        if (event.kind === 'ensure-open') {
+            this.handleEnsureOpen(event);
+            return;
+        }
+        if (event.kind === 'terminal-open') {
+            this.handleTerminalOpen(event);
+            return;
+        }
+        if (event.kind === 'command') {
+            this.commandChain = this.commandChain
+                .then(() => this.handleCommand(event))
+                .catch(() => undefined);
+        }
+    }
+
+    protected matchesTarget(conversationId: string): QaapWorkHubPreviewLiveTarget | undefined {
+        if (!this.host.isVisible()) {
+            return undefined;
+        }
+        const target = this.host.getActiveTarget();
+        if (!target) {
+            return undefined;
+        }
+        if (target.summary.id === conversationId || conversationId === QAAP_DEFAULT_PREVIEW_CONVERSATION_ID) {
+            return target;
+        }
+        return undefined;
+    }
+
+    protected resolvePreviewBaseUrl(previewPath: string, fallbackUrl?: string): string {
+        if (typeof window !== 'undefined' && previewPath.startsWith('/')) {
+            return new URL(previewPath, window.location.origin).toString();
+        }
+        return fallbackUrl || previewPath;
+    }
+
+    protected isAuxLayout(): boolean {
+        return this.deps.isAuxPanelLayout ? this.deps.isAuxPanelLayout() : isQaapWorkHubAuxPanelLayout();
+    }
+
+    protected handleEnsureOpen(event: QaapAgentPreviewLiveEnsureOpenEvent): void {
+        const target = this.matchesTarget(event.conversationId);
+        if (!target) {
+            return;
+        }
+        const baseUrl = this.resolvePreviewBaseUrl(event.previewPath, event.url);
+        const fullUrl = event.path ? resolveQaapPreviewRouteUrl(baseUrl, event.path) : baseUrl;
+        const auxLayout = this.isAuxLayout();
+        const onPreviewTab = this.host.getActiveTab(target.project) === 'preview';
+
+        if (auxLayout || onPreviewTab) {
+            this.host.openAndMountPreview(target, fullUrl, { hardReload: event.operation === 'restart' });
+            const chrome = this.host.getMountedPreviewChrome();
+            if (chrome) {
+                this.showActivity(chrome, this.localizeActionLabel(event.actionLabel));
+            }
+        } else {
+            this.host.stagePreviewReady(target, fullUrl);
+        }
+    }
+
+    protected handleTerminalOpen(event: QaapAgentPreviewLiveTerminalOpenEvent): void {
+        if (!this.host.openAndAttachTerminal) {
+            return;
+        }
+        const target = this.matchesTarget(event.conversationId);
+        if (!target) {
+            return;
+        }
+        const auxLayout = this.isAuxLayout();
+        const onTerminalTab = this.host.getActiveTab(target.project) === 'terminal';
+        if (!auxLayout && !onTerminalTab) {
+            return;
+        }
+        void Promise.resolve(
+            this.host.openAndAttachTerminal(target, event.terminalId, {
+                title: event.title,
+                cwd: event.cwd,
+            }),
+        ).catch(() => undefined);
+    }
+
+    protected async handleCommand(event: QaapAgentPreviewLiveCommandEvent): Promise<void> {
+        const target = this.matchesTarget(event.conversationId);
+        if (!target) {
+            await this.postResult({ requestId: event.requestId, handled: false });
+            return;
+        }
+
+        const baseUrl = this.resolvePreviewBaseUrl(event.previewPath, event.url);
+        const initialPath = event.operation === 'navigate'
+            ? (event.request as QaapPreviewNavigateRequest).path
+            : event.operation === 'snapshot'
+                ? (event.request as QaapPreviewSnapshotRequest).path
+                : undefined;
+        const targetUrl = initialPath ? resolveQaapPreviewRouteUrl(baseUrl, initialPath) : baseUrl;
+        const auxLayout = this.isAuxLayout();
+        const onPreviewTab = this.host.getActiveTab(target.project) === 'preview';
+
+        // On mobile narrow viewports, don't tear the user out of Chat unless Browser is already open.
+        if (!auxLayout && !onPreviewTab) {
+            this.host.stagePreviewReady(target, targetUrl);
+            await this.postResult({ requestId: event.requestId, handled: false });
+            return;
+        }
+
+        const chrome = await this.ensureMountedChrome(target, targetUrl, baseUrl);
+        if (!chrome) {
+            await this.postResult({ requestId: event.requestId, handled: false });
+            return;
+        }
+
+        this.showActivity(chrome, this.localizeActionLabel(event.actionLabel), false);
+        try {
+            const nativeBridge = this.deps.getNativeBridge ? this.deps.getNativeBridge() : getQaapNativeBrowserBridge();
+            if (nativeBridge && chrome.ensureNativeViewReady) {
+                const viewId = await chrome.ensureNativeViewReady(targetUrl);
+                if (viewId) {
+                    const outcome = await this.runOnNativeBrowser(nativeBridge, viewId, baseUrl, event);
+                    if (outcome) {
+                        await this.postResult({ requestId: event.requestId, ...outcome });
+                        return;
+                    }
+                }
+            }
+
+            const iframeOutcome = await this.runOnSameOriginIframe(chrome, baseUrl, event);
+            if (iframeOutcome) {
+                await this.postResult({ requestId: event.requestId, ...iframeOutcome });
+                return;
+            }
+
+            // Cross-origin iframe or screenshot requested on web: keep iframe URL synced, let Playwright execute.
+            if (event.operation === 'navigate') {
+                const navReq = event.request as QaapPreviewNavigateRequest;
+                if (navReq.reload) {
+                    if (chrome.hardReload) {
+                        chrome.hardReload();
+                    } else {
+                        chrome.reload();
+                    }
+                } else if (navReq.path) {
+                    chrome.setUrl(resolveQaapPreviewRouteUrl(baseUrl, navReq.path));
+                }
+            }
+            await this.postResult({ requestId: event.requestId, handled: false });
+        } catch (error) {
+            await this.postResult({
+                requestId: event.requestId,
+                handled: true,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        } finally {
+            this.scheduleClearActivity(chrome);
+        }
+    }
+
+    protected matchesPreviewBase(currentUrl: string, expectedBaseUrl: string): boolean {
+        try {
+            const cur = new URL(currentUrl);
+            const exp = new URL(expectedBaseUrl);
+            if (cur.origin !== exp.origin) {
+                return false;
+            }
+            const expPrefix = exp.pathname.match(/^\/(?:qaap-preview|qaap-dev)\/[^/]+/)?.[0];
+            if (expPrefix) {
+                return cur.pathname === expPrefix || cur.pathname.startsWith(`${expPrefix}/`);
+            }
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    protected async ensureMountedChrome(
+        target: QaapWorkHubPreviewLiveTarget,
+        url: string,
+        expectedBaseUrl: string,
+    ): Promise<EmbeddedAgentPreviewChrome | undefined> {
+        const current = this.host.getMountedPreviewChrome();
+        const currentUrl = current?.getCurrentUrl() ?? '';
+        const needsMount = !current
+            || !current.root.isConnected
+            || current.root.classList.contains('theia-mod-empty-preview')
+            || !currentUrl
+            || currentUrl === 'about:blank'
+            || !this.matchesPreviewBase(currentUrl, expectedBaseUrl)
+            || this.host.getActiveTab(target.project) !== 'preview';
+
+        if (needsMount) {
+            this.host.openAndMountPreview(target, url);
+        }
+
+        const deadline = Date.now() + MOUNT_WAIT_MAX_MS;
+        while (!this.disposed && Date.now() <= deadline) {
+            const candidate = this.host.getMountedPreviewChrome();
+            if (candidate && candidate.root.isConnected && !candidate.root.classList.contains('theia-mod-empty-preview')) {
+                return candidate;
+            }
+            await new Promise(resolve => window.setTimeout(resolve, MOUNT_WAIT_POLL_MS));
+        }
+        const finalChrome = this.host.getMountedPreviewChrome();
+        return finalChrome && finalChrome.root.isConnected ? finalChrome : undefined;
+    }
+
+    protected async runOnNativeBrowser(
+        bridge: QaapNativeBrowserBridge,
+        viewId: string,
+        baseUrl: string,
+        event: QaapAgentPreviewLiveCommandEvent,
+    ): Promise<Omit<QaapAgentPreviewLiveResultPayload, 'requestId'> | undefined> {
+        try {
+            switch (event.operation) {
+                case 'snapshot': {
+                    if (!bridge.agentSnapshot) {
+                        return undefined;
+                    }
+                    const req = event.request as QaapPreviewSnapshotRequest;
+                    const result = await bridge.agentSnapshot(viewId, {
+                        ...req,
+                        baseUrl,
+                        ...(event.httpStatus !== undefined ? { httpStatus: event.httpStatus } : {}),
+                    });
+                    return { handled: true, ok: true, result };
+                }
+                case 'navigate': {
+                    if (!bridge.agentNavigate) {
+                        return undefined;
+                    }
+                    const req = event.request as QaapPreviewNavigateRequest;
+                    const result = await bridge.agentNavigate(viewId, {
+                        ...req,
+                        baseUrl,
+                        ...(event.httpStatus !== undefined ? { httpStatus: event.httpStatus } : {}),
+                    });
+                    return { handled: true, ok: true, result };
+                }
+                case 'interact': {
+                    if (!bridge.agentInteract) {
+                        return undefined;
+                    }
+                    const req = event.request as QaapPreviewInteractRequest;
+                    const result = await bridge.agentInteract(viewId, {
+                        ...req,
+                        baseUrl,
+                        ...(event.httpStatus !== undefined ? { httpStatus: event.httpStatus } : {}),
+                    });
+                    return { handled: true, ok: true, result };
+                }
+                case 'evaluate': {
+                    if (!bridge.agentEvaluate) {
+                        return undefined;
+                    }
+                    const req = event.request as QaapPreviewEvaluateRequest;
+                    const result = await bridge.agentEvaluate(viewId, {
+                        ...req,
+                        baseUrl,
+                    });
+                    return { handled: true, ok: true, result };
+                }
+                case 'console': {
+                    if (!bridge.agentConsole) {
+                        return undefined;
+                    }
+                    const req = event.request as QaapPreviewConsoleRequest;
+                    const result = await bridge.agentConsole(viewId, req);
+                    return { handled: true, ok: true, result };
+                }
+                default:
+                    return undefined;
+            }
+        } catch (error) {
+            return {
+                handled: true,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+            };
+        }
+    }
+
+    protected async runOnSameOriginIframe(
+        chrome: EmbeddedAgentPreviewChrome,
+        baseUrl: string,
+        event: QaapAgentPreviewLiveCommandEvent,
+    ): Promise<Omit<QaapAgentPreviewLiveResultPayload, 'requestId'> | undefined> {
+        const frame = chrome.frame;
+        if (!frame || frame.style.display === 'none') {
+            return undefined;
+        }
+        // Console history on Web iframes is handled by Playwright.
+        if (event.operation === 'console') {
+            return undefined;
+        }
+        const wantsScreenshot = Boolean((event.request as { screenshot?: boolean }).screenshot);
+        const alreadyOwnsIframeSession = this.mutatedIframePreviewIds.has(event.previewId);
+        // Before any iframe state has diverged from a fresh page load, decline screenshot requests
+        // so Playwright can capture a real PNG cleanly. Once the Web iframe already owns mutated
+        // session state, keep subsequent commands in the SAME iframe session so a screenshot request
+        // never silently reads or acts on a disconnected unmutated Playwright browser.
+        if (wantsScreenshot && !alreadyOwnsIframeSession) {
+            return undefined;
+        }
+        let win: (Window & { eval(code: string): unknown }) | undefined;
+        try {
+            const candidate = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
+            if (!candidate || !candidate.document) {
+                return undefined;
+            }
+            win = candidate;
+        } catch {
+            // Cross-origin isolated preview host.
+            return undefined;
+        }
+
+        try {
+            if (event.operation === 'navigate') {
+                const req = event.request as QaapPreviewNavigateRequest;
+                this.setIframeAgentAura(frame, true);
+                if (req.back) {
+                    win.history.back();
+                } else if (req.forward) {
+                    win.history.forward();
+                } else if (req.reload) {
+                    if (chrome.hardReload) {
+                        chrome.hardReload();
+                    } else {
+                        chrome.reload();
+                    }
+                    await this.waitForIframeLoad(frame, 8000);
+                } else {
+                    const nextUrl = resolveQaapPreviewRouteUrl(baseUrl, req.path);
+                    if (win.location.href !== nextUrl) {
+                        chrome.setUrl(nextUrl);
+                        await this.waitForIframeLoad(frame, 8000);
+                    }
+                }
+                this.setIframeAgentAura(frame, true);
+                await this.sleep(Math.min(Math.max(0, req.waitMs ?? 350), 5000));
+                return {
+                    handled: true,
+                    ok: true,
+                    result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                };
+            }
+
+            // Wait for a freshly-mounted iframe to finish loading its real preview document
+            // before running snapshot, interact, or evaluate.
+            await this.ensureIframeLoaded(frame, baseUrl);
+            win = frame.contentWindow as (Window & { eval(code: string): unknown }) | undefined;
+            if (!win || !win.document) {
+                return undefined;
+            }
+
+            if (event.operation === 'snapshot') {
+                const req = event.request as QaapPreviewSnapshotRequest;
+                if (req.path) {
+                    const nextUrl = resolveQaapPreviewRouteUrl(baseUrl, req.path);
+                    if (win.location.href !== nextUrl) {
+                        chrome.setUrl(nextUrl);
+                        await this.waitForIframeLoad(frame, 8000);
+                    }
+                }
+                this.setIframeAgentAura(frame, true);
+                await this.sleep(Math.min(Math.max(0, req.waitMs ?? 150), 5000));
+                return {
+                    handled: true,
+                    ok: true,
+                    result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                };
+            }
+
+            if (event.operation === 'interact') {
+                const req = event.request as QaapPreviewInteractRequest;
+                if (req.action === 'wait') {
+                    this.setIframeAgentAura(frame, true);
+                    await this.sleep(Math.min(Math.max(0, req.waitMs ?? 500), 5000));
+                    return {
+                        handled: true,
+                        ok: true,
+                        result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                    };
+                }
+                if (req.action === 'press') {
+                    const key = (req.key ?? 'Enter').trim();
+                    const supportsDomPress = key === 'Enter' || key === 'Escape' || key === ' ' || key === 'Space';
+                    if (!supportsDomPress) {
+                        // Browser-managed keys (Tab, shortcuts, etc.) cannot execute default actions via synthetic JS events.
+                        return alreadyOwnsIframeSession
+                            ? { handled: true, ok: false, error: `Key press "${key}" requires native browser input (Desktop app or headless session).` }
+                            : undefined;
+                    }
+                    if (req.selector || req.text) {
+                        const focusScript = buildQaapBrowserInteractScript({
+                            action: 'click',
+                            selector: req.selector,
+                            text: req.text,
+                            performClickInDom: true,
+                        });
+                        const prepared = await this.runIframeInteractWithAutoWait(frame, focusScript);
+                        if (!prepared?.ok) {
+                            return { handled: true, ok: false, error: prepared?.error ?? 'Target element not found for press.' };
+                        }
+                    }
+                    const active = (win.document.activeElement ?? win.document.body) as HTMLElement | null;
+                    const normalizedKey = key === 'Space' ? ' ' : key;
+                    const downEvent = new KeyboardEvent('keydown', { key: normalizedKey, bubbles: true, cancelable: true });
+                    const notPrevented = active ? active.dispatchEvent(downEvent) : true;
+                    if (notPrevented && active && normalizedKey === 'Enter') {
+                        if (active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement) {
+                            active.click();
+                        } else if (active instanceof HTMLInputElement && active.form) {
+                            if (typeof active.form.requestSubmit === 'function') {
+                                active.form.requestSubmit();
+                            } else {
+                                active.form.submit();
+                            }
+                        }
+                    }
+                    active?.dispatchEvent(new KeyboardEvent('keyup', { key: normalizedKey, bubbles: true }));
+                    this.mutatedIframePreviewIds.add(event.previewId);
+                } else {
+                    const script = buildQaapBrowserInteractScript({
+                        action: req.action,
+                        selector: req.selector,
+                        text: req.text,
+                        value: req.value,
+                        x: req.x,
+                        y: req.y,
+                        deltaY: req.deltaY,
+                        performClickInDom: true,
+                    });
+                    const prepared = await this.runIframeInteractWithAutoWait(frame, script);
+                    if (!prepared?.ok) {
+                        return { handled: true, ok: false, error: prepared?.error ?? `Could not perform ${req.action}.` };
+                    }
+                    this.mutatedIframePreviewIds.add(event.previewId);
+                }
+                await this.sleep(Math.min(Math.max(0, req.waitMs ?? 300), 5000));
+                return {
+                    handled: true,
+                    ok: true,
+                    result: this.readSameOriginIframeSnapshot(frame, event.httpStatus, wantsScreenshot),
+                };
+            }
+
+            if (event.operation === 'evaluate') {
+                const req = event.request as QaapPreviewEvaluateRequest;
+                this.setIframeAgentAura(frame, true);
+                const timeoutMs = Math.min(Math.max(500, req.timeoutMs ?? 5000), 15_000);
+                const outcome = await Promise.race([
+                    Promise.resolve(win.eval(buildQaapBrowserEvaluateScript(req.expression, req.awaitPromise !== false))) as Promise<{
+                        readonly ok: boolean;
+                        readonly value?: unknown;
+                        readonly error?: string;
+                    }>,
+                    new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error(`JavaScript evaluation timed out after ${timeoutMs}ms.`)), timeoutMs)),
+                ]);
+                if (!outcome?.ok) {
+                    return { handled: true, ok: false, error: outcome?.error ?? 'JavaScript evaluation failed.' };
+                }
+                this.mutatedIframePreviewIds.add(event.previewId);
+                const result: QaapAgentPreviewEvaluateResult = {
+                    url: win.location.href,
+                    value: outcome.value ?? undefined,
+                    errors: [],
+                    note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+                };
+                return { handled: true, ok: true, result };
+            }
+            return undefined;
+        } catch (error) {
+            return {
+                handled: true,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+            };
+        }
+    }
+
+    protected readSameOriginIframeSnapshot(
+        frame: HTMLIFrameElement,
+        httpStatus?: number,
+        screenshotRequested?: boolean,
+    ): QaapAgentPreviewSnapshotResult {
+        const win = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
+        if (!win) {
+            throw new Error('Preview iframe is no longer available.');
+        }
+        const pageData = win.eval(buildQaapBrowserPageReadScript()) as QaapBrowserPageReadPayload;
+        const currentUrl = pageData?.url || win.location.href;
+        return {
+            url: currentUrl,
+            ...(httpStatus !== undefined ? { httpStatus } : {}),
+            ...(pageData?.title ? { title: pageData.title } : {}),
+            readiness: 'render_ready',
+            summary: screenshotRequested
+                ? `Page rendered at ${currentUrl} (live web iframe DOM state; pixel screenshot requires Desktop app).`
+                : `Page rendered at ${currentUrl}.`,
+            issues: [],
+            text: boundQaapBrowserSnapshotText(pageData?.text ?? ''),
+            ...(Array.isArray(pageData?.elements) && pageData.elements.length > 0 ? { elements: pageData.elements } : {}),
+            note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+        };
+    }
+
+    protected async ensureIframeLoaded(frame: HTMLIFrameElement, expectedBaseUrl: string): Promise<void> {
+        const deadline = Date.now() + 8000;
+        while (!this.disposed && frame.isConnected && Date.now() < deadline) {
+            try {
+                const win = frame.contentWindow;
+                const href = win?.location?.href ?? '';
+                const readyState = win?.document?.readyState ?? '';
+                if (href && href !== 'about:blank' && this.matchesPreviewBase(href, expectedBaseUrl) && readyState !== 'loading') {
+                    return;
+                }
+            } catch {
+                return;
+            }
+            await this.sleep(60);
+        }
+    }
+
+    protected async runIframeInteractWithAutoWait(
+        frame: HTMLIFrameElement,
+        script: string,
+        maxWaitMs: number = 2400,
+    ): Promise<QaapBrowserPreparedTarget> {
+        const deadline = Date.now() + maxWaitMs;
+        let last: QaapBrowserPreparedTarget = { ok: false, error: 'Target element not found.' };
+        while (!this.disposed) {
+            const win = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
+            if (!win) {
+                return { ok: false, error: 'Preview iframe is no longer available.' };
+            }
+            last = await Promise.resolve(win.eval(script)) as QaapBrowserPreparedTarget;
+            if (last?.ok || Date.now() >= deadline) {
+                return last;
+            }
+            await this.sleep(120);
+        }
+        return last;
+    }
+
+    protected setIframeAgentAura(frame: HTMLIFrameElement | undefined, active: boolean): void {
+        if (!frame || frame.style.display === 'none') {
+            return;
+        }
+        try {
+            const win = frame.contentWindow as (Window & { eval(code: string): unknown }) | null;
+            if (!win || !win.document) {
+                return;
+            }
+            win.eval(buildQaapBrowserAgentAuraScript(active));
+        } catch {
+            // Cross-origin iframe or disconnected document — outer chrome border still glows cleanly.
+        }
+    }
+
+    protected waitForIframeLoad(frame: HTMLIFrameElement, timeoutMs: number): Promise<void> {
+        return new Promise(resolve => {
+            let settled = false;
+            const done = (): void => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                window.clearTimeout(timer);
+                frame.removeEventListener('load', done);
+                resolve();
+            };
+            const timer = window.setTimeout(done, timeoutMs);
+            frame.addEventListener('load', done, { once: true });
+        });
+    }
+
+    protected sleep(ms: number): Promise<void> {
+        return new Promise(resolve => window.setTimeout(resolve, ms));
+    }
+
+    protected localizeActionLabel(rawLabel?: string): string {
+        if (!rawLabel) {
+            return nls.localize('qaap/preview/agentControlling', 'Agent controlling browser');
+        }
+        return nls.localizeByDefault('Agent: {0}', rawLabel);
+    }
+
+    protected showActivity(chrome: EmbeddedAgentPreviewChrome, label: string, autoClear: boolean = true): void {
+        if (this.activityClearTimer !== undefined) {
+            window.clearTimeout(this.activityClearTimer);
+            this.activityClearTimer = undefined;
+        }
+        if (this.activeActivityChrome && this.activeActivityChrome !== chrome) {
+            this.activeActivityChrome.setAgentActivity?.(undefined);
+            this.setIframeAgentAura(this.activeActivityChrome.frame, false);
+        }
+        this.activeActivityChrome = chrome;
+        chrome.setAgentActivity?.(label);
+        if (autoClear) {
+            this.scheduleClearActivity(chrome);
+        }
+    }
+
+    protected scheduleClearActivity(chrome: EmbeddedAgentPreviewChrome): void {
+        if (this.activityClearTimer !== undefined) {
+            window.clearTimeout(this.activityClearTimer);
+        }
+        this.activityClearTimer = window.setTimeout(() => {
+            this.activityClearTimer = undefined;
+            if (this.activeActivityChrome === chrome) {
+                chrome.setAgentActivity?.(undefined);
+                this.setIframeAgentAura(chrome.frame, false);
+                this.activeActivityChrome = undefined;
+            }
+        }, ACTIVITY_CLEAR_DELAY_MS);
+    }
+
+    protected async postResult(payload: QaapAgentPreviewLiveResultPayload): Promise<void> {
+        const fetchFn = this.deps.fetchImpl ?? (typeof fetch === 'function' ? fetch.bind(window) : undefined);
+        if (!fetchFn) {
+            return;
+        }
+        try {
+            await fetchFn(RESULT_URL, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+        } catch {
+            // Network drop — backend command timeout will recover cleanly.
+        }
+    }
+}

@@ -6,6 +6,14 @@
 import type { Disposable } from '@theia/core/lib/common/disposable';
 import type {
     QaapNativeBrowserBounds,
+    QaapNativeBrowserConsoleRequest,
+    QaapNativeBrowserConsoleResult,
+    QaapNativeBrowserEvaluateRequest,
+    QaapNativeBrowserEvaluateResult,
+    QaapNativeBrowserInteractRequest,
+    QaapNativeBrowserNavigateRequest,
+    QaapNativeBrowserSnapshotRequest,
+    QaapNativeBrowserSnapshotResult,
     QaapNativeBrowserStateEvent,
 } from '../common/qaap-native-browser-protocol';
 
@@ -25,6 +33,11 @@ export interface QaapNativeBrowserBridge {
     openDevTools(viewId: string): Promise<void>;
     destroyView(viewId: string): Promise<void>;
     subscribe(viewId: string, listener: (event: QaapNativeBrowserStateEvent) => void): Disposable;
+    agentSnapshot?(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentNavigate?(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentInteract?(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
+    agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;
 }
 
 let activeNativeBrowserBridge: QaapNativeBrowserBridge | undefined;

@@ -127,6 +127,7 @@ export class QaapAgentTerminalEndpoint implements BackendApplicationContribution
         return {
             ownerLogin: owner,
             cwd: task.cwd,
+            conversationId: turn.conversationId,
             canControl: !readOnly,
             ...(readOnly ? { controlRefusal: 'This is a read-only (plan) turn: it may only list or read integrated terminals.' } : {}),
         };
