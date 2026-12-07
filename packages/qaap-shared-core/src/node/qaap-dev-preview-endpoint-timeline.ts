@@ -38,6 +38,9 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
         const headers = buildQaapPreviewUpstreamHeaders(incoming.headers, `localhost:${targetPort}`, cookieScope);
         headers['accept-encoding'] = 'identity';
         delete headers.connection;
+        // Never allow conditional 304 revalidation to serve stale assets on live dev previews.
+        delete headers['if-none-match'];
+        delete headers['if-modified-since'];
 
         const proxyReq = http.request({
             hostname: targetHost,
@@ -79,6 +82,11 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
             }
 
             const statusCode = proxyRes.statusCode ?? 502;
+            if (statusCode >= 200 && statusCode < 300) {
+                // Live dev previews must never serve stale HTTP-cached HTML/JS/CSS after an agent edit.
+                responseHeaders['cache-control'] = 'private, no-store, no-cache, must-revalidate';
+                responseHeaders['pragma'] = 'no-cache';
+            }
             const contentType = proxyRes.headers['content-type'];
             const isHtml = typeof contentType === 'string' && /\btext\/html\b/i.test(contentType);
             if (!ctx.shouldRewriteProxyBody(proxyRes)

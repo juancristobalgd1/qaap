@@ -6,6 +6,10 @@
 import { isQaapDelegationToolAutoAllowed } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import {
+    QAAP_AGENT_TERMINAL_READ_OPERATIONS,
+    qaapAgentTerminalMcpOperation,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -326,6 +330,13 @@ export class QaapToolGateService {
         // Preview tools of the task's own server never need approval (decision D1), read-only turns included: the
         // backend lets those only read the preview (D7) and answers process changes with a clear refusal.
         if (!forceAsk && isQaapAgentPreviewToolCall(req.rawToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // Integrated terminal tools of the task's own server: read-only turns may only list/read; writable turns may
+        // create, write and close terminals without a separate card (the endpoint still enforces tenant + workspace cwd).
+        const terminalOp = qaapAgentTerminalMcpOperation(req.rawToolName, env.delegationServer);
+        if (!forceAsk && !env.strictReadOnly && terminalOp !== undefined
+            && (!env.readOnlyWorkspace || QAAP_AGENT_TERMINAL_READ_OPERATIONS.has(terminalOp))) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).

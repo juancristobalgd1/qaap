@@ -76,6 +76,7 @@ export function installQaapTerminalOwnership(
     },
     ownership: QaapTerminalOwnership,
     currentLogin: () => string | undefined,
+    onRegistered?: (process: ManagedProcess, ownerLogin: string | undefined, id: number) => void,
 ): void {
     const manager = processManager as typeof processManager & { __qaapTerminalOwnershipInstalled?: boolean };
     if (manager.__qaapTerminalOwnershipInstalled) {
@@ -86,7 +87,9 @@ export function installQaapTerminalOwnership(
     const originalRegister = processManager.register.bind(processManager);
     processManager.register = (process: ManagedProcess): number => {
         const id = originalRegister(process);
-        ownership.bind(process, currentLogin(), id);
+        const owner = currentLogin();
+        ownership.bind(process, owner, id);
+        onRegistered?.(process, owner, id);
         return id;
     };
 

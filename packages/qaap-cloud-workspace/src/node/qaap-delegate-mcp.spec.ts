@@ -18,6 +18,7 @@ import type { AddressInfo } from 'net';
 import * as protocol from '../common/qaap-agent-delegation-protocol';
 import * as automationsProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import * as terminalProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import * as userProtocol from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { importQaapDelegateShim, startQaapDelegateShim, type QaapShimMessage } from './test/qaap-delegate-mcp-client';
 
@@ -71,6 +72,13 @@ describe('qaap-delegate-mcp drift guard', () => {
         expect({ ...(shim.AUTOMATIONS_TOOLS as object) }).to.deep.equal({ ...automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS });
         expect({ ...(shim.AUTOMATIONS_ROUTES as object) }).to.deep.equal({ ...automationsProtocol.QAAP_AGENT_AUTOMATIONS_ROUTES });
         expect(shim.AUTOMATIONS_API_PATH).to.equal(automationsProtocol.QAAP_AGENT_AUTOMATIONS_API_PATH);
+    });
+
+    it('duplicated terminal constants equal the terminal protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect({ ...(shim.TERMINAL_TOOLS as object) }).to.deep.equal({ ...terminalProtocol.QAAP_AGENT_TERMINAL_TOOLS });
+        expect({ ...(shim.TERMINAL_ROUTES as object) }).to.deep.equal({ ...terminalProtocol.QAAP_AGENT_TERMINAL_ROUTES });
+        expect(shim.TERMINAL_API_PATH).to.equal(terminalProtocol.QAAP_AGENT_TERMINAL_API_PATH);
     });
 });
 
@@ -247,6 +255,27 @@ describe('qaap-delegate-mcp over stdio', function (): void {
             expect(JSON.parse(snapshot.result.content[0].text)).to.deep.equal({ url: 'http://x/', text: 'Hello' });
             expect(snapshot.result.content[1]).to.deep.equal({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' });
             expect((await shim.request('tools/call', { name: 'qaaq_delegate', arguments: { prompt: 'x' } })).error.code).to.equal(-32602);
+        } finally {
+            await shim.close();
+        }
+    });
+
+    it('forwards integrated terminal tools to the terminal routes and refuses unlisted toolsets', async () => {
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'terminal' }));
+        try {
+            const listed = (await shim.request('tools/list')).result.tools as Array<{ name: string }>;
+            expect(listed.map(tool => tool.name)).to.have.members(Object.keys(terminalProtocol.QAAP_AGENT_TERMINAL_TOOLS));
+            for (const [op, route] of Object.entries(terminalProtocol.QAAP_AGENT_TERMINAL_ROUTES)) {
+                handler = respondJson(200, { ok: true });
+                const tool = Object.keys(terminalProtocol.QAAP_AGENT_TERMINAL_TOOLS)
+                    .find(candidate => terminalProtocol.QAAP_AGENT_TERMINAL_TOOLS[candidate] === op)!;
+                const reply = await shim.request('tools/call', { name: tool, arguments: {} });
+                expect(reply.result.isError, tool).to.equal(undefined);
+                const request = received[received.length - 1];
+                expect(request.url).to.equal(`${terminalProtocol.QAAP_AGENT_TERMINAL_API_PATH}${route}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+            }
+            expect((await shim.request('tools/call', { name: 'preview_start', arguments: {} })).error.code).to.equal(-32602);
         } finally {
             await shim.close();
         }

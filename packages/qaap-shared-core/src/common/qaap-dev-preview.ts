@@ -313,6 +313,22 @@ function buildDiagnosticsScript(html: string): string {
     return `<script ${QAAP_PREVIEW_DIAGNOSTICS_MARKER}>(function(){
 var root=globalThis;
 if(root.__qaapPreviewDiagnostics){return;}
+try{
+if(navigator.serviceWorker){
+if(typeof navigator.serviceWorker.getRegistrations==='function'){
+navigator.serviceWorker.getRegistrations().then(function(regs){
+if(regs&&regs.length){
+Promise.all(regs.map(function(r){return r.unregister().catch(function(){});})).then(function(){
+try{if(root.caches&&typeof root.caches.keys==='function'){root.caches.keys().then(function(ks){ks.forEach(function(k){root.caches.delete(k).catch(function(){});});}).catch(function(){});}}catch(e){}
+});
+}
+}).catch(function(){});
+}
+if(typeof ServiceWorkerContainer!=='undefined'&&ServiceWorkerContainer.prototype){
+ServiceWorkerContainer.prototype.register=function(){return Promise.resolve({scope:location.origin+'/',active:null,installing:null,waiting:null,unregister:function(){return Promise.resolve(true);},update:function(){return Promise.resolve();},addEventListener:function(){},removeEventListener:function(){}});};
+}
+}
+}catch(e){}
 var errors=[];
 function text(value){try{return typeof value==='string'?value:JSON.stringify(value);}catch(e){return String(value);}}
 function add(kind,value){var message=text(value)||'Unknown application error';

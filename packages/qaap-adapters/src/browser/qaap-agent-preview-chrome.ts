@@ -538,6 +538,7 @@ export interface EmbeddedAgentPreviewChrome extends Disposable {
     isFrameFocused(): boolean;
     navigate(url: string): void | Promise<void>;
     reload(): void;
+    hardReload?(): void;
 }
 
 let nativeBrowserViewCounter = 0;
@@ -1125,6 +1126,7 @@ export function mountEmbeddedAgentPreviewChrome(
         isFrameFocused: () => nativeFocused || document.activeElement === frame,
         navigate: (url: string) => adapter.navigate(url),
         reload: () => adapter.reload(),
+        hardReload: () => adapter.hardReload(),
         dispose: () => {
             if (nativeBridge && nativeViewId && nativeViewEnsured) {
                 nativeViewEnsured = false;

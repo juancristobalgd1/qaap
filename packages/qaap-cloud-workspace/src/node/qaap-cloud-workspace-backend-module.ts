@@ -170,6 +170,8 @@ import {
 import { QaapWorkflowService } from './qaap-workflow-service';
 import { ProcessManager } from '@theia/process/lib/node';
 import { QaapTerminalOwnership, installQaapTerminalOwnership } from './qaap-terminal-ownership';
+import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
+import { QaapAgentTerminalEndpoint } from './qaap-agent-terminal-endpoint';
 import { QaapTerminalCwdGuard } from './qaap-terminal-cwd-guard';
 import { buildTerminalPromptEnv } from './qaap-terminal-prompt';
 import { QaapDockerControlPlaneContribution } from './qaap-docker-control-plane-contribution';
@@ -216,6 +218,15 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     rebind(EnvironmentUtils).to(QaapBackendEnvironmentUtils).inSingletonScope();
     bind(QaapWebsocketAuthRegistry).toSelf().inSingletonScope();
     bind(QaapTerminalOwnership).toSelf().inSingletonScope();
+    bind(QaapAgentTerminalService).toSelf().inSingletonScope();
+    onActivation<QaapAgentTerminalService>(QaapAgentTerminalService, (ctx, service) => {
+        service.setShellServerResolver(() => (ctx.container.isBound(IShellTerminalServer)
+            ? ctx.container.get<IShellTerminalServer>(IShellTerminalServer)
+            : undefined));
+        return service;
+    });
+    bind(QaapAgentTerminalEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentTerminalEndpoint);
     bind(QaapTerminalCwdGuard).toSelf().inSingletonScope();
     bind(QaapDockerControlPlaneContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDockerControlPlaneContribution);
@@ -266,10 +277,12 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapMessagingAuthContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapMessagingAuthContribution);
     onActivation<ProcessManager>(ProcessManager, (ctx, processManager) => {
+        const agentTerminals = ctx.container.get(QaapAgentTerminalService);
         installQaapTerminalOwnership(
             processManager,
             ctx.container.get(QaapTerminalOwnership),
             () => ctx.container.get(QaapWebsocketAuthRegistry).getCurrentLogin(),
+            (managedProcess, ownerLogin, id) => agentTerminals.trackManagedProcess(managedProcess, ownerLogin, id),
         );
         return processManager;
     });
@@ -566,6 +579,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
         const tenantSpawn = ctx.container.get(QaapTenantSpawnService);
         const registry = ctx.container.get(QaapWebsocketAuthRegistry);
         const cwdGuard = ctx.container.get(QaapTerminalCwdGuard);
+        const agentTerminals = ctx.container.get(QaapAgentTerminalService);
         const shellServer = server as IShellTerminalServer & {
             collections: MultiKeyMap<string, unknown>;
             applyToProcessEnvironment(cwdUri: URI, env: { [key: string]: string | null }): void;
@@ -703,11 +717,18 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
             }
             const terminalId = await originalCreate(options);
             const identity = tenantSpawn.resolveSpawnIdentity(cwd);
-            if (terminalId >= 0 && identity.uid !== undefined) {
-                terminalIdentities.set(terminalId, identity);
+            if (terminalId >= 0) {
+                if (identity.uid !== undefined) {
+                    terminalIdentities.set(terminalId, identity);
+                }
+                agentTerminals.recordMetadata(terminalId, {
+                    ownerLogin: registry.getCurrentLogin(),
+                    cwd,
+                });
             }
             return terminalId;
         };
+        agentTerminals.attachShellServer(server);
         return server;
     });
 });

@@ -237,6 +237,22 @@ export function getTranscriptEmbeddedPreviewUrlExtracted(ctx: MobileProjectsTran
         return raw && raw !== 'about:blank' ? normalizePreviewUrlForSameOrigin(raw) : undefined;
 }
 
+/** Last settled conversation turn stamp loaded into each mounted preview chrome. */
+const previewLoadedTurnStamp = new WeakMap<object, string>();
+
+function resolvePreviewConversationTurnStamp(
+    conv: { readonly status?: string; readonly updatedAt?: number; readonly messages?: ReadonlyArray<{ readonly id?: string; readonly role?: string }> } | undefined,
+): string | undefined {
+    if (!conv || conv.status === 'streaming') {
+        return undefined;
+    }
+    const lastAgent = conv.messages ? [...conv.messages].reverse().find(message => message.role === 'agent') : undefined;
+    if (!lastAgent?.id) {
+        return undefined;
+    }
+    return `${lastAgent.id}:${conv.updatedAt ?? 0}`;
+}
+
 export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, host: HTMLElement,
         previewUrl: string,
         project: MobileProjectEntry,
@@ -248,6 +264,7 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
             appliesToProject: ctx.bootstrapAppliesToProject(project),
         });
         const conversationScopeId = ctx.previewScopeId(summary);
+        const turnStamp = resolvePreviewConversationTurnStamp(ctx.host.transcriptLastConv);
 
         if (ctx.transcriptPreviewConversationScopeId && ctx.transcriptPreviewConversationScopeId !== conversationScopeId) {
             ctx.suspendTranscriptPreviewIframe();
@@ -265,14 +282,31 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
             // Compare against the URL we last mounted, not the frame's current page: in-app
             // navigation (or a URL the user typed) must survive conversation re-renders.
             const current = ctx.mountedPreviewUrl(conversationScopeId) ?? ctx.getTranscriptEmbeddedPreviewUrl();
-            if (!host.contains(root)) {
+            const wasDetached = !host.contains(root);
+            if (wasDetached) {
                 for (const child of [...host.childNodes]) {
                     child.remove();
                 }
                 placePreviewRootWhenConnected(host, root);
             }
+            const loadedStamp = previewLoadedTurnStamp.get(chrome);
+            const hasNewerSettledTurn = Boolean(turnStamp && loadedStamp && turnStamp !== loadedStamp);
             if (current !== normalized && !ctx.isTranscriptPreviewFrameActive()) {
                 chrome.setUrl(normalized);
+                if (turnStamp) {
+                    previewLoadedTurnStamp.set(chrome, turnStamp);
+                }
+            } else if (hasNewerSettledTurn && !ctx.isTranscriptPreviewFrameActive()) {
+                // An agent turn settled while this preview stayed cached on the same URL: force a
+                // cache-busted reload so the integrated browser shows the same fresh build as visual evidence.
+                previewLoadedTurnStamp.set(chrome, turnStamp!);
+                if (chrome.hardReload) {
+                    chrome.hardReload();
+                } else {
+                    chrome.reload();
+                }
+            } else if (turnStamp && !loadedStamp) {
+                previewLoadedTurnStamp.set(chrome, turnStamp);
             }
             ctx.wireTranscriptPreviewAnnotationScope(project, normalized);
             ctx.setMountedPreviewUrl(conversationScopeId, normalized);
@@ -307,6 +341,9 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
         });
         ctx.embeddedPreviewByConversationScopeId.set(conversationScopeId, chrome);
         ctx.host.transcriptEmbeddedPreview = chrome;
+        if (turnStamp) {
+            previewLoadedTurnStamp.set(chrome, turnStamp);
+        }
         ctx.wireTranscriptPreviewAnnotationScope(project, normalized);
         ctx.setMountedPreviewUrl(conversationScopeId, normalized);
         ctx.syncHeaderPreviewRunButton(project, summary);

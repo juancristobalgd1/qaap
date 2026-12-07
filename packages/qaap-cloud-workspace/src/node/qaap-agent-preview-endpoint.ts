@@ -19,7 +19,11 @@ import {
     isQaapAgentPreviewToolsEnabled,
     isQaapPreviewAgentDrivenEnabled,
     isQaapPreviewServiceEnabled,
+    parseQaapPreviewConsoleRequest,
+    parseQaapPreviewEvaluateRequest,
+    parseQaapPreviewInteractRequest,
     parseQaapPreviewLogsRequest,
+    parseQaapPreviewNavigateRequest,
     parseQaapPreviewSnapshotRequest,
     parseQaapPreviewStartRequest,
     parseQaapPreviewStatusRequest,
@@ -47,6 +51,10 @@ const PARSERS: Readonly<Record<QaapAgentPreviewOperation, (body: unknown) => Qaa
     logs: parseQaapPreviewLogsRequest,
     stop: parseQaapPreviewStopRequest,
     snapshot: parseQaapPreviewSnapshotRequest,
+    navigate: parseQaapPreviewNavigateRequest,
+    interact: parseQaapPreviewInteractRequest,
+    evaluate: parseQaapPreviewEvaluateRequest,
+    console: parseQaapPreviewConsoleRequest,
 };
 
 /**
@@ -138,7 +146,11 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
                     : operation === 'status' ? await this.previews.status(caller, value)
                         : operation === 'logs' ? this.previews.logs(caller, value)
                             : operation === 'stop' ? await this.previews.stop(caller)
-                                : await this.previews.snapshot(caller, value);
+                                : operation === 'snapshot' ? await this.previews.snapshot(caller, value)
+                                    : operation === 'navigate' ? await this.previews.navigate(caller, value)
+                                        : operation === 'interact' ? await this.previews.interact(caller, value)
+                                            : operation === 'evaluate' ? await this.previews.evaluate(caller, value)
+                                                : await this.previews.console(caller, value);
             if (!res.headersSent) {
                 res.json(result);
             }
