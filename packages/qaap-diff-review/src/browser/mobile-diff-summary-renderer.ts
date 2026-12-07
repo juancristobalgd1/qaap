@@ -17,6 +17,11 @@ export interface MobileDiffFileEntry {
     name: string;
     /** Repo-relative path; with {@link MobileDiffSummaryOptions.onOpenFile} the row opens it in Changes. */
     path?: string;
+    /**
+     * The full path the agent's tool reported (often absolute), used by per-hunk review. `path` may be shortened for
+     * display; falls back to `path` when unset.
+     */
+    reviewPath?: string;
     type?: string;
     /** Lines added in this file, when known. */
     added?: number;
@@ -186,7 +191,7 @@ export function createMobileDiffSummaryElement(
             }
             fileList.append(row);
             if (options.hunkReview) {
-                attachMobileDiffHunkReview(row, filePath, options.hunkReview.scope, options.hunkReview.services);
+                attachMobileDiffHunkReview(row, file.reviewPath ?? filePath, options.hunkReview.scope, options.hunkReview.services, filePath);
             }
         }
         if (files.length > 6) {

@@ -60,8 +60,16 @@ export class MobileProjectsTranscriptMessagesResolversUi {
 
     resolveTranscriptChangedFiles(
         segments: QaapAgentMessageSegmentDTO[],
-    ): Array<{ readonly path: string; readonly kind: 'edited' | 'created'; readonly added?: number; readonly removed?: number }> {
+    ): Array<{
+        readonly path: string;
+        /** The path exactly as the tool reported it (usually absolute); `path` is shortened for display. */
+        readonly fullPath?: string;
+        readonly kind: 'edited' | 'created';
+        readonly added?: number;
+        readonly removed?: number;
+    }> {
         const byPath = new Map<string, 'edited' | 'created'>();
+        const fullPaths = new Map<string, string>();
         for (const segment of segments) {
             if (segment.type !== 'tool') {
                 continue;
@@ -75,11 +83,16 @@ export class MobileProjectsTranscriptMessagesResolversUi {
                 continue;
             }
             byPath.set(path, kind === 'created' ? 'created' : byPath.get(path) ?? 'edited');
+            const fullPath = this.extractTranscriptToolRawPath(segment.args);
+            if (fullPath) {
+                fullPaths.set(path, fullPath);
+            }
         }
         return [...byPath.entries()].map(([path, kind]) => {
             const stats = this.resolveTranscriptFileDiffStats(segments, path);
             return {
                 path,
+                fullPath: fullPaths.get(path),
                 kind,
                 added: stats.added,
                 removed: stats.removed,
@@ -170,6 +183,12 @@ export class MobileProjectsTranscriptMessagesResolversUi {
     }
 
     extractTranscriptToolPath(argsJson: string): string | undefined {
+        const path = this.extractTranscriptToolRawPath(argsJson);
+        return path ? this.compactTranscriptPath(path) : undefined;
+    }
+
+    /** The file path a tool call targets, as reported (not shortened). */
+    extractTranscriptToolRawPath(argsJson: string): string | undefined {
         try {
             const args = JSON.parse(argsJson) as Record<string, unknown>;
             const path = typeof args.path === 'string'
@@ -183,10 +202,10 @@ export class MobileProjectsTranscriptMessagesResolversUi {
                             : typeof args.file === 'string'
                                 ? args.file
                                 : undefined;
-            return path ? this.compactTranscriptPath(path) : undefined;
+            return path?.trim() ? path : undefined;
         } catch {
             const path = extractToolArgFilePath(argsJson);
-            return path ? this.compactTranscriptPath(path) : undefined;
+            return path?.trim() ? path : undefined;
         }
     }
 

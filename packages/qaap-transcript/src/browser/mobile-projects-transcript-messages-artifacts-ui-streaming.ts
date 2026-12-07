@@ -40,6 +40,7 @@ import {
 import {
     resolveLobeVisibleTextSegmentIndexes as resolveLobeVisibleTextSegmentIndexesHelper,
     enrichChangedFilesWithComposerGitStats as enrichChangedFilesWithComposerGitStatsHelper,
+    type TranscriptChangedFileEntry,
 } from './mobile-projects-transcript-messages-artifacts-helpers';
 import {
     bindTranscriptActivityListActions as bindTranscriptActivityListActionsHelper,
@@ -171,17 +172,10 @@ export function refreshMobileClosingNarrativeBlocksExtracted(ctx: MobileProjects
         }
 }
 
-export function enrichChangedFilesWithComposerGitStatsExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, files: ReadonlyArray<{
-            readonly path: string;
-            readonly kind: 'edited' | 'created';
-            readonly added?: number;
-            readonly removed?: number;
-        }>,): Array<{
-        readonly path: string;
-        readonly kind: 'edited' | 'created';
-        readonly added?: number;
-        readonly removed?: number;
-    }> {
+export function enrichChangedFilesWithComposerGitStatsExtracted<T extends TranscriptChangedFileEntry>(
+    ctx: MobileProjectsTranscriptMessagesArtifactsUiContext,
+    files: ReadonlyArray<T>,
+): T[] {
         const summaryId = ctx.host.transcriptComposerSummary?.id;
         const gitFiles = summaryId
             ? ctx.host.transcriptStickyComposerUi.peekComposerGitChangedFiles(summaryId)
@@ -238,6 +232,7 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                 changedFiles.map(f => ({
                     name: f.path.split('/').pop() ?? f.path,
                     path: f.path,
+                    reviewPath: f.fullPath,
                     type: f.kind === 'created' ? 'add' : 'modify',
                     added: f.added,
                     removed: f.removed,

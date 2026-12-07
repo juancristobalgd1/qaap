@@ -8,6 +8,7 @@ import {
     QAAP_GIT_REVIEW_API_PATH,
     gitHunkChangeLines,
     gitHunkPatchLines,
+    toGitReviewRepoRelativePath,
     type QaapGitFileDiffResponse,
     type QaapGitHunk,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
@@ -45,7 +46,12 @@ function hunkKey(scope: string, file: string, hunk: QaapGitHunk): string {
 export function createMobileDiffHunkReviewHttpServices(root: string, fetchImpl: typeof fetch = fetch): MobileDiffHunkReviewServices {
     return {
         loadFileDiff: async file => {
-            const query = new URLSearchParams({ root, file });
+            const repoPath = toGitReviewRepoRelativePath(root, file);
+            if (!repoPath) {
+                // An absolute path outside this repository: there is nothing of this turn to review here.
+                throw new MobileDiffHunkLoadError(404);
+            }
+            const query = new URLSearchParams({ root, file: repoPath });
             const response = await fetchImpl(`${QAAP_GIT_REVIEW_API_PATH}/diff?${query.toString()}`, { credentials: 'include' });
             if (!response.ok) {
                 throw new MobileDiffHunkLoadError(response.status);
@@ -57,7 +63,12 @@ export function createMobileDiffHunkReviewHttpServices(root: string, fetchImpl: 
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: JSON.stringify({ root, file, hunkChanges: gitHunkChangeLines(hunk), hunkLines: gitHunkPatchLines(hunk) }),
+                body: JSON.stringify({
+                    root,
+                    file: toGitReviewRepoRelativePath(root, file) ?? file,
+                    hunkChanges: gitHunkChangeLines(hunk),
+                    hunkLines: gitHunkPatchLines(hunk),
+                }),
             });
             if (!response.ok) {
                 const body = await response.json().catch(() => undefined) as { error?: string } | undefined;
@@ -69,19 +80,21 @@ export function createMobileDiffHunkReviewHttpServices(root: string, fetchImpl: 
 
 /**
  * Adds an expand chevron to a file row of the diff summary and, when open, the file's hunks with Keep / Reject under
- * the row. `scope` (the repository root) keys the remembered state.
+ * the row. `scope` (the repository root) keys the remembered state; `file` is the path the agent reported (absolute or
+ * repo-relative) and `label` the shorter path shown to the user (defaults to `file`).
  */
 export function attachMobileDiffHunkReview(
     row: HTMLElement,
     file: string,
     scope: string,
     services: MobileDiffHunkReviewServices,
+    label: string = file,
 ): void {
     const fileKey = `${scope}\u0000${file}`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'theia-mobile-diff-summary-hunk-toggle codicon codicon-chevron-right';
-    toggle.title = nls.localize('qaap/mobileProjects/transcriptReviewHunks', 'Review changes in {0}', file);
+    toggle.title = nls.localize('qaap/mobileProjects/transcriptReviewHunks', 'Review changes in {0}', label);
     toggle.setAttribute('aria-label', toggle.title);
     toggle.setAttribute('aria-expanded', 'false');
     row.prepend(toggle);
