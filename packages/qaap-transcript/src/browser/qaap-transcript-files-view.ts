@@ -283,11 +283,23 @@ export const TRANSCRIPT_FILES_SKIP_DIRS = new Set([
     'coverage',
 ]);
 
-const TEXT_EXTENSIONS = new Set([
-    'txt', 'md', 'mdx', 'json', 'yaml', 'yml', 'toml', 'xml', 'ini', 'env',
-    'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'css', 'scss', 'less', 'html', 'svg',
-    'sh', 'bash', 'zsh', 'py', 'rb', 'go', 'rs', 'java', 'c', 'cpp', 'h', 'cs', 'php',
+/** Binary formats the Files view never tries to read as text. */
+const TRANSCRIPT_BINARY_EXTENSIONS = new Set([
+    'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'icns', 'tif', 'tiff', 'heic', 'psd',
+    'mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'mp4', 'mov', 'webm', 'mkv', 'avi',
+    'woff', 'woff2', 'ttf', 'otf', 'eot',
+    'zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar', 'jar', 'war',
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'key', 'numbers', 'pages',
+    'exe', 'dll', 'so', 'dylib', 'bin', 'o', 'a', 'class', 'wasm', 'node', 'pyc',
+    'sqlite', 'sqlite3', 'db', 'dmg', 'iso', 'apk', 'ipa',
 ]);
+
+/** A preview read that never answers (dropped connection) turns into an error with Retry instead of endless Loading. */
+const FILES_PREVIEW_READ_TIMEOUT_MS = 20_000;
+/** Above this size the first paint is plain text (Monaco adds colours a moment later). */
+const FILES_PREVIEW_HIGHLIGHT_MAX_CHARS = 40_000;
+/** Recently opened files re-open instantly (then refresh in the background). */
+const FILES_PREVIEW_TEXT_CACHE_SIZE = 40;
 
 export function shouldSkipTranscriptFilesDirectory(name: string): boolean {
     return TRANSCRIPT_FILES_SKIP_DIRS.has(name);
@@ -313,13 +325,23 @@ export function transcriptFileIconClass(path: string): string {
     return getFileIconClass(path);
 }
 
+/**
+ * Whether the Files view tries a text preview. Every file is text unless its extension is a known binary format:
+ * extensionless files (`Dockerfile`, `LICENSE`), dotfiles (`.gitignore`) and any text type (`.webmanifest`, `.vue`,
+ * `.sql`…) preview. A file that still turns out binary is caught by {@link looksLikeTranscriptBinaryText} once read.
+ */
 export function isTranscriptPreviewableTextFile(path: string): boolean {
     const base = path.slice(path.lastIndexOf('/') + 1);
-    if (!base.includes('.')) {
-        return false;
+    const dot = base.lastIndexOf('.');
+    if (dot <= 0) {
+        return true;
     }
-    const ext = base.slice(base.lastIndexOf('.') + 1).toLowerCase();
-    return TEXT_EXTENSIONS.has(ext);
+    return !TRANSCRIPT_BINARY_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+}
+
+/** NUL bytes near the start: binary content that slipped past the extension check. */
+export function looksLikeTranscriptBinaryText(text: string): boolean {
+    return text.slice(0, 8000).includes('\u0000');
 }
 
 export const TRANSCRIPT_README_CANDIDATE_NAMES = [
@@ -1147,13 +1169,42 @@ export function mountTranscriptFilesView(
         previewBody.append(loading);
     };
 
-    const renderPreviewError = (message: string): void => {
+    const renderPreviewError = (message: string, onRetry?: () => void): void => {
         previewBody.replaceChildren();
         const error = document.createElement('div');
         error.className = 'theia-mobile-transcript-files-error';
         error.textContent = message;
+        if (onRetry) {
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'theia-mobile-transcript-files-retry';
+            retry.textContent = services.localize('qaap/mobileProjects/filesRetry', 'Retry');
+            retry.addEventListener('click', onRetry);
+            error.append(retry);
+        }
         previewBody.append(error);
     };
+
+    // Recently read file texts (LRU): a file opened again shows at once and refreshes in the background.
+    const previewTextCache = new Map<string, string>();
+    const rememberPreviewText = (resourcePath: string, text: string): void => {
+        previewTextCache.delete(resourcePath);
+        previewTextCache.set(resourcePath, text);
+        while (previewTextCache.size > FILES_PREVIEW_TEXT_CACHE_SIZE) {
+            const oldest = previewTextCache.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            previewTextCache.delete(oldest);
+        }
+    };
+    const readPreviewText = (resourcePath: string): Promise<string> => new Promise<string>((resolve, reject) => {
+        const timer = window.setTimeout(() => reject(new Error('timeout')), FILES_PREVIEW_READ_TIMEOUT_MS);
+        services.readFile(resourcePath).then(
+            text => { window.clearTimeout(timer); resolve(text); },
+            error => { window.clearTimeout(timer); reject(error); },
+        );
+    });
 
     const clearPreviewSaveTimer = (): void => {
         if (state.previewSaveTimer !== undefined) {
@@ -1172,6 +1223,7 @@ export function mountTranscriptFilesView(
             try {
                 await state.previewMonacoEditor.save();
                 state.previewDirty = false;
+                previewTextCache.delete(state.selected.resourcePath);
             } catch {
                 renderPreviewError(services.localize(
                     'qaap/mobileProjects/filesWriteFailed',
@@ -1187,6 +1239,7 @@ export function mountTranscriptFilesView(
         try {
             await services.writeFile(state.selected.resourcePath, state.previewText);
             state.previewDirty = false;
+            previewTextCache.delete(state.selected.resourcePath);
         } catch {
             renderPreviewError(services.localize(
                 'qaap/mobileProjects/filesWriteFailed',
@@ -1285,7 +1338,13 @@ export function mountTranscriptFilesView(
                 return;
             }
             if (options.readOnly !== editor.readOnly) {
+                // The editor came back read-only (e.g. the file system refuses writes): show the text, not a blank pane.
                 editor.dispose();
+                state.previewEditable = false;
+                syncPreviewEditUi();
+                previewBody.classList.remove('theia-mod-editing');
+                previewBody.replaceChildren();
+                renderPreviewReadOnlyFallback(entry, text);
                 return;
             }
             if (!options.readOnly && !state.previewEditable) {
@@ -1317,17 +1376,74 @@ export function mountTranscriptFilesView(
         }
     };
 
+    /**
+     * Read-only code: the lightweight code view paints at once; the Monaco viewer is built hidden beside it and
+     * swaps in when ready. If Monaco is slow or fails, the text is already on screen (never a blank pane).
+     */
+    const upgradePreviewToMonaco = async (entry: TranscriptFileTreeEntry, text: string, fallback: HTMLElement): Promise<void> => {
+        if (!services.createMonacoPreviewEditor) {
+            return;
+        }
+        const requestId = ++state.previewEditorRequestId;
+        const host = document.createElement('div');
+        host.className = 'theia-mobile-transcript-files-monaco-host';
+        host.hidden = true;
+        previewBody.append(host);
+        try {
+            const editor = await services.createMonacoPreviewEditor(host, entry.resourcePath, { readOnly: true, initialText: text });
+            if (!editor || requestId !== state.previewEditorRequestId || state.previewEditable || !host.isConnected) {
+                editor?.dispose();
+                host.remove();
+                return;
+            }
+            fallback.remove();
+            host.hidden = false;
+            attachPreviewMonacoEditor(entry, editor, requestId);
+        } catch {
+            host.remove();
+        }
+    };
+
+    /**
+     * First paint of a code file. Small files get the highlighted code view right away; a large one (where
+     * highlighting every line takes hundreds of ms) paints as plain text at once when Monaco will add colours.
+     */
+    const createInstantPreviewView = (entry: TranscriptFileTreeEntry, text: string): HTMLElement => {
+        const large = text.length > FILES_PREVIEW_HIGHLIGHT_MAX_CHARS;
+        if (large && services.createMonacoPreviewEditor) {
+            const plain = document.createElement('pre');
+            plain.className = 'theia-mobile-transcript-files-plain-preview';
+            plain.setAttribute('translate', 'no');
+            plain.textContent = text;
+            return plain;
+        }
+        return createTranscriptCodeView(text, resolveTranscriptCodeLanguage(entry.relativePath, text));
+    };
+
     const renderPreviewReadOnly = (entry: TranscriptFileTreeEntry, text: string): void => {
         disposePreviewMonacoEditor();
+        state.previewEditorRequestId++;
         previewBody.classList.remove('theia-mod-editing');
         previewBody.replaceChildren();
+        if (looksLikeTranscriptBinaryText(text)) {
+            const note = document.createElement('div');
+            note.className = 'theia-mobile-transcript-files-empty';
+            note.textContent = services.localize(
+                'qaap/mobileProjects/filesBinaryPreview',
+                'Preview is not available for this file type.',
+            );
+            previewBody.append(note);
+            return;
+        }
         if (isMarkdownPreviewFile(entry.relativePath) && services.renderMarkdownPreview) {
             const markdownHost = services.renderMarkdownPreview(entry.resourcePath, text);
             markdownHost.classList.add('theia-mobile-agent-transcript-content', 'theia-mod-markdown');
             previewBody.append(markdownHost);
             return;
         }
-        void renderPreviewMonaco(entry, text, { readOnly: true });
+        const codeView = createInstantPreviewView(entry, text);
+        previewBody.append(codeView);
+        void upgradePreviewToMonaco(entry, text, codeView);
     };
 
     const renderPreviewMonacoEditor = async (
@@ -1371,22 +1487,31 @@ export function mountTranscriptFilesView(
             syncTreeLayout();
             return;
         }
-        renderPreviewLoading();
+        const cached = previewTextCache.get(entry.resourcePath);
+        if (cached !== undefined) {
+            renderPreviewContent(entry, cached);
+        } else {
+            renderPreviewLoading();
+        }
         try {
-            const text = await services.readFile(entry.resourcePath);
+            const text = await readPreviewText(entry.resourcePath);
             if (requestId !== state.previewRequestId) {
                 return;
             }
-            renderPreviewContent(entry, text);
+            rememberPreviewText(entry.resourcePath, text);
+            // Refresh only when the file changed and the user has not started editing the cached copy.
+            if (text !== cached && !state.previewEditable && !state.previewDirty) {
+                renderPreviewContent(entry, text);
+            }
         } catch {
-            if (requestId !== state.previewRequestId) {
+            if (requestId !== state.previewRequestId || cached !== undefined) {
                 return;
             }
             renderPreviewError(services.localize(
                 'qaap/mobileProjects/filesReadFailed',
                 'Could not read {0}',
                 entry.relativePath,
-            ));
+            ), () => { void loadPreview(entry); });
         } finally {
             if (requestId === state.previewRequestId) {
                 renderTree();
@@ -1920,6 +2045,7 @@ export function mountTranscriptFilesView(
         disposables.push(services.watchFileTreeChanges(() => {
             state.childrenByPath.clear();
             state.failedPaths.clear();
+            previewTextCache.clear();
             void renderTree();
         }));
     }

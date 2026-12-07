@@ -3517,7 +3517,7 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   min-height: 30px;
   padding: 5px 10px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
-  border-radius: 999px;
+  border-radius: 9px; /* rounded rectangle, like the empty-chat suggestion chips */
   background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
   color: var(--theia-foreground);
   font: inherit;
@@ -4873,7 +4873,7 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   min-height: 30px;
   padding: 5px 10px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
-  border-radius: 999px;
+  border-radius: 9px; /* rounded rectangle, like the empty-chat suggestion chips */
   background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
   color: var(--theia-foreground);
   font: inherit;
@@ -4943,7 +4943,7 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   box-sizing: border-box;
   min-height: 30px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
-  border-radius: 999px;
+  border-radius: 9px;
   background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
   color: var(--theia-foreground);
 }
@@ -4951,7 +4951,7 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
 .theia-mobile-sticky-composer-changes-group>.theia-mobile-sticky-composer-changes-pill {
   border: none;
   background: transparent;
-  border-radius: 999px 0 0 999px;
+  border-radius: 9px 0 0 9px;
   /* Stretch to the group's height; its own min-height would otherwise cap it
      shorter than the sibling chevron. */
   min-height: 0;
@@ -5042,7 +5042,7 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   box-sizing: border-box;
   min-height: 30px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
-  border-radius: 999px;
+  border-radius: 9px;
   background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
   color: var(--theia-foreground);
 }
@@ -5062,7 +5062,7 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-radius: 999px 0 0 999px;
+  border-radius: 9px 0 0 9px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -5085,7 +5085,7 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   border-left: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
   background: transparent;
   color: var(--theia-descriptionForeground);
-  border-radius: 0 999px 999px 0;
+  border-radius: 0 9px 9px 0;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;

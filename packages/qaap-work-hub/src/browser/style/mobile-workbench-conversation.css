@@ -2856,7 +2856,8 @@ body>.theia-mobile-transcript-files-menu {
 }
 
 .theia-mobile-transcript-files-preview-body.theia-mod-editing,
-.theia-mobile-transcript-files-preview-body:has(> .theia-mobile-transcript-files-monaco-host) {
+/* Only a shown Monaco host: while it is built hidden, the code view keeps its padding and scroll. */
+.theia-mobile-transcript-files-preview-body:has(> .theia-mobile-transcript-files-monaco-host:not([hidden])) {
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -2870,6 +2871,40 @@ body>.theia-mobile-transcript-files-menu {
  * could not be scrolled. The host takes the free space of the column (flex-basis 0) and the editor is
  * pinned inside it, so Monaco is laid out at the visible height and scrolls itself.
  */
+/* Instant plain-text first paint of a large file, until Monaco (with colours) swaps in. */
+.theia-mobile-transcript-files-plain-preview {
+  margin: 0;
+  padding: 8px 12px;
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: var(--theia-code-font-size, 12px);
+  line-height: 1.5;
+  white-space: pre;
+  color: var(--theia-editor-foreground, var(--theia-foreground));
+  tab-size: 4;
+}
+
+.theia-mobile-transcript-files-monaco-host[hidden] {
+  display: none !important;
+}
+
+.theia-mobile-transcript-files-retry {
+  display: block;
+  margin-top: 10px;
+  padding: 5px 12px;
+  border: 1px solid var(--theia-panel-border, rgba(128, 128, 128, 0.3));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theia-mobile-transcript-files-retry:hover,
+.theia-mobile-transcript-files-retry:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground, #fff) 7%, transparent);
+}
+
 .theia-mobile-transcript-files-monaco-host {
   position: relative;
   flex: 1 1 0;
