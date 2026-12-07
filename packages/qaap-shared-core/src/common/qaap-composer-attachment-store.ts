@@ -16,12 +16,25 @@ export const QAAP_COMPOSER_ATTACHMENTS_DIR = '.qaap-attachments';
 export const QAAP_COMPOSER_ATTACHMENTS_GITIGNORE = '# Qaap composer attachments: not part of the project.\n*\n';
 
 const UNSAFE_FILE_NAME_CHARS = /[\u0000-\u001f<>:"/\\|?*]+/g;
+const MAX_FILE_NAME_LENGTH = 120;
+const MAX_EXTENSION_LENGTH = 16;
 
-/** A plain file name for an attachment: no path segments, no control or reserved characters. */
+/**
+ * A plain file name for an attachment: no path segments, no control or reserved characters, at most 120 characters.
+ * A long name is shortened before its extension, so `.png` & co. survive (image detection and MIME use it).
+ */
 export function sanitizeComposerAttachmentFileName(name: string): string {
     const base = name.split(/[/\\]/).pop() ?? '';
-    const cleaned = base.replace(UNSAFE_FILE_NAME_CHARS, '-').replace(/^\.+/, '').trim().slice(0, 120);
-    return cleaned || 'attachment';
+    const cleaned = base.replace(UNSAFE_FILE_NAME_CHARS, '-').replace(/^\.+/, '').trim();
+    if (!cleaned) {
+        return 'attachment';
+    }
+    if (cleaned.length <= MAX_FILE_NAME_LENGTH) {
+        return cleaned;
+    }
+    const dot = cleaned.lastIndexOf('.');
+    const extension = dot > 0 && cleaned.length - dot <= MAX_EXTENSION_LENGTH ? cleaned.slice(dot) : '';
+    return cleaned.slice(0, MAX_FILE_NAME_LENGTH - extension.length).trimEnd() + extension;
 }
 
 /** Path of one attachment relative to the project root: `.qaap-attachments/<id>/<name>`. */

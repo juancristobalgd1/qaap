@@ -23,6 +23,14 @@ describe('qaap-composer-attachment-store', () => {
         expect(sanitizeComposerAttachmentFileName('')).to.equal('attachment');
     });
 
+    it('keeps the extension when it shortens a long name', () => {
+        const long = `${'a'.repeat(200)}.png`;
+        const sanitized = sanitizeComposerAttachmentFileName(long);
+        expect(sanitized.length).to.equal(120);
+        expect(sanitized.endsWith('.png')).to.equal(true);
+        expect(sanitizeComposerAttachmentFileName('b'.repeat(200))).to.have.lengthOf(120);
+    });
+
     it('ignores everything in the folder, the .gitignore included', () => {
         expect(QAAP_COMPOSER_ATTACHMENTS_GITIGNORE.split('\n')).to.include('*');
     });
