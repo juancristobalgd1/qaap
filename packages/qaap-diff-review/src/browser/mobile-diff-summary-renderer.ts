@@ -8,6 +8,7 @@
 // Renders the closing "files changed" / "line diff" summary card that caps
 // the execution event timeline. Extracted from qaap-execution-event-timeline.ts.
 
+import { attachMobileDiffHunkReview, type MobileDiffHunkReviewServices } from './mobile-diff-summary-hunk-review';
 import { resolveQaapFileIconClasses } from '@theia/qaap-shared-core/lib/browser/qaap-file-theme-icon';
 import { nls } from '@theia/core/lib/common/nls';
 import { getFileIconClass } from '@theia/qaap-shared-core/lib/common/qaap-file-icon-utils';
@@ -68,6 +69,8 @@ export function resolveMobileDiffFileLanguageBadge(fileName: string): string | u
 export interface MobileDiffSummaryOptions {
     /** Opens one file's change in the Changes (review) view. */
     readonly onOpenFile?: (path: string) => void;
+    /** Per-hunk Keep / Reject under each file row (expand chevron). `scope` keys remembered state (the repo root). */
+    readonly hunkReview?: { readonly scope: string; readonly services: MobileDiffHunkReviewServices };
 }
 
 export function createMobileDiffSummaryElement(
@@ -182,6 +185,9 @@ export function createMobileDiffSummaryElement(
                 });
             }
             fileList.append(row);
+            if (options.hunkReview) {
+                attachMobileDiffHunkReview(row, filePath, options.hunkReview.scope, options.hunkReview.services);
+            }
         }
         if (files.length > 6) {
             const more = document.createElement('div');

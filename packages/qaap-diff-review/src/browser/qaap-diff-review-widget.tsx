@@ -479,7 +479,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 response = await fetch(changesUrl(undefined), { credentials: 'include' });
             }
             if (!response.ok) {
-                throw new Error(`changes request failed (${response.status})`);
+                // The server's own message (e.g. 410: the conversation's task worktree was removed), not a bare code.
+                throw await QaapUserFacingErrors.fromResponse(response, `changes request failed (${response.status})`);
             }
             const body = await response.json() as {
                 files?: QaapGitChangedFile[];

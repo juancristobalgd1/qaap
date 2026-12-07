@@ -13,6 +13,8 @@ import * as path from 'path';
 import {
     QAAP_GIT_REVIEW_API_PATH,
     buildSingleHunkPatch,
+    findGitHunkIndexByChanges,
+    parseGitPatchHunks,
     computePrReadiness,
     isBinaryGitPatch,
     parseUnifiedDiff,
@@ -153,6 +155,16 @@ const COMMIT_CONTEXT_DIFF_LIMIT = 24_000;
  * Exposes read-only `git` working-tree information for the mobile diff-review surface.
  * The agent (or the user) writes to the workspace on disk; this endpoint reports what changed.
  */
+
+/** Shown when a conversation's task worktree no longer exists. */
+export const QAAP_GIT_REVIEW_WORKSPACE_GONE_MESSAGE =
+    'The workspace of this conversation no longer exists: its task worktree was removed (merged, discarded or cleaned up).';
+
+/** `{root}/qaap-worktrees/{tenant}/{slug}…`: a Qaap task worktree path (see qaap-project-removal-identity.ts). */
+export function isQaapTaskWorktreePath(fsPath: string): boolean {
+    return fsPath.replace(/\\/g, '/').split('/').includes('qaap-worktrees');
+}
+
 @injectable()
 export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     /** Task worktree snapshots per repository root (see `snapshotTaskTree`). */
@@ -684,6 +696,12 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
 
     protected async resolveRepositoryRoot(raw: string, req: Request, res: Response): Promise<string | undefined> {
         const root = raw ? path.resolve(raw) : '';
+        if (root && path.isAbsolute(root) && !this.isExistingDirectory(root) && isQaapTaskWorktreePath(root)) {
+            // A conversation that ran in a task worktree since removed (merged, discarded or garbage-collected): say
+            // so instead of "invalid root". Limited to Qaap's own worktree folders so it reveals nothing elsewhere.
+            res.status(410).json({ error: QAAP_GIT_REVIEW_WORKSPACE_GONE_MESSAGE });
+            return undefined;
+        }
         if (!root || !path.isAbsolute(root) || !this.isExistingDirectory(root)) {
             res.status(400).json({ error: 'Missing or invalid "root" query parameter.' });
             return undefined;
@@ -1672,10 +1690,23 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** Stage or discard a single hunk by index, from the authoritative unstaged diff of the file. */
-    protected async applyFileHunk(root: string, file: string, hunkIndex: number, mode: 'stage' | 'discard'): Promise<boolean> {
+    protected async applyFileHunk(
+        root: string,
+        file: string,
+        hunkIndex: number,
+        mode: 'stage' | 'discard',
+        hunkChanges?: readonly string[],
+        hunkLines?: readonly string[],
+    ): Promise<boolean> {
         // Working-tree-vs-index diff for the file; -U3 keeps enough context for a clean apply.
         const diffText = await this.git(root, ['diff', ...PATCH_SAFETY_FLAGS, '-U3', '--', file]);
-        const patch = buildSingleHunkPatch(diffText, hunkIndex);
+        // A hunk identified by its content (the chat's per-hunk review) is located in this diff: its index in the
+        // HEAD-vs-working-tree diff the UI showed can differ once something is staged; ambiguous matches refuse.
+        const resolvedIndex = hunkChanges ? findGitHunkIndexByChanges(diffText, hunkChanges, hunkLines) : hunkIndex;
+        if (resolvedIndex < 0 && hunkChanges && mode === 'discard' && !diffText.trim()) {
+            return this.discardUntrackedFileHunk(root, file, hunkChanges);
+        }
+        const patch = buildSingleHunkPatch(diffText, resolvedIndex);
         if (!patch) {
             return false;
         }
@@ -1685,6 +1716,25 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             ? ['apply', '--cached', '--recount', '-']
             : ['apply', '--reverse', '--recount', '-'];
         await this.gitStdin(root, args, patch);
+        return true;
+    }
+
+    /**
+     * Rejecting the hunk of a new untracked file (shown against /dev/null: one hunk, the whole file) removes the file,
+     * but only when the request's changed lines are exactly that whole-file hunk. The turn's checkpoint keeps it
+     * recoverable (rewind).
+     */
+    protected async discardUntrackedFileHunk(root: string, file: string, hunkChanges: readonly string[]): Promise<boolean> {
+        const state = await this.readFileDiffState(root, file);
+        if (!state?.untracked) {
+            return false;
+        }
+        const hunks = parseGitPatchHunks(await this.computeFileDiff(root, file, state));
+        const changes = hunks.length === 1 ? hunks[0].changes : [];
+        if (changes.length === 0 || changes.length !== hunkChanges.length || !changes.every((line, i) => line === hunkChanges[i])) {
+            return false;
+        }
+        await this.git(root, ['clean', '-f', '-q', '--', file]);
         return true;
     }
 
@@ -1702,13 +1752,15 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             return;
         }
         const file = this.sanitizeRelativePath(req.body?.file);
-        const hunkIndex = Number(req.body?.hunkIndex);
+        const hunkChanges = this.parseHunkChanges(req.body?.hunkChanges);
+        const hunkLines = hunkChanges ? this.parseHunkLines(req.body?.hunkLines) : undefined;
+        const hunkIndex = hunkChanges ? 0 : Number(req.body?.hunkIndex);
         if (!file || !Number.isInteger(hunkIndex) || hunkIndex < 0) {
             res.status(400).json({ error: 'Missing or invalid "file"/"hunkIndex" in request body.' });
             return;
         }
         try {
-            const applied = await this.applyFileHunk(root, file, hunkIndex, mode);
+            const applied = await this.applyFileHunk(root, file, hunkIndex, mode, hunkChanges, hunkLines);
             if (!applied) {
                 res.status(409).json({ error: 'Hunk no longer exists — the file changed. Refresh the diff.' });
                 return;
@@ -1717,6 +1769,28 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         } catch (error) {
             res.status(500).json({ error: this.errorMessage(error) });
         }
+    }
+
+    /** `hunkChanges`: the hunk's `+`/`-` lines (≤ 5000 lines of ≤ 10k chars), or `undefined` when absent or malformed. */
+    protected parseHunkChanges(value: unknown): string[] | undefined {
+        if (!Array.isArray(value) || value.length === 0 || value.length > 5000) {
+            return undefined;
+        }
+        if (!value.every(line => typeof line === 'string' && line.length <= 10_000 && (line.startsWith('+') || line.startsWith('-')))) {
+            return undefined;
+        }
+        return value as string[];
+    }
+
+    /** `hunkLines`: every line of the hunk with its ` `/`+`/`-` prefix (same bounds as `hunkChanges`), or `undefined`. */
+    protected parseHunkLines(value: unknown): string[] | undefined {
+        if (!Array.isArray(value) || value.length === 0 || value.length > 10_000) {
+            return undefined;
+        }
+        if (!value.every(line => typeof line === 'string' && line.length <= 10_000 && /^[ +-]/.test(line))) {
+            return undefined;
+        }
+        return value as string[];
     }
 
     /** Reject absolute paths and parent-directory traversal so git stays inside the repo. */
