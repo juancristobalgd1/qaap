@@ -53,6 +53,8 @@ import { applyTranscriptPreviewRunButtonStateExtracted, createTranscriptPreviewR
 import { adoptReadyTranscriptPreviewExtracted, requestTranscriptPreviewExtracted } from './mobile-projects-transcript-surfaces-ui-diff';
 import { attachTranscriptTerminalByIdExtracted, closeTranscriptTerminalTabExtracted, createTranscriptTerminalSlideExtracted, detachTranscriptFilesFromHostExtracted, detachTranscriptTerminalFromHostExtracted, ensureTranscriptTerminalChromeExtracted, ensureTranscriptTerminalTabExtracted, launchAgentTuiInTranscriptTerminalExtracted, mountFreshTranscriptTerminalSlideExtracted, persistTranscriptTerminalWorkspaceExtracted, renderTranscriptTerminalDotsExtracted, renderTranscriptTerminalSlidesExtracted, restoreTranscriptTerminalSlidesExtracted, showTranscriptTerminalErrorExtracted, syncTranscriptTerminalResizeObserverExtracted, toPersistedTerminalWorkspaceExtracted } from './mobile-projects-transcript-surfaces-ui-live-status';
 import { bootstrapAppliesToProjectExtracted, bootstrapPreviewUrlForProjectExtracted, closeTranscriptPreviewAppPickerExtracted, ensurePreviewProjectContextExtracted, executionFilesHostExtracted, executionPreviewHostExtracted, executionSurfaceHostExtracted, executionTerminalHostExtracted, matchesActivePreviewSummaryExtracted, mountProjectDetailSurfaceTabExtracted, pickTranscriptPreviewAppExtracted, previewRuntimeForExtracted, setLastSyncedPreviewUrlExtracted, setMountedPreviewUrlExtracted, setProbeReadyPreviewUrlExtracted, transcriptConversationMetaExtracted, updateTranscriptHeaderExtracted } from './mobile-projects-transcript-surfaces-ui-render';
+import { QaapTranscriptBrowserTabs } from './qaap-transcript-browser-tabs';
+import { showPrimaryBrowserTabExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import { claimTranscriptPreviewExecutionExtracted, clearTranscriptEmptyPreviewChromeExtracted, detachTranscriptReviewWidgetExtracted, disposePreviewForConversationExtracted, disposeTranscriptEmbeddedPreviewExtracted, disposeTranscriptTerminalSlidesForConversationExtracted, getOrCreateOffscreenPreviewHostExtracted, getTranscriptEmbeddedPreviewUrlExtracted, mountTranscriptEmbeddedPreviewExtracted, mountTranscriptReviewWidgetExtracted, resolvePreviewAnnotationScopeExtracted, resolveTranscriptPreviewIdentityExtracted, submitTranscriptReviewFeedbackExtracted, suspendTranscriptPreviewIframeExtracted, wireTranscriptPreviewAnnotationScopeExtracted } from './mobile-projects-transcript-surfaces-ui-streaming';
 import { beginTranscriptDevPreviewRequestExtracted, discoverProjectDevPreviewUrlExtracted, disposeTranscriptTerminalSlidesExtracted, prepareTranscriptTerminalsForPageUnloadExtracted, previewUrlMatchesProjectExtracted, refreshTranscriptPreviewProjectExtracted, resolveTranscriptPreviewUrlExtracted, syncTranscriptPreviewFromConversationExtracted } from './mobile-projects-transcript-surfaces-ui-thought-brief';
 import { adoptReconciledProjectPreviewUrlExtracted, clearMismatchedProjectPreviewUrlExtracted, discoverAndMountTranscriptPreviewIfReadyExtracted, fetchCurrentProjectClaimUrlExtracted, reconcileSupersededProjectPreviewUrlExtracted, renderPreviewTabExtracted, scheduleTranscriptPreviewIdentityWatchExtracted, shouldKeepTranscriptPreviewTabProbeExtracted, stopTranscriptPreviewIdentityWatchExtracted, tryMountProjectScopedPreviewExtracted, tryMountVerifiedTranscriptPreviewExtracted, verifyMountedTranscriptPreviewIdentityExtracted } from './mobile-projects-transcript-surfaces-ui-timeline';
@@ -219,6 +221,9 @@ export class MobileProjectsTranscriptSurfacesUi {
     public readonly embeddedPreviewByConversationScopeId = new Map<string, EmbeddedAgentPreviewChrome>();
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
     public offscreenPreviewHostElement: HTMLElement | undefined;
+    /** Extra browser tabs of the Browser surface, per conversation (the project preview stays `transcriptEmbeddedPreview`). */
+    /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
+    public readonly browserTabs = new QaapTranscriptBrowserTabs();
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
     public transcriptPreviewProjectId: string | undefined;
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
@@ -403,6 +408,7 @@ export class MobileProjectsTranscriptSurfacesUi {
         this.transcriptPreviewConversationScopeId = undefined;
         this.offscreenPreviewHostElement?.remove();
         this.offscreenPreviewHostElement = undefined;
+        this.browserTabs.disposeAll();
     }
 
     public getOrCreateOffscreenPreviewHost(): HTMLElement {
@@ -445,7 +451,7 @@ export class MobileProjectsTranscriptSurfacesUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
-    public resolvePreviewAnnotationScope(project: MobileProjectEntry, previewUrl: string): {
+    public resolvePreviewAnnotationScope(project: MobileProjectEntry, previewUrl: string, frame?: HTMLIFrameElement): {
         previewId: string;
         workspaceId: string;
         threadId: string;
@@ -455,7 +461,7 @@ export class MobileProjectsTranscriptSurfacesUi {
         viewportWidth: number;
         viewportHeight: number;
     } {
-        return resolvePreviewAnnotationScopeExtracted(this, project, previewUrl);
+        return resolvePreviewAnnotationScopeExtracted(this, project, previewUrl, frame);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-surfaces-ui-* modules. */
@@ -695,6 +701,11 @@ export class MobileProjectsTranscriptSurfacesUi {
     }
 
     /** Opens a URL (e.g. a chat link) in the transcript's Browser tab; false when it cannot. */
+    /** Brings the project preview tab of the Browser surface to the front. */
+    showPrimaryBrowserTab(summary?: Pick<QaapAgentConversationSummaryDTO, 'id'>): void {
+        showPrimaryBrowserTabExtracted(this, summary);
+    }
+
     async openUrlInTranscriptBrowser(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, url: string): Promise<boolean> {
         return openUrlInTranscriptBrowserExtracted(this, project, summary, url);
     }

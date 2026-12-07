@@ -1,3 +1,4 @@
+import { attachTranscriptBrowserTabsExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import { adoptVisualEvidencePreviewIfLiveExtracted } from './mobile-projects-transcript-surfaces-ui-visual-evidence';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 import { transcriptPreviewRediscoveryGuardFor } from './transcript-preview-rediscovery-guard';
@@ -836,10 +837,12 @@ export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesU
         ctx.watchProjectBootstrapForPreview();
         if (ctx.host.transcriptPreviewSuppressedByUser) {
             resetTranscriptPreviewToEmptyExtracted(ctx, host, project, summary);
+            attachTranscriptBrowserTabsExtracted(ctx, project, summary, host);
             ctx.syncHeaderPreviewRunButton(project, summary);
             return;
         }
         ctx.ensurePreviewProjectContext(project);
+        attachTranscriptBrowserTabsExtracted(ctx, project, summary, host);
 
         const conv = ctx.host.transcriptLastConv;
         const fromHost = ctx.host.projects.find(candidate => candidate.id === project.id);

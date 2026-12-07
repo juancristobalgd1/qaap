@@ -1,3 +1,4 @@
+import { showPrimaryBrowserTabExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 // Extracted from mobile-projects-transcript-surfaces-ui.ts
 
@@ -26,6 +27,10 @@ export async function requestTranscriptPreviewExtracted(ctx: MobileProjectsTrans
         },): Promise<void> {
         if (ctx.host.transcriptPreviewRequestRunning) {
             return;
+        }
+        if (!options?.automatic) {
+            // A user start (Run app, Play, Try again) is about the project preview: show its tab.
+            showPrimaryBrowserTabExtracted(ctx, summary);
         }
         ctx.host.transcriptPreviewSuppressedByUser = false;
         clearQaapPreviewDismissedByUser(qaapProjectPreviewDirectory(ctx.host.projectsService, project, ctx.host.preparedCwdByProjectId, summary.cwd));
