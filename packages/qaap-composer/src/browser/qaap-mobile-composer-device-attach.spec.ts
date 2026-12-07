@@ -24,6 +24,7 @@ function inMemoryBackend(roots: URI[]): {
         exists: async (uri: URI) => files.has(uri.toString()),
         delete: async (uri: URI) => { files.delete(uri.toString()); },
         writeFile: async (uri: URI) => { files.set(uri.toString(), 'device-file-body'); },
+        write: async (uri: URI, value: string) => { files.set(uri.toString(), value); },
         readFile: async (uri: URI) => ({ value: BinaryBuffer.fromString(files.get(uri.toString()) ?? '') }),
     };
     const workspaceService = {
@@ -92,6 +93,7 @@ function fakeServices(roots: URI[]): {
         fileService: {
             exists: async () => false,
             writeFile: async () => undefined,
+            write: async () => undefined,
         } as never,
         workspaceService: {
             tryGetRoots: () => roots.map(resource => ({ resource })),
@@ -99,6 +101,9 @@ function fakeServices(roots: URI[]): {
         } as never,
     };
 }
+
+const ATTACHMENT_URI = (name: string): RegExp =>
+    new RegExp(`^file:///proj/\\.qaap-attachments/[0-9a-f-]{8}/${name.replace(/\./g, '\\.')}$`);
 
 describe('qaap-mobile-composer-device-attach', () => {
     let disableJSDOM: (() => void) | undefined;
@@ -164,9 +169,41 @@ describe('qaap-mobile-composer-device-attach', () => {
         expect(result.kind).to.equal('finalize');
         if (result.kind === 'finalize') {
             expect(result.request.variable.name).to.equal('file');
-            expect(result.request.arg).to.equal('file:///proj/notes.txt');
+            expect(result.request.arg).to.match(ATTACHMENT_URI('notes.txt'));
+            expect(backend.files.has(result.request.arg!)).to.equal(true);
         }
-        expect(backend.files.has('file:///proj/notes.txt')).to.equal(true);
+        // Never into the project tree itself.
+        expect(backend.files.has('file:///proj/notes.txt')).to.equal(false);
+    });
+
+    it('stores attachments in the git-ignored attachments folder and never overwrites a project file', async () => {
+        const { attachDeviceFilesOptimistic } = loadAttach();
+        const backend = inMemoryBackend([]);
+        backend.files.set('file:///proj/README.md', 'the user README');
+        const { handlers, settled } = deferredHandlers(new URI('file:///proj'));
+
+        attachDeviceFilesOptimistic([new File(['dropped'], 'README.md', { type: 'text/markdown' })], backend as never, handlers);
+        const result = await settled;
+
+        expect(result.kind).to.equal('finalize');
+        expect(backend.files.get('file:///proj/README.md')).to.equal('the user README');
+        expect(backend.files.get('file:///proj/.qaap-attachments/.gitignore')).to.match(/^\*$/m);
+        if (result.kind === 'finalize') {
+            expect(result.request.arg).to.match(ATTACHMENT_URI('README.md'));
+        }
+    });
+
+    it('gives two attachments with the same name separate files', async () => {
+        const { attachDeviceFilesOptimistic } = loadAttach();
+        const backend = inMemoryBackend([]);
+        const first = deferredHandlers(new URI('file:///proj'));
+        const second = deferredHandlers(new URI('file:///proj'));
+
+        attachDeviceFilesOptimistic([new File(['a'], 'notes.txt')], backend as never, first.handlers);
+        attachDeviceFilesOptimistic([new File(['b'], 'notes.txt')], backend as never, second.handlers);
+        const [a, b] = await Promise.all([first.settled, second.settled]);
+
+        expect(a.kind === 'finalize' && b.kind === 'finalize' && a.request.arg !== b.request.arg).to.equal(true);
     });
 
     it('uploads image files and finalizes them as path-based image context', async () => {
@@ -182,11 +219,12 @@ describe('qaap-mobile-composer-device-attach', () => {
         if (result.kind === 'finalize') {
             expect(result.request.variable.name).to.equal('imageContext');
             const parsed = ImageContextVariable.parseRequest(result.request);
-            expect(parsed?.wsRelativePath).to.equal('file:///proj/openrouter.webp');
+            expect(parsed?.wsRelativePath).to.match(ATTACHMENT_URI('openrouter.webp'));
             expect(parsed?.name).to.equal('openrouter.webp');
             expect(parsed?.data).to.equal(undefined);
+            expect(backend.files.has(parsed!.wsRelativePath!)).to.equal(true);
         }
-        expect(backend.files.has('file:///proj/openrouter.webp')).to.equal(true);
+        expect(backend.files.has('file:///proj/openrouter.webp')).to.equal(false);
     });
 
     it("the real Theia FILE_VARIABLE resolves that arg to the file's content (no workspace root)", async () => {
