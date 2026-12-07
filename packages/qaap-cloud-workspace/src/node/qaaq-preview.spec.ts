@@ -101,6 +101,22 @@ describe('qaaq-preview CLI fallback', () => {
             body: { path: '/about', viewport: 'mobile' },
             includeImage: false,
         });
+        expect(mod.parsePreviewCliArgs(['navigate', '--path', '/game', '--reload'])).to.deep.include({
+            operation: 'navigate',
+            body: { path: '/game', reload: true },
+        });
+        expect(mod.parsePreviewCliArgs(['interact', '--action', 'scroll', '--delta-y', '-300'])).to.deep.include({
+            operation: 'interact',
+            body: { action: 'scroll', deltaY: -300 },
+        });
+        expect(mod.parsePreviewCliArgs(['evaluate', '--expression', 'document.title'])).to.deep.include({
+            operation: 'evaluate',
+            body: { expression: 'document.title' },
+        });
+        expect(mod.parsePreviewCliArgs(['console', '--level', 'error', '--limit', '20', '--clear'])).to.deep.include({
+            operation: 'console',
+            body: { level: 'error', limit: 20, clear: true },
+        });
     });
 
     it('sends the token from QAAP_PREVIEW_TOKEN_FILE and maps ready/starting/failed to exit codes 0/3/2', async () => {
