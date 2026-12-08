@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import type * as http from 'http';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
@@ -18,6 +19,17 @@ import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-clie
 
 type QaapLocalHandoffRoute = 'move' | 'bring-back' | 'lease';
 
+/**
+ * Checks the Electron window's security token on a request (bound in the electron-node module to
+ * `ElectronTokenValidator.allowRequest`). Unbound (not the Electron backend): every local handoff request is refused.
+ */
+export const QaapLocalHandoffRequestValidator = Symbol('QaapLocalHandoffRequestValidator');
+export interface QaapLocalHandoffRequestValidator {
+    allowRequest(request: http.IncomingMessage): boolean;
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 const STATUS_BY_CODE: Partial<Record<QaapHandoffErrorCode, number>> = {
     bad_request: 400,
     not_linked: 401,
@@ -29,6 +41,7 @@ const STATUS_BY_CODE: Partial<Record<QaapHandoffErrorCode, number>> = {
     cloud_sign_in_required: 409,
     bundle_too_large: 413,
     no_remote_base: 422,
+    secrets_in_unpushed_commits: 422,
     not_github_remote: 422,
     bundle_invalid: 422,
     repository_unavailable: 422,
@@ -54,6 +67,9 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
     @inject(QaapCloudHandoffDesktopClient)
     protected readonly client: QaapCloudHandoffDesktopClient;
 
+    @inject(QaapLocalHandoffRequestValidator) @optional()
+    protected readonly requestValidator: QaapLocalHandoffRequestValidator | undefined;
+
     configure(app: Application): void {
         const base = `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/:id`;
         app.post(`${base}/move-to-cloud`, (req, res) => this.handle(req, res, 'move'));
@@ -65,10 +81,32 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
         return isQaapCloudHandoffEnabled(env) && isQaapDesktopRuntime(env) && !isQaapTenantBackendMode(env);
     }
 
+    /**
+     * Only the desktop window itself: its Electron security token cookie, a loopback `Host` (no DNS rebinding) and, when
+     * the browser says, a same-origin request.
+     */
+    protected isTrustedLocalRequest(req: Request): boolean {
+        if (!this.requestValidator?.allowRequest(req as unknown as http.IncomingMessage)) {
+            return false;
+        }
+        const host = req.headers.host ?? '';
+        const hostname = host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':', 1)[0];
+        if (!LOOPBACK_HOSTS.has(hostname.toLowerCase())) {
+            return false;
+        }
+        const fetchSite = req.headers['sec-fetch-site'];
+        return fetchSite === undefined || fetchSite === 'same-origin';
+    }
+
     protected async handle(req: Request, res: Response, route: QaapLocalHandoffRoute): Promise<void> {
         res.setHeader('Cache-Control', 'no-store');
         if (!this.isServed()) {
             res.status(404).end();
+            return;
+        }
+        if (!this.isTrustedLocalRequest(req)) {
+            this.auth.logSecurityEvent('local_handoff_refused', { route, host: req.headers.host, fetchSite: req.headers['sec-fetch-site'] });
+            res.status(403).json({ error: 'Forbidden' });
             return;
         }
         const ctx = this.auth.authenticate(req);

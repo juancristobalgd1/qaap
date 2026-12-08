@@ -141,6 +141,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
         const assertion = verifyQaapTenantBackendAssertion(String(hit.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]), SECRET, 'alice');
         expect(assertion?.tenantLogin).to.equal('alice');
         expect(assertion?.githubAccessToken).to.equal('gh-alice');
+        expect(assertion?.purpose).to.equal('handoff');
     });
 
     it('forwards JSON exports (already parsed by the global parser) and lease reads', async () => {
@@ -207,6 +208,7 @@ describe('handoff transfer routes', () => {
         expect(allowed('POST', '/qaap/api/agent-conversations')).to.equal(false);
         expect(isQaapHandoffTransferRoute('POST', `${QAAP_HANDOFF_IMPORT_PATH}?x=1`)).to.equal(true);
         expect(isQaapHandoffTransferRoute('DELETE', qaapHandoffLeasePath('conv-1'))).to.equal(false);
+        expect(isQaapHandoffTransferRoute('POST', QAAP_HANDOFF_IMPORT_PATH.toUpperCase())).to.equal(true);
     });
 });
 
@@ -215,6 +217,7 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
     let server: http.Server;
     let url: string;
     let leaseCalls: string[];
+    let releaseImports: (() => void) | undefined;
 
     beforeEach(async () => {
         restoreEnv = saveEnv();
@@ -223,14 +226,22 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
         leaseCalls = [];
         const endpoint = new QaapHandoffConversationEndpoint() as unknown as Record<string, unknown>;
         endpoint.auth = {
-            authenticate: (req: http.IncomingMessage) => req.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER] === 'valid-assertion'
+            // 'handoff-assertion': forwarded by the control plane for a link token; 'browser-assertion': a proxied browser session.
+            authenticate: (req: http.IncomingMessage) => ['handoff-assertion', 'browser-assertion'].includes(String(req.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]))
                 ? { kind: 'authenticated', userLogin: 'alice', sessionId: 'tenant-backend:alice', session: SESSION }
                 : { kind: 'unauthorized' },
+            tenantAssertionPurpose: (req: http.IncomingMessage) => req.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER] === 'handoff-assertion' ? 'handoff' : undefined,
             // Never consulted in a tenant: a link token must not authenticate there.
             resolveHandoffLinkToken: () => { throw new Error('link tokens are not honoured in a tenant'); },
             logSecurityEvent: () => undefined,
         };
+        releaseImports = undefined;
+        const importsHeld = new Promise<void>(resolve => { releaseImports = resolve; });
         endpoint.service = {
+            importConversation: async () => {
+                await importsHeld;
+                return { conversationId: 'conv-1', lease: { conversationId: 'conv-1', state: 'cloud', epoch: 1, busy: false }, cloudPath: '/w' };
+            },
             lease: (caller: { userLogin: string }, id: string) => {
                 leaseCalls.push(`${caller.userLogin}:${id}`);
                 return { conversationId: id, state: 'cloud', epoch: 1, busy: false };
@@ -251,13 +262,40 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
         await close(server);
     });
 
-    it('serves the transfer routes with the control plane assertion only', async () => {
-        const ok = await fetch(`${url}${qaapHandoffLeasePath('conv-1')}`, { headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'valid-assertion' } });
+    it('serves the transfer routes only with the control plane\'s handoff assertion', async () => {
+        const ok = await fetch(`${url}${qaapHandoffLeasePath('conv-1')}`, { headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion' } });
         expect(ok.status).to.equal(200);
         expect(leaseCalls).to.deep.equal(['alice:conv-1']);
+        // A browser session proxied to the tenant, in any path spelling, has no handoff purpose: 403.
+        for (const pathname of [qaapHandoffLeasePath('conv-1'), qaapHandoffLeasePath('conv-1').toUpperCase().replace('CONV-1', 'conv-1')]) {
+            const browser = await fetch(`${url}${pathname}`, { headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'browser-assertion' } });
+            expect(browser.status, pathname).to.equal(403);
+        }
+        expect(leaseCalls).to.deep.equal(['alice:conv-1']);
+        // Export and heartbeat take JSON only.
+        const plain = await fetch(`${url}/qaap/api/handoff/conversations/conv-1/heartbeat`, {
+            method: 'POST', headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': 'text/plain' }, body: '{"epoch":1}',
+        });
+        expect(plain.status).to.equal(415);
         const token = await fetch(`${url}${qaapHandoffLeasePath('conv-1')}`, { headers: { authorization: 'Bearer qaap_lnk_valid' } });
         expect(token.status).to.equal(401);
         const whoami = await fetch(`${url}/qaap/api/handoff/whoami`, { headers: { authorization: 'Bearer qaap_lnk_valid' } });
         expect(whoami.status).to.equal(404);
+    });
+
+    it('runs at most two transfers at once per tenant (429 busy for a third)', async () => {
+        const body = new Uint8Array(encodeQaapHandoffFrame({ clientRequestId: 'request-0001' }, Buffer.alloc(0)));
+        const send = (): Promise<Response> => fetch(`${url}${QAAP_HANDOFF_IMPORT_PATH}`, {
+            method: 'POST', body, headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE },
+        });
+        const first = send();
+        const second = send();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const third = await send();
+        expect(third.status).to.equal(429);
+        expect((await third.json() as { error: string }).error).to.equal('busy');
+        releaseImports?.();
+        expect([(await first).status, (await second).status]).to.deep.equal([201, 201]);
+        expect((await send()).status).to.equal(201);
     });
 });

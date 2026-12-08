@@ -100,6 +100,23 @@ describe('Desktop handoff transfers through Electron main', () => {
         expect(calls).to.deep.equal([]);
     });
 
+    it('stops reading a response that grows past the cap, whatever its Content-Length says', async () => {
+        link();
+        const instance = service as unknown as { environment: QaapCloudLinkEnvironment; readCapped(response: Response, max: number, controller: AbortController): Promise<Buffer | undefined> };
+        let pulled = 0;
+        const endless = new ReadableStream<Uint8Array>({
+            pull(controller): void {
+                pulled++;
+                controller.enqueue(new Uint8Array(1024));
+            },
+        });
+        const capped = await instance.readCapped(new Response(endless), 10 * 1024, new AbortController());
+        expect(capped).to.equal(undefined);
+        expect(pulled).to.be.lessThan(20);
+        const small = await instance.readCapped(new Response('hello'), 10 * 1024, new AbortController());
+        expect(small?.toString()).to.equal('hello');
+    });
+
     it('answers the forked backend over its IPC channel', async () => {
         link();
         const bridge = new QaapCloudHandoffMainBridge() as unknown as Record<string, unknown>;

@@ -35,6 +35,17 @@ describe('Qaap tenant backend assertions', () => {
         expect(verifyQaapTenantBackendAssertion(`${body}.${signature}x`, secret, 'alice', 10_001)).to.equal(undefined);
         expect(verifyQaapTenantBackendAssertion(token, 'short', 'alice', 10_001)).to.equal(undefined);
     });
+    it('carries a signed handoff purpose only when the control plane sets it', () => {
+        const plain = createQaapTenantBackendAssertion({ tenantLogin: 'alice', user, githubAccessToken: 'gh' }, secret, 10_000);
+        const handoff = createQaapTenantBackendAssertion({ tenantLogin: 'alice', user, githubAccessToken: 'gh', purpose: 'handoff' }, secret, 10_000);
+        expect(verifyQaapTenantBackendAssertion(plain, secret, 'alice', 10_001)?.purpose).to.equal(undefined);
+        expect(verifyQaapTenantBackendAssertion(handoff, secret, 'alice', 10_001)?.purpose).to.equal('handoff');
+        // Adding the claim to a plain assertion breaks its signature.
+        const [body, signature] = plain.split('.');
+        const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString('utf8')), purpose: 'handoff' })).toString('base64url');
+        expect(verifyQaapTenantBackendAssertion(`${forged}.${signature}`, secret, 'alice', 10_001)).to.equal(undefined);
+    });
+
     describe('GitHub account id', () => {
         const withId = { ...user, githubId: 4242 };
         const create = (u: QaapAuthSessionUser): string => createQaapTenantBackendAssertion({

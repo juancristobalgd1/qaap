@@ -184,10 +184,19 @@ MVP scope: a **manual** move, only at a **turn boundary** (no turn running), for
   honoured), built through throwaway indexes (`snapshotWorktreeTree`); the real index is never touched. The
   snapshot is kept under `refs/qaap/handoff/<id>/out`.
 - **Deny-list** (changed paths put back to their HEAD version, or dropped when HEAD lacks them): `.env*`, `*.pem`,
-  `*.key`, `*.p12`, `id_*`, `.npmrc`, `.netrc`, `credentials*`, `.aws/**`, `.qaap-attachments/**` → `manifest.excluded`.
-  A tracked `.env.example` edited locally travels at its committed version.
-- **Caps**: a changed file above **5 MB** is left out (`manifest.skipped`); a bundle above **100 MB** is refused
-  (`bundle_too_large`).
+  `*.key`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`, `id_*`, `secring.gpg`, `.npmrc`, `.netrc`,
+  `.git-credentials`, `.pypirc`, `.yarnrc.yml`, `.pgpass`, `credentials*`, `*.tfvars(.json)`, `*.tfstate(.backup)`,
+  `.aws/**`, `.docker/config.json`, `.kube/config`, `.qaap-attachments/**` → `manifest.excluded`. A tracked
+  `.env.example` edited locally travels at its committed version.
+- **Unpushed commits** travel as they are (history cannot be filtered without rewriting it): if any blob they introduce
+  (`rev-list --objects HEAD ^P`, so also a secret added and removed again) has a denied path, the move is refused with
+  `secrets_in_unpushed_commits`, listing the paths.
+- **Caps**: a changed file above **5 MB** is left out (`manifest.skipped`); a file above 5 MB in an unpushed commit,
+  more than **500 MB** of inflated objects, or a bundle above **100 MB** refuses the move (`bundle_too_large`). The
+  receiver checks the same per-file and total caps on the objects the pack brought (`cat-file --batch-check`) before
+  anything is checked out, in both directions. `bundle create` and `index-pack` run with memory bounds (one thread,
+  `pack.windowMemory=128m`, `core.deltaBaseCacheLimit=64m`, `core.bigFileThreshold=1m`), so a hostile pack cannot
+  make git hold many large inflated bases at once.
 - **P** = the newest ancestor of HEAD on the remote: `merge-base HEAD @{upstream}`, else the remote's default branch
   (`origin/HEAD`, `main`, `master`). None → `no_remote_base`; a remote that is not `github.com` → `not_github_remote`.
 - **Bundle** = `git bundle create - S --not P` (only unpushed commits plus the snapshot), written to **stdout**. The
@@ -233,7 +242,8 @@ these, `whoami` and unlink):
 Errors are `{ error, message }` with `error` one of `bad_request` (400), `not_linked` (401), `not_found` (404, also
 someone else's conversation), `stale_epoch` / `busy` / `already_in_cloud` / `cloud_sign_in_required` (409),
 `bundle_too_large` (413), `bundle_invalid` / `no_remote_base` / `not_github_remote` / `repository_unavailable` (422),
-`cloud_unreachable` (502). Import and export are limited to 10/min per login.
+`cloud_unreachable` (502). Import and export are limited to 10/min and to **2 at once** per login (429 `busy`).
+Export and heartbeat take `Content-Type: application/json` only (415 otherwise).
 
 - **Import** (tenant): idempotent by `clientRequestId`; refused while the cloud holds the lease (`already_in_cloud`) or
   with an epoch not newer than the cloud's (`stale_epoch`). Clones the repository when missing
@@ -245,7 +255,11 @@ someone else's conversation), `stale_epoch` / `busy` / `already_in_cloud` / `clo
   30 s. Answers the return bundle and the **delta** (messages after the imported ones, marked `executionLocation:
   'cloud'`, plus title, agent, model, queue, compaction) and hands the lease back (`state: 'local'`, epoch + 1). The
   cloud copy becomes read-only. A lost answer is fetched again with the same `clientRequestId` (rebuilt from
-  `refs/qaap/handoff/<id>/return`). The worktree and refs are kept (no automatic cleanup yet, see below).
+  `refs/qaap/handoff/<id>/return`).
+- **Sweeper** (tenant, hourly): 7 days after a return (`QAAP_HANDOFF_RETENTION_MS`) it removes the handoff worktree, its
+  `qaap/handoff/*` branch and `refs/qaap/handoff/<id>/*`, marks the conversation `handoff.sweptAt`, then runs
+  `git worktree prune` and `git gc --prune=now` on the clone, skipped while any turn runs in that clone (an object a
+  running turn has not referenced yet must not be pruned).
 
 ### How the control plane forwards
 
@@ -257,11 +271,16 @@ The transfer paths are control-plane paths (`isControlPlanePath`), so the generi
 2. picks the login's newest GitHub session (`listSessionsForLogin`); none → 409 `cloud_sign_in_required` (no tenant
    assertion can be minted without a GitHub token);
 3. ensures **that login's** tenant backend (the tenant is chosen by the token only, never by the request) and streams the
-   request to it with a fresh `createQaapTenantBackendAssertion`; the link token, cookies and every other header are
+   request to it with a fresh `createQaapTenantBackendAssertion` carrying the signed claim `purpose: 'handoff'`; the
+   tenant's handoff routes refuse (403) any assertion without it, so a browser session proxied to the tenant never
+   reaches them. The link token, cookies and every other header are
    dropped; only `content-type`, `content-length`, `retry-after` come back (no `Set-Cookie`). Bodies are capped both
    ways; the transfer times out after 10 minutes.
 
-In a tenant backend only the control plane's assertion authenticates (a link token is never honoured there); a shared
+Every path check (`isControlPlanePath`, the link-token allowlist, the transfer-route matcher) lower-cases the path first,
+because Express matches routes case-insensitively: `/QAAP/API/HANDOFF/…` stays on the control plane too.
+
+In a tenant backend only the control plane's handoff assertion authenticates (a link token is never honoured there); a shared
 hosted backend (no per-tenant split) accepts the link token directly. The tenant receives `QAAP_CLOUD_HANDOFF=1` from
 the orchestrator (`tenantBackendCloudHandoffEnv`). The step 1 link endpoint no longer 404s the conversation paths in a
 tenant.
@@ -284,7 +303,13 @@ tenant.
   - `bringBack(id, { force? })`: marks it `returning` with an export request id (kept on transport failures, so a retry
     replays the export), applies the return bundle (fast path or conflict worktree), merges the delta by message id
     (`mergeQaapHandoffDelta`) and marks it `local` with the cloud's new epoch.
-- Desktop routes for the frontend (desktop runtime + flag only, 404 elsewhere; posts must be JSON):
+- The cloud's delta is sanitized before it is merged (`mergeQaapHandoffDelta`): messages keep only display fields (id,
+  role, content, createdAt, trace events, segments, verdict, run pairing, error, agent attribution) and are marked
+  `executionLocation: 'cloud'`; messages still queued in the cloud are dropped (they never run on this computer by
+  themselves); the agent is taken only if this app knows it; the model stays the local one.
+- Electron main reads the cloud's answer as a stream and aborts past the cap, whatever `Content-Length` says.
+- Desktop routes for the frontend (desktop runtime + flag only, 404 elsewhere; posts must be JSON; the window's
+  Electron security cookie, a loopback `Host` and, when sent, `Sec-Fetch-Site: same-origin` are required, else 403):
   `POST /qaap/api/cloud-handoff/conversations/:id/move-to-cloud` (`{ start?: { message } }`),
   `POST …/:id/bring-back` (`{ force?: boolean }`), `GET …/:id/lease`.
 
@@ -294,9 +319,8 @@ tenant.
 - **Lid-close mirroring** (automatic handoff when the laptop sleeps) and heartbeat-driven lease expiry: the heartbeat
   only confirms the epoch today.
 - **Non-GitHub** repositories and branches with nothing on the remote (`no_remote_base`: push first).
-- Submodules, LFS objects and files above 5 MB do not travel (reported, not uploaded).
-- **Cleanup**: returned handoff worktrees and `refs/qaap/handoff/*` are kept indefinitely (meant: 7 days,
-  `QAAP_HANDOFF_RETENTION_MS`); a sweeper is still to write.
+- Submodules, LFS objects and files above 5 MB do not travel (reported, not uploaded; refused in unpushed commits).
+- `index-pack` inflates objects before the size check runs (it is memory-bounded, not size-checked up front).
 - Edits the cloud makes to messages that were imported (only appended messages travel back).
 - The UI (step 4).
 

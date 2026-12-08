@@ -35,7 +35,7 @@ import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-age
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
-import { appendHandoffNotice, formatBytes, toDocumentMessage, toStoredMessage } from './qaap-handoff-conversation-service';
+import { appendHandoffNotice, formatBytes, toDocumentMessage } from './qaap-handoff-conversation-service';
 
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const IN_TRANSIT = (): string => nls.localize('theia/qaap/handoff/inTransit', 'This conversation is moving between this computer and Qaaq cloud. Try again in a moment.');
@@ -170,7 +170,7 @@ export class QaapCloudHandoffDesktopClient {
             });
             const now = this.now();
             this.store.updateHandoffConversation(conversationId, current => {
-                const merged = mergeQaapHandoffDelta(current, frame.header.delta);
+                const merged = mergeQaapHandoffDelta(current, frame.header.delta, agentId => this.store.isKnownAgentId(agentId));
                 return {
                     ...merged,
                     ...(applied.kind === 'conflict' ? {
@@ -325,28 +325,70 @@ export class QaapCloudHandoffDesktopClient {
 }
 
 /**
- * Merges what the cloud added into the local conversation: messages by id (replaced when present, appended
- * otherwise, marked as run in the cloud), plus title, agent, model, queue and compaction.
+ * Message fields the desktop accepts back from the cloud: what the transcript shows, never anything that steers how a
+ * local turn runs (no context preamble, model fallback, loop or task bookkeeping).
  */
-export function mergeQaapHandoffDelta(conv: QaapAgentConversation, delta: QaapHandoffConversationDelta): QaapAgentConversation {
+const RETURNED_MESSAGE_FIELDS = [
+    'id', 'role', 'content', 'createdAt', 'traceEvents', 'segments', 'turnVerdict', 'runUserMessageId', 'runFinishedAt', 'error', 'turnAgentId',
+] as const;
+
+function sanitizeReturnedMessage(raw: unknown): QaapAgentMessage | undefined {
+    const value = (raw ?? {}) as Record<string, unknown>;
+    if (typeof value.id !== 'string' || !value.id || value.id.length > 200 || (value.role !== 'user' && value.role !== 'agent')
+        || typeof value.content !== 'string' || typeof value.createdAt !== 'number') {
+        return undefined;
+    }
+    const message: Record<string, unknown> = {};
+    for (const field of RETURNED_MESSAGE_FIELDS) {
+        const fieldValue = value[field];
+        if (fieldValue === undefined) {
+            continue;
+        }
+        if ((field === 'traceEvents' || field === 'segments') && !Array.isArray(fieldValue)) {
+            continue;
+        }
+        if (field === 'turnVerdict' && (!fieldValue || typeof fieldValue !== 'object' || Array.isArray(fieldValue))) {
+            continue;
+        }
+        if ((field === 'runUserMessageId' || field === 'error' || field === 'turnAgentId') && typeof fieldValue !== 'string') {
+            continue;
+        }
+        if (field === 'runFinishedAt' && typeof fieldValue !== 'number') {
+            continue;
+        }
+        message[field] = fieldValue;
+    }
+    return { ...(message as unknown as QaapAgentMessage), executionLocation: 'cloud' };
+}
+
+/**
+ * Merges what the cloud added into the local conversation: messages by id (replaced when present, appended otherwise),
+ * reduced to {@link RETURNED_MESSAGE_FIELDS} and marked as run in the cloud; the title; the agent only when this app
+ * knows it; a well-formed compaction summary. Messages still queued in the cloud are dropped: they never start a turn
+ * on this computer by themselves. The model stays the local one.
+ */
+export function mergeQaapHandoffDelta(conv: QaapAgentConversation, delta: QaapHandoffConversationDelta,
+    isKnownAgentId: (agentId: string) => boolean): QaapAgentConversation {
     const incoming = (Array.isArray(delta?.messages) ? delta.messages : [])
-        .filter(message => typeof message?.id === 'string' && (message.role === 'user' || message.role === 'agent') && typeof message.content === 'string')
-        .map(message => toStoredMessage(message, 'cloud'));
+        .map(sanitizeReturnedMessage)
+        .filter((message): message is QaapAgentMessage => !!message);
     const byId = new Map(incoming.map(message => [message.id, message]));
     const messages: QaapAgentMessage[] = conv.messages.map(message => byId.get(message.id) ?? message);
     const known = new Set(conv.messages.map(message => message.id));
     messages.push(...incoming.filter(message => !known.has(message.id)));
+    const compaction = delta?.contextCompaction as Partial<NonNullable<QaapAgentConversation['contextCompaction']>> | undefined;
+    const validCompaction = !!compaction && typeof compaction === 'object' && compaction.status === 'complete'
+        && typeof compaction.summary === 'string' && typeof compaction.startedAt === 'number'
+        && typeof compaction.compactedMessageCount === 'number' && compaction.compactedMessageCount >= 0
+        && compaction.compactedMessageCount <= messages.length && typeof compaction.sourceMessageCount === 'number';
+    const agentId = typeof delta?.agentId === 'string' && delta.agentId && isKnownAgentId(delta.agentId) ? delta.agentId : undefined;
     return {
         ...conv,
         messages,
         status: 'idle',
         ...(typeof delta?.title === 'string' && delta.title ? { title: delta.title.slice(0, 300) } : {}),
-        ...(typeof delta?.agentId === 'string' && delta.agentId ? { agentId: delta.agentId } : {}),
-        ...(delta?.agentModel && typeof delta.agentModel === 'object'
-            ? { agentModel: delta.agentModel as QaapAgentConversation['agentModel'], qaiqModel: delta.agentModel as QaapAgentConversation['agentModel'] } : {}),
-        ...(Array.isArray(delta?.pendingUserMessages) ? { pendingUserMessages: delta.pendingUserMessages as QaapAgentConversation['pendingUserMessages'] } : {}),
-        ...(delta?.contextCompaction && typeof delta.contextCompaction === 'object'
-            ? { contextCompaction: delta.contextCompaction as QaapAgentConversation['contextCompaction'] } : {}),
-        updatedAt: Math.max(conv.updatedAt, typeof delta?.updatedAt === 'number' ? delta.updatedAt : 0),
+        ...(agentId ? { agentId } : {}),
+        ...(validCompaction ? { contextCompaction: compaction as NonNullable<QaapAgentConversation['contextCompaction']> } : {}),
+        updatedAt: Math.max(conv.updatedAt, typeof delta?.updatedAt === 'number' && Number.isFinite(delta.updatedAt) ? Math.min(delta.updatedAt, Date.now()) : 0),
     };
 }

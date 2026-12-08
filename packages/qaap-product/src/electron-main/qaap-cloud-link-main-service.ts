@@ -241,8 +241,8 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
             if (Number.isFinite(declared) && declared > QAAP_HANDOFF_MAX_BODY_BYTES) {
                 return { status: 0, error: 'cloud_unreachable' };
             }
-            const bytes = Buffer.from(await response.arrayBuffer());
-            if (bytes.length > QAAP_HANDOFF_MAX_BODY_BYTES) {
+            const bytes = await this.readCapped(response, QAAP_HANDOFF_MAX_BODY_BYTES, controller);
+            if (!bytes) {
                 return { status: 0, error: 'cloud_unreachable' };
             }
             const bodyFile = bytes.length > 0 ? await exchange.write('res', bytes) : undefined;
@@ -252,6 +252,32 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
             return { status: 0, error: 'cloud_unreachable' };
         } finally {
             clearTimeout(timer);
+        }
+    }
+
+    /**
+     * The response body read as a stream, aborted as soon as it passes `maxBytes` (a missing or lying `Content-Length`
+     * cannot make this process buffer more). `undefined` when over the cap.
+     */
+    protected async readCapped(response: Response, maxBytes: number, controller: AbortController): Promise<Buffer | undefined> {
+        const reader = response.body?.getReader();
+        if (!reader) {
+            return Buffer.alloc(0);
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) {
+                return Buffer.concat(chunks, size);
+            }
+            size += value.byteLength;
+            if (size > maxBytes) {
+                await reader.cancel().catch(() => undefined);
+                controller.abort();
+                return undefined;
+            }
+            chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
         }
     }
 

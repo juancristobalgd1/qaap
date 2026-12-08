@@ -4,7 +4,8 @@
 
 - Librería de snapshot/bundle (`qaap-shared-core/src/node/qaap-handoff-snapshot.ts`), endpoints de import/export/lease/heartbeat en el tenant con reenvío desde el plano de control solo para tokens `qaap_lnk_` (`qaap-handoff-conversation-endpoint.ts`), cliente de escritorio y puente IPC con Electron main (el token no sale de main). Diseño y límites: `doc/qaap-cloud-handoff.md`.
 - Validado: tsc limpio, suites completas de qaap-adapters, qaap-shared-core, qaap-product y qaap-cloud-workspace; drift, grafo de paquetes y endpoint-ownership OK.
-- Pendiente: UI del paso 4; limpieza a 7 días de worktrees/refs `refs/qaap/handoff/*`; prueba E2E real contra staging (tenant con uid por usuario: la importación usa `index-pack --stdin` como uid del tenant, sin ficheros en `.git`); mover a mitad de turno y espejo al cerrar la tapa.
+- Revisión de seguridad aplicada (6 hallazgos): secretos en commits sin subir → `secrets_in_unpushed_commits`, lista de denegados ampliada, delta saneado en el escritorio, claim firmado `purpose: 'handoff'` + rutas en minúsculas, cookie/Host/Origin en las rutas locales, límites de tamaño/concurrencia/memoria y barrido a 7 días.
+- Pendiente: UI del paso 4; prueba E2E real contra staging (tenant con uid por usuario: la importación usa `index-pack --stdin` como uid del tenant, sin ficheros en `.git`); mover a mitad de turno y espejo al cerrar la tapa.
 - Riesgo: `QaapElectronMainApplication.startBackend` observa el `fork` de upstream para quedarse con el canal IPC del backend; si upstream cambia cómo arranca el backend, revisar `QaapCloudHandoffMainBridge`.
 
 ## 2026-12-08 — Handoff escritorio ↔ nube, paso 1: vincular el escritorio (rama `feat/qaap-cloud-handoff-link`)

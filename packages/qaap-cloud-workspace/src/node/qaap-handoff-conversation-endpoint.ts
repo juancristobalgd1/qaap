@@ -36,6 +36,9 @@ import { QaapHandoffConversationService, type QaapHandoffCaller } from './qaap-h
 
 type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat';
 
+/** Imports and exports running at once per login (each holds up to ~116 MB in memory). */
+const MAX_CONCURRENT_TRANSFERS = 2;
+
 /** Upper bound for one transfer (a cold tenant start, a clone and a 100 MB bundle on a slow link). */
 const TRANSFER_TIMEOUT_MS = 10 * 60_000;
 
@@ -52,6 +55,7 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
     bundle_too_large: 413,
     bundle_invalid: 422,
     no_remote_base: 422,
+    secrets_in_unpushed_commits: 422,
     not_github_remote: 422,
     repository_unavailable: 422,
     snapshot_failed: 500,
@@ -92,6 +96,8 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     /** Imports and exports per login: 10 per minute (each can carry 100 MB). */
     protected readonly transferLimiter = new QaapFrameCheckRateLimiter(10, 10 / 60, 10_000);
+    /** Imports and exports running now, per login (a tenant backend serves one login). */
+    protected readonly activeTransfers = new Map<string, number>();
 
     configure(app: Application): void {
         app.post(QAAP_HANDOFF_IMPORT_PATH, (req, res) => this.handle(req, res, 'import'));
@@ -125,6 +131,13 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
                 // Only the control plane's assertion: a link token is never honoured inside a tenant.
                 const ctx = this.auth.authenticate(req);
                 caller = ctx.kind === 'authenticated' ? ctx : undefined;
+                // A browser session proxied here (any path spelling) carries no handoff purpose: only the control plane's
+                // forwarding of a link-token request signs one.
+                if (caller && this.auth.tenantAssertionPurpose(req) !== 'handoff') {
+                    this.auth.logSecurityEvent('handoff_purpose_missing', { userLogin: caller.userLogin, route });
+                    res.status(403).json({ error: 'not_linked', message: nls.localize('theia/qaap/handoff/linkOnly', 'Only a linked desktop app can call this.') });
+                    return;
+                }
             } else {
                 caller = this.callerFromLinkToken(req);
             }
@@ -154,10 +167,51 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     protected async serve(req: Request, res: Response, route: QaapHandoffRoute, caller: QaapHandoffCaller): Promise<void> {
         const id = req.params.id ?? '';
-        if ((route === 'import' || route === 'export') && !this.transferLimiter.tryTake(caller.userLogin.toLowerCase())) {
-            res.set('Retry-After', '10').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
+        if ((route === 'export' || route === 'heartbeat') && !req.is('application/json')) {
+            res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
             return;
         }
+        const release = this.admitTransfer(res, caller.userLogin, route);
+        if (!release) {
+            return;
+        }
+        try {
+            await this.serveAdmitted(req, res, route, caller, id);
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Imports and exports are rate limited (10/min) and at most {@link MAX_CONCURRENT_TRANSFERS} run at once per login;
+     * a refusal is answered here (429 `busy`) and `undefined` returned. The returned function ends the transfer.
+     */
+    protected admitTransfer(res: Response, login: string, route: QaapHandoffRoute): (() => void) | undefined {
+        if (route !== 'import' && route !== 'export') {
+            return () => undefined;
+        }
+        const key = login.toLowerCase();
+        const running = this.activeTransfers.get(key) ?? 0;
+        if (running >= MAX_CONCURRENT_TRANSFERS || !this.transferLimiter.tryTake(key)) {
+            res.set('Retry-After', '10').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
+            return undefined;
+        }
+        this.activeTransfers.set(key, running + 1);
+        let released = false;
+        return () => {
+            if (!released) {
+                released = true;
+                const left = (this.activeTransfers.get(key) ?? 1) - 1;
+                if (left > 0) {
+                    this.activeTransfers.set(key, left);
+                } else {
+                    this.activeTransfers.delete(key);
+                }
+            }
+        };
+    }
+
+    protected async serveAdmitted(req: Request, res: Response, route: QaapHandoffRoute, caller: QaapHandoffCaller, id: string): Promise<void> {
         if (route === 'import') {
             if (!req.is(QAAP_HANDOFF_FRAMING_CONTENT_TYPE)) {
                 throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/badContentType', 'Unexpected request format.'));
@@ -238,17 +292,18 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         if (Number.isFinite(declared) && declared > QAAP_HANDOFF_MAX_BODY_BYTES) {
             throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/tooLarge', 'The transfer is larger than the limit.'));
         }
-        if ((route === 'import' || route === 'export') && !this.transferLimiter.tryTake(login.toLowerCase())) {
-            res.set('Retry-After', '10').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
+        const endTransfer = this.admitTransfer(res, login, route);
+        if (!endTransfer) {
             return;
         }
+        res.once('close', endTransfer);
         const docker = this.docker!;
         this.activity?.touch(login, 'user');
         const release = this.activity?.beginOperation(login, `handoff:${route}:${Date.now()}`, 'user');
         res.once('close', () => release?.());
         const target = await docker.ensureTenantBackend(login, root);
         const assertion = createQaapTenantBackendAssertion({
-            tenantLogin: login, user: session.user, githubAccessToken: session.accessToken,
+            tenantLogin: login, user: session.user, githubAccessToken: session.accessToken, purpose: 'handoff',
         }, docker.getTenantBackendAssertionSecret(login));
         this.auth.logSecurityEvent('handoff_forwarded', { userLogin: login, deviceId: record.id, route });
         const parsedJson = (req as Request & { _body?: boolean })._body ? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8') : undefined;

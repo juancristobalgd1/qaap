@@ -49,6 +49,14 @@ describe('QaapTenantBackendProxyContribution', () => {
         expect(proxy.isControlPlanePath('/qaap/api/tenant/egress')).to.equal(false);
     });
 
+    it('keeps handoff paths on the control plane in any letter case (Express routes ignore case)', () => {
+        const proxy = createProxy() as unknown as { isControlPlanePath(url: string): boolean };
+        expect(proxy.isControlPlanePath('/qaap/api/handoff/conversations/import')).to.equal(true);
+        expect(proxy.isControlPlanePath('/QAAP/API/HANDOFF/conversations/import')).to.equal(true);
+        expect(proxy.isControlPlanePath('/Qaap/Api/Handoff/Conversations/c-1/Export?x=1')).to.equal(true);
+        expect(proxy.isControlPlanePath('/QAAP/API/AUTH/session')).to.equal(true);
+    });
+
     it('serves the remote SSH server registry from the control plane only', () => {
         const proxy = createProxy() as unknown as { isControlPlanePath(url: string): boolean };
         expect(proxy.isControlPlanePath('/qaap/api/remote/ssh/hosts')).to.equal(true);

@@ -4,12 +4,14 @@
 // *****************************************************************************
 
 import * as path from 'path';
-import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import {
     QAAP_HANDOFF_CONVERSATION_ID_PATTERN,
     QAAP_HANDOFF_MAX_BUNDLE_BYTES,
+    QAAP_HANDOFF_RETENTION_MS,
     type QaapConversationHandoffState,
     type QaapHandoffConversationDelta,
     type QaapHandoffConversationDocument,
@@ -30,6 +32,7 @@ import {
     applyQaapHandoffSnapshotIntoWorktree,
     createQaapReturnBundle,
     parseQaapHandoffManifest,
+    QAAP_HANDOFF_GIT_MEMORY_BOUNDS,
     QaapHandoffError,
     qaapHandoffRef,
     writeQaapHandoffBundle,
@@ -45,6 +48,7 @@ import type {
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-file-ops';
+import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 
 /** Fields a moved message may never bring: they point at the other side's processes. */
 const MACHINE_LOCAL_MESSAGE_FIELDS = ['taskId', 'runActive'] as const;
@@ -54,6 +58,8 @@ const CLIENT_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,160}$/;
 const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 /** How long an export with `force` waits for the cancelled turn to settle. */
 const FORCE_SETTLE_TIMEOUT_MS = 30_000;
+/** How often the cloud looks for returned handoffs past their retention. */
+const SWEEP_INTERVAL_MS = 60 * 60_000;
 
 /** The authenticated owner of a transfer request (a tenant assertion, or a link token in a shared backend). */
 export type QaapHandoffCaller = Extract<QaapGithubAuthContext, { kind: 'authenticated' }>;
@@ -88,6 +94,60 @@ export class QaapHandoffConversationService {
 
     /** Conversations with an import or export in progress (a second one answers `busy`). */
     protected readonly inFlight = new Set<string>();
+    protected sweepTimer: ReturnType<typeof setInterval> | undefined;
+
+    @postConstruct()
+    protected init(): void {
+        // Only the cloud keeps returned handoff worktrees; the sweeper never runs on the desktop.
+        if (isQaapCloudHandoffEnabled() && resolveQaapHandoffSide() === 'cloud') {
+            this.sweepTimer = setInterval(() => {
+                this.sweepReturnedHandoffs().catch(error => console.warn('[qaap-handoff] sweep failed', error instanceof Error ? error.message : String(error)));
+            }, SWEEP_INTERVAL_MS);
+            this.sweepTimer.unref?.();
+        }
+    }
+
+    /**
+     * Removes what a returned handoff left in the cloud once {@link QAAP_HANDOFF_RETENTION_MS} passed: its worktree, its
+     * `qaap/handoff/*` branch and its `refs/qaap/handoff/<id>/*` refs; then `git worktree prune` and `git gc --prune=now`
+     * on each clone touched, unless a turn is running there (an unreferenced object of a running turn must not be pruned).
+     * The conversation stays (read-only) with `handoff.sweptAt`. Returns the ids swept.
+     */
+    async sweepReturnedHandoffs(now = this.now()): Promise<string[]> {
+        const candidates = selectQaapHandoffSweepCandidates(this.store.conversations.values(), now);
+        const git = this.git();
+        const clones = new Set<string>();
+        const swept: string[] = [];
+        for (const conv of candidates) {
+            if (this.inFlight.has(conv.id) || this.isBusy(conv)) {
+                continue;
+            }
+            const repoRoot = conv.parallelBaseCwd;
+            if (repoRoot && this.store.isDirectory(repoRoot)) {
+                if (conv.cwd !== repoRoot) {
+                    await git(repoRoot, ['worktree', 'remove', '--force', conv.cwd]);
+                }
+                if (conv.worktreeBranch?.startsWith('qaap/handoff/')) {
+                    await git(repoRoot, ['branch', '-D', conv.worktreeBranch]);
+                }
+                const refs = await git(repoRoot, ['for-each-ref', '--format=%(refname)', `refs/qaap/handoff/${conv.id}/`]);
+                for (const ref of refs.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith(`refs/qaap/handoff/${conv.id}/`))) {
+                    await git(repoRoot, ['update-ref', '-d', ref]);
+                }
+                clones.add(repoRoot);
+            }
+            this.setHandoff(conv.id, { ...conv.handoff!, sweptAt: now });
+            swept.push(conv.id);
+        }
+        for (const repoRoot of clones) {
+            await git(repoRoot, ['worktree', 'prune']);
+            const busy = [...this.store.conversations.values()].some(conv => (conv.cwd === repoRoot || conv.parallelBaseCwd === repoRoot) && this.isBusy(conv));
+            if (!busy) {
+                await git(repoRoot, [...QAAP_HANDOFF_GIT_MEMORY_BOUNDS, 'gc', '--quiet', '--prune=now'], { timeoutMs: 15 * 60_000 });
+            }
+        }
+        return swept;
+    }
 
     protected now(): number {
         return Date.now();
@@ -518,4 +578,17 @@ export function formatBytes(bytes: number): string {
         return `${Math.round(bytes / 1024)} KB`;
     }
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Returned handoffs (lease back on the desktop) older than `retentionMs` and not swept yet. */
+export function selectQaapHandoffSweepCandidates(conversations: Iterable<QaapAgentConversation>, now: number,
+    retentionMs = QAAP_HANDOFF_RETENTION_MS): QaapAgentConversation[] {
+    const selected: QaapAgentConversation[] = [];
+    for (const conv of conversations) {
+        const handoff = conv.handoff;
+        if (handoff?.state === 'local' && typeof handoff.returnedAt === 'number' && !handoff.sweptAt && now - handoff.returnedAt >= retentionMs) {
+            selected.push(conv);
+        }
+    }
+    return selected;
 }
