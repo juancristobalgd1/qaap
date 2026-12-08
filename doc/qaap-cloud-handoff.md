@@ -194,7 +194,9 @@ MVP scope: a **manual** move, only at a **turn boundary** (no turn running), for
 - **Caps**: a changed file above **5 MB** is left out (`manifest.skipped`); a file above 5 MB in an unpushed commit,
   more than **500 MB** of inflated objects, or a bundle above **100 MB** refuses the move (`bundle_too_large`). The
   receiver checks the same per-file and total caps on the objects the pack brought (`cat-file --batch-check`) before
-  anything is checked out, in both directions. `bundle create` and `index-pack` run with memory bounds (one thread,
+  anything is checked out, in both directions. The cloud also runs the receiver's checks when it **builds** the return
+  bundle, before the export hands the lease back: a cloud commit over the caps answers `return_too_large` (413) and the
+  conversation stays in the cloud, where the user removes the file. `bundle create` and `index-pack` run with memory bounds (one thread,
   `pack.windowMemory=128m`, `core.deltaBaseCacheLimit=64m`, `core.bigFileThreshold=1m`), so a hostile pack cannot
   make git hold many large inflated bases at once.
 - **P** = the newest ancestor of HEAD on the remote: `merge-base HEAD @{upstream}`, else the remote's default branch
@@ -241,7 +243,7 @@ these, `whoami` and unlink):
 
 Errors are `{ error, message }` with `error` one of `bad_request` (400), `not_linked` (401), `not_found` (404, also
 someone else's conversation), `stale_epoch` / `busy` / `already_in_cloud` / `cloud_sign_in_required` (409),
-`bundle_too_large` (413), `bundle_invalid` / `no_remote_base` / `not_github_remote` / `repository_unavailable` (422),
+`bundle_too_large` / `return_too_large` (413), `bundle_invalid` / `no_remote_base` / `not_github_remote` / `repository_unavailable` (422),
 `cloud_unreachable` (502). Import and export are limited to 10/min and to **2 at once** per login (429 `busy`).
 Export and heartbeat take `Content-Type: application/json` only (415 otherwise).
 
@@ -295,14 +297,21 @@ tenant.
   `<uuid>.req|res` directly inside it), deleted after each request. Page JavaScript reaches neither.
 - `QaapCloudHandoffDesktopClient` (desktop backend):
   - `moveToCloud(id, { start? })`: refuses mid-turn (`busy`) or when already moved; marks the conversation `moving`
-    (epoch + 1), snapshots `conv.cwd`, uploads, then marks it `cloud` with `baseSha` = S and `headSha` = S's parent. Any
-    failure restores the previous lease. A lost answer is reconciled: a later `already_in_cloud` adopts the cloud's lease
-    when its snapshot exists locally, and a `moving` lease left by a crash is retried with the same epoch and request
-    id (the cloud replays the import if it landed). Known gap: between a failed retry and the next move, both copies
-    accept turns (split brain until the next move adopts the cloud lease).
-  - `bringBack(id, { force? })`: marks it `returning` with an export request id (kept on transport failures, so a retry
-    replays the export), applies the return bundle (fast path or conflict worktree), merges the delta by message id
-    (`mergeQaapHandoffDelta`) and marks it `local` with the cloud's new epoch.
+    (epoch + 1, `transitStartedAt`), snapshots `conv.cwd`, uploads, then marks it `cloud` with `baseSha` = S and
+    `headSha` = S's parent. The previous lease is restored only when the move **definitively** failed: a local snapshot
+    refusal, a refusal by Electron main before anything was sent (`not_linked`, `bad_request`) or a 4xx error code
+    from the cloud. Any other outcome (connection dropped, timeout, 5xx/502/504, 409 `busy` while an earlier attempt is
+    landing) is `transfer_interrupted`: the conversation stays `moving` (no turns on either side) with the same epoch and
+    request id. The next move first reads the cloud lease: when the cloud holds the conversation under that epoch it is
+    recorded as moved (no second upload); otherwise the same import is replayed. An `already_in_cloud` answer adopts the
+    cloud lease. A leftover attempt restores the lease on a local failure only once it is older than any transfer can
+    take (30 minutes).
+  - `bringBack(id, { force? })`: marks it `returning` with an export request id, kept until the conversation is back,
+    applies the return bundle (fast path or conflict worktree), merges the delta by message id
+    (`mergeQaapHandoffDelta`) and marks it `local` with the cloud's new epoch. A gateway/server error or a dropped
+    connection leaves it `returning` (`transfer_interrupted`): the next attempt sends the same request id and the cloud
+    replays the export it may have completed. Definitive refusals (409 `busy` without `force`) put it back to `cloud`;
+    `stale_epoch` reads the cloud lease and corrects the local epoch while the cloud still holds it.
 - The cloud's delta is sanitized before it is merged (`mergeQaapHandoffDelta`): messages keep only display fields (id,
   role, content, createdAt, trace events, segments, verdict, run pairing, error, agent attribution) and are marked
   `executionLocation: 'cloud'`; messages still queued in the cloud are dropped (they never run on this computer by
