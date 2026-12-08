@@ -154,6 +154,7 @@ import {
 import {
     MobileProjectsHubHeaderUi,
     type MobileProjectsHubHeaderHost,
+    type QaapCloudHandoffHeaderConversation,
 } from './mobile-projects-hub-header-ui';
 import {
     MobileProjectsHubLandingUi,
@@ -371,6 +372,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly headerNewChatBtn: HTMLButtonElement;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly headerOverflowMenuBtn: HTMLButtonElement;
+    /** @internal Used by the extracted mobile-projects-panel-* modules. */
+    public headerCloudHandoffBtn: HTMLButtonElement | undefined;
     protected readonly newFabBtn: HTMLButtonElement;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly headerIdeViewPickerHost: HTMLElement;
@@ -2486,9 +2489,44 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return extras;
     }
 
-    /** Repaints the welcome "Run in" destination link when handoff availability or target changes. */
+    /** Repaints the welcome "Run in" destination link and header handoff button when handoff state changes. */
     syncCloudHandoffNewTaskChip(): void {
         this.syncEmptyWelcomeProjectLinks();
+        this.hubHeaderUi.renderHeader();
+    }
+
+    /** The open transcript conversation and its freshest lease, for the header's handoff button. */
+    resolveCloudHandoffHeaderConversation(): QaapCloudHandoffHeaderConversation | undefined {
+        // The overlay state types its DTOs structurally (no handoff field); the objects are the shared-core DTOs.
+        const state = this.transcriptController.state;
+        const summary = state.transcriptOpenSummary as QaapAgentConversationSummaryDTO | undefined;
+        const conversation = state.transcriptLastConv as QaapAgentConversationDTO | undefined;
+        if (!summary) {
+            return undefined;
+        }
+        return { summary, handoff: conversation?.id === summary.id ? conversation.handoff : summary.handoff };
+    }
+
+    /** 1-click header action: Move to cloud when local, or Bring back when running in the cloud. */
+    onHeaderCloudHandoffClick(): void {
+        const service = this.cloudHandoff;
+        const open = this.resolveCloudHandoffHeaderConversation();
+        if (!service?.isAvailable() || !open) {
+            return;
+        }
+        const { summary, handoff } = open;
+        const state = service.stateOf({ id: summary.id, handoff });
+        if (state.inFlight) {
+            return;
+        }
+        if (state.phase === 'local' || state.phase === 'moving') {
+            void service.moveToCloud({
+                conversationId: summary.id,
+                projectKey: summary.parallelBaseCwd ?? summary.cwd,
+            });
+            return;
+        }
+        void service.bringBack(summary.id);
     }
 
     protected createEmptyWelcomeProjectLink(project: MobileProjectEntry, kind: 'project' | 'branch' | 'destination'): HTMLButtonElement {

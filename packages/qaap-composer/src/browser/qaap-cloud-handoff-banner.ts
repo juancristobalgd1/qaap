@@ -20,25 +20,28 @@ export interface QaapCloudHandoffBannerActions {
     /** Retries an interrupted move (the backend settles it from the cloud lease or replays it). */
     readonly onRetryMove: () => void;
     readonly onOpenWeb: () => void;
+    /** Opens the "Continue on phone" QR + deep-link dialog for this moved conversation. */
+    readonly onContinueOnPhone?: () => void;
 }
 
 export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerActions {
     /** The transcript message host: the banner sits right above it. */
     readonly anchor: HTMLElement;
     readonly conversationId: string;
-    /** `undefined` (handoff unavailable) or `local`: no banner. */
+    /** `undefined` (handoff unavailable) or `local` (without `returnedToDesktop`): no banner. */
     readonly state: QaapCloudHandoffUiState | undefined;
 }
 
-function bannerKey(conversationId: string, state: QaapCloudHandoffUiState): string {
-    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}`;
+function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean): string {
+    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${hasPhoneAction ? 1 : 0}`;
 }
 
 /**
  * Shows, updates or removes the handoff banner above `anchor`:
- * - in the cloud: "Running in the cloud · Open on qaaq.dev" with a primary "Bring back";
- * - moving / returning (this window): a spinner and a label, no actions;
- * - a move or return that was interrupted: what happened and "Try again".
+ * - desktop, in the cloud: "Running in the cloud · Continue on phone · Open on qaaq.dev" with a primary "Bring back";
+ * - desktop, moving / returning (this window): a spinner and a label, no actions;
+ * - desktop, interrupted move / return: what happened and "Try again";
+ * - web/mobile, returned to desktop: "Back on your computer — continue in the Qaap desktop app…".
  * Re-renders only when the conversation or its state changes.
  */
 export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOptions): HTMLElement | undefined {
@@ -48,17 +51,18 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     }
     const existing = Array.from(parent.children).find((child): child is HTMLElement => child.classList.contains(QAAP_CLOUD_HANDOFF_BANNER_CLASS));
     const state = options.state;
-    if (!state || state.phase === 'local') {
+    if (!state || (state.phase === 'local' && !state.returnedToDesktop)) {
         existing?.remove();
         return undefined;
     }
-    const key = bannerKey(options.conversationId, state);
+    const key = bannerKey(options.conversationId, state, !!options.onContinueOnPhone);
     if (existing?.dataset.handoffKey === key) {
         return existing;
     }
     const doc = options.anchor.ownerDocument;
     const banner = doc.createElement('div');
-    banner.className = `${QAAP_CLOUD_HANDOFF_BANNER_CLASS} qaap-mod-${state.phase}${state.inFlight ? ' qaap-mod-in-flight' : ''}`;
+    const phaseClass = state.returnedToDesktop ? 'qaap-mod-returned-desktop' : `qaap-mod-${state.phase}`;
+    banner.className = `${QAAP_CLOUD_HANDOFF_BANNER_CLASS} ${phaseClass}${state.inFlight ? ' qaap-mod-in-flight' : ''}`;
     banner.dataset.handoffKey = key;
     banner.setAttribute('role', 'status');
     banner.setAttribute('aria-live', 'polite');
@@ -88,8 +92,29 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
         link.classList.add('qaap-cloud-handoff-banner-link');
         return link;
     };
+    const continueOnPhone = (): HTMLButtonElement | undefined => {
+        if (!options.onContinueOnPhone) {
+            return undefined;
+        }
+        const phoneBtn = button(
+            nls.localize('qaap/handoff/banner/continueOnPhone', 'Continue on phone'),
+            'qaap-cloud-handoff-banner-phone',
+            options.onContinueOnPhone,
+        );
+        const glyph = doc.createElement('span');
+        glyph.className = 'codicon codicon-device-mobile';
+        glyph.setAttribute('aria-hidden', 'true');
+        phoneBtn.prepend(glyph);
+        return phoneBtn;
+    };
 
-    if (state.inFlight) {
+    if (state.returnedToDesktop) {
+        icon.className = 'codicon codicon-device-desktop';
+        text.textContent = nls.localize(
+            'qaap/handoff/banner/returnedToDesktop',
+            'Back on your computer — continue in the Qaap desktop app, or move it back to the cloud from there.',
+        );
+    } else if (state.inFlight) {
         icon.className = 'codicon codicon-loading codicon-modifier-spin';
         text.textContent = state.phase === 'moving'
             ? nls.localize('qaap/handoff/banner/moving', 'Moving to the cloud…')
@@ -97,6 +122,10 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     } else if (state.phase === 'cloud') {
         icon.className = 'codicon codicon-cloud';
         text.textContent = nls.localize('qaap/handoff/banner/inCloud', 'Running in the cloud');
+        const phoneBtn = continueOnPhone();
+        if (phoneBtn) {
+            actions.append(phoneBtn);
+        }
         actions.append(openWeb(), button(nls.localize('qaap/handoff/bringBack', 'Bring back'), 'qaap-cloud-handoff-banner-bring-back', options.onBringBack, true));
     } else if (state.phase === 'moving') {
         icon.className = 'codicon codicon-warning';
@@ -124,25 +153,37 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
 }
 
 /**
- * Makes the sticky composer read-only while the conversation lives in the cloud or travels: the input is disabled and
- * its placeholder says why; the original placeholder comes back with the local state.
+ * Makes the sticky composer read-only while the conversation lives on the other side or travels:
+ * the input is disabled and its placeholder says why; the original placeholder comes back when local.
  */
 export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state: QaapCloudHandoffUiState | undefined): void {
     const readOnly = !!state && isQaapCloudHandoffComposerReadOnly(state);
+    const reason = !readOnly ? '' : state?.returnedToDesktop ? 'desktop' : 'cloud';
     const input = column.querySelector<HTMLTextAreaElement>('textarea.theia-mobile-projects-sticky-composer-input');
     const send = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send');
     const wasReadOnly = column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS);
-    if (readOnly === wasReadOnly) {
+    const prevReason = column.dataset.qaapHandoffReadonlyReason ?? '';
+    if (readOnly === wasReadOnly && reason === prevReason) {
         return;
     }
     column.classList.toggle(QAAP_CLOUD_HANDOFF_READONLY_CLASS, readOnly);
+    if (reason) {
+        column.dataset.qaapHandoffReadonlyReason = reason;
+    } else {
+        delete column.dataset.qaapHandoffReadonlyReason;
+    }
     if (!input) {
         return;
     }
     if (readOnly) {
-        input.dataset.qaapHandoffPlaceholder = input.placeholder;
-        input.placeholder = nls.localize('qaap/handoff/composerReadOnly',
-            'This conversation is running in the cloud. Bring it back to continue here.');
+        if (input.dataset.qaapHandoffPlaceholder === undefined) {
+            input.dataset.qaapHandoffPlaceholder = input.placeholder;
+        }
+        input.placeholder = state?.returnedToDesktop
+            ? nls.localize('qaap/handoff/composerReturnedDesktop',
+                'This conversation is back on your computer. Move it to the cloud from your desktop app to continue here.')
+            : nls.localize('qaap/handoff/composerReadOnly',
+                'This conversation is running in the cloud. Bring it back to continue here.');
         input.setAttribute('aria-label', input.placeholder);
         input.disabled = true;
         if (send) {

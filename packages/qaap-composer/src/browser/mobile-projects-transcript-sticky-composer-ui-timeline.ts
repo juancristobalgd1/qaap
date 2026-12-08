@@ -14,7 +14,11 @@ import {
 import { syncTaskPullRequestConsentBanner } from './qaap-task-pr-consent-banner';
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner } from './qaap-cloud-handoff-banner';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
-import { isQaapCloudHandoffComposerReadOnly, type QaapCloudHandoffUiState } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
+import {
+    isQaapCloudHandoffComposerReadOnly,
+    resolveQaapCloudWebHandoffUiState,
+    type QaapCloudHandoffUiState,
+} from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { createComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
@@ -237,7 +241,7 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
     latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>,): QaapCloudHandoffUiState | undefined {
     const service = ctx.host.cloudHandoff;
     const mounted = ctx.host.transcriptComposerSummary;
-    if (!service?.isAvailable() || !mounted || isAgentsHubIdleConversationSummary(mounted)) {
+    if (!mounted || isAgentsHubIdleConversationSummary(mounted)) {
         return undefined;
     }
     // Newest first: a live update, the open document, the open summary, the copy the composer was mounted with.
@@ -245,10 +249,15 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
         : ctx.host.transcriptLastConv?.id === mounted.id ? ctx.host.transcriptLastConv.handoff
             : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary.handoff
                 : mounted.handoff;
-    return service.stateOf({ id: mounted.id, handoff });
+    if (service?.isAvailable()) {
+        return service.stateOf({ id: mounted.id, handoff });
+    }
+    // Web/mobile side on qaaq.dev: "Back on your computer" when the desktop took the lease back. The desktop app
+    // with the handoff flag off renders nothing (a returned conversation is local there).
+    return service?.isCloudSide() ? resolveQaapCloudWebHandoffUiState(handoff) : undefined;
 }
 
-/** True while the composer must not send (the conversation lives in the cloud or is moving). */
+/** True while the composer must not send (the conversation lives on the other side or is moving). */
 export function isTranscriptComposerHandoffReadOnlyExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): boolean {
     const state = resolveTranscriptCloudHandoffStateExtracted(ctx);
     return !!state && isQaapCloudHandoffComposerReadOnly(state);
@@ -256,7 +265,7 @@ export function isTranscriptComposerHandoffReadOnlyExtracted(ctx: MobileProjects
 
 /**
  * Syncs the handoff banner at the top of the transcript and the composer's read-only state with the conversation's
- * lease (and with a transfer this window runs). Nothing renders when the handoff UI is unavailable.
+ * lease (and with a transfer this window runs).
  */
 export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
     latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>,): void {
@@ -273,7 +282,8 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
             onRetryMove: () => {
                 void service?.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd });
             },
-            onOpenWeb: () => service?.openOnWeb(),
+            onOpenWeb: () => service?.openOnWeb(mounted.id),
+            onContinueOnPhone: service?.isAvailable() ? () => service.showContinueOnPhone(mounted.id) : undefined,
         });
     }
     const column = ctx.host.transcriptComposerHost?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');

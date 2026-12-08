@@ -49,6 +49,7 @@ import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-file-ops';
 import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
+import { QaapWebPushService } from './qaap-web-push-service';
 
 /** Fields a moved message may never bring: they point at the other side's processes. */
 const MACHINE_LOCAL_MESSAGE_FIELDS = ['taskId', 'runActive'] as const;
@@ -88,6 +89,9 @@ export class QaapHandoffConversationService {
 
     @inject(QaapHostedProjectResolver) @optional()
     protected readonly hostedProjects: QaapHostedProjectResolver | undefined;
+
+    @inject(QaapWebPushService) @optional()
+    protected readonly webPush: QaapWebPushService | undefined;
 
     @inject(QaapGithubOauthEndpoint) @optional()
     protected readonly github: QaapGithubOauthEndpoint | undefined;
@@ -224,9 +228,37 @@ export class QaapHandoffConversationService {
                 }
             }
             const stored = this.store.get(doc.id) ?? conversation;
+            void this.notifyMovedToCloud(login, stored);
             return { conversationId: doc.id, lease: this.leaseOf(stored), cloudPath: stored.cwd, ...(started ? { started } : {}) };
         } finally {
             this.inFlight.delete(doc.id);
+        }
+    }
+
+    /** Sends a push notification to the user's phone with a deep link straight to the moved conversation. */
+    protected async notifyMovedToCloud(login: string, conversation: QaapAgentConversation): Promise<void> {
+        if (!this.webPush) {
+            return;
+        }
+        try {
+            const title = nls.localize('theia/qaap/handoff/pushTitle', 'Ready on your phone');
+            const convTitle = (conversation.title || nls.localize('theia/qaap/handoff/untitled', 'Moved conversation')).trim();
+            const body = nls.localize(
+                'theia/qaap/handoff/pushBody',
+                '"{0}" moved to the cloud — tap to continue.',
+                convTitle.length > 80 ? `${convTitle.slice(0, 77)}…` : convTitle,
+            );
+            await this.webPush.notify({
+                userLogin: login,
+                title,
+                body,
+                tag: `qaap-handoff-${conversation.id}`,
+                conversationId: conversation.id,
+                route: 'conversation',
+                cwd: conversation.parallelBaseCwd ?? conversation.cwd,
+            });
+        } catch (error) {
+            console.warn('[qaap-handoff] could not send moved-to-cloud push notification', error instanceof Error ? error.message : String(error));
         }
     }
 

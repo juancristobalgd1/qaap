@@ -45,14 +45,16 @@ function composerColumn(): HTMLElement {
     return column;
 }
 
-function fakeService(available: boolean, calls: string[] = [], inFlight?: 'moving' | 'returning'): QaapCloudHandoffService {
+function fakeService(available: boolean, calls: string[] = [], inFlight?: 'moving' | 'returning', cloudSide = false): QaapCloudHandoffService {
     return {
         isAvailable: () => available,
+        isCloudSide: () => cloudSide,
+        showContinueOnPhone: (id: string) => { calls.push(`phone:${id}`); },
         stateOf: (conversation: { id: string; handoff?: { state: QaapCloudHandoffUiState['phase'] } }) =>
             resolveQaapCloudHandoffUiState(conversation.handoff, inFlight),
         bringBack: async (id: string) => { calls.push(`bring-back:${id}`); return 'returned'; },
         moveToCloud: async (request: { conversationId: string; projectKey: string }) => { calls.push(`move:${request.conversationId}:${request.projectKey}`); return 'moved'; },
-        openOnWeb: () => { calls.push('open-web'); },
+        openOnWeb: (id?: string) => { calls.push(id ? `open-web:${id}` : 'open-web'); },
     } as unknown as QaapCloudHandoffService;
 }
 
@@ -99,6 +101,44 @@ describe('cloud handoff banner and read-only composer', () => {
         expect(sync({ phase: 'local', inFlight: false })).to.equal(undefined);
         expect(sync(undefined)).to.equal(undefined);
         expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
+    });
+
+    it('offers Continue on phone in the desktop cloud banner only when the action is wired', () => {
+        const { chatHost } = transcript();
+        const calls: string[] = [];
+        const state: QaapCloudHandoffUiState = { phase: 'cloud', inFlight: false };
+        const withoutPhone = syncQaapCloudHandoffBanner({ anchor: chatHost, conversationId: 'c1', state, onBringBack: noop, onRetryMove: noop, onOpenWeb: noop })!;
+        expect(withoutPhone.querySelector('.qaap-cloud-handoff-banner-phone')).to.equal(null);
+        const withPhone = syncQaapCloudHandoffBanner({
+            anchor: chatHost, conversationId: 'c1', state, onBringBack: noop, onRetryMove: noop, onOpenWeb: noop,
+            onContinueOnPhone: () => calls.push('phone'),
+        })!;
+        expect(withPhone).to.not.equal(withoutPhone);
+        const phone = withPhone.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-phone')!;
+        expect(phone.textContent).to.contain('Continue on phone');
+        expect(phone.querySelector('.codicon-device-mobile')).to.not.equal(null);
+        phone.click();
+        expect(calls).to.deep.equal(['phone']);
+    });
+
+    it('tells the web side the conversation is back on the computer, with no actions, and locks its composer', () => {
+        const { chatHost } = transcript();
+        const state: QaapCloudHandoffUiState = { phase: 'local', inFlight: false, returnedToDesktop: true };
+        const banner = syncQaapCloudHandoffBanner({ anchor: chatHost, conversationId: 'c1', state, onBringBack: noop, onRetryMove: noop, onOpenWeb: noop })!;
+        expect(banner.classList.contains('qaap-mod-returned-desktop')).to.equal(true);
+        expect(banner.querySelector('.codicon-device-desktop')).to.not.equal(null);
+        expect(banner.textContent).to.contain('Back on your computer');
+        expect(banner.querySelector('button')).to.equal(null);
+        const column = composerColumn();
+        const input = column.querySelector('textarea')!;
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'cloud', inFlight: false });
+        applyQaapCloudHandoffComposerReadOnly(column, state);
+        expect(input.disabled).to.equal(true);
+        expect(input.placeholder).to.contain('back on your computer');
+        applyQaapCloudHandoffComposerReadOnly(column, undefined);
+        // The original placeholder survives switching between the two read-only reasons.
+        expect(input.placeholder).to.equal('Follow up on this task…');
+        expect(input.disabled).to.equal(false);
     });
 
     it('makes the composer read-only with a hint while the conversation is away, and restores it', () => {
@@ -151,6 +191,37 @@ describe('cloud handoff banner and read-only composer', () => {
             syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2 } });
             expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
             expect(column.querySelector('textarea')!.disabled).to.equal(false);
+        });
+
+        it('wires Continue on phone and Open on qaaq.dev to this conversation on the desktop', () => {
+            const calls: string[] = [];
+            const { ctx, parent } = context(fakeService(true, calls), 'cloud');
+            syncTranscriptCloudHandoffExtracted(ctx);
+            parent.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-phone')!.click();
+            parent.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-open')!.click();
+            expect(calls).to.deep.equal(['phone:c1', 'open-web:c1']);
+        });
+
+        it('on qaaq.dev, locks a conversation the desktop brought back and unlocks it once it is in the cloud again', () => {
+            const calls: string[] = [];
+            const { ctx, parent, column } = context(fakeService(false, calls, undefined, true), 'local');
+            syncTranscriptCloudHandoffExtracted(ctx);
+            const banner = parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)!;
+            expect(banner.textContent).to.contain('Back on your computer');
+            expect(banner.querySelector('.qaap-cloud-handoff-banner-phone')).to.equal(null);
+            expect(column.querySelector('textarea')!.disabled).to.equal(true);
+            expect(isTranscriptComposerHandoffReadOnlyExtracted(ctx)).to.equal(true);
+            syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'cloud', epoch: 3 } });
+            expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
+            expect(column.querySelector('textarea')!.disabled).to.equal(false);
+        });
+
+        it('never locks a returned conversation in the desktop app with the handoff flag off', () => {
+            const { ctx, parent, column } = context(fakeService(false), 'local');
+            syncTranscriptCloudHandoffExtracted(ctx);
+            expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
+            expect(column.querySelector('textarea')!.disabled).to.equal(false);
+            expect(isTranscriptComposerHandoffReadOnlyExtracted(ctx)).to.equal(false);
         });
 
         it('retries an interrupted move for the source project (one sidebar card)', () => {

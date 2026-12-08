@@ -9,6 +9,8 @@ import { scrollElementTo } from '@theia/qaap-transcript-overlay/lib/common/qaap-
 import { dismissQaapAccountMenu } from './qaap-workbench-account-menu';
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
+import { canOfferQaapBringBack, canOfferQaapMoveToCloud } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
+import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { shouldShowTranscriptEmptyQuickActions } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import type { MobileProjectEntry, MobileProjectsHubView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -17,6 +19,12 @@ import type { MobileProjectsTranscriptHeaderUi } from '@theia/qaap-transcript/li
 import type { MobileProjectsTranscriptSheetUi } from './mobile-projects-transcript-sheet-ui';
 import { layoutHeaderProjectClusterContents } from './mobile-projects-panel-chrome-ui';
 import type { MobileProjectsPullRequestDetailTab } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
+
+/** The conversation the header handoff button acts on. */
+export interface QaapCloudHandoffHeaderConversation {
+    readonly summary: QaapAgentConversationSummaryDTO;
+    readonly handoff: QaapAgentConversationSummaryDTO['handoff'];
+}
 
 export interface MobileProjectsHubHeaderHost {
     sessionsMenuBtn: HTMLButtonElement;
@@ -28,6 +36,10 @@ export interface MobileProjectsHubHeaderHost {
     headerConversationsBtn: HTMLButtonElement;
     headerNewChatBtn: HTMLButtonElement;
     headerOverflowMenuBtn: HTMLButtonElement;
+    headerCloudHandoffBtn?: HTMLButtonElement;
+    cloudHandoff?: QaapCloudHandoffService;
+    /** The open transcript conversation (summary + freshest lease) for the header's 1-click handoff button. */
+    resolveCloudHandoffHeaderConversation?(): QaapCloudHandoffHeaderConversation | undefined;
     headerBackBtn: HTMLButtonElement;
     titleBlock: HTMLElement;
     titleRow: HTMLElement;
@@ -114,6 +126,7 @@ export class MobileProjectsHubHeaderUi {
         const showOverflowMenuBtn = showSessionsMenu && this.resolveHeaderOverflowMenuVisible();
         this.host.headerOverflowMenuBtn.hidden = !showOverflowMenuBtn;
         this.host.headerOverflowMenuBtn.setAttribute('aria-hidden', showOverflowMenuBtn ? 'false' : 'true');
+        this.syncHeaderCloudHandoffButton(showSessionsMenu);
         const showHeaderBack = inProjectDetail
             || inProjectDiff
             || this.host.hubQueryUi.isSidebarSecondaryHubView()
@@ -237,6 +250,75 @@ export class MobileProjectsHubHeaderUi {
         title.textContent = nls.localize('qaap/pullRequests/headerTitle', 'Pull requests');
         leading.append(title);
         header.append(leading);
+    }
+
+    protected syncHeaderCloudHandoffButton(showSessionsMenu: boolean): void {
+        const btn = this.host.headerCloudHandoffBtn;
+        if (!btn) {
+            return;
+        }
+        const service = this.host.cloudHandoff;
+        const open = this.host.resolveCloudHandoffHeaderConversation?.();
+        const summary = open?.summary;
+        const eligible = showSessionsMenu
+            && this.host.agentsHubInlineActive
+            && !!service?.isAvailable()
+            && !!summary
+            && !isAgentsHubIdleConversationSummary(summary)
+            && summary.source !== 'theia-chat';
+        if (!eligible || !service || !summary || !open) {
+            btn.hidden = true;
+            btn.setAttribute('aria-hidden', 'true');
+            return;
+        }
+        const handoff = open.handoff;
+        const state = service.stateOf({ id: summary.id, handoff });
+        let iconClass: string;
+        let label: string;
+        let title: string;
+        let disabled = false;
+        if (state.inFlight) {
+            iconClass = 'codicon-loading codicon-modifier-spin';
+            label = state.phase === 'moving'
+                ? nls.localize('qaap/handoff/header/moving', 'Moving…')
+                : nls.localize('qaap/handoff/header/returning', 'Returning…');
+            title = label;
+            disabled = true;
+        } else if (state.phase === 'local') {
+            iconClass = 'codicon-cloud-upload';
+            label = nls.localize('qaap/handoff/header/moveToCloud', 'Move to cloud');
+            disabled = !canOfferQaapMoveToCloud(state, summary.status);
+            title = disabled
+                ? nls.localize('qaap/handoff/menu/moveWaitTitle', 'Wait for the current turn to finish, then move the conversation.')
+                : nls.localize('qaap/handoff/header/moveToCloudTitle', 'Move this conversation to Qaaq cloud to continue on your phone.');
+        } else if (state.phase === 'moving') {
+            iconClass = 'codicon-cloud-upload';
+            label = nls.localize('qaap/handoff/header/retryMove', 'Retry cloud');
+            title = nls.localize('qaap/handoff/menu/retryMoveTitle', 'The move was interrupted. Try again: it continues where it stopped.');
+        } else {
+            iconClass = 'codicon-cloud-download';
+            label = nls.localize('qaap/handoff/bringBack', 'Bring back');
+            disabled = !canOfferQaapBringBack(state);
+            title = nls.localize('qaap/handoff/menu/bringBackTitle', 'Bring this conversation and the cloud\'s work back to this computer.');
+        }
+        btn.hidden = false;
+        btn.setAttribute('aria-hidden', 'false');
+        btn.disabled = disabled;
+        btn.title = title;
+        btn.setAttribute('aria-label', title);
+        btn.dataset.handoffPhase = state.phase;
+        btn.classList.toggle('qaap-mod-in-cloud', state.phase === 'cloud');
+        const nextKey = `${iconClass}|${label}`;
+        if (btn.dataset.handoffBtnKey !== nextKey) {
+            btn.dataset.handoffBtnKey = nextKey;
+            const icon = document.createElement('span');
+            icon.className = `codicon ${iconClass}`;
+            icon.setAttribute('aria-hidden', 'true');
+            const text = document.createElement('span');
+            text.className = 'qaap-work-hub-header-cloud-handoff-label';
+            text.textContent = label;
+            btn.replaceChildren(icon, text);
+        }
     }
 
     syncHeaderProjectControl(showSessionsMenu: boolean): void {

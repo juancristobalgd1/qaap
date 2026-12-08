@@ -17,6 +17,11 @@ export interface QaapCloudHandoffUiState {
      * lease left by an interrupted transfer, which the user retries.
      */
     readonly inFlight: boolean;
+    /**
+     * Web/mobile cloud view only: the desktop app brought this conversation back, so the cloud copy
+     * is read-only until the desktop moves it back to the cloud.
+     */
+    readonly returnedToDesktop?: boolean;
 }
 
 /** The lease of a conversation as the frontend sees it (summary or document). */
@@ -32,9 +37,20 @@ export function resolveQaapCloudHandoffUiState(handoff: QaapCloudHandoffLeaseVie
     return { phase: handoff?.state ?? 'local', inFlight: false };
 }
 
-/** The local composer is read-only unless the conversation lives on this computer. */
+/**
+ * Web/mobile side of a handoff lease: when the cloud copy has `handoff.state === 'local'`, the desktop
+ * app brought it back and the cloud copy is read-only until moved back to the cloud.
+ */
+export function resolveQaapCloudWebHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined): QaapCloudHandoffUiState | undefined {
+    if (handoff?.state === 'local') {
+        return { phase: 'local', inFlight: false, returnedToDesktop: true };
+    }
+    return undefined;
+}
+
+/** The composer is read-only unless this side currently holds the conversation lease. */
 export function isQaapCloudHandoffComposerReadOnly(state: QaapCloudHandoffUiState): boolean {
-    return state.phase !== 'local';
+    return state.phase !== 'local' || !!state.returnedToDesktop;
 }
 
 /** "Move to cloud": the conversation lives here and no turn runs. */
@@ -125,9 +141,11 @@ export function formatQaapCloudHandoffBytes(bytes: number): string {
 }
 
 /**
- * Where "Open on qaaq.dev" goes: the cloud's Work Hub. The web app has no conversation deep link yet, so this is its
- * root; the conversation is in the sessions sidebar under its project.
+ * Where "Open on qaaq.dev" / "Continue on phone" goes: directly to the moved conversation via
+ * `?qaap_conversation=<id>` when a conversation id is known, or the cloud's Work Hub root otherwise.
  */
-export function resolveQaapCloudOpenUrl(cloudUrl: string): string {
-    return `${cloudUrl.replace(/\/+$/, '')}/`;
+export function resolveQaapCloudOpenUrl(cloudUrl: string, conversationId?: string): string {
+    const base = `${cloudUrl.replace(/\/+$/, '')}/`;
+    const trimmedId = conversationId?.trim();
+    return trimmedId ? `${base}?qaap_conversation=${encodeURIComponent(trimmedId)}` : base;
 }

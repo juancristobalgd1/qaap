@@ -1,5 +1,16 @@
 # Handoff
 
+## 2026-12-08 — Handoff Mac → móvil → Mac (rama `feat/unify-run-in-cloud-destination`, sobre #709)
+
+- **Continue on phone**: botón en el banner «Running in the cloud» que abre un QR del deep link `https://qaaq.dev/?qaap_conversation=<id>` + Copy link / Open in browser. Codificador QR propio sin dependencias (`qaap-shared-core/src/common/qaap-qr-svg.ts`, Byte/M, v1–10); validado descodificando con jsQR v1–v10 (72 longitudes, 0 fallos) tras corregir las alineaciones sobre la línea de timing en v7+.
+- **Open on qaaq.dev** abre ya el hilo exacto (deep link), y la web también acepta `?conversation=`.
+- **Push «Ready on your phone»** desde la nube al aterrizar la mudanza (`route: 'conversation'`, como el resto de pushes de agente).
+- **Web/móvil «Back on your computer»**: si el Mac hizo Bring back, la copia de la nube muestra el banner y bloquea el composer (no más `handoff_elsewhere` al escribir en el móvil). Solo en la web (`isCloudSide()`), nunca en Electron con el flag apagado.
+- **Cabecera**: botón de 1 clic Move to cloud / Bring back en el hilo abierto.
+- `scripts/qaap-start-electron.mjs` enciende `QAAP_CLOUD_HANDOFF=1` por defecto en ejecuciones locales (no en el instalable).
+- Validado: tsc, drift, grafo de paquetes, ESLint (0 errores), specs nuevas (banner, modelo, diálogo QR, cabecera, QR).
+- Pendiente: activar `QAAP_CLOUD_HANDOFF=1` en el VPS (sin eso las rutas devuelven 404) y en el instalable de escritorio; E2E real Mac→qaaq.dev→Mac; el deep link no sobrevive a un login desde cero en el móvil. 5 fallos previos en qaap-shared-core (`QaapNewProjectDialog`, `QaapSecretPreferenceInputRenderer`: dependen de un `document` global ajeno), presentes también sin este cambio.
+
 ## 2026-12-08 — Handoff escritorio ↔ nube, pasos 2–3: mover una conversación (rama `feat/qaap-cloud-handoff-move`, apilada sobre el paso 1)
 
 - Librería de snapshot/bundle (`qaap-shared-core/src/node/qaap-handoff-snapshot.ts`), endpoints de import/export/lease/heartbeat en el tenant con reenvío desde el plano de control solo para tokens `qaap_lnk_` (`qaap-handoff-conversation-endpoint.ts`), cliente de escritorio y puente IPC con Electron main (el token no sale de main). Diseño y límites: `doc/qaap-cloud-handoff.md`.

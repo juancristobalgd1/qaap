@@ -225,3 +225,76 @@
   accent-color: var(--theia-button-background);
   cursor: pointer;
 }
+
+/* "Continue on phone" QR button in the banner & dialog. */
+.qaap-cloud-handoff-banner-phone.theia-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--q-space-2, 4px);
+}
+
+.qaap-cloud-handoff-phone-dialog {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--q-space-6, 12px);
+  max-width: 360px;
+  text-align: center;
+}
+
+.qaap-cloud-handoff-phone-qr {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--q-space-4, 8px);
+  border-radius: var(--q-radius-row, 12px);
+  /* Always a white quiet zone, whatever the theme: phone scanners expect dark modules on a light background. */
+  background: #ffffff;
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+}
+
+.qaap-cloud-handoff-phone-qr svg {
+  display: block;
+}
+
+.qaap-cloud-handoff-phone-url {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--q-space-3, 6px) var(--q-space-4, 8px);
+  border-radius: var(--q-radius-chip, 8px);
+  background: var(--theia-textCodeBlock-background, color-mix(in srgb, var(--theia-foreground) 6%, transparent));
+  font-family: var(--theia-code-font-family);
+  font-size: 12px;
+  word-break: break-all;
+  user-select: all;
+}
+
+.qaap-cloud-handoff-phone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--q-space-4, 8px);
+  width: 100%;
+}
+
+/* 1-click Move to cloud / Bring back button in the Work Hub conversation header. */
+.qaap-work-hub-header-cloud-handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--q-space-2, 4px);
+  width: auto !important;
+  padding: 0 var(--q-space-4, 8px) !important;
+  border-radius: var(--q-radius-chip, 8px);
+  font-size: var(--q-text-meta, 12px);
+  white-space: nowrap;
+}
+
+.qaap-work-hub-header-cloud-handoff-btn.qaap-mod-in-cloud {
+  color: var(--theia-textLink-foreground);
+}
+
+.qaap-work-hub-header-cloud-handoff-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
