@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import type { QaapGitPushDestination } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 
 export interface QaapCommitFeedbackStat {
@@ -33,7 +34,9 @@ export function formatCommitFeedback(
     pushedTo?: QaapGitPushDestination,
     options?: QaapCommitFeedbackOptions,
 ): string {
-    const notPushed = options?.localOnly && !pushedTo ? ' · not pushed yet' : '';
+    const notPushed = options?.localOnly && !pushedTo
+        ? ` · ${nls.localize('qaap/commitFeedback/notPushedYet', 'not pushed yet')}`
+        : '';
     const trimmedBranch = branch?.trim();
     if (!trimmedBranch) {
         return `${fallback}${notPushed}`;
