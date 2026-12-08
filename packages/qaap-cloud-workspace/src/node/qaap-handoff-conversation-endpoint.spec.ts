@@ -30,6 +30,22 @@ interface TenantHit {
     readonly body: Buffer;
 }
 
+const ENV_KEYS = ['QAAP_CLOUD_HANDOFF', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_DESKTOP'] as const;
+
+/** Saves the env keys these specs change; the returned function puts them back (never reassigns `process.env`). */
+function saveEnv(): () => void {
+    const saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+    return () => {
+        for (const key of ENV_KEYS) {
+            if (saved[key] === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = saved[key];
+            }
+        }
+    };
+}
+
 function listen(server: http.Server): Promise<number> {
     return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)));
 }
@@ -42,7 +58,7 @@ function close(server: http.Server): Promise<void> {
 }
 
 describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
-    const previousEnv = { ...process.env };
+    let restoreEnv: () => void;
     let tenant: http.Server;
     let controlPlane: http.Server;
     let controlPlaneUrl: string;
@@ -52,6 +68,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
     let sessionForLogin: typeof SESSION | undefined;
 
     beforeEach(async () => {
+        restoreEnv = saveEnv();
         process.env.QAAP_CLOUD_HANDOFF = '1';
         delete process.env.QAAP_TENANT_BACKEND_MODE;
         delete process.env.QAAP_DESKTOP;
@@ -98,7 +115,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
     });
 
     afterEach(async () => {
-        process.env = { ...previousEnv };
+        restoreEnv();
         await close(controlPlane);
         await close(tenant);
     });
@@ -194,12 +211,13 @@ describe('handoff transfer routes', () => {
 });
 
 describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
-    const previousEnv = { ...process.env };
+    let restoreEnv: () => void;
     let server: http.Server;
     let url: string;
     let leaseCalls: string[];
 
     beforeEach(async () => {
+        restoreEnv = saveEnv();
         process.env.QAAP_CLOUD_HANDOFF = '1';
         process.env.QAAP_TENANT_BACKEND_MODE = '1';
         leaseCalls = [];
@@ -229,7 +247,7 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
     });
 
     afterEach(async () => {
-        process.env = { ...previousEnv };
+        restoreEnv();
         await close(server);
     });
 
