@@ -2,8 +2,8 @@
 
 Goal of the feature: move a conversation from the Qaap desktop app to Qaaq cloud (`https://qaaq.dev`) and back.
 This document covers **step 1: linking the desktop app to the user's Qaaq account**, and **steps 2–3: moving a
-conversation and its working tree** ([Moving a conversation](#moving-a-conversation-steps-23)). The UI comes in step 4
-(see [Next steps](#next-steps)).
+conversation and its working tree** ([Moving a conversation](#moving-a-conversation-steps-23)), and **step 4: the Work
+Hub UI** ([Using it](#using-it-step-4)).
 
 Everything is behind the flag `QAAP_CLOUD_HANDOFF=1`, off by default on both sides.
 
@@ -320,7 +320,10 @@ tenant.
 - Desktop routes for the frontend (desktop runtime + flag only, 404 elsewhere; posts must be JSON; the window's
   Electron security cookie, a loopback `Host` and, when sent, `Sec-Fetch-Site: same-origin` are required, else 403):
   `POST /qaap/api/cloud-handoff/conversations/:id/move-to-cloud` (`{ start?: { message } }`),
-  `POST …/:id/bring-back` (`{ force?: boolean }`), `GET …/:id/lease`.
+  `POST …/:id/bring-back` (`{ force?: boolean }`), `GET …/:id/lease`, and `POST …/:id/preview` (`{}`: a dry run of a
+  move for the confirmation dialog, `QaapLocalHandoffPreview`; same snapshot and refusals as a move, nothing uploaded,
+  no ref or lease written). Refusals answer `{ ok: false, error, message, paths? }` (`paths` for
+  `secrets_in_unpushed_commits`, `bundle_too_large`, `return_too_large`).
 
 ### Not handled yet
 
@@ -331,11 +334,83 @@ tenant.
 - Submodules, LFS objects and files above 5 MB do not travel (reported, not uploaded; refused in unpushed commits).
 - `index-pack` inflates objects before the size check runs (it is memory-bounded, not size-checked up front).
 - Edits the cloud makes to messages that were imported (only appended messages travel back).
-- The UI (step 4).
 
 ## Next steps
 
 1. ~~Conversation snapshot / bundle format~~ (step 2, above).
 2. ~~Import/export endpoints with a lease~~ (step 3, above).
-3. "Move to cloud" / "Bring back" UI in the Work Hub (step 4), on the desktop routes above.
+3. ~~"Move to cloud" / "Bring back" UI in the Work Hub~~ (step 4, below).
 4. Lid-close mirroring (hand the running conversation to the cloud when the laptop sleeps).
+
+## Using it (step 4)
+
+Desktop app only, with `QAAP_CLOUD_HANDOFF=1` (the Electron main process reports the flag through
+`QaapCloudLinkService.getStatus().enabled`, the same way the Profile card learns it). In the browser app, or with the
+flag off, none of the pieces below render.
+
+### Link this computer once
+
+Settings → Profile → **Qaaq cloud account** → **Link to qaaq.dev**, approve the code in the browser (see the flow
+above). Any handoff action on an unlinked desktop opens a short "Link this computer to qaaq.dev" dialog whose button
+takes you to that card.
+
+### Move a conversation to the cloud
+
+- Open the conversation's menu (the "…" on a sidebar row, or the task options chevron in the header) → **Move to cloud**.
+  It is disabled while a turn runs: moves happen at turn boundaries.
+- The first move of a project shows what will be uploaded, from a dry run (`POST …/:id/preview`): repository and branch,
+  changed files, commits not pushed yet, the approximate size, and what is left out (secrets; files over 5 MB).
+  **Remember for this project** skips the dialog next time (kept per source repository in the desktop's local storage).
+- While it moves, a banner at the top of the transcript shows a spinner. Then it reads **Running in the cloud** with
+  **Open on qaaq.dev** (the cloud's Work Hub; the web app has no conversation deep link yet, the conversation is under
+  its project there) and **Bring back**. The local composer is read-only ("This conversation is running in the cloud.
+  Bring it back to continue here."), and the sidebar row shows a cloud badge. The conversation stays on its project's
+  card: a handoff never creates a card.
+- **New task in the cloud**: under the Work Hub welcome line, pick **Cloud** in the "This Mac | Cloud" chip. The task is
+  created on this computer without a message and moved right away with the first message, which starts its first turn
+  in the cloud. Cancelling the confirmation (or a failed move) removes the empty conversation and gives the draft back.
+
+### Bring it back
+
+- **Bring back** in the banner or the conversation menu. If a turn is running in the cloud, Qaap asks: **Bring back now
+  (stops the cloud turn)** sends the export with `force`.
+- When the local tree is as you left it, the cloud's changes land in it (uncommitted, as in the cloud). When it changed
+  meanwhile, they land in a separate task worktree of the same project to review and merge.
+- The transcript shows the trip as muted cloud rows ("Moved to cloud · n files · size · k excluded", "Back on this
+  computer · n turns ran in the cloud · m files changed"), and turns that ran in the cloud carry a small cloud badge next
+  to their agent.
+
+### Never uploaded
+
+`.env*`, private keys and certificates (`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.ppk`, `*.jks`, `*.keystore`, `id_*`,
+`secring.gpg`), credential files (`.npmrc`, `.netrc`, `.git-credentials`, `.pypirc`, `.yarnrc.yml`, `.pgpass`,
+`credentials*`, `.aws/**`, `.docker/config.json`, `.kube/config`), Terraform variables and state, and Qaap's pasted
+attachments. A commit that is not pushed yet and contains one of them blocks the move (`secrets_in_unpushed_commits`,
+with the paths): remove the file from those commits (or push the branch first if it belongs in the repository).
+
+### Errors
+
+Each refusal shows a sentence per code (`describeQaapCloudHandoffFailure`): no GitHub remote / nothing pushed, secrets in
+unpushed commits, too large (with the paths), sign in on qaaq.dev, not linked, busy, interrupted (`transfer_interrupted`:
+the banner offers **Try again**, which settles or replays the same transfer), unreachable, repository not accessible.
+
+### Code
+
+| Piece | Where |
+|---|---|
+| State, flows, dialogs (link first, preview + remember, stop the cloud turn) | `qaap-shared-core/src/browser/qaap-cloud-handoff-service.ts`, `qaap-cloud-handoff-dialogs.ts`, `src/common/qaap-cloud-handoff-ui-model.ts` |
+| Transcript banner, read-only composer | `qaap-composer/src/browser/qaap-cloud-handoff-banner.ts`, synced by `syncTranscriptCloudHandoffExtracted` |
+| Conversation menu item, sidebar badge | `qaap-work-hub/src/browser/mobile-projects-cloud-handoff-menu.ts` |
+| "This Mac \| Cloud" chip, new task in the cloud | `qaap-work-hub/src/browser/mobile-projects-cloud-handoff-target-chip.ts`, `runInCloud` in `mobile-projects-background-task-ui.ts` |
+| Notice rows, cloud badge on turns | `qaap-transcript/src/browser/qaap-transcript-cloud-handoff-rows.ts` |
+| Dry-run preview route | `QaapLocalHandoffEndpoint` (`preview`), `QaapCloudHandoffDesktopClient.preview`, `previewQaapHandoffSnapshot` |
+
+### Known limits
+
+- Desktop only: the cloud copy on qaaq.dev has no "this conversation went back to the desktop" banner yet (its turns are
+  refused with `handoff_elsewhere`).
+- The link status is read when a handoff action starts; a link made or revoked elsewhere shows up on the next action.
+- "Remember for this project" lives in this desktop's local storage; there is no UI to forget it yet.
+- No conversation deep link on qaaq.dev: **Open on qaaq.dev** opens the cloud's Work Hub.
+- The rest of [Not handled yet](#not-handled-yet) applies (turn boundaries only, GitHub only, 5 MB per file, no lid-close
+  mirroring).
