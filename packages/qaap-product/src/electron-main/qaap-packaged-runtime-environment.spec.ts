@@ -21,6 +21,7 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
             QAAP_DESKTOP: '1',
             QAAP_SKIP_AUTH: '1',
             QAAP_AGENT_PREVIEW_TOOLS: '1',
+            QAAP_CLOUD_HANDOFF: '1',
             THEIA_DEFAULT_PLUGINS: `local-dir:${pluginsDirectory}`
         });
     });
@@ -34,7 +35,7 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
         const additions = resolveQaapPackagedRuntimeEnvironment({
             isPackaged: true,
             resourcesPath,
-            env: { QAAP_DESKTOP: 'true', QAAP_SKIP_AUTH: '0', QAAP_AGENT_PREVIEW_TOOLS: '0', THEIA_DEFAULT_PLUGINS: 'local-dir:/custom' },
+            env: { QAAP_DESKTOP: 'true', QAAP_SKIP_AUTH: '0', QAAP_AGENT_PREVIEW_TOOLS: '0', QAAP_CLOUD_HANDOFF: '0', THEIA_DEFAULT_PLUGINS: 'local-dir:/custom' },
             directoryExists: () => true
         });
         expect(additions).to.deep.equal({});
@@ -46,5 +47,6 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
         expect(env.QAAP_DESKTOP).to.equal('1');
         expect(env.QAAP_SKIP_AUTH).to.equal('1');
         expect(env.QAAP_AGENT_PREVIEW_TOOLS).to.equal('1');
+        expect(env.QAAP_CLOUD_HANDOFF).to.equal('1');
     });
 });
