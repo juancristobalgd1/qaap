@@ -115,7 +115,7 @@ describe('QaapHandoffLinkEndpoint (desktop link, cloud side)', function (): void
 
     function call(
         handler: (req: Request, res: Response) => void,
-        init: { method?: string; url?: string; headers?: Record<string, string>; body?: unknown; query?: Record<string, string>; params?: Record<string, string> },
+        init: { method?: string; url?: string; headers?: Record<string, string>; body?: unknown; query?: Record<string, string>; params?: Record<string, string>; address?: string },
     ): Recorded {
         const recorded: Recorded = { status: 200, headers: {} };
         const req = {
@@ -126,13 +126,17 @@ describe('QaapHandoffLinkEndpoint (desktop link, cloud side)', function (): void
             body: init.body,
             query: init.query ?? {},
             params: init.params ?? {},
-            socket: { remoteAddress: '203.0.113.7' },
+            socket: { remoteAddress: init.address ?? '203.0.113.7' },
         } as unknown as Request;
         handler.call(endpoint, req, fakeResponse(recorded));
         return recorded;
     }
 
-    const start = (deviceName = 'Laptop'): Recorded => call(endpoint['handleStart'], { method: 'POST', url: '/qaap/api/handoff/link/start', body: { deviceName } });
+    const start = (deviceName = 'Laptop', address?: string): Recorded =>
+        call(endpoint['handleStart'], { method: 'POST', url: '/qaap/api/handoff/link/start', body: { deviceName }, address });
+    const sameOrigin = (sessionId: string): Record<string, string> => ({ ...cookie(sessionId), 'sec-fetch-site': 'same-origin' });
+    const confirm = (code: string, headers: Record<string, string>, address?: string): Recorded =>
+        call(endpoint['handleConfirm'], { method: 'POST', url: '/qaap/handoff/link/confirm', headers, body: { code }, address });
     const poll = (deviceCode: string): Recorded => call(endpoint['handleToken'], { method: 'POST', url: '/qaap/api/handoff/link/token', body: { deviceCode } });
     const decide = (decision: 'approve' | 'deny', code: string, headers: Record<string, string>): Recorded =>
         call((req, res) => endpoint['handleDecision'](req, res, decision), { method: 'POST', url: `/qaap/handoff/link/${decision}`, headers, body: { code } });
@@ -148,13 +152,25 @@ describe('QaapHandoffLinkEndpoint (desktop link, cloud side)', function (): void
 
         expect(poll(body.deviceCode)).to.deep.include({ status: 400, body: { error: 'authorization_pending' } });
 
+        // The link's code is never prefilled nor looked up: the page asks to type the code shown in the app.
         const page = call(endpoint['handlePage'], { url: '/qaap/handoff/link', headers: cookie(aliceSession), query: { code: body.userCode } });
         expect(page.status).to.equal(200);
-        expect(page.html).to.contain('Only approve if you started this on your own computer');
-        // The device name is escaped, never markup.
-        expect(page.html).to.contain('Juan&#39;s &#60;Mac&#62;');
-        expect(page.html).to.not.contain('<Mac>');
+        expect(page.html).to.contain('Enter the code shown in your Qaap app');
+        expect(page.html).to.not.contain(body.userCode);
+        expect(page.html).to.not.contain('Juan');
+        expect(page.html).to.not.contain('action="/qaap/handoff/link/approve"');
         expect(page.headers['content-security-policy']).to.contain("default-src 'none'");
+
+        const confirmed = confirm(body.userCode.toLowerCase(), sameOrigin(aliceSession));
+        expect(confirmed.status).to.equal(200);
+        expect(confirmed.html).to.contain('Only approve if you started this on your own computer');
+        expect(confirmed.html).to.contain(body.userCode);
+        expect(confirmed.html).to.contain('just now');
+        expect(confirmed.html).to.contain('203.0.113.7');
+        expect(confirmed.html).to.not.contain('different network address');
+        // The device name is escaped, never markup.
+        expect(confirmed.html).to.contain('Juan&#39;s &#60;Mac&#62;');
+        expect(confirmed.html).to.not.contain('<Mac>');
 
         const approved = decide('approve', body.userCode, { ...cookie(aliceSession), 'sec-fetch-site': 'same-origin' });
         expect(approved.status).to.equal(200);
@@ -255,6 +271,81 @@ describe('QaapHandoffLinkEndpoint (desktop link, cloud side)', function (): void
             method: 'DELETE', url: `/qaap/api/handoff/devices/${devices[0].id}`, headers: { ...cookie(aliceSession), 'sec-fetch-site': 'same-origin' }, params: { id: devices[0].id },
         }).status).to.equal(204);
         expect(call(endpoint['handleWhoami'], { url: '/qaap/api/handoff/whoami', headers: { authorization: `Bearer ${token}` } }).status).to.equal(401);
+    });
+
+    it('warns prominently when the flow was started from another address than the approving browser', () => {
+        const started = start('Laptop', '198.51.100.9').body as { userCode: string };
+        const confirmed = confirm(started.userCode, sameOrigin(aliceSession), '203.0.113.7');
+        expect(confirmed.html).to.contain('198.51.100.9');
+        expect(confirmed.html).to.contain('class="alarm"');
+        expect(confirmed.html).to.contain('different network address');
+    });
+
+    it('refuses the confirmation step without a session, cross-site, or for an unknown code', () => {
+        const started = start().body as { userCode: string };
+        expect(confirm(started.userCode, { 'sec-fetch-site': 'same-origin' }).status).to.equal(401);
+        expect(confirm(started.userCode, { ...cookie(aliceSession), 'sec-fetch-site': 'cross-site' }).status).to.equal(403);
+        expect(confirm(started.userCode, cookie(aliceSession)).status).to.equal(403);
+        expect(confirm('BBBB-BBBB', sameOrigin(aliceSession)).status).to.equal(404);
+        expect(confirm('nope', sameOrigin(aliceSession)).status).to.equal(400);
+    });
+
+    it('lists linked devices on the page and revokes them with same-origin form posts', () => {
+        const link = (name: string): string => {
+            const started = start(name).body as { userCode: string; deviceCode: string };
+            decide('approve', started.userCode, sameOrigin(aliceSession));
+            return (poll(started.deviceCode).body as { accessToken: string }).accessToken;
+        };
+        const first = link('First Mac');
+        const second = link('Second Mac');
+        const page = call(endpoint['handlePage'], { url: '/qaap/handoff/link', headers: cookie(aliceSession) });
+        expect(page.html).to.contain('First Mac').and.to.contain('Second Mac').and.to.contain('never used');
+        const [device] = store.list('alice').filter(entry => entry.deviceName === 'First Mac');
+        expect(page.html).to.contain(`action="/qaap/handoff/link/devices/${device.id}/revoke"`);
+
+        const revoke = (headers: Record<string, string>, id = device.id): Recorded =>
+            call(endpoint['handlePageRevoke'], { method: 'POST', url: `/qaap/handoff/link/devices/${id}/revoke`, headers, params: { id } });
+        expect(revoke({ ...cookie(aliceSession), origin: 'https://evil.test' }).status).to.equal(403);
+        expect(revoke({ 'sec-fetch-site': 'same-origin' }).status).to.equal(401);
+        expect(call(endpoint['handleWhoami'], { url: '/qaap/api/handoff/whoami', headers: { authorization: `Bearer ${first}` } }).status).to.equal(200);
+        const revoked = revoke(sameOrigin(aliceSession));
+        expect(revoked.status).to.equal(200);
+        expect(revoked.html).to.contain('Device unlinked.');
+        expect(call(endpoint['handleWhoami'], { url: '/qaap/api/handoff/whoami', headers: { authorization: `Bearer ${first}` } }).status).to.equal(401);
+        expect(revoke(sameOrigin(aliceSession)).status).to.equal(404);
+
+        const all = call(endpoint['handlePageRevokeAll'], { method: 'POST', url: '/qaap/handoff/link/devices/revoke-all', headers: sameOrigin(aliceSession) });
+        expect(all.status).to.equal(200);
+        expect(all.html).to.contain('All devices unlinked.');
+        expect(call(endpoint['handleWhoami'], { url: '/qaap/api/handoff/whoami', headers: { authorization: `Bearer ${second}` } }).status).to.equal(401);
+    });
+
+    it('rate-limits code lookups on the page, confirmations and revokes per session', () => {
+        for (let attempt = 0; attempt < 10; attempt++) {
+            expect(call(endpoint['handlePage'], { url: '/qaap/handoff/link', headers: cookie(aliceSession), query: { code: 'BBBB-BBBB' } }).status).to.equal(200);
+        }
+        expect(call(endpoint['handlePage'], { url: '/qaap/handoff/link', headers: cookie(aliceSession), query: { code: 'BBBB-BBBB' } }).status).to.equal(429);
+        // Without a code the page (and its device list) stays reachable.
+        expect(call(endpoint['handlePage'], { url: '/qaap/handoff/link', headers: cookie(aliceSession) }).status).to.equal(200);
+        expect(confirm('BBBB-BBBB', sameOrigin(aliceSession)).status).to.equal(429);
+        expect(call(endpoint['handlePageRevokeAll'], { method: 'POST', url: '/qaap/handoff/link/devices/revoke-all', headers: sameOrigin(aliceSession) }).status).to.equal(429);
+    });
+
+    it('answers 429 when too many codes are pending', () => {
+        Object.assign(store, { start: () => undefined });
+        expect(start().status).to.equal(429);
+        expect(events).to.include('link_start_capacity');
+    });
+
+    it('buckets IPv6 starts per /64', () => {
+        for (let attempt = 0; attempt < 10; attempt++) {
+            expect(start('Laptop', `2001:db8:1:2::${attempt + 1}`).status).to.equal(200);
+        }
+        expect(start('Laptop', '2001:db8:1:2:ffff:ffff:ffff:ffff').status).to.equal(429);
+        expect(start('Laptop', '2001:db8:1:3::1').status).to.equal(200);
+        expect(endpoint['rateLimitKey']('2001:0db8:0001:0002:0000:0000:0000:0001')).to.equal('2001:db8:1:2::/64');
+        expect(endpoint['rateLimitKey']('::1')).to.equal('0:0:0:0::/64');
+        expect(endpoint['rateLimitKey']('203.0.113.7')).to.equal('203.0.113.7');
     });
 
     it('answers 404 for everything while the flag is off, in a tenant backend and in the local desktop app', () => {

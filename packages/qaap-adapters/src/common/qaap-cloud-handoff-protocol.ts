@@ -32,8 +32,13 @@ export const QAAP_HANDOFF_DEVICES_PATH = `${QAAP_HANDOFF_API_PATH}/devices`;
 
 /** Server-rendered page where the signed-in user enters the code shown on the desktop. */
 export const QAAP_HANDOFF_PAGE_PATH = '/qaap/handoff/link';
+/** `POST` (form, session + same origin): the code the user typed → the confirmation step. A URL alone never reaches it. */
+export const QAAP_HANDOFF_CONFIRM_PATH = `${QAAP_HANDOFF_PAGE_PATH}/confirm`;
 export const QAAP_HANDOFF_APPROVE_PATH = `${QAAP_HANDOFF_PAGE_PATH}/approve`;
 export const QAAP_HANDOFF_DENY_PATH = `${QAAP_HANDOFF_PAGE_PATH}/deny`;
+/** `POST …/devices/:id/revoke` and `…/devices/revoke-all` (form, session + same origin): the page's "Linked devices" list. */
+export const QAAP_HANDOFF_PAGE_DEVICES_PATH = `${QAAP_HANDOFF_PAGE_PATH}/devices`;
+export const QAAP_HANDOFF_PAGE_REVOKE_ALL_PATH = `${QAAP_HANDOFF_PAGE_DEVICES_PATH}/revoke-all`;
 
 /** Prefix of every link token, so callers (and secret scanners) can recognise one. Distinct from `qaap_pat_`. */
 export const QAAP_HANDOFF_LINK_TOKEN_PREFIX = 'qaap_lnk_';
@@ -43,6 +48,8 @@ export const QAAP_HANDOFF_LINK_EXPIRES_IN_SECONDS = 600;
 export const QAAP_HANDOFF_LINK_INTERVAL_SECONDS = 5;
 /** Active linked devices per login; approving one more is refused until one is revoked. */
 export const QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN = 10;
+/** Live pending codes across everyone; starting one more answers 429 until some expire or are used. */
+export const QAAP_HANDOFF_MAX_PENDING_LINKS = 1000;
 /** Letters only, no vowels (no words) and none that read alike (no I/O/0/1). */
 export const QAAP_HANDOFF_USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 

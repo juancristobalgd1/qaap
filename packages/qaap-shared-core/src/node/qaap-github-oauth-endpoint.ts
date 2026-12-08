@@ -117,6 +117,7 @@ import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-
 import { readQaapGithubDeviceFlowConfig } from './qaap-github-oauth-config';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 import { sanitizeQaapOAuthReturnTo } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 
 /** Where a sign-in started from the desktop link page returns to (see `handleOAuthStart`). */
 const QAAP_OAUTH_RETURN_TO_COOKIE = 'qaap_oauth_return';
@@ -570,13 +571,28 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             this.redirectOAuthNotConfigured(req, res);
             return;
         }
-        const state = this.sessions.createOAuthState();
         // The desktop link page sends a signed-out user here and asks to come back (only to itself, see
         // `sanitizeQaapOAuthReturnTo`). Kept in a short-lived cookie scoped to the OAuth paths.
         const returnTo = sanitizeQaapOAuthReturnTo(req.query?.return_to);
-        if (returnTo) {
-            res.setHeader('Set-Cookie', `${QAAP_OAUTH_RETURN_TO_COOKIE}=${encodeURIComponent(returnTo)}; ${this.oauthReturnToCookieFlags()}; Max-Age=600`);
+        // The state is bound to this browser by a cookie, and GitHub sends the browser back to the public host: a
+        // sign-in started on another host (an alias, 127.0.0.1 vs localhost) first moves to the public host so the
+        // cookie lands where the callback can read it. `canonical=1` stops a proxy that rewrites Host from looping.
+        const requestHost = typeof req.headers?.host === 'string' ? req.headers.host.toLowerCase() : undefined;
+        if (requestHost && requestHost !== new URL(config.publicUrl).host.toLowerCase() && req.query?.canonical !== '1') {
+            const canonical = new URL(`${config.publicUrl}${QAAP_GITHUB_OAUTH_START_PATH}`);
+            canonical.searchParams.set('canonical', '1');
+            if (returnTo) {
+                canonical.searchParams.set('return_to', returnTo);
+            }
+            res.redirect(302, canonical.toString());
+            return;
         }
+        const state = this.sessions.createOAuthState();
+        const cookies = [QaapOAuthStateBinding.setCookie(state, this.isSecurePublicUrl(config.publicUrl))];
+        if (returnTo) {
+            cookies.push(`${QAAP_OAUTH_RETURN_TO_COOKIE}=${encodeURIComponent(returnTo)}; ${this.oauthReturnToCookieFlags()}; Max-Age=600`);
+        }
+        res.setHeader('Set-Cookie', cookies);
         const authorizeUrl = new URL(GITHUB_AUTHORIZE_URL);
         authorizeUrl.searchParams.set('client_id', config.clientId);
         authorizeUrl.searchParams.set('redirect_uri', config.callbackUrl);
@@ -606,6 +622,15 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             this.redirectAfterOAuth(res, config.publicUrl, false, 'missing_code');
             return;
         }
+        const secure = this.isSecurePublicUrl(config.publicUrl);
+        if (!QaapOAuthStateBinding.matches(req.headers?.cookie, state, secure)) {
+            // Login CSRF: a callback URL with someone else's code and state, opened in this browser. The state is left
+            // alone (the browser that owns it can still finish), and the user sees the ordinary "try again".
+            console.error('[qaap-oauth] OAuth state is not bound to this browser (missing or mismatched state cookie).');
+            this.auth?.logSecurityEvent('oauth_state_unbound', { hasStateCookie: !!req.headers?.cookie?.includes(QaapOAuthStateBinding.cookieName(secure)) });
+            this.redirectAfterOAuth(res, config.publicUrl, false, 'state_lost');
+            return;
+        }
         if (!this.sessions.consumeOAuthState(state)) {
             // The browser can deliver the same callback twice (a service-worker navigation preload
             // plus the real navigation). The first request consumed the state; answer the
@@ -614,6 +639,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             const duplicateSessionId = duplicate ? await duplicate : undefined;
             if (duplicateSessionId) {
                 this.setSessionCookie(res, duplicateSessionId);
+                this.appendSetCookie(res, QaapOAuthStateBinding.clearCookie(secure));
                 this.redirectAfterOAuth(res, config.publicUrl, true);
                 return;
             }
@@ -639,9 +665,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const sessionId = await signIn;
         if (sessionId) {
             this.setSessionCookie(res, sessionId);
+            this.appendSetCookie(res, QaapOAuthStateBinding.clearCookie(secure));
             const returnTo = this.readOAuthReturnTo(req);
             if (returnTo) {
-                res.append('Set-Cookie', `${QAAP_OAUTH_RETURN_TO_COOKIE}=; ${this.oauthReturnToCookieFlags()}; Max-Age=0`);
+                this.appendSetCookie(res, `${QAAP_OAUTH_RETURN_TO_COOKIE}=; ${this.oauthReturnToCookieFlags()}; Max-Age=0`);
                 res.redirect(302, `${config.publicUrl}${returnTo}`);
                 return;
             }
@@ -2956,6 +2983,17 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         // Theia restores the most recent workspace when there is no hash. Use
         // the explicit empty-window hash to avoid reopening a stale workspace.
         res.redirect(302, `${target.toString()}#${THEIA_EMPTY_WINDOW_HASH}`);
+    }
+
+    protected isSecurePublicUrl(publicUrl: string): boolean {
+        return publicUrl.startsWith('https://');
+    }
+
+    /** Adds a cookie next to the session cookie `setSessionCookie` already set (Express `append`; best effort elsewhere). */
+    protected appendSetCookie(res: Response, cookie: string): void {
+        if (typeof res.append === 'function') {
+            res.append('Set-Cookie', cookie);
+        }
     }
 
     protected oauthReturnToCookieFlags(): string {

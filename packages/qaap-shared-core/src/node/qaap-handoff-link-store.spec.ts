@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { Request } from '@theia/core/shared/express';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN, QAAP_HANDOFF_MAX_PENDING_LINKS } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapApiTokenStore } from './qaap-api-token-store';
 import { QaapGithubAuthGuard } from './qaap-github-auth-guard';
 import { QaapGithubSessionStore } from './qaap-github-session-store';
@@ -54,9 +54,15 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
         .map(file => fs.readFileSync(path.join(authStoreDir, file)).toString('latin1'))
         .join('');
 
+    const begin = (deviceName: unknown, now = T0, startedFrom?: string): NonNullable<ReturnType<QaapHandoffLinkStore['start']>> => {
+        const started = store.start(deviceName, now, startedFrom);
+        expect(started, 'pending cap reached').to.not.equal(undefined);
+        return started!;
+    };
+
     /** Approves a fresh link for `login` and returns the issued token. */
     const link = (login: string, deviceName = 'Laptop', now = T0): string => {
-        const started = store.start(deviceName, now);
+        const started = begin(deviceName, now);
         expect(store.approve(started.userCode, login, now + 1000)).to.equal('ok');
         const outcome = store.poll(started.deviceCode, now + 2000);
         expect(outcome.kind).to.equal('token');
@@ -64,7 +70,7 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
     };
 
     it('issues a 32-byte device code and an unambiguous XXXX-XXXX user code, storing neither the code nor the token', () => {
-        const started = store.start('  My\u0007 Mac\n ', T0);
+        const started = begin('  My\u0007 Mac\n ', T0);
         expect(Buffer.from(started.deviceCode, 'base64url')).to.have.length(32);
         expect(started.userCode).to.match(/^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
         expect(started).to.include({ expiresIn: 600, interval: 5 });
@@ -82,7 +88,7 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
     });
 
     it('answers authorization_pending, then slow_down when polled faster than the interval, which grows by 5 s', () => {
-        const started = store.start('Laptop', T0);
+        const started = begin('Laptop', T0);
         expect(store.poll(started.deviceCode, T0)).to.deep.equal({ kind: 'error', error: 'authorization_pending' });
         expect(store.poll(started.deviceCode, T0 + 4000)).to.deep.equal({ kind: 'error', error: 'slow_down' });
         // The interval is now 10 s from the last poll: 9 s later is still too fast.
@@ -91,7 +97,7 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
     });
 
     it('issues the token exactly once: the device code is consumed', () => {
-        const started = store.start('Laptop', T0);
+        const started = begin('Laptop', T0);
         store.approve(started.userCode, 'alice', T0 + 1000);
         const first = store.poll(started.deviceCode, T0 + 2000);
         expect(first.kind).to.equal('token');
@@ -101,7 +107,7 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
     });
 
     it('expires a pending code after 10 minutes, for polling and for approval', () => {
-        const started = store.start('Laptop', T0);
+        const started = begin('Laptop', T0);
         const late = T0 + 600_000;
         expect(store.approve(started.userCode, 'alice', late)).to.equal('not-found');
         expect(store.poll(started.deviceCode, late)).to.deep.equal({ kind: 'error', error: 'expired_token' });
@@ -110,13 +116,13 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
     });
 
     it('denies: access_denied once, then the code is gone; a decided code cannot be decided again', () => {
-        const started = store.start('Laptop', T0);
+        const started = begin('Laptop', T0);
         expect(store.deny(started.userCode, 'alice', T0 + 1000)).to.equal('ok');
         expect(store.approve(started.userCode, 'mallory', T0 + 1500)).to.equal('already-decided');
         expect(store.poll(started.deviceCode, T0 + 2000)).to.deep.equal({ kind: 'error', error: 'access_denied' });
         expect(store.poll(started.deviceCode, T0 + 10_000)).to.deep.equal({ kind: 'error', error: 'expired_token' });
 
-        const other = store.start('Laptop', T0);
+        const other = begin('Laptop', T0);
         expect(store.approve(other.userCode, 'alice', T0 + 1000)).to.equal('ok');
         expect(store.deny(other.userCode, 'alice', T0 + 1000)).to.equal('already-decided');
         expect(store.approve('BBBB-BBBB', 'alice', T0)).to.equal('not-found');
@@ -128,14 +134,14 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
             link('alice', `Device ${index}`);
         }
         expect(store.countActive('ALICE')).to.equal(QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN);
-        const extra = store.start('One too many', T0);
+        const extra = begin('One too many', T0);
         expect(store.approve(extra.userCode, 'alice', T0 + 1000)).to.equal('device-limit');
         // Another user is not affected.
         expect(store.approve(extra.userCode, 'bob', T0 + 1000)).to.equal('ok');
     });
 
     it('re-checks the cap when the token is issued (links approved in parallel)', () => {
-        const pending = Array.from({ length: QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN + 1 }, (_, index) => store.start(`Device ${index}`, T0));
+        const pending = Array.from({ length: QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN + 1 }, (_, index) => begin(`Device ${index}`, T0));
         for (const started of pending) {
             expect(store.approve(started.userCode, 'alice', T0 + 1000)).to.equal('ok');
         }
@@ -167,6 +173,51 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
         expect(store.revokeToken(token)?.login).to.equal('alice');
         expect(store.resolveToken(token)).to.equal(undefined);
         expect(store.revokeToken(token)).to.equal(undefined);
+    });
+
+    it('keeps the start address and finds pending links by code', () => {
+        const started = begin('Laptop', T0, '198.51.100.4');
+        expect(store.findPending(started.userCode, T0)).to.include({ startedFrom: '198.51.100.4', createdAt: T0, status: 'pending' });
+        expect(store.findPending('BBBB-BBBB', T0)).to.equal(undefined);
+    });
+
+    it('caps live pending codes; expired ones free their slot', () => {
+        for (let index = 0; index < QAAP_HANDOFF_MAX_PENDING_LINKS; index++) {
+            begin(`Device ${index}`, T0);
+        }
+        expect(store.start('one too many', T0 + 1000)).to.equal(undefined);
+        // After expiry the sweep frees every slot.
+        expect(store.start('later', T0 + 600_000)).to.not.equal(undefined);
+    });
+
+    it('stops resolving a link token whose login left the beta allowlist, and resolves it again when re-admitted', () => {
+        const token = link('alice');
+        const saved = process.env.QAAP_BETA_ALLOWED_LOGINS;
+        try {
+            process.env.QAAP_BETA_ALLOWED_LOGINS = 'bob';
+            expect(store.resolveToken(token)).to.equal(undefined);
+            process.env.QAAP_BETA_ALLOWED_LOGINS = 'bob,alice';
+            expect(store.resolveToken(token)?.login).to.equal('alice');
+        } finally {
+            if (saved === undefined) {
+                delete process.env.QAAP_BETA_ALLOWED_LOGINS;
+            } else {
+                process.env.QAAP_BETA_ALLOWED_LOGINS = saved;
+            }
+        }
+    });
+
+    it('revokes every link of a login at once, and only that login', () => {
+        const first = link('alice', 'One');
+        const second = link('Alice', 'Two');
+        const bobs = link('bob', 'Bob');
+        expect(store.list('alice')).to.have.length(2);
+        expect(store.revokeAllForLogin('ALICE')).to.equal(2);
+        expect(store.resolveToken(first)).to.equal(undefined);
+        expect(store.resolveToken(second)).to.equal(undefined);
+        expect(store.resolveToken(bobs)?.login).to.equal('bob');
+        expect(store.countActive('alice')).to.equal(0);
+        expect(store.revokeAllForLogin('alice')).to.equal(0);
     });
 
     describe('auth scope of link tokens', () => {

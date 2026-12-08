@@ -9,7 +9,8 @@
 
 **Pendiente**
 - Prueba manual extremo a extremo (nube local o staging con `QAAP_CLOUD_HANDOFF=1` + Electron con `QAAP_CLOUD_HANDOFF=1 QAAP_CLOUD_URL=…`); no se lanzó Electron ni `build:browser`.
-- Sin UI web para la lista de dispositivos (solo la API `GET/DELETE /qaap/api/handoff/devices`).
+- Revisión de seguridad aplicada (segundo commit): el código del enlace ya no se prellena (hay que teclearlo), la confirmación muestra antigüedad e IP de origen, lista «Linked devices» con Revoke en `/qaap/handoff/link`, tope de 1000 códigos pendientes, índices por clave, `state` de OAuth ligado al navegador con cookie (`__Host-qaap_oauth`).
+- No existe «cerrar sesión en todas partes» ni borrado de cuenta: cuando existan, deben llamar a `QaapHandoffLinkStore.revokeAllForLogin(login)`.
 - Pasos siguientes: snapshot/bundle de conversación, import/export con lease, «Move to cloud / Bring back», espejo al cerrar la tapa.
 
 ## 2026-12-07 — Plan de fluidez del flujo de trabajo (antes de los plugins)

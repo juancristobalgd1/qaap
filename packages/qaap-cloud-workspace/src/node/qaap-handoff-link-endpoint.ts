@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import type * as http from 'http';
+import * as net from 'net';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import type { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
@@ -15,13 +16,16 @@ import { QAAP_GITHUB_OAUTH_START_PATH } from '@theia/qaap-adapters/lib/common/qa
 import {
     QAAP_HANDOFF_API_PATH,
     QAAP_HANDOFF_APPROVE_PATH,
+    QAAP_HANDOFF_CONFIRM_PATH,
     QAAP_HANDOFF_DENY_PATH,
     QAAP_HANDOFF_DEVICES_PATH,
     QAAP_HANDOFF_LINK_PATH,
     QAAP_HANDOFF_LINK_START_PATH,
     QAAP_HANDOFF_LINK_TOKEN_PATH,
     QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN,
+    QAAP_HANDOFF_PAGE_DEVICES_PATH,
     QAAP_HANDOFF_PAGE_PATH,
+    QAAP_HANDOFF_PAGE_REVOKE_ALL_PATH,
     QAAP_HANDOFF_WHOAMI_PATH,
     isQaapCloudHandoffEnabled,
     normalizeQaapHandoffUserCode,
@@ -29,6 +33,7 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapFrameCheckRateLimiter } from '@theia/qaap-shared-core/lib/node/qaap-frame-check-guard';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
+import type { QaapGithubStoredSession } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
 import { resolveQaapPublicOrigin } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-config';
 import { QaapHandoffLinkPage, type QaapHandoffLinkPageView } from '@theia/qaap-shared-core/lib/node/qaap-handoff-link-page';
 import { QaapHandoffLinkStore } from '@theia/qaap-shared-core/lib/node/qaap-handoff-link-store';
@@ -41,8 +46,10 @@ const DEVICE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
  *
  * - `POST /qaap/api/handoff/link/start` and `/link/token`: unauthenticated, called by the desktop (start limited to
  *   10/min per client address; token polling limited per device code by its interval, in the store).
- * - `GET /qaap/handoff/link`: the page where the signed-in user types the code; a signed-out visitor goes through the
- *   GitHub sign-in and comes back. `POST …/approve` and `…/deny` bind the code to the session's login.
+ * - `GET /qaap/handoff/link`: the page where the signed-in user types the code (never prefilled from the link) and
+ *   manages linked devices; a signed-out visitor goes through the GitHub sign-in and comes back. `POST …/confirm` shows
+ *   the confirmation step (age and start address of the flow); `POST …/approve` and `…/deny` bind the code to the
+ *   session's login; `POST …/devices/:id/revoke` and `…/devices/revoke-all` unlink. All behind the decision limiter.
  * - `GET /qaap/api/handoff/whoami` and `DELETE /qaap/api/handoff/link`: the desktop's link token only.
  * - `GET /qaap/api/handoff/devices` and `DELETE …/devices/:id`: the owner's browser session only.
  *
@@ -64,9 +71,9 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
     @inject(QaapSecurityLogRateLimiter)
     protected readonly clients: QaapSecurityLogRateLimiter;
 
-    /** 10 starts per minute per client address. */
+    /** 10 starts per minute per client address (IPv6: per /64). */
     protected readonly startLimiter = new QaapFrameCheckRateLimiter(10, 10 / 60, 10_000);
-    /** 10 approve/deny attempts per minute per browser session. */
+    /** 10 page actions (code lookup, confirm, approve/deny, revoke) per minute per browser session. */
     protected readonly decisionLimiter = new QaapFrameCheckRateLimiter(10, 10 / 60, 10_000);
 
     configure(app: Application): void {
@@ -86,8 +93,11 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         app.get(QAAP_HANDOFF_DEVICES_PATH, (req, res) => this.handleListDevices(req, res));
         app.delete(`${QAAP_HANDOFF_DEVICES_PATH}/:id`, (req, res) => this.handleRevokeDevice(req, res));
         app.get(QAAP_HANDOFF_PAGE_PATH, (req, res) => this.handlePage(req, res));
+        app.post(QAAP_HANDOFF_CONFIRM_PATH, (req, res) => this.handleConfirm(req, res));
         app.post(QAAP_HANDOFF_APPROVE_PATH, (req, res) => this.handleDecision(req, res, 'approve'));
         app.post(QAAP_HANDOFF_DENY_PATH, (req, res) => this.handleDecision(req, res, 'deny'));
+        app.post(QAAP_HANDOFF_PAGE_REVOKE_ALL_PATH, (req, res) => this.handlePageRevokeAll(req, res));
+        app.post(`${QAAP_HANDOFF_PAGE_DEVICES_PATH}/:id/revoke`, (req, res) => this.handlePageRevoke(req, res));
     }
 
     protected isServed(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -98,12 +108,18 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
     }
 
     protected handleStart(req: Request, res: Response): void {
-        if (!this.startLimiter.tryTake(this.clients.clientKey(req as unknown as http.IncomingMessage))) {
+        const client = this.clientAddress(req);
+        if (!this.startLimiter.tryTake(this.rateLimitKey(client))) {
             res.set('Retry-After', '6').status(429).json({ error: 'slow_down' });
             return;
         }
         const body = (req.body ?? {}) as { deviceName?: unknown };
-        const started = this.store.start(body.deviceName);
+        const started = this.store.start(body.deviceName, Date.now(), client);
+        if (!started) {
+            this.auth.logSecurityEvent('link_start_capacity', { client });
+            res.set('Retry-After', '60').status(429).json({ error: 'slow_down' });
+            return;
+        }
         const verificationUri = `${resolveQaapPublicOrigin(req)}${QAAP_HANDOFF_PAGE_PATH}`;
         const response: QaapHandoffLinkStartResponse = {
             deviceCode: started.deviceCode,
@@ -113,7 +129,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             expiresIn: started.expiresIn,
             interval: started.interval,
         };
-        this.auth.logSecurityEvent('link_started', { linkId: started.id, client: this.clients.clientKey(req as unknown as http.IncomingMessage) });
+        this.auth.logSecurityEvent('link_started', { linkId: started.id, client });
         res.set('Cache-Control', 'no-store').json(response);
     }
 
@@ -172,42 +188,49 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
     }
 
     protected handlePage(req: Request, res: Response): void {
-        const login = this.auth.resolveGithubSession(req)?.stored.user.login;
+        const session = this.auth.resolveGithubSession(req);
         const rawCode = typeof req.query.code === 'string' ? req.query.code : undefined;
         const code = normalizeQaapHandoffUserCode(rawCode);
-        if (!login) {
+        if (!session) {
             const returnTo = code ? `${QAAP_HANDOFF_PAGE_PATH}?code=${code}` : QAAP_HANDOFF_PAGE_PATH;
             res.set('Cache-Control', 'no-store').redirect(302, `${QAAP_GITHUB_OAUTH_START_PATH}?return_to=${encodeURIComponent(returnTo)}`);
             return;
         }
+        // The code in the link is never looked up nor prefilled (device-code phishing): it only turns on a hint to type
+        // the code shown in the app. Still counted, so the page cannot be used to probe codes quickly.
+        if (rawCode !== undefined && !this.decisionLimiter.tryTake(session.sessionId)) {
+            this.sendTooMany(res);
+            return;
+        }
+        this.sendEnterCode(res, 200, session.stored.user.login, { codeHinted: rawCode !== undefined });
+    }
+
+    /** The code the user typed → the confirmation step, with the age and start address of the flow. */
+    protected handleConfirm(req: Request, res: Response): void {
+        const session = this.requirePageSession(req, res, 'confirm');
+        if (!session) {
+            return;
+        }
+        const login = session.stored.user.login;
+        const code = normalizeQaapHandoffUserCode((req.body as { code?: unknown } | undefined)?.code);
         if (!code) {
-            this.sendPage(res, 200, {
-                kind: 'enter-code', login, code: rawCode?.slice(0, 9),
-                error: rawCode ? 'That code is not valid. Check it in the desktop app and try again.' : undefined,
-            });
+            this.sendEnterCode(res, 400, login, { error: 'That code is not valid. Check it in the desktop app and try again.' });
             return;
         }
         const pending = this.store.findPending(code);
         if (!pending || pending.status !== 'pending') {
-            this.sendPage(res, 404, { kind: 'enter-code', login, code, error: 'That code has expired or was already used. Start again from the desktop app.' });
+            this.sendEnterCode(res, 404, login, { error: 'That code has expired or was already used. Start again from the desktop app.' });
             return;
         }
-        this.sendPage(res, 200, { kind: 'confirm', login, code, deviceName: pending.deviceName });
+        this.sendPage(res, 200, {
+            kind: 'confirm', login, code, deviceName: pending.deviceName, startedAt: pending.createdAt, now: Date.now(),
+            startedFrom: pending.startedFrom, approverAddress: this.clientAddress(req),
+        });
     }
 
     protected handleDecision(req: Request, res: Response, decision: 'approve' | 'deny'): void {
-        const session = this.auth.resolveGithubSession(req);
+        const session = this.requirePageSession(req, res, decision);
         if (!session) {
-            this.sendPage(res, 401, { kind: 'result', tone: 'warn', title: 'Sign in first', detail: 'Open the link from the desktop app again and sign in to Qaaq.' });
-            return;
-        }
-        if (!this.isSameOriginRequest(req)) {
-            this.auth.logSecurityEvent('link_cross_site_refused', { userLogin: session.stored.user.login, decision });
-            this.sendPage(res, 403, { kind: 'result', tone: 'warn', title: 'Request refused', detail: 'This request did not come from the Qaaq link page.' });
-            return;
-        }
-        if (!this.decisionLimiter.tryTake(session.sessionId)) {
-            this.sendPage(res, 429, { kind: 'result', tone: 'warn', title: 'Too many attempts', detail: 'Wait a minute and try again.' });
             return;
         }
         const login = session.stored.user.login;
@@ -215,7 +238,9 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         const pending = code ? this.store.findPending(code) : undefined;
         const result = code ? (decision === 'approve' ? this.store.approve(code, login) : this.store.deny(code, login)) : 'not-found';
         if (result === 'ok') {
-            this.auth.logSecurityEvent(decision === 'approve' ? 'link_approved' : 'link_denied', { userLogin: login, linkId: pending?.id, deviceName: pending?.deviceName });
+            this.auth.logSecurityEvent(decision === 'approve' ? 'link_approved' : 'link_denied', {
+                userLogin: login, linkId: pending?.id, deviceName: pending?.deviceName, startedFrom: pending?.startedFrom, approvedFrom: this.clientAddress(req),
+            });
             this.sendPage(res, 200, decision === 'approve'
                 ? { kind: 'result', tone: 'ok', title: 'Desktop linked', detail: 'Return to the Qaap desktop app; it finishes linking in a few seconds. You can close this tab.' }
                 : { kind: 'result', tone: 'warn', title: 'Link denied', detail: 'The desktop app was not linked. You can close this tab.' });
@@ -232,6 +257,83 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             kind: 'result', tone: 'warn', title: 'Code not valid',
             detail: 'That code has expired or was already used. Start again from the desktop app.',
         });
+    }
+
+    protected handlePageRevoke(req: Request, res: Response): void {
+        const session = this.requirePageSession(req, res, 'revoke');
+        if (!session) {
+            return;
+        }
+        const login = session.stored.user.login;
+        const id = req.params.id;
+        if (!DEVICE_ID_PATTERN.test(id ?? '') || !this.store.revoke(login, id)) {
+            this.sendEnterCode(res, 404, login, { notice: { tone: 'warn', text: 'That device was already unlinked.' } });
+            return;
+        }
+        this.auth.logSecurityEvent('link_revoked', { userLogin: login, deviceId: id, by: 'session' });
+        this.sendEnterCode(res, 200, login, { notice: { tone: 'ok', text: 'Device unlinked.' } });
+    }
+
+    protected handlePageRevokeAll(req: Request, res: Response): void {
+        const session = this.requirePageSession(req, res, 'revoke-all');
+        if (!session) {
+            return;
+        }
+        const login = session.stored.user.login;
+        const count = this.store.revokeAllForLogin(login);
+        if (count > 0) {
+            this.auth.logSecurityEvent('link_revoked', { userLogin: login, count, by: 'session', reason: 'revoke_all' });
+        }
+        this.sendEnterCode(res, 200, login, { notice: { tone: 'ok', text: count ? 'All devices unlinked.' : 'No device was linked.' } });
+    }
+
+    /**
+     * Session, same-origin and rate-limit bar of every form post of the page. Sends the refusal page itself and returns
+     * `undefined` when the request may not proceed.
+     */
+    protected requirePageSession(req: Request, res: Response, action: string): { readonly stored: QaapGithubStoredSession; readonly sessionId: string } | undefined {
+        const session = this.auth.resolveGithubSession(req);
+        if (!session) {
+            this.sendPage(res, 401, { kind: 'result', tone: 'warn', title: 'Sign in first', detail: 'Open the link from the desktop app again and sign in to Qaaq.' });
+            return undefined;
+        }
+        if (!this.isSameOriginRequest(req)) {
+            this.auth.logSecurityEvent('link_cross_site_refused', { userLogin: session.stored.user.login, action });
+            this.sendPage(res, 403, { kind: 'result', tone: 'warn', title: 'Request refused', detail: 'This request did not come from the Qaaq link page.' });
+            return undefined;
+        }
+        if (!this.decisionLimiter.tryTake(session.sessionId)) {
+            this.sendTooMany(res);
+            return undefined;
+        }
+        return session;
+    }
+
+    protected sendEnterCode(res: Response, status: number, login: string,
+        extra: { readonly codeHinted?: boolean; readonly error?: string; readonly notice?: { readonly text: string; readonly tone: 'ok' | 'warn' } }): void {
+        this.sendPage(res, status, { kind: 'enter-code', login, devices: this.store.list(login), now: Date.now(), ...extra });
+    }
+
+    protected sendTooMany(res: Response): void {
+        res.setHeader('Retry-After', '60');
+        this.sendPage(res, 429, { kind: 'result', tone: 'warn', title: 'Too many attempts', detail: 'Wait a minute and try again.' });
+    }
+
+    protected clientAddress(req: Request): string {
+        return this.clients.clientKey(req as unknown as http.IncomingMessage);
+    }
+
+    /** The bucket of a client address: the address itself, or its /64 for IPv6 (one host usually owns a whole /64). */
+    protected rateLimitKey(address: string): string {
+        if (net.isIP(address) !== 6) {
+            return address;
+        }
+        const [head, tail = ''] = address.split('::', 2);
+        const headParts = head ? head.split(':') : [];
+        const tailParts = tail ? tail.split(':') : [];
+        const missing = Math.max(0, 8 - headParts.length - tailParts.length);
+        const groups = address.includes('::') ? [...headParts, ...Array(missing).fill('0'), ...tailParts] : headParts;
+        return `${groups.slice(0, 4).map(group => (group || '0').toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
     }
 
     /**

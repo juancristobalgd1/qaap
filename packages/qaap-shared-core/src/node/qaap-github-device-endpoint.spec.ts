@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
+import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import { QaapGithubDeviceFlows } from './qaap-github-device-flow';
 
 /** Minimal Express-like response that records what the handler sent. */
@@ -269,7 +270,8 @@ describe('QaapGithubOauthEndpoint desktop device flow and sign-in', () => {
         }) as typeof fetch;
         const endpoint = createEndpoint() as unknown as { handleOAuthCallback(req: unknown, res: unknown): Promise<void> };
         const res = fakeResponse();
-        await endpoint.handleOAuthCallback({ query: { code: 'abc', state: 'state-1' }, headers: {} }, res);
+        // http public URL: the binding cookie is the path-scoped one.
+        await endpoint.handleOAuthCallback({ query: { code: 'abc', state: 'state-1' }, headers: { cookie: QaapOAuthStateBinding.setCookie('state-1', false).split(';')[0] } }, res);
         expect(stored.get('sid-1')?.accessToken).to.equal('gho_WEB');
         expect(res.headers['Set-Cookie']).to.match(/HttpOnly/);
         expect(res.redirectedTo).to.include('qaap_oauth=github');
