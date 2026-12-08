@@ -166,6 +166,19 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
         await expectCode(service.exportConversation(BOB, 'conv-123', { clientRequestId: 'export-0003', epoch: 2, haveSha }), 'not_found');
     });
 
+    it('keeps the lease in the cloud when the cloud work is too large to come back (return_too_large)', async () => {
+        const { header, bundle } = await importHeader(sampleConversation(repos.local));
+        await service.importConversation(ALICE, header, bundle);
+        const wt = cloudStore.get('conv-123')!.cwd;
+        // A cloud turn commits a file over the 5 MB per-file cap that compresses to almost nothing.
+        writeFile(wt, 'assets/big.bin', 'a'.repeat(6 * 1024 * 1024));
+        git(wt, 'add', 'assets/big.bin');
+        git(wt, '-c', 'user.name=Spec', '-c', 'user.email=spec@example.com', 'commit', '-q', '-m', 'large file');
+        await expectCode(service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0001', epoch: 1, haveSha: header.manifest.snapshotSha }), 'return_too_large');
+        expect(cloudStore.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1 });
+        expect(() => assertQaapConversationWritableHere(cloudStore.get('conv-123')!, 'cloud')).to.not.throw();
+    });
+
     it('selects returned handoffs for the sweep only after the retention, once', () => {
         const day = 24 * 60 * 60 * 1000;
         const now = 100 * day;

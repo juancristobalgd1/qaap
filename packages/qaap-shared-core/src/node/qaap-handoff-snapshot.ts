@@ -630,15 +630,22 @@ async function materializeSnapshot(git: QaapHandoffGit, worktreePath: string, sn
 
 /** Snapshot C of the cloud worktree and bundle `C --not haveSha` (kept under `refs/qaap/handoff/<id>/return`). */
 export async function createQaapReturnBundle(git: QaapHandoffGit, worktree: string, conversationId: string, haveSha: string,
-    options: QaapHandoffSnapshotOptions & { readonly maxBundleBytes?: number } = {}): Promise<{ readonly manifest: QaapHandoffReturnManifest; readonly bundle: Buffer }> {
+    options: QaapHandoffSnapshotOptions & { readonly maxBundleBytes?: number; readonly maxInflatedBytes?: number } = {}
+): Promise<{ readonly manifest: QaapHandoffReturnManifest; readonly bundle: Buffer }> {
     assertSha(haveSha, 'snapshot commit');
     if (await gitTry(git, worktree, ['cat-file', '-e', `${haveSha}^{commit}`]) === undefined) {
         throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theCloudDoesNotHave', 'The cloud does not have the snapshot the desktop holds.'));
     }
     const returnRef = qaapHandoffRef(conversationId, 'return');
     const snapshot = await createQaapHandoffSnapshotCommit(git, worktree, options);
-    await gitOk(git, worktree, ['update-ref', returnRef, snapshot.snapshotSha]);
-    const bundle = await writeQaapHandoffBundle(git, worktree, returnRef, haveSha, options.maxBundleBytes);
+    // The desktop runs the same checks on what this bundle brings and would refuse it after the lease was handed back:
+    // refuse here instead, before the export commits the lease transition, so the work stays in the cloud to be fixed.
+    const bundle = await asReturnTooLarge(async () => {
+        assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, worktree, snapshot.snapshotSha, haveSha),
+            options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES, options.maxInflatedBytes ?? QAAP_HANDOFF_MAX_INFLATED_BYTES);
+        await gitOk(git, worktree, ['update-ref', returnRef, snapshot.snapshotSha]);
+        return writeQaapHandoffBundle(git, worktree, returnRef, haveSha, options.maxBundleBytes);
+    });
     return {
         bundle,
         manifest: {
@@ -651,6 +658,23 @@ export async function createQaapReturnBundle(git: QaapHandoffGit, worktree: stri
             bytes: bundle.length,
         },
     };
+}
+
+/**
+ * Size refusals while building the return bundle become `return_too_large`: the cloud's own commits brought the
+ * oversized files, so the user fixes them in the cloud (the lease stays there), not on the desktop.
+ */
+async function asReturnTooLarge<T>(job: () => Promise<T>): Promise<T> {
+    try {
+        return await job();
+    } catch (error) {
+        if (error instanceof QaapHandoffError && error.code === 'bundle_too_large') {
+            throw new QaapHandoffError('return_too_large', nls.localize('theia/qaap/handoff/returnTooLarge',
+                'The work in the cloud cannot come back to this computer ({0}). Remove those files from the cloud commits, then bring the conversation back.',
+                error.message));
+        }
+        throw error;
+    }
 }
 
 export function parseQaapHandoffReturnManifest(raw: unknown): QaapHandoffReturnManifest {

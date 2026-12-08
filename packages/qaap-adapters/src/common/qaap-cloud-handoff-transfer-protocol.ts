@@ -265,7 +265,9 @@ export type QaapHandoffErrorCode =
     | 'bad_request'
     | 'not_linked'
     | 'cloud_unreachable'
-    | 'conflict';
+    | 'conflict'
+    /** The cloud's work cannot travel back (a committed file above the per-file cap, or too much in total); the lease stays in the cloud. */
+    | 'return_too_large';
 
 export interface QaapHandoffErrorResponse {
     readonly error: QaapHandoffErrorCode;
