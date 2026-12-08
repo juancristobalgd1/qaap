@@ -282,6 +282,57 @@ describe('QaapGithubOauthEndpoint plan repo limit', () => {
     });
 });
 
+describe('QaapGithubOauthEndpoint active repository count', () => {
+    let reposRoot: string;
+
+    const makeRepo = (...segments: string[]): void => {
+        const gitDir = path.join(reposRoot, 'users', 'alice', ...segments, '.git');
+        fs.mkdirSync(path.join(gitDir, 'objects'), { recursive: true });
+        fs.mkdirSync(path.join(gitDir, 'refs'), { recursive: true });
+        fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/main\n');
+    };
+
+    beforeEach(() => {
+        reposRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-active-repos-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(reposRoot, { recursive: true, force: true });
+    });
+
+    it('counts GitHub clones but never local projects toward the plan limit', async () => {
+        makeRepo('acme', 'web');
+        makeRepo('octocat', 'hello');
+        makeRepo('local', 'notes');
+        makeRepo('local', 'scratch');
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, { reposRoot });
+        const count = await (endpoint as unknown as { countActiveRepos(login: string): Promise<number> }).countActiveRepos('alice');
+        expect(count).to.equal(2);
+    });
+
+    it('lets a user whose plan is full of local projects still create a GitHub repository', async () => {
+        makeRepo('local', 'notes');
+        makeRepo('local', 'scratch');
+        makeRepo('local', 'third');
+        const seen: number[] = [];
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            reposRoot,
+            billingQuota: {
+                assertCanAddActiveRepo: async (_login: string, active: number) => {
+                    seen.push(active);
+                    if (active >= 3) {
+                        throw new QaapPlanRepoLimitError('starter', 3);
+                    }
+                },
+            },
+        });
+        await (endpoint as unknown as { assertBillingAllowsNewRepo(login: string): Promise<void> }).assertBillingAllowsNewRepo('alice');
+        expect(seen).to.deep.equal([0]);
+    });
+});
+
 describe('QaapGithubOauthEndpoint plan storage limit', () => {
 
     it('returns 403 plan_limit with reason storage_limit, like the repo cap', () => {

@@ -101,6 +101,7 @@ import { canSignalProcessGroup, isSelfOrUnsafeSignalTarget } from './qaap-dev-pr
 import {
     QaapGitProgressParser,
     describeRepositoryImportFailure,
+    redactGitCredentials,
     summarizeGitFailure,
     type QaapWorkspaceProgressReporter,
 } from './qaap-git-clone-progress';
@@ -110,7 +111,7 @@ import {
     type QaapGithubWorkspaceJobContext,
 } from './qaap-github-workspace-jobs';
 import { qaapGitReadEnv } from './qaap-child-process-env';
-import { localProjectOwnerLogin, resolveLocalProjectWorkspacePath } from './qaap-local-project-path';
+import { localProjectOwnerLogin, QAAP_LOCAL_PROJECTS_SEGMENT, resolveLocalProjectWorkspacePath } from './qaap-local-project-path';
 import { QaapWorkspaceDirectoryAccess } from './qaap-workspace-directory-access';
 import { QaapAsyncRoute } from './qaap-async-route';
 import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-device-flow';
@@ -1894,6 +1895,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(400).json({ error: 'Invalid repository name' });
             return;
         }
+        const startedAt = Date.now();
+        const outcome = (result: string, detail?: string): void => console.info(
+            `[qaap-oauth] create-repo ${result}: ${name} (${Date.now() - startedAt} ms)${detail ? `: ${detail.slice(0, 300)}` : ''}`);
         try {
             await this.assertBillingAllowsNewRepo(auth.userLogin);
             const repository = await createGithubRepository(stored.accessToken, {
@@ -1906,10 +1910,12 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 workspacePath = await this.ensureRepositoryWorkspace(repository, stored.accessToken, auth.userLogin, signal);
             } catch (err) {
                 if (this.respondBillingQuotaError(err, res)) {
+                    outcome('refused-quota', 'created on GitHub, clone refused by the plan');
                     return;
                 }
                 // The GitHub repository exists now; only the clone failed or was cancelled.
                 const detail = err instanceof Error ? err.message : String(err);
+                outcome('clone-failed', redactGitCredentials(detail));
                 res.status(502).json({
                     error: `Repository ${repository.fullName} was created on GitHub, but it could not be cloned yet (${detail}). `
                         + 'Open it from your repository list to clone it into your workspace.',
@@ -1917,15 +1923,18 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 return;
             }
             this.rememberGithubCloneSession(auth.userLogin, repository);
+            outcome('created');
             res.json({
                 repository,
                 workspaceUri: FileUri.create(workspacePath).toString(),
             });
         } catch (err) {
             if (this.respondBillingQuotaError(err, res)) {
+                outcome('refused-quota');
                 return;
             }
             const message = err instanceof Error ? err.message : 'Failed to create GitHub repository';
+            outcome('failed', redactGitCredentials(message));
             res.status(502).json({ error: message });
         }
     }
@@ -2560,7 +2569,11 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
     }
 
-    /** Count on-disk git clones under the user's repos root (active repos for plan limits). */
+    /**
+     * Count on-disk git clones under the user's repos root (active repos for plan limits). Local projects
+     * (`{repos root}/local/{name}`, see `resolveLocalProjectWorkspacePath`) are not GitHub repositories and never
+     * count toward the limit (product decision): only `{owner}/{repo}` clones do.
+     */
     protected async countActiveRepos(userLogin: string): Promise<number> {
         const userRoot = resolveUserReposRoot(this.reposRoot, userLogin);
         let owners: string[] = [];
@@ -2571,7 +2584,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         let count = 0;
         for (const owner of owners) {
-            if (owner.startsWith('.')) {
+            if (owner.startsWith('.') || owner === QAAP_LOCAL_PROJECTS_SEGMENT) {
                 continue;
             }
             const ownerPath = path.join(userRoot, owner);
