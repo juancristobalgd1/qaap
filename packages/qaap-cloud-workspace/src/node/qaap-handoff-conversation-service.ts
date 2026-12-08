@@ -26,7 +26,7 @@ import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-sha
 import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-endpoint';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { QaapMissingCloneRecovery } from '@theia/qaap-shared-core/lib/node/qaap-missing-clone-recovery';
-import { QAAP_NOTICE_TRACE_ID_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
+import { qaapHandoffNoticeTraceIdPrefix, type QaapHandoffNoticeKind } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import {
     applyQaapHandoffSnapshotIntoWorktree,
@@ -551,9 +551,12 @@ export function toDocumentMessage(message: QaapAgentMessage, location: 'local' |
     return { ...(copy as unknown as QaapHandoffMessageDocument), executionLocation: message.executionLocation ?? location };
 }
 
-/** Adds a neutral notice row (a `notice-` trace event) to the last agent message, or a new agent row without text. */
-export function appendHandoffNotice(messages: readonly QaapAgentMessage[], text: string, at: number): QaapAgentMessage[] {
-    const notice = { type: 'error' as const, id: `${QAAP_NOTICE_TRACE_ID_PREFIX}handoff-${at}`, message: text, startedAt: at };
+/**
+ * Adds a neutral notice row (a `notice-handoff-<kind>-` trace event, drawn as a muted cloud row by the transcript) to the
+ * last agent message, or a new agent row without text.
+ */
+export function appendHandoffNotice(messages: readonly QaapAgentMessage[], text: string, at: number, kind: QaapHandoffNoticeKind = 'moved'): QaapAgentMessage[] {
+    const notice = { type: 'error' as const, id: `${qaapHandoffNoticeTraceIdPrefix(kind)}${at}`, message: text, startedAt: at };
     const last = messages[messages.length - 1];
     if (last?.role === 'agent') {
         return [...messages.slice(0, -1), { ...last, traceEvents: [...(last.traceEvents ?? []), notice] }];

@@ -260,7 +260,9 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             return;
         }
         if (error instanceof QaapHandoffError) {
-            res.status(STATUS_BY_CODE[error.code] ?? 400).json({ error: error.code, message: error.message });
+            res.status(STATUS_BY_CODE[error.code] ?? 400).json({
+                error: error.code, message: error.message, ...(error.details.paths?.length ? { paths: error.details.paths } : {}),
+            });
             return;
         }
         console.warn('[qaap-handoff] transfer failed', error instanceof Error ? error.message : String(error));

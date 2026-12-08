@@ -20,18 +20,21 @@ import {
     type QaapHandoffImportResponse,
     type QaapHandoffLease,
     type QaapHandoffManifest,
+    type QaapLocalHandoffPreview,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import {
     applyQaapReturnBundleLocally,
     createQaapHandoffSnapshot,
     parseQaapHandoffReturnManifest,
+    previewQaapHandoffSnapshot,
     QaapHandoffError,
     qaapHandoffRef,
     qaapLocalHandoffGit,
     type QaapHandoffGit,
 } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { decodeQaapHandoffFrame, encodeQaapHandoffFrame } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
+import type { QaapHandoffNoticeKind } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
@@ -225,10 +228,14 @@ export class QaapCloudHandoffDesktopClient {
                     handoff: { state: 'local', epoch: frame.header.lease.epoch, lastSyncAt: now, uploadedSha: returnManifest.snapshotSha },
                 };
             });
+            const cloudTurns = String((Array.isArray(frame.header.delta?.messages) ? frame.header.delta.messages : [])
+                .filter(message => message?.role === 'user').length);
             this.addNotice(conversationId, applied.kind === 'fast-forward'
-                ? nls.localize('theia/qaap/handoff/broughtBack', 'Back from cloud · {0} files changed', String(returnManifest.changedFiles))
-                : nls.localize('theia/qaap/handoff/broughtBackConflict',
-                    'Back from cloud · this computer changed meanwhile, so the cloud work is in a separate worktree to review and merge'));
+                ? nls.localize('theia/qaap/handoff/broughtBackTurns', 'Back on this computer · {0} turns ran in the cloud · {1} files changed',
+                    cloudTurns, String(returnManifest.changedFiles))
+                : nls.localize('theia/qaap/handoff/broughtBackTurnsConflict',
+                    'Back on this computer · {0} turns ran in the cloud · this computer changed meanwhile, so the cloud work is in a separate worktree to review and merge',
+                    cloudTurns), 'back');
             return {
                 ok: true, state: 'local', epoch: frame.header.lease.epoch, applied: applied.kind,
                 ...(applied.kind === 'conflict' ? { worktreePath: applied.worktreePath } : {}),
@@ -349,6 +356,16 @@ export class QaapCloudHandoffDesktopClient {
             'The connection to Qaaq cloud dropped before it answered. Try again: the transfer picks up where it stopped.'));
     }
 
+    /**
+     * Dry run of {@link moveToCloud} for the confirmation dialog: the same snapshot and checks, nothing uploaded, no lease
+     * or ref changed.
+     */
+    async preview(conversationId: string): Promise<QaapLocalHandoffPreview> {
+        const conv = this.requireConversation(conversationId);
+        const preview = await previewQaapHandoffSnapshot(this.git(), conv.cwd);
+        return { ok: true, ...preview };
+    }
+
     async lease(conversationId: string): Promise<QaapHandoffLease> {
         this.requireConversation(conversationId);
         const lease = await this.fetchCloudLease(conversationId);
@@ -414,8 +431,8 @@ export class QaapCloudHandoffDesktopClient {
         return created;
     }
 
-    protected addNotice(conversationId: string, text: string): void {
-        this.store.updateHandoffConversation(conversationId, conv => ({ ...conv, messages: appendHandoffNotice(conv.messages, text, this.now()) }));
+    protected addNotice(conversationId: string, text: string, kind: QaapHandoffNoticeKind = 'moved'): void {
+        this.store.updateHandoffConversation(conversationId, conv => ({ ...conv, messages: appendHandoffNotice(conv.messages, text, this.now(), kind) }));
     }
 
     protected toDocument(conv: QaapAgentConversation): QaapHandoffConversationDocument {
@@ -456,14 +473,17 @@ export class QaapCloudHandoffDesktopClient {
 
     protected errorFrom(response: QaapCloudHandoffTransportResponse): QaapHandoffError {
         let message: string | undefined;
+        let paths: string[] | undefined;
         try {
-            const body = JSON.parse(response.body.toString('utf8')) as { message?: unknown };
+            const body = JSON.parse(response.body.toString('utf8')) as { message?: unknown; paths?: unknown };
             message = typeof body.message === 'string' ? body.message.slice(0, 500) : undefined;
+            paths = Array.isArray(body.paths) ? body.paths.filter((item): item is string => typeof item === 'string').slice(0, 50).map(item => item.slice(0, 300)) : undefined;
         } catch {
             message = undefined;
         }
         const code = this.errorCode(response) ?? (response.status === 401 ? 'not_linked' : response.status === 404 ? 'not_found' : 'cloud_unreachable');
-        return new QaapHandoffError(code, message ?? nls.localize('theia/qaap/handoff/cloudError', 'Qaaq cloud refused the request ({0}).', String(response.status)));
+        return new QaapHandoffError(code, message ?? nls.localize('theia/qaap/handoff/cloudError', 'Qaaq cloud refused the request ({0}).', String(response.status)),
+            paths?.length ? { paths } : {});
     }
 }
 
