@@ -12,6 +12,7 @@ import {
     matchesMobileNarrowViewport,
 } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { resolveWorkHubDeepLinkProject } from './qaap-work-hub-deep-link-project';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { isDesktopIdeProjectAlreadyOpen, planDesktopIdeWorkspaceOpen, QaapDesktopIdeHubProject, sameDesktopIdeCwd } from '../common/qaap-desktop-ide-workspace-plan';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -599,14 +600,16 @@ export async function openConversationInWorkHubExtracted(ctx: MobileOneColumnShe
             compact: true,
         });
         const summary = conversationToSummary(dto);
-        const normalize = (value: string | undefined): string => (value ?? '').replace(/\/+$/, '');
-        // The task cwd (worktree / cloud handoff worktree) and source repo (parallelBaseCwd) can differ — accept any.
-        const candidateCwds = new Set([normalize(cwd), normalize(summary.parallelBaseCwd), normalize(summary.cwd)].filter(value => value !== ''));
         const projects = await ctx.projectsService.loadProjects();
-        const project = projects.find(candidate => candidateCwds.has(normalize(ctx.projectsService.getProjectCwd(candidate))))
-            ?? projects.find(candidate => candidate.isCurrent)
-            ?? projects[0];
+        // Resolved like the sessions sidebar lists it: a local project has no catalog entry (only its `ws:` card from
+        // the conversation cwd), a worktree opens under its source card, and a conversation with a cwd never lands
+        // on an unrelated card.
+        const project = resolveWorkHubDeepLinkProject(projects, summary, {
+            cwd,
+            projectCwd: candidate => ctx.projectsService.getProjectCwd(candidate),
+        });
         if (!project) {
+            console.warn(`[qaap-mobile-shell] no Work Hub project for deep-linked conversation ${conversationId}`);
             return;
         }
         // Mount the unified Agents Work Hub (disposes any IDE-style non-home panel).
