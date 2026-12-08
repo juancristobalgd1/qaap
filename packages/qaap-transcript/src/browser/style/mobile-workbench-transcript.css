@@ -3619,6 +3619,29 @@ body.qaap-theme-light .theia-mobile-tool-group.running .theia-mobile-tool-group-
   outline: none;
 }
 
+/* Per-hunk review: the whole row expands the hunks; the file name (and icon) opens Changes like a link. */
+.theia-mobile-diff-summary-file.theia-mod-expandable .theia-mobile-diff-summary-file-main.theia-mod-open-file {
+  flex: 0 1 auto;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.theia-mobile-diff-summary-file.theia-mod-expandable .theia-mobile-diff-summary-file-tail {
+  margin-left: auto;
+}
+
+.theia-mobile-diff-summary-file-main.theia-mod-open-file:hover .theia-mobile-diff-summary-file-name,
+.theia-mobile-diff-summary-file-main.theia-mod-open-file:focus-visible .theia-mobile-diff-summary-file-name {
+  color: var(--theia-textLink-foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.theia-mobile-diff-summary-file-main.theia-mod-open-file:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
 .theia-mobile-diff-summary-file-main {
   display: flex;
   align-items: center;

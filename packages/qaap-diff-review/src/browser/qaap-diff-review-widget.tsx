@@ -153,6 +153,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected bulkActionsEnabled = true;
 
     protected files: QaapGitChangedFile[] = [];
+    /** A file asked for (e.g. from the chat's changes card) before the list loaded; focused once it lands. */
+    protected pendingFocusPath: string | undefined;
     /** Avoid showing a false clean-state claim while the authoritative git snapshot is loading. */
     protected loadingChanges = false;
     protected selectedPath: string | undefined;
@@ -508,6 +510,11 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 // falls back to the loading skeleton), so a background refresh does not flash.
                 this.supersedeAgentDiffs();
                 this.seedAgentFileAccordionDefaults();
+                const pendingFocus = this.pendingFocusPath;
+                this.pendingFocusPath = undefined;
+                if (pendingFocus) {
+                    this.focusTranscriptReviewFile(pendingFocus);
+                }
                 this.update();
                 await this.loadAgentFileDiffs([...this.expandedAgentFiles]);
                 return;
@@ -662,8 +669,13 @@ export class QaapDiffReviewWidget extends ReactWidget {
         const match = this.files.find(file => file.path === normalized
             || file.path === trimmed
             || file.path.endsWith(`/${normalized}`)
-            || normalized.endsWith(file.path));
+            || normalized.endsWith(`/${file.path}`));
         if (!match) {
+            if (this.loadingChanges || this.files.length === 0) {
+                // The list is still loading (the Changes view was just opened): focus it when it lands.
+                this.pendingFocusPath = trimmed;
+                return true;
+            }
             return false;
         }
         this.expandedAgentFiles.add(match.path);

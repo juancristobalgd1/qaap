@@ -13,6 +13,7 @@ import {
     resetMobileDiffHunkReviewStateForTests,
     type MobileDiffHunkReviewServices,
 } from './mobile-diff-summary-hunk-review';
+import { createMobileDiffSummaryElement } from './mobile-diff-summary-renderer';
 
 describe('mobile-diff-summary-hunk-review', () => {
     let disableJSDOM: (() => void) | undefined;
@@ -127,5 +128,35 @@ describe('mobile-diff-summary-hunk-review', () => {
         document.body.append(list);
         attachMobileDiffHunkReview(row, `${root}/server.js`, root, services, 'qa-sandbox/notes-mobile/server.js');
         expect(row.querySelector('.theia-mobile-diff-summary-hunk-toggle')!.getAttribute('title')).to.contain('qa-sandbox/notes-mobile/server.js');
+    });
+    it('expands the hunks from anywhere on the row, while the file name opens the file in Changes', async () => {
+        const opened: string[] = [];
+        const services: MobileDiffHunkReviewServices = {
+            loadFileDiff: async () => ({ path: 'src/f.ts', binary: false, kind: 'text', hunks: [top] }),
+            rejectHunk: async () => undefined,
+        };
+        const card = createMobileDiffSummaryElement(1, 0, 1, 0,
+            [{ name: 'f.ts', path: 'src/f.ts', type: 'modify', added: 1 }],
+            undefined,
+            { hunkReview: { scope: '/repo', services }, onOpenFile: file => opened.push(file) });
+        document.body.append(card);
+        const row = card.querySelector<HTMLElement>('.theia-mobile-diff-summary-file')!;
+        const panel = (): HTMLElement => card.querySelector<HTMLElement>('.theia-mobile-diff-summary-hunks')!;
+        expect(panel().hidden).to.equal(true);
+        expect(row.getAttribute('aria-expanded')).to.equal('false');
+
+        row.querySelector<HTMLElement>('.theia-mobile-diff-summary-file-tail')!.click();
+        await settle();
+        expect(panel().hidden).to.equal(false);
+        expect(row.getAttribute('aria-expanded')).to.equal('true');
+        expect(opened).to.deep.equal([]);
+
+        row.querySelector<HTMLElement>('.theia-mobile-diff-summary-file-name')!.click();
+        expect(opened).to.deep.equal(['src/f.ts']);
+        expect(panel().hidden).to.equal(false);
+
+        row.click();
+        expect(panel().hidden).to.equal(true);
+        expect(row.getAttribute('aria-expanded')).to.equal('false');
     });
 });

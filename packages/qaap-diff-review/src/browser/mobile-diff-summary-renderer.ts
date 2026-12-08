@@ -172,6 +172,51 @@ export function createMobileDiffSummaryElement(
                 row.append(tail);
             }
             const filePath = file.path ?? file.name;
+            if (options.hunkReview) {
+                // Per-hunk review: the whole row expands the file's hunks; the file name (and its icon)
+                // opens the file in Changes, like a link. The row must be in the list first: the hunks
+                // panel is inserted right after it.
+                fileList.append(row);
+                const review = attachMobileDiffHunkReview(row, file.reviewPath ?? filePath, options.hunkReview.scope,
+                    options.hunkReview.services, filePath);
+                row.classList.add('theia-mod-clickable', 'theia-mod-expandable');
+                row.setAttribute('role', 'button');
+                row.tabIndex = 0;
+                const syncExpanded = (): void => row.setAttribute('aria-expanded', String(review.isOpen()));
+                syncExpanded();
+                const toggle = (event: Event): void => {
+                    event.preventDefault();
+                    review.toggle();
+                    syncExpanded();
+                };
+                row.addEventListener('click', toggle);
+                row.addEventListener('keydown', event => {
+                    if (event.target === row && (event.key === 'Enter' || event.key === ' ')) {
+                        toggle(event);
+                    }
+                });
+                row.querySelector('.theia-mobile-diff-summary-hunk-toggle')?.addEventListener('click', syncExpanded);
+                if (options.onOpenFile) {
+                    const openLabel = nls.localize('qaap/mobileProjects/transcriptOpenFileInChanges', 'Open {0} in Changes', filePath);
+                    main.classList.add('theia-mod-open-file');
+                    main.setAttribute('role', 'link');
+                    main.tabIndex = 0;
+                    main.title = openLabel;
+                    main.setAttribute('aria-label', openLabel);
+                    const open = (event: Event): void => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        options.onOpenFile?.(filePath);
+                    };
+                    main.addEventListener('click', open);
+                    main.addEventListener('keydown', event => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                            open(event);
+                        }
+                    });
+                }
+                continue;
+            }
             if (options.onOpenFile) {
                 row.classList.add('theia-mod-clickable');
                 row.setAttribute('role', 'button');
@@ -190,9 +235,6 @@ export function createMobileDiffSummaryElement(
                 });
             }
             fileList.append(row);
-            if (options.hunkReview) {
-                attachMobileDiffHunkReview(row, file.reviewPath ?? filePath, options.hunkReview.scope, options.hunkReview.services, filePath);
-            }
         }
         if (files.length > 6) {
             const more = document.createElement('div');

@@ -89,7 +89,7 @@ export function attachMobileDiffHunkReview(
     scope: string,
     services: MobileDiffHunkReviewServices,
     label: string = file,
-): void {
+): MobileDiffHunkReviewController {
     const fileKey = `${scope}\u0000${file}`;
     const toggle = document.createElement('button');
     toggle.type = 'button';
@@ -208,6 +208,13 @@ export function attachMobileDiffHunkReview(
     if (expandedFiles.has(fileKey)) {
         setOpen(true);
     }
+    return { toggle: () => setOpen(panel.hidden), isOpen: () => !panel.hidden };
+}
+
+/** Lets the row that hosts the review expand or collapse it (the whole row is the hit target). */
+export interface MobileDiffHunkReviewController {
+    readonly toggle: () => void;
+    readonly isOpen: () => boolean;
 }
 
 function statusLine(text: string, modifier?: string): HTMLElement {
