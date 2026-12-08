@@ -39,7 +39,13 @@ import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-age
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportRequest, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
-import { appendHandoffNotice, formatBytes, toDocumentMessage } from './qaap-handoff-conversation-service';
+import {
+    appendHandoffNotice,
+    formatQaapHandoffBackNotice,
+    formatQaapHandoffMovedNotice,
+    isQaapHandoffPlaceholderMessage,
+    toDocumentMessage,
+} from './qaap-handoff-conversation-service';
 
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 /**
@@ -228,14 +234,9 @@ export class QaapCloudHandoffDesktopClient {
                     handoff: { state: 'local', epoch: frame.header.lease.epoch, lastSyncAt: now, uploadedSha: returnManifest.snapshotSha },
                 };
             });
-            const cloudTurns = String((Array.isArray(frame.header.delta?.messages) ? frame.header.delta.messages : [])
-                .filter(message => message?.role === 'user').length);
-            this.addNotice(conversationId, applied.kind === 'fast-forward'
-                ? nls.localize('theia/qaap/handoff/broughtBackTurns', 'Back on this computer · {0} turns ran in the cloud · {1} files changed',
-                    cloudTurns, String(returnManifest.changedFiles))
-                : nls.localize('theia/qaap/handoff/broughtBackTurnsConflict',
-                    'Back on this computer · {0} turns ran in the cloud · this computer changed meanwhile, so the cloud work is in a separate worktree to review and merge',
-                    cloudTurns), 'back');
+            const cloudTurns = (Array.isArray(frame.header.delta?.messages) ? frame.header.delta.messages : [])
+                .filter(message => message?.role === 'user').length;
+            this.addNotice(conversationId, formatQaapHandoffBackNotice(cloudTurns, applied.kind === 'fast-forward' ? returnManifest.changedFiles : undefined), 'back');
             return {
                 ok: true, state: 'local', epoch: frame.header.lease.epoch, applied: applied.kind,
                 ...(applied.kind === 'conflict' ? { worktreePath: applied.worktreePath } : {}),
@@ -288,11 +289,12 @@ export class QaapCloudHandoffDesktopClient {
             state: 'cloud', epoch: lease.epoch, ...(baseSha ? { baseSha, uploadedSha: baseSha } : {}), ...(headSha ? { headSha } : {}),
             lastSyncAt: this.now(), clientRequestId,
         });
-        if (manifest) {
-            this.addNotice(conversationId, nls.localize('theia/qaap/handoff/movedToCloud', 'Moved to cloud · {0} files · {1} · {2} excluded',
-                String(manifest.changedFiles), formatBytes(manifest.bytes), String(manifest.excluded.length + manifest.skipped.length)));
-        } else {
-            this.addNotice(conversationId, nls.localize('theia/qaap/handoff/movedToCloudResumed', 'Moved to cloud'));
+        // A new task created for the cloud has no messages yet: no notice row ahead of its first message.
+        const hasMessages = (this.store.get(conversationId)?.messages ?? []).some(message => !isQaapHandoffPlaceholderMessage(message));
+        if (hasMessages) {
+            this.addNotice(conversationId, manifest
+                ? formatQaapHandoffMovedNotice(manifest)
+                : nls.localize('theia/qaap/handoff/movedToCloudResumed', 'Moved to cloud'));
         }
         return { ok: true, state: 'cloud', epoch: lease.epoch, ...(manifest ? { manifest } : {}), ...(cloudPath ? { cloudPath } : {}) };
     }
@@ -442,7 +444,8 @@ export class QaapCloudHandoffDesktopClient {
             agentId: conv.agentId,
             ...(conv.agentModel ? { agentModel: conv.agentModel } : {}),
             createdAt: conv.createdAt,
-            messages: conv.messages.map(message => toDocumentMessage(message, 'local')),
+            // Empty agent placeholders never travel.
+            messages: conv.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toDocumentMessage(message, 'local')),
             ...(conv.pendingUserMessages?.length ? { pendingUserMessages: conv.pendingUserMessages } : {}),
             ...(conv.contextCompaction ? { contextCompaction: conv.contextCompaction } : {}),
             ...(conv.interactionModeId ? { interactionModeId: conv.interactionModeId } : {}),
@@ -533,6 +536,7 @@ function sanitizeReturnedMessage(raw: unknown): QaapAgentMessage | undefined {
 export function mergeQaapHandoffDelta(conv: QaapAgentConversation, delta: QaapHandoffConversationDelta,
     isKnownAgentId: (agentId: string) => boolean): QaapAgentConversation {
     const incoming = (Array.isArray(delta?.messages) ? delta.messages : [])
+        .filter(message => !isQaapHandoffPlaceholderMessage((message ?? {}) as Record<string, unknown>))
         .map(sanitizeReturnedMessage)
         .filter((message): message is QaapAgentMessage => !!message);
     const byId = new Map(incoming.map(message => [message.id, message]));

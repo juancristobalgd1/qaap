@@ -13,7 +13,14 @@ import {
 import { createQaapHandoffSnapshot, QaapHandoffError, qaapLocalHandoffGit } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { decodeQaapHandoffFrame, encodeQaapHandoffFrame } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
-import { QaapHandoffConversationService, selectQaapHandoffSweepCandidates, type QaapHandoffCaller } from './qaap-handoff-conversation-service';
+import {
+    formatQaapHandoffBackNotice,
+    formatQaapHandoffMovedNotice,
+    isQaapHandoffPlaceholderMessage,
+    QaapHandoffConversationService,
+    selectQaapHandoffSweepCandidates,
+    type QaapHandoffCaller,
+} from './qaap-handoff-conversation-service';
 import { QaapCloudHandoffDesktopClient, mergeQaapHandoffDelta } from './qaap-cloud-handoff-desktop-client';
 import type { QaapCloudHandoffTransport, QaapCloudHandoffTransportRequest, QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
@@ -97,7 +104,7 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
         expect(stored.messages[0].taskId).to.equal(undefined);
         expect(stored.messages.every(message => message.executionLocation === 'local')).to.equal(true);
         const notice = stored.messages[1].traceEvents?.find(event => event.id.startsWith('notice-handoff-'));
-        expect(notice && 'message' in notice ? notice.message : '').to.match(/^Moved to cloud · 1 files · .+ · 1 excluded$/);
+        expect(notice && 'message' in notice ? notice.message : '').to.match(/^Moved to cloud · 1 file · .+ · 1 excluded$/);
         expect(fs.readFileSync(path.join(stored.cwd, 'src/app.ts'), 'utf8')).to.equal('export const app = 2;\n');
         expect(fs.existsSync(path.join(stored.cwd, '.env'))).to.equal(false);
         // The cloud copy takes turns; the desktop's does not (and vice versa).
@@ -335,6 +342,35 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
             await expectCode(client.bringBack('conv-123'), 'busy');
             expect(localStore.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1 });
         });
+        it('moves a new task created for the cloud with no notice and no empty agent row ahead of its first message', async () => {
+            // An empty local placeholder (as an optimistic agent row would be) must never travel.
+            localStore.updateHandoffConversation('conv-123', conv => ({
+                ...conv, messages: [{ id: 'placeholder', role: 'agent', content: '', createdAt: 1 }],
+            }));
+            const moved = await client.moveToCloud('conv-123', { start: { message: 'hello cloud' } });
+            expect(moved).to.include({ ok: true, state: 'cloud' });
+            const header = decodeQaapHandoffFrame<QaapHandoffImportHeader>(requests[0].body!).header;
+            expect(header.conversation.messages).to.deep.equal([]);
+            expect(cloudStore.get('conv-123')!.messages).to.deep.equal([]);
+            expect(cloudStore.posted).to.deep.equal([{ id: 'conv-123', content: 'hello cloud' }]);
+            expect(localStore.get('conv-123')!.messages.map(message => message.id)).to.deep.equal(['placeholder']);
+        });
+
+        it('says "1 turn" / "1 file" and drops empty agent rows the cloud sends back', async () => {
+            await client.moveToCloud('conv-123');
+            writeFile(cloudStore.get('conv-123')!.cwd, 'src/app.ts', 'export const app = 3;\n');
+            cloudStore.updateHandoffConversation('conv-123', conv => ({
+                ...conv,
+                messages: [...conv.messages, { id: 'u2', role: 'user', content: 'polish', createdAt: 5 },
+                    { id: 'empty', role: 'agent', content: '', createdAt: 6 }, { id: 'a2', role: 'agent', content: 'Polished', createdAt: 7 }],
+            }));
+            await client.bringBack('conv-123');
+            const messages = localStore.get('conv-123')!.messages;
+            expect(messages.some(message => message.id === 'empty')).to.equal(false);
+            const notice = messages[messages.length - 1].traceEvents?.find(event => event.id.startsWith('notice-handoff-back-'));
+            expect(notice && 'message' in notice ? notice.message : undefined).to.equal('Back on this computer · 1 turn ran in the cloud · 1 file changed');
+        });
+
         it('previews a move without uploading or recording anything (dry run)', async () => {
             writeFile(repos.local, 'src/app.ts', 'export const app = 2;\n');
             writeFile(repos.local, '.env', 'TOKEN=secret\n');
@@ -469,5 +505,22 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
         expect(merged).to.include({ title: 'New title', agentId: 'codex', updatedAt: 1_790_000_000_000, status: 'idle' });
         const unknownAgent = mergeQaapHandoffDelta(conv, { messages: [], title: '', agentId: 'mystery', updatedAt: 0 }, agentId => agentId === 'claude');
         expect(unknownAgent.agentId).to.equal('claude');
+    });
+});
+
+describe('handoff notice wording', () => {
+    it('uses singular and plural forms', () => {
+        expect(formatQaapHandoffBackNotice(1, 1)).to.equal('Back on this computer · 1 turn ran in the cloud · 1 file changed');
+        expect(formatQaapHandoffBackNotice(3, 0)).to.equal('Back on this computer · 3 turns ran in the cloud · 0 files changed');
+        expect(formatQaapHandoffBackNotice(2, undefined)).to.contain('2 turns ran in the cloud').and.to.contain('separate worktree');
+        expect(formatQaapHandoffMovedNotice({ changedFiles: 1, bytes: 512, excluded: ['.env'], skipped: [] })).to.equal('Moved to cloud · 1 file · 512 B · 1 excluded');
+        expect(formatQaapHandoffMovedNotice({ changedFiles: 4, bytes: 2048, excluded: [], skipped: [] })).to.equal('Moved to cloud · 4 files · 2 KB · 0 excluded');
+    });
+
+    it('treats only an agent row with nothing in it as a placeholder', () => {
+        expect(isQaapHandoffPlaceholderMessage({ role: 'agent', content: ' ' })).to.equal(true);
+        expect(isQaapHandoffPlaceholderMessage({ role: 'agent', content: '', traceEvents: [{}] })).to.equal(false);
+        expect(isQaapHandoffPlaceholderMessage({ role: 'agent', content: '', error: 'boom' })).to.equal(false);
+        expect(isQaapHandoffPlaceholderMessage({ role: 'user', content: '' })).to.equal(false);
     });
 });
