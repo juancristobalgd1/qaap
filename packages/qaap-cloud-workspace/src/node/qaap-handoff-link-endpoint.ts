@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import type * as http from 'http';
 import * as net from 'net';
 import { inject, injectable } from '@theia/core/shared/inversify';
@@ -214,12 +215,12 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         const login = session.stored.user.login;
         const code = normalizeQaapHandoffUserCode((req.body as { code?: unknown } | undefined)?.code);
         if (!code) {
-            this.sendEnterCode(res, 400, login, { error: 'That code is not valid. Check it in the desktop app and try again.' });
+            this.sendEnterCode(res, 400, login, { error: L('thatCodeIsNotValid', 'That code is not valid. Check it in the desktop app and try again.') });
             return;
         }
         const pending = this.store.findPending(code);
         if (!pending || pending.status !== 'pending') {
-            this.sendEnterCode(res, 404, login, { error: 'That code has expired or was already used. Start again from the desktop app.' });
+            this.sendEnterCode(res, 404, login, { error: L('thatCodeHasExpiredOr', 'That code has expired or was already used. Start again from the desktop app.') });
             return;
         }
         const approverAddress = this.clientAddress(req);
@@ -247,20 +248,21 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
                 userLogin: login, linkId: pending?.id, deviceName: pending?.deviceName, startedFrom: pending?.startedFrom, approvedFrom: this.clientAddress(req),
             });
             this.sendPage(res, 200, decision === 'approve'
-                ? { kind: 'result', tone: 'ok', title: 'Desktop linked', detail: 'Return to the Qaap desktop app; it finishes linking in a few seconds. You can close this tab.' }
-                : { kind: 'result', tone: 'warn', title: 'Link denied', detail: 'The desktop app was not linked. You can close this tab.' });
+                ? { kind: 'result', tone: 'ok', title: L('desktopLinked', 'Desktop linked'), detail: L('returnToTheQaapDesktop', 'Return to the Qaap desktop app; it finishes linking in a few seconds. You can close this tab.') }
+                : { kind: 'result', tone: 'warn', title: L('linkDenied', 'Link denied'), detail: L('theDesktopAppWasNot', 'The desktop app was not linked. You can close this tab.') });
             return;
         }
         if (result === 'device-limit') {
             this.sendPage(res, 409, {
-                kind: 'result', tone: 'warn', title: 'Too many linked devices',
-                detail: `You can link at most ${QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN} devices. Unlink one first, then start again from the desktop app.`,
+                kind: 'result', tone: 'warn', title: L('tooManyLinkedDevices', 'Too many linked devices'),
+                detail: nls.localize('theia/qaap/handoff/page/deviceLimitDetail',
+                    'You can link at most {0} devices. Unlink one first, then start again from the desktop app.', QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN),
             });
             return;
         }
         this.sendPage(res, result === 'already-decided' ? 409 : 404, {
-            kind: 'result', tone: 'warn', title: 'Code not valid',
-            detail: 'That code has expired or was already used. Start again from the desktop app.',
+            kind: 'result', tone: 'warn', title: L('codeNotValid', 'Code not valid'),
+            detail: L('thatCodeHasExpiredOr', 'That code has expired or was already used. Start again from the desktop app.'),
         });
     }
 
@@ -272,11 +274,11 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         const login = session.stored.user.login;
         const id = req.params.id;
         if (!DEVICE_ID_PATTERN.test(id ?? '') || !this.store.revoke(login, id)) {
-            this.sendEnterCode(res, 404, login, { notice: { tone: 'warn', text: 'That device was already unlinked.' } });
+            this.sendEnterCode(res, 404, login, { notice: { tone: 'warn', text: L('thatDeviceWasAlreadyUnlinked', 'That device was already unlinked.') } });
             return;
         }
         this.auth.logSecurityEvent('link_revoked', { userLogin: login, deviceId: id, by: 'session' });
-        this.sendEnterCode(res, 200, login, { notice: { tone: 'ok', text: 'Device unlinked.' } });
+        this.sendEnterCode(res, 200, login, { notice: { tone: 'ok', text: L('deviceUnlinked', 'Device unlinked.') } });
     }
 
     protected handlePageRevokeAll(req: Request, res: Response): void {
@@ -299,12 +301,12 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
     protected requirePageSession(req: Request, res: Response, action: string): { readonly stored: QaapGithubStoredSession; readonly sessionId: string } | undefined {
         const session = this.auth.resolveGithubSession(req);
         if (!session) {
-            this.sendPage(res, 401, { kind: 'result', tone: 'warn', title: 'Sign in first', detail: 'Open the link from the desktop app again and sign in to Qaaq.' });
+            this.sendPage(res, 401, { kind: 'result', tone: 'warn', title: L('signInFirst', 'Sign in first'), detail: L('openTheLinkFromThe', 'Open the link from the desktop app again and sign in to Qaaq.') });
             return undefined;
         }
         if (!this.isSameOriginRequest(req)) {
             this.auth.logSecurityEvent('link_cross_site_refused', { userLogin: session.stored.user.login, action });
-            this.sendPage(res, 403, { kind: 'result', tone: 'warn', title: 'Request refused', detail: 'This request did not come from the Qaaq link page.' });
+            this.sendPage(res, 403, { kind: 'result', tone: 'warn', title: L('requestRefused', 'Request refused'), detail: L('thisRequestDidNotCome', 'This request did not come from the Qaaq link page.') });
             return undefined;
         }
         if (!this.decisionLimiter.tryTake(session.sessionId)) {
@@ -321,7 +323,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
 
     protected sendTooMany(res: Response): void {
         res.setHeader('Retry-After', '60');
-        this.sendPage(res, 429, { kind: 'result', tone: 'warn', title: 'Too many attempts', detail: 'Wait a minute and try again.' });
+        this.sendPage(res, 429, { kind: 'result', tone: 'warn', title: L('tooManyAttempts', 'Too many attempts'), detail: L('waitAMinuteAndTry', 'Wait a minute and try again.') });
     }
 
     protected clientAddress(req: Request): string {
@@ -393,4 +395,9 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         res.setHeader('Content-Security-Policy', this.page.contentSecurityPolicy);
         res.status(status).type('html').send(this.page.render(view));
     }
+}
+
+/** Localized text of the link page messages (`theia/qaap/handoff/page/<key>`). */
+function L(key: string, defaultValue: string): string {
+    return nls.localize(`theia/qaap/handoff/page/${key}`, defaultValue);
 }

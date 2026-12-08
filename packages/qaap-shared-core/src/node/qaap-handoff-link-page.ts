@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { injectable } from '@theia/core/shared/inversify';
 import {
     QAAP_HANDOFF_APPROVE_PATH,
@@ -47,7 +48,7 @@ export type QaapHandoffLinkPageView =
 /**
  * Server-rendered page of the desktop link flow (`GET /qaap/handoff/link`). No script at all: plain forms, so the
  * Content-Security-Policy can forbid scripts outright. Styled like the other server-rendered pages (system colors,
- * light and dark), not localized server-side, like them.
+ * light and dark). Strings go through `nls.localize` (the backend resolves the default English text today).
  *
  * Against device-code phishing the code is never taken from the link: the user types the code shown in their app, and
  * the confirmation step shows how long ago the flow started and from which address.
@@ -65,7 +66,7 @@ export class QaapHandoffLinkPage {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-<title>Link Qaap desktop</title>
+<title>${this.escape(L('title', 'Link Qaap desktop'))}</title>
 <style>
 :root { color-scheme: light dark; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; background: Canvas; color: CanvasText; }
@@ -105,77 +106,94 @@ ${this.renderBody(view)}
     }
 
     protected renderBody(view: QaapHandoffLinkPageView): string {
+        const e = (value: string): string => this.escape(value);
         switch (view.kind) {
             case 'enter-code':
-                return `<h1>Link Qaap desktop</h1>
-<p class="muted">Signed in as @${this.escape(view.login)}.</p>
-${view.notice ? `<p class="${view.notice.tone}" role="status">${this.escape(view.notice.text)}</p>` : ''}
-${view.codeHinted ? '<p class="warn" role="note">Enter the code shown in your Qaap app. Do not use a code someone sent you.</p>' : '<p>Enter the code shown in the Qaap desktop app.</p>'}
-${view.error ? `<p class="error" role="alert">${this.escape(view.error)}</p>` : ''}
+                return `<h1>${e(L('title', 'Link Qaap desktop'))}</h1>
+<p class="muted">${e(L('signedInAs', 'Signed in as @{0}.', view.login))}</p>
+${view.notice ? `<p class="${view.notice.tone}" role="status">${e(view.notice.text)}</p>` : ''}
+${view.codeHinted
+                    ? `<p class="warn" role="note">${e(L('codeHint', 'Enter the code shown in your Qaap app. Do not use a code someone sent you.'))}</p>`
+                    : `<p>${e(L('enterCode', 'Enter the code shown in the Qaap desktop app.'))}</p>`}
+${view.error ? `<p class="error" role="alert">${e(view.error)}</p>` : ''}
 <form method="post" action="${QAAP_HANDOFF_CONFIRM_PATH}">
-<label for="code">Code</label>
+<label for="code">${e(L('codeLabel', 'Code'))}</label>
 <input type="text" id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" required autofocus>
-<div class="actions"><button class="primary" type="submit">Continue</button></div>
+<div class="actions"><button class="primary" type="submit">${e(L('continue', 'Continue'))}</button></div>
 </form>
 ${this.renderDevices(view.devices, view.now)}`;
             case 'confirm': {
                 const mismatch = !!view.startedFrom && !!view.approverAddress && view.startedFrom !== view.approverAddress;
-                return `<h1>Link this computer?</h1>
-<p>A Qaap desktop app named <span class="device">${this.escape(view.deviceName)}</span> wants to link to your Qaaq account <strong>@${this.escape(view.login)}</strong>.</p>
-<p class="code" aria-label="Code">${this.escape(view.code)}</p>
+                const unknown = L('unknownAddress', 'unknown');
+                return `<h1>${e(L('confirmTitle', 'Link this computer?'))}</h1>
+<p>${e(L('confirmLead', 'A Qaap desktop app named {0} wants to link to your Qaaq account @{1}.', '\u0000', '\u0001'))
+                    .replace('\u0000', `<span class="device">${e(view.deviceName)}</span>`)
+                    .replace('\u0001', `<strong>${e(view.login)}</strong>`)}</p>
+<p class="code" aria-label="${e(L('codeLabel', 'Code'))}">${e(view.code)}</p>
 <dl>
-<dt>Started</dt><dd>${this.escape(this.ago(view.startedAt, view.now))}</dd>
-<dt>From address</dt><dd>${this.escape(view.startedFrom ?? 'unknown')}</dd>
-<dt>This browser</dt><dd>${this.escape(view.approverAddress ?? 'unknown')}</dd>
+<dt>${e(L('started', 'Started'))}</dt><dd>${e(this.ago(view.startedAt, view.now))}</dd>
+<dt>${e(L('fromAddress', 'From address'))}</dt><dd>${e(view.startedFrom ?? unknown)}</dd>
+<dt>${e(L('thisBrowser', 'This browser'))}</dt><dd>${e(view.approverAddress ?? unknown)}</dd>
 </dl>
-${mismatch ? '<p class="alarm" role="alert"><strong>This request was started from a different network address than this browser.</strong> If you did not just click "Link" in your own Qaap app, deny it.</p>' : ''}
-<p class="warn" role="note"><strong>Only approve if you started this on your own computer</strong> and the code above matches the one shown in the app. Someone who sent you a link or a code could otherwise act on your behalf.</p>
-<p class="muted">A linked app can only use the desktop handoff features. You can unlink it any time from the app or from this page.</p>
+${mismatch ? `<p class="alarm" role="alert"><strong>${e(L('mismatchStrong', 'This request was started from a different network address than this browser.'))}</strong> ${e(L('mismatchDetail', 'If you did not just click "Link" in your own Qaap app, deny it.'))}</p>` : ''}
+<p class="warn" role="note"><strong>${e(L('approveWarningStrong', 'Only approve if you started this on your own computer'))}</strong> ${e(L('approveWarningDetail', 'and the code above matches the one shown in the app. Someone who sent you a link or a code could otherwise act on your behalf.'))}</p>
+<p class="muted">${e(L('scopeNote', 'A linked app can only use the desktop handoff features. You can unlink it any time from the app or from this page.'))}</p>
 <div class="actions">
-<form method="post" action="${QAAP_HANDOFF_APPROVE_PATH}"><input type="hidden" name="code" value="${this.escape(view.code)}"><button class="primary" type="submit">Approve</button></form>
-<form method="post" action="${QAAP_HANDOFF_DENY_PATH}"><input type="hidden" name="code" value="${this.escape(view.code)}"><button type="submit">Deny</button></form>
+<form method="post" action="${QAAP_HANDOFF_APPROVE_PATH}"><input type="hidden" name="code" value="${e(view.code)}"><button class="primary" type="submit">${e(L('approve', 'Approve'))}</button></form>
+<form method="post" action="${QAAP_HANDOFF_DENY_PATH}"><input type="hidden" name="code" value="${e(view.code)}"><button type="submit">${e(L('deny', 'Deny'))}</button></form>
 </div>`;
             }
             case 'result':
             default:
-                return `<h1 class="${view.tone}">${this.escape(view.title)}</h1>
-<p>${this.escape(view.detail)}</p>
-<p><a href="${QAAP_HANDOFF_PAGE_PATH}">Linked devices</a></p>`;
+                return `<h1 class="${view.tone}">${e(view.title)}</h1>
+<p>${e(view.detail)}</p>
+<p><a href="${QAAP_HANDOFF_PAGE_PATH}">${e(L('linkedDevices', 'Linked devices'))}</a></p>`;
         }
     }
 
     protected renderDevices(devices: readonly QaapHandoffDeviceSummary[], now: number): string {
+        const e = (value: string): string => this.escape(value);
         if (!devices.length) {
-            return '<h2>Linked devices</h2>\n<p class="muted">No desktop app is linked to this account.</p>';
+            return `<h2>${e(L('linkedDevices', 'Linked devices'))}</h2>\n<p class="muted">${e(L('noDevices', 'No desktop app is linked to this account.'))}</p>`;
         }
-        const rows = devices.map(device => `<li><span><span class="device">${this.escape(device.deviceName)}</span><br>`
-            + `<span class="muted">Linked ${this.escape(this.ago(device.createdAt, now))} · `
-            + `${device.lastUsedAt ? `last used ${this.escape(this.ago(device.lastUsedAt, now))}` : 'never used'}</span></span>`
-            + `<form method="post" action="${QAAP_HANDOFF_PAGE_DEVICES_PATH}/${encodeURIComponent(device.id)}/revoke"><button type="submit">Revoke</button></form></li>`).join('\n');
-        return `<h2>Linked devices</h2>
+        const rows = devices.map(device => {
+            const used = device.lastUsedAt
+                ? L('deviceUsed', 'Linked {0} · last used {1}', this.ago(device.createdAt, now), this.ago(device.lastUsedAt, now))
+                : L('deviceNeverUsed', 'Linked {0} · never used', this.ago(device.createdAt, now));
+            return `<li><span><span class="device">${e(device.deviceName)}</span><br><span class="muted">${e(used)}</span></span>`
+                + `<form method="post" action="${QAAP_HANDOFF_PAGE_DEVICES_PATH}/${encodeURIComponent(device.id)}/revoke"><button type="submit">${e(L('revoke', 'Revoke'))}</button></form></li>`;
+        }).join('\n');
+        return `<h2>${e(L('linkedDevices', 'Linked devices'))}</h2>
 <ul class="devices">
 ${rows}
 </ul>
-<form method="post" action="${QAAP_HANDOFF_PAGE_REVOKE_ALL_PATH}"><div class="actions"><button type="submit">Unlink all devices</button></div></form>`;
+<form method="post" action="${QAAP_HANDOFF_PAGE_REVOKE_ALL_PATH}"><div class="actions"><button type="submit">${e(L('unlinkAll', 'Unlink all devices'))}</button></div></form>`;
     }
 
     /** "just now", "4 minutes ago", "3 days ago". */
     protected ago(at: number, now: number): string {
         const seconds = Math.max(0, Math.round((now - at) / 1000));
         if (seconds < 45) {
-            return 'just now';
+            return L('justNow', 'just now');
         }
-        const units: ReadonlyArray<readonly [number, string]> = [[86_400, 'day'], [3600, 'hour'], [60, 'minute']];
-        for (const [size, name] of units) {
-            if (seconds >= size) {
-                const count = Math.round(seconds / size);
-                return `${count} ${name}${count === 1 ? '' : 's'} ago`;
-            }
+        if (seconds >= 86_400) {
+            const days = Math.round(seconds / 86_400);
+            return days === 1 ? L('oneDayAgo', '1 day ago') : L('daysAgo', '{0} days ago', days);
         }
-        return '1 minute ago';
+        if (seconds >= 3600) {
+            const hours = Math.round(seconds / 3600);
+            return hours === 1 ? L('oneHourAgo', '1 hour ago') : L('hoursAgo', '{0} hours ago', hours);
+        }
+        const minutes = Math.max(1, Math.round(seconds / 60));
+        return minutes === 1 ? L('oneMinuteAgo', '1 minute ago') : L('minutesAgo', '{0} minutes ago', minutes);
     }
 
     protected escape(value: string): string {
         return value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
     }
+}
+
+/** Localized text of the link page (`theia/qaap/handoff/page/<key>`). */
+function L(key: string, defaultValue: string, ...args: Array<string | number>): string {
+    return nls.localize(`theia/qaap/handoff/page/${key}`, defaultValue, ...args);
 }
