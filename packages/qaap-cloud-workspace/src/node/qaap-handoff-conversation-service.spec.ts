@@ -335,6 +335,31 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
             await expectCode(client.bringBack('conv-123'), 'busy');
             expect(localStore.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1 });
         });
+        it('previews a move without uploading or recording anything (dry run)', async () => {
+            writeFile(repos.local, 'src/app.ts', 'export const app = 2;\n');
+            writeFile(repos.local, '.env', 'TOKEN=secret\n');
+            const refsBefore = git(repos.local, 'for-each-ref');
+            const preview = await client.preview('conv-123');
+            expect(preview).to.include({ ok: true, repoIdentity: 'github:octo/repo', branch: 'main', changedFiles: 1, unpushedCommits: 0 });
+            expect(preview.excluded).to.deep.equal(['.env']);
+            expect(preview.bytes).to.be.greaterThan(0);
+            expect(requests).to.deep.equal([]);
+            expect(localStore.get('conv-123')!.handoff).to.equal(undefined);
+            expect(git(repos.local, 'for-each-ref')).to.equal(refsBefore);
+            expect(cloudStore.get('conv-123')).to.equal(undefined);
+            // The same refusals as a real move.
+            writeFile(repos.local, 'id_rsa', 'key\n');
+            git(repos.local, 'add', 'id_rsa');
+            git(repos.local, 'commit', '-q', '-m', 'oops');
+            try {
+                await client.preview('conv-123');
+                expect.fail('expected secrets_in_unpushed_commits');
+            } catch (error) {
+                expect((error as QaapHandoffError).code).to.equal('secrets_in_unpushed_commits');
+                expect((error as QaapHandoffError).details.paths).to.deep.equal(['id_rsa']);
+            }
+        });
+
         it('keeps a move whose answer was lost `moving` (turns blocked), then settles it from the cloud lease on retry', async () => {
             writeFile(repos.local, 'src/app.ts', 'export const app = 2;\n');
             // The import lands in the cloud, but the answer is lost (connection dropped).

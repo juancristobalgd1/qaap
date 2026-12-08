@@ -17,7 +17,7 @@ import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 
-type QaapLocalHandoffRoute = 'move' | 'bring-back' | 'lease';
+type QaapLocalHandoffRoute = 'move' | 'bring-back' | 'lease' | 'preview';
 
 /**
  * Checks the Electron window's security token on a request (bound in the electron-node module to
@@ -53,7 +53,8 @@ const STATUS_BY_CODE: Partial<Record<QaapHandoffErrorCode, number>> = {
 /**
  * Desktop backend routes the Work Hub calls to move a conversation to Qaaq cloud and back (`doc/qaap-cloud-handoff.md`;
  * the UI comes in step 4): `POST /qaap/api/cloud-handoff/conversations/:id/move-to-cloud` (`{ start?: { message } }`),
- * `POST …/:id/bring-back` (`{ force?: boolean }`) and `GET …/:id/lease`. Desktop runtime only, behind
+ * `POST …/:id/bring-back` (`{ force?: boolean }`), `GET …/:id/lease` and `POST …/:id/preview` (dry run of a move for the
+ * confirmation dialog: nothing is uploaded). Desktop runtime only, behind
  * `QAAP_CLOUD_HANDOFF`; 404 everywhere else. Posts must be JSON (a cross-site form cannot send that without a
  * preflight this backend never grants).
  */
@@ -77,6 +78,7 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
         app.post(`${base}/move-to-cloud`, (req, res) => this.handle(req, res, 'move'));
         app.post(`${base}/bring-back`, (req, res) => this.handle(req, res, 'bring-back'));
         app.get(`${base}/lease`, (req, res) => this.handle(req, res, 'lease'));
+        app.post(`${base}/preview`, (req, res) => this.handle(req, res, 'preview'));
     }
 
     protected isServed(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -134,12 +136,16 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
                 res.json(await this.client.moveToCloud(id, message ? { start: { message } } : {}));
             } else if (route === 'bring-back') {
                 res.json(await this.client.bringBack(id, { force: body.force === true }));
+            } else if (route === 'preview') {
+                res.json(await this.client.preview(id));
             } else {
                 res.json(await this.client.lease(id));
             }
         } catch (error) {
             if (error instanceof QaapHandoffError) {
-                res.status(STATUS_BY_CODE[error.code] ?? 500).json({ ok: false, error: error.code, message: error.message });
+                res.status(STATUS_BY_CODE[error.code] ?? 500).json({
+                    ok: false, error: error.code, message: error.message, ...(error.details.paths?.length ? { paths: error.details.paths } : {}),
+                });
                 return;
             }
             console.warn('[qaap-handoff] desktop transfer failed', error instanceof Error ? error.message : String(error));

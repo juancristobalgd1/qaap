@@ -183,6 +183,27 @@ const QAAP_LEGACY_BLOCKED_TRACE_ID_PREFIX = 'blocked-';
  */
 export const QAAP_NOTICE_TRACE_ID_PREFIX = 'notice-';
 
+/** Which way a desktop ↔ cloud handoff notice row reports (`doc/qaap-cloud-handoff.md`). */
+export type QaapHandoffNoticeKind = 'moved' | 'back';
+
+/** Notices of a handoff: `notice-handoff-<kind>-<at>` (older rows: `notice-handoff-<at>`). */
+export const QAAP_HANDOFF_NOTICE_TRACE_ID_PREFIX = `${QAAP_NOTICE_TRACE_ID_PREFIX}handoff-`;
+
+export function qaapHandoffNoticeTraceIdPrefix(kind: QaapHandoffNoticeKind): string {
+    return `${QAAP_HANDOFF_NOTICE_TRACE_ID_PREFIX}${kind}-`;
+}
+
+/** A handoff notice: the transcript draws it as its own muted cloud row instead of agent text. */
+export function isQaapHandoffNoticeTraceEvent(event: QaapTranscriptTraceEventDTO): boolean {
+    return event.type === 'error' && event.id.startsWith(QAAP_HANDOFF_NOTICE_TRACE_ID_PREFIX);
+}
+
+/** `'moved'`, `'back'`, or `undefined` for a handoff notice without a kind (written before kinds existed). */
+export function resolveQaapHandoffNoticeKind(event: QaapTranscriptTraceEventDTO): QaapHandoffNoticeKind | undefined {
+    const rest = event.id.slice(QAAP_HANDOFF_NOTICE_TRACE_ID_PREFIX.length);
+    return rest.startsWith('moved-') ? 'moved' : rest.startsWith('back-') ? 'back' : undefined;
+}
+
 export function isQaapNoticeTraceEvent(event: QaapTranscriptTraceEventDTO): boolean {
     return event.type === 'error' && event.id.startsWith(QAAP_NOTICE_TRACE_ID_PREFIX);
 }
@@ -299,6 +320,10 @@ export function traceEventsToSegments(
                 // The closing report is the turn's outcome, not an error line; the transcript draws it
                 // as its own closing row (see isQaapClosingReportTraceEvent).
                 if (isQaapClosingReportTraceEvent(event)) {
+                    return [];
+                }
+                // Handoff notices ("Moved to cloud · …") are drawn as their own muted row, never as agent text.
+                if (isQaapHandoffNoticeTraceEvent(event)) {
                     return [];
                 }
                 return isQaapNoticeTraceEvent(event)
