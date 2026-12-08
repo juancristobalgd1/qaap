@@ -1,5 +1,18 @@
 # Handoff
 
+## 2026-12-08 — Handoff escritorio ↔ nube, paso 1: vincular el escritorio (rama `feat/qaap-cloud-handoff-link`)
+
+**Hecho (local, sin push)**
+- Flujo de vinculación tipo RFC 8628 detrás de `QAAP_CLOUD_HANDOFF=1` (apagado por defecto en nube y escritorio); diseño en `doc/qaap-cloud-handoff.md`.
+- Nube: `/qaap/api/handoff/link/{start,token}`, página `/qaap/handoff/link` (+ `approve`/`deny`), `whoami`, `devices` (listar/revocar). Tokens `qaap_lnk_` con hash en la base de auth; solo valen en las rutas de handoff.
+- Escritorio: servicio en el proceso main de Electron (token cifrado con `safeStorage`), tarjeta «Qaaq cloud account» en Settings → Profile.
+
+**Pendiente**
+- Prueba manual extremo a extremo (nube local o staging con `QAAP_CLOUD_HANDOFF=1` + Electron con `QAAP_CLOUD_HANDOFF=1 QAAP_CLOUD_URL=…`); no se lanzó Electron ni `build:browser`.
+- Revisión de seguridad aplicada (segundo commit): el código del enlace ya no se prellena (hay que teclearlo), la confirmación muestra antigüedad e IP de origen, lista «Linked devices» con Revoke en `/qaap/handoff/link`, tope de 1000 códigos pendientes, índices por clave, `state` de OAuth ligado al navegador con cookie (`__Host-qaap_oauth`).
+- No existe «cerrar sesión en todas partes» ni borrado de cuenta: cuando existan, deben llamar a `QaapHandoffLinkStore.revokeAllForLogin(login)`.
+- Pasos siguientes: snapshot/bundle de conversación, import/export con lease, «Move to cloud / Bring back», espejo al cerrar la tapa.
+
 ## 2026-12-07 — Plan de fluidez del flujo de trabajo (antes de los plugins)
 
 **Hecho hoy (en producción)**

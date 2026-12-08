@@ -80,6 +80,7 @@ import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-she
 import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
+import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import {
     markPreferAgentsSurface,
     peekPreferDesktopIde,
@@ -275,6 +276,10 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     @inject(MCPFrontendService) @optional()
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public readonly mcpFrontendService?: MCPFrontendService;
+
+    @inject(QaapCloudLinkService) @optional()
+    /** @internal Desktop only (Electron renderer module): Profile → "Qaaq cloud account". */
+    public readonly cloudLinkService?: QaapCloudLinkService;
 
     @inject(FrontendLanguageModelRegistry) @optional()
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */

@@ -25,6 +25,8 @@ import {
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { QAAP_AGENT_TASK_API_PATH } from '../common/qaap-agent-task-client';
 import { QaapApiTokenStore } from './qaap-api-token-store';
+import { QaapHandoffLinkStore, type QaapHandoffLinkRecord } from './qaap-handoff-link-store';
+import { QAAP_HANDOFF_LINK_PATH, QAAP_HANDOFF_WHOAMI_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapGithubSessionIdentityBackfill } from './qaap-github-session-identity-backfill';
 import { QaapGithubSessionStore, type QaapGithubStoredSession } from './qaap-github-session-store';
 import { QaapGithubOwnerTokenCache } from './qaap-github-owner-token-cache';
@@ -88,6 +90,16 @@ export const QAAP_API_TOKEN_ROUTES: ReadonlyArray<{ readonly method: string; rea
     { method: 'POST', path: new RegExp(`^${QAAP_AGENT_TASK_API_PATH}/${AGENT_TASK_ID_SEGMENT}/cancel$`) },
 ];
 
+/**
+ * The only routes a desktop link token (`qaap_lnk_`, `doc/qaap-cloud-handoff.md`) can call, all under
+ * `/qaap/api/handoff/`. Kept apart from {@link QAAP_API_TOKEN_ROUTES}: a link token never authenticates through
+ * {@link QaapGithubAuthGuard.authenticate}, so the rest of the API never sees it as a caller.
+ */
+export const QAAP_HANDOFF_LINK_TOKEN_ROUTES: ReadonlyArray<{ readonly method: string; readonly path: RegExp }> = [
+    { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_WHOAMI_PATH}$`) },
+    { method: 'DELETE', path: new RegExp(`^${QAAP_HANDOFF_LINK_PATH}$`) },
+];
+
 /** Shared GitHub session resolution and multi-tenant ownership checks for Qaap HTTP endpoints. */
 @injectable()
 export class QaapGithubAuthGuard {
@@ -96,6 +108,9 @@ export class QaapGithubAuthGuard {
 
     @inject(QaapApiTokenStore) @optional()
     protected readonly apiTokens: QaapApiTokenStore | undefined;
+
+    @inject(QaapHandoffLinkStore) @optional()
+    protected readonly handoffLinks: QaapHandoffLinkStore | undefined;
 
     /** Keeps the owner's token from verified tenant assertions for request-less work (task pull requests). */
     @inject(QaapGithubOwnerTokenCache) @optional()
@@ -560,6 +575,30 @@ export class QaapGithubAuthGuard {
         const method = req.method?.toUpperCase();
         const pathname = (req.originalUrl ?? req.url ?? '').split('?')[0];
         return QAAP_API_TOKEN_ROUTES.some(route => route.method === method && route.path.test(pathname));
+    }
+
+    /**
+     * `Authorization: Bearer qaap_lnk_…` from a linked desktop, honoured only on {@link QAAP_HANDOFF_LINK_TOKEN_ROUTES}
+     * (plain HTTP, never a WebSocket upgrade) and never in a tenant backend, whose stores the tenant can write.
+     */
+    resolveHandoffLinkToken(req: QaapAuthRequest): QaapHandoffLinkRecord | undefined {
+        if (this.isTenantBackendMode() || req.headers.upgrade) {
+            return undefined;
+        }
+        const header = req.headers.authorization;
+        const match = typeof header === 'string' ? /^Bearer\s+(qaap_lnk_\S+)$/i.exec(header.trim()) : undefined;
+        const method = req.method?.toUpperCase();
+        const pathname = (req.originalUrl ?? req.url ?? '').split('?')[0];
+        if (!match || !QAAP_HANDOFF_LINK_TOKEN_ROUTES.some(route => route.method === method && route.path.test(pathname))) {
+            return undefined;
+        }
+        return this.handoffLinks?.resolveToken(match[1]);
+    }
+
+    /** True when the request carries any bearer token (personal API or desktop link): those never manage tokens. */
+    hasAnyBearerToken(req: Pick<Request, 'headers'>): boolean {
+        const header = req.headers.authorization;
+        return typeof header === 'string' && /^Bearer\s+\S+/i.test(header.trim());
     }
 
     /** True when the request carries a personal API token (token routes refuse to mint more). */

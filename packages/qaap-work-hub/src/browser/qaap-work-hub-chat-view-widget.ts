@@ -14,6 +14,7 @@ import { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input-widg
 import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
 import { AI_CHAT_SHOW_CHATS_COMMAND, ChatCommands } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
+import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { ApplicationShell, LabelProvider, PanelLayout } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
@@ -136,6 +137,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     protected readonly keybindingsPanel: QaapWorkHubKeybindingsPanel;
     @inject(MCPFrontendService) @optional()
     protected readonly mcpFrontendService?: MCPFrontendService;
+    /** Desktop only (bound by the Electron renderer module): Profile → "Qaaq cloud account". */
+    @inject(QaapCloudLinkService) @optional()
+    protected readonly cloudLinkService?: QaapCloudLinkService;
     @inject(FrontendLanguageModelRegistry) @optional()
     protected readonly workHubLanguageModelRegistry?: FrontendLanguageModelRegistry;
     @inject(QaapCommitMessageAi) @optional()
@@ -381,6 +385,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 () => this.resolveIdeSettingsPanel()?.sessionsSidebarUi.ensureWorkHubSessionsSidebar(),
                 this.keybindingsPanel,
                 this.mcpFrontendService,
+                this.cloudLinkService,
             );
             document.body.appendChild(this.preferencesSheet.node);
             this.toDispose.push(Disposable.create(() => {

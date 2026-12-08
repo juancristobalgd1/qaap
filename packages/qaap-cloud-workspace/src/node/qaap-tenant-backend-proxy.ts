@@ -20,6 +20,7 @@ import { filterQaapReservedSetCookies, QAAP_PREVIEW_ACCESS_COOKIE_NAME, stripQaa
 import { QAAP_DEV_PREVIEW_PREFIX, QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { QAAP_CLIENT_ERROR_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-client-error-report';
 import { QAAP_REMOTE_SSH_API_PATH } from '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol';
+import { QAAP_HANDOFF_API_PATH, QAAP_HANDOFF_PAGE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import { QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
@@ -1048,6 +1049,11 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             // backend (no private key may ever live in a tenant). Answers 404 while QAAP_REMOTE_SSH is off.
             || pathname === QAAP_REMOTE_SSH_API_PATH
             || pathname.startsWith(`${QAAP_REMOTE_SSH_API_PATH}/`)
+            // Desktop ↔ cloud handoff: link codes, link tokens and the approval page live only on the control plane
+            // (auth database), never in a tenant. Answers 404 while QAAP_CLOUD_HANDOFF is off.
+            || pathname.startsWith(`${QAAP_HANDOFF_API_PATH}/`)
+            || pathname === QAAP_HANDOFF_PAGE_PATH
+            || pathname.startsWith(`${QAAP_HANDOFF_PAGE_PATH}/`)
             // Client failure breadcrumbs always land in the control-plane log, even while a tenant
             // backend is cold-starting, restarting, or returning errors.
             || pathname === QAAP_CLIENT_ERROR_API_PATH

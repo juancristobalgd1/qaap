@@ -27,6 +27,8 @@ import { QaapGithubMcpCredentialResolver } from './qaap-github-mcp-credential-re
 import { QaapGithubDesktopCredentialSession } from './qaap-github-desktop-credential-session';
 import { QaapApiTokenEndpoint } from './qaap-api-token-endpoint';
 import { QaapApiTokenStore } from './qaap-api-token-store';
+import { QaapHandoffLinkPage } from './qaap-handoff-link-page';
+import { QaapHandoffLinkStore } from './qaap-handoff-link-store';
 import { QaapGithubSessionIdentityBackfill } from './qaap-github-session-identity-backfill';
 import { QaapGithubSessionStore } from './qaap-github-session-store';
 import { QaapGithubWebhookListener } from './qaap-github-webhook-listener';
@@ -42,6 +44,8 @@ export default new ContainerModule(bind => {
     bind(QaapGithubSessionStore).toSelf().inSingletonScope();
     bind(QaapGithubSessionIdentityBackfill).toSelf().inSingletonScope();
     bind(QaapApiTokenStore).toSelf().inSingletonScope();
+    bind(QaapHandoffLinkStore).toSelf().inSingletonScope();
+    bind(QaapHandoffLinkPage).toSelf().inSingletonScope();
     bind(QaapApiTokenEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapApiTokenEndpoint);
     bind(QaapLegacyGitCredentialCleanup).toSelf().inSingletonScope();

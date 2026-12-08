@@ -8,6 +8,7 @@ import type { Request, Response } from '@theia/core/shared/express';
 import { QAAP_AUTH_SESSION_COOKIE } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapGithubAuthGuard } from './qaap-github-auth-guard';
 import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
+import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import { QaapBetaAccessPolicy } from './qaap-beta-access-policy';
 import { QaapGithubSessionStore, type QaapGithubStoredSession } from './qaap-github-session-store';
 
@@ -86,7 +87,9 @@ class TestOAuthEndpoint extends QaapGithubOauthEndpoint {
 
     async callback(code: string, state: string): Promise<TestOAuthResponse> {
         const response = new TestOAuthResponse();
-        await this.handleOAuthCallback({ query: { code, state }, headers: {} } as unknown as Request, response as unknown as Response);
+        // The browser that started the sign-in carries the state's binding cookie (set by /start).
+        const cookie = QaapOAuthStateBinding.setCookie(state, true).split(';')[0];
+        await this.handleOAuthCallback({ query: { code, state }, headers: { cookie } } as unknown as Request, response as unknown as Response);
         return response;
     }
 

@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn, type ChildProcess } from 'child_process';
 import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
+import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import type { QaapProjectSessionSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapPlanRepoLimitError, QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
 
@@ -916,7 +917,7 @@ describe('QaapGithubOauthEndpoint OAuth failure redirects', () => {
         try {
             (endpoint as unknown as { oauthCallbacksInFlight(): Map<string, Promise<string | undefined>> }).oauthCallbacksInFlight().set('s', firstSignIn);
             const duplicate = (endpoint as unknown as { handleOAuthCallback: (req: unknown, res: unknown) => Promise<void> })
-                .handleOAuthCallback({ query: { code: 'c', state: 's' }, headers: {} }, makeRes());
+                .handleOAuthCallback({ query: { code: 'c', state: 's' }, headers: { cookie: QaapOAuthStateBinding.setCookie('s', true).split(';')[0] } }, makeRes());
             release('session-1');
             await duplicate;
         } finally {

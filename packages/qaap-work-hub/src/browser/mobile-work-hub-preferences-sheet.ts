@@ -50,6 +50,7 @@ import type {
 } from './mobile-work-hub-sessions-sidebar';
 import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
 import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
+import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOptions } from './mobile-work-hub-cloud-link-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
@@ -248,6 +249,8 @@ export class MobileWorkHubPreferencesSheet {
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
     protected remoteServersAvailable = false;
     protected remoteServersProbe: Promise<void> | undefined;
+    /** Profile → "Qaaq cloud account" (desktop only, `QAAP_CLOUD_HANDOFF`). */
+    protected cloudLinkSection: MobileWorkHubCloudLinkSection | undefined;
     protected settingsSidebarController: MobileWorkHubSessionsSidebar | undefined;
 
     protected readonly resolveWorkHubHost: (() => HTMLElement | undefined) | undefined;
@@ -338,6 +341,8 @@ export class MobileWorkHubPreferencesSheet {
         resolveSettingsSidebar?: () => MobileWorkHubSessionsSidebar | undefined,
         protected readonly keybindingsPanel?: WorkHubKeybindingsPanelContract,
         protected readonly mcpFrontendService?: MCPFrontendService,
+        /** Electron main's link service (desktop only); unbound in the browser, where the card never shows. */
+        protected readonly cloudLinkService?: MobileWorkHubCloudLinkSectionOptions['service'],
     ) {
         this.resolveWorkHubHost = resolveWorkHubHost;
         this.resolveSettingsSidebar = resolveSettingsSidebar;
@@ -609,6 +614,7 @@ export class MobileWorkHubPreferencesSheet {
         this.userMcpSection = undefined;
         this.remoteServersSection?.dispose();
         this.remoteServersSection = undefined;
+        this.disposeCloudLinkSection();
         this.hide();
         this.node.remove();
     }
@@ -973,6 +979,10 @@ export class MobileWorkHubPreferencesSheet {
 
     protected renderCustomSettingsSection(sectionId: string): void {
         this.customContentHost.replaceChildren();
+        if (sectionId !== 'profile') {
+            // A pending link flow survives a repaint of the Profile itself (the GitHub credential refresh), not leaving it.
+            this.disposeCloudLinkSection();
+        }
         switch (sectionId) {
             case 'profile':
                 this.renderProfileSection();
@@ -1166,10 +1176,30 @@ export class MobileWorkHubPreferencesSheet {
         if (identityInfo.showActivity) {
             this.renderProfileActivity(overview);
         }
+        this.renderCloudLinkSection(panel);
         this.customContentHost.append(panel);
         if (environment.electron.is()) {
             this.refreshDesktopProfileCredential(desktopCredential?.user.login);
         }
+    }
+
+    /** Desktop only: the card hides itself while `QAAP_CLOUD_HANDOFF` is off in the app. */
+    protected renderCloudLinkSection(panel: HTMLElement): void {
+        if (!this.cloudLinkService || !environment.electron.is()) {
+            return;
+        }
+        if (this.cloudLinkSection) {
+            panel.append(this.cloudLinkSection.node);
+            return;
+        }
+        this.cloudLinkSection = new MobileWorkHubCloudLinkSection({ service: this.cloudLinkService });
+        panel.append(this.cloudLinkSection.node);
+        void this.cloudLinkSection.show();
+    }
+
+    protected disposeCloudLinkSection(): void {
+        this.cloudLinkSection?.dispose();
+        this.cloudLinkSection = undefined;
     }
 
     /**
