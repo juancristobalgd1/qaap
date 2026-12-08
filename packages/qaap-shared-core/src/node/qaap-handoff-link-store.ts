@@ -92,6 +92,8 @@ export class QaapHandoffLinkStore {
     protected linkStore: QaapSqliteStore | undefined;
     protected loginIndex: QaapSqliteStore | undefined;
     protected readonly betaAccess = new QaapBetaAccessPolicy();
+    /** Most live pending codes at once (a subclass may lower it, e.g. in specs). */
+    protected readonly maxPendingLinks: number = QAAP_HANDOFF_MAX_PENDING_LINKS;
     /** Live pending codes as of the last sweep, plus starts since then (an upper bound between sweeps). */
     protected livePendingCount = 0;
     protected lastPendingSweepAt: number | undefined;
@@ -99,10 +101,10 @@ export class QaapHandoffLinkStore {
     /** `undefined` when {@link QAAP_HANDOFF_MAX_PENDING_LINKS} codes are already live. */
     start(rawDeviceName: unknown, now = Date.now(), startedFrom?: string): QaapHandoffLinkStarted | undefined {
         this.sweepPendingIfDue(now);
-        if (this.livePendingCount >= QAAP_HANDOFF_MAX_PENDING_LINKS) {
+        if (this.livePendingCount >= this.maxPendingLinks) {
             // The count is an upper bound between sweeps: re-read it once before refusing.
             this.sweepPending(now);
-            if (this.livePendingCount >= QAAP_HANDOFF_MAX_PENDING_LINKS) {
+            if (this.livePendingCount >= this.maxPendingLinks) {
                 return undefined;
             }
         }

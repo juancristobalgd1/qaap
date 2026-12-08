@@ -182,12 +182,19 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
     });
 
     it('caps live pending codes; expired ones free their slot', () => {
-        for (let index = 0; index < QAAP_HANDOFF_MAX_PENDING_LINKS; index++) {
-            begin(`Device ${index}`, T0);
+        // The production cap (QAAP_HANDOFF_MAX_PENDING_LINKS) is large: writing that many rows with synchronous=FULL
+        // takes over 10 s on Windows CI, so the same rule is checked on a store with a small cap.
+        expect(QAAP_HANDOFF_MAX_PENDING_LINKS).to.be.greaterThan(100);
+        class SmallCapHandoffLinkStore extends QaapHandoffLinkStore {
+            protected override readonly maxPendingLinks = 25;
         }
-        expect(store.start('one too many', T0 + 1000)).to.equal(undefined);
+        const capped = new SmallCapHandoffLinkStore();
+        for (let index = 0; index < 25; index++) {
+            expect(capped.start(`Device ${index}`, T0), `slot ${index}`).to.not.equal(undefined);
+        }
+        expect(capped.start('one too many', T0 + 1000)).to.equal(undefined);
         // After expiry the sweep frees every slot.
-        expect(store.start('later', T0 + 600_000)).to.not.equal(undefined);
+        expect(capped.start('later', T0 + 600_000)).to.not.equal(undefined);
     });
 
     it('stops resolving a link token whose login left the beta allowlist, and resolves it again when re-admitted', () => {
