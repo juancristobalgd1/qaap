@@ -70,7 +70,13 @@ describe('qaap-handoff-snapshot helpers', () => {
             '.npmrc', 'pkg/.netrc', 'credentials', 'credentials.json', '.aws/config', 'x/.aws/credentials', '.qaap-attachments/a.png']) {
             expect(isQaapHandoffDeniedPath(denied), denied).to.equal(true);
         }
-        for (const allowed of ['src/env.ts', 'README.md', 'keys.ts', 'docs/aws.md', 'environment/index.ts', 'my_id.txt']) {
+        for (const denied of ['.git-credentials', 'py/.pypirc', '.yarnrc.yml', '.pgpass', 'certs/site.pfx', 'putty.ppk', 'android/release.jks',
+            'app.keystore', '.docker/config.json', 'home/.kube/config', 'infra/prod.tfvars', 'infra/vars.tfvars.json', 'terraform.tfstate',
+            'terraform.tfstate.backup', 'gnupg/secring.gpg']) {
+            expect(isQaapHandoffDeniedPath(denied), denied).to.equal(true);
+        }
+        for (const allowed of ['src/env.ts', 'README.md', 'keys.ts', 'docs/aws.md', 'environment/index.ts', 'my_id.txt',
+            'config.json', 'docker/config.json', 'kube/config', 'src/config', '.yarnrc', 'tfstate.md']) {
             expect(isQaapHandoffDeniedPath(allowed), allowed).to.equal(false);
         }
     });
@@ -253,6 +259,36 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
             ensureBase: ensureBaseFromBare(cloud), createWorktree: createWorktree(cloud),
         });
         expect(read(target.worktreePath, '.env.example')).to.equal('A=committed\n');
+    });
+
+    it('refuses a move whose unpushed commits contain a secret file, even one removed again later', async () => {
+        write(local, '.env', 'TOKEN=1\n');
+        git(local, 'add', '-f', '.env');
+        git(local, 'commit', '-q', '-m', 'oops');
+        git(local, 'rm', '-q', '--cached', '.env');
+        git(local, 'commit', '-q', '-m', 'remove it again');
+        try {
+            await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV);
+            expect.fail('expected secrets_in_unpushed_commits');
+        } catch (error) {
+            expect((error as QaapHandoffError).code).to.equal('secrets_in_unpushed_commits');
+            expect((error as Error).message).to.contain('.env');
+        }
+        expect(git(local, 'for-each-ref', 'refs/qaap/')).to.equal('');
+    });
+
+    it('refuses files over the cap in unpushed commits (sender), and in a received pack (receiver)', async () => {
+        write(local, 'big.dat', 'x'.repeat(4096));
+        git(local, 'add', 'big.dat');
+        git(local, 'commit', '-q', '-m', 'big file');
+        await expectHandoffError(createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV, { maxFileBytes: 1024 }), 'bundle_too_large');
+        const { manifest, bundle } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV);
+        let worktrees = 0;
+        await expectHandoffError(applyQaapHandoffSnapshotIntoWorktree({
+            git: qaapLocalHandoffGit, repoRoot: cloud, bundle, manifest, conversationId: CONV, maxFileBytes: 1024,
+            ensureBase: ensureBaseFromBare(cloud), createWorktree: async sha => { worktrees++; return createWorktree(cloud)(sha); },
+        }), 'bundle_too_large');
+        expect(worktrees).to.equal(0);
     });
 
     it('refuses a repository without a remote base, or whose remote is not GitHub', async () => {

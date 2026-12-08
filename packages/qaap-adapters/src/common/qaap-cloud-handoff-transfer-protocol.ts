@@ -42,13 +42,14 @@ export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: stri
 /** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
 export function isQaapHandoffTransferRoute(method: string | undefined, url: string | undefined): boolean {
     const verb = (method ?? '').toUpperCase();
-    const pathname = (url ?? '').split('?', 1)[0];
+    // Lower-cased: Express matches routes case-insensitively, so every check must too.
+    const pathname = (url ?? '').split('?', 1)[0].toLowerCase();
     return QAAP_HANDOFF_TRANSFER_ROUTES.some(route => route.method === verb && route.path.test(pathname));
 }
 
 /** True for any path under {@link QAAP_HANDOFF_CONVERSATIONS_PATH} (served by the conversation side, not the link side). */
 export function isQaapHandoffConversationsPath(url: string | undefined): boolean {
-    const pathname = (url ?? '').split('?', 1)[0];
+    const pathname = (url ?? '').split('?', 1)[0].toLowerCase();
     return pathname === QAAP_HANDOFF_CONVERSATIONS_PATH || pathname.startsWith(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/`);
 }
 
@@ -105,6 +106,8 @@ export interface QaapConversationHandoffState {
     readonly exportRequestId?: string;
     /** Last heartbeat of the owner. */
     readonly heartbeatAt?: number;
+    /** Cloud only: when the sweeper removed the returned worktree and refs ({@link QAAP_HANDOFF_RETENTION_MS} after return). */
+    readonly sweptAt?: number;
 }
 
 /** Which side this process is, for {@link isQaapConversationHandoffWritableHere}. */
@@ -247,6 +250,7 @@ export interface QaapHandoffLease {
 /** Error codes of the transfer routes (`{ error, message? }`). */
 export type QaapHandoffErrorCode =
     | 'no_remote_base'
+    | 'secrets_in_unpushed_commits'
     | 'snapshot_failed'
     | 'not_github_remote'
     | 'bundle_too_large'

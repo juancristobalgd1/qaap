@@ -90,8 +90,17 @@ export const qaapLocalHandoffGit: QaapHandoffGit = (cwd, args, options = {}) => 
  * manager and netrc credentials, AWS config, and Qaap's own attachment folder. Matched per path segment / basename.
  */
 export const QAAP_HANDOFF_DENY_LIST: readonly string[] = [
-    '.env*', '*.pem', '*.key', '*.p12', 'id_*', '.npmrc', '.netrc', 'credentials*', '.aws/**', '.qaap-attachments/**',
+    '.env*', '*.pem', '*.key', '*.p12', '*.pfx', '*.ppk', '*.jks', '*.keystore', 'id_*', 'secring.gpg',
+    '.npmrc', '.netrc', '.git-credentials', '.pypirc', '.yarnrc.yml', '.pgpass', 'credentials*',
+    '*.tfvars', '*.tfvars.json', '*.tfstate', '*.tfstate.backup',
+    '.aws/**', '.docker/config.json', '.kube/config', '.qaap-attachments/**',
 ];
+
+const DENIED_DIRECTORIES = new Set(['.aws', '.qaap-attachments']);
+const DENIED_NAMES = new Set(['.npmrc', '.netrc', '.git-credentials', '.pypirc', '.yarnrc.yml', '.pgpass', 'secring.gpg']);
+const DENIED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx', '.ppk', '.jks', '.keystore', '.tfvars', '.tfvars.json', '.tfstate', '.tfstate.backup'];
+/** Files denied only inside a given directory: `<dir>/<name>`. */
+const DENIED_NESTED = new Set(['.docker/config.json', '.kube/config']);
 
 /** True when a repository-relative path (forward slashes) falls under {@link QAAP_HANDOFF_DENY_LIST}. */
 export function isQaapHandoffDeniedPath(relativePath: string): boolean {
@@ -99,16 +108,18 @@ export function isQaapHandoffDeniedPath(relativePath: string): boolean {
     if (segments.length === 0) {
         return false;
     }
-    if (segments.slice(0, -1).some(segment => segment === '.aws' || segment === '.qaap-attachments')) {
+    if (segments.slice(0, -1).some(segment => DENIED_DIRECTORIES.has(segment.toLowerCase()))) {
         return true;
     }
     const base = segments[segments.length - 1];
     const lower = base.toLowerCase();
+    const parent = segments.length > 1 ? segments[segments.length - 2].toLowerCase() : '';
     return lower.startsWith('.env')
-        || lower.endsWith('.pem') || lower.endsWith('.key') || lower.endsWith('.p12')
+        || DENIED_EXTENSIONS.some(extension => lower.endsWith(extension))
         || base.startsWith('id_')
-        || lower === '.npmrc' || lower === '.netrc'
-        || lower.startsWith('credentials');
+        || DENIED_NAMES.has(lower)
+        || lower.startsWith('credentials')
+        || DENIED_NESTED.has(`${parent}/${lower}`);
 }
 
 /** The refs a handoff keeps per conversation: `out` (S, sender), `in` (S, receiver), `return` (C). */
@@ -331,6 +342,65 @@ async function blobSizes(git: QaapHandoffGit, cwd: string, shas: readonly string
     return sizes;
 }
 
+/**
+ * Memory bounds for the git processes that pack or index a handoff: one thread, a bounded delta window and base cache,
+ * and files over 1 MB streamed instead of deltified. Without them a hostile pack could make `index-pack` hold many
+ * large inflated bases at once (git's defaults scale with cores and allow 96 MB+ per thread).
+ */
+export const QAAP_HANDOFF_GIT_MEMORY_BOUNDS: readonly string[] = [
+    '-c', 'pack.threads=1', '-c', 'pack.windowMemory=128m', '-c', 'pack.deltaCacheSize=64m',
+    '-c', 'core.deltaBaseCacheLimit=64m', '-c', 'core.bigFileThreshold=1m',
+];
+
+/** Total inflated size of the objects a handoff may bring (the per-file cap is {@link QAAP_HANDOFF_MAX_FILE_BYTES}). */
+export const QAAP_HANDOFF_MAX_INFLATED_BYTES = 500 * 1024 * 1024;
+
+export interface QaapHandoffIntroducedBlob {
+    readonly sha: string;
+    readonly path: string;
+    readonly size: number;
+}
+
+/** The blobs reachable from `tip` but not from `exclude` (what a bundle `tip --not exclude` carries), with their paths. */
+export async function listQaapHandoffIntroducedBlobs(git: QaapHandoffGit, cwd: string, tip: string, exclude: string): Promise<QaapHandoffIntroducedBlob[]> {
+    const named = await gitOk(git, cwd, ['rev-list', '--objects', tip, `^${exclude}`], { timeoutMs: 300_000 });
+    const pathBySha = new Map<string, string>();
+    for (const line of named.split(/\r?\n/)) {
+        const space = line.indexOf(' ');
+        if (space > 0) {
+            pathBySha.set(line.slice(0, space), line.slice(space + 1));
+        }
+    }
+    if (pathBySha.size === 0) {
+        return [];
+    }
+    const out = await gitOk(git, cwd, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'],
+        { input: `${[...pathBySha.keys()].join('\n')}\n`, timeoutMs: 300_000 });
+    const blobs: QaapHandoffIntroducedBlob[] = [];
+    for (const line of out.split(/\r?\n/)) {
+        const [sha, type, size] = line.trim().split(' ');
+        if (type === 'blob' && sha && /^\d+$/.test(size ?? '')) {
+            blobs.push({ sha, path: pathBySha.get(sha) ?? '', size: Number(size) });
+        }
+    }
+    return blobs;
+}
+
+/** Refuses (`bundle_too_large`) blobs above the per-file cap or a total above {@link QAAP_HANDOFF_MAX_INFLATED_BYTES}. */
+export function assertQaapHandoffBlobSizes(blobs: readonly QaapHandoffIntroducedBlob[], maxFileBytes = QAAP_HANDOFF_MAX_FILE_BYTES,
+    maxTotalBytes = QAAP_HANDOFF_MAX_INFLATED_BYTES): void {
+    const large = blobs.filter(blob => blob.size > maxFileBytes).map(blob => blob.path || blob.sha);
+    if (large.length > 0) {
+        throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/fileTooLarge',
+            'Files over {0} MB cannot move: {1}', String(Math.floor(maxFileBytes / 1024 / 1024)), large.slice(0, 10).join(', ')));
+    }
+    const total = blobs.reduce((sum, blob) => sum + blob.size, 0);
+    if (total > maxTotalBytes) {
+        throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/inflatedTooLarge',
+            'The changes to move add up to {0} MB; the limit is {1} MB.', String(Math.ceil(total / 1024 / 1024)), String(Math.floor(maxTotalBytes / 1024 / 1024))));
+    }
+}
+
 /** `git bundle create - <ref> ^<exclude>` (to stdout); refuses a bundle above `maxBytes` (`bundle_too_large`). */
 export async function writeQaapHandoffBundle(git: QaapHandoffGit, cwd: string, ref: string, exclude: string,
     maxBytes = QAAP_HANDOFF_MAX_BUNDLE_BYTES): Promise<Buffer> {
@@ -339,7 +409,7 @@ export async function writeQaapHandoffBundle(git: QaapHandoffGit, cwd: string, r
     if (count === '0') {
         return Buffer.alloc(0);
     }
-    const result = await git(cwd, ['bundle', 'create', '-q', '-', ref, `^${exclude}`], { timeoutMs: 300_000, binaryStdout: true });
+    const result = await git(cwd, [...QAAP_HANDOFF_GIT_MEMORY_BOUNDS, 'bundle', 'create', '-q', '-', ref, `^${exclude}`], { timeoutMs: 300_000, binaryStdout: true });
     const bundle = result.stdoutBuffer;
     if (result.status !== 0 || !bundle) {
         if (/maxBuffer/i.test(result.stderr)) {
@@ -422,7 +492,7 @@ export async function importQaapHandoffBundle(git: QaapHandoffGit, cwd: string, 
             throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theBundleNeedsACommit', 'The bundle needs a commit this repository does not have.'));
         }
     }
-    const indexed = await git(cwd, ['index-pack', '--stdin', '--fix-thin', '--strict'], {
+    const indexed = await git(cwd, [...QAAP_HANDOFF_GIT_MEMORY_BOUNDS, 'index-pack', '--stdin', '--fix-thin', '--strict', '--threads=1'], {
         input: bundle.subarray(parsed.packOffset), timeoutMs: 300_000,
     });
     if (indexed.status !== 0) {
@@ -452,6 +522,17 @@ export async function createQaapHandoffSnapshot(git: QaapHandoffGit, repoRoot: s
     const outRef = qaapHandoffRef(conversationId, 'out');
     const base = await resolveQaapHandoffRemoteBase(git, repoRoot);
     const snapshot = await createQaapHandoffSnapshotCommit(git, repoRoot, options);
+    // The snapshot commit is filtered, but the commits not pushed yet travel as they are: history cannot be filtered
+    // without rewriting it, so a secret file in any of them refuses the move.
+    const unpushed = await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.headSha, base.baseSha);
+    const secrets = [...new Set(unpushed.map(blob => blob.path).filter(isQaapHandoffDeniedPath))];
+    if (secrets.length > 0) {
+        throw new QaapHandoffError('secrets_in_unpushed_commits', nls.localize('theia/qaap/handoff/secretsInUnpushedCommits',
+            'Commits that are not pushed yet contain secret files ({0}). Remove them from those commits before moving to the cloud.',
+            secrets.slice(0, 10).join(', ')));
+    }
+    assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.snapshotSha, base.baseSha),
+        options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES);
     await gitOk(git, repoRoot, ['update-ref', outRef, snapshot.snapshotSha]);
     const bundle = await writeQaapHandoffBundle(git, repoRoot, outRef, base.baseSha, options.maxBundleBytes);
     return {
@@ -509,6 +590,8 @@ export interface QaapApplyHandoffSnapshotInput {
     /** Fetch the manifest's base (`baseRef`) from the remote; called only when `baseSha` is missing locally. */
     readonly ensureBase: (manifest: QaapHandoffManifest) => Promise<void>;
     readonly createWorktree: QaapHandoffWorktreeFactory;
+    /** Per-file cap of the introduced blobs (default {@link QAAP_HANDOFF_MAX_FILE_BYTES}). */
+    readonly maxFileBytes?: number;
 }
 
 /** Bring a received snapshot into a new task worktree of `repoRoot`: HEAD at `headSha`, S's changes uncommitted. */
@@ -528,6 +611,8 @@ export async function applyQaapHandoffSnapshotIntoWorktree(input: QaapApplyHando
     if ((await git(repoRoot, ['merge-base', '--is-ancestor', manifest.baseSha, manifest.headSha])).status !== 0) {
         throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theManifestBaseIsNot', 'The manifest base is not an ancestor of its head.'));
     }
+    // What the pack brought, inflated, before anything is checked out (same caps as the sender).
+    assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, manifest.snapshotSha, manifest.baseSha), input.maxFileBytes);
     const worktree = await input.createWorktree(manifest.headSha);
     await materializeSnapshot(git, worktree.worktreePath, manifest.snapshotSha);
     return worktree;
@@ -615,6 +700,7 @@ export async function applyQaapReturnBundleLocally(input: QaapApplyReturnBundleI
     if (await gitTry(git, repoRoot, ['rev-parse', '--verify', `${returnManifest.snapshotSha}^1`]) !== cloudHead) {
         throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theReturnSnapshotIsNot', 'The return snapshot is not a child of the cloud head.'));
     }
+    assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, returnManifest.snapshotSha, haveSha), input.snapshotOptions?.maxFileBytes);
     const localHead = await gitTry(git, repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
     const descendant = cloudHead === input.movedHeadSha
         || (await git(repoRoot, ['merge-base', '--is-ancestor', input.movedHeadSha, cloudHead])).status === 0;
