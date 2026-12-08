@@ -173,21 +173,34 @@ export class QaapCloudHandoffDesktopClient {
             if ((handoff.state !== 'cloud' && handoff.state !== 'returning') || !handoff.baseSha) {
                 throw new QaapHandoffError('busy', IN_TRANSIT());
             }
-            // A retry after a lost answer reuses the same request id, so the cloud replays its export.
-            const exportRequestId = handoff.state === 'returning' && handoff.exportRequestId ? handoff.exportRequestId : randomUUID();
-            const cloudState: QaapConversationHandoffState = { ...handoff, state: 'cloud' };
-            this.setHandoff(conversationId, { ...handoff, state: 'returning', exportRequestId });
-            // A transport failure leaves the outcome unknown (the cloud may have released the lease): the conversation
-            // stays `returning`, so the next attempt replays the export under the same request id.
-            const response = await this.transport.send({
-                method: 'POST', path: qaapHandoffExportPath(conversationId), contentType: 'application/json',
-                body: Buffer.from(JSON.stringify({ clientRequestId: exportRequestId, epoch: handoff.epoch, haveSha: handoff.baseSha, force: options.force === true })),
-                timeoutMs: TRANSFER_TIMEOUT_MS,
-            });
+            // The same request id for every attempt until the conversation is back: a retry after a lost answer (or after
+            // a refusal while an earlier export was still running) makes the cloud replay that export.
+            const exportRequestId = handoff.exportRequestId ?? randomUUID();
+            const cloudState: QaapConversationHandoffState = { ...handoff, state: 'cloud', exportRequestId };
+            this.setHandoff(conversationId, { ...handoff, state: 'returning', exportRequestId, transitStartedAt: handoff.transitStartedAt ?? this.now() });
+            let response: QaapCloudHandoffTransportResponse;
+            try {
+                response = await this.sendTransfer({
+                    method: 'POST', path: qaapHandoffExportPath(conversationId), contentType: 'application/json',
+                    body: Buffer.from(JSON.stringify({ clientRequestId: exportRequestId, epoch: handoff.epoch, haveSha: handoff.baseSha, force: options.force === true })),
+                    timeoutMs: TRANSFER_TIMEOUT_MS,
+                });
+            } catch (error) {
+                // Unknown outcome (the cloud may have released the lease): stay `returning`, the next attempt replays.
+                if (this.neverSent(error) && handoff.state === 'cloud') {
+                    this.setHandoff(conversationId, cloudState);
+                }
+                throw error;
+            }
             if (response.status !== 200) {
-                this.setHandoff(conversationId, cloudState);
+                if (this.errorCode(response) === 'stale_epoch') {
+                    await this.settleStaleExport(conversationId, cloudState);
+                } else {
+                    this.setHandoff(conversationId, cloudState);
+                }
                 throw this.errorFrom(response);
             }
+            // The cloud released the lease: a failure below leaves `returning`, and the next attempt replays the export.
             const frame = decodeQaapHandoffFrame<QaapHandoffExportHeader>(response.body);
             const returnManifest = parseQaapHandoffReturnManifest(frame.header.returnManifest);
             if (returnManifest.haveSha !== handoff.baseSha) {
@@ -234,6 +247,22 @@ export class QaapCloudHandoffDesktopClient {
             return undefined;
         }
         return this.markInCloud(conv, lease, leftover.clientRequestId ?? randomUUID(), undefined, undefined);
+    }
+
+    /**
+     * An export refused with `stale_epoch`: the desktop's epoch is not the cloud's. While the cloud still holds the
+     * conversation, take its epoch (the next attempt then works); otherwise the outcome is unknown: stay `returning`.
+     */
+    protected async settleStaleExport(conversationId: string, cloudState: QaapConversationHandoffState): Promise<void> {
+        let lease: QaapHandoffLease | undefined;
+        try {
+            lease = await this.fetchCloudLease(conversationId);
+        } catch {
+            return;
+        }
+        if (lease?.state === 'cloud') {
+            this.setHandoff(conversationId, { ...cloudState, epoch: lease.epoch });
+        }
     }
 
     /** Records the cloud's lease locally: `cloud`, read-only here. */
