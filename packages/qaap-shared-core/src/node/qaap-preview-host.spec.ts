@@ -199,6 +199,32 @@ describe('earlyMiddlewareExtracted', () => {
         expect(unknown.nextCalled).to.equal(false);
     });
 
+    it('hands labels that are no dev server to the static workspace-file grants before answering unknown', () => {
+        const staticLabel = 'a'.repeat(32);
+        const asked: string[] = [];
+        const context: Partial<QaapDevPreviewEndpointContext> = {
+            ...ctx(),
+            serveStaticFilePreview: (hostLabel: string, _req: Request, res: Response) => {
+                asked.push(hostLabel);
+                if (hostLabel !== staticLabel) {
+                    return false;
+                }
+                res.status(200).send('static file');
+                return true;
+            },
+        };
+        const handlers = earlyMiddlewareExtracted(context as QaapDevPreviewEndpointContext);
+        const served = run(handlers, `${staticLabel}.preview.example.test`, '/docs/index.html', context);
+        expect(served.status).to.equal(200);
+        expect(served.body).to.equal('static file');
+        expect(served.nextCalled).to.equal(false);
+        const unknown = run(handlers, `${'0'.repeat(32)}.preview.example.test`, '/index.html', context);
+        expect(unknown.status).to.equal(404);
+        // A dev-server label never reaches the static grants.
+        run(handlers, `${label}.preview.example.test`, '/', context);
+        expect(asked).to.deep.equal([staticLabel, '0'.repeat(32)]);
+    });
+
     it('lets main-origin requests through with the shell frame guard on the shell document only', () => {
         const context = ctx();
         const handlers = earlyMiddlewareExtracted(context as QaapDevPreviewEndpointContext);

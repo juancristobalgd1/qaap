@@ -28,6 +28,7 @@ import { probeQaapPreviewPidLiveness, type QaapPreviewPidLiveness } from './qaap
 import { handleCurrentProjectPreviewExtracted, handleIdentityProbeExtracted, handleIdentityProxyExtracted, handleProbeExtracted, handleProxyExtracted, handleReleaseExtracted, handleWebSocketUpgradeExtracted, isPreviewProcessDeadExtracted, mayProxyPortExtracted, nextAllocationCandidateExtracted, onStartExtracted, previewForRequestExtracted, proxyWebSocketExtracted, reapStoppedPreviewsExtracted } from './qaap-dev-preview-endpoint-streaming';
 import { buildIdentityPreviewUrlExtracted, firstHeaderValueExtracted, forgetHeadUnsupportedPort, forwardHttpExtracted, previewBaseDomainExtracted, previewHostLabelExtracted, probeLocalDevServerExtracted, probeLocalDevServerStateExtracted, resolvePublicOriginExtracted, rewriteDevPreviewBodyExtracted, rewriteDevPreviewLocationExtracted, rewritePreviewCspExtracted, rewriteViteHmrClientExtracted, shouldRewriteProxyBodyExtracted } from './qaap-dev-preview-endpoint-timeline';
 import type { QaapDevServerProbeState } from './qaap-dev-preview-endpoint-timeline';
+import { QaapStaticFilePreviewService } from './qaap-static-file-preview-service';
 
 export const PROBE_TIMEOUT_MS = 2500;
 export const LOCAL_TARGET_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0']);
@@ -87,6 +88,10 @@ export class QaapDevPreviewEndpoint implements BackendApplicationContribution, Q
     /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
     @inject(QaapRawWebSocketUpgradeGate)
     protected readonly upgradeGate: QaapRawWebSocketUpgradeGate;
+
+    /** Workspace files previewed on an isolated host ("Open Preview" of an HTML file). Optional for tests. */
+    @inject(QaapStaticFilePreviewService) @optional()
+    protected readonly staticFilePreviews?: QaapStaticFilePreviewService;
 
     /** Runs before static file handlers; see {@link earlyMiddlewareExtracted}. Optional for tests. */
     @inject(EarlyExpressMiddleware) @optional()
@@ -461,5 +466,10 @@ export class QaapDevPreviewEndpoint implements BackendApplicationContribution, Q
     /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
     public firstHeaderValue(value: string | string[] | undefined): string | undefined {
         return firstHeaderValueExtracted(this, value);
+    }
+
+    /** @internal Used by the extracted qaap-dev-preview-endpoint-* modules. */
+    public serveStaticFilePreview(hostLabel: string, req: Request, res: Response): boolean {
+        return this.staticFilePreviews?.serve(hostLabel, req, res) ?? false;
     }
 }

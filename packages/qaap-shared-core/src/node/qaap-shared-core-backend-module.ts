@@ -37,6 +37,7 @@ import { QaapProjectSessionStore } from './qaap-project-session-store';
 import { QaapProductionBootGuardContribution } from './qaap-production-boot-guard';
 import { QaapRawWebSocketUpgradeGate } from './qaap-raw-websocket-upgrade-gate';
 import { QaapRepositoryRemovalContribution } from './qaap-repository-removal-contribution';
+import { QaapStaticFilePreviewService } from './qaap-static-file-preview-service';
 
 export default new ContainerModule(bind => {
     bind(QaapProductionBootGuardContribution).toSelf().inSingletonScope();
@@ -73,6 +74,8 @@ export default new ContainerModule(bind => {
     bind(BackendApplicationContribution).toService(QaapGithubOauthEndpoint);
     bind(QaapMissingCloneRecovery).toSelf().inSingletonScope();
     bind(QaapDevPreviewPortRegistry).toSelf().inSingletonScope();
+    bind(QaapStaticFilePreviewService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapStaticFilePreviewService);
     bind(QaapDevPreviewEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDevPreviewEndpoint);
     bind(QaapFrameCheckEndpoint).toSelf().inSingletonScope();
