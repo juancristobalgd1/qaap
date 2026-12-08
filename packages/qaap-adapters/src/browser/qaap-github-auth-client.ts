@@ -66,7 +66,7 @@ import {
  * (180 s by default), so this client budget stays above the server's worst case: the user sees the
  * server's error instead of racing it with a client abort.
  */
-const QAAP_GITHUB_WORKSPACE_TIMEOUT_MS = 210_000;
+export const QAAP_GITHUB_WORKSPACE_TIMEOUT_MS = 210_000;
 const QAAP_GITHUB_LIST_TIMEOUT_MS = 30_000;
 /** Pull request listing fans out over several repositories (server deadline 45 s). */
 const QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS = 60_000;

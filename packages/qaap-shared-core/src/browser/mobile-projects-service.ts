@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
 import { DEFAULT_WINDOW_HASH } from '@theia/core/lib/common/window';
 import { LabelProvider } from '@theia/core/lib/browser';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { MessageService } from '@theia/core/lib/common/message-service';
+import { CommandService } from '@theia/core/lib/common/command';
 import { environment } from '@theia/core/lib/common';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog/file-dialog-service';
@@ -77,6 +78,10 @@ export class MobileProjectsService {
     @inject(FileDialogService)
     /** @internal Used by the extracted mobile-projects-service-* modules. */
     public readonly fileDialogService: FileDialogService;
+
+    @inject(CommandService) @optional()
+    /** @internal Used by the extracted mobile-projects-service-* modules (plan-limit "Upgrade plan" opens billing). */
+    public readonly commandService: CommandService | undefined;
 
     @inject(MobileProjectsActiveTasks)
     /** @internal Used by the extracted mobile-projects-service-* modules. */

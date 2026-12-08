@@ -8,7 +8,10 @@ import {
     createQaapGithubRepository,
     createQaapLocalProject,
     openQaapGithubRepository,
+    QAAP_GITHUB_WORKSPACE_TIMEOUT_MS,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { QaapUserFacingError } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
+import { QAAP_OPEN_BILLING_COMMAND_ID, QaapPlanLimit, type QaapPlanLimitReason } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import type { QaapGithubOpenRepositoryResponse, QaapGithubRepositorySummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     formatRepositoryImportStatus,
@@ -380,22 +383,81 @@ export async function createGithubProjectExtracted(ctx: MobileProjectsServiceCon
             nls.localize('qaap/mobileProjects/creatingRepo', 'Creating {0}…', name),
             { kind: 'loading' }
         );
+        // The request is bounded by the client (QAAP_GITHUB_WORKSPACE_TIMEOUT_MS); the workspace open after it is not.
+        // "Creating…" must never outlive the attempt, whatever path it takes.
+        const loading = armLoadingSnackbarWatchdog(QAAP_GITHUB_WORKSPACE_TIMEOUT_MS + CREATE_REPOSITORY_WATCHDOG_GRACE_MS);
+        let result: QaapGithubOpenRepositoryResponse;
         try {
-            const result = await createQaapGithubRepository({ name, private: value.private });
+            result = await createQaapGithubRepository({ name, private: value.private });
+        } catch (err) {
+            loading.settle(true);
+            const planLimit = err instanceof QaapUserFacingError ? QaapPlanLimit.fromResponseBody(err.code, err.details) : undefined;
+            if (planLimit) {
+                await showPlanLimitExtracted(ctx, planLimit);
+                return undefined;
+            }
+            await ctx.messageService.error(err instanceof Error ? err.message : String(err));
+            return undefined;
+        }
+        try {
             const workspaceUri = new URI(result.workspaceUri);
             ctx.registerGithubWorkspaceProject(result.repository, workspaceUri);
             if (!await ctx.openWorkspaceUri(workspaceUri)) {
+                loading.settle(true);
                 return ctx.loadProjects();
             }
+            loading.settle(false);
             MobileSnackbar.show(
                 nls.localize('qaap/mobileProjects/repoCreated', 'Created {0}', result.repository.fullName),
                 { kind: 'success', duration: 2400 }
             );
             return ctx.loadProjects();
         } catch (err) {
-            MobileSnackbar.dismiss();
+            loading.settle(true);
             await ctx.messageService.error(err instanceof Error ? err.message : String(err));
             return undefined;
+        }
+}
+
+/** Extra time past the client's own request timeout before the watchdog drops a still-showing "Creating…". */
+const CREATE_REPOSITORY_WATCHDOG_GRACE_MS = 30_000;
+
+/**
+ * Drops the loading snackbar after `timeoutMs` if the flow that showed it has not settled by then. `settle(dismiss)`
+ * stops the watchdog, dismissing the snackbar too unless the caller replaces it with its own outcome toast.
+ */
+export function armLoadingSnackbarWatchdog(timeoutMs: number): { settle(dismiss: boolean): void } {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                console.warn(`[qaap-projects] loading toast still showing after ${timeoutMs} ms, dismissing it`);
+                MobileSnackbar.dismiss();
+            }
+        }, timeoutMs);
+        return {
+            settle(dismiss: boolean): void {
+                clearTimeout(timer);
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                if (dismiss) {
+                    MobileSnackbar.dismiss();
+                }
+            },
+        };
+}
+
+/** The plan boundary message the import dialog shows, with its "Upgrade plan" action opening the billing sheet. */
+async function showPlanLimitExtracted(ctx: MobileProjectsServiceContext, reason: QaapPlanLimitReason): Promise<void> {
+        const upgrade = QaapPlanLimit.ctaLabel(reason);
+        const commandService = ctx.commandService;
+        const choice = commandService
+            ? await ctx.messageService.warn(QaapPlanLimit.describe(reason), upgrade)
+            : await ctx.messageService.warn(QaapPlanLimit.describe(reason));
+        if (choice === upgrade && commandService) {
+            await commandService.executeCommand(QAAP_OPEN_BILLING_COMMAND_ID);
         }
 }
 

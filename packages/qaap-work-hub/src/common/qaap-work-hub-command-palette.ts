@@ -8,12 +8,13 @@ import {
     QAAP_WORK_HUB_AI_FEATURES_COMMAND,
     QAAP_WORK_HUB_COLOR_THEME_COMMAND,
 } from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
+import { QAAP_OPEN_BILLING_COMMAND_ID } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 
 /** Opens the Work Hub Settings sheet (preferences embedded overlay). */
 export const QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND = 'qaap.workHub.openSettings';
 
 /** Opens the Work Hub Billing sheet. */
-export const QAAP_WORK_HUB_OPEN_BILLING_COMMAND = 'qaap.workHub.openBilling';
+export const QAAP_WORK_HUB_OPEN_BILLING_COMMAND = QAAP_OPEN_BILLING_COMMAND_ID;
 
 /** Starts a new agent / empty chat on the Work Hub surface. */
 export const QAAP_WORK_HUB_NEW_AGENT_COMMAND = 'qaap.workHub.newAgent';

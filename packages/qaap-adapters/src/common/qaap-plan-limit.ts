@@ -20,6 +20,9 @@ export const QAAP_PLAN_REPO_LIMIT_CODE = 'plan_repo_limit';
 
 export type QaapPlanLimitReason = 'repo_limit' | 'storage_limit';
 
+/** Command that opens the billing (plan) sheet; registered by the Work Hub, executed by lower layers by id. */
+export const QAAP_OPEN_BILLING_COMMAND_ID = 'qaap.workHub.openBilling';
+
 export type QaapPlanLimitCta = 'upgrade';
 
 const PLAN_LIMIT_REASONS: readonly QaapPlanLimitReason[] = ['repo_limit', 'storage_limit'];
@@ -44,6 +47,25 @@ export class QaapPlanLimit {
         const match = text ? PLAN_LIMIT_TAG.exec(text) : null;
         const reason = match?.[1] as QaapPlanLimitReason | undefined;
         return reason && PLAN_LIMIT_REASONS.includes(reason) ? reason : undefined;
+    }
+
+    /**
+     * Reason of a plan-limit HTTP error body (`{ code: 'plan_limit', reason }`, or the legacy `plan_repo_limit`
+     * repo cap), `undefined` when the body is not a plan-limit refusal.
+     */
+    static fromResponseBody(code: string | undefined, body: string | undefined): QaapPlanLimitReason | undefined {
+        if (!QaapPlanLimit.isPlanLimitCode(code)) {
+            return undefined;
+        }
+        try {
+            const reason = (JSON.parse(body ?? '') as { reason?: unknown }).reason;
+            if (typeof reason === 'string' && (PLAN_LIMIT_REASONS as readonly string[]).includes(reason)) {
+                return reason as QaapPlanLimitReason;
+            }
+        } catch {
+            // Not JSON: the code alone still names a plan boundary; the repo cap is the one without a reason.
+        }
+        return 'repo_limit';
     }
 
     static strip(text: string): string {

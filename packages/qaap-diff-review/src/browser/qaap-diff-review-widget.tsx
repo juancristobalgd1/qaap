@@ -47,6 +47,7 @@ import {
 import { confirmVerifyCommitReadiness } from './qaap-verify-commit-confirm';
 import { QaapBulkReviewAction, runQaapBulkReviewAction } from './qaap-diff-review-bulk-action';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
+import { QAAP_DIFF_REVIEW_CHANGES_TIMEOUT_MS, QaapDiffReviewChangesTimeoutError, runQaapDiffReviewChangesRequest } from './qaap-diff-review-changes-request';
 
 /** Git extension commands used by the commit without a message (see also QAAP_BULK_REVIEW_GIT_COMMANDS). */
 const GIT_STAGE_ALL = 'git.stageAll';
@@ -191,6 +192,10 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected agentDiffRequestSerial = 0;
     protected readonly latestAgentDiffRequest = new Map<string, number>();
     protected refreshRequestSerial = 0;
+    /** Aborts the in-flight `/changes` read when a newer refresh starts (its result would be dropped anyway). */
+    protected refreshAbort: AbortController | undefined;
+    /** Budget of one changes read; past it the view shows a recoverable error instead of spinning forever. */
+    protected changesRequestTimeoutMs = QAAP_DIFF_REVIEW_CHANGES_TIMEOUT_MS;
     protected selectRequestSerial = 0;
     /** Agent Changes tab: per-file diff sections expanded in the accordion. */
     protected readonly expandedAgentFiles = new Set<string>();
@@ -470,26 +475,34 @@ export class QaapDiffReviewWidget extends ReactWidget {
         }
         this.loadingChanges = true;
         this.update();
+        // A newer refresh supersedes this one: abort the older read instead of letting it hold a connection.
+        this.refreshAbort?.abort();
+        const abort = new AbortController();
+        this.refreshAbort = abort;
+        const startedAt = Date.now();
         try {
             const baseCommit = this.activeBaseCommit();
             const changesUrl = (base: string | undefined): string => QaapDiffReviewScope.changesUrl(requestRoot, base);
-            let response = await fetch(changesUrl(baseCommit), { credentials: 'include' });
-            if (!response.ok && response.status === 400 && baseCommit) {
-                // The baseline was rejected (for example garbage-collected): show the repository's changes instead.
-                console.warn(`[qaap-diff-review] task baseline ${baseCommit} rejected, showing repository changes`);
-                this.baselineFallback = true;
-                response = await fetch(changesUrl(undefined), { credentials: 'include' });
-            }
-            if (!response.ok) {
-                // The server's own message (e.g. 410: the conversation's task worktree was removed), not a bare code.
-                throw await QaapUserFacingErrors.fromResponse(response, `changes request failed (${response.status})`);
-            }
-            const body = await response.json() as {
-                files?: QaapGitChangedFile[];
-                branch?: string;
-                prReadiness?: QaapGitPrReadiness;
-                gitIdentity?: QaapGitIdentity;
-            };
+            // Bounded: a hung backend request (git, baseline snapshot) used to leave "Checking workspace changes…" forever.
+            const body = await runQaapDiffReviewChangesRequest(async signal => {
+                let response = await fetch(changesUrl(baseCommit), { credentials: 'include', signal });
+                if (!response.ok && response.status === 400 && baseCommit) {
+                    // The baseline was rejected (for example garbage-collected): show the repository's changes instead.
+                    console.warn(`[qaap-diff-review] task baseline ${baseCommit} rejected, showing repository changes`);
+                    this.baselineFallback = true;
+                    response = await fetch(changesUrl(undefined), { credentials: 'include', signal });
+                }
+                if (!response.ok) {
+                    // The server's own message (e.g. 410: the conversation's task worktree was removed), not a bare code.
+                    throw await QaapUserFacingErrors.fromResponse(response, `changes request failed (${response.status})`);
+                }
+                return await response.json() as {
+                    files?: QaapGitChangedFile[];
+                    branch?: string;
+                    prReadiness?: QaapGitPrReadiness;
+                    gitIdentity?: QaapGitIdentity;
+                };
+            }, this.changesRequestTimeoutMs, abort.signal);
             if (requestSerial !== this.refreshRequestSerial || requestRoot !== this.rootFsPath) {
                 return;
             }
@@ -526,8 +539,15 @@ export class QaapDiffReviewWidget extends ReactWidget {
             }
         } catch (error) {
             if (requestSerial === this.refreshRequestSerial && requestRoot === this.rootFsPath) {
+                if (error instanceof QaapDiffReviewChangesTimeoutError) {
+                    console.warn(`[qaap-diff-review] changes read gave up after ${Date.now() - startedAt} ms`);
+                }
                 this.error = error instanceof Error ? error.message : String(error);
                 this.loadingChanges = false;
+            }
+        } finally {
+            if (this.refreshAbort === abort) {
+                this.refreshAbort = undefined;
             }
         }
         if (requestSerial === this.refreshRequestSerial && requestRoot === this.rootFsPath) {
@@ -748,7 +768,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         return (
             <div className='qaap-diff-review-body'>
                 <div className='qaap-diff-review-status' role='status' aria-live='polite'>{this.statusMessage()}</div>
-                {this.error && <div className='qaap-diff-review-error' role='alert'>{this.error}</div>}
+                {this.error && !this.showsEmptyError() && <div className='qaap-diff-review-error' role='alert'>{this.error}</div>}
                 {!this.bulkActionsEnabled && this.files.length > 0 && !this.transcriptEmbed && (
                     <div className='qaap-diff-review-note qaap-diff-review-readonly-hint'>
                         {nls.localize(
@@ -769,6 +789,10 @@ export class QaapDiffReviewWidget extends ReactWidget {
         if (this.loadingChanges) {
             return nls.localize('qaap/diff/checkingChanges', 'Checking workspace changes…');
         }
+        if (this.showsEmptyError()) {
+            // The empty state's alert announces the failure; never "No changes to review." here.
+            return '';
+        }
         if (this.runningBulkAction || this.runningFileAction) {
             return nls.localize('qaap/diff/applyingChanges', 'Applying changes…');
         }
@@ -781,6 +805,11 @@ export class QaapDiffReviewWidget extends ReactWidget {
             : nls.localize('qaap/diff/nFiles', '{0} files', count);
     }
 
+    /** Nothing listed because the changes read failed: the empty state shows the error and a retry, not "No changes". */
+    protected showsEmptyError(): boolean {
+        return !!this.error && !!this.rootFsPath && !this.loadingChanges && this.files.length === 0;
+    }
+
     protected renderEmpty(): React.ReactNode {
         const agent = this.transcriptEmbed && this.transcriptExternalChrome;
         if (this.loadingChanges) {
@@ -788,6 +817,18 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 <div className={`qaap-diff-review-empty${agent ? ' qaap-diff-review-empty--agent' : ''}`} aria-busy='true'>
                     <i className={codicon('sync')} aria-hidden='true' />
                     <p>{nls.localize('qaap/diff/checkingChanges', 'Checking workspace changes…')}</p>
+                </div>
+            );
+        }
+        if (this.showsEmptyError()) {
+            // The read failed (or timed out): never claim a clean workspace, offer the retry right here.
+            return (
+                <div className={`qaap-diff-review-empty qaap-diff-review-empty--error${agent ? ' qaap-diff-review-empty--agent' : ''}`} role='alert'>
+                    <i className={codicon('warning')} aria-hidden='true' />
+                    <p>{this.error}</p>
+                    <button type='button' className='theia-button secondary' onClick={this.onRefresh}>
+                        {nls.localize('qaap/diff/tryAgain', 'Try again')}
+                    </button>
                 </div>
             );
         }

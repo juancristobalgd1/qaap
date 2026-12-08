@@ -22,6 +22,11 @@ export interface QaapTenantPreviewRouteEntry {
 
 /** Longest a route is remembered without being re-advertised (shares default to 24h). */
 const DEFAULT_ROUTE_TTL_MS = 8 * 24 * 60 * 60_000;
+/** New identifiers one tenant may register per window (refreshing a known one is not limited). */
+export const QAAP_PREVIEW_ROUTE_NEW_PER_WINDOW = 60;
+export const QAAP_PREVIEW_ROUTE_WINDOW_MS = 60_000;
+/** Expired entries are swept from memory and SQLite at most this often, on a write. */
+export const QAAP_PREVIEW_ROUTE_SWEEP_INTERVAL_MS = 10 * 60_000;
 const STORE_PATH = path.join(os.homedir(), '.qaap', 'tenant-preview-routes.json');
 
 /**
@@ -33,12 +38,18 @@ const STORE_PATH = path.join(os.homedir(), '.qaap', 'tenant-preview-routes.json'
  * first tenant to advertise an identifier keeps it until it expires (identifiers are unguessable,
  * so nobody can pre-register someone else's). Routing is not authorization: the tenant backend
  * still enforces the share token / preview capability on every request.
+ *
+ * Growth is bounded: a tenant registers at most {@link QAAP_PREVIEW_ROUTE_NEW_PER_WINDOW} new
+ * identifiers per window, and writes sweep expired entries (not only reads of the same key).
  */
 @injectable()
 export class QaapTenantPreviewRouteTable {
 
     protected sqliteStore: QaapSqliteStore | undefined;
     protected readonly memory = new Map<string, QaapTenantPreviewRouteEntry>();
+    /** When each tenant (lower-case) registered its recent new identifiers. */
+    protected readonly newRouteTimes = new Map<string, number[]>();
+    protected lastSweepAt: number | undefined;
 
     record(route: QaapPreviewRoute, tenantLogin: string, now: number = Date.now()): boolean {
         const tenant = tenantLogin.trim();
@@ -51,8 +62,54 @@ export class QaapTenantPreviewRouteTable {
             console.warn('[qaap-preview-route] refused to re-point a live route to another tenant', { kind: route.kind, tenant });
             return false;
         }
+        if (!existing && !this.takeNewRouteSlot(tenant.toLowerCase(), now)) {
+            console.warn('[qaap-preview-route] refused a new route: tenant over its rate limit', { kind: route.kind, tenant });
+            return false;
+        }
+        this.sweepExpired(now);
         this.write(key, { tenantLogin: tenant, recordedAt: now, expiresAt: now + this.ttlMs() });
         return true;
+    }
+
+    /** Sliding window of new identifiers per tenant. */
+    protected takeNewRouteSlot(tenant: string, now: number): boolean {
+        const recent = (this.newRouteTimes.get(tenant) ?? []).filter(at => now - at < QAAP_PREVIEW_ROUTE_WINDOW_MS);
+        if (recent.length >= QAAP_PREVIEW_ROUTE_NEW_PER_WINDOW) {
+            this.newRouteTimes.set(tenant, recent);
+            return false;
+        }
+        recent.push(now);
+        this.newRouteTimes.set(tenant, recent);
+        return true;
+    }
+
+    /** Drops expired entries from memory and SQLite, at most once per {@link QAAP_PREVIEW_ROUTE_SWEEP_INTERVAL_MS}. */
+    protected sweepExpired(now: number): void {
+        if (this.lastSweepAt !== undefined && now - this.lastSweepAt < QAAP_PREVIEW_ROUTE_SWEEP_INTERVAL_MS) {
+            return;
+        }
+        this.lastSweepAt = now;
+        for (const [key, entry] of [...this.memory]) {
+            if (entry.expiresAt <= now) {
+                this.memory.delete(key);
+            }
+        }
+        for (const [tenant, times] of [...this.newRouteTimes]) {
+            if (times.every(at => now - at >= QAAP_PREVIEW_ROUTE_WINDOW_MS)) {
+                this.newRouteTimes.delete(tenant);
+            }
+        }
+        try {
+            const store = this.getSqliteStore();
+            const expired = store.list<QaapTenantPreviewRouteEntry>()
+                .filter(([, entry]) => typeof entry?.expiresAt !== 'number' || entry.expiresAt <= now)
+                .map(([key]) => key);
+            if (expired.length > 0) {
+                store.applyBatch([], expired);
+            }
+        } catch (error) {
+            console.warn('[qaap-preview-route] could not sweep expired routes', String(error));
+        }
     }
 
     resolve(kind: QaapPreviewRouteKind, rawId: string, now: number = Date.now()): string | undefined {

@@ -20,6 +20,7 @@ import { QaapMiniBrowser } from './qaap-mini-browser';
 import { QaapMiniBrowserContent } from './qaap-mini-browser-content';
 import { LocationMapper } from '@theia/mini-browser/lib/browser/location-mapper-service';
 import { QaapLocationWithoutSchemeMapper } from './qaap-mini-browser-location-mapper';
+import { QaapStaticFileLocationMapper } from './qaap-static-file-location-mapper';
 import { QaapMiniBrowserOpenHandler } from './qaap-mini-browser-open-handler';
 import { WindowTitleUpdater } from '@theia/core/lib/browser/window/window-title-updater';
 import { QaapWindowTitleUpdater } from './qaap-window-title-updater';
@@ -65,6 +66,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
 
     bind(QaapLocationWithoutSchemeMapper).toSelf().inSingletonScope();
     bind(LocationMapper).toService(QaapLocationWithoutSchemeMapper);
+    // Hosted: workspace files preview on an isolated origin, never on the Qaap origin (priority 2 > upstream 1).
+    bind(QaapStaticFileLocationMapper).toSelf().inSingletonScope();
+    bind(LocationMapper).toService(QaapStaticFileLocationMapper);
 
     bind(QaapMiniBrowserContent).toSelf();
     rebind(MiniBrowserContent).to(QaapMiniBrowserContent);

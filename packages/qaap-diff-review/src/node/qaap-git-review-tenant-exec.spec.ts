@@ -31,6 +31,19 @@ class TenantExecGitReviewEndpoint extends QaapGitReviewEndpoint {
         return this.resetCommittedPaths(root, paths);
     }
 
+    runTenantCommandForTest(root: string, file: string, args: readonly string[], timeoutMs: number): Promise<void> {
+        return this.runTenantCommand(root, file, args, timeoutMs);
+    }
+
+    snapshotTaskTreeForTest(root: string, reuseSnapshot: boolean): Promise<string> {
+        return this.snapshotTaskTree(root, reuseSnapshot);
+    }
+
+    setTaskSnapshotForTest(take: (root: string) => Promise<string>, deadlineMs: number): void {
+        this.takeTaskSnapshot = take;
+        this.taskSnapshotDeadlineMs = deadlineMs;
+    }
+
     setTenantProcessForTest(tenantProcess: unknown): void {
         (this as unknown as { tenantProcess: unknown }).tenantProcess = tenantProcess;
     }
@@ -136,5 +149,33 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect(spawned.map(call => call.file)).to.deep.equal(['git', 'rm', 'git']);
         expect(spawned[0].args).to.include('clean');
         expect(spawned[2].args).to.include('--pathspec-from-file=-');
+    });
+
+    it('kills a tenant helper that never exits and rejects at its timeout', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTenantProcessForTest(tenantProcess);
+        const startedAt = Date.now();
+        const error = await endpoint.runTenantCommandForTest(repo, 'sleep', ['30'], 200).then(() => undefined, (e: unknown) => e);
+        expect((error as Error | undefined)?.message).to.match(/sleep timed out after 1 seconds/);
+        expect(Date.now() - startedAt).to.be.lessThan(5_000);
+    });
+
+    it('never lets a stuck worktree snapshot hang the read that started it or a read that joined it', async () => {
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTaskSnapshotForTest(() => new Promise<string>(() => { /* wedged */ }), 50);
+        const results = await Promise.all([
+            endpoint.snapshotTaskTreeForTest(repo, true).then(() => 'resolved', (e: Error) => e.message),
+            endpoint.snapshotTaskTreeForTest(repo, true).then(() => 'resolved', (e: Error) => e.message),
+            endpoint.snapshotTaskTreeForTest(repo, false).then(() => 'resolved', (e: Error) => e.message),
+        ]);
+        for (const result of results) {
+            expect(result).to.match(/Snapshotting the worktree took longer than/);
+        }
+        // The wedged snapshot is not reused: the next read takes a fresh one.
+        endpoint.setTaskSnapshotForTest(async () => 'fresh-tree', 50);
+        expect(await endpoint.snapshotTaskTreeForTest(repo, true)).to.equal('fresh-tree');
     });
 });

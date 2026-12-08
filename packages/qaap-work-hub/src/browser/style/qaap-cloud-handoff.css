@@ -278,7 +278,13 @@
   width: 100%;
 }
 
-/* 1-click Move to cloud / Bring back button in the Work Hub conversation header. */
+/* 1-click Move to cloud / Bring back button in the Work Hub conversation header. Hidden (web, flag off, no open
+   conversation) it must take no room: the nav-button class sets display: flex, which beats the [hidden] attribute and
+   left an invisible 36px slot that pushed the view switch away from the edge. */
+.qaap-work-hub-header-cloud-handoff-btn[hidden] {
+  display: none !important;
+}
+
 .qaap-work-hub-header-cloud-handoff-btn {
   display: inline-flex;
   align-items: center;

@@ -162,4 +162,10 @@ export interface QaapDevPreviewEndpointContext {
     previewHostLabel(req: Request | http.IncomingMessage): string | undefined;
 
     firstHeaderValue(value: string | string[] | undefined): string | undefined;
+
+    /**
+     * Serves an isolated host whose label is a static workspace-file grant (not a dev server); false
+     * when the label is no such grant. Optional: absent, every unregistered label is unknown.
+     */
+    serveStaticFilePreview?(hostLabel: string, req: Request, res: Response): boolean;
 }

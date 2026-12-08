@@ -31,4 +31,32 @@ describe('resolveTranscriptChangedFiles', () => {
         ]);
         expect(resolvers.extractTranscriptToolPath(segments[0].type === 'tool' ? segments[0].args : '')).to.equal('qa-sandbox/notes-mobile/server.js');
     });
+
+    it('never counts a write whose approval was rejected, or that failed, as a changed file', () => {
+        const contentUi = new MobileProjectsTranscriptMessagesContentUi({} as never);
+        const resolvers = new MobileProjectsTranscriptMessagesResolversUi({} as never, contentUi);
+        const segments: QaapAgentMessageSegmentDTO[] = [
+            {
+                type: 'tool', name: 'Write', toolUseId: 'a', args: JSON.stringify({ file_path: 'src/rejected.ts', content: 'x\ny\n' }), finished: true,
+                result: 'The user doesn\'t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file).',
+            },
+            { type: 'tool', name: 'Edit', toolUseId: 'b', args: JSON.stringify({ file_path: 'src/gate.ts', old_string: 'a', new_string: 'b' }), finished: true, result: 'The user rejected this tool call.' },
+            { type: 'tool', name: 'Edit', toolUseId: 'c', args: JSON.stringify({ file_path: 'src/missing.ts', old_string: 'a', new_string: 'b' }), finished: true, result: '<tool_use_error>String to replace not found in file.</tool_use_error>' },
+            { type: 'tool', name: 'Write', toolUseId: 'd', args: JSON.stringify({ file_path: 'src/ro.ts', content: 'x' }), finished: true, result: 'Error: EACCES: permission denied, open \'src/ro.ts\'' },
+        ];
+        expect(resolvers.resolveTranscriptChangedFiles(segments)).to.deep.equal([]);
+    });
+
+    it('still counts a successful edit whose quoted snippet mentions an error, and a write still running', () => {
+        const contentUi = new MobileProjectsTranscriptMessagesContentUi({} as never);
+        const resolvers = new MobileProjectsTranscriptMessagesResolversUi({} as never, contentUi);
+        const segments: QaapAgentMessageSegmentDTO[] = [
+            {
+                type: 'tool', name: 'Edit', toolUseId: 'a', args: JSON.stringify({ file_path: 'src/a.ts', old_string: 'x', new_string: 'y' }), finished: true,
+                result: 'The file src/a.ts has been updated. Here\'s the result of running `cat -n` on a snippet of the edited file:\n    11\t        throw new Error(\'request failed\');',
+            },
+            { type: 'tool', name: 'Write', toolUseId: 'b', args: JSON.stringify({ file_path: 'src/b.ts', content: 'x' }), finished: false },
+        ];
+        expect(resolvers.resolveTranscriptChangedFiles(segments).map(file => file.path)).to.deep.equal(['src/a.ts', 'src/b.ts']);
+    });
 });

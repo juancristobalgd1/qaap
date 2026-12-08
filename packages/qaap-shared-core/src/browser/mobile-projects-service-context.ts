@@ -23,6 +23,7 @@ export type MobileProjectsServiceContextMember =
     | 'canRemove'
     | 'cloneGithubProjectByRepository'
     | 'collapseCurrentWorkspaceDuplicates'
+    | 'commandService'
     | 'currentGithubRepositoryFullName'
     | 'currentRepoKey'
     | 'cwdForProject'

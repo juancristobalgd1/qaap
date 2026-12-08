@@ -176,6 +176,9 @@ export function earlyMiddlewareExtracted(ctx: QaapDevPreviewEndpointContext): Ha
                 return;
             }
             const record = ctx.portRegistry.getByHostLabel(hostLabel);
+            if (!record && ctx.serveStaticFilePreview?.(hostLabel, req, res)) {
+                return;
+            }
             if (!record) {
                 const rawHost = ctx.firstHeaderValue(req.headers['x-forwarded-host']) ?? ctx.firstHeaderValue(req.headers.host);
                 respondUnknownPreviewHost(res, resolveQaapIsolatedParentOrigin(rawHost) ?? qaapPublicOriginFromEnv());

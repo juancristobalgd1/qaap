@@ -250,6 +250,21 @@ export class QaapGithubAuthGuard {
     }
 
     /**
+     * Strict, symlink-safe ownership: `targetPath` really lies in the caller's own repositories tree or
+     * in one of the caller's worktrees. Unlike {@link ownsWorkspacePath} it never maps a legacy or bare
+     * cwd onto the caller's clone, so `true` means the bytes at `targetPath` are the caller's own.
+     */
+    ownsWorkspacePathStrictly(ctx: QaapGithubAuthContext, targetPath: string): boolean {
+        if (ctx.kind === 'skip') {
+            return true;
+        }
+        if (ctx.kind === 'unauthorized') {
+            return false;
+        }
+        return this.pathBelongsToUser(ctx.userLogin, targetPath) || this.pathIsUserWorktree(ctx.userLogin, targetPath);
+    }
+
+    /**
      * Normalize a client-supplied agent `cwd` to the authenticated user's canonical per-user
      * repository path, so agent turns run under `/workspace/repos/users/{login}/{owner}/{repo}` even
      * when the client sends the container root (`/workspace`), a bare repo name (`laaaaa`), a legacy
