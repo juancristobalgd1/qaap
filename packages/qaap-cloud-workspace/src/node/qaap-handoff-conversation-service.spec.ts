@@ -391,6 +391,31 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
             expect(localStore.get('conv-123')!.handoff).to.equal(undefined);
         });
 
+        it('keeps a return whose 502 hid a completed export `returning`, then replays the same export and applies it', async () => {
+            await client.moveToCloud('conv-123');
+            writeFile(cloudStore.get('conv-123')!.cwd, 'src/app.ts', 'export const app = 3;\n');
+            intercept = async (request, cloud) => {
+                if (/\/export$/.test(request.path)) {
+                    await cloud();
+                    return { status: 502, body: Buffer.from(JSON.stringify({ error: 'cloud_unreachable' })) };
+                }
+                return cloud();
+            };
+            await expectCode(client.bringBack('conv-123'), 'transfer_interrupted');
+            const returning = localStore.get('conv-123')!.handoff!;
+            expect(returning).to.include({ state: 'returning', epoch: 1 });
+            expect(cloudStore.get('conv-123')!.handoff).to.include({ state: 'local', epoch: 2, exportRequestId: returning.exportRequestId });
+            expect(() => assertQaapConversationWritableHere(localStore.get('conv-123')!, 'local')).to.throw();
+
+            intercept = undefined;
+            const back = await client.bringBack('conv-123');
+            expect(back).to.include({ ok: true, state: 'local', epoch: 2, applied: 'fast-forward' });
+            expect(fs.readFileSync(path.join(repos.local, 'src/app.ts'), 'utf8')).to.equal('export const app = 3;\n');
+            const exports = requests.filter(request => /\/export$/.test(request.path)).map(request => JSON.parse(request.body!.toString('utf8')).clientRequestId);
+            expect(exports).to.deep.equal([returning.exportRequestId, returning.exportRequestId]);
+            expect(localStore.get('conv-123')!.handoff).to.include({ state: 'local', epoch: 2 });
+        });
+
     });
 
     it('merges a sanitized delta by message id: no cloud queue, no unknown agent, no fields that steer local turns', () => {
