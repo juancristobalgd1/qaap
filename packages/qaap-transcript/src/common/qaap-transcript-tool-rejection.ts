@@ -31,9 +31,10 @@ export function isTranscriptToolCallRejected(result: string | undefined): boolea
     if (!text) {
         return false;
     }
-    // Only the head: a refusal is the whole (short) result; a long result is real tool output.
-    const head = text.slice(0, 600);
-    return TOOL_CALL_REJECTION_PATTERNS.some(pattern => pattern.test(head));
+    // Only the first line: every refusal leads with its statement, while a successful edit result goes on to quote
+    // the edited source, which may itself say e.g. `throw new Error('Permission denied')`.
+    const firstLine = text.split('\n', 1)[0].slice(0, 600);
+    return TOOL_CALL_REJECTION_PATTERNS.some(pattern => pattern.test(firstLine));
 }
 
 /**

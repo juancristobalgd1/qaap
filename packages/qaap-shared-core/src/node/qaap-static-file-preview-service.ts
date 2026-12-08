@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { nls } from '@theia/core/lib/common/nls';
 import { json, type Application, type Request, type Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution, FileUri } from '@theia/core/lib/node';
 import { execFile } from 'child_process';
@@ -330,7 +331,7 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
         app.post(QAAP_STATIC_FILE_PREVIEW_CLAIM_PATH, json({ limit: '16kb' }), (req, res) => {
             this.handleClaim(req, res).catch(() => {
                 if (!res.headersSent) {
-                    res.status(500).json({ error: 'Could not open a preview.' });
+                    res.status(500).json({ error: nls.localize('theia/qaap/staticPreview/couldNotOpen', 'Could not open a preview.') });
                 }
             });
         });
@@ -339,35 +340,35 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
     async handleClaim(req: Request, res: Response): Promise<void> {
         const ctx = this.auth.authenticate(req);
         if (ctx.kind === 'unauthorized') {
-            res.status(401).json({ error: 'Not signed in' });
+            res.status(401).json({ error: nls.localize('theia/qaap/staticPreview/notSignedIn', 'Not signed in') });
             return;
         }
         const uri = (req.body as { uri?: unknown } | undefined)?.uri;
         if (typeof uri !== 'string' || !/^file:\/\//i.test(uri)) {
-            res.status(400).json({ error: 'A file URI is required.' });
+            res.status(400).json({ error: nls.localize('theia/qaap/staticPreview/fileUriRequired', 'A file URI is required.') });
             return;
         }
         let filePath: string;
         try {
             filePath = path.resolve(FileUri.fsPath(uri));
         } catch {
-            res.status(400).json({ error: 'A file URI is required.' });
+            res.status(400).json({ error: nls.localize('theia/qaap/staticPreview/fileUriRequired', 'A file URI is required.') });
             return;
         }
         if (!this.auth.ownsWorkspacePathStrictly(ctx, filePath)) {
             this.auth.logSecurityEvent('ownership_denied', { action: 'workspace_path', userLogin: this.auth.resolveUserLogin(ctx), targetPath: filePath });
-            res.status(403).json({ error: 'Forbidden' });
+            res.status(403).json({ error: nls.localize('theia/qaap/staticPreview/forbidden', 'Forbidden') });
             return;
         }
         const rawHost = firstHeader(req.headers['x-forwarded-host']) ?? firstHeader(req.headers.host);
         const baseDomain = resolveQaapPreviewBaseDomainForRequest(rawHost);
         if (!baseDomain) {
-            res.status(QAAP_STATIC_FILE_PREVIEW_UNAVAILABLE_STATUS).json({ error: 'Isolated previews are not configured.' });
+            res.status(QAAP_STATIC_FILE_PREVIEW_UNAVAILABLE_STATUS).json({ error: nls.localize('theia/qaap/staticPreview/notConfigured', 'Isolated previews are not configured.') });
             return;
         }
         const served = this.resolveServedRoot(ctx, filePath);
         if (!served) {
-            res.status(404).json({ error: 'File not found.' });
+            res.status(404).json({ error: nls.localize('theia/qaap/staticPreview/fileNotFound', 'File not found.') });
             return;
         }
         const { root, gitRoot } = served;
@@ -375,7 +376,7 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
         try {
             realFile = fs.realpathSync.native(filePath);
         } catch {
-            res.status(404).json({ error: 'File not found.' });
+            res.status(404).json({ error: nls.localize('theia/qaap/staticPreview/fileNotFound', 'File not found.') });
             return;
         }
         const relative = path.relative(root, realFile);
@@ -383,13 +384,13 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
         if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || !isRegularFile(realFile)
             || isQaapStaticFilePreviewSensitivePath(relativePath)
             || !await this.isServable(root, gitRoot, relativePath)) {
-            res.status(404).json({ error: 'File not found.' });
+            res.status(404).json({ error: nls.localize('theia/qaap/staticPreview/fileNotFound', 'File not found.') });
             return;
         }
         const grant = this.grantFor(this.auth.resolveUserLogin(ctx), root, gitRoot);
         if (!grant) {
             res.setHeader('Retry-After', String(Math.ceil(QAAP_STATIC_FILE_PREVIEW_CLAIM_WINDOW_MS / 1000)));
-            res.status(429).json({ error: 'Too many previews opened; try again in a minute.' });
+            res.status(429).json({ error: nls.localize('theia/qaap/staticPreview/tooMany', 'Too many previews opened; try again in a minute.') });
             return;
         }
         const protocol = firstHeader(req.headers['x-forwarded-proto']) ?? req.protocol ?? 'https';
@@ -427,7 +428,7 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
         const method = (req.method ?? 'GET').toUpperCase();
         if (method !== 'GET' && method !== 'HEAD') {
             res.setHeader('Allow', 'GET, HEAD');
-            res.status(405).type('text/plain').send('Method not allowed.');
+            res.status(405).type('text/plain').send(nls.localize('theia/qaap/staticPreview/methodNotAllowed', 'Method not allowed.'));
             return true;
         }
         const resolution = resolveQaapStaticFilePreviewPath(grant.root, req.url || '/');
@@ -436,7 +437,7 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
                 res.redirect(301, resolution.location);
                 return true;
             case 'bad-request':
-                res.status(400).type('text/plain').send('Bad request.');
+                res.status(400).type('text/plain').send(nls.localize('theia/qaap/staticPreview/badRequest', 'Bad request.'));
                 return true;
             case 'not-found':
                 sendNotFound(res);
@@ -648,6 +649,6 @@ export class QaapStaticFilePreviewService implements BackendApplicationContribut
 
 function sendNotFound(res: Response): void {
     if (!res.headersSent) {
-        res.status(404).type('text/plain').send('Not found.');
+        res.status(404).type('text/plain').send(nls.localize('theia/qaap/staticPreview/notFound', 'Not found.'));
     }
 }
