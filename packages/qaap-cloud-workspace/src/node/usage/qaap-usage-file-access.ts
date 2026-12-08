@@ -6,6 +6,7 @@
 import { type ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
 
 /** Size and modification time of one log file. */
 export interface QaapUsageFileStat {
@@ -237,7 +238,7 @@ export class QaapUsageAgentFileAccess implements QaapUsageFileAccess {
             uid: this.identity.uid,
             gid: this.identity.gid,
             cwd: '/',
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+            env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }),
             stdio: ['pipe', 'pipe', 'ignore'],
         });
     }

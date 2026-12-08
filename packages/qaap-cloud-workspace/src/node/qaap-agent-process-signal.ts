@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { ChildProcess, spawnSync } from 'child_process';
+import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
 
 /** The OS identity an agent process runs as when the backend drops privileges. */
 export interface AgentProcessIdentity {
@@ -37,7 +38,7 @@ function runSignalAsAgentIdentity(identity: AgentProcessIdentity, target: number
         const result = spawnSync(process.execPath, ['-e', AGENT_PROCESS_SIGNAL_SCRIPT], {
             uid: identity.uid, gid: identity.gid ?? identity.uid, cwd: '/',
             input: JSON.stringify({ target, signal }), timeout: 5000,
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, stdio: ['pipe', 'ignore', 'pipe'],
+            env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), stdio: ['pipe', 'ignore', 'pipe'],
         });
         if (result.status === RELAY_EXIT_SENT) {
             return 'sent';

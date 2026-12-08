@@ -26,6 +26,7 @@ import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTru
 import { childProcessEnv } from './qaap-child-process-env';
 import { NICE_COMMAND_NOT_EXECUTABLE, NICE_COMMAND_NOT_FOUND, withLowCpuPriority, withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
+import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
 
 // ─── Constants (re-exported for the helpers) ─────────────────────────────────
 
@@ -512,7 +513,7 @@ function runAgentPromptScriptAsOwner(owner: AgentPromptOwner, script: string, in
     const result = spawnSync(process.execPath, ['-e', script], {
         uid: owner.uid, gid: owner.gid ?? owner.uid, cwd: '/',
         input: JSON.stringify(input), timeout: 30000,
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, stdio: ['pipe', 'ignore', 'pipe'],
+        env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), stdio: ['pipe', 'ignore', 'pipe'],
     });
     if (result.status !== 0 && result.stderr) {
         console.warn(`[qaap-agent-prompt] agent-side prompt file step failed: ${String(result.stderr).slice(0, 200)}`);
