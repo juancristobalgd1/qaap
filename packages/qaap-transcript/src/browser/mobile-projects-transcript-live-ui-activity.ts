@@ -2,8 +2,10 @@ import type { MobileProjectsTranscriptLiveUiContext } from './mobile-projects-tr
 // Extracted from mobile-projects-transcript-live-ui.ts
 
 import {
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
     conversationToSummary,
     getConversation,
+    mergeConversationTailWithLoadedOlder,
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -77,7 +79,8 @@ export function isTrustedOpenTranscriptCache(
         return false;
     }
     const expected = summary.messageCount;
-    if (typeof expected === 'number' && expected > 0 && cached.messages.length < expected) {
+    const loadedTotal = cached.totalMessageCount ?? cached.messages.length;
+    if (typeof expected === 'number' && expected > 0 && loadedTotal < expected) {
         return false;
     }
     if (cached.messages.length === 0 && resolveTranscriptEffectiveStatus(cached) !== 'streaming') {
@@ -122,7 +125,10 @@ export async function resolveOpenTranscriptConversationExtracted(ctx: MobileProj
             return ctx.host.getChatServiceConversation(summary);
         }
         try {
-            return await getConversation(summary.id);
+            return await getConversation(summary.id, {
+                limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+                compact: true,
+            });
         } catch {
             if (summary.sessionId) {
                 return ctx.host.getChatServiceConversation(summary);
@@ -196,7 +202,10 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                 // The server reports the run ended: a Stop still pending cannot end a turn that is over.
                 qaapStopAck.reportServerIdle(answered.id);
             }
-            const full = qaapStopAck.isStopOverlayActive(answered.id) ? overlayPendingStopOnConversation(answered) : answered;
+            const mergedAnswered = mergeConversationTailWithLoadedOlder(ctx.host.transcriptLastConv, answered);
+            const full = qaapStopAck.isStopOverlayActive(mergedAnswered.id)
+                ? overlayPendingStopOnConversation(mergedAnswered)
+                : mergedAnswered;
             const fingerprint = ctx.conversationTranscriptFingerprint(full);
             const fingerprintUnchanged = fingerprint === ctx.host.transcriptLastFingerprint;
             const forceStatusSettle = options?.forceStatusSettle
@@ -205,10 +214,12 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                     full,
                     fingerprintUnchanged,
                 );
-            if (!fingerprintUnchanged || forceStatusSettle) {
-                await ctx.host.syncTranscriptPreviewFromConversation(activeProject, activeSummary, full);
-            }
             ctx.host.transcriptLastConv = full;
+            if (!fingerprintUnchanged || forceStatusSettle) {
+                // Stamp fingerprint BEFORE caching so the synchronous threadStore subscriber does
+                // not trigger a duplicate full render ahead of the paint below.
+                ctx.host.transcriptLastFingerprint = fingerprint;
+            }
             ctx.cacheTranscriptConversation(full);
             const reconciledSummary = ctx.reconcileConversationListSummary(full);
             ctx.host.transcriptOpenSummary = reconciledSummary;
@@ -230,11 +241,12 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                 }
                 return;
             }
-            ctx.host.transcriptLastFingerprint = fingerprint;
             if (full.status === 'streaming') {
                 ctx.touchTranscriptSemanticProgressFromConversation(full);
             }
             ctx.host.transcriptMessagesUi.renderTranscriptMessages(activeChatHost, full);
+            // Never block first message paint on preview port-probing / project fetches.
+            void ctx.host.syncTranscriptPreviewFromConversation(activeProject, activeSummary, full);
             if (conversationUsesInteractiveApprovals(full)) {
                 ctx.syncTranscriptPendingApproval(full);
             }

@@ -18,6 +18,7 @@ import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { resolveQaapFailedRunAction } from '../common/qaap-failed-run-action';
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
+import { buildCloudHandoffMenuItem } from './mobile-projects-cloud-handoff-menu';
 
 export interface MobileProjectsCardMenuItemOptions {
     label: string;
@@ -83,6 +84,8 @@ export interface MobileProjectsCardMenuHost {
         };
     };
     conversationIndexUi: import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-index-ui').MobileProjectsConversationIndexUi
+    /** Desktop ↔ cloud handoff ("Move to cloud" / "Bring back"); unavailable off the desktop app. */
+    cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
 }
 
 /** Floating card menus for project rows and conversation task rows. */
@@ -279,6 +282,12 @@ export class MobileProjectsCardMenuUi {
                     this.host.ensureOverlayUi().parallel.openVariantChooseSheet(summary);
                 },
             });
+        }
+
+        // Desktop ↔ cloud handoff (desktop app + QAAP_CLOUD_HANDOFF only).
+        const handoffItem = buildCloudHandoffMenuItem(this.host.cloudHandoff, summary, () => this.closeCardMenu());
+        if (handoffItem) {
+            this.appendCardMenuItem(menu, handoffItem);
         }
 
         const canRename = isTheiaChat ? !!summary.sessionId && !!this.host.chatService : true;

@@ -4935,3 +4935,40 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   margin-inline: 0 !important;
   text-align: center;
 }
+
+/* Upward infinite-scroll sentinel & loader bar at top of paginated transcripts. */
+.theia-transcript-virtual-header,
+.theia-mobile-agent-transcript-older-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.theia-mobile-agent-transcript-older-loader {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-agent-transcript-older-loader-btn {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+  background: color-mix(in srgb, var(--theia-foreground) 4%, transparent);
+  color: var(--theia-foreground);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.theia-mobile-agent-transcript-older-loader-btn:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 9%, transparent);
+}
+
+.theia-mobile-agent-transcript-older-loader-status {
+  opacity: 0.85;
+}

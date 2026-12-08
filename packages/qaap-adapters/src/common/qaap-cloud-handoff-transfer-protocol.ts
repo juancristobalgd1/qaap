@@ -279,6 +279,8 @@ export type QaapHandoffErrorCode =
 export interface QaapHandoffErrorResponse {
     readonly error: QaapHandoffErrorCode;
     readonly message?: string;
+    /** The paths a refusal is about (`secrets_in_unpushed_commits`, `bundle_too_large`, `return_too_large`). */
+    readonly paths?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -337,6 +339,27 @@ export const qaapLocalHandoffMovePath = (conversationId: string): string => `${Q
 export const qaapLocalHandoffBringBackPath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/bring-back`;
 /** `GET` → {@link QaapHandoffLease} of the cloud copy. */
 export const qaapLocalHandoffLeasePath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/lease`;
+
+/** `POST` `{}` → {@link QaapLocalHandoffPreview}: what a move would upload, without uploading (or recording) anything. */
+export const qaapLocalHandoffPreviewPath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/preview`;
+
+/** Dry run of a move (the confirmation dialog): the same snapshot and checks as a real move, nothing sent. */
+export interface QaapLocalHandoffPreview {
+    readonly ok: true;
+    /** `github:owner/repo`. */
+    readonly repoIdentity: string;
+    readonly branch?: string;
+    /** Changed paths (tracked and untracked) that travel as uncommitted changes. */
+    readonly changedFiles: number;
+    /** Commits on this branch that are not on the GitHub remote yet (they travel too). */
+    readonly unpushedCommits: number;
+    /** Size of what would be uploaded: the changed files and the unpushed commits, uncompressed. */
+    readonly bytes: number;
+    /** Changed paths left out because they look like secrets (`.env`, keys, credentials). */
+    readonly excluded: readonly string[];
+    /** Changed paths left out because they are over the per-file cap. */
+    readonly skipped: readonly string[];
+}
 
 export type QaapLocalHandoffResult =
     | { readonly ok: true; readonly state: QaapConversationHandoffLocation; readonly epoch: number; readonly manifest?: QaapHandoffManifest;

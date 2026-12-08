@@ -38,6 +38,12 @@ import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-t
 import { withoutSideChatPreamble } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import { isBackgroundJobResumePrompt } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { createTranscriptBackgroundJobEventRow } from './qaap-transcript-background-job-event-row';
+import {
+    appendTranscriptHandoffNotices,
+    createTranscriptHandoffNoticeOnlyRow,
+    isTranscriptHandoffNoticeOnlyMessage,
+    syncTranscriptCloudExecutionBadge,
+} from './qaap-transcript-cloud-handoff-rows';
 
 export function resolveTranscriptMessageHostExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, host: HTMLElement): HTMLElement {
     if (!host.classList.contains('theia-mobile-agent-transcript-real-chat')) {
@@ -213,6 +219,9 @@ export function createTranscriptMessageRowAtIndexExtracted(ctx: MobileProjectsTr
         row = document.createElement('div');
         row.className = 'theia-mobile-visual-repair-instruction';
         row.hidden = true;
+    } else if (isTranscriptHandoffNoticeOnlyMessage(msg)) {
+        // Desktop ↔ cloud handoff: an agent row holding only "Moved to cloud · …" / "Back on this computer · …".
+        row = createTranscriptHandoffNoticeOnlyRow(msg);
     } else if (msg.role === 'user' && isBackgroundJobResumePrompt(msg.content)) {
         // Qaap's own "background job finished" resume: a compact system event, not the user's bubble.
         row = createTranscriptBackgroundJobEventRow(msg.content)!;
@@ -244,6 +253,12 @@ export function createTranscriptMessageRowAtIndexExtracted(ctx: MobileProjectsTr
         if (closingReport && parseMobileTurnClosingReport(closingReport).tone !== 'done') {
             row.append(createMobileTurnClosingReportElement(closingReport));
         }
+    }
+    if (msg.role === 'agent' && !isTranscriptHandoffNoticeOnlyMessage(msg)) {
+        // Handoff notices are drawn as muted cloud rows under the turn (never as agent text), and a turn that ran in the
+        // cloud gets a small cloud badge next to its agent.
+        appendTranscriptHandoffNotices(row, msg);
+        syncTranscriptCloudExecutionBadge(row, msg);
     }
     if (index === conv.messages.length - 1 && sameConversation && previousLastMessageId && msg.id && msg.id !== previousLastMessageId) {
         row.classList.add('theia-mod-new-message');
@@ -280,9 +295,18 @@ export function transcriptContextCompactionBoundaryIndexExtracted(ctx: MobilePro
     if (!compaction || compaction.status !== 'complete') {
         return undefined;
     }
-    const boundary = compaction.compactedMessageCount;
-    if (boundary <= 0 || boundary >= conv.messages.length) {
-        return conv.messages.length > 0 && boundary > 0 ? 0 : undefined;
+    const oldestLoadedIndex = conv.oldestLoadedIndex ?? 0;
+    const boundary = compaction.compactedMessageCount - oldestLoadedIndex;
+    if (boundary < 0) {
+        // The compaction seam lies above the currently loaded tail window — will appear once
+        // the user scrolls up far enough to load that older chunk.
+        return undefined;
+    }
+    if (boundary === 0 && oldestLoadedIndex === 0) {
+        return undefined;
+    }
+    if (boundary >= conv.messages.length) {
+        return conv.messages.length > 0 && compaction.compactedMessageCount > oldestLoadedIndex ? 0 : undefined;
     }
     return boundary;
 }

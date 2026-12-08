@@ -349,28 +349,21 @@ export function schedulePendingSseRenderExtracted(ctx: MobileProjectsTranscriptL
             return;
         }
         recordTranscriptRenderMetric('sse_scheduled');
+        // Fast-path: if a rAF or coalesce timer is already pending, skip the synchronous
+        // layout read (`isActiveTranscriptNearBottom`) until the scheduled flush runs.
+        if (ctx.sseRenderRafId || ctx.sseRenderTimer !== undefined) {
+            return;
+        }
         const nearBottom = ctx.isActiveTranscriptNearBottom();
         const delayMs = resolveTranscriptStreamingCoalesceDelayMs(nearBottom);
         if (delayMs === 0) {
-            if (ctx.sseRenderTimer !== undefined) {
-                window.clearTimeout(ctx.sseRenderTimer);
-                ctx.sseRenderTimer = undefined;
-            }
-            if (!ctx.sseRenderRafId) {
-                ctx.sseRenderRafId = requestAnimationFrame(() => ctx.flushPendingSseRender());
-            }
+            ctx.sseRenderRafId = requestAnimationFrame(() => ctx.flushPendingSseRender());
             return;
         }
-        if (ctx.sseRenderRafId) {
-            cancelAnimationFrame(ctx.sseRenderRafId);
-            ctx.sseRenderRafId = 0;
-        }
-        if (ctx.sseRenderTimer === undefined) {
-            ctx.sseRenderTimer = window.setTimeout(() => {
-                ctx.sseRenderTimer = undefined;
-                ctx.flushPendingSseRender();
-            }, delayMs);
-        }
+        ctx.sseRenderTimer = window.setTimeout(() => {
+            ctx.sseRenderTimer = undefined;
+            ctx.flushPendingSseRender();
+        }, delayMs);
 }
 
 export function isActiveTranscriptNearBottomExtracted(ctx: MobileProjectsTranscriptLiveUiContext): boolean {
@@ -427,8 +420,11 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 if (summary) {
                     const previousVisualPending = ctx.host.transcriptOpenSummary.visualVerificationPending ?? false;
                     const nextVisualPending = summary.visualVerificationPending ?? false;
+                    const handoffChanged = ctx.host.transcriptOpenSummary.handoff?.state !== summary.handoff?.state
+                        || ctx.host.transcriptOpenSummary.handoff?.epoch !== summary.handoff?.epoch;
                     const liveTurnFieldsChanged = JSON.stringify(ctx.host.transcriptOpenSummary.turnPhase) !== JSON.stringify(summary.turnPhase)
-                        || ctx.host.transcriptOpenSummary.discardCheckpointId !== summary.discardCheckpointId;
+                        || ctx.host.transcriptOpenSummary.discardCheckpointId !== summary.discardCheckpointId
+                        || handoffChanged;
                     ctx.host.transcriptOpenSummary = {
                         ...ctx.host.transcriptOpenSummary,
                         ...summary,
@@ -439,6 +435,8 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                         pullRequestWatch: summary.pullRequestWatch,
                         // Omitted once the last job ends: assign verbatim so a cleared field does not stick.
                         backgroundJobs: summary.backgroundJobs,
+                        // Desktop ↔ cloud lease: verbatim too (a conversation brought back keeps `handoff`, but stay exact).
+                        handoff: summary.handoff,
                     };
                     if (ctx.host.transcriptComposerSummary?.id === conversationId) {
                         ctx.host.transcriptComposerSummary = {
@@ -447,6 +445,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                             visualVerificationPending: summary.visualVerificationPending,
                             pullRequestWatch: summary.pullRequestWatch,
                             backgroundJobs: summary.backgroundJobs,
+                            handoff: summary.handoff,
                         };
                     }
                     // A settled turn that emitted `[QAAP capture]`/`[QAAP record]` flips this
@@ -467,6 +466,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                                 ...open,
                                 turnPhase: summary.turnPhase,
                                 discardCheckpointId: summary.discardCheckpointId,
+                                ...(handoffChanged && summary.handoff ? { handoff: { ...open.handoff, ...summary.handoff } } : {}),
                             };
                         }
                         ctx.ensureTranscriptConversationRefresh();

@@ -1,0 +1,78 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+
+// Modules below may touch the DOM while loading; it is removed again after the imports.
+const disableImportJSDOM = enableJSDOM();
+
+import { expect } from 'chai';
+import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { createQaapCloudHandoffPreviewContent, QaapCloudHandoffMoveDialog } from './qaap-cloud-handoff-dialogs';
+
+disableImportJSDOM();
+
+describe('Move to cloud confirmation contents', () => {
+
+    useSuiteJSDOM();
+
+    it('lists what is uploaded, what is left out, and that .env and key files never are', () => {
+        const content = createQaapCloudHandoffPreviewContent({
+            ok: true, repoIdentity: 'github:octo/repo', branch: 'feature/login', changedFiles: 4, unpushedCommits: 2, bytes: 3 * 1024 * 1024,
+            excluded: ['.env', 'config/.env.local', 'id_rsa', 'a.pem', 'b.key', 'c.p12', 'credentials.json'], skipped: ['assets/video.mp4'],
+        });
+        const summary = Array.from(content.querySelectorAll('.qaap-cloud-handoff-dialog-summary li')).map(item => item.textContent);
+        expect(summary).to.deep.equal([
+            'Repository octo/repo · branch feature/login',
+            '4 changed files (uncommitted changes travel as they are)',
+            '2 commits not pushed to GitHub yet',
+            'About 3.0 MB to upload',
+        ]);
+        const excluded = Array.from(content.querySelectorAll('.qaap-mod-excluded li')).map(item => item.textContent);
+        expect(excluded).to.deep.equal(['.env', 'config/.env.local', 'id_rsa', 'a.pem', 'b.key', 'c.p12', '…and 1 more']);
+        expect(Array.from(content.querySelectorAll('.qaap-mod-skipped li')).map(item => item.textContent)).to.deep.equal(['assets/video.mp4']);
+        expect(content.querySelector('.qaap-cloud-handoff-dialog-note')?.textContent).to.contain('.env and key files');
+    });
+
+    it('omits empty sections and the commit line when nothing is unpushed', () => {
+        const content = createQaapCloudHandoffPreviewContent({
+            ok: true, repoIdentity: 'github:octo/repo', changedFiles: 0, unpushedCommits: 0, bytes: 0, excluded: [], skipped: [],
+        });
+        expect(Array.from(content.querySelectorAll('.qaap-cloud-handoff-dialog-summary li')).map(item => item.textContent)).to.deep.equal([
+            'Repository octo/repo',
+            '0 changed files (uncommitted changes travel as they are)',
+            'About 0 B to upload',
+        ]);
+        expect(content.querySelector('.qaap-mod-excluded')).to.equal(null);
+        expect(content.querySelector('.qaap-mod-skipped')).to.equal(null);
+        expect(content.querySelector('.qaap-cloud-handoff-dialog-note')).to.not.equal(null);
+    });
+
+    it('uses the singular for one file and one commit', () => {
+        const content = createQaapCloudHandoffPreviewContent({
+            ok: true, repoIdentity: 'github:octo/repo', changedFiles: 1, unpushedCommits: 1, bytes: 10, excluded: [], skipped: [],
+        });
+        const summary = Array.from(content.querySelectorAll('.qaap-cloud-handoff-dialog-summary li')).map(item => item.textContent);
+        expect(summary).to.include('1 changed file (uncommitted changes travel as they are)').and.to.include('1 commit not pushed to GitHub yet');
+    });
+
+    it('renders "Remember for this project" as a native checkbox with its label next to it (not a stretched theia-input)', () => {
+        const dialog = new QaapCloudHandoffMoveDialog({
+            ok: true, repoIdentity: 'github:octo/repo', changedFiles: 1, unpushedCommits: 0, bytes: 10, excluded: [], skipped: [],
+        });
+        try {
+            const label = dialog.node.querySelector('label.qaap-cloud-handoff-dialog-remember')!;
+            const input = label.querySelector('input')!;
+            expect(input.type).to.equal('checkbox');
+            expect(input.classList.contains('theia-input')).to.equal(false);
+            expect(input.classList.contains('qaap-cloud-handoff-dialog-remember-input')).to.equal(true);
+            expect(label.firstElementChild).to.equal(input);
+            expect(label.lastElementChild?.textContent).to.equal('Remember for this project');
+            expect(dialog.value).to.equal(undefined);
+        } finally {
+            dialog.dispose();
+        }
+    });
+});

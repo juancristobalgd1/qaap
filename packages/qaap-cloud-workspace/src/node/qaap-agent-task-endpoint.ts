@@ -107,12 +107,16 @@ const HELPER_TOKEN_HEADER = 'x-qaap-task-token';
  */
 const TASK_COMMAND_WIRE_MAX_CHARS = 2048;
 
+function trimTaskCommandForWire<T extends { readonly command: string }>(task: T): T {
+    return task.command.length > TASK_COMMAND_WIRE_MAX_CHARS
+        ? { ...task, command: task.command.slice(0, TASK_COMMAND_WIRE_MAX_CHARS) }
+        : task;
+}
+
 function trimTaskGroupCommandsForWire(group: QaapAgentTaskCwdGroup): QaapAgentTaskCwdGroup {
     return {
         ...group,
-        tasks: group.tasks.map(task => task.command.length > TASK_COMMAND_WIRE_MAX_CHARS
-            ? { ...task, command: task.command.slice(0, TASK_COMMAND_WIRE_MAX_CHARS) }
-            : task),
+        tasks: group.tasks.map(trimTaskCommandForWire),
     };
 }
 
@@ -488,9 +492,10 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 if (!this.auth.ownsWorkspacePath(ctx, event.task.cwd)) {
                     return;
                 }
+                const wireTask = trimTaskCommandForWire(event.task);
                 const msg = event.type === 'output'
-                    ? { type: event.type, task: event.task, chunk: event.chunk }
-                    : { type: event.type, task: event.task };
+                    ? { type: event.type, task: wireTask, chunk: event.chunk }
+                    : { type: event.type, task: wireTask };
                 client.send(JSON.stringify(msg));
             });
 
@@ -1225,7 +1230,8 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             if (!this.auth.ownsWorkspacePath(ctx, event.task.cwd)) {
                 return;
             }
-            const data = event.type === 'output' ? { ...event.task, chunk: event.chunk } : event.task;
+            const wireTask = trimTaskCommandForWire(event.task);
+            const data = event.type === 'output' ? { ...wireTask, chunk: event.chunk } : wireTask;
             res.write(`event: ${event.type}\ndata: ${JSON.stringify(data)}\n\n`);
         });
         const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), SSE_HEARTBEAT_MS);

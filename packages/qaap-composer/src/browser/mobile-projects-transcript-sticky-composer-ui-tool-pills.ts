@@ -48,7 +48,7 @@ import {
     parkWorkingControlFromAncestor,
 } from './qaap-sticky-composer-working-agents-popover';
 import { restoreStickyComposerTypingState, stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
-import { syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { isTranscriptComposerHandoffReadOnlyExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 
 export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, host: HTMLElement,
     project: MobileProjectEntry,
@@ -141,6 +141,12 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     const activityOptions = ctx.buildTranscriptComposerActivityOptions(project, summary);
     syncStickyComposerRunAppOwner(host, activityOptions);
     const submitComposerFollowUp = (draft: string, forceDeliveryMode?: 'parallel' | 'interrupt'): void => {
+        // The conversation lives in Qaaq cloud (or is moving): this computer takes no turns until it is brought back.
+        if (!isAgentsHubIdleConversationSummary(summary) && isTranscriptComposerHandoffReadOnlyExtracted(ctx)) {
+            MobileSnackbar.show(nls.localize('qaap/handoff/composerReadOnly',
+                'This conversation is running in the cloud. Bring it back to continue here.'), { kind: 'warning', duration: 3200 });
+            return;
+        }
         if (hasPendingComposerContextEntries(ctx.host.transcriptComposerContext)) {
             ctx.host.stickyComposerContextUi.notifyPendingComposerAttachments();
             return;
@@ -343,6 +349,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     host.append(shell);
     restoreStickyComposerTypingState(host);
     syncTranscriptTaskPrConsentBannerExtracted(ctx);
+    syncTranscriptCloudHandoffExtracted(ctx);
     // Missing project folder: a banner above the composer, checked after the mount so it never delays it.
     void showMissingProjectFolderBanner({
         project,

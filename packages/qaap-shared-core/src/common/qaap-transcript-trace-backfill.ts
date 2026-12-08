@@ -39,7 +39,7 @@ export function settleTraceEvents(
     events: readonly QaapTranscriptTraceEventDTO[],
 ): QaapTranscriptTraceEventDTO[] {
     if (!events.some(isUnsettledTraceEvent)) {
-        return events.slice();
+        return events as QaapTranscriptTraceEventDTO[];
     }
     const now = Date.now();
     return events.map(event => {
@@ -87,6 +87,29 @@ export function backfillAgentMessageTraceEvents(
         return { message, changed: false };
     }
     return { message: next, changed: true };
+}
+
+/**
+ * Compact API projection of an agent message: ensures display {@link content} is populated when
+ * empty, while omitting redundant {@link segments} whenever structured {@link traceEvents} are
+ * already present (halving JSON payload size for trace-aware clients).
+ */
+export function materializeAgentMessageForCompactApi(message: QaapAgentMessageDTO): QaapAgentMessageDTO {
+    if (message.role !== 'agent') {
+        return message;
+    }
+    const hasTrace = (message.traceEvents?.length ?? 0) > 0 && hasStructuredTraceEvents(message.traceEvents!);
+    const content = message.content ? message.content : resolveAgentMessageDisplayContent(message);
+    const needsContent = Boolean(content && content !== message.content);
+    const stripSegments = hasTrace && Boolean(message.segments?.length);
+    if (!needsContent && !stripSegments) {
+        return keepVisualEvidenceSegment(message);
+    }
+    if (stripSegments) {
+        const { segments: _segments, ...withoutSegments } = message;
+        return keepVisualEvidenceSegment(needsContent ? { ...withoutSegments, content } : withoutSegments);
+    }
+    return keepVisualEvidenceSegment({ ...message, content });
 }
 
 /** Remove duplicate legacy segments once settled traceEvents are authoritative. */

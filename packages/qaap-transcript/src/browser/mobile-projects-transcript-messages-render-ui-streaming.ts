@@ -72,6 +72,7 @@ export function renderTranscriptMessagesVirtualExtracted(ctx: MobileProjectsTran
 
         const scroll = ctx.resolveTranscriptScrollController(messageHost);
         const wasFollowingTail = ctx.shouldFollowTranscriptTail(messageHost);
+        list.setHeader(ctx.buildTranscriptOlderMessagesHeader(host, normalized));
         list.setItemCount(normalized.messages.length);
         list.setFooter(ctx.buildTranscriptVirtualFooter(normalized, {
             existingActivityRow: ctx.findTranscriptStreamingActivityRow(messageHost),
@@ -179,7 +180,7 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             // The queued rows are footer rows outside the message fingerprint, so the queue (ids and
             // paused flag) is part of both keys: a queue change must repaint even when the messages are identical.
             const queueKey = `${(conv.pendingUserMessages ?? []).map(p => p.id).join(',')}:${conv.pendingUserMessagesPaused ? 1 : 0}`;
-            const cheapKey = `${conv.id}|${conv.updatedAt}|${conv.messages.length}|${lastSettledMessage?.content?.length ?? 0}|${conv.contextCompaction?.status ?? ''}:${conv.contextCompaction?.completedAt ?? ''}:${conv.contextCompaction?.compactedMessageCount ?? 0}|${queueKey}`;
+            const cheapKey = `${conv.id}|${conv.updatedAt}|${conv.messages.length}|${conv.oldestLoadedIndex ?? 0}|${conv.hasOlderMessages ? 1 : 0}|${lastSettledMessage?.content?.length ?? 0}|${conv.contextCompaction?.status ?? ''}:${conv.contextCompaction?.completedAt ?? ''}:${conv.contextCompaction?.compactedMessageCount ?? 0}|${queueKey}`;
             if (settledHost.childElementCount > 0 && settledHost.dataset.qaapSettledCheapKey === cheapKey) {
                 recordTranscriptRenderMetric('render_skip_unchanged_settled');
                 ctx.clearTranscriptEmptyQuickActions(settledHost, conv);
@@ -339,6 +340,9 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
         const fragment = document.createDocumentFragment();
         // Pooled rows are reused only for the very conversation context they were built for.
         const rowContextKey = ctx.transcriptDetachedRowPool.contextKey(normalizedForKeys);
+        for (const headerEl of ctx.buildTranscriptOlderMessagesHeader(host, conv)) {
+            fragment.append(headerEl);
+        }
         let reusedRowCount = 0;
         for (let index = 0; index < conv.messages.length; index++) {
             const isTail = index === conv.messages.length - 1;

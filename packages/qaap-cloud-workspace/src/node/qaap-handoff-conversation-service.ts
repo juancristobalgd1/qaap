@@ -26,7 +26,7 @@ import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-sha
 import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-endpoint';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { QaapMissingCloneRecovery } from '@theia/qaap-shared-core/lib/node/qaap-missing-clone-recovery';
-import { QAAP_NOTICE_TRACE_ID_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
+import { qaapHandoffNoticeTraceIdPrefix, type QaapHandoffNoticeKind } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import {
     applyQaapHandoffSnapshotIntoWorktree,
@@ -330,9 +330,10 @@ export class QaapHandoffConversationService {
         const { doc, manifest } = input;
         const now = this.now();
         const agentId = this.store.isKnownAgentId(doc.agentId) ? doc.agentId : this.store.taskRunner.defaultAgent(input.login);
-        const messages = doc.messages.map(message => toStoredMessage(message, 'local'));
-        const withNotice = appendHandoffNotice(messages, nls.localize('theia/qaap/handoff/movedToCloud', 'Moved to cloud · {0} files · {1} · {2} excluded',
-            String(manifest.changedFiles), formatBytes(manifest.bytes), String(manifest.excluded.length + manifest.skipped.length)), now);
+        // Empty agent placeholders (an optimistic row, a turn that never wrote) never travel.
+        const messages = doc.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toStoredMessage(message, 'local'));
+        // A new task created for the cloud has nothing to say "moved" about: no notice row ahead of its first message.
+        const withNotice = messages.length > 0 ? appendHandoffNotice(messages, formatQaapHandoffMovedNotice(manifest), now) : messages;
         const agentModel = doc.agentModel as QaapAgentConversation['agentModel'];
         const compaction = doc.contextCompaction as QaapContextCompaction | undefined;
         const effort = QaapAgentEffort.parse(doc.effort);
@@ -522,7 +523,7 @@ export class QaapHandoffConversationService {
     protected deltaOf(conv: QaapAgentConversation): QaapHandoffConversationDelta {
         const from = conv.handoff?.importedMessageCount ?? conv.messages.length;
         return {
-            messages: conv.messages.slice(from).map(message => toDocumentMessage(message, 'cloud')),
+            messages: conv.messages.slice(from).filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toDocumentMessage(message, 'cloud')),
             title: conv.title,
             agentId: conv.agentId,
             ...(conv.agentModel ? { agentModel: conv.agentModel } : {}),
@@ -531,6 +532,47 @@ export class QaapHandoffConversationService {
             updatedAt: conv.updatedAt,
         };
     }
+}
+
+/**
+ * An empty agent row: no text, no error, no trace or segments (an optimistic placeholder or a turn that never wrote).
+ * It never travels in either direction. A notice-only row has trace events, so it is not one.
+ */
+export function isQaapHandoffPlaceholderMessage(message: { readonly role?: unknown; readonly content?: unknown; readonly error?: unknown;
+    readonly traceEvents?: unknown; readonly segments?: unknown }): boolean {
+    return message.role === 'agent'
+        && (typeof message.content !== 'string' || !message.content.trim())
+        && (typeof message.error !== 'string' || !message.error.trim())
+        && (!Array.isArray(message.traceEvents) || message.traceEvents.length === 0)
+        && (!Array.isArray(message.segments) || message.segments.length === 0);
+}
+
+/** "1 file" / "N files". */
+export function formatQaapHandoffFileCount(count: number): string {
+    return count === 1
+        ? nls.localize('theia/qaap/handoff/oneFile', '1 file')
+        : nls.localize('theia/qaap/handoff/fileCount', '{0} files', String(count));
+}
+
+/** "Moved to cloud · N files · size · K excluded" (singular/plural for the files). */
+export function formatQaapHandoffMovedNotice(manifest: Pick<QaapHandoffManifest, 'changedFiles' | 'bytes' | 'excluded' | 'skipped'>): string {
+    return nls.localize('theia/qaap/handoff/movedToCloudNotice', 'Moved to cloud · {0} · {1} · {2} excluded',
+        formatQaapHandoffFileCount(manifest.changedFiles), formatBytes(manifest.bytes), String(manifest.excluded.length + manifest.skipped.length));
+}
+
+/** "Back on this computer · 1 turn / N turns ran in the cloud · …" (singular/plural). */
+export function formatQaapHandoffBackNotice(cloudTurns: number, changedFiles: number | undefined): string {
+    const turns = cloudTurns === 1
+        ? nls.localize('theia/qaap/handoff/oneTurnInCloud', '1 turn ran in the cloud')
+        : nls.localize('theia/qaap/handoff/turnsInCloud', '{0} turns ran in the cloud', String(cloudTurns));
+    if (changedFiles === undefined) {
+        return nls.localize('theia/qaap/handoff/backConflictNotice',
+            'Back on this computer · {0} · this computer changed meanwhile, so the cloud work is in a separate worktree to review and merge', turns);
+    }
+    const files = changedFiles === 1
+        ? nls.localize('theia/qaap/handoff/oneFileChanged', '1 file changed')
+        : nls.localize('theia/qaap/handoff/filesChanged', '{0} files changed', String(changedFiles));
+    return nls.localize('theia/qaap/handoff/backNotice', 'Back on this computer · {0} · {1}', turns, files);
 }
 
 /** A message from the wire as stored on this side: machine-local fields dropped, where it ran recorded. */
@@ -551,9 +593,12 @@ export function toDocumentMessage(message: QaapAgentMessage, location: 'local' |
     return { ...(copy as unknown as QaapHandoffMessageDocument), executionLocation: message.executionLocation ?? location };
 }
 
-/** Adds a neutral notice row (a `notice-` trace event) to the last agent message, or a new agent row without text. */
-export function appendHandoffNotice(messages: readonly QaapAgentMessage[], text: string, at: number): QaapAgentMessage[] {
-    const notice = { type: 'error' as const, id: `${QAAP_NOTICE_TRACE_ID_PREFIX}handoff-${at}`, message: text, startedAt: at };
+/**
+ * Adds a neutral notice row (a `notice-handoff-<kind>-` trace event, drawn as a muted cloud row by the transcript) to the
+ * last agent message, or a new agent row without text.
+ */
+export function appendHandoffNotice(messages: readonly QaapAgentMessage[], text: string, at: number, kind: QaapHandoffNoticeKind = 'moved'): QaapAgentMessage[] {
+    const notice = { type: 'error' as const, id: `${qaapHandoffNoticeTraceIdPrefix(kind)}${at}`, message: text, startedAt: at };
     const last = messages[messages.length - 1];
     if (last?.role === 'agent') {
         return [...messages.slice(0, -1), { ...last, traceEvents: [...(last.traceEvents ?? []), notice] }];

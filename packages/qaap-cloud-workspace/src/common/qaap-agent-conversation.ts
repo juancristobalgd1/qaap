@@ -909,9 +909,84 @@ function summarizeDelegation(delegation: QaapConversationDelegation): QaapConver
     return pendingPrompt !== undefined ? { ...rest, queued: true } : rest;
 }
 
-export function toConversationSummary(conv: QaapAgentConversation): QaapAgentConversationSummary {
+interface MemoizedConversationSummary {
+    readonly stamp: string;
+    readonly summary: QaapAgentConversationSummary;
+}
+
+const conversationSummaryCache = new WeakMap<QaapAgentConversation, MemoizedConversationSummary>();
+
+function buildConversationSummaryStamp(conv: QaapAgentConversation): string {
     const last = conv.messages[conv.messages.length - 1];
-    const lastTurn = [...conv.messages].reverse().find(message => message.role === 'user' && (message.turnAgentId || message.turnAgentModel));
+    return [
+        conv.updatedAt,
+        conv.status,
+        conv.title,
+        conv.cwd,
+        conv.agentId,
+        conv.origin ?? '',
+        conv.messages.length,
+        last?.id ?? '',
+        last?.role ?? '',
+        last?.content?.length ?? 0,
+        last?.error?.length ?? 0,
+        last?.traceEvents?.length ?? 0,
+        last?.segments?.length ?? 0,
+        last?.runActive ? 1 : 0,
+        last?.runFinishedAt ?? 0,
+        conv.priority ? 1 : 0,
+        conv.paused ? 1 : 0,
+        conv.archived ? 1 : 0,
+        conv.autoApprove === false ? 0 : 1,
+        conv.pendingUserMessages?.length ?? 0,
+        conv.gitDiffAdded ?? '',
+        conv.gitDiffRemoved ?? '',
+        conv.checkpoints?.length ?? 0,
+        conv.linkedPullRequest?.number ?? '',
+        conv.linkedPullRequest?.state ?? '',
+        conv.taskPullRequest?.number ?? '',
+        conv.pullRequestWatch?.state ?? '',
+        conv.pullRequestWatch?.stopReason ?? '',
+        conv.backgroundJobs?.length ?? 0,
+        conv.delegation?.isolation ?? '',
+        conv.delegation?.pendingPrompt !== undefined ? 1 : 0,
+        conv.handoff?.state ?? '',
+        conv.handoff?.epoch ?? '',
+        conv.handoff?.lastSyncAt ?? '',
+        conv.externalTask?.deliveryId ?? '',
+        conv.taskPlan?.updatedAt ?? '',
+        conv.contextUsage?.inputTokens ?? '',
+        conv.contextUsage?.outputTokens ?? '',
+        conv.contextCompaction?.status ?? '',
+        conv.contextCompaction?.completedAt ?? '',
+        conv.goalLoop?.phase ?? '',
+        conv.goalLoop?.iteration ?? '',
+        conv.turnPhase?.status ?? '',
+        conv.turnPhase?.attempt ?? '',
+        conv.providerRetry?.attempt ?? '',
+        conv.discardCheckpointId ?? '',
+        conv.worktreeOrdinal ?? '',
+        conv.agentModel?.modelId ?? conv.qaiqModel?.modelId ?? '',
+        conv.interactionModeId ?? '',
+        conv.approvalPolicyId ?? '',
+    ].join('\u001f');
+}
+
+export function toConversationSummary(conv: QaapAgentConversation): QaapAgentConversationSummary {
+    const stamp = buildConversationSummaryStamp(conv);
+    const cached = conversationSummaryCache.get(conv);
+    if (cached && cached.stamp === stamp) {
+        return cached.summary;
+    }
+    const last = conv.messages[conv.messages.length - 1];
+    let lastTurn: QaapAgentMessage | undefined;
+    for (let i = conv.messages.length - 1; i >= 0; i--) {
+        const message = conv.messages[i];
+        if (message.role === 'user' && (message.turnAgentId || message.turnAgentModel)) {
+            lastTurn = message;
+            break;
+        }
+    }
     const resolvedStatus = resolveEffectiveConversationStatus(conv);
     // The last turn succeeded (its verdict or exit code, see qaap-agent-turn-outcome): a stored error on its
     // reply is stale. It is neither a "Failed:" row nor a failed conversation.
@@ -978,7 +1053,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
     const hasGitOperation = metrics.hasGitOperation || conv.linkedPullRequest
         ? true
         : undefined;
-    return {
+    const summary: QaapAgentConversationSummary = {
         ...base,
         ...metrics,
         hasGitOperation,
@@ -1002,6 +1077,8 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.providerRetry && status === 'streaming' ? { providerRetry: conv.providerRetry } : {}),
         ...(conv.discardCheckpointId ? { discardCheckpointId: conv.discardCheckpointId } : {}),
     };
+    conversationSummaryCache.set(conv, { stamp, summary });
+    return summary;
 }
 
 export { DEFAULT_QAAP_CONTEXT_WINDOW };

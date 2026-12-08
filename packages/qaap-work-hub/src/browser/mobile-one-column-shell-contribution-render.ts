@@ -126,6 +126,7 @@ export function initProjectsPanelFactoryExtracted(ctx: MobileOneColumnShellContr
             mcpFrontendService: ctx.mcpFrontendService,
             languageModelRegistry: ctx.languageModelRegistry,
             commitMessageAi: ctx.commitMessageAi,
+            cloudHandoff: ctx.cloudHandoff,
             composerPromptImprover: ctx.composerPromptImprover,
             composerEditorContextService: ctx.composerEditorContextService,
             workHubProjectSkillRoots: ctx.workHubProjectSkillRoots,

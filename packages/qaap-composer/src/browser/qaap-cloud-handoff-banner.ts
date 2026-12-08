@@ -1,0 +1,157 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { nls } from '@theia/core/lib/common/nls';
+import {
+    canOfferQaapBringBack,
+    isQaapCloudHandoffComposerReadOnly,
+    type QaapCloudHandoffUiState,
+} from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
+
+/** Banner at the top of an open conversation's transcript while it lives in (or travels to / from) Qaaq cloud. */
+export const QAAP_CLOUD_HANDOFF_BANNER_CLASS = 'qaap-cloud-handoff-banner';
+/** Set on the sticky composer column while the conversation cannot take turns on this computer. */
+export const QAAP_CLOUD_HANDOFF_READONLY_CLASS = 'qaap-mod-handoff-readonly';
+
+export interface QaapCloudHandoffBannerActions {
+    readonly onBringBack: () => void;
+    /** Retries an interrupted move (the backend settles it from the cloud lease or replays it). */
+    readonly onRetryMove: () => void;
+    readonly onOpenWeb: () => void;
+}
+
+export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerActions {
+    /** The transcript message host: the banner sits right above it. */
+    readonly anchor: HTMLElement;
+    readonly conversationId: string;
+    /** `undefined` (handoff unavailable) or `local`: no banner. */
+    readonly state: QaapCloudHandoffUiState | undefined;
+}
+
+function bannerKey(conversationId: string, state: QaapCloudHandoffUiState): string {
+    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}`;
+}
+
+/**
+ * Shows, updates or removes the handoff banner above `anchor`:
+ * - in the cloud: "Running in the cloud · Open on qaaq.dev" with a primary "Bring back";
+ * - moving / returning (this window): a spinner and a label, no actions;
+ * - a move or return that was interrupted: what happened and "Try again".
+ * Re-renders only when the conversation or its state changes.
+ */
+export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOptions): HTMLElement | undefined {
+    const parent = options.anchor.parentElement;
+    if (!parent) {
+        return undefined;
+    }
+    const existing = Array.from(parent.children).find((child): child is HTMLElement => child.classList.contains(QAAP_CLOUD_HANDOFF_BANNER_CLASS));
+    const state = options.state;
+    if (!state || state.phase === 'local') {
+        existing?.remove();
+        return undefined;
+    }
+    const key = bannerKey(options.conversationId, state);
+    if (existing?.dataset.handoffKey === key) {
+        return existing;
+    }
+    const doc = options.anchor.ownerDocument;
+    const banner = doc.createElement('div');
+    banner.className = `${QAAP_CLOUD_HANDOFF_BANNER_CLASS} qaap-mod-${state.phase}${state.inFlight ? ' qaap-mod-in-flight' : ''}`;
+    banner.dataset.handoffKey = key;
+    banner.setAttribute('role', 'status');
+    banner.setAttribute('aria-live', 'polite');
+
+    const icon = doc.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    const text = doc.createElement('span');
+    text.className = 'qaap-cloud-handoff-banner-text';
+    const actions = doc.createElement('div');
+    actions.className = 'qaap-cloud-handoff-banner-actions';
+
+    const button = (label: string, className: string, onClick: () => void, primary = false): HTMLButtonElement => {
+        const element = doc.createElement('button');
+        element.type = 'button';
+        element.className = `theia-button ${primary ? 'main' : 'secondary'} qaap-cloud-handoff-banner-action ${className}`;
+        element.textContent = label;
+        element.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            onClick();
+        });
+        return element;
+    };
+    const openWeb = (): HTMLButtonElement => {
+        const link = button(nls.localize('qaap/handoff/banner/openWeb', 'Open on qaaq.dev'), 'qaap-cloud-handoff-banner-open', options.onOpenWeb);
+        link.classList.remove('theia-button', 'secondary');
+        link.classList.add('qaap-cloud-handoff-banner-link');
+        return link;
+    };
+
+    if (state.inFlight) {
+        icon.className = 'codicon codicon-loading codicon-modifier-spin';
+        text.textContent = state.phase === 'moving'
+            ? nls.localize('qaap/handoff/banner/moving', 'Moving to the cloud…')
+            : nls.localize('qaap/handoff/banner/returning', 'Bringing it back to this computer…');
+    } else if (state.phase === 'cloud') {
+        icon.className = 'codicon codicon-cloud';
+        text.textContent = nls.localize('qaap/handoff/banner/inCloud', 'Running in the cloud');
+        actions.append(openWeb(), button(nls.localize('qaap/handoff/bringBack', 'Bring back'), 'qaap-cloud-handoff-banner-bring-back', options.onBringBack, true));
+    } else if (state.phase === 'moving') {
+        icon.className = 'codicon codicon-warning';
+        text.textContent = nls.localize('qaap/handoff/banner/moveInterrupted',
+            'The move to the cloud was interrupted. Try again: it continues where it stopped.');
+        actions.append(button(nls.localize('qaap/handoff/retry', 'Try again'), 'qaap-cloud-handoff-banner-retry', options.onRetryMove, true));
+    } else {
+        icon.className = 'codicon codicon-warning';
+        text.textContent = nls.localize('qaap/handoff/banner/returnInterrupted',
+            'Bringing it back was interrupted. Try again: it continues where it stopped.');
+        if (canOfferQaapBringBack(state)) {
+            actions.append(openWeb(), button(nls.localize('qaap/handoff/retry', 'Try again'), 'qaap-cloud-handoff-banner-retry', options.onBringBack, true));
+        }
+    }
+    banner.append(icon, text);
+    if (actions.childElementCount > 0) {
+        banner.append(actions);
+    }
+    if (existing) {
+        existing.replaceWith(banner);
+    } else {
+        parent.insertBefore(banner, options.anchor);
+    }
+    return banner;
+}
+
+/**
+ * Makes the sticky composer read-only while the conversation lives in the cloud or travels: the input is disabled and
+ * its placeholder says why; the original placeholder comes back with the local state.
+ */
+export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state: QaapCloudHandoffUiState | undefined): void {
+    const readOnly = !!state && isQaapCloudHandoffComposerReadOnly(state);
+    const input = column.querySelector<HTMLTextAreaElement>('textarea.theia-mobile-projects-sticky-composer-input');
+    const send = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send');
+    const wasReadOnly = column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS);
+    if (readOnly === wasReadOnly) {
+        return;
+    }
+    column.classList.toggle(QAAP_CLOUD_HANDOFF_READONLY_CLASS, readOnly);
+    if (!input) {
+        return;
+    }
+    if (readOnly) {
+        input.dataset.qaapHandoffPlaceholder = input.placeholder;
+        input.placeholder = nls.localize('qaap/handoff/composerReadOnly',
+            'This conversation is running in the cloud. Bring it back to continue here.');
+        input.setAttribute('aria-label', input.placeholder);
+        input.disabled = true;
+        if (send) {
+            send.disabled = true;
+        }
+    } else {
+        input.placeholder = input.dataset.qaapHandoffPlaceholder ?? input.placeholder;
+        input.setAttribute('aria-label', input.placeholder);
+        delete input.dataset.qaapHandoffPlaceholder;
+        input.disabled = false;
+    }
+}

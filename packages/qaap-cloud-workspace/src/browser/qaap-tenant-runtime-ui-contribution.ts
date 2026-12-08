@@ -9,7 +9,7 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import {
-    fetchQaapTenantRuntimeStatus,
+    fetchQaapTenantRuntimeStatusResult,
     touchQaapTenantRuntime,
 } from './qaap-cloud-workspace-client';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -36,6 +36,7 @@ export class QaapTenantRuntimeUiContribution implements FrontendApplicationContr
     protected statusPoll: QaapVisibleInterval | undefined;
     protected deferredStart: Disposable | undefined;
     protected stopped = false;
+    protected runtimeUnavailable = false;
     protected lastActivityAt = 0;
     protected lastState: string | undefined;
 
@@ -85,6 +86,9 @@ export class QaapTenantRuntimeUiContribution implements FrontendApplicationContr
     }
 
     protected touch(reason: 'user' | 'workspace'): void {
+        if (this.runtimeUnavailable) {
+            return;
+        }
         const now = Date.now();
         if (now - this.lastActivityAt < ACTIVITY_THROTTLE_MS) {
             return;
@@ -94,8 +98,32 @@ export class QaapTenantRuntimeUiContribution implements FrontendApplicationContr
     }
 
     protected async refreshStatus(): Promise<void> {
-        const status = await fetchQaapTenantRuntimeStatus();
-        if (!status || status.state === this.lastState) {
+        if (this.runtimeUnavailable) {
+            return;
+        }
+        const result = await fetchQaapTenantRuntimeStatusResult();
+        if (result.kind === 'transient-error') {
+            // Keep polling and activity touches active so hosted sessions recover after brief offline/5xx glitches.
+            return;
+        }
+        if (result.kind === 'unsupported') {
+            // Authoritative 404/501 (no hosted tenant runtime): stop 15s polling and input touches.
+            this.runtimeUnavailable = true;
+            this.statusPoll?.dispose();
+            this.statusPoll = undefined;
+            return;
+        }
+        const status = result.status;
+        if (status.reaperEnabled === false
+            && status.state === 'active'
+            && typeof (window as { electronTheiaCore?: unknown }).electronTheiaCore !== 'undefined') {
+            // Local Electron desktop without a hosted reaper never transitions into sleeping/waking states.
+            this.runtimeUnavailable = true;
+            this.statusPoll?.dispose();
+            this.statusPoll = undefined;
+            return;
+        }
+        if (status.state === this.lastState) {
             return;
         }
         const previous = this.lastState;

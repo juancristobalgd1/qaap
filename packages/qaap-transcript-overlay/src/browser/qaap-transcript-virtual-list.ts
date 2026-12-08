@@ -59,6 +59,7 @@ export class TranscriptVirtualList implements Disposable {
     protected readonly overscanPx: number;
     protected readonly renderItem: TranscriptVirtualListRenderFn;
     protected readonly root: HTMLElement;
+    protected readonly headerHost: HTMLElement;
     protected readonly spacer: HTMLElement;
     protected readonly window: HTMLElement;
     protected readonly footerHost: HTMLElement;
@@ -96,6 +97,9 @@ export class TranscriptVirtualList implements Disposable {
         this.root = document.createElement('div');
         this.root.className = 'theia-transcript-virtual-root';
 
+        this.headerHost = document.createElement('div');
+        this.headerHost.className = 'theia-transcript-virtual-header';
+
         this.spacer = document.createElement('div');
         this.spacer.className = 'theia-transcript-virtual-spacer';
 
@@ -106,7 +110,7 @@ export class TranscriptVirtualList implements Disposable {
         this.footerHost.className = `theia-transcript-virtual-footer ${TRANSCRIPT_GPU_LAYER_CLASS}`;
 
         this.spacer.append(this.window, this.footerHost);
-        this.root.append(this.spacer);
+        this.root.append(this.headerHost, this.spacer);
         this.scrollHost.replaceChildren(this.root);
 
         this.scrollListener = () => this.scheduleUpdate();
@@ -143,6 +147,46 @@ export class TranscriptVirtualList implements Disposable {
         }
         this.followReassertRequested = true;
         this.scheduleUpdate();
+    }
+
+    /**
+     * Prepends `addedCount` older items at the top of the list (upward infinite scroll) without
+     * unmounting currently visible rows or losing the reader's viewport position.
+     */
+    prependItems(addedCount: number): void {
+        if (this.disposed || addedCount <= 0) {
+            return;
+        }
+        this.itemCount += addedCount;
+        this.sizes = [...Array.from({ length: addedCount }, () => 0), ...this.sizes];
+        const shifted = new Map<number, HTMLElement>();
+        for (const [index, row] of this.mounted) {
+            const nextIndex = index + addedCount;
+            row.setAttribute('data-virtual-index', String(nextIndex));
+            shifted.set(nextIndex, row);
+        }
+        this.mounted.clear();
+        for (const [index, row] of shifted) {
+            this.mounted.set(index, row);
+        }
+        this.offsets = buildVirtualListOffsets(this.sizes, this.defaultItemHeight);
+        this.offsetsDirty = false;
+        const estimatedAddedPx = addedCount * this.defaultItemHeight;
+        const totalHeight = this.offsets[this.offsets.length - 1] ?? 0;
+        this.spacer.style.height = `${totalHeight + this.footerHeight}px`;
+        getTranscriptScrollController(this.scrollHost)?.markProgrammaticScroll();
+        this.scrollHost.scrollTop += estimatedAddedPx;
+        this.measureRequested = true;
+        this.update();
+    }
+
+    setHeader(children: readonly HTMLElement[]): void {
+        const currentChildren = this.headerHost.children;
+        if (children.length === currentChildren.length
+            && children.every((child, index) => currentChildren[index] === child)) {
+            return;
+        }
+        this.headerHost.replaceChildren(...children);
     }
 
     setFooter(children: readonly HTMLElement[]): void {
@@ -448,7 +492,10 @@ export class TranscriptVirtualList implements Disposable {
             row.classList.contains('theia-mod-streaming'),
         );
         for (const [index, row] of this.mounted) {
-            if (streamingTailActive && !row.classList.contains('theia-mod-streaming')) {
+            // While streaming, skip already-measured historical rows so token ticks stay fast,
+            // but STILL measure newly-mounted (sizes[index] === 0) historical rows so scrolling
+            // up during streaming anchors deltaAboveViewport accurately with zero jump.
+            if (streamingTailActive && !row.classList.contains('theia-mod-streaming') && this.sizes[index] > 0) {
                 continue;
             }
             const height = Math.ceil(row.getBoundingClientRect().height);

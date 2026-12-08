@@ -158,6 +158,8 @@ export interface MobileProjectsPanelOptions {
     quickInputService?: QuickInputService;
     /** Generates commit messages automatically from the diff for the commit split-button. */
     commitMessageAi?: import('@theia/qaap-diff-review/lib/browser/qaap-commit-message-ai').QaapCommitMessageAi;
+    /** Desktop ↔ cloud handoff (Move to cloud / Bring back); renders nothing off the desktop app or with the flag off. */
+    cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
     /** Rewrites composer drafts via the selected language model. */
     composerPromptImprover?: import('@theia/qaap-composer/lib/browser/qaap-composer-prompt-improver').QaapComposerPromptImprover;
     /** Opens AI / Settings preferences inside the Work Hub instead of the IDE main area. */

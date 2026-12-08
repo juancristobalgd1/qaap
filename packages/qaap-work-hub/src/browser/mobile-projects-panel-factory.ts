@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import type { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import type { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import type { LabelProvider } from '@theia/core/lib/browser';
@@ -121,6 +122,7 @@ export interface MobileProjectsPanelFactoryDeps {
     mcpFrontendService?: MCPFrontendService;
     languageModelRegistry?: FrontendLanguageModelRegistry;
     commitMessageAi?: QaapCommitMessageAi;
+    cloudHandoff?: QaapCloudHandoffService;
     composerPromptImprover?: QaapComposerPromptImprover;
     projectBootstrap: QaapProjectBootstrapService;
     agUiFrontendTools?: QaapAgUiFrontendToolService;
@@ -334,6 +336,7 @@ export class MobileProjectsPanelFactory {
                     : undefined,
                 quickInputService: deps.quickInputService,
                 commitMessageAi: deps.commitMessageAi,
+                cloudHandoff: deps.cloudHandoff,
                 composerPromptImprover: deps.composerPromptImprover,
                 openPreferencesSheet: query => delegate.openWorkHubPreferencesSheet(query),
                 openBillingSheet: () => delegate.openWorkHubBillingSheet(),

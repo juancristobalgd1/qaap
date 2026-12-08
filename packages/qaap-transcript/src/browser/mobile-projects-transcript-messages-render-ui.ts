@@ -30,7 +30,23 @@ import {
     ensureTranscriptScrollController,
     type TranscriptScrollController,
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-controller';
-import { type QaapAgentConversationDTO, type QaapAgentMessageDTO, type QaapAgentMessageSegmentDTO, type QaapPendingUserMessageDTO, cancelQueuedConversationMessage, dispatchQueuedConversationMessage, conversationToSummary } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import {
+    QAAP_OLDER_MESSAGES_PAGE_SIZE,
+    type QaapAgentConversationDTO,
+    type QaapAgentMessageDTO,
+    type QaapAgentMessageSegmentDTO,
+    type QaapPendingUserMessageDTO,
+    cancelQueuedConversationMessage,
+    conversationToSummary,
+    dispatchQueuedConversationMessage,
+    getConversationMessagesPage,
+    mergeConversationWithOlderPage,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import {
+    createTranscriptOlderMessagesLoaderElement,
+    TRANSCRIPT_INFINITE_SCROLL_ROOT_CLASS,
+} from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-infinite-scroll';
+import { buildConversationTranscriptFingerprint } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-incremental-update';
 import type { MobileProjectsTranscriptMessagesArtifactsUi } from './mobile-projects-transcript-messages-artifacts-ui';
 import type { QaapQueuedMessageAction } from './mobile-projects-transcript-messages-render-ui-context';
 import type { MobileProjectsTranscriptMessagesContentUi } from './mobile-projects-transcript-messages-content-ui';
@@ -81,6 +97,12 @@ export class MobileProjectsTranscriptMessagesRenderUi {
      */
     /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
     public transcriptScrollChromeBoundConversationId: string | undefined;
+    /** Conversation currently fetching its next older message chunk (upward infinite scroll). */
+    /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
+    public olderMessagesLoadingConvId: string | undefined;
+    /** Last older-page fetch error per conversation id, cleared on retry or success. */
+    /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
+    public readonly olderMessagesErrorByConvId = new Map<string, string>();
 
     constructor(
         /** @internal Used by the extracted mobile-projects-transcript-messages-render-ui-* modules. */
@@ -465,6 +487,139 @@ export class MobileProjectsTranscriptMessagesRenderUi {
         readonly agentMessage?: TranscriptAgentFailureDialogOptions['agentMessage'];
     }): TranscriptAgentFailureDialogOptions {
         return buildTranscriptAgentFailureDialogOptionsExtracted(this, input);
+    }
+
+    /** Builds the top-of-transcript upward infinite-scroll loader element(s) when older history exists. */
+    public buildTranscriptOlderMessagesHeader(host: HTMLElement, conv: QaapAgentConversationDTO): HTMLElement[] {
+        if (!conv.hasOlderMessages) {
+            return [];
+        }
+        const remainingCount = conv.oldestLoadedIndex ?? Math.max(0, (conv.totalMessageCount ?? conv.messages.length) - conv.messages.length);
+        const loader = createTranscriptOlderMessagesLoaderElement({
+            hasOlderMessages: true,
+            loading: this.olderMessagesLoadingConvId === conv.id,
+            remainingCount: remainingCount > 0 ? remainingCount : undefined,
+            error: this.olderMessagesErrorByConvId.get(conv.id),
+        }, () => {
+            void this.loadOlderTranscriptMessages(host);
+        });
+        return [loader];
+    }
+
+    /**
+     * Loads the next older chunk of messages when the reader scrolls toward the top of a
+     * paginated thread, prepending them seamlessly with pixel-locked scroll preservation.
+     */
+    public async loadOlderTranscriptMessages(host: HTMLElement): Promise<void> {
+        const current = this.host.transcriptLastConv;
+        if (!current || !current.hasOlderMessages || this.olderMessagesLoadingConvId === current.id) {
+            return;
+        }
+        const conversationId = current.id;
+        const beforeMessageId = current.messages[0]?.id;
+        const beforeIndex = current.oldestLoadedIndex;
+        this.olderMessagesLoadingConvId = conversationId;
+        this.olderMessagesErrorByConvId.delete(conversationId);
+        this.syncOlderLoaderElement(host, current);
+        try {
+            const page = await getConversationMessagesPage(conversationId, {
+                beforeMessageId,
+                beforeIndex,
+                limit: QAAP_OLDER_MESSAGES_PAGE_SIZE,
+                compact: true,
+            });
+            // Ignore stale response if the user switched to another thread mid-flight.
+            const latest = this.host.transcriptLastConv;
+            if (!latest || latest.id !== conversationId) {
+                return;
+            }
+            const { conversation: merged, prependedCount } = mergeConversationWithOlderPage(latest, page);
+            this.olderMessagesLoadingConvId = undefined;
+            const messageHost = this.resolveTranscriptMessageHost(host);
+            const scroll = this.resolveTranscriptScrollController(messageHost);
+            const virtualList = this.host.transcriptUi.activeList;
+            const virtualActive = Boolean(virtualList && this.host.transcriptUi.activeConversationId === conversationId);
+
+            // Clear settled cheap/render keys so the prepended chunk is never skipped.
+            delete messageHost.dataset.qaapSettledCheapKey;
+            delete messageHost.dataset.qaapSettledRenderKey;
+
+            const fingerprint = buildConversationTranscriptFingerprint(merged);
+            this.host.transcriptLastConv = merged;
+            this.host.transcriptLastFingerprint = fingerprint;
+            this.host.conversations?.threadStore.setDocument(merged);
+
+            if (prependedCount === 0) {
+                this.syncOlderLoaderElement(host, merged);
+                return;
+            }
+
+            if (virtualActive && virtualList) {
+                virtualList.setHeader(this.buildTranscriptOlderMessagesHeader(host, merged));
+                virtualList.prependItems(prependedCount);
+                return;
+            }
+
+            const willVirtualize = this.host.transcriptUi.shouldVirtualize(merged);
+            if (willVirtualize) {
+                const anchor = this.captureTranscriptScrollAnchor(messageHost);
+                const anchorIndex = anchor.messageId
+                    ? merged.messages.findIndex(message => message.id === anchor.messageId)
+                    : prependedCount;
+                this.renderTranscriptMessagesVirtual(host, merged);
+                const mountedList = this.host.transcriptUi.activeList;
+                if (mountedList) {
+                    scroll.beginRestore();
+                    scroll.markProgrammaticScroll(200);
+                    mountedList.scrollToIndex(Math.max(0, anchorIndex), 0);
+                    scroll.completeRestore();
+                }
+                return;
+            }
+
+            // Non-virtualized DOM prepend: capture scrollHeight before render, then restore exact delta.
+            const prevScrollHeight = messageHost.scrollHeight;
+            const prevScrollTop = messageHost.scrollTop;
+            this.renderTranscriptMessages(host, merged);
+            const addedHeight = messageHost.scrollHeight - prevScrollHeight;
+            if (addedHeight > 0) {
+                scroll.markProgrammaticScroll();
+                messageHost.scrollTop = prevScrollTop + addedHeight;
+            }
+        } catch (error) {
+            this.olderMessagesErrorByConvId.set(
+                conversationId,
+                error instanceof Error ? error.message : String(error),
+            );
+        } finally {
+            if (this.olderMessagesLoadingConvId === conversationId) {
+                this.olderMessagesLoadingConvId = undefined;
+            }
+            const latest = this.host.transcriptLastConv;
+            if (latest && latest.id === conversationId) {
+                this.syncOlderLoaderElement(host, latest);
+            }
+        }
+    }
+
+    protected syncOlderLoaderElement(host: HTMLElement, conv: QaapAgentConversationDTO): void {
+        const virtualList = this.host.transcriptUi.activeList;
+        if (virtualList && this.host.transcriptUi.activeConversationId === conv.id) {
+            virtualList.setHeader(this.buildTranscriptOlderMessagesHeader(host, conv));
+            return;
+        }
+        const messageHost = this.resolveTranscriptMessageHost(host);
+        const existing = messageHost.querySelector(`:scope > .${TRANSCRIPT_INFINITE_SCROLL_ROOT_CLASS}`);
+        const nextHeaders = this.buildTranscriptOlderMessagesHeader(host, conv);
+        if (nextHeaders.length === 0) {
+            existing?.remove();
+            return;
+        }
+        if (existing) {
+            existing.replaceWith(nextHeaders[0]);
+        } else {
+            messageHost.prepend(nextHeaders[0]);
+        }
     }
 
     createTranscriptMessageRow(role: 'user' | 'agent', content: string, _error?: string, options?: { readonly deferHeavyContent?: boolean; readonly streaming?: boolean; readonly conv?: QaapAgentConversationDTO; readonly message?: QaapAgentMessageDTO; },): HTMLElement {

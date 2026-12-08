@@ -52,8 +52,10 @@ export class QaapBillingStore {
     protected writeChain: Promise<void> = Promise.resolve();
     protected sqliteStore: QaapSqliteStore | undefined;
     protected billingEventStore: QaapSqliteStore | undefined;
+    protected legacyMigrated = false;
     /** Warm sync peek for concurrency / catalog gates (keyed by normalized login). */
     protected entitlementsCache = new Map<string, QaapBillingEntitlements>();
+    protected static readonly ENTITLEMENTS_CACHE_MAX = 512;
 
     static normalizeLogin(login: string): string {
         return login.trim().toLowerCase();
@@ -102,19 +104,26 @@ export class QaapBillingStore {
         if (!this.entitlementsCache) {
             this.entitlementsCache = new Map();
         }
-        this.entitlementsCache.set(QaapBillingStore.normalizeLogin(login), entitlements);
+        const normalized = QaapBillingStore.normalizeLogin(login);
+        this.entitlementsCache.delete(normalized);
+        this.entitlementsCache.set(normalized, entitlements);
+        while (this.entitlementsCache.size > QaapBillingStore.ENTITLEMENTS_CACHE_MAX) {
+            const oldest = this.entitlementsCache.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.entitlementsCache.delete(oldest);
+        }
         return entitlements;
     }
 
     async getOrCreateAccount(login: string, now: Date = new Date()): Promise<QaapBillingAccount> {
         const key = QaapBillingStore.normalizeLogin(login);
         return this.withLock(async () => {
-            const all = await this.readAll();
-            const existing = all[key];
+            const existing = this.readAccount(key);
             const next = this.normalizeAccount(existing ?? this.createDefaultAccount(key, now));
             if (!existing || JSON.stringify(existing) !== JSON.stringify(next)) {
-                all[key] = next;
-                await this.writeAll(all);
+                this.writeAccount(key, next);
             }
             this.rememberEntitlements(key, next);
             return next;
@@ -137,8 +146,7 @@ export class QaapBillingStore {
     ): Promise<QaapBillingAccount> {
         const key = QaapBillingStore.normalizeLogin(login);
         return this.withLock(async () => {
-            const all = await this.readAll();
-            const current = this.normalizeAccount(all[key] ?? this.createDefaultAccount(key, now));
+            const current = this.normalizeAccount(this.readAccount(key) ?? this.createDefaultAccount(key, now));
             const next: QaapBillingAccount = {
                 ...this.withPlan(current, key, planId, now),
                 customerId: subscription?.customerId ?? current.customerId,
@@ -146,8 +154,7 @@ export class QaapBillingStore {
                     ? undefined
                     : (subscription?.subscriptionId ?? current.subscriptionId),
             };
-            all[key] = next;
-            await this.writeAll(all);
+            this.writeAccount(key, next);
             this.rememberEntitlements(key, next);
             return next;
         });
@@ -167,8 +174,7 @@ export class QaapBillingStore {
     ): Promise<{ readonly applied: boolean; readonly account: QaapBillingAccount }> {
         const key = QaapBillingStore.normalizeLogin(login);
         return this.withLock(async () => {
-            const all = await this.readAll();
-            const current = this.normalizeAccount(all[key] ?? this.createDefaultAccount(key, now));
+            const current = this.normalizeAccount(this.readAccount(key) ?? this.createDefaultAccount(key, now));
             const stale = (current.subscriptionEventAt ?? 0) > update.eventCreated;
             const otherSubscription = !!current.subscriptionId && !!update.subscriptionId
                 && current.subscriptionId !== update.subscriptionId;
@@ -195,8 +201,7 @@ export class QaapBillingStore {
                 subscriptionStatus: update.status,
                 subscriptionEventAt: Math.max(current.subscriptionEventAt ?? 0, update.eventCreated),
             };
-            all[key] = next;
-            await this.writeAll(all);
+            this.writeAccount(key, next);
             this.rememberEntitlements(key, next);
             return { applied: true, account: next };
         });
@@ -265,9 +270,10 @@ export class QaapBillingStore {
         return run;
     }
 
-    protected async readAll(): Promise<Record<string, QaapBillingAccount & QaapLegacyBillingAccountFields>> {
-        try {
-            const store = this.getSqliteStore();
+    protected ensureReadyStore(): QaapSqliteStore {
+        const store = this.getSqliteStore();
+        if (!this.legacyMigrated) {
+            this.legacyMigrated = true;
             try {
                 store.migrateLegacy<QaapBillingAccount>(raw => {
                     const parsed = JSON.parse(raw) as Record<string, QaapBillingAccount>;
@@ -283,6 +289,30 @@ export class QaapBillingStore {
             } catch {
                 // A malformed legacy file must not hide valid SQLite state.
             }
+        }
+        return store;
+    }
+
+    protected readAccount(normalizedKey: string): (QaapBillingAccount & QaapLegacyBillingAccountFields) | undefined {
+        try {
+            const account = this.ensureReadyStore().get<QaapBillingAccount & QaapLegacyBillingAccountFields>(normalizedKey);
+            if (!account) {
+                return undefined;
+            }
+            const login = QaapBillingStore.normalizeLogin(account.login || normalizedKey);
+            return { ...account, login };
+        } catch {
+            return undefined;
+        }
+    }
+
+    protected writeAccount(normalizedKey: string, account: QaapBillingAccount): void {
+        this.ensureReadyStore().set(normalizedKey, account);
+    }
+
+    protected async readAll(): Promise<Record<string, QaapBillingAccount & QaapLegacyBillingAccountFields>> {
+        try {
+            const store = this.ensureReadyStore();
             const normalized: Record<string, QaapBillingAccount & QaapLegacyBillingAccountFields> = {};
             for (const [key, account] of store.list<QaapBillingAccount & QaapLegacyBillingAccountFields>()) {
                 const login = QaapBillingStore.normalizeLogin(account?.login || key);

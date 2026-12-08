@@ -411,9 +411,34 @@ export function resolveRunAgentMessageId(
 
 // ─── DI-extracted methods (second pass) ──────────────────────────────────────
 
+import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
+
 export function listAllGroupedByCwd(
     conversations: Map<string, QaapAgentConversation>,
 ): QaapAgentConversationCwdGroup[] {
+    if (conversations instanceof QaapTrackedConversationMap) {
+        const buckets = new Map<string, ReturnType<typeof toConversationSummary>[]>();
+        for (const summary of conversations.listSummaries()) {
+            const list = buckets.get(summary.cwd);
+            if (list) {
+                list.push(summary);
+            } else {
+                buckets.set(summary.cwd, [summary]);
+            }
+        }
+        const groups: QaapAgentConversationCwdGroup[] = [];
+        for (const [cwd, list] of buckets) {
+            list.sort((a, b) => b.updatedAt - a.updatedAt);
+            groups.push({
+                cwd,
+                projectName: path.basename(cwd) || cwd,
+                streamingCount: list.reduce((n, c) => n + (c.status === 'streaming' ? 1 : 0), 0),
+                conversations: list,
+            });
+        }
+        groups.sort((a, b) => (b.conversations[0]?.updatedAt ?? 0) - (a.conversations[0]?.updatedAt ?? 0));
+        return groups;
+    }
     const buckets = new Map<string, QaapAgentConversation[]>();
     for (const conv of conversations.values()) {
         const list = buckets.get(conv.cwd);
@@ -713,7 +738,10 @@ export function sweepZombieStreamingTurns(
         maxTurnMinutes: resolveQaapMaxTurnMinutes(process.env[QAAP_MAX_TURN_MINUTES_ENV]),
     };
     const streaming: QaapStreamingTurnSnapshot[] = [];
-    for (const conv of deps.conversations.values()) {
+    const iterable = deps.conversations instanceof QaapTrackedConversationMap
+        ? deps.conversations.hotValues()
+        : deps.conversations.values();
+    for (const conv of iterable) {
         if (conv.status !== 'streaming') {
             continue;
         }
@@ -927,6 +955,24 @@ export interface FireAgentMessageWireUpdateDeps {
     fire(event: QaapAgentConversationEvent): void;
 }
 
+const LAST_WIRE_MESSAGE_CACHE_LIMIT = 256;
+
+function setBoundedLastWireMessage(
+    map: Map<string, QaapAgentMessageWireSnapshot>,
+    messageId: string,
+    snapshot: QaapAgentMessageWireSnapshot,
+): void {
+    map.delete(messageId);
+    map.set(messageId, snapshot);
+    while (map.size > LAST_WIRE_MESSAGE_CACHE_LIMIT) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) {
+            break;
+        }
+        map.delete(oldest);
+    }
+}
+
 export function fireAgentMessageWireUpdate(
     conversationId: string,
     cwd: string,
@@ -937,7 +983,7 @@ export function fireAgentMessageWireUpdate(
 ): void {
     const snapshot = toAgentMessageWireSnapshot(message);
     if (options?.forceFullMessage) {
-        deps.lastWireMessageById.set(message.id, snapshot);
+        setBoundedLastWireMessage(deps.lastWireMessageById, message.id, snapshot);
         const wireMessage = {
             type: 'message' as const,
             conversationId,
@@ -956,7 +1002,7 @@ export function fireAgentMessageWireUpdate(
     if (delta.kind === 'noop') {
         return;
     }
-    deps.lastWireMessageById.set(message.id, snapshot);
+    setBoundedLastWireMessage(deps.lastWireMessageById, message.id, snapshot);
     if (delta.kind === 'message_start' || delta.kind === 'replace') {
         const wireMessage = {
             type: 'message' as const,

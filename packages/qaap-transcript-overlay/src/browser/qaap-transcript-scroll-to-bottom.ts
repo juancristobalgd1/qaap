@@ -13,7 +13,6 @@ import {
     findTranscriptStreamingAgentRow,
     resolveTranscriptActiveStepScrollTarget,
     resolveTranscriptScrollFabMode,
-    shouldShowTranscriptScrollFab,
     type TranscriptScrollFabMode,
 } from '../common/qaap-transcript-active-step';
 import { resolveScrollBehavior, scrollElementToEnd } from '../common/qaap-prefers-reduced-motion';
@@ -266,7 +265,7 @@ export function attachTranscriptScrollToBottomButton(mountHost: HTMLElement): Di
         const state = readTranscriptScrollToBottomState(scroller, mountHost);
         const showBottom = shouldShowTranscriptScrollToBottomState(state);
         const mode = resolveTranscriptScrollFabMode(scroller, state.nearBottomThresholdPx);
-        const visible = shouldShowTranscriptScrollFab(state, showBottom, scroller);
+        const visible = !state.emptyChat && (showBottom || mode === 'active-step');
         return { visible, mode: visible ? mode : 'bottom' };
     };
 
@@ -300,8 +299,14 @@ export function attachTranscriptScrollToBottomButton(mountHost: HTMLElement): Di
     };
 
     const onScrollerScroll = (): void => {
-        // Hide immediately when the user reaches the end — no rAF / debounce lag.
-        applyScrollVisibility();
+        // When the FAB is currently visible, evaluate immediately so reaching the bottom hides
+        // it with zero frame lag. While hidden, coalesce scroll checks to one rAF to avoid
+        // synchronous getComputedStyle + getBoundingClientRect layout thrash on every scroll event.
+        if (showButton || typeof requestAnimationFrame !== 'function') {
+            applyScrollVisibility();
+            return;
+        }
+        scheduleSync();
     };
 
     const scheduleSync = (): void => {
@@ -367,7 +372,7 @@ export function attachTranscriptScrollToBottomButton(mountHost: HTMLElement): Di
             countNewMessages(mutations);
             scheduleSync();
         });
-        contentObserver.observe(scroller, { childList: true, subtree: true, characterData: true });
+        contentObserver.observe(scroller, { childList: true, subtree: true });
         scheduleSync();
     };
 

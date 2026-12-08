@@ -44,6 +44,7 @@ import '../../src/browser/style/qaap-work-hub-keybindings.css';
 import '../../src/browser/style/qaap-work-hub-automations.css';
 import '../../src/browser/style/qaap-work-hub-issues.css';
 import '../../src/browser/style/qaap-user-mcp.css';
+import '../../src/browser/style/qaap-cloud-handoff.css';
 import '@theia/qaap-transcript/src/browser/style/qaap-transcript-lobehub.css';
 import '@theia/qaap-agents-ui/src/browser/style/qaap-agent-setup-animations.css';
 import '@theia/ai-claude-code/src/browser/style/claude-code-tool-renderers.css';
@@ -128,6 +129,7 @@ import { QaapWorkHubSurfaceRedirectContribution } from './qaap-work-hub-surface-
 import { QaapWorkHubKeybindingContribution, QaapWorkHubSurfaceKeybindingContext } from './qaap-work-hub-keybinding-contribution';
 import { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
+import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import { MobileProjectsConversationFlags } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-flags';
 import {
@@ -231,6 +233,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     );
     bind(MobileProjectsActiveTasks).toSelf().inSingletonScope();
     bind(MobileProjectsConversations).toSelf().inSingletonScope();
+    // Desktop ↔ cloud handoff UI (doc/qaap-cloud-handoff.md, step 4): renders nothing outside the desktop app or with the flag off.
+    bind(QaapCloudHandoffService).toSelf().inSingletonScope();
     bind(MobileWorkHubInboxStream).toSelf().inSingletonScope();
     bind(MobileProjectsConversationFlags).toSelf().inSingletonScope();
     bind(QaapWorkHubKeybindingsPanel).toSelf().inSingletonScope();

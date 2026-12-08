@@ -4,7 +4,10 @@
 // *****************************************************************************
 
 import { Disposable } from '@theia/core/lib/common/disposable';
-import { getConversation } from '../common/qaap-agent-conversation-client';
+import {
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+    getConversation,
+} from '../common/qaap-agent-conversation-client';
 import {
     QaapLiveFeedCursor,
     isQaapLiveV2Enabled,
@@ -54,7 +57,10 @@ function createSink(ctx: MobileProjectsConversationsContext): QaapLiveFeedSink {
         applyFrame: frame => ctx.dispatchServerPayload(frame as unknown as ConversationServerEvent),
         // The document cache hook reports the document's cursor to the feed (noteDocument).
         fetchThread: async id => {
-            const document = await getConversation(id);
+            const document = await getConversation(id, {
+                limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+                compact: true,
+            });
             ctx.cacheDocument(document);
         },
     };

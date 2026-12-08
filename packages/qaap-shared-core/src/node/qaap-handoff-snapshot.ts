@@ -53,7 +53,7 @@ export type QaapHandoffGit = (cwd: string, args: string[], options?: QaapHandoff
 
 /** A refusal with a stable code (the HTTP layers send `{ error: code, message }`). */
 export class QaapHandoffError extends Error {
-    constructor(readonly code: QaapHandoffErrorCode, message: string) {
+    constructor(readonly code: QaapHandoffErrorCode, message: string, readonly details: { readonly paths?: readonly string[] } = {}) {
         super(message);
         this.name = 'QaapHandoffError';
     }
@@ -392,7 +392,7 @@ export function assertQaapHandoffBlobSizes(blobs: readonly QaapHandoffIntroduced
     const large = blobs.filter(blob => blob.size > maxFileBytes).map(blob => blob.path || blob.sha);
     if (large.length > 0) {
         throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/fileTooLarge',
-            'Files over {0} MB cannot move: {1}', String(Math.floor(maxFileBytes / 1024 / 1024)), large.slice(0, 10).join(', ')));
+            'Files over {0} MB cannot move: {1}', String(Math.floor(maxFileBytes / 1024 / 1024)), large.slice(0, 10).join(', ')), { paths: large.slice(0, 50) });
     }
     const total = blobs.reduce((sum, blob) => sum + blob.size, 0);
     if (total > maxTotalBytes) {
@@ -529,7 +529,7 @@ export async function createQaapHandoffSnapshot(git: QaapHandoffGit, repoRoot: s
     if (secrets.length > 0) {
         throw new QaapHandoffError('secrets_in_unpushed_commits', nls.localize('theia/qaap/handoff/secretsInUnpushedCommits',
             'Commits that are not pushed yet contain secret files ({0}). Remove them from those commits before moving to the cloud.',
-            secrets.slice(0, 10).join(', ')));
+            secrets.slice(0, 10).join(', ')), { paths: secrets.slice(0, 50) });
     }
     assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.snapshotSha, base.baseSha),
         options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES);
@@ -549,6 +549,48 @@ export async function createQaapHandoffSnapshot(git: QaapHandoffGit, repoRoot: s
             changedFiles: snapshot.changedFiles,
             bytes: bundle.length,
         },
+    };
+}
+
+/** What {@link previewQaapHandoffSnapshot} reports: the move's contents, without the bundle. */
+export interface QaapHandoffSnapshotPreview {
+    readonly repoIdentity: string;
+    readonly branch?: string;
+    readonly changedFiles: number;
+    readonly unpushedCommits: number;
+    /** Inflated size of the blobs the move would carry (unpushed commits and the changed files). */
+    readonly bytes: number;
+    readonly excluded: readonly string[];
+    readonly skipped: readonly string[];
+}
+
+/**
+ * Dry run of {@link createQaapHandoffSnapshot} for the confirmation dialog: the same remote-base, secret and size checks
+ * (so it throws the same `no_remote_base`, `not_github_remote`, `secrets_in_unpushed_commits`, `bundle_too_large`), but
+ * no ref is written and no bundle is built. The snapshot commit it creates is an unreferenced object (pruned by gc).
+ */
+export async function previewQaapHandoffSnapshot(git: QaapHandoffGit, repoRoot: string,
+    options: QaapHandoffSnapshotOptions = {}): Promise<QaapHandoffSnapshotPreview> {
+    const base = await resolveQaapHandoffRemoteBase(git, repoRoot);
+    const snapshot = await createQaapHandoffSnapshotCommit(git, repoRoot, options);
+    const unpushed = await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.headSha, base.baseSha);
+    const secrets = [...new Set(unpushed.map(blob => blob.path).filter(isQaapHandoffDeniedPath))];
+    if (secrets.length > 0) {
+        throw new QaapHandoffError('secrets_in_unpushed_commits', nls.localize('theia/qaap/handoff/secretsInUnpushedCommits',
+            'Commits that are not pushed yet contain secret files ({0}). Remove them from those commits before moving to the cloud.',
+            secrets.slice(0, 10).join(', ')), { paths: secrets.slice(0, 50) });
+    }
+    const introduced = await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.snapshotSha, base.baseSha);
+    assertQaapHandoffBlobSizes(introduced, options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES);
+    const count = await gitTry(git, repoRoot, ['rev-list', '--count', snapshot.headSha, `^${base.baseSha}`]);
+    return {
+        repoIdentity: base.repoIdentity,
+        ...(snapshot.branch ? { branch: snapshot.branch } : {}),
+        changedFiles: snapshot.changedFiles,
+        unpushedCommits: count && /^\d+$/.test(count) ? Number(count) : 0,
+        bytes: introduced.reduce((sum, blob) => sum + blob.size, 0),
+        excluded: snapshot.excluded,
+        skipped: snapshot.skipped,
     };
 }
 
@@ -671,7 +713,7 @@ async function asReturnTooLarge<T>(job: () => Promise<T>): Promise<T> {
         if (error instanceof QaapHandoffError && error.code === 'bundle_too_large') {
             throw new QaapHandoffError('return_too_large', nls.localize('theia/qaap/handoff/returnTooLarge',
                 'The work in the cloud cannot come back to this computer ({0}). Remove those files from the cloud commits, then bring the conversation back.',
-                error.message));
+                error.message), error.details);
         }
         throw error;
     }

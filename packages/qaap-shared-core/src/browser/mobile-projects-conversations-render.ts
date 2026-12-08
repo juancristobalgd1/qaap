@@ -4,9 +4,11 @@ import type { MobileProjectsConversationsContext } from './mobile-projects-conve
 import URI from '@theia/core/lib/common/uri';
 import {
     QAAP_AGENT_CONVERSATION_WS_PATH,
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
     cancelConversation,
     getConversation,
     listAllConversationGroups,
+    mergeConversationTailWithLoadedOlder,
     registerConversationLiveCancel,
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
@@ -103,6 +105,11 @@ export function installVisibilityReconnectExtracted(ctx: MobileProjectsConversat
         ctx.visibilityListenerInstalled = true;
         const reconnect = (): void => {
             if (document.visibilityState !== 'visible') {
+                return;
+            }
+            // Keep an already-open WebSocket alive across tab/window focus switches instead of
+            // tearing it down and triggering a full reconnect + resync storm on every alt-tab.
+            if (ctx.socket?.readyState === WebSocket.OPEN) {
                 return;
             }
             ctx.closeWebSocket();
@@ -205,15 +212,17 @@ export function recordSnapshotExtracted(ctx: MobileProjectsConversationsContext,
 
 export function cacheDocumentExtracted(ctx: MobileProjectsConversationsContext, document: QaapAgentConversationDTO): boolean {
         const normalized = backfillConversationTraceEvents(document).conversation;
-        const isFirstLoad = !ctx.threadStore.getDocument(normalized.id);
-        ctx.threadStore.setDocument(normalized);
+        const existing = ctx.threadStore.getDocument(normalized.id);
+        const isFirstLoad = !existing;
+        const merged = mergeConversationTailWithLoadedOlder(existing, normalized);
+        ctx.threadStore.setDocument(merged);
         // Protocol v2: the GET's `{epoch, seq}` is this thread's applied cursor (focus replays from it).
-        ctx.liveFeed?.noteDocument(normalized.id, document.epoch, document.seq);
+        ctx.liveFeed?.noteDocument(merged.id, document.epoch, document.seq);
         if (isFirstLoad) {
             ctx.emitConversationChange({
                 kind: 'document_loaded',
-                conversationId: normalized.id,
-                cwd: normalized.cwd,
+                conversationId: merged.id,
+                cwd: merged.cwd,
             });
         }
         return isFirstLoad;
@@ -226,9 +235,10 @@ export function prefetchDocumentExtracted(ctx: MobileProjectsConversationsContex
         const cached = ctx.threadStore.getDocument(conversationId);
         const summary = ctx.findSummaryById?.(conversationId) ?? ctx.threadStore.findSummaryById?.(conversationId);
         const expected = summary?.messageCount;
+        const loadedTotal = cached ? (cached.totalMessageCount ?? cached.messages.length) : 0;
         const cacheLooksComplete = !!cached
             && cached.messages.length > 0
-            && !(typeof expected === 'number' && expected > 0 && cached.messages.length < expected)
+            && !(typeof expected === 'number' && expected > 0 && loadedTotal < expected)
             && !cached.messages.some((message: { id?: string }) => message.id?.endsWith(':summary-preview'));
         if (cacheLooksComplete) {
             return;
@@ -237,7 +247,10 @@ export function prefetchDocumentExtracted(ctx: MobileProjectsConversationsContex
             return;
         }
         ctx.documentPrefetchInFlight.add(conversationId);
-        void getConversation(conversationId)
+        void getConversation(conversationId, {
+            limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+            compact: true,
+        })
             .then(document => {
                 ctx.cacheDocument(document);
             })

@@ -10,8 +10,11 @@ import {
     isLastAgentTurnReviewRejected,
     isQaapClosingReportTraceEvent,
     isQaapIndependentReviewRejectedReport,
+    isQaapHandoffNoticeTraceEvent,
     isQaapNoticeTraceEvent,
+    qaapHandoffNoticeTraceIdPrefix,
     QAAP_NOTICE_TRACE_ID_PREFIX,
+    resolveQaapHandoffNoticeKind,
     mergeSegmentTraceEvents,
     sanitizeQaapTraceEchoes,
     traceEventsToSegments,
@@ -152,5 +155,24 @@ describe('qaap-transcript-trace-model closing reports', () => {
             { type: 'text', content: 'PR ready: allow Qaap to open PRs on acme/demo?' },
             { type: 'text', content: 'Error: Task pull request was not updated: conflict' },
         ]);
+    });
+});
+
+describe('qaap-transcript-trace-model handoff notices', () => {
+    const moved: QaapTranscriptTraceEventDTO = { type: 'error', id: `${qaapHandoffNoticeTraceIdPrefix('moved')}1`, message: 'Moved to cloud · 2 files', startedAt: 1 };
+    const back: QaapTranscriptTraceEventDTO = { type: 'error', id: `${qaapHandoffNoticeTraceIdPrefix('back')}2`, message: 'Back on this computer', startedAt: 2 };
+    const legacy: QaapTranscriptTraceEventDTO = { type: 'error', id: 'notice-handoff-3', message: 'Moved to cloud', startedAt: 3 };
+
+    it('recognises handoff notices and their kind (older ones have none)', () => {
+        expect([moved, back, legacy].map(isQaapHandoffNoticeTraceEvent)).to.deep.equal([true, true, true]);
+        expect([moved, back, legacy].map(isQaapNoticeTraceEvent)).to.deep.equal([true, true, true]);
+        expect([moved, back, legacy].map(resolveQaapHandoffNoticeKind)).to.deep.equal(['moved', 'back', undefined]);
+        expect(isQaapHandoffNoticeTraceEvent({ type: 'error', id: `${QAAP_NOTICE_TRACE_ID_PREFIX}task-pr-1`, message: 'x', startedAt: 1 })).to.equal(false);
+    });
+
+    it('never turns a handoff notice into agent text, and keeps it through a save/load cycle', () => {
+        const events: QaapTranscriptTraceEventDTO[] = [{ type: 'assistant_text', id: 'text-0', content: 'Done.', status: 'completed' }, moved];
+        expect(traceEventsToSegments(events)).to.deep.equal([{ type: 'text', content: 'Done.' }]);
+        expect(roundTrip(events).filter(isQaapHandoffNoticeTraceEvent)).to.deep.equal([moved]);
     });
 });

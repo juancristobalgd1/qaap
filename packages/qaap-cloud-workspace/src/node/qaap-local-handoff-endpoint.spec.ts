@@ -8,6 +8,7 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import * as express from '@theia/core/shared/express';
 import { json } from 'body-parser';
+import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
 
 const ENV_KEYS = ['QAAP_CLOUD_HANDOFF', 'QAAP_DESKTOP', 'QAAP_TENANT_BACKEND_MODE'] as const;
@@ -31,6 +32,7 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
     let port: number;
     let calls: string[];
     let endpointFields: Record<string, unknown>;
+    let previewError: Error | undefined;
 
     beforeEach(async () => {
         saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
@@ -38,6 +40,7 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
         process.env.QAAP_DESKTOP = '1';
         delete process.env.QAAP_TENANT_BACKEND_MODE;
         calls = [];
+        previewError = undefined;
         const endpoint = new QaapLocalHandoffEndpoint() as unknown as Record<string, unknown>;
         endpoint.auth = {
             authenticate: () => ({ kind: 'skip', userLogin: '_dev' }),
@@ -48,6 +51,13 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
         endpoint.client = {
             lease: async (id: string) => { calls.push(`lease:${id}`); return { conversationId: id, state: 'cloud', epoch: 1, busy: false }; },
             bringBack: async (id: string) => { calls.push(`bring-back:${id}`); return { ok: true, state: 'local', epoch: 2 }; },
+            preview: async (id: string) => {
+                calls.push(`preview:${id}`);
+                if (previewError) {
+                    throw previewError;
+                }
+                return { ok: true, repoIdentity: 'github:octo/repo', changedFiles: 2, unpushedCommits: 0, bytes: 10, excluded: ['.env'], skipped: [] };
+            },
         };
         endpointFields = endpoint;
         endpoint.requestValidator = { allowRequest: (req: http.IncomingMessage) => req.headers.cookie === 'electron-token=valid' };
@@ -102,5 +112,31 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
         process.env.QAAP_DESKTOP = '0';
         const offDesktop = await request(port, { path: leasePath, headers: { cookie: 'electron-token=valid', host: `localhost:${port}` } });
         expect(offDesktop.status).to.equal(404);
+    });
+
+    const previewPath = '/qaap/api/cloud-handoff/conversations/conv-1/preview';
+    const trusted = (extra: Record<string, string> = {}): Record<string, string> => ({ cookie: 'electron-token=valid', host: `localhost:${port}`, ...extra });
+
+    it('previews a move (dry run) for the window only, as JSON only', async () => {
+        const ok = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: trusted({ 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }) });
+        expect(ok.status).to.equal(200);
+        expect(JSON.parse(ok.body)).to.include({ ok: true, changedFiles: 2, repoIdentity: 'github:octo/repo' });
+        const noCookie = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: { host: `localhost:${port}`, 'content-type': 'application/json' } });
+        const rebinding = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: trusted({ host: `evil.example:${port}`, 'content-type': 'application/json' }) });
+        const crossSite = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: trusted({ 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }) });
+        const form = await request(port, { method: 'POST', path: previewPath, body: 'a=1', headers: trusted({ 'content-type': 'application/x-www-form-urlencoded' }) });
+        const unknown = await request(port, { method: 'POST', path: '/qaap/api/cloud-handoff/conversations/conv-2/preview', body: '{}', headers: trusted({ 'content-type': 'application/json' }) });
+        expect([noCookie.status, rebinding.status, crossSite.status, form.status, unknown.status]).to.deep.equal([403, 403, 403, 415, 404]);
+        expect(calls).to.deep.equal(['preview:conv-1']);
+        process.env.QAAP_CLOUD_HANDOFF = '0';
+        const flagOff = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: trusted({ 'content-type': 'application/json' }) });
+        expect(flagOff.status).to.equal(404);
+    });
+
+    it('answers a refused preview with its code and the paths it is about', async () => {
+        previewError = new QaapHandoffError('secrets_in_unpushed_commits', 'secret files', { paths: ['.env', 'id_rsa'] });
+        const refused = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: trusted({ 'content-type': 'application/json' }) });
+        expect(refused.status).to.equal(422);
+        expect(JSON.parse(refused.body)).to.deep.equal({ ok: false, error: 'secrets_in_unpushed_commits', message: 'secret files', paths: ['.env', 'id_rsa'] });
     });
 });

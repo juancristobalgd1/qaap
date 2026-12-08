@@ -74,9 +74,20 @@ export class QaapMiniBrowser extends MiniBrowser {
         return !!child && !child.isDisposed;
     }
 
+    protected chromeRelayoutRafId = 0;
+    protected inChromeRelayout = false;
+
     protected override onAfterAttach(msg: Message): void {
         super.onAfterAttach(msg);
         this.scheduleChromeRelayout();
+    }
+
+    protected override onBeforeDetach(msg: Message): void {
+        if (this.chromeRelayoutRafId && typeof window !== 'undefined') {
+            window.cancelAnimationFrame(this.chromeRelayoutRafId);
+            this.chromeRelayoutRafId = 0;
+        }
+        super.onBeforeDetach(msg);
     }
 
     protected override onActivateRequest(msg: Message): void {
@@ -96,28 +107,36 @@ export class QaapMiniBrowser extends MiniBrowser {
 
     protected override onResize(msg: Widget.ResizeMessage): void {
         super.onResize(msg);
-        this.scheduleChromeRelayout();
+        if (!this.inChromeRelayout) {
+            this.scheduleChromeRelayout();
+        }
     }
 
     scheduleChromeRelayout(): void {
-        if (typeof window === 'undefined') {
+        if (typeof window === 'undefined' || this.chromeRelayoutRafId || this.inChromeRelayout) {
             return;
         }
-        window.requestAnimationFrame(() => {
+        this.chromeRelayoutRafId = window.requestAnimationFrame(() => {
+            this.chromeRelayoutRafId = 0;
             if (this.isDisposed || !this.isAttached) {
                 return;
             }
-            MessageLoop.sendMessage(this, Widget.ResizeMessage.UnknownSize);
-            MessageLoop.postMessage(this, Widget.Msg.FitRequest);
-            MessageLoop.postMessage(this, Widget.Msg.UpdateRequest);
-            const layout = this.layout as PanelLayout;
-            for (const child of layout.widgets) {
-                if (child.isDisposed) {
-                    continue;
+            this.inChromeRelayout = true;
+            try {
+                MessageLoop.sendMessage(this, Widget.ResizeMessage.UnknownSize);
+                MessageLoop.postMessage(this, Widget.Msg.FitRequest);
+                MessageLoop.postMessage(this, Widget.Msg.UpdateRequest);
+                const layout = this.layout as PanelLayout;
+                for (const child of layout.widgets) {
+                    if (child.isDisposed) {
+                        continue;
+                    }
+                    MessageLoop.sendMessage(child, Widget.ResizeMessage.UnknownSize);
+                    MessageLoop.postMessage(child, Widget.Msg.FitRequest);
+                    MessageLoop.postMessage(child, Widget.Msg.UpdateRequest);
                 }
-                MessageLoop.sendMessage(child, Widget.ResizeMessage.UnknownSize);
-                MessageLoop.postMessage(child, Widget.Msg.FitRequest);
-                MessageLoop.postMessage(child, Widget.Msg.UpdateRequest);
+            } finally {
+                this.inChromeRelayout = false;
             }
         });
     }

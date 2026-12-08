@@ -3,7 +3,23 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import {
+    toConversationSummary,
+    type QaapAgentConversation,
+    type QaapAgentConversationSummary,
+} from '../common/qaap-agent-conversation';
+
+/** Default cap on full conversation documents kept hot in server RAM when cold storage is attached. */
+export const QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX = 48;
+
+export interface QaapConversationColdStorageOptions {
+    /** Loads one evicted conversation from persistent storage by id. */
+    readonly loadRow: (id: string) => QaapAgentConversation | undefined;
+    /** Maximum number of full conversations kept hot in RAM (pinned rows may temporarily exceed it). */
+    readonly maxHotEntries?: number;
+    /** Returns true when a hot row must not be evicted (e.g., active streaming task or goal loop). */
+    readonly isPinned?: (id: string, conversation: QaapAgentConversation) => boolean;
+}
 
 /** Pending SQLite writes: current dirty values to upsert and ids to delete. */
 export interface QaapConversationPendingWrites {
@@ -19,6 +35,12 @@ export interface QaapConversationPendingWrites {
  * - `dirtyIds ⊆ keys(this)`, `readIds ⊆ keys(this)`, `keys(persistedHashes) ⊆ keys(this)`
  * - `acknowledge` only clears a dirty entry when its current object reference still matches the
  *   acknowledged snapshot, preventing lost updates under interleaved mutations.
+ *
+ * When cold storage is attached via {@link attachColdStorage}, clean non-pinned conversations
+ * beyond the hot LRU cap are evicted from RAM while their lightweight {@link QaapAgentConversationSummary}
+ * remains resident. {@link get} / {@link getReadOnly} transparently re-hydrate evicted rows on demand.
+ *
+ * `load` inserts without tracking and is meant for restoring rows that are already persisted.
  */
 export class QaapTrackedConversationMap extends Map<string, QaapAgentConversation> {
 
@@ -26,38 +48,210 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     protected readonly deletedIds = new Set<string>();
     protected readonly readIds = new Set<string>();
     protected readonly persistedHashes = new Map<string, string>();
+    protected readonly allIds = new Set<string>();
+    protected readonly coldIds = new Set<string>();
+    protected readonly summariesById = new Map<string, QaapAgentConversationSummary>();
+    protected readonly ownerById = new Map<string, string | undefined>();
+    protected coldStorage: QaapConversationColdStorageOptions | undefined;
+    protected maxHotEntries = QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX;
+
+    /**
+     * Enables LRU eviction of clean, non-pinned conversations to persistent cold storage.
+     * Call after startup restore completes and the SQLite v2 namespace is ready.
+     */
+    attachColdStorage(options: QaapConversationColdStorageOptions): void {
+        this.coldStorage = options;
+        this.maxHotEntries = Math.max(1, options.maxHotEntries ?? QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX);
+        // Ensure summaries are populated for every currently resident entry before evicting.
+        for (const [id, conv] of super.entries()) {
+            this.allIds.add(id);
+            if (!this.summariesById.has(id)) {
+                this.summariesById.set(id, toConversationSummary(conv));
+            }
+            this.ownerById.set(id, conv.ownerLogin);
+        }
+        this.evictColdIfOverCap();
+    }
+
+    /** Detaches cold storage (for tests or shutdown). */
+    detachColdStorage(): void {
+        this.coldStorage = undefined;
+    }
+
+    /** Number of conversations currently hydrated in RAM. */
+    get hotSize(): number {
+        return super.size;
+    }
+
+    /** Number of conversations currently evicted to cold storage (summary resident only). */
+    get coldSize(): number {
+        return this.coldIds.size;
+    }
+
+    override get size(): number {
+        return this.coldIds.size === 0 ? super.size : this.allIds.size;
+    }
+
+    override has(id: string): boolean {
+        return super.has(id) || this.coldIds.has(id);
+    }
 
     override get(id: string): QaapAgentConversation | undefined {
-        const conversation = super.get(id);
+        const conversation = this.hydrateIfCold(id);
         if (conversation !== undefined) {
             this.readIds.add(id);
         }
         return conversation;
     }
 
-    /** Reads without recording `id` in `readIds` (for persistence internals). */
+    /**
+     * Returns the conversation for a read-only consumer (such as HTTP GET serialization) without
+     * marking it as potentially mutated in place, avoiding unnecessary SHA-1 re-hashing on persist.
+     */
+    getReadOnly(id: string): QaapAgentConversation | undefined {
+        return this.hydrateIfCold(id);
+    }
+
+    /**
+     * Reads without recording `id` in `readIds` and without hydrating evicted cold rows
+     * (for persistence internals).
+     */
     peek(id: string): QaapAgentConversation | undefined {
         return super.get(id);
     }
 
+    /** Returns the resident summary without hydrating a cold conversation from disk. */
+    getSummary(id: string): QaapAgentConversationSummary | undefined {
+        const hot = super.get(id);
+        if (hot !== undefined) {
+            const summary = toConversationSummary(hot);
+            this.summariesById.set(id, summary);
+            return summary;
+        }
+        return this.summariesById.get(id);
+    }
+
+    /** Returns ownerLogin for any conversation (hot or cold) without hydrating it from disk. */
+    getOwnerLogin(id: string): string | undefined {
+        const hot = super.get(id);
+        return hot !== undefined ? hot.ownerLogin : this.ownerById.get(id);
+    }
+
+    /**
+     * Lists summaries of every conversation (hot and cold) without hydrating cold rows from disk.
+     */
+    listSummaries(): QaapAgentConversationSummary[] {
+        if (this.coldIds.size === 0) {
+            const result: QaapAgentConversationSummary[] = [];
+            for (const [id, conv] of super.entries()) {
+                const summary = toConversationSummary(conv);
+                this.summariesById.set(id, summary);
+                result.push(summary);
+            }
+            return result;
+        }
+        const result: QaapAgentConversationSummary[] = [];
+        for (const id of this.allIds) {
+            const summary = this.getSummary(id);
+            if (summary !== undefined) {
+                result.push(summary);
+            }
+        }
+        return result;
+    }
+
+    /** Keys of currently hot (in-memory) rows only — used by sweeps so cold clean rows are skipped. */
+    hotKeys(): string[] {
+        return [...super.keys()];
+    }
+
+    /** Hot (in-memory) conversation values only — does not hydrate cold rows. */
+    hotValues(): IterableIterator<QaapAgentConversation> {
+        return super.values();
+    }
+
+    override *keys(): MapIterator<string> {
+        if (this.coldIds.size === 0) {
+            yield* super.keys();
+            return;
+        }
+        for (const id of this.allIds) {
+            yield id;
+        }
+    }
+
+    override *values(): MapIterator<QaapAgentConversation> {
+        if (this.coldIds.size === 0) {
+            yield* super.values();
+            return;
+        }
+        for (const id of [...this.allIds]) {
+            const conv = this.hydrateIfCold(id);
+            if (conv !== undefined) {
+                yield conv;
+            }
+        }
+    }
+
+    override *entries(): MapIterator<[string, QaapAgentConversation]> {
+        if (this.coldIds.size === 0) {
+            yield* super.entries();
+            return;
+        }
+        for (const id of [...this.allIds]) {
+            const conv = this.hydrateIfCold(id);
+            if (conv !== undefined) {
+                yield [id, conv];
+            }
+        }
+    }
+
+    override [Symbol.iterator](): MapIterator<[string, QaapAgentConversation]> {
+        return this.entries();
+    }
+
+    override forEach(callbackfn: (value: QaapAgentConversation, key: string, map: Map<string, QaapAgentConversation>) => void, thisArg?: unknown): void {
+        for (const [id, conv] of this.entries()) {
+            callbackfn.call(thisArg, conv, id, this);
+        }
+    }
+
+    /**
+     * Stores the conversation and marks its row dirty.
+     *
+     * @param id conversation id.
+     * @param conversation the conversation value to store.
+     * @returns this map, as `Map.prototype.set` does.
+     */
     override set(id: string, conversation: QaapAgentConversation): this {
+        // Refresh LRU position by deleting before re-inserting into the backing hot Map.
+        super.delete(id);
         super.set(id, conversation);
+        this.allIds.add(id);
+        this.coldIds.delete(id);
+        this.summariesById.set(id, toConversationSummary(conversation));
+        this.ownerById.set(id, conversation.ownerLogin);
         this.dirtyIds.add(id);
         // Caller still holds `conversation`; re-check once on the next persist for in-place edits.
         this.readIds.add(id);
         this.deletedIds.delete(id);
+        this.evictColdIfOverCap();
         return this;
     }
 
     override delete(id: string): boolean {
-        const existed = super.delete(id);
+        const existedHot = super.delete(id);
+        const existedCold = this.coldIds.delete(id);
         const hadPersisted = this.persistedHashes.delete(id);
+        this.allIds.delete(id);
+        this.summariesById.delete(id);
+        this.ownerById.delete(id);
         this.dirtyIds.delete(id);
         this.readIds.delete(id);
-        if (existed || hadPersisted) {
+        if (existedHot || existedCold || hadPersisted) {
             this.deletedIds.add(id);
         }
-        return existed;
+        return existedHot || existedCold;
     }
 
     override clear(): void {
@@ -67,6 +261,10 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.dirtyIds.clear();
         this.readIds.clear();
         this.persistedHashes.clear();
+        this.coldIds.clear();
+        this.allIds.clear();
+        this.summariesById.clear();
+        this.ownerById.clear();
         super.clear();
     }
 
@@ -76,6 +274,10 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.dirtyIds.delete(id);
         this.deletedIds.delete(id);
         this.readIds.delete(id);
+        this.allIds.add(id);
+        this.coldIds.delete(id);
+        this.summariesById.set(id, toConversationSummary(conversation));
+        this.ownerById.set(id, conversation.ownerLogin);
         this.persistedHashes.set(id, persistedHash);
     }
 
@@ -105,14 +307,16 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         for (const id of writes.deletes) {
             this.deletedIds.delete(id);
         }
+        this.evictColdIfOverCap();
     }
 
     readSinceLastCheck(): string[] {
-        return [...this.readIds].filter(id => !this.dirtyIds.has(id));
+        return [...this.readIds].filter(id => !this.dirtyIds.has(id) && super.has(id));
     }
 
     forgetRead(id: string): void {
         this.readIds.delete(id);
+        this.evictColdIfOverCap();
     }
 
     persistedHash(id: string): string | undefined {
@@ -127,5 +331,64 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
 
     hasPendingWrites(): boolean {
         return this.dirtyIds.size > 0 || this.deletedIds.size > 0;
+    }
+
+    /** Evicts oldest clean non-pinned entries beyond {@link maxHotEntries} when cold storage is enabled. */
+    evictColdIfOverCap(): number {
+        const storage = this.coldStorage;
+        if (!storage || super.size <= this.maxHotEntries) {
+            return 0;
+        }
+        let evicted = 0;
+        for (const [id, conv] of super.entries()) {
+            if (super.size <= this.maxHotEntries) {
+                break;
+            }
+            if (this.dirtyIds.has(id) || this.readIds.has(id)) {
+                continue;
+            }
+            if (conv.status === 'streaming') {
+                continue;
+            }
+            if (storage.isPinned?.(id, conv)) {
+                continue;
+            }
+            // Refresh summary and owner metadata before dropping the full document from RAM.
+            this.summariesById.set(id, toConversationSummary(conv));
+            this.ownerById.set(id, conv.ownerLogin);
+            super.delete(id);
+            this.coldIds.add(id);
+            evicted++;
+        }
+        return evicted;
+    }
+
+    protected hydrateIfCold(id: string): QaapAgentConversation | undefined {
+        const hot = super.get(id);
+        if (hot !== undefined) {
+            // Touch LRU order when cold storage is active.
+            if (this.coldStorage) {
+                super.delete(id);
+                super.set(id, hot);
+            }
+            return hot;
+        }
+        if (!this.coldIds.has(id) || !this.coldStorage) {
+            return undefined;
+        }
+        const loaded = this.coldStorage.loadRow(id);
+        if (loaded === undefined) {
+            this.coldIds.delete(id);
+            this.allIds.delete(id);
+            this.summariesById.delete(id);
+            this.ownerById.delete(id);
+            return undefined;
+        }
+        this.coldIds.delete(id);
+        super.set(id, loaded);
+        this.summariesById.set(id, toConversationSummary(loaded));
+        this.ownerById.set(id, loaded.ownerLogin);
+        this.evictColdIfOverCap();
+        return loaded;
     }
 }

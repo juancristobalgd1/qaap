@@ -172,7 +172,15 @@ export class QaapThreadStore {
         if (applied === document) {
             return;
         }
-        const next = seq === undefined ? applied : { ...applied, seq };
+        const addedCount = Math.max(0, applied.messages.length - document.messages.length);
+        const totalMessageCount = document.totalMessageCount !== undefined
+            ? document.totalMessageCount + addedCount
+            : undefined;
+        const next: QaapAgentConversationDTO = {
+            ...applied,
+            ...(seq === undefined ? {} : { seq }),
+            ...(totalMessageCount !== undefined ? { totalMessageCount } : {}),
+        };
         this.documents.set(conversationId, next);
         this.notifyThread(conversationId);
     }

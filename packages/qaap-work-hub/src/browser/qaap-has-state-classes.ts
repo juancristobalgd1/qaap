@@ -333,6 +333,12 @@ export class QaapHasStateClasses implements FrontendApplicationContribution {
         const dirty = new Map<QaapHasStateClassRule, QaapHasStateAnchors>();
         const removed: Element[] = [];
         for (const record of records) {
+            const target = record.target;
+            // Fast-path: Monaco editor and xterm emit high-frequency DOM/class churn on every
+            // keystroke and terminal output line; no `:has()` product rule tracks their internals.
+            if (target instanceof Element && target.closest('.monaco-editor, .xterm')) {
+                continue;
+            }
             record.removedNodes.forEach(node => {
                 if (node.nodeType === 1 /* ELEMENT_NODE */) {
                     removed.push(node as Element);

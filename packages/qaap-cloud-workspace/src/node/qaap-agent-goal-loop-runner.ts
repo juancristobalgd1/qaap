@@ -36,6 +36,7 @@ import {
 import { isQaapAgentTaskFinished, type QaapAgentTask } from '../common/qaap-agent-task';
 import { billableAgentDurationMs } from '../common/qaap-billing-agent-runtime';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import type { QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QAAP_AGENT_VERIFY_WALL_CLOCK_MS } from './qaap-agent-task-runner-utils3';
@@ -544,7 +545,22 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
 
     /** @internal Exposed for specs. */
     sweep(now: number): void {
-        for (const conv of [...this.store.conversations.values()]) {
+        const candidates: QaapAgentConversation[] = [];
+        const conversationsMap: Map<string, QaapAgentConversation> = this.store.conversations;
+        if (conversationsMap instanceof QaapTrackedConversationMap) {
+            for (const summary of conversationsMap.listSummaries()) {
+                if (!summary.goalLoopPhase || isGoalLoopPhaseTerminal(summary.goalLoopPhase)) {
+                    continue;
+                }
+                const conv = conversationsMap.get(summary.id);
+                if (conv) {
+                    candidates.push(conv);
+                }
+            }
+        } else {
+            candidates.push(...conversationsMap.values());
+        }
+        for (const conv of candidates) {
             const loop = conv.goalLoop;
             if (!isGoalLoopStateActive(loop)) {
                 continue;

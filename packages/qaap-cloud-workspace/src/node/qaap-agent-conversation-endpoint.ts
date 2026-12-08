@@ -18,6 +18,7 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
+import * as zlib from 'node:zlib';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import {
     QAAP_AGENT_CONVERSATION_API_PATH,
@@ -55,6 +56,7 @@ import {
 import { parseSideChatContextPreamble, parseSideChatCreateFields, type QaapSideChatCreateFields } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import { resolveEffectiveToolApprovalRules } from '../common/qaap-agent-approval-flags';
 import { QaapAgentConversationStore, QaapMaxConcurrentRunsError } from './qaap-agent-conversation-store';
+import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { parseRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
 import { QaapRewindConfirmationRequiredError } from './qaap-agent-conversation-rewind-preview-git';
 import { QaapBillingStore } from './qaap-billing-store';
@@ -87,12 +89,20 @@ const WS_V2_HELLO_TIMEOUT_MS = 3_000;
 const VISUAL_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
 /** Ping interval for WebSocket connections — keeps the socket alive through proxies. */
 const WS_PING_MS = 25_000;
-/** Negotiate permessage-deflate so large tool-result JSON frames shrink on the wire. */
+/** Negotiate permessage-deflate so large tool-result JSON frames shrink on the wire without
+ * holding per-connection zlib context buffers (~300KB/socket) or burning level-6 CPU. */
 const WS_PER_MESSAGE_DEFLATE = {
-    zlibDeflateOptions: { level: 6 },
+    serverNoContextTakeover: true,
+    clientNoContextTakeover: true,
+    zlibDeflateOptions: { level: 1 },
     zlibInflateOptions: { chunkSize: 16 * 1024 },
-    threshold: 1024,
+    concurrencyLimit: 10,
+    threshold: 2048,
 };
+/** Minimum UTF-8 payload bytes before gzip-compressing conversation HTTP JSON responses. */
+const HTTP_JSON_GZIP_THRESHOLD_BYTES = 4096;
+const CONVERSATION_PAGE_DEFAULT_LIMIT = 30;
+const CONVERSATION_PAGE_MAX_LIMIT = 500;
 
 /** HTTP surface for the persistent agent-conversation store. */
 @injectable()
@@ -217,7 +227,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 });
                 return;
             }
-            res.json({
+            sendJsonMaybeCompressed(req, res, {
                 groups,
                 // Snapshot cut: flush first so the groups and the cursor describe the same instant.
                 ...cursor,
@@ -258,14 +268,96 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 }
             });
         });
-        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id`, (req, res) => {
-            // Snapshot cut: flush first so `{epoch, seq}` covers every event reflected in the document.
-            const cursor = this.snapshotCursor();
-            const conv = this.getConversationIfOwned(req, res, req.params.id);
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/messages`, (req, res) => {
+            const compact = firstString(req.query.compact) !== '0';
+            const conv = this.getConversationIfOwned(req, res, req.params.id, { compact });
             if (!conv) {
                 return;
             }
-            res.json({ ...conv, ...cursor });
+            const limit = parsePositivePageLimit(req.query.limit, CONVERSATION_PAGE_DEFAULT_LIMIT, CONVERSATION_PAGE_MAX_LIMIT);
+            const beforeMessageId = firstString(req.query.before);
+            const beforeIndexRaw = firstString(req.query.beforeIndex);
+            const totalMessageCount = conv.messages.length;
+            let endIndex = totalMessageCount;
+            if (beforeMessageId !== undefined) {
+                const foundIndex = conv.messages.findIndex(message => message.id === beforeMessageId);
+                if (foundIndex >= 0) {
+                    endIndex = foundIndex;
+                } else if (beforeIndexRaw !== undefined) {
+                    const parsed = Number.parseInt(beforeIndexRaw, 10);
+                    endIndex = Number.isFinite(parsed) ? Math.max(0, Math.min(totalMessageCount, parsed)) : 0;
+                } else {
+                    endIndex = 0;
+                }
+            } else if (beforeIndexRaw !== undefined) {
+                const parsed = Number.parseInt(beforeIndexRaw, 10);
+                if (Number.isFinite(parsed)) {
+                    endIndex = Math.max(0, Math.min(totalMessageCount, parsed));
+                }
+            }
+            const startIndex = Math.max(0, endIndex - limit);
+            const messages = conv.messages.slice(startIndex, endIndex);
+            sendJsonMaybeCompressed(req, res, {
+                conversationId: conv.id,
+                messages,
+                totalMessageCount,
+                oldestLoadedIndex: startIndex,
+                hasOlderMessages: startIndex > 0,
+                ...(startIndex > 0 && messages[0]?.id ? { nextBeforeMessageId: messages[0].id } : {}),
+            });
+        });
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id`, (req, res) => {
+            // Snapshot cut: flush first so `{epoch, seq}` covers every event reflected in the document.
+            const cursor = this.snapshotCursor();
+            const compact = firstString(req.query.compact) === '1';
+            const conv = this.getConversationIfOwned(req, res, req.params.id, { compact });
+            if (!conv) {
+                return;
+            }
+            const limitRaw = firstString(req.query.limit);
+            const limit = limitRaw !== undefined
+                ? parsePositivePageLimit(limitRaw, CONVERSATION_PAGE_DEFAULT_LIMIT, 1000)
+                : undefined;
+            const etag = buildConversationEtag(conv, limit, compact);
+            if (typeof res.setHeader === 'function') {
+                res.setHeader('ETag', etag);
+                res.setHeader('Cache-Control', 'private, no-cache');
+                res.setHeader('X-Qaap-Live-Epoch', cursor.epoch);
+                res.setHeader('X-Qaap-Live-Seq', String(cursor.seq));
+            }
+            if (firstString(req.headers?.['if-none-match']) === etag) {
+                if (typeof res.sendStatus === 'function') {
+                    res.sendStatus(304);
+                } else {
+                    res.status(304).end?.();
+                }
+                return;
+            }
+            if (limit !== undefined && conv.messages.length > limit) {
+                const totalMessageCount = conv.messages.length;
+                const oldestLoadedIndex = totalMessageCount - limit;
+                const tailMessages = conv.messages.slice(oldestLoadedIndex);
+                sendJsonMaybeCompressed(req, res, {
+                    ...conv,
+                    messages: tailMessages,
+                    totalMessageCount,
+                    oldestLoadedIndex,
+                    hasOlderMessages: oldestLoadedIndex > 0,
+                    ...cursor,
+                });
+                return;
+            }
+            if (limit !== undefined) {
+                sendJsonMaybeCompressed(req, res, {
+                    ...conv,
+                    totalMessageCount: conv.messages.length,
+                    oldestLoadedIndex: 0,
+                    hasOlderMessages: false,
+                    ...cursor,
+                });
+                return;
+            }
+            sendJsonMaybeCompressed(req, res, { ...conv, ...cursor });
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/messages`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
@@ -958,7 +1050,20 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (this.repoClaims.has(repoKey)) {
             return true;
         }
-        for (const conv of this.store.conversations.values()) {
+        const conversationsMap: Map<string, QaapAgentConversation> = this.store.conversations;
+        if (conversationsMap instanceof QaapTrackedConversationMap) {
+            for (const summary of conversationsMap.listSummaries()) {
+                const convOwner = conversationsMap.getOwnerLogin(summary.id);
+                if (convOwner && convOwner !== ownerLogin) {
+                    continue;
+                }
+                if (this.repoKey(summary.cwd) === repoKey && this.store.getActiveTaskIdsForConversation(summary.id).length > 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (const conv of conversationsMap.values()) {
             if (conv.ownerLogin && conv.ownerLogin !== ownerLogin) {
                 continue;
             }
@@ -1704,12 +1809,17 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         return value === 'keep-branch' || value === 'merge' || value === 'none';
     }
 
-    protected getConversationIfOwned(req: Request, res: Response, conversationId: string): QaapAgentConversation | undefined {
+    protected getConversationIfOwned(
+        req: Request,
+        res: Response,
+        conversationId: string,
+        options?: { readonly compact?: boolean },
+    ): QaapAgentConversation | undefined {
         const ctx = this.requireAuth(req, res);
         if (!ctx) {
             return undefined;
         }
-        const conv = this.store.get(conversationId);
+        const conv = this.store.get(conversationId, options);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return undefined;
@@ -1836,4 +1946,80 @@ function sanitizeLatencyMarks(input: unknown): Partial<Record<QaapTurnLatencyMar
 
 function isAgentApprovalPolicyId(value: string | undefined): value is QaapAgentApprovalPolicyId {
     return value === 'request-approval' || value === 'approve-for-me' || value === 'full-access';
+}
+
+function parsePositivePageLimit(raw: unknown, fallback: number, max: number): number {
+    const str = firstString(raw);
+    if (!str) {
+        return fallback;
+    }
+    const parsed = Number.parseInt(str, 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+        return fallback;
+    }
+    return Math.min(max, parsed);
+}
+
+function buildConversationEtag(
+    conv: QaapAgentConversation,
+    limit: number | undefined,
+    compact: boolean,
+): string {
+    const last = conv.messages[conv.messages.length - 1];
+    const parts = [
+        conv.id,
+        conv.updatedAt,
+        conv.status,
+        conv.messages.length,
+        last?.id ?? '',
+        last?.content?.length ?? 0,
+        last?.traceEvents?.length ?? 0,
+        last?.segments?.length ?? 0,
+        last?.runActive ? 1 : 0,
+        last?.runFinishedAt ?? 0,
+        conv.pendingUserMessages?.length ?? 0,
+        conv.pendingUserMessagesPaused ? 1 : 0,
+        conv.discardCheckpointId ?? '',
+        conv.turnPhase?.status ?? '',
+        conv.turnPhase?.attempt ?? '',
+        conv.contextCompaction?.status ?? '',
+        conv.contextCompaction?.completedAt ?? '',
+        conv.taskPlan?.updatedAt ?? '',
+        conv.goalLoop?.phase ?? '',
+        conv.goalLoop?.iteration ?? '',
+        conv.checkpoints?.length ?? 0,
+        limit ?? 'all',
+        compact ? 'c1' : 'c0',
+    ].join(':');
+    return `W/"${parts}"`;
+}
+
+function sendJsonMaybeCompressed(req: Request, res: Response, payload: unknown): void {
+    const acceptEncoding = firstString(req.headers?.['accept-encoding']);
+    const supportsGzip = Boolean(acceptEncoding && /\bgzip\b/i.test(acceptEncoding));
+    if (!supportsGzip || typeof res.setHeader !== 'function' || typeof res.end !== 'function') {
+        res.json(payload);
+        return;
+    }
+    const json = JSON.stringify(payload);
+    if (json.length < HTTP_JSON_GZIP_THRESHOLD_BYTES) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(json);
+        return;
+    }
+    zlib.gzip(Buffer.from(json, 'utf8'), { level: 1 }, (error, compressed) => {
+        if (res.headersSent) {
+            return;
+        }
+        if (error || !compressed) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(json);
+            return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        res.end(compressed);
+    });
 }

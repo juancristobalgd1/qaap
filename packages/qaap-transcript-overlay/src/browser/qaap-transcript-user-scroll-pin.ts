@@ -48,16 +48,46 @@ function stripTranscriptUserScrollPinVisuals(scroller: HTMLElement): void {
     }
 }
 
+function elementHasLegacyStickyClass(el: Element): boolean {
+    const classList = el.classList;
+    return classList.contains(STUCK_WRAP_CLASS)
+        || classList.contains(SUPPRESSED_WRAP_CLASS)
+        || classList.contains(JUMP_CLASS)
+        || classList.contains(STICKY_COMPACT_CLASS);
+}
+
 /**
  * User-query scroll pin is disabled on mobile. Keep this hook so transcript hosts can
  * strip any legacy sticky classes left by cached bundles or older sessions.
+ *
+ * Uses O(1) mutation filtering instead of scanning the entire transcript on every streaming tick.
  */
 export function attachTranscriptUserScrollPin(scroller: HTMLElement): Disposable {
     stripTranscriptUserScrollPinVisuals(scroller);
     const observer = new MutationObserver(mutations => {
-        if (mutations.some(mutation =>
-            mutation.type === 'childList'
-            || (mutation.type === 'attributes' && mutation.attributeName === 'class'))) {
+        let needsStrip = false;
+        for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+                if (mutation.target instanceof Element && elementHasLegacyStickyClass(mutation.target)) {
+                    needsStrip = true;
+                    break;
+                }
+            } else if (mutation.type === 'childList') {
+                for (const node of mutation.addedNodes) {
+                    if (node instanceof Element && (
+                        elementHasLegacyStickyClass(node)
+                        || node.classList.contains('theia-mobile-agent-transcript-user-wrap')
+                    )) {
+                        needsStrip = true;
+                        break;
+                    }
+                }
+                if (needsStrip) {
+                    break;
+                }
+            }
+        }
+        if (needsStrip) {
             stripTranscriptUserScrollPinVisuals(scroller);
         }
     });

@@ -32,54 +32,78 @@ export class QaapQaiqGenericToolRenderer implements ChatResponsePartRenderer<Too
     }
 
     render(response: ToolCallChatResponseContent): ReactNode {
-        const output = response.finished ? formatToolResult(response.result) : undefined;
-        const args = response.arguments?.trim();
-        const summary = summarizeToolArguments(response.arguments);
-        const hasExpandable = !!(args && args !== '{}' || output);
-
-        const compactHeader = (
-            <>
-                <div className="claude-code-tool header-left">
-                    <span className="claude-code-tool title">{response.name}</span>
-                    <span className={`${codicon('tools')} claude-code-tool icon`} />
-                    {summary && <span className="claude-code-tool command">{summary}</span>}
-                    {!response.finished && (
-                        <span className={`${codicon('loading')} claude-code-tool icon theia-animation-spin`} />
-                    )}
-                </div>
-                <div className="claude-code-tool header-right">
-                    {response.finished && (
-                        <span className="claude-code-tool badge">
-                            {output?.includes('Error') ? nls.localizeByDefault('Failed') : nls.localizeByDefault('Done')}
-                        </span>
-                    )}
-                </div>
-            </>
-        );
-
-        const expandedContent = hasExpandable ? (
-            <div className="claude-code-tool details">
-                {args && args !== '{}' && (
-                    <div className="claude-code-tool detail-row">
-                        <span className="claude-code-tool detail-label">{nls.localizeByDefault('Input')}</span>
-                        <pre className="claude-code-tool detail-value code-preview">{args}</pre>
-                    </div>
-                )}
-                {output && (
-                    <div className="claude-code-tool detail-row">
-                        <span className="claude-code-tool detail-label">{nls.localizeByDefault('Output')}</span>
-                        <pre className="claude-code-tool detail-value code-preview">{output}</pre>
-                    </div>
-                )}
-            </div>
-        ) : undefined;
-
         return (
-            <CollapsibleToolRenderer
-                compactHeader={compactHeader}
-                expandedContent={expandedContent}
+            <QaapGenericToolComponent
+                name={response.name}
+                argumentsText={response.arguments}
+                finished={response.finished}
+                result={response.result}
             />
         );
     }
 }
+
+interface QaapGenericToolComponentProps {
+    readonly name: string | undefined;
+    readonly argumentsText: string | undefined;
+    readonly finished: boolean | undefined;
+    readonly result: ToolCallChatResponseContent['result'];
+}
+
+const QaapGenericToolComponent: React.FC<QaapGenericToolComponentProps> = React.memo(({ name, argumentsText, finished, result }) => {
+    const output = React.useMemo(
+        () => finished ? formatToolResult(result) : undefined,
+        [finished, result],
+    );
+    const args = argumentsText?.trim();
+    const summary = React.useMemo(
+        () => summarizeToolArguments(argumentsText),
+        [argumentsText],
+    );
+    const hasExpandable = !!(args && args !== '{}' || output);
+
+    const compactHeader = (
+        <>
+            <div className="claude-code-tool header-left">
+                <span className="claude-code-tool title">{name}</span>
+                <span className={`${codicon('tools')} claude-code-tool icon`} />
+                {summary && <span className="claude-code-tool command">{summary}</span>}
+                {!finished && (
+                    <span className={`${codicon('loading')} claude-code-tool icon theia-animation-spin`} />
+                )}
+            </div>
+            <div className="claude-code-tool header-right">
+                {finished && (
+                    <span className="claude-code-tool badge">
+                        {output?.includes('Error') ? nls.localizeByDefault('Failed') : nls.localizeByDefault('Done')}
+                    </span>
+                )}
+            </div>
+        </>
+    );
+
+    const expandedContent = hasExpandable ? (
+        <div className="claude-code-tool details">
+            {args && args !== '{}' && (
+                <div className="claude-code-tool detail-row">
+                    <span className="claude-code-tool detail-label">{nls.localizeByDefault('Input')}</span>
+                    <pre className="claude-code-tool detail-value code-preview">{args}</pre>
+                </div>
+            )}
+            {output && (
+                <div className="claude-code-tool detail-row">
+                    <span className="claude-code-tool detail-label">{nls.localizeByDefault('Output')}</span>
+                    <pre className="claude-code-tool detail-value code-preview">{output}</pre>
+                </div>
+            )}
+        </div>
+    ) : undefined;
+
+    return (
+        <CollapsibleToolRenderer
+            compactHeader={compactHeader}
+            expandedContent={expandedContent}
+        />
+    );
+});
 

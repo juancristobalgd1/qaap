@@ -177,6 +177,12 @@ export interface QaapAgentConversationDTO {
     readonly createdAt: number;
     readonly updatedAt: number;
     readonly messages: QaapAgentMessageDTO[];
+    /** Total persisted message count on the server when only a recent tail window is loaded. */
+    readonly totalMessageCount?: number;
+    /** True when earlier messages exist before `messages[0]` and can be loaded on upward scroll. */
+    readonly hasOlderMessages?: boolean;
+    /** 0-based index of `messages[0]` in the full server-side conversation history. */
+    readonly oldestLoadedIndex?: number;
     readonly priority?: boolean;
     readonly paused?: boolean;
     readonly autoApprove?: boolean;

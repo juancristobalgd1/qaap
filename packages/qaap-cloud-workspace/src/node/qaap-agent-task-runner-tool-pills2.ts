@@ -177,21 +177,53 @@ export async function runGenericCommandExtracted(ctx: QaapAgentTaskRunnerContext
         });
 }
 
+const ensuredTaskLogDirs = new Set<string>();
+const trackedTaskLogBytes = new Map<string, number>();
+const TRACKED_TASK_LOG_BYTES_MAX = 512;
+
+function rememberTaskLogBytes(logPath: string, bytes: number): void {
+    trackedTaskLogBytes.delete(logPath);
+    trackedTaskLogBytes.set(logPath, bytes);
+    while (trackedTaskLogBytes.size > TRACKED_TASK_LOG_BYTES_MAX) {
+        const oldest = trackedTaskLogBytes.keys().next().value;
+        if (oldest === undefined) {
+            break;
+        }
+        trackedTaskLogBytes.delete(oldest);
+    }
+}
+
 export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string, chunk: string, ownerLogin?: string): void {
         if (ctx.deletedTaskIds?.has(taskId)) {
             return;
         }
         try {
             const logPath = ctx.logPath(taskId, ownerLogin);
-            fs.mkdirSync(path.dirname(logPath), { recursive: true, mode: STORE_DIR_MODE });
-            if (!fs.existsSync(logPath)) {
-                fs.writeFileSync(logPath, '', { encoding: 'utf8', mode: STORE_FILE_MODE });
+            const dir = path.dirname(logPath);
+            if (!ensuredTaskLogDirs.has(dir)) {
+                fs.mkdirSync(dir, { recursive: true, mode: STORE_DIR_MODE });
+                if (ensuredTaskLogDirs.size >= 256) {
+                    ensuredTaskLogDirs.clear();
+                }
+                ensuredTaskLogDirs.add(dir);
             }
-            const currentBytes = fs.statSync(logPath).size;
+            let currentBytes = trackedTaskLogBytes.get(logPath);
+            if (currentBytes === undefined) {
+                try {
+                    currentBytes = fs.statSync(logPath).size;
+                } catch {
+                    fs.writeFileSync(logPath, '', { encoding: 'utf8', mode: STORE_FILE_MODE });
+                    currentBytes = 0;
+                }
+            }
             const remainingBytes = Math.max(0, MAX_LOG_BYTES - currentBytes);
             if (remainingBytes > 0) {
                 const encoded = Buffer.from(chunk, 'utf8');
-                fs.appendFileSync(logPath, encoded.subarray(0, remainingBytes));
+                const toWrite = encoded.length <= remainingBytes ? encoded : encoded.subarray(0, remainingBytes);
+                fs.appendFileSync(logPath, toWrite);
+                rememberTaskLogBytes(logPath, currentBytes + toWrite.length);
+            } else {
+                rememberTaskLogBytes(logPath, currentBytes);
             }
         } catch {
             /* log append is best-effort */

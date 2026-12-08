@@ -299,8 +299,8 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         return listAllGroupedByCwdHelper(this.conversations);
     }
 
-    get(id: string): QaapAgentConversation | undefined {
-        return getExtracted(this, id);
+    get(id: string, options?: { readonly compact?: boolean }): QaapAgentConversation | undefined {
+        return getExtracted(this, id, options);
     }
 
     getActiveTaskIdForConversation(conversationId: string): string | undefined {
