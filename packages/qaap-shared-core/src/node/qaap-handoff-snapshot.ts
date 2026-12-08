@@ -81,6 +81,9 @@ export const qaapLocalHandoffGit: QaapHandoffGit = (cwd, args, options = {}) => 
         });
     });
     if (options.input !== undefined) {
+        // git may exit (or fail) before reading all of its input: the write then fails with EPIPE, which would be an
+        // uncaught error (it surfaced in an unrelated spec on CI). The exit status above already reports the outcome.
+        child.stdin?.on('error', () => undefined);
         child.stdin?.end(options.input);
     }
 });
