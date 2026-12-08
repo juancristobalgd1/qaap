@@ -54,17 +54,33 @@ export async function touchQaapTenantRuntime(reason: QaapTenantActivityReason = 
     }
 }
 
-export async function fetchQaapTenantRuntimeStatus(): Promise<QaapTenantRuntimeStatus | undefined> {
+export type QaapTenantRuntimeStatusFetchResult =
+    | { readonly kind: 'ok'; readonly status: QaapTenantRuntimeStatus }
+    | { readonly kind: 'unsupported' }
+    | { readonly kind: 'transient-error' };
+
+export async function fetchQaapTenantRuntimeStatusResult(): Promise<QaapTenantRuntimeStatusFetchResult> {
     try {
         const response = await fetch(`${QAAP_TENANT_RUNTIME_API_PATH}/status`, qaapAuthenticatedFetchInit());
+        if (response.status === 404 || response.status === 501) {
+            return { kind: 'unsupported' };
+        }
         if (!response.ok) {
-            return undefined;
+            return { kind: 'transient-error' };
         }
         const body = await response.json() as { runtime?: QaapTenantRuntimeStatus };
-        return body.runtime;
+        if (!body.runtime) {
+            return { kind: 'unsupported' };
+        }
+        return { kind: 'ok', status: body.runtime };
     } catch {
-        return undefined;
+        return { kind: 'transient-error' };
     }
+}
+
+export async function fetchQaapTenantRuntimeStatus(): Promise<QaapTenantRuntimeStatus | undefined> {
+    const result = await fetchQaapTenantRuntimeStatusResult();
+    return result.kind === 'ok' ? result.status : undefined;
 }
 
 export async function fetchQaapTenantRuntimeMetrics(): Promise<QaapTenantRuntimeMetrics | undefined> {

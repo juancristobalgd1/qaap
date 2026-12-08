@@ -947,13 +947,17 @@ export function mergeConversationTailWithLoadedOlder(
     }
     const freshIds = new Set(freshTail.messages.map(message => message.id));
     const olderPrefix: QaapAgentMessageDTO[] = [];
+    let foundOverlap = false;
     for (const message of existing.messages) {
         if (freshIds.has(message.id)) {
+            foundOverlap = true;
             break;
         }
         olderPrefix.push(message);
     }
-    if (olderPrefix.length === 0) {
+    // Only combine when the cached window overlaps the fresh tail; otherwise merging would
+    // splice across an unrecoverable gap and shift oldestLoadedIndex past unloaded history.
+    if (!foundOverlap || olderPrefix.length === 0) {
         return freshTail;
     }
     const mergedMessages = [...olderPrefix, ...freshTail.messages];

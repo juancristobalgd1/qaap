@@ -35,7 +35,14 @@ export class QaapQaiqBashToolRenderer implements ChatResponsePartRenderer<ToolCa
     render(response: ToolCallChatResponseContent): ReactNode {
         try {
             const input = JSON.parse(response.arguments || '{}') as BashToolInput;
-            return <QaapBashToolComponent input={input} response={response} />;
+            return (
+                <QaapBashToolComponent
+                    command={input.command}
+                    description={input.description}
+                    finished={response.finished}
+                    result={response.result}
+                />
+            );
         } catch (error) {
             console.warn('QaapQaiqBashToolRenderer: failed to parse Bash input:', error);
             return <div className="claude-code-tool error">Bash</div>;
@@ -43,30 +50,34 @@ export class QaapQaiqBashToolRenderer implements ChatResponsePartRenderer<ToolCa
     }
 }
 
-const QaapBashToolComponent: React.FC<{
-    input: BashToolInput;
-    response: ToolCallChatResponseContent;
-}> = React.memo(({ input, response }) => {
+interface QaapBashToolComponentProps {
+    readonly command: string;
+    readonly description?: string;
+    readonly finished: boolean | undefined;
+    readonly result: ToolCallChatResponseContent['result'];
+}
+
+const QaapBashToolComponent: React.FC<QaapBashToolComponentProps> = React.memo(({ command, description, finished, result }) => {
     const output = React.useMemo(
-        () => response.finished ? formatToolResult(response.result) : undefined,
-        [response.finished, response.result],
+        () => finished ? formatToolResult(result) : undefined,
+        [finished, result],
     );
-    const hasExpandable = !!(input.description || output);
+    const hasExpandable = !!(description || output);
 
     const compactHeader = (
         <>
             <div className="claude-code-tool header-left">
                 <span className="claude-code-tool title">{nls.localizeByDefault('Terminal')}</span>
                 <span className={`${codicon('terminal')} claude-code-tool icon`} />
-                <span className="claude-code-tool command">{input.command}</span>
+                <span className="claude-code-tool command">{command}</span>
             </div>
             <div className="claude-code-tool header-right">
-                {response.finished && output && (
+                {finished && output && (
                     <span className={`claude-code-tool badge ${output.includes('Error') ? 'deleted' : ''}`}>
                         {output.includes('Error') ? nls.localizeByDefault('Failed') : nls.localizeByDefault('Done')}
                     </span>
                 )}
-                {!response.finished && (
+                {!finished && (
                     <span className={`${codicon('loading')} claude-code-tool icon theia-animation-spin`} />
                 )}
             </div>
@@ -77,12 +88,12 @@ const QaapBashToolComponent: React.FC<{
         <div className="claude-code-tool details">
             <div className="claude-code-tool detail-row">
                 <span className="claude-code-tool detail-label">{nls.localizeByDefault('Command')}</span>
-                <code className="claude-code-tool detail-value">{input.command}</code>
+                <code className="claude-code-tool detail-value">{command}</code>
             </div>
-            {input.description && (
+            {description && (
                 <div className="claude-code-tool detail-row">
                     <span className="claude-code-tool detail-label">{nls.localizeByDefault('Description')}</span>
-                    <span className="claude-code-tool detail-value">{input.description}</span>
+                    <span className="claude-code-tool detail-value">{description}</span>
                 </div>
             )}
             {output && (

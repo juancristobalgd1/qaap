@@ -32,34 +32,48 @@ export class QaapQaiqGenericToolRenderer implements ChatResponsePartRenderer<Too
     }
 
     render(response: ToolCallChatResponseContent): ReactNode {
-        return <QaapGenericToolComponent response={response} />;
+        return (
+            <QaapGenericToolComponent
+                name={response.name}
+                argumentsText={response.arguments}
+                finished={response.finished}
+                result={response.result}
+            />
+        );
     }
 }
 
-const QaapGenericToolComponent: React.FC<{ response: ToolCallChatResponseContent }> = React.memo(({ response }) => {
+interface QaapGenericToolComponentProps {
+    readonly name: string | undefined;
+    readonly argumentsText: string | undefined;
+    readonly finished: boolean | undefined;
+    readonly result: ToolCallChatResponseContent['result'];
+}
+
+const QaapGenericToolComponent: React.FC<QaapGenericToolComponentProps> = React.memo(({ name, argumentsText, finished, result }) => {
     const output = React.useMemo(
-        () => response.finished ? formatToolResult(response.result) : undefined,
-        [response.finished, response.result],
+        () => finished ? formatToolResult(result) : undefined,
+        [finished, result],
     );
-    const args = response.arguments?.trim();
+    const args = argumentsText?.trim();
     const summary = React.useMemo(
-        () => summarizeToolArguments(response.arguments),
-        [response.arguments],
+        () => summarizeToolArguments(argumentsText),
+        [argumentsText],
     );
     const hasExpandable = !!(args && args !== '{}' || output);
 
     const compactHeader = (
         <>
             <div className="claude-code-tool header-left">
-                <span className="claude-code-tool title">{response.name}</span>
+                <span className="claude-code-tool title">{name}</span>
                 <span className={`${codicon('tools')} claude-code-tool icon`} />
                 {summary && <span className="claude-code-tool command">{summary}</span>}
-                {!response.finished && (
+                {!finished && (
                     <span className={`${codicon('loading')} claude-code-tool icon theia-animation-spin`} />
                 )}
             </div>
             <div className="claude-code-tool header-right">
-                {response.finished && (
+                {finished && (
                     <span className="claude-code-tool badge">
                         {output?.includes('Error') ? nls.localizeByDefault('Failed') : nls.localizeByDefault('Done')}
                     </span>

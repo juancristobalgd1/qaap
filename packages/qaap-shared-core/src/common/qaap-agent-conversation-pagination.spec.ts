@@ -103,4 +103,22 @@ describe('Qaap conversation pagination helpers', () => {
         expect(merged.messages.map(m => m.id)).to.deep.equal(['m-0', 'm-1', 'm-2']);
         expect(merged.hasOlderMessages).to.equal(false);
     });
+
+    it('replaces instead of creating a gap when the refreshed tail does not overlap cached history', () => {
+        const existing = makeConv([70, 71, 72], {
+            totalMessageCount: 100,
+            oldestLoadedIndex: 70,
+            hasOlderMessages: true,
+        });
+        const freshTail = makeConv([170, 171, 172], {
+            totalMessageCount: 200,
+            oldestLoadedIndex: 170,
+            hasOlderMessages: true,
+        });
+        const merged = mergeConversationTailWithLoadedOlder(existing, freshTail);
+        expect(merged.messages.map(m => m.id)).to.deep.equal(['m-170', 'm-171', 'm-172']);
+        expect(merged.oldestLoadedIndex).to.equal(170);
+        expect(merged.hasOlderMessages).to.equal(true);
+        expect(merged.totalMessageCount).to.equal(200);
+    });
 });
