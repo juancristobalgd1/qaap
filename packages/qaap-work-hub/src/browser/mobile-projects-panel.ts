@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { createCloudHandoffTargetChip, syncCloudHandoffTargetChips } from './mobile-projects-cloud-handoff-target-chip';
 import { Event as TheiaEvent } from '@theia/core/lib/common/event';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -2480,11 +2479,6 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         const controls = document.createElement('div');
         controls.className = 'qaap-empty-welcome-workspace-controls';
         controls.append(...(['project', 'branch', 'destination'] as const).map(kind => this.createEmptyWelcomeProjectLink(project, kind)));
-        // Desktop app + QAAP_CLOUD_HANDOFF: where the next task runs ("This Mac | Cloud").
-        const target = createCloudHandoffTargetChip(this.cloudHandoff, project.id);
-        if (target) {
-            controls.append(target);
-        }
         extras.append(controls);
         if (hints) {
             extras.append(hints);
@@ -2492,9 +2486,9 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return extras;
     }
 
-    /** Repaints (or adds / removes) the new-task "This Mac | Cloud" chips when the handoff state changes. */
+    /** Repaints the welcome "Run in" destination link when handoff availability or target changes. */
     syncCloudHandoffNewTaskChip(): void {
-        syncCloudHandoffTargetChips(this.root, this.cloudHandoff, this.hubHeaderUi.resolveHeaderProject()?.id);
+        this.syncEmptyWelcomeProjectLinks();
     }
 
     protected createEmptyWelcomeProjectLink(project: MobileProjectEntry, kind: 'project' | 'branch' | 'destination'): HTMLButtonElement {
@@ -2505,7 +2499,11 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         button.setAttribute('aria-expanded', 'false');
         button.setAttribute('aria-haspopup', 'dialog');
         const folder = document.createElement('span');
-        folder.className = 'codicon ' + { project: 'codicon-folder', branch: 'codicon-git-branch', destination: 'codicon-terminal' }[kind];
+        folder.className = 'codicon ' + (kind === 'project'
+            ? 'codicon-folder'
+            : kind === 'branch'
+                ? 'codicon-git-branch'
+                : this.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestinationIconClass(project));
         folder.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
         label.className = 'qaap-empty-welcome-project-label';
@@ -2515,9 +2513,10 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         button.append(folder, label, chevron);
         if (kind === 'project') {
             this.paintEmptyWelcomeProjectLink(button, project);
+        } else if (kind === 'destination') {
+            this.paintEmptyWelcomeDestinationLink(button, project);
         } else {
-            label.textContent = kind === 'branch' ? nls.localize('qaap/composerWorkspace/branchSheetTitle', 'Branch')
-                : nls.localize('qaap/composerWorkspace/destinationSheetTitle', 'Run in');
+            label.textContent = nls.localize('qaap/composerWorkspace/branchSheetTitle', 'Branch');
         }
         button.addEventListener('click', event => {
             event.preventDefault();
@@ -2545,12 +2544,30 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         button.setAttribute('aria-label', aria);
     }
 
-    /** A project picked from the popover (or the sidebar) renames the welcome link in place. */
+    protected paintEmptyWelcomeDestinationLink(button: HTMLElement, project: MobileProjectEntry): void {
+        const iconClass = this.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestinationIconClass(project);
+        const destinationLabel = this.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestinationLabel(project);
+        const icon = button.querySelector<HTMLElement>('.codicon:not(.codicon-chevron-down)');
+        if (icon) {
+            icon.className = `codicon ${iconClass}`;
+        }
+        const label = button.querySelector('.qaap-empty-welcome-project-label');
+        if (label && label.textContent !== destinationLabel) {
+            label.textContent = destinationLabel;
+        }
+        const aria = nls.localize('qaap/composerWorkspace/destinationAria', 'Run in: {0}', destinationLabel);
+        button.title = aria;
+        button.setAttribute('aria-label', aria);
+    }
+
+    /** A project or destination picked from the popover (or the sidebar) updates the welcome links in place. */
     protected syncEmptyWelcomeProjectLinks(): void {
         const project = this.hubHeaderUi.resolveHeaderProject();
         for (const link of Array.from(this.root.querySelectorAll<HTMLElement>(`.${QAAP_EMPTY_WELCOME_PROJECT_CLASS}`))) {
             if (project && link.dataset.workspaceControl === 'project') {
                 this.paintEmptyWelcomeProjectLink(link, project);
+            } else if (project && link.dataset.workspaceControl === 'destination') {
+                this.paintEmptyWelcomeDestinationLink(link, project);
             }
             link.hidden = !project;
         }

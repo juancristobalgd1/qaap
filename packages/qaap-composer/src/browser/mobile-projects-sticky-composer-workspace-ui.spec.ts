@@ -372,6 +372,62 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         expect(selected?.querySelector('.codicon-check')).to.not.equal(null);
     });
 
+    it('lists Cloud third in the Run in menu when cloud handoff is available and switches cleanly between local, worktree and cloud', async () => {
+        const projects = [project('p1', 'Current', true)];
+        let target: 'local' | 'cloud' = 'local';
+        let linked = true;
+        let syncCount = 0;
+        const chooseCalls: Array<{ projectId: string; target: 'local' | 'cloud' }> = [];
+        const host = createHost(projects);
+        host.cloudHandoff = {
+            isAvailable: () => true,
+            newTaskTarget: () => target,
+            chooseNewTaskTarget: async (projectId: string, next: 'local' | 'cloud') => {
+                chooseCalls.push({ projectId, target: next });
+                if (next === 'cloud' && !linked) {
+                    return 'local';
+                }
+                target = next;
+                return next;
+            },
+        } as unknown as NonNullable<MobileProjectsStickyComposerWorkspaceHost['cloudHandoff']>;
+        host.syncCloudHandoffNewTaskChip = () => { syncCount++; };
+
+        const ui = new MobileProjectsStickyComposerWorkspaceUi(host);
+        ui.openComposerWorkspaceDestinationSheet(projects[0]);
+
+        const labels = Array.from(
+            document.body.querySelectorAll('.theia-mobile-sticky-composer-sheet-option-label'),
+        ).map(el => el.textContent);
+        expect(labels).to.deep.equal(['Current workspace', 'New Worktree', 'Cloud']);
+
+        // Picking Cloud while unlinked keeps Current workspace.
+        linked = false;
+        const buttons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'));
+        buttons[2].click();
+        await Promise.resolve();
+        expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('local');
+        expect(ui.resolveComposerWorkspaceDestinationIconClass(projects[0])).to.equal('codicon-repo');
+
+        // Picking Cloud while linked switches to Cloud.
+        linked = true;
+        ui.openComposerWorkspaceDestinationSheet(projects[0]);
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[2].click();
+        await Promise.resolve();
+        expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('cloud');
+        expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Cloud');
+        expect(ui.resolveComposerWorkspaceDestinationIconClass(projects[0])).to.equal('codicon-cloud');
+        expect(syncCount).to.be.greaterThan(0);
+
+        // Switching back to New Worktree resets the cloud target to local.
+        ui.openComposerWorkspaceDestinationSheet(projects[0]);
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[1].click();
+        await Promise.resolve();
+        expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('worktree');
+        expect(ui.resolveComposerWorkspaceDestinationIconClass(projects[0])).to.equal('codicon-repo-forked');
+        expect(chooseCalls[chooseCalls.length - 1]).to.deep.equal({ projectId: 'p1', target: 'local' });
+    });
+
     it('does not render header workspace nav for bottom-sheet project picker', () => {
         const projects = [project('current', 'Current', true)];
         const host = createHost(projects);

@@ -366,12 +366,12 @@ takes you to that card.
   its project there) and **Bring back**. The local composer is read-only ("This conversation is running in the cloud.
   Bring it back to continue here."), and the sidebar row shows a cloud badge. The conversation stays on its project's
   card: a handoff never creates a card.
-- **New task in the cloud**: under the Work Hub welcome line, pick **Cloud** in the "This Mac | Cloud" chip. The task is
-  created on this computer without a message and moved right away with the first message, which starts its first turn
-  in the cloud. No local turn starts (no "Starting the agent…" row): a "Moving to the cloud…" toast shows until the
-  move answers, then the conversation opens in its cloud state. Such a conversation gets no "Moved to cloud" row ahead
-  of its first message. Cancelling the confirmation (or a failed move) removes the empty conversation and gives the
-  draft back.
+- **New task in the cloud**: under the Work Hub welcome line, open the **Run in** menu and pick **Cloud** (listed by
+  priority after **Current workspace** and **New Worktree**). The task is created on this computer without a message and
+  moved right away with the first message, which starts its first turn in the cloud. No local turn starts (no "Starting
+  the agent…" row): a "Moving to the cloud…" toast shows until the move answers, then the conversation opens in its
+  cloud state. Such a conversation gets no "Moved to cloud" row ahead of its first message. Cancelling the confirmation
+  (or a failed move) removes the empty conversation and gives the draft back.
 - Empty agent rows (no text, error, trace or segments: optimistic placeholders) never travel in either direction.
 
 ### Bring it back

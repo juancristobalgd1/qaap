@@ -508,10 +508,13 @@ export class MobileProjectsStickyComposerRenderUi {
                     variables: variables.length > 0 ? variables : undefined,
                     autoApprove,
                 };
+                const destination = this.host.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestination(project);
+                const runInCloud = destination === 'cloud';
                 const done = this.host.submitBackgroundAgentTask(project, draft, {
                     ...submitOptions,
                     forceVps: true,
-                    isolation: this.host.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestination(project) === 'worktree' ? 'worktree' : 'auto',
+                    isolation: destination === 'worktree' ? 'worktree' : 'auto',
+                    ...(runInCloud ? { runInCloud: true } : {}),
                     approvalPolicyId: showApprovalPolicy
                         ? reconcileAgentApprovalPolicyId(this.host.stickyComposerApprovalPolicyId, cwd)
                         : undefined,
