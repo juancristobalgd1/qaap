@@ -16,6 +16,7 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-native-browser-protocol';
 import { QAAP_CLOUD_LINK_SERVICE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapCloudLinkEnvironment, QaapCloudLinkMainService } from './qaap-cloud-link-main-service';
+import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
 import { QaapElectronMainApplication } from './qaap-electron-main-application';
 import { QaapDesktopUpdater } from './qaap-desktop-updater';
 import { QaapNativeBrowserMainService } from './qaap-native-browser-main-service';
@@ -48,6 +49,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
         openExternal: url => shell.openExternal(url),
     })).inSingletonScope();
     bind(QaapCloudLinkMainService).toSelf().inSingletonScope();
+    // Step 3: the desktop backend sends handoff transfers through this process (the token stays here).
+    bind(QaapCloudHandoffMainBridge).toSelf().inSingletonScope();
     bind(ElectronConnectionHandler).toDynamicValue(context =>
         new RpcConnectionHandler(QAAP_CLOUD_LINK_SERVICE_PATH, () => context.container.get(QaapCloudLinkMainService))
     ).inSingletonScope();

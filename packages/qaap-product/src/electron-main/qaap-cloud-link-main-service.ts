@@ -15,6 +15,13 @@ import {
     type QaapCloudLinkUnlinkResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapCloudHandoffClient, type QaapCloudHandoffFetch } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-client';
+import {
+    isQaapHandoffTransferRoute,
+    QAAP_HANDOFF_MAX_BODY_BYTES,
+    type QaapCloudHandoffBridgeRequest,
+    type QaapCloudHandoffBridgeResponse,
+} from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { QaapCloudHandoffExchange } from '@theia/qaap-shared-core/lib/node/qaap-cloud-handoff-exchange';
 import { QaapCloudLinkTokenVault, type QaapSafeStorageLike } from './qaap-cloud-link-token-vault';
 
 /** What the service needs from Electron and the OS, bound in the electron-main module and faked in tests. */
@@ -29,6 +36,8 @@ export interface QaapCloudLinkEnvironment {
     readonly openExternal: (url: string) => Promise<void>;
     readonly fetch?: QaapCloudHandoffFetch;
     readonly now?: () => number;
+    /** Where handoff bodies cross to and from the desktop backend (defaults to the private temp directory). */
+    readonly exchange?: QaapCloudHandoffExchange;
 }
 
 interface PendingLink {
@@ -53,6 +62,7 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
 
     protected pending: PendingLink | undefined;
     protected vaultInstance: QaapCloudLinkTokenVault | undefined;
+    protected exchangeInstance: QaapCloudHandoffExchange | undefined;
 
     async getStatus(): Promise<QaapCloudLinkStatus> {
         const cloudUrl = this.cloudUrl();
@@ -183,6 +193,70 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
         } catch {
             return { revokedRemotely: false };
         }
+    }
+
+    /**
+     * Desktop ↔ cloud handoff, step 3: sends one transfer request (move / bring back / lease) for the desktop backend
+     * with the link token, which never leaves this process. Only {@link QAAP_HANDOFF_TRANSFER_ROUTES} on the cloud the
+     * token was issued by; bodies cross through {@link QaapCloudHandoffExchange} files, capped both ways.
+     */
+    async sendTransfer(request: QaapCloudHandoffBridgeRequest): Promise<QaapCloudHandoffBridgeResponse> {
+        if (!this.isEnabled()) {
+            return { status: 0, error: 'not_linked' };
+        }
+        const method = request?.method;
+        const requestPath = typeof request?.path === 'string' ? request.path : '';
+        if ((method !== 'GET' && method !== 'POST') || requestPath.includes('?') || !isQaapHandoffTransferRoute(method, requestPath)) {
+            return { status: 0, error: 'bad_request' };
+        }
+        const cloudUrl = this.cloudUrl();
+        const stored = this.vault().read();
+        if (!stored || stored.cloudUrl !== cloudUrl) {
+            return { status: 0, error: 'not_linked' };
+        }
+        const exchange = this.exchange();
+        let body: Buffer | undefined;
+        try {
+            body = request.bodyFile && method === 'POST' ? await exchange.read(request.bodyFile) : undefined;
+        } catch {
+            return { status: 0, error: 'bad_request' };
+        }
+        const timeoutMs = Math.min(Math.max(request.timeoutMs ?? 60_000, 1_000), 15 * 60_000);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const fetchImpl = this.environment.fetch ?? ((input: string, init?: RequestInit) => fetch(input, init));
+            const response = await fetchImpl(`${cloudUrl}${requestPath}`, {
+                method,
+                headers: {
+                    authorization: `Bearer ${stored.token}`,
+                    accept: 'application/json',
+                    ...(body && request.contentType ? { 'content-type': request.contentType } : {}),
+                },
+                ...(body ? { body: new Uint8Array(body.buffer, body.byteOffset, body.length) as unknown as BodyInit } : {}),
+                redirect: 'error',
+                signal: controller.signal,
+            });
+            const declared = Number(response.headers.get('content-length'));
+            if (Number.isFinite(declared) && declared > QAAP_HANDOFF_MAX_BODY_BYTES) {
+                return { status: 0, error: 'cloud_unreachable' };
+            }
+            const bytes = Buffer.from(await response.arrayBuffer());
+            if (bytes.length > QAAP_HANDOFF_MAX_BODY_BYTES) {
+                return { status: 0, error: 'cloud_unreachable' };
+            }
+            const bodyFile = bytes.length > 0 ? await exchange.write('res', bytes) : undefined;
+            const contentType = response.headers.get('content-type') ?? undefined;
+            return { status: response.status, ...(contentType ? { contentType } : {}), ...(bodyFile ? { bodyFile } : {}) };
+        } catch {
+            return { status: 0, error: 'cloud_unreachable' };
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    protected exchange(): QaapCloudHandoffExchange {
+        return this.exchangeInstance ??= this.environment.exchange ?? new QaapCloudHandoffExchange();
     }
 
     protected isEnabled(): boolean {

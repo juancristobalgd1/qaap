@@ -1320,6 +1320,14 @@ export class QaapDockerOrchestrator {
     }
 
     /**
+     * Desktop ↔ cloud handoff (doc/qaap-cloud-handoff.md): the import/export routes run in the tenant backend that owns
+     * the conversations, behind the same flag as the control plane's link and forwarding routes.
+     */
+    protected tenantBackendCloudHandoffEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+        return /^(1|true|on|yes)$/i.test(env.QAAP_CLOUD_HANDOFF?.trim() ?? '') ? ['QAAP_CLOUD_HANDOFF=1'] : [];
+    }
+
+    /**
      * PR autofix (doc/qaap-pr-autofix.md) runs in the tenant backend that owns the conversations, so the flag and
      * its numeric limits travel with it; turning the flag off recreates the backends that still carry it.
      */
@@ -1780,6 +1788,7 @@ export class QaapDockerOrchestrator {
                 ...this.tenantBackendHarnessAcpEnv(),
                 ...this.tenantBackendExternalTaskEnv(),
                 ...this.tenantBackendPrAutofixEnv(),
+                ...this.tenantBackendCloudHandoffEnv(),
                 ...this.tenantBackendLimitsEnv(),
                 ...this.tenantBackendSecretsEnv(),
             ];
@@ -2516,6 +2525,7 @@ export class QaapDockerOrchestrator {
             ...this.tenantBackendHarnessAcpEnv(),
             ...this.tenantBackendExternalTaskEnv(),
             ...this.tenantBackendPrAutofixEnv(),
+            ...this.tenantBackendCloudHandoffEnv(),
             ...this.tenantBackendLimitsEnv(),
         ];
         // The backend must not publish its own port: a Docker internal network deliberately reports
@@ -2541,6 +2551,7 @@ export class QaapDockerOrchestrator {
             // Same for GitHub issue tasks: a backend still running the opt-in and intake after the flag went off.
             && (this.tenantBackendExternalTaskEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_EXTERNAL_TASKS_')))
             && (this.tenantBackendPrAutofixEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_PR_AUTOFIX')))
+            && (this.tenantBackendCloudHandoffEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_CLOUD_HANDOFF=')))
             && this.tenantContainerHasExpectedNetworks(inspect, networkMode, directEgressNetwork)
             && raw.Mounts?.length === expectedMounts.length
             && expectedMounts.every(expected => raw.Mounts?.some(actual =>

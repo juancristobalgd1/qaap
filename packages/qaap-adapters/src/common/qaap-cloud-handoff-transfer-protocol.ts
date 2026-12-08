@@ -90,6 +90,8 @@ export interface QaapConversationHandoffState {
     readonly epoch: number;
     /** Snapshot commit S the cloud copy started from (both sides keep it under `refs/qaap/handoff/<id>/`). */
     readonly baseSha?: string;
+    /** Desktop only: HEAD when the conversation moved (S's parent), to tell whether the local tree moved on since. */
+    readonly headSha?: string;
     /** Last snapshot uploaded or returned. */
     readonly uploadedSha?: string;
     readonly lastSyncAt?: number;

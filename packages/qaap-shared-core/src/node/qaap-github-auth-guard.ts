@@ -27,6 +27,7 @@ import { QAAP_AGENT_TASK_API_PATH } from '../common/qaap-agent-task-client';
 import { QaapApiTokenStore } from './qaap-api-token-store';
 import { QaapHandoffLinkStore, type QaapHandoffLinkRecord } from './qaap-handoff-link-store';
 import { QAAP_HANDOFF_LINK_PATH, QAAP_HANDOFF_WHOAMI_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QAAP_HANDOFF_TRANSFER_ROUTES } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapGithubSessionIdentityBackfill } from './qaap-github-session-identity-backfill';
 import { QaapGithubSessionStore, type QaapGithubStoredSession } from './qaap-github-session-store';
 import { QaapGithubOwnerTokenCache } from './qaap-github-owner-token-cache';
@@ -98,6 +99,8 @@ export const QAAP_API_TOKEN_ROUTES: ReadonlyArray<{ readonly method: string; rea
 export const QAAP_HANDOFF_LINK_TOKEN_ROUTES: ReadonlyArray<{ readonly method: string; readonly path: RegExp }> = [
     { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_WHOAMI_PATH}$`) },
     { method: 'DELETE', path: new RegExp(`^${QAAP_HANDOFF_LINK_PATH}$`) },
+    // Step 3: moving conversations (import, export, lease, heartbeat), exactly these four routes.
+    ...QAAP_HANDOFF_TRANSFER_ROUTES,
 ];
 
 /** Shared GitHub session resolution and multi-tenant ownership checks for Qaap HTTP endpoints. */

@@ -32,6 +32,7 @@ import {
     normalizeQaapHandoffUserCode,
     type QaapHandoffLinkStartResponse,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { isQaapHandoffConversationsPath } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapFrameCheckRateLimiter } from '@theia/qaap-shared-core/lib/node/qaap-frame-check-guard';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import type { QaapGithubStoredSession } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
@@ -85,7 +86,11 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             }
             next();
         };
-        app.use(QAAP_HANDOFF_API_PATH, gate, json({ limit: '4kb' }));
+        const parseJson = json({ limit: '4kb' });
+        // Moving conversations (step 3) has its own endpoint, served in tenant backends too, with streamed bodies.
+        const linkRoutesOnly = (handler: (req: Request, res: Response, next: NextFunction) => void) =>
+            (req: Request, res: Response, next: NextFunction): void => isQaapHandoffConversationsPath(req.originalUrl) ? next() : handler(req, res, next);
+        app.use(QAAP_HANDOFF_API_PATH, linkRoutesOnly(gate), linkRoutesOnly(parseJson));
         app.use(QAAP_HANDOFF_PAGE_PATH, gate, urlencoded({ extended: false, limit: '4kb' }));
         app.post(QAAP_HANDOFF_LINK_START_PATH, (req, res) => this.handleStart(req, res));
         app.post(QAAP_HANDOFF_LINK_TOKEN_PATH, (req, res) => this.handleToken(req, res));

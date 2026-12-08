@@ -15,6 +15,9 @@ import { isOSX } from '@theia/core/lib/common/os';
 import { QaapRemoteWindowContentsPolicy } from '@theia/qaap-remote-electron/lib/electron-main/qaap-remote-window-contents-policy';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 import { isQaapMisdirectedNodeLaunch } from './qaap-desktop-second-instance';
+import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
+import childProcess = require('child_process');
 
 /**
  * Raster icon of the product (`resources/media`). BrowserWindow and the macOS dock cannot use the
@@ -48,6 +51,40 @@ export class QaapElectronMainApplication extends ElectronMainApplication {
 
     @inject(QaapRemoteWindowContentsPolicy)
     protected readonly remoteWindowContents: QaapRemoteWindowContentsPolicy;
+
+    @inject(QaapCloudHandoffMainBridge)
+    protected readonly cloudHandoffBridge: QaapCloudHandoffMainBridge;
+
+    /**
+     * Desktop ↔ cloud handoff (`QAAP_CLOUD_HANDOFF`): keeps the forked backend's IPC channel so the backend can ask this
+     * process to send transfer requests with the link token (`QaapCloudHandoffMainBridge`). Upstream forks inline
+     * without exposing the child, so the one `fork` of the backend main is observed and the original restored at once.
+     */
+    protected override async startBackend(): Promise<number> {
+        if (!isQaapCloudHandoffEnabled()) {
+            return super.startBackend();
+        }
+        this.cloudHandoffBridge.installInProcess();
+        const originalFork = childProcess.fork;
+        const backendMain = this.globals.THEIA_BACKEND_MAIN_PATH;
+        const bridge = this.cloudHandoffBridge;
+        const observingFork = ((...args: Parameters<typeof childProcess.fork>) => {
+            const child = (originalFork as (...forkArgs: unknown[]) => childProcess.ChildProcess).apply(childProcess, args);
+            if (args[0] === backendMain) {
+                childProcess.fork = originalFork;
+                bridge.attachToBackendProcess(child);
+            }
+            return child;
+        }) as typeof childProcess.fork;
+        childProcess.fork = observingFork;
+        try {
+            return await super.startBackend();
+        } finally {
+            if (childProcess.fork === observingFork) {
+                childProcess.fork = originalFork;
+            }
+        }
+    }
 
     @postConstruct()
     protected initProductName(): void {
