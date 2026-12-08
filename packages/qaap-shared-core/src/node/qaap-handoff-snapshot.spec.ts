@@ -389,6 +389,21 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         expect(read(local, 'draft.md')).to.equal('draft\n');
     });
 
+    it('refuses to build a return bundle the desktop would reject (a cloud commit over the per-file cap): return_too_large, no return ref', async () => {
+        const moved = await moveToCloud();
+        git(moved.wt, 'checkout', '-q', '-b', 'qaap/handoff/conv-1');
+        // Highly compressible: tiny in the bundle, over the cap once inflated.
+        write(moved.wt, 'assets/big.bin', 'a'.repeat(4096));
+        git(moved.wt, 'add', 'assets/big.bin');
+        git(moved.wt, 'commit', '-q', '-m', 'cloud adds a large file');
+        await expectHandoffError(createQaapReturnBundle(qaapLocalHandoffGit, moved.wt, CONV, moved.snapshotSha, { maxFileBytes: 1024 }), 'return_too_large');
+        await expectHandoffError(createQaapReturnBundle(qaapLocalHandoffGit, moved.wt, CONV, moved.snapshotSha, { maxInflatedBytes: 1024 }), 'return_too_large');
+        expect(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/qaap/handoff/conv-1/return'], { cwd: moved.wt }).status).to.not.equal(0);
+        // Under the caps the same work travels.
+        const { manifest } = await createQaapReturnBundle(qaapLocalHandoffGit, moved.wt, CONV, moved.snapshotSha);
+        expect(manifest.headSha).to.equal(git(moved.wt, 'rev-parse', 'HEAD'));
+    });
+
     it('treats a local commit made after the move as a conflict too', async () => {
         const moved = await moveToCloud();
         const { manifest, bundle } = await createQaapReturnBundle(qaapLocalHandoffGit, moved.wt, CONV, moved.snapshotSha);

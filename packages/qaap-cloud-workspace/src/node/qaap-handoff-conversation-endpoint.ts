@@ -53,6 +53,7 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
     conflict: 409,
     cloud_sign_in_required: 409,
     bundle_too_large: 413,
+    return_too_large: 413,
     bundle_invalid: 422,
     no_remote_base: 422,
     secrets_in_unpushed_commits: 422,
