@@ -106,6 +106,11 @@ export interface QaapConversationHandoffState {
     readonly exportRequestId?: string;
     /** Last heartbeat of the owner. */
     readonly heartbeatAt?: number;
+    /**
+     * Desktop only: when the current move or return started (`moving` / `returning`), so an interrupted transfer can be
+     * told apart from one the cloud may still be processing.
+     */
+    readonly transitStartedAt?: number;
     /** Cloud only: when the sweeper removed the returned worktree and refs ({@link QAAP_HANDOFF_RETENTION_MS} after return). */
     readonly sweptAt?: number;
 }
@@ -267,7 +272,9 @@ export type QaapHandoffErrorCode =
     | 'cloud_unreachable'
     | 'conflict'
     /** The cloud's work cannot travel back (a committed file above the per-file cap, or too much in total); the lease stays in the cloud. */
-    | 'return_too_large';
+    | 'return_too_large'
+    /** Desktop only: the answer was lost (connection dropped, gateway error); the cloud may have done it. Retrying replays the same request. */
+    | 'transfer_interrupted';
 
 export interface QaapHandoffErrorResponse {
     readonly error: QaapHandoffErrorCode;

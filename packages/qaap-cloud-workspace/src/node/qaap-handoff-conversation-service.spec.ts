@@ -225,30 +225,39 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
         let localStore: FakeHandoffStore;
         let client: QaapCloudHandoffDesktopClient;
         let requests: QaapCloudHandoffTransportRequest[];
+        /** Wraps the cloud for one spec: e.g. let the request land, then lose its answer. */
+        let intercept: ((request: QaapCloudHandoffTransportRequest, cloud: () => Promise<QaapCloudHandoffTransportResponse>) => Promise<QaapCloudHandoffTransportResponse>) | undefined;
 
         beforeEach(() => {
             localStore = new FakeHandoffStore();
             localStore.upsertHandoffConversation(sampleConversation(repos.local));
             requests = [];
+            intercept = undefined;
+            const cloud = async (request: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> => {
+                const reply = (status: number, value: unknown): QaapCloudHandoffTransportResponse => ({ status, body: Buffer.from(JSON.stringify(value)) });
+                try {
+                    if (request.path === QAAP_HANDOFF_IMPORT_PATH) {
+                        const incoming = decodeQaapHandoffFrame(request.body!);
+                        return reply(201, await service.importConversation(ALICE, incoming.header, incoming.bundle));
+                    }
+                    const match = /\/conversations\/([^/]+)\/(export|lease)$/.exec(request.path)!;
+                    if (match[2] === 'lease') {
+                        return reply(200, service.lease(ALICE, match[1]));
+                    }
+                    const frame = await service.exportConversation(ALICE, match[1], JSON.parse(request.body!.toString('utf8')));
+                    return { status: 200, body: encodeQaapHandoffFrame(frame.header, frame.bundle) };
+                } catch (error) {
+                    const handoff = error as QaapHandoffError;
+                    return reply(handoff.code === 'not_found' ? 404 : 409, { error: handoff.code, message: handoff.message });
+                }
+            };
             const transport: QaapCloudHandoffTransport = {
                 send: async (request): Promise<QaapCloudHandoffTransportResponse> => {
                     requests.push(request);
-                    const reply = (status: number, value: unknown): QaapCloudHandoffTransportResponse => ({ status, body: Buffer.from(JSON.stringify(value)) });
-                    try {
-                        if (request.path === QAAP_HANDOFF_IMPORT_PATH) {
-                            const incoming = decodeQaapHandoffFrame(request.body!);
-                            return reply(201, await service.importConversation(ALICE, incoming.header, incoming.bundle));
-                        }
-                        const match = /\/conversations\/([^/]+)\/(export|lease)$/.exec(request.path)!;
-                        if (match[2] === 'lease') {
-                            return reply(200, service.lease(ALICE, match[1]));
-                        }
-                        const frame = await service.exportConversation(ALICE, match[1], JSON.parse(request.body!.toString('utf8')));
-                        return { status: 200, body: encodeQaapHandoffFrame(frame.header, frame.bundle) };
-                    } catch (error) {
-                        const handoff = error as QaapHandoffError;
-                        return reply(409, { error: handoff.code, message: handoff.message });
+                    if (intercept) {
+                        return intercept(request, () => cloud(request));
                     }
+                    return cloud(request);
                 },
             };
             const desktop = new QaapCloudHandoffDesktopClient() as unknown as Record<string, unknown>;
@@ -326,6 +335,62 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
             await expectCode(client.bringBack('conv-123'), 'busy');
             expect(localStore.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1 });
         });
+        it('keeps a move whose answer was lost `moving` (turns blocked), then settles it from the cloud lease on retry', async () => {
+            writeFile(repos.local, 'src/app.ts', 'export const app = 2;\n');
+            // The import lands in the cloud, but the answer is lost (connection dropped).
+            intercept = async (request, cloud) => {
+                if (request.path === QAAP_HANDOFF_IMPORT_PATH) {
+                    await cloud();
+                    throw new Error('socket hang up');
+                }
+                return cloud();
+            };
+            await expectCode(client.moveToCloud('conv-123'), 'transfer_interrupted');
+            const moving = localStore.get('conv-123')!.handoff!;
+            expect(moving).to.include({ state: 'moving', epoch: 1 });
+            expect(moving.clientRequestId).to.be.a('string');
+            expect(() => assertQaapConversationWritableHere(localStore.get('conv-123')!, 'local')).to.throw();
+            expect(cloudStore.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1, clientRequestId: moving.clientRequestId });
+
+            intercept = undefined;
+            const retried = await client.moveToCloud('conv-123');
+            expect(retried).to.include({ ok: true, state: 'cloud', epoch: 1 });
+            expect(localStore.get('conv-123')!.handoff).to.include({
+                state: 'cloud', epoch: 1, clientRequestId: moving.clientRequestId, baseSha: cloudStore.get('conv-123')!.handoff!.baseSha,
+            });
+            // Settled from the lease: no second upload.
+            expect(requests.filter(request => request.path === QAAP_HANDOFF_IMPORT_PATH)).to.have.length(1);
+        });
+
+        it('replays the same import (same epoch and request id) when a 502 hid that it never landed', async () => {
+            intercept = async (request, cloud) => request.path === QAAP_HANDOFF_IMPORT_PATH
+                ? { status: 502, body: Buffer.from(JSON.stringify({ error: 'cloud_unreachable' })) }
+                : cloud();
+            await expectCode(client.moveToCloud('conv-123'), 'transfer_interrupted');
+            const moving = localStore.get('conv-123')!.handoff!;
+            expect(moving).to.include({ state: 'moving', epoch: 1 });
+            expect(cloudStore.get('conv-123')).to.equal(undefined);
+
+            intercept = undefined;
+            expect(await client.moveToCloud('conv-123')).to.include({ ok: true, state: 'cloud', epoch: 1 });
+            const imports = requests.filter(request => request.path === QAAP_HANDOFF_IMPORT_PATH)
+                .map(request => decodeQaapHandoffFrame<QaapHandoffImportHeader>(request.body!).header);
+            expect(imports.map(header => [header.clientRequestId, header.epoch])).to.deep.equal([[moving.clientRequestId, 1], [moving.clientRequestId, 1]]);
+            expect(cloudStore.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1 });
+        });
+
+        it('restores the lease only when the cloud definitively refused the import', async () => {
+            intercept = async (request, cloud) => request.path === QAAP_HANDOFF_IMPORT_PATH
+                ? { status: 422, body: Buffer.from(JSON.stringify({ error: 'repository_unavailable', message: 'no repo' })) }
+                : cloud();
+            await expectCode(client.moveToCloud('conv-123'), 'repository_unavailable');
+            expect(localStore.get('conv-123')!.handoff).to.equal(undefined);
+            // Not linked: refused by the main process before anything was sent.
+            intercept = async () => { throw new QaapHandoffError('not_linked', 'link first'); };
+            await expectCode(client.moveToCloud('conv-123'), 'not_linked');
+            expect(localStore.get('conv-123')!.handoff).to.equal(undefined);
+        });
+
     });
 
     it('merges a sanitized delta by message id: no cloud queue, no unknown agent, no fields that steer local turns', () => {

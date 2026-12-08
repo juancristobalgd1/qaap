@@ -61,6 +61,7 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
     repository_unavailable: 422,
     snapshot_failed: 500,
     cloud_unreachable: 502,
+    transfer_interrupted: 502,
 };
 
 /**

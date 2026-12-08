@@ -19,6 +19,7 @@ import {
     type QaapHandoffImportHeader,
     type QaapHandoffImportResponse,
     type QaapHandoffLease,
+    type QaapHandoffManifest,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import {
@@ -34,10 +35,15 @@ import { decodeQaapHandoffFrame, encodeQaapHandoffFrame } from '@theia/qaap-shar
 import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
-import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
+import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportRequest, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import { appendHandoffNotice, formatBytes, toDocumentMessage } from './qaap-handoff-conversation-service';
 
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
+/**
+ * After this long a `moving` attempt the cloud does not hold can no longer land (the control plane gives a transfer
+ * 10 minutes, the desktop 15): a local failure may then restore the previous lease.
+ */
+const TRANSIT_SETTLE_MS = 30 * 60_000;
 const IN_TRANSIT = (): string => nls.localize('theia/qaap/handoff/inTransit', 'This conversation is moving between this computer and Qaaq cloud. Try again in a moment.');
 
 /**
@@ -74,13 +80,17 @@ export class QaapCloudHandoffDesktopClient {
     async moveToCloud(conversationId: string, options: { readonly start?: { readonly message: string } } = {}): Promise<QaapLocalHandoffResult> {
         return this.exclusive(conversationId, async () => {
             const conv = this.requireConversation(conversationId);
-            // A `moving` lease seen here is a leftover of an attempt that never finished (crash, quit): no move of this
-            // conversation is in flight in this process. Retry it with the same epoch and request id, so the cloud
-            // replays the import if it did land.
+            // A `moving` lease seen here is an attempt whose outcome is unknown (answer lost, crash, quit): no move of this
+            // conversation is in flight in this process. Ask the cloud first; when it does not hold the conversation, retry
+            // with the same epoch and request id, so the cloud replays the import if it lands meanwhile.
             const leftover = conv.handoff?.state === 'moving' ? conv.handoff : undefined;
-            const prior: QaapConversationHandoffState | undefined = leftover
-                ? (leftover.epoch > 1 ? { state: 'local', epoch: leftover.epoch - 1 } : undefined)
-                : conv.handoff;
+            if (leftover) {
+                const settled = await this.settleMoving(conv, leftover);
+                if (settled) {
+                    return settled;
+                }
+            }
+            const prior: QaapConversationHandoffState | undefined = leftover ? this.priorOf(leftover) : conv.handoff;
             if (prior && prior.state !== 'local') {
                 throw new QaapHandoffError('already_in_cloud', nls.localize('theia/qaap/handoff/alreadyMoved', 'This conversation is already in Qaaq cloud.'));
             }
@@ -89,46 +99,67 @@ export class QaapCloudHandoffDesktopClient {
             }
             const epoch = leftover?.epoch ?? (prior?.epoch ?? 0) + 1;
             const clientRequestId = leftover?.clientRequestId ?? randomUUID();
-            this.setHandoff(conversationId, { ...(prior ?? {}), state: 'moving', epoch, clientRequestId });
+            this.setHandoff(conversationId, {
+                ...(prior ?? {}), state: 'moving', epoch, clientRequestId, transitStartedAt: leftover?.transitStartedAt ?? this.now(),
+            });
+            // Restores the previous lease, but only while the cloud cannot hold this import: a leftover attempt may still
+            // land (or have landed) until it is older than any transfer can take.
+            const giveUp = (): void => {
+                if (!leftover || this.transitExpired(leftover)) {
+                    this.restoreHandoff(conversationId, prior);
+                }
+            };
+            let snapshot: Awaited<ReturnType<typeof createQaapHandoffSnapshot>>;
             try {
-                const { manifest, bundle } = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId);
-                const header: QaapHandoffImportHeader = {
-                    clientRequestId, epoch, manifest, conversation: this.toDocument(conv), localPath: conv.cwd,
-                    ...(options.start?.message?.trim() ? { start: { message: options.start.message.trim() } } : {}),
-                };
-                const response = await this.transport.send({
+                snapshot = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId);
+            } catch (error) {
+                giveUp();
+                throw error;
+            }
+            const { manifest, bundle } = snapshot;
+            const header: QaapHandoffImportHeader = {
+                clientRequestId, epoch, manifest, conversation: this.toDocument(conv), localPath: conv.cwd,
+                ...(options.start?.message?.trim() ? { start: { message: options.start.message.trim() } } : {}),
+            };
+            let response: QaapCloudHandoffTransportResponse;
+            try {
+                response = await this.sendTransfer({
                     method: 'POST', path: QAAP_HANDOFF_IMPORT_PATH, contentType: QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
                     body: encodeQaapHandoffFrame(header, bundle), timeoutMs: TRANSFER_TIMEOUT_MS,
                 });
-                let lease: QaapHandoffLease;
-                let cloudPath: string | undefined;
-                if (response.status === 200 || response.status === 201) {
-                    const result = this.json<QaapHandoffImportResponse>(response);
-                    lease = result.lease;
-                    cloudPath = result.cloudPath;
-                } else {
-                    // A previous attempt may have landed although its answer was lost: adopt that lease.
-                    const adopted = this.errorCode(response) === 'already_in_cloud' ? await this.adoptCloudLease(conv) : undefined;
-                    if (!adopted) {
-                        throw this.errorFrom(response);
-                    }
-                    lease = adopted;
-                }
-                const baseSha = lease.baseSha ?? manifest.snapshotSha;
-                const headSha = baseSha === manifest.snapshotSha ? manifest.headSha : await this.parentOf(conv.cwd, baseSha);
-                if (baseSha !== manifest.snapshotSha) {
-                    await this.git()(conv.cwd, ['update-ref', qaapHandoffRef(conversationId, 'out'), baseSha]);
-                }
-                this.setHandoff(conversationId, {
-                    state: 'cloud', epoch: lease.epoch, baseSha, uploadedSha: baseSha, headSha, lastSyncAt: this.now(), clientRequestId,
-                });
-                this.addNotice(conversationId, nls.localize('theia/qaap/handoff/movedToCloud', 'Moved to cloud · {0} files · {1} · {2} excluded',
-                    String(manifest.changedFiles), formatBytes(manifest.bytes), String(manifest.excluded.length + manifest.skipped.length)));
-                return { ok: true, state: 'cloud', epoch: lease.epoch, manifest, ...(cloudPath ? { cloudPath } : {}) };
             } catch (error) {
-                this.restoreHandoff(conversationId, prior);
+                // Refused before leaving this computer: nothing reached the cloud. Anything else: unknown, stay `moving`.
+                if (this.neverSent(error)) {
+                    giveUp();
+                }
                 throw error;
             }
+            let lease: QaapHandoffLease;
+            let cloudPath: string | undefined;
+            if (response.status === 200 || response.status === 201) {
+                const result = this.json<QaapHandoffImportResponse>(response);
+                lease = result.lease;
+                cloudPath = result.cloudPath;
+            } else {
+                const code = this.errorCode(response);
+                if (code === 'busy' && response.status === 409) {
+                    // An earlier attempt of this import is still being applied in the cloud.
+                    throw this.interrupted();
+                }
+                if (code !== 'already_in_cloud') {
+                    giveUp();
+                    throw this.errorFrom(response);
+                }
+                // A previous attempt may have landed although its answer was lost: adopt the cloud's lease.
+                const cloudLease = await this.fetchCloudLease(conversationId);
+                if (cloudLease?.state !== 'cloud') {
+                    giveUp();
+                    throw this.errorFrom(response);
+                }
+                lease = cloudLease;
+            }
+            // From here the cloud holds the conversation: a failure below leaves `moving`, and the next attempt adopts it.
+            return this.markInCloud(conv, lease, clientRequestId, manifest, cloudPath);
         });
     }
 
@@ -192,13 +223,110 @@ export class QaapCloudHandoffDesktopClient {
         });
     }
 
-    async lease(conversationId: string): Promise<QaapHandoffLease> {
-        this.requireConversation(conversationId);
-        const response = await this.transport.send({ method: 'GET', path: qaapHandoffLeasePath(conversationId), timeoutMs: 30_000 });
+    /**
+     * Settles a `moving` lease of an earlier attempt: when the cloud holds the conversation under that epoch, record it
+     * as moved (the import landed, its answer was lost). `undefined`: the cloud does not hold it (yet); the caller retries
+     * the same import. An unreachable cloud throws and leaves the lease `moving`.
+     */
+    protected async settleMoving(conv: QaapAgentConversation, leftover: QaapConversationHandoffState): Promise<QaapLocalHandoffResult | undefined> {
+        const lease = await this.fetchCloudLease(conv.id);
+        if (lease?.state !== 'cloud' || lease.epoch !== leftover.epoch) {
+            return undefined;
+        }
+        return this.markInCloud(conv, lease, leftover.clientRequestId ?? randomUUID(), undefined, undefined);
+    }
+
+    /** Records the cloud's lease locally: `cloud`, read-only here. */
+    protected async markInCloud(conv: QaapAgentConversation, lease: QaapHandoffLease, clientRequestId: string,
+        manifest: QaapHandoffManifest | undefined, cloudPath: string | undefined): Promise<QaapLocalHandoffResult> {
+        const conversationId = conv.id;
+        const baseSha = lease.baseSha ?? manifest?.snapshotSha;
+        let headSha: string | undefined;
+        if (baseSha && manifest && baseSha === manifest.snapshotSha) {
+            headSha = manifest.headSha;
+        } else if (baseSha && (await this.git()(conv.cwd, ['cat-file', '-e', `${baseSha}^{commit}`])).status === 0) {
+            headSha = await this.parentOf(conv.cwd, baseSha);
+            await this.git()(conv.cwd, ['update-ref', qaapHandoffRef(conversationId, 'out'), baseSha]);
+        }
+        this.setHandoff(conversationId, {
+            state: 'cloud', epoch: lease.epoch, ...(baseSha ? { baseSha, uploadedSha: baseSha } : {}), ...(headSha ? { headSha } : {}),
+            lastSyncAt: this.now(), clientRequestId,
+        });
+        if (manifest) {
+            this.addNotice(conversationId, nls.localize('theia/qaap/handoff/movedToCloud', 'Moved to cloud · {0} files · {1} · {2} excluded',
+                String(manifest.changedFiles), formatBytes(manifest.bytes), String(manifest.excluded.length + manifest.skipped.length)));
+        } else {
+            this.addNotice(conversationId, nls.localize('theia/qaap/handoff/movedToCloudResumed', 'Moved to cloud'));
+        }
+        return { ok: true, state: 'cloud', epoch: lease.epoch, ...(manifest ? { manifest } : {}), ...(cloudPath ? { cloudPath } : {}) };
+    }
+
+    /** The lease before a `moving` attempt (`undefined` for a first move). */
+    protected priorOf(moving: QaapConversationHandoffState): QaapConversationHandoffState | undefined {
+        if (moving.epoch <= 1) {
+            return undefined;
+        }
+        const { clientRequestId: _request, transitStartedAt: _started, ...rest } = moving;
+        return { ...rest, state: 'local', epoch: moving.epoch - 1 };
+    }
+
+    /** True once a transfer started longer ago than any transfer (and its processing in the cloud) can take. */
+    protected transitExpired(handoff: QaapConversationHandoffState): boolean {
+        return handoff.transitStartedAt === undefined || this.now() - handoff.transitStartedAt > TRANSIT_SETTLE_MS;
+    }
+
+    /**
+     * The cloud's lease of a conversation; `undefined` when the cloud does not know it (404). Throws when the outcome is
+     * unknown (connection, gateway) or the request is refused.
+     */
+    protected async fetchCloudLease(conversationId: string): Promise<QaapHandoffLease | undefined> {
+        const response = await this.sendTransfer({ method: 'GET', path: qaapHandoffLeasePath(conversationId), timeoutMs: 30_000 });
+        if (response.status === 404) {
+            return undefined;
+        }
         if (response.status !== 200) {
             throw this.errorFrom(response);
         }
         return this.json<QaapHandoffLease>(response);
+    }
+
+    /**
+     * Sends a transfer. A thrown error (other than a refusal before anything left this computer) or a gateway / server
+     * answer (5xx, 408) is an unknown outcome: the cloud may have done it. Both become `transfer_interrupted`.
+     */
+    protected async sendTransfer(request: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> {
+        let response: QaapCloudHandoffTransportResponse;
+        try {
+            response = await this.transport.send(request);
+        } catch (error) {
+            if (this.neverSent(error)) {
+                throw error;
+            }
+            throw this.interrupted();
+        }
+        if (response.status === 0 || response.status === 408 || response.status >= 500) {
+            throw this.interrupted();
+        }
+        return response;
+    }
+
+    /** Refused by the Electron main process before any byte left this computer (not linked, route refused). */
+    protected neverSent(error: unknown): boolean {
+        return error instanceof QaapHandoffError && (error.code === 'not_linked' || error.code === 'bad_request');
+    }
+
+    protected interrupted(): QaapHandoffError {
+        return new QaapHandoffError('transfer_interrupted', nls.localize('theia/qaap/handoff/interrupted',
+            'The connection to Qaaq cloud dropped before it answered. Try again: the transfer picks up where it stopped.'));
+    }
+
+    async lease(conversationId: string): Promise<QaapHandoffLease> {
+        this.requireConversation(conversationId);
+        const lease = await this.fetchCloudLease(conversationId);
+        if (!lease) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
+        }
+        return lease;
     }
 
     protected async exclusive<T>(conversationId: string, job: () => Promise<T>): Promise<T> {
@@ -234,20 +362,6 @@ export class QaapCloudHandoffDesktopClient {
             const { handoff: _dropped, ...rest } = conv;
             return prior ? { ...rest, handoff: prior } : rest;
         });
-    }
-
-    protected async adoptCloudLease(conv: QaapAgentConversation): Promise<QaapHandoffLease | undefined> {
-        try {
-            const response = await this.transport.send({ method: 'GET', path: qaapHandoffLeasePath(conv.id), timeoutMs: 30_000 });
-            const lease = response.status === 200 ? this.json<QaapHandoffLease>(response) : undefined;
-            if (!lease || lease.state !== 'cloud' || !lease.baseSha) {
-                return undefined;
-            }
-            const present = await this.git()(conv.cwd, ['cat-file', '-e', `${lease.baseSha}^{commit}`]);
-            return present.status === 0 ? lease : undefined;
-        } catch {
-            return undefined;
-        }
     }
 
     protected async parentOf(cwd: string, sha: string): Promise<string> {

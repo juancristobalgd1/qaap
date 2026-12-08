@@ -47,6 +47,7 @@ const STATUS_BY_CODE: Partial<Record<QaapHandoffErrorCode, number>> = {
     bundle_invalid: 422,
     repository_unavailable: 422,
     cloud_unreachable: 502,
+    transfer_interrupted: 502,
 };
 
 /**
