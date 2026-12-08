@@ -5,6 +5,8 @@
 
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { generateUuid } from '@theia/core/lib/common/uuid';
+import { MessageService } from '@theia/core/lib/common/message-service';
+import { nls } from '@theia/core/lib/common/nls';
 import {
     FrontendLanguageModelRegistry,
     LanguageModelService,
@@ -19,6 +21,15 @@ import {
 
 /** Model aliases tried in order; the first one with a ready model wins. */
 const COMMIT_MESSAGE_MODEL_ALIASES = ['default/summarize', 'default/universal', 'default/code'] as const;
+
+/**
+ * True for a provider refusing the configured API key (HTTP 401 / "Incorrect API key"): the commit message still
+ * falls back to the heuristic one, but the user has to know their key is broken. Exported for the specs.
+ */
+export function isQaapRejectedApiKeyError(error: unknown): boolean {
+    const text = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? '');
+    return /\b401\b|incorrect api key|invalid[ _-]?api[ _-]?key|invalid x-api-key|authentication[ _]error|unauthorized/i.test(text);
+}
 
 /** Logical agent id recorded against the language-model session. */
 const COMMIT_MESSAGE_AGENT_ID = 'qaap-commit-message';
@@ -93,6 +104,12 @@ export class QaapCommitMessageAi {
     @inject(LanguageModelService) @optional()
     protected readonly languageModelService?: LanguageModelService;
 
+    @inject(MessageService) @optional()
+    protected readonly messageService?: MessageService;
+
+    /** The rejected-key warning shows once per page load, not on every commit. */
+    protected rejectedKeyWarned = false;
+
     /** Generate a commit message (and branch-name suggestion) for the repository at `root`. */
     async generate(root: string): Promise<QaapGeneratedCommitInfo> {
         const context = await this.fetchCommitContext(root);
@@ -138,9 +155,23 @@ export class QaapCommitMessageAi {
             });
             const message = sanitizeGeneratedCommitMessage(await getTextOfResponse(response));
             return message || undefined;
-        } catch {
+        } catch (error) {
+            this.warnIfRejectedApiKey(model, error);
             return undefined;
         }
+    }
+
+    protected warnIfRejectedApiKey(model: LanguageModel, error: unknown): void {
+        if (this.rejectedKeyWarned || !this.messageService || !isQaapRejectedApiKeyError(error)) {
+            return;
+        }
+        this.rejectedKeyWarned = true;
+        const provider = model.vendor || model.name || model.id;
+        void this.messageService.warn(nls.localize(
+            'qaap/commitMessageAi/rejectedApiKey',
+            'Your {0} API key was rejected (401), so the commit message was written without AI. Update the key in Settings → AI.',
+            provider,
+        ));
     }
 
     protected async pickModel(): Promise<LanguageModel | undefined> {

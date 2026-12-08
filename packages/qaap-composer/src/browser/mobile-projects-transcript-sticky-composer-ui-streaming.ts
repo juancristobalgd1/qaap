@@ -488,14 +488,29 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         void ctx.syncComposerGitSnapshot(project, summary)
             .then(() => ctx.refreshComposerActivityStack())
             .catch(() => undefined);
+        // "Approve & Commit" and "Create Branch & Commit" stay on this machine: say so, and offer the push + PR
+        // right there (a QA round looked for the commit on GitHub and reported it missing).
+        const localOnly = (action === 'commit' || action === 'create-branch-commit') && !result.pushedTo;
+        const commands = ctx.host.commands;
         MobileSnackbar.show(
             formatCommitFeedback(
                 nls.localize('qaap/mobileProjects/stickyComposerCommitDone', 'Changes committed'),
                 result.branch,
                 result.stat,
                 result.pushedTo,
+                { localOnly },
             ),
-            { kind: 'success', duration: 2400 },
+            localOnly && commands
+                ? {
+                    kind: 'success',
+                    duration: 8000,
+                    actionLabel: nls.localize('qaap/mobileProjects/stickyComposerPushCreatePr', 'Push & create PR'),
+                    onAction: () => {
+                        void commands.executeCommand('pr.pushAndCreate', { repoPath: cwd })
+                            .catch(() => commands.executeCommand('pr.create', { repoPath: cwd }));
+                    },
+                }
+                : { kind: 'success', duration: localOnly ? 5000 : 2400 },
         );
         void ctx.recordComposerGitActionInTranscript(summary, action, {
             branch: result.branch,
