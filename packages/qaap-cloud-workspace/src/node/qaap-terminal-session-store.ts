@@ -15,41 +15,72 @@ import type {
 const STORE_PATH = path.join(os.homedir(), '.qaap', 'terminal-sessions.json');
 const SQLITE_PATH = resolveQaapSqlitePath(STORE_PATH);
 
+type QaapTerminalSessionRow = { updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string };
+
 @injectable()
 export class QaapTerminalSessionStore {
 
     protected sqliteStore: QaapSqliteStore | undefined;
+    protected legacyMigrated = false;
 
     async get(workspaceKey: string, ownerLogin?: string): Promise<QaapTerminalSessionRecord[]> {
-        const all = await this.readAll();
-        const entry = all[this.storageKey(workspaceKey, ownerLogin)];
-        if (!entry) {
+        const key = this.storageKey(workspaceKey, ownerLogin);
+        if (this.usesCustomStorage()) {
+            const all = await this.readAll();
+            const entry = all[key];
+            if (!entry || (ownerLogin && entry.ownerLogin !== ownerLogin)) {
+                return [];
+            }
+            return entry.terminals ?? [];
+        }
+        try {
+            const entry = this.ensureReadyStore().get<QaapTerminalSessionRow>(key);
+            if (!entry || (ownerLogin && entry.ownerLogin !== ownerLogin)) {
+                return [];
+            }
+            return entry.terminals ?? [];
+        } catch {
             return [];
         }
-        if (ownerLogin && entry.ownerLogin !== ownerLogin) {
-            return [];
-        }
-        return entry.terminals ?? [];
     }
 
     async upsert(request: QaapTerminalSessionsUpsertRequest, ownerLogin?: string): Promise<void> {
-        const all = await this.readAll();
-        all[this.storageKey(request.workspaceKey, ownerLogin)] = {
+        const key = this.storageKey(request.workspaceKey, ownerLogin);
+        const row: QaapTerminalSessionRow = {
             updatedAt: new Date().toISOString(),
             terminals: request.terminals,
             ...(ownerLogin ? { ownerLogin } : {}),
         };
-        await this.writeAll(all);
+        if (this.usesCustomStorage()) {
+            const all = await this.readAll();
+            all[key] = row;
+            await this.writeAll(all);
+            return;
+        }
+        this.ensureReadyStore().set(key, row);
     }
 
     /** Deletes the owner's terminal sessions whose workspace key `matches` selects; resolves how many went. */
     async deleteWorkspaces(ownerLogin: string, matches: (workspaceKey: string) => boolean): Promise<number> {
         const prefix = this.storageKey('', ownerLogin);
-        const all = await this.readAll();
-        const doomed = Object.keys(all).filter(key => key.startsWith(prefix) && matches(key.slice(prefix.length)));
+        if (this.usesCustomStorage()) {
+            const all = await this.readAll();
+            const doomed = Object.keys(all).filter(key => key.startsWith(prefix) && matches(key.slice(prefix.length)));
+            if (doomed.length > 0) {
+                doomed.forEach(key => delete all[key]);
+                await this.writeAll(all);
+            }
+            return doomed.length;
+        }
+        const store = this.ensureReadyStore();
+        const doomed: string[] = [];
+        for (const [key] of store.list<QaapTerminalSessionRow>()) {
+            if (key.startsWith(prefix) && matches(key.slice(prefix.length))) {
+                doomed.push(key);
+            }
+        }
         if (doomed.length > 0) {
-            doomed.forEach(key => delete all[key]);
-            await this.writeAll(all);
+            store.applyBatch([], doomed);
         }
         return doomed.length;
     }
@@ -59,27 +90,37 @@ export class QaapTerminalSessionStore {
         return owner ? `user:${encodeURIComponent(owner)}:${workspaceKey}` : workspaceKey;
     }
 
-    protected async readAll(): Promise<Record<string, { updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string }>> {
+    protected usesCustomStorage(): boolean {
+        return this.readAll !== QaapTerminalSessionStore.prototype['readAll']
+            || this.writeAll !== QaapTerminalSessionStore.prototype['writeAll'];
+    }
+
+    protected async readAll(): Promise<Record<string, QaapTerminalSessionRow>> {
         try {
-            const store = this.getSqliteStore();
-            try {
-                store.migrateLegacy<{ updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string }>(raw => {
-                    const parsed = JSON.parse(raw) as Record<string, { updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string }>;
-                    return Object.entries(parsed && typeof parsed === 'object' ? parsed : {});
-                });
-            } catch {
-                // A malformed legacy file must not hide valid SQLite state.
-            }
-            return Object.fromEntries(store.list<{ updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string }>());
+            return Object.fromEntries(this.ensureReadyStore().list<QaapTerminalSessionRow>());
         } catch {
             return {};
         }
     }
 
-    protected async writeAll(
-        data: Record<string, { updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string }>,
-    ): Promise<void> {
-        this.getSqliteStore().replace(Object.entries(data));
+    protected async writeAll(data: Record<string, QaapTerminalSessionRow>): Promise<void> {
+        this.ensureReadyStore().replace(Object.entries(data));
+    }
+
+    protected ensureReadyStore(): QaapSqliteStore {
+        const store = this.getSqliteStore();
+        if (!this.legacyMigrated) {
+            this.legacyMigrated = true;
+            try {
+                store.migrateLegacy<QaapTerminalSessionRow>(raw => {
+                    const parsed = JSON.parse(raw) as Record<string, QaapTerminalSessionRow>;
+                    return Object.entries(parsed && typeof parsed === 'object' ? parsed : {});
+                });
+            } catch {
+                // A malformed legacy file must not hide valid SQLite state.
+            }
+        }
+        return store;
     }
 
     protected getSqliteStore(): QaapSqliteStore {

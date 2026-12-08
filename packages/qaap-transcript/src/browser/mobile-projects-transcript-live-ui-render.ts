@@ -349,28 +349,21 @@ export function schedulePendingSseRenderExtracted(ctx: MobileProjectsTranscriptL
             return;
         }
         recordTranscriptRenderMetric('sse_scheduled');
+        // Fast-path: if a rAF or coalesce timer is already pending, skip the synchronous
+        // layout read (`isActiveTranscriptNearBottom`) until the scheduled flush runs.
+        if (ctx.sseRenderRafId || ctx.sseRenderTimer !== undefined) {
+            return;
+        }
         const nearBottom = ctx.isActiveTranscriptNearBottom();
         const delayMs = resolveTranscriptStreamingCoalesceDelayMs(nearBottom);
         if (delayMs === 0) {
-            if (ctx.sseRenderTimer !== undefined) {
-                window.clearTimeout(ctx.sseRenderTimer);
-                ctx.sseRenderTimer = undefined;
-            }
-            if (!ctx.sseRenderRafId) {
-                ctx.sseRenderRafId = requestAnimationFrame(() => ctx.flushPendingSseRender());
-            }
+            ctx.sseRenderRafId = requestAnimationFrame(() => ctx.flushPendingSseRender());
             return;
         }
-        if (ctx.sseRenderRafId) {
-            cancelAnimationFrame(ctx.sseRenderRafId);
-            ctx.sseRenderRafId = 0;
-        }
-        if (ctx.sseRenderTimer === undefined) {
-            ctx.sseRenderTimer = window.setTimeout(() => {
-                ctx.sseRenderTimer = undefined;
-                ctx.flushPendingSseRender();
-            }, delayMs);
-        }
+        ctx.sseRenderTimer = window.setTimeout(() => {
+            ctx.sseRenderTimer = undefined;
+            ctx.flushPendingSseRender();
+        }, delayMs);
 }
 
 export function isActiveTranscriptNearBottomExtracted(ctx: MobileProjectsTranscriptLiveUiContext): boolean {

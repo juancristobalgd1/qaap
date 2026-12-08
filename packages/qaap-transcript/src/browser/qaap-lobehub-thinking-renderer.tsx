@@ -64,22 +64,14 @@ interface LobehubThinkingProps {
  * "thinking now" signal — we treat empty content as "thinking" (streaming)
  * and non-empty as "thought" (settled), matching LobeHub's auto behaviour.
  */
-const LobehubThinking: React.FC<LobehubThinkingProps> = ({ content, openerService }) => {
+const LobehubThinking: React.FC<LobehubThinkingProps> = React.memo(({ content, openerService }) => {
     const hasContent = !!content && content.trim() !== '';
     const isThinking = !hasContent;
 
-    // LobeHub i18n keys (packages/locales/src/default/components.ts):
-    //   'Thinking.thinking': 'Deep Thinking...'
-    //   'Thinking.thoughtWithDuration': 'Deeply Thought'
-    //   'Thinking.thought': 'Deeply Thought (in {{duration}} seconds)'
-    // QAAQ has no wall-clock duration on the snapshot, so we use
-    // thoughtWithDuration (the no-duration variant).
     const thinkingLabel = isThinking
         ? nls.localize('qaap/lobehub/thinking/thinking', 'Deep Thinking...')
         : nls.localize('qaap/lobehub/thinking/thought', 'Deeply Thought');
 
-    // Open while thinking (streaming), auto-collapse once settled — mirrors
-    // LobeHub's `useEffect(() => setShowDetail(!!thinking), [thinking])`.
     const [open, setOpen] = React.useState(isThinking);
     React.useEffect(() => {
         if (hasContent) {
@@ -87,15 +79,11 @@ const LobehubThinking: React.FC<LobehubThinkingProps> = ({ content, openerServic
         }
     }, [hasContent]);
 
-    // LobeHub StatusIndicator: Loader2Icon (spin) while thinking,
-    // AtomIcon when settled. Codicon equivalents: loading (spin) / lightbulb.
     const statusState = 'thinking';
     const statusIcon = isThinking
         ? <span className={`${codicon('loading')} theia-animation-spin`} />
         : <span className={codicon('lightbulb')} />;
 
-    // ScrollShadow — manage `data-shadow` so the CSS fade mask only appears
-    // when the thinking content actually overflows (LobeHub ScrollShadow).
     const contentScrollRef = useScrollShadowRef();
 
     return (
@@ -119,4 +107,4 @@ const LobehubThinking: React.FC<LobehubThinkingProps> = ({ content, openerServic
             </details>
         </div>
     );
-};
+});

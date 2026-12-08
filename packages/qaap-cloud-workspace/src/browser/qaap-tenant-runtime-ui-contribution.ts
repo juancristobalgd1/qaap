@@ -36,6 +36,7 @@ export class QaapTenantRuntimeUiContribution implements FrontendApplicationContr
     protected statusPoll: QaapVisibleInterval | undefined;
     protected deferredStart: Disposable | undefined;
     protected stopped = false;
+    protected runtimeUnavailable = false;
     protected lastActivityAt = 0;
     protected lastState: string | undefined;
 
@@ -85,6 +86,9 @@ export class QaapTenantRuntimeUiContribution implements FrontendApplicationContr
     }
 
     protected touch(reason: 'user' | 'workspace'): void {
+        if (this.runtimeUnavailable) {
+            return;
+        }
         const now = Date.now();
         if (now - this.lastActivityAt < ACTIVITY_THROTTLE_MS) {
             return;
@@ -94,8 +98,18 @@ export class QaapTenantRuntimeUiContribution implements FrontendApplicationContr
     }
 
     protected async refreshStatus(): Promise<void> {
+        if (this.runtimeUnavailable) {
+            return;
+        }
         const status = await fetchQaapTenantRuntimeStatus();
-        if (!status || status.state === this.lastState) {
+        if (!status) {
+            // Local / desktop mode without a hosted tenant runtime: stop 15s polling and input touches.
+            this.runtimeUnavailable = true;
+            this.statusPoll?.dispose();
+            this.statusPoll = undefined;
+            return;
+        }
+        if (status.state === this.lastState) {
             return;
         }
         const previous = this.lastState;

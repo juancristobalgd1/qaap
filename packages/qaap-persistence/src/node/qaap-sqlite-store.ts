@@ -241,6 +241,9 @@ export class QaapSqliteConnectionRegistry {
                 PRAGMA synchronous = FULL;
                 PRAGMA foreign_keys = ON;
                 PRAGMA busy_timeout = 5000;
+                PRAGMA cache_size = -16000;
+                PRAGMA journal_size_limit = 67108864;
+                PRAGMA temp_store = MEMORY;
             `);
             this.migrateSchema(databasePath, database);
         } catch (error) {

@@ -36,7 +36,11 @@ import type { QaapAgentTask, QaapCreateAgentTaskRequest } from '../common/qaap-a
 
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
 
-import { backfillConversationTraceEvents, materializeConversationForApiWithChanges } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
+import {
+    backfillConversationTraceEvents,
+    materializeAgentMessageForCompactApi,
+    materializeConversationForApiWithChanges,
+} from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
 import { finalizeUnfinishedAgentToolSegments } from '../common/qaap-agent-transcript-segment-finalize';
@@ -149,13 +153,14 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
 }
 
 export function listExtracted(ctx: QaapAgentConversationStoreContext, cwd: string | undefined): QaapAgentConversationSummary[] {
-    const all = [...ctx.conversations.values()];
-    const filtered = cwd
-        ? all.filter(c => normalizeConversationCwd(c.cwd) === normalizeConversationCwd(cwd))
+    const all = typeof ctx.conversations.listSummaries === 'function'
+        ? ctx.conversations.listSummaries()
+        : [...ctx.conversations.values()].map(toConversationSummary);
+    const normalizedTarget = cwd ? normalizeConversationCwd(cwd) : undefined;
+    const filtered = normalizedTarget
+        ? all.filter(c => normalizeConversationCwd(c.cwd) === normalizedTarget)
         : all;
-    return filtered
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map(toConversationSummary);
+    return filtered.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** Windows drive-letter casing and slash style must not hide an existing conversation. */
@@ -166,8 +171,14 @@ function normalizeConversationCwd(cwd: string): string {
         : resolved;
 }
 
-export function getExtracted(ctx: QaapAgentConversationStoreContext, id: string): QaapAgentConversation | undefined {
-    const conv = ctx.conversations.get(id);
+export function getExtracted(
+    ctx: QaapAgentConversationStoreContext,
+    id: string,
+    options?: { readonly compact?: boolean },
+): QaapAgentConversation | undefined {
+    const conv = typeof ctx.conversations.getReadOnly === 'function'
+        ? ctx.conversations.getReadOnly(id)
+        : ctx.conversations.get(id);
     if (!conv) {
         return undefined;
     }
@@ -177,10 +188,28 @@ export function getExtracted(ctx: QaapAgentConversationStoreContext, id: string)
     // projection), otherwise `get()` re-inflates segments that `restoreFromDisk` strips again.
     const { conversation, changed } = backfillConversationTraceEvents(conv as unknown as QaapAgentConversationDTO);
     if (changed) {
+        // Persist ONLY the compacted trace-first representation when legacy data genuinely migrated.
+        // Never write API-materialized duplicate `segments` back into the store — doing so caused
+        // every GET /:id to ping-pong strip→materialize→write→SQLite fsync on read.
         ctx.conversations.set(id, conversation as unknown as QaapAgentConversation);
         ctx.schedulePersist();
     }
-    return materializeConversationForApiWithChanges(conversation).conversation as unknown as QaapAgentConversation;
+    if (options?.compact) {
+        let compactChanged = false;
+        const compactMessages = conversation.messages.map(message => {
+            const projected = materializeAgentMessageForCompactApi(message);
+            if (projected !== message) {
+                compactChanged = true;
+            }
+            return projected;
+        });
+        const compactConversation = compactChanged
+            ? { ...conversation, messages: compactMessages }
+            : conversation;
+        return compactConversation as unknown as QaapAgentConversation;
+    }
+    const materialized = materializeConversationForApiWithChanges(conversation);
+    return materialized.conversation as unknown as QaapAgentConversation;
 }
 
 export function getActiveTaskIdForConversationExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string): string | undefined {

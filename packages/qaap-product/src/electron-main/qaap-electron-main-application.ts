@@ -143,12 +143,20 @@ export class QaapElectronMainApplication extends ElectronMainApplication {
     /**
      * On macOS with the native frame the window keeps its frame but hides the title strip, so the
      * traffic lights sit inside the Qaap top bar. Other platforms and the custom frame are unchanged.
+     * Also enables Chromium background throttling and V8 bytecode caching so minimized/occluded
+     * desktop windows stop burning 60fps renderer/GPU CPU while idle and warm starts compile faster.
      */
     protected override getDefaultOptions(): TheiaBrowserWindowOptions {
+        const base = super.getDefaultOptions();
         const options: TheiaBrowserWindowOptions = {
-            ...super.getDefaultOptions(),
+            ...base,
             minWidth: QAAP_MIN_WINDOW_WIDTH,
-            minHeight: QAAP_MIN_WINDOW_HEIGHT
+            minHeight: QAAP_MIN_WINDOW_HEIGHT,
+            webPreferences: {
+                ...base.webPreferences,
+                backgroundThrottling: true,
+                v8CacheOptions: 'code',
+            },
         };
         if (isOSX && this.useNativeWindowFrame) {
             return {

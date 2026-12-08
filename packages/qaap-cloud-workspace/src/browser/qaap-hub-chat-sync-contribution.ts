@@ -10,6 +10,7 @@ import {
     ChatService,
     isActiveSessionChangedEvent,
     isSessionCreatedEvent,
+    isSessionDeletedEvent,
     type ChatSession,
 } from '@theia/ai-chat/lib/common';
 import { ChangeSetElement } from '@theia/ai-chat/lib/common/change-set';
@@ -48,6 +49,12 @@ export class QaapHubChatSyncContribution implements FrontendApplicationContribut
                 const session = this.chatService.getSession(event.sessionId);
                 if (session) {
                     this.watchSession(session);
+                }
+            } else if (isSessionDeletedEvent(event)) {
+                const disposables = this.sessionDisposables.get(event.sessionId);
+                if (disposables) {
+                    disposables.dispose();
+                    this.sessionDisposables.delete(event.sessionId);
                 }
             }
         }));

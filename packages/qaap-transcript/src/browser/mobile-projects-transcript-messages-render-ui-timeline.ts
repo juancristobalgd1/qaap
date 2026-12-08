@@ -12,6 +12,7 @@ import {
 } from '../common/qaap-transcript-live-status';
 import { recordTranscriptRenderMetric } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-render-metrics';
 import { attachTranscriptScrollToBottomButton } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-to-bottom';
+import { attachTranscriptInfiniteScroll } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-infinite-scroll';
 import {
     attachTranscriptScrollIntentObserver,
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-intent';
@@ -59,6 +60,11 @@ export function attachTranscriptScrollChromeExtracted(ctx: MobileProjectsTranscr
             attachTranscriptReadPositionPersistence(messageHost, conv.id),
             attachTranscriptActivityTimelineStickySummary(messageHost),
             attachTranscriptScrollToBottomButton(host),
+            attachTranscriptInfiniteScroll(messageHost, {
+                hasOlderMessages: () => Boolean(ctx.host.transcriptLastConv?.hasOlderMessages),
+                isLoading: () => ctx.olderMessagesLoadingConvId === ctx.host.transcriptLastConv?.id,
+                onLoadOlder: () => ctx.loadOlderTranscriptMessages(host),
+            }),
             attachTranscriptRowDeferObserver(messageHost, {
                 renderMarkdown: (target, content, streaming) => {
                     if (streaming) {

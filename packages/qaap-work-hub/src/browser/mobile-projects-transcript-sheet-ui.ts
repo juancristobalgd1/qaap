@@ -240,7 +240,6 @@ export class MobileProjectsTranscriptSheetUi {
         if (!this.host.transcriptLiveUi.applyCachedTranscriptOnOpen(summary, chatHost)) {
             this.host.transcriptLiveUi.renderOpenTranscriptPlaceholder(chatHost, summary);
         }
-        this.host.conversations?.prefetchDocument(summary.id);
         this.host.transcriptComposerPrefsConvId = undefined;
         this.host.transcriptComposerAgentModel = undefined;
         void this.host.transcriptComposerUi.refreshTranscriptComposerAgents(project);

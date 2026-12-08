@@ -314,6 +314,12 @@ export interface QaapAgentConversationDTO {
     readonly createdAt: number;
     readonly updatedAt: number;
     readonly messages: QaapAgentMessageDTO[];
+    /** Total persisted message count on the server when only a recent tail window is loaded. */
+    readonly totalMessageCount?: number;
+    /** True when earlier messages exist before `messages[0]` and can be loaded on upward scroll. */
+    readonly hasOlderMessages?: boolean;
+    /** 0-based index of `messages[0]` in the full server-side conversation history. */
+    readonly oldestLoadedIndex?: number;
     readonly priority?: boolean;
     readonly paused?: boolean;
     readonly archived?: boolean;
@@ -659,7 +665,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         status,
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
-        messageCount: conv.messages.length,
+        messageCount: conv.totalMessageCount ?? conv.messages.length,
         lastMessagePreview: preview,
         lastMessageRole: last?.role,
         ...agentActivityField(conv, status),
@@ -786,19 +792,218 @@ export async function listAllConversationGroups(options?: { readonly onRetry?: (
     return body.groups ?? [];
 }
 
-/** Pending `GET /conversation/:id` requests by id: concurrent callers share one request (no caching). */
-const conversationGetInFlight = new Map<string, Promise<QaapAgentConversationDTO>>();
+/** Default number of recent messages loaded when first opening a thread (older chunks load on upward scroll). */
+export const QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT = 30;
+/** Default number of older messages fetched per upward infinite-scroll page. */
+export const QAAP_OLDER_MESSAGES_PAGE_SIZE = 30;
 
-export function getConversation(id: string): Promise<QaapAgentConversationDTO> {
-    return dedupeInFlight(conversationGetInFlight, id, () => requestConversation(id));
+export interface QaapGetConversationOptions {
+    /** Load only the most recent `limit` messages (enables fast open + upward infinite scroll). */
+    readonly limit?: number;
+    /** Omit duplicated legacy `segments` when structured `traceEvents` are present (~2x smaller payload). */
+    readonly compact?: boolean;
 }
 
-async function requestConversation(id: string): Promise<QaapAgentConversationDTO> {
-    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}`, { credentials: 'include' });
+export interface QaapConversationMessagesPageDTO {
+    readonly conversationId: string;
+    readonly messages: QaapAgentMessageDTO[];
+    readonly totalMessageCount: number;
+    readonly oldestLoadedIndex: number;
+    readonly hasOlderMessages: boolean;
+    readonly nextBeforeMessageId?: string;
+}
+
+export interface QaapGetConversationMessagesPageOptions {
+    readonly beforeMessageId?: string;
+    readonly beforeIndex?: number;
+    readonly limit?: number;
+    readonly compact?: boolean;
+}
+
+/** Pending `GET /conversation/:id` requests by cache key: concurrent callers share one request. */
+const conversationGetInFlight = new Map<string, Promise<QaapAgentConversationDTO>>();
+/** Pending `GET /conversation/:id/messages` page requests by key. */
+const conversationPageInFlight = new Map<string, Promise<QaapConversationMessagesPageDTO>>();
+/** Bounded client-side conditional ETag cache so unchanged threads answer 304 (0 bytes, 0ms parse). */
+const CONVERSATION_ETAG_CACHE_MAX = 32;
+const conversationEtagCache = new Map<string, { readonly etag: string; readonly dto: QaapAgentConversationDTO }>();
+
+function rememberConversationEtag(cacheKey: string, etag: string, dto: QaapAgentConversationDTO): void {
+    conversationEtagCache.delete(cacheKey);
+    conversationEtagCache.set(cacheKey, { etag, dto });
+    while (conversationEtagCache.size > CONVERSATION_ETAG_CACHE_MAX) {
+        const oldest = conversationEtagCache.keys().next().value;
+        if (oldest === undefined) {
+            break;
+        }
+        conversationEtagCache.delete(oldest);
+    }
+}
+
+function conversationFetchKey(id: string, options?: QaapGetConversationOptions): string {
+    return `${id}|${options?.limit ?? 'all'}|${options?.compact ? 1 : 0}`;
+}
+
+export function getConversation(id: string, options?: QaapGetConversationOptions): Promise<QaapAgentConversationDTO> {
+    const key = conversationFetchKey(id, options);
+    return dedupeInFlight(conversationGetInFlight, key, () => requestConversation(id, key, options));
+}
+
+async function requestConversation(
+    id: string,
+    cacheKey: string,
+    options?: QaapGetConversationOptions,
+): Promise<QaapAgentConversationDTO> {
+    const params = new URLSearchParams();
+    if (typeof options?.limit === 'number' && options.limit > 0) {
+        params.set('limit', String(Math.floor(options.limit)));
+    }
+    if (options?.compact) {
+        params.set('compact', '1');
+    }
+    const query = params.toString();
+    const url = `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
+    const cached = conversationEtagCache.get(cacheKey);
+    const headers: Record<string, string> | undefined = cached ? { 'If-None-Match': cached.etag } : undefined;
+    const response = await fetch(url, headers ? { credentials: 'include', headers } : { credentials: 'include' });
+    if (response.status === 304 && cached) {
+        const epochHeader = response.headers?.get?.('X-Qaap-Live-Epoch') ?? undefined;
+        const seqHeader = response.headers?.get?.('X-Qaap-Live-Seq') ?? undefined;
+        const parsedSeq = seqHeader !== undefined ? Number.parseInt(seqHeader, 10) : Number.NaN;
+        if (epochHeader && Number.isFinite(parsedSeq)) {
+            const refreshed = { ...cached.dto, epoch: epochHeader, seq: parsedSeq };
+            rememberConversationEtag(cacheKey, cached.etag, refreshed);
+            return refreshed;
+        }
+        return cached.dto;
+    }
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);
     }
-    return response.json() as Promise<QaapAgentConversationDTO>;
+    const dto = await response.json() as QaapAgentConversationDTO;
+    const etag = response.headers?.get?.('ETag');
+    if (etag) {
+        rememberConversationEtag(cacheKey, etag, dto);
+    }
+    return dto;
+}
+
+/** Fetches the next older chunk of messages strictly before `beforeMessageId` / `beforeIndex`. */
+export function getConversationMessagesPage(
+    id: string,
+    options: QaapGetConversationMessagesPageOptions = {},
+): Promise<QaapConversationMessagesPageDTO> {
+    const limit = options.limit ?? QAAP_OLDER_MESSAGES_PAGE_SIZE;
+    const compact = options.compact !== false;
+    const key = `${id}|${options.beforeMessageId ?? ''}|${options.beforeIndex ?? ''}|${limit}|${compact ? 1 : 0}`;
+    return dedupeInFlight(conversationPageInFlight, key, async () => {
+        const params = new URLSearchParams();
+        params.set('limit', String(Math.max(1, Math.floor(limit))));
+        params.set('compact', compact ? '1' : '0');
+        if (options.beforeMessageId) {
+            params.set('before', options.beforeMessageId);
+        }
+        if (typeof options.beforeIndex === 'number' && options.beforeIndex >= 0) {
+            params.set('beforeIndex', String(Math.floor(options.beforeIndex)));
+        }
+        const response = await fetch(
+            `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/messages?${params.toString()}`,
+            { credentials: 'include' },
+        );
+        if (!response.ok) {
+            throw await QaapUserFacingErrors.fromResponse(response);
+        }
+        return response.json() as Promise<QaapConversationMessagesPageDTO>;
+    });
+}
+
+/**
+ * Merges a freshly fetched paginated tail (`GET /:id?limit=N`) with an already-loaded document
+ * that has older scrolled-up history, so refreshing/reconnecting never discards older messages
+ * the user already scrolled up to read.
+ */
+export function mergeConversationTailWithLoadedOlder(
+    existing: QaapAgentConversationDTO | undefined,
+    freshTail: QaapAgentConversationDTO,
+): QaapAgentConversationDTO {
+    if (!existing || existing.id !== freshTail.id) {
+        return freshTail;
+    }
+    const existingOldest = existing.oldestLoadedIndex ?? 0;
+    const freshOldest = freshTail.oldestLoadedIndex ?? 0;
+    const existingTotal = existing.totalMessageCount ?? existing.messages.length;
+    const freshTotal = freshTail.totalMessageCount ?? freshTail.messages.length;
+    // If history shrank (e.g., rewind/delete) or fresh already covers at least as far back, use fresh.
+    if (freshTotal < existingTotal || freshOldest <= existingOldest || existing.messages.length === 0) {
+        return freshTail;
+    }
+    const freshIds = new Set(freshTail.messages.map(message => message.id));
+    const olderPrefix: QaapAgentMessageDTO[] = [];
+    for (const message of existing.messages) {
+        if (freshIds.has(message.id)) {
+            break;
+        }
+        olderPrefix.push(message);
+    }
+    if (olderPrefix.length === 0) {
+        return freshTail;
+    }
+    const mergedMessages = [...olderPrefix, ...freshTail.messages];
+    const nextOldest = Math.max(0, freshTotal - mergedMessages.length);
+    return {
+        ...freshTail,
+        messages: mergedMessages,
+        totalMessageCount: Math.max(freshTotal, mergedMessages.length),
+        oldestLoadedIndex: nextOldest,
+        hasOlderMessages: nextOldest > 0,
+    };
+}
+
+/**
+ * Prepends an older message page onto the current conversation document while keeping any newer
+ * tail messages (including live-streamed turns) intact and deduplicating by message id.
+ */
+export function mergeConversationWithOlderPage(
+    current: QaapAgentConversationDTO,
+    page: QaapConversationMessagesPageDTO,
+): { readonly conversation: QaapAgentConversationDTO; readonly prependedCount: number } {
+    if (page.messages.length === 0) {
+        const unchanged = current.hasOlderMessages === page.hasOlderMessages
+            && current.oldestLoadedIndex === page.oldestLoadedIndex;
+        return {
+            conversation: unchanged ? current : {
+                ...current,
+                hasOlderMessages: page.hasOlderMessages,
+                oldestLoadedIndex: page.oldestLoadedIndex,
+                totalMessageCount: Math.max(page.totalMessageCount, current.totalMessageCount ?? current.messages.length),
+            },
+            prependedCount: 0,
+        };
+    }
+    const existingIds = new Set(current.messages.map(message => message.id));
+    const uniqueOlder = page.messages.filter(message => !existingIds.has(message.id));
+    const mergedMessages = uniqueOlder.length > 0
+        ? [...uniqueOlder, ...current.messages]
+        : current.messages;
+    const nextOldest = Math.min(
+        page.oldestLoadedIndex,
+        current.oldestLoadedIndex ?? page.oldestLoadedIndex,
+    );
+    const totalMessageCount = Math.max(
+        page.totalMessageCount,
+        current.totalMessageCount ?? 0,
+        mergedMessages.length + nextOldest,
+    );
+    return {
+        conversation: {
+            ...current,
+            messages: mergedMessages,
+            totalMessageCount,
+            oldestLoadedIndex: nextOldest,
+            hasOlderMessages: page.hasOlderMessages && nextOldest > 0,
+        },
+        prependedCount: uniqueOlder.length,
+    };
 }
 
 /**

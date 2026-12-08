@@ -280,9 +280,18 @@ export function transcriptContextCompactionBoundaryIndexExtracted(ctx: MobilePro
     if (!compaction || compaction.status !== 'complete') {
         return undefined;
     }
-    const boundary = compaction.compactedMessageCount;
-    if (boundary <= 0 || boundary >= conv.messages.length) {
-        return conv.messages.length > 0 && boundary > 0 ? 0 : undefined;
+    const oldestLoadedIndex = conv.oldestLoadedIndex ?? 0;
+    const boundary = compaction.compactedMessageCount - oldestLoadedIndex;
+    if (boundary < 0) {
+        // The compaction seam lies above the currently loaded tail window — will appear once
+        // the user scrolls up far enough to load that older chunk.
+        return undefined;
+    }
+    if (boundary === 0 && oldestLoadedIndex === 0) {
+        return undefined;
+    }
+    if (boundary >= conv.messages.length) {
+        return conv.messages.length > 0 && compaction.compactedMessageCount > oldestLoadedIndex ? 0 : undefined;
     }
     return boundary;
 }

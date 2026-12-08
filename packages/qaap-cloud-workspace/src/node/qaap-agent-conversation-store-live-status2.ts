@@ -40,7 +40,16 @@ import { resolveRunAgentMessageId as resolveRunAgentMessageIdHelper, sweepZombie
 
 import { backfillQaapWorktreeOrdinals, parseQaapWorktreeOrdinalHighWater } from './qaap-worktree-ordinal-allocator';
 import { resolveAdaptiveStreamingPersistDelayMs } from './qaap-agent-conversation-persist-policy';
-import { QAAP_CONVERSATION_HIGH_WATER_ROW_KEY, loadConversationRows, startFullConversationSweep, syncConversationRowsWithLegacy } from './qaap-agent-conversation-store-rows';
+import {
+    QAAP_CONVERSATION_HIGH_WATER_ROW_KEY,
+    conversationRowKey,
+    loadConversationRows,
+    resolveQaapConversationSetting,
+    startFullConversationSweep,
+    syncConversationRowsWithLegacy,
+} from './qaap-agent-conversation-store-rows';
+import { QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX } from './qaap-tracked-conversation-map';
+import { isGoalLoopStateActive } from '../common/qaap-agent-goal-loop';
 import { TURN_WATCHDOG_SWEEP_MS, QAAP_AUTO_RESUME_TURNS_ENABLED, MAX_RESTART_RESUMES } from './qaap-agent-conversation-store-constants';
 
 export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, conv: QaapAgentConversation, turnAgentId = conv.agentId): string {
@@ -382,6 +391,30 @@ export async function restoreFromDiskExtracted(ctx: QaapAgentConversationStoreCo
         if (anyChanged || resumedAny || sweptAny || visualRepairResumedAny) {
             await ctx.persist();
         }
+        // Release full documents of clean, idle conversations beyond the hot LRU cap from V8 RAM.
+        // Summaries stay resident for O(1) listing; cold rows re-hydrate from SQLite on demand.
+        const maxHotEntries = resolveQaapConversationSetting(
+            process.env.QAAP_CONVERSATION_HOT_CACHE_MAX,
+            QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX,
+        );
+        ctx.conversations.attachColdStorage({
+            maxHotEntries,
+            loadRow: id => {
+                const raw = ctx.getSqliteStoreV2().getRaw(conversationRowKey(id));
+                if (raw === undefined) {
+                    return undefined;
+                }
+                try {
+                    return JSON.parse(raw) as QaapAgentConversation;
+                } catch (parseError) {
+                    console.warn(`[qaap-conversation-store] failed to hydrate cold conversation ${id}:`, parseError);
+                    return undefined;
+                }
+            },
+            isPinned: (id, conv) => conv.status === 'streaming'
+                || isGoalLoopStateActive(conv.goalLoop)
+                || ctx.getActiveTaskIdsForConversation(id).length > 0,
+        });
     } catch (error) {
         if (!ctx.conversationRowsReady) {
             // Writing now would overwrite stored conversations with an empty or partial map, so

@@ -119,13 +119,25 @@ export class QaapTranscriptImageLightboxContribution implements FrontendApplicat
         }, true);
         enhanceTranscriptVideoLinks(document, document);
         // Transcript rows render and patch continuously (markdown, streaming, deferred rows) —
-        // enhance video links as they appear instead of hooking every render path.
+        // enhance video links as they appear without running querySelectorAll on unrelated nodes.
         const observer = new MutationObserver(mutations => {
             for (const mutation of mutations) {
                 for (const node of Array.from(mutation.addedNodes)) {
-                    if (node instanceof Element) {
-                        enhanceTranscriptVideoLinks(node, document);
+                    if (!(node instanceof Element)) {
+                        continue;
                     }
+                    const isAnchor = node.tagName === 'A';
+                    // Fast-path skip streaming text spans/code lines/Monaco/xterm nodes that cannot
+                    // contain a visual-verification video link.
+                    if (!isAnchor && node.childElementCount === 0) {
+                        continue;
+                    }
+                    if (!isAnchor && !node.classList.contains('theia-mobile-agent-transcript-content')
+                        && !node.closest('.theia-mobile-agent-transcript-content')
+                        && !node.querySelector('.theia-mobile-agent-transcript-content')) {
+                        continue;
+                    }
+                    enhanceTranscriptVideoLinks(node, document);
                 }
             }
         });

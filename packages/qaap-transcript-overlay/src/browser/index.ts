@@ -30,6 +30,7 @@ export * from './qaap-transcript-user-scroll-pin';
 export * from './qaap-transcript-scroll-controller';
 export * from './qaap-transcript-scroll-intent';
 export * from './qaap-transcript-scroll-to-bottom';
+export * from './qaap-transcript-infinite-scroll';
 export * from './qaap-transcript-virtual-list';
 export * from './qaap-transcript-surface-types';
 export * from './qaap-transcript-workspace-surfaces-cache';

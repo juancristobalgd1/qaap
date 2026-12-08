@@ -46,8 +46,11 @@ export class QaapQaiqBashToolRenderer implements ChatResponsePartRenderer<ToolCa
 const QaapBashToolComponent: React.FC<{
     input: BashToolInput;
     response: ToolCallChatResponseContent;
-}> = ({ input, response }) => {
-    const output = response.finished ? formatToolResult(response.result) : undefined;
+}> = React.memo(({ input, response }) => {
+    const output = React.useMemo(
+        () => response.finished ? formatToolResult(response.result) : undefined,
+        [response.finished, response.result],
+    );
     const hasExpandable = !!(input.description || output);
 
     const compactHeader = (
@@ -97,5 +100,5 @@ const QaapBashToolComponent: React.FC<{
             expandedContent={expandedContent}
         />
     );
-};
+});
 

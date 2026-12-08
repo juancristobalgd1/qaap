@@ -360,7 +360,8 @@ export async function sweepConversationRows(
     writePendingConversationRows(ctx);
     const map = ctx.conversations;
     if (ctx.conversationSweepQueue.length === 0) {
-        ctx.conversationSweepQueue = [...map.keys()];
+        // Evicted cold rows are guaranteed clean on disk — only sweep hot resident rows.
+        ctx.conversationSweepQueue = typeof map.hotKeys === 'function' ? map.hotKeys() : [...map.keys()];
     }
     let total = 0;
     let rewritten = 0;

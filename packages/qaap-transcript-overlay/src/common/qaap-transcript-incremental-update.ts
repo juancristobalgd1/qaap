@@ -89,6 +89,8 @@ function fingerprintConversationHeader(conv: QaapAgentConversationDTO): string {
         conv.autoApprove === false ? '0' : '1',
         conv.status,
         String(conv.messages.length),
+        String(conv.oldestLoadedIndex ?? 0),
+        conv.hasOlderMessages ? '1' : '0',
     ].join('|');
 }
 
@@ -155,11 +157,27 @@ export function buildConversationTranscriptFingerprint(conv: QaapAgentConversati
  * Caches the historical-prefix fingerprint per conversation id so steady-state
  * streaming ticks only re-hash the last message (+ header).
  */
+const TRANSCRIPT_FINGERPRINT_PREFIX_CACHE_MAX = 32;
 const transcriptFingerprintPrefixCache = new Map<string, {
     readonly messageCount: number;
     readonly historicalIds: string;
     readonly prefix: string;
 }>();
+
+function setTranscriptFingerprintPrefixCache(
+    conversationId: string,
+    entry: { readonly messageCount: number; readonly historicalIds: string; readonly prefix: string },
+): void {
+    transcriptFingerprintPrefixCache.delete(conversationId);
+    transcriptFingerprintPrefixCache.set(conversationId, entry);
+    while (transcriptFingerprintPrefixCache.size > TRANSCRIPT_FINGERPRINT_PREFIX_CACHE_MAX) {
+        const oldest = transcriptFingerprintPrefixCache.keys().next().value;
+        if (oldest === undefined) {
+            break;
+        }
+        transcriptFingerprintPrefixCache.delete(oldest);
+    }
+}
 
 export function mergeConversationTranscriptFingerprint(
     prevConv: QaapAgentConversationDTO | undefined,
@@ -198,7 +216,7 @@ export function mergeConversationTranscriptFingerprint(
             appendTranscriptMessageFingerprintParts(parts, next.messages[index]);
         }
         prefix = parts.join('|');
-        transcriptFingerprintPrefixCache.set(next.id, {
+        setTranscriptFingerprintPrefixCache(next.id, {
             messageCount,
             historicalIds,
             prefix: prefix ?? '',

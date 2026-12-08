@@ -293,9 +293,47 @@ export class MobileProjectsActiveTasks {
             text: seeded.text,
             truncated: seeded.truncated || (existing?.truncated === true),
         };
+        this.logByTaskId.delete(id);
         this.logByTaskId.set(id, next);
+        this.evictCompletedTaskLogsIfOverCap();
         this.onDidTaskOutputEmitter.fire(next);
         return next;
+    }
+
+    /** Cap terminal task log buffers in renderer RAM while always retaining running/queued tasks. */
+    protected static readonly MAX_RETAINED_TERMINAL_TASK_LOGS = 16;
+
+    protected evictCompletedTaskLogsIfOverCap(): void {
+        if (this.logByTaskId.size <= MobileProjectsActiveTasks.MAX_RETAINED_TERMINAL_TASK_LOGS) {
+            return;
+        }
+        const activeIds = new Set<string>();
+        for (const list of this.tasksByCwd.values()) {
+            for (const task of list) {
+                if (task.state === 'running' || task.state === 'queued') {
+                    activeIds.add(task.id);
+                }
+            }
+        }
+        let terminalCount = 0;
+        for (const taskId of this.logByTaskId.keys()) {
+            if (!activeIds.has(taskId)) {
+                terminalCount++;
+            }
+        }
+        if (terminalCount <= MobileProjectsActiveTasks.MAX_RETAINED_TERMINAL_TASK_LOGS) {
+            return;
+        }
+        for (const taskId of [...this.logByTaskId.keys()]) {
+            if (terminalCount <= MobileProjectsActiveTasks.MAX_RETAINED_TERMINAL_TASK_LOGS) {
+                break;
+            }
+            if (activeIds.has(taskId)) {
+                continue;
+            }
+            this.logByTaskId.delete(taskId);
+            terminalCount--;
+        }
     }
 
     protected openSocket(): void {
@@ -493,9 +531,11 @@ export class MobileProjectsActiveTasks {
         }
         this.upsertTaskList({ ...task, cwd });
         this.refreshActiveForCwd(cwd);
-        // Drop cancelled buffers; keep completed tails so DETAIL can still show the final log.
+        // Drop cancelled buffers; bound completed tails so long sessions don't leak 1 MiB/task.
         if (type === 'cancelled' && task.id) {
             this.logByTaskId.delete(task.id);
+        } else if (type === 'completed') {
+            this.evictCompletedTaskLogsIfOverCap();
         }
         this.scheduleDidChange();
     }
