@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -118,7 +119,7 @@ export function qaapHandoffRef(conversationId: string, name: 'out' | 'in' | 'ret
 
 function assertConversationId(conversationId: string): void {
     if (!QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(conversationId)) {
-        throw new QaapHandoffError('bad_request', 'Invalid conversation id.');
+        throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/invalidConversationId', 'Invalid conversation id.'));
     }
 }
 
@@ -126,7 +127,7 @@ const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 function assertSha(value: unknown, what: string): string {
     if (typeof value !== 'string' || !SHA_PATTERN.test(value)) {
-        throw new QaapHandoffError('bundle_invalid', `Invalid ${what}.`);
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/invalidField', 'Invalid {0}.', what));
     }
     return value;
 }
@@ -194,12 +195,11 @@ export async function resolveQaapHandoffRemoteBase(git: QaapHandoffGit, repoRoot
         const url = await gitTry(git, repoRoot, ['remote', 'get-url', candidate.remote]);
         const repoIdentity = url ? parseQaapGithubRepoIdentity(url) : undefined;
         if (!repoIdentity) {
-            throw new QaapHandoffError('not_github_remote', 'Only repositories with a GitHub remote can move to the cloud.');
+            throw new QaapHandoffError('not_github_remote', nls.localize('theia/qaap/handoff/onlyRepositoriesWithAGithub', 'Only repositories with a GitHub remote can move to the cloud.'));
         }
         return { remote: candidate.remote, repoIdentity, baseSha, baseRef: candidate.baseRef };
     }
-    throw new QaapHandoffError('no_remote_base',
-        'This branch has no commit in common with its GitHub remote. Push the branch (or fetch the remote) first.');
+    throw new QaapHandoffError('no_remote_base', nls.localize('theia/qaap/handoff/thisBranchHasNoCommit', 'This branch has no commit in common with its GitHub remote. Push the branch (or fetch the remote) first.'));
 }
 
 export interface QaapHandoffSnapshotOptions {
@@ -229,18 +229,18 @@ export async function createQaapHandoffSnapshotCommit(git: QaapHandoffGit, cwd: 
     const maxFileBytes = options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES;
     const headSha = (await gitTry(git, cwd, ['rev-parse', '--verify', 'HEAD^{commit}']));
     if (!headSha || !SHA_PATTERN.test(headSha)) {
-        throw new QaapHandoffError('no_remote_base', 'The repository has no commit yet.');
+        throw new QaapHandoffError('no_remote_base', nls.localize('theia/qaap/handoff/theRepositoryHasNoCommit', 'The repository has no commit yet.'));
     }
     const branch = await gitTry(git, cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']) || undefined;
     const indexDir = await resolveTemporaryIndexDir(cwd, (dir, args) => git(dir, [...args]));
     if (!indexDir) {
-        throw new QaapHandoffError('snapshot_failed', 'Not a git repository.');
+        throw new QaapHandoffError('snapshot_failed', nls.localize('theia/qaap/handoff/notAGitRepository', 'Not a git repository.'));
     }
     const seed = path.join(indexDir, 'index');
     const tree = await snapshotWorktreeTree(cwd, (dir, args, gitEnv, timeoutMs) => git(dir, args, { env: gitEnv, timeoutMs }), indexDir,
         fs.existsSync(seed) ? seed : undefined, options.fileOps);
     if (!tree) {
-        throw new QaapHandoffError('snapshot_failed', 'Could not snapshot the working tree.');
+        throw new QaapHandoffError('snapshot_failed', nls.localize('theia/qaap/handoff/couldNotSnapshotTheWorking', 'Could not snapshot the working tree.'));
     }
     const filterIndex = path.join(indexDir, `qaap-handoff-${randomUUID()}.index`);
     const env = { GIT_INDEX_FILE: assertTemporaryIndexFile(filterIndex, cwd) };
@@ -276,11 +276,11 @@ export async function createQaapHandoffSnapshotCommit(git: QaapHandoffGit, cwd: 
             finalTree = (await gitOk(git, cwd, ['write-tree'], { env })).trim();
         }
         const at = `${Math.floor((options.now?.() ?? Date.now()) / 1000)} +0000`;
-        const snapshotSha = (await gitOk(git, cwd, ['commit-tree', finalTree, '-p', headSha, '-m', 'qaap: handoff snapshot'], {
-            env: {
-                GIT_AUTHOR_NAME: 'Qaap', GIT_AUTHOR_EMAIL: 'qaap@localhost', GIT_AUTHOR_DATE: at,
-                GIT_COMMITTER_NAME: 'Qaap', GIT_COMMITTER_EMAIL: 'qaap@localhost', GIT_COMMITTER_DATE: at,
-            },
+        // Identity through `-c` (tenant git wrappers only forward a few environment variables); the dates through the
+        // environment where it reaches git (a fixed date makes an unchanged return snapshot equal to S).
+        const snapshotSha = (await gitOk(git, cwd, ['-c', 'user.name=Qaap', '-c', 'user.email=qaap@localhost', '-c', 'commit.gpgsign=false',
+            'commit-tree', finalTree, '-p', headSha, '-m', 'qaap: handoff snapshot'], {
+            env: { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
             input: EMPTY_TREE_INPUT,
         })).trim();
         assertSha(snapshotSha, 'snapshot commit');
@@ -343,13 +343,14 @@ export async function writeQaapHandoffBundle(git: QaapHandoffGit, cwd: string, r
     const bundle = result.stdoutBuffer;
     if (result.status !== 0 || !bundle) {
         if (/maxBuffer/i.test(result.stderr)) {
-            throw new QaapHandoffError('bundle_too_large', `The changes to move are larger than ${Math.floor(maxBytes / 1024 / 1024)} MB.`);
+            throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/largerThan', 'The changes to move are larger than {0} MB.',
+                String(Math.floor(maxBytes / 1024 / 1024))));
         }
-        throw new QaapHandoffError('snapshot_failed', `Could not create the bundle: ${result.stderr.trim().slice(0, 300)}`);
+        throw new QaapHandoffError('snapshot_failed', nls.localize('theia/qaap/handoff/bundleFailed', 'Could not create the bundle: {0}', result.stderr.trim().slice(0, 300)));
     }
     if (bundle.length > maxBytes) {
-        throw new QaapHandoffError('bundle_too_large',
-            `The changes to move are ${Math.ceil(bundle.length / 1024 / 1024)} MB; the limit is ${Math.floor(maxBytes / 1024 / 1024)} MB.`);
+        throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/overLimit', 'The changes to move are {0} MB; the limit is {1} MB.',
+            String(Math.ceil(bundle.length / 1024 / 1024)), String(Math.floor(maxBytes / 1024 / 1024))));
     }
     return bundle;
 }
@@ -365,18 +366,18 @@ export interface QaapParsedHandoffBundle {
 export function parseQaapHandoffBundle(bundle: Buffer): QaapParsedHandoffBundle {
     const headerEnd = bundle.indexOf('\n\n');
     if (headerEnd < 0 || headerEnd > 64 * 1024) {
-        throw new QaapHandoffError('bundle_invalid', 'Not a git bundle.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/notAGitBundle', 'Not a git bundle.'));
     }
     const lines = bundle.subarray(0, headerEnd).toString('utf8').split('\n');
     if (lines[0] !== '# v2 git bundle' && lines[0] !== '# v3 git bundle') {
-        throw new QaapHandoffError('bundle_invalid', 'Not a git bundle.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/notAGitBundle', 'Not a git bundle.'));
     }
     const prerequisites: string[] = [];
     const refs: Array<{ sha: string; name: string }> = [];
     for (const line of lines.slice(1)) {
         if (line.startsWith('@')) {
             if (line !== '@object-format=sha1' && line !== '@object-format=sha256') {
-                throw new QaapHandoffError('bundle_invalid', 'Unsupported bundle capability.');
+                throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/unsupportedBundleCapability', 'Unsupported bundle capability.'));
             }
             continue;
         }
@@ -387,7 +388,7 @@ export function parseQaapHandoffBundle(bundle: Buffer): QaapParsedHandoffBundle 
         }
         const ref = /^([0-9a-f]{40}(?:[0-9a-f]{24})?) (refs\/\S+)$/.exec(line);
         if (!ref) {
-            throw new QaapHandoffError('bundle_invalid', 'Malformed bundle header.');
+            throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/malformedBundleHeader', 'Malformed bundle header.'));
         }
         refs.push({ sha: ref[1], name: ref[2] });
     }
@@ -402,33 +403,33 @@ export function parseQaapHandoffBundle(bundle: Buffer): QaapParsedHandoffBundle 
 export async function importQaapHandoffBundle(git: QaapHandoffGit, cwd: string, bundle: Buffer, sourceRef: string, targetRef: string,
     expectedSha: string): Promise<void> {
     if (!targetRef.startsWith('refs/qaap/handoff/')) {
-        throw new QaapHandoffError('bad_request', 'Handoff bundles only write refs/qaap/handoff/*.');
+        throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/handoffBundlesOnlyWriteRefs', 'Handoff bundles only write refs/qaap/handoff/*.'));
     }
     if (bundle.length === 0) {
         // An empty bundle means the receiver already holds the snapshot (see writeQaapHandoffBundle).
         if (await gitTry(git, cwd, ['cat-file', '-e', `${expectedSha}^{commit}`]) === undefined) {
-            throw new QaapHandoffError('bundle_invalid', 'The bundle is empty but the snapshot is missing.');
+            throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theBundleIsEmptyBut', 'The bundle is empty but the snapshot is missing.'));
         }
         await gitOk(git, cwd, ['update-ref', targetRef, expectedSha]);
         return;
     }
     const parsed = parseQaapHandoffBundle(bundle);
     if (parsed.refs.length !== 1 || parsed.refs[0].name !== sourceRef || parsed.refs[0].sha !== expectedSha) {
-        throw new QaapHandoffError('bundle_invalid', 'The bundle does not carry the expected snapshot.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theBundleDoesNotCarry', 'The bundle does not carry the expected snapshot.'));
     }
     for (const prerequisite of parsed.prerequisites) {
         if (await gitTry(git, cwd, ['cat-file', '-e', `${prerequisite}^{commit}`]) === undefined) {
-            throw new QaapHandoffError('bundle_invalid', 'The bundle needs a commit this repository does not have.');
+            throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theBundleNeedsACommit', 'The bundle needs a commit this repository does not have.'));
         }
     }
     const indexed = await git(cwd, ['index-pack', '--stdin', '--fix-thin', '--strict'], {
         input: bundle.subarray(parsed.packOffset), timeoutMs: 300_000,
     });
     if (indexed.status !== 0) {
-        throw new QaapHandoffError('bundle_invalid', `The bundle could not be imported: ${indexed.stderr.trim().slice(0, 300)}`);
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/importFailed', 'The bundle could not be imported: {0}', indexed.stderr.trim().slice(0, 300)));
     }
     if ((await git(cwd, ['rev-list', '--quiet', '--objects', expectedSha, ...parsed.prerequisites.map(sha => `^${sha}`)], { timeoutMs: 300_000 })).status !== 0) {
-        throw new QaapHandoffError('bundle_invalid', 'The bundle is incomplete.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theBundleIsIncomplete', 'The bundle is incomplete.'));
     }
     await gitOk(git, cwd, ['update-ref', targetRef, expectedSha]);
 }
@@ -475,10 +476,10 @@ export function parseQaapHandoffManifest(raw: unknown): QaapHandoffManifest {
     const value = (raw ?? {}) as Partial<QaapHandoffManifest>;
     const strings = (list: unknown): string[] => Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string').slice(0, 10_000) : [];
     if (typeof value.repoIdentity !== 'string' || !/^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repoIdentity)) {
-        throw new QaapHandoffError('not_github_remote', 'Only repositories with a GitHub remote can move to the cloud.');
+        throw new QaapHandoffError('not_github_remote', nls.localize('theia/qaap/handoff/onlyRepositoriesWithAGithub', 'Only repositories with a GitHub remote can move to the cloud.'));
     }
     if (typeof value.baseRef !== 'string' || !/^[A-Za-z0-9._/-]{1,250}$/.test(value.baseRef) || value.baseRef.includes('..')) {
-        throw new QaapHandoffError('bundle_invalid', 'Invalid base branch.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/invalidBaseBranch', 'Invalid base branch.'));
     }
     return {
         repoIdentity: value.repoIdentity,
@@ -517,15 +518,15 @@ export async function applyQaapHandoffSnapshotIntoWorktree(input: QaapApplyHando
     if (await gitTry(git, repoRoot, ['cat-file', '-e', `${manifest.baseSha}^{commit}`]) === undefined) {
         await input.ensureBase(manifest);
         if (await gitTry(git, repoRoot, ['cat-file', '-e', `${manifest.baseSha}^{commit}`]) === undefined) {
-            throw new QaapHandoffError('no_remote_base', 'The base commit is not on the GitHub remote; push the branch first.');
+            throw new QaapHandoffError('no_remote_base', nls.localize('theia/qaap/handoff/theBaseCommitIsNot', 'The base commit is not on the GitHub remote; push the branch first.'));
         }
     }
     await importQaapHandoffBundle(git, repoRoot, input.bundle, qaapHandoffRef(input.conversationId, 'out'), inRef, manifest.snapshotSha);
     if (await gitTry(git, repoRoot, ['rev-parse', '--verify', `${manifest.snapshotSha}^1`]) !== manifest.headSha) {
-        throw new QaapHandoffError('bundle_invalid', 'The snapshot is not a child of the manifest head.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theSnapshotIsNotA', 'The snapshot is not a child of the manifest head.'));
     }
     if ((await git(repoRoot, ['merge-base', '--is-ancestor', manifest.baseSha, manifest.headSha])).status !== 0) {
-        throw new QaapHandoffError('bundle_invalid', 'The manifest base is not an ancestor of its head.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theManifestBaseIsNot', 'The manifest base is not an ancestor of its head.'));
     }
     const worktree = await input.createWorktree(manifest.headSha);
     await materializeSnapshot(git, worktree.worktreePath, manifest.snapshotSha);
@@ -547,7 +548,7 @@ export async function createQaapReturnBundle(git: QaapHandoffGit, worktree: stri
     options: QaapHandoffSnapshotOptions & { readonly maxBundleBytes?: number } = {}): Promise<{ readonly manifest: QaapHandoffReturnManifest; readonly bundle: Buffer }> {
     assertSha(haveSha, 'snapshot commit');
     if (await gitTry(git, worktree, ['cat-file', '-e', `${haveSha}^{commit}`]) === undefined) {
-        throw new QaapHandoffError('bundle_invalid', 'The cloud does not have the snapshot the desktop holds.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theCloudDoesNotHave', 'The cloud does not have the snapshot the desktop holds.'));
     }
     const returnRef = qaapHandoffRef(conversationId, 'return');
     const snapshot = await createQaapHandoffSnapshotCommit(git, worktree, options);
@@ -612,7 +613,7 @@ export async function applyQaapReturnBundleLocally(input: QaapApplyReturnBundleI
     await importQaapHandoffBundle(git, repoRoot, input.bundle, returnRef, returnRef, returnManifest.snapshotSha);
     const cloudHead = returnManifest.headSha;
     if (await gitTry(git, repoRoot, ['rev-parse', '--verify', `${returnManifest.snapshotSha}^1`]) !== cloudHead) {
-        throw new QaapHandoffError('bundle_invalid', 'The return snapshot is not a child of the cloud head.');
+        throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theReturnSnapshotIsNot', 'The return snapshot is not a child of the cloud head.'));
     }
     const localHead = await gitTry(git, repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
     const descendant = cloudHead === input.movedHeadSha
