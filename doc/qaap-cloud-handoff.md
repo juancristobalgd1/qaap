@@ -1,8 +1,9 @@
 # Desktop ↔ cloud handoff
 
 Goal of the feature: move a conversation from the Qaap desktop app to Qaaq cloud (`https://qaaq.dev`) and back.
-This document covers **step 1: linking the desktop app to the user's Qaaq account**. Later steps build on it (see
-[Next steps](#next-steps)).
+This document covers **step 1: linking the desktop app to the user's Qaaq account**, and **steps 2–3: moving a
+conversation and its working tree** ([Moving a conversation](#moving-a-conversation-steps-23)). The UI comes in step 4
+(see [Next steps](#next-steps)).
 
 Everything is behind the flag `QAAP_CLOUD_HANDOFF=1`, off by default on both sides.
 
@@ -163,11 +164,145 @@ hosted mode), which must match `QAAP_CLOUD_URL` on the desktop.
    "Linked as @login · <computer>". `GET /qaap/api/handoff/devices` in the browser lists it; deleting it there makes
    the desktop show "unlinked" on its next status check.
 
+## Moving a conversation (steps 2–3)
+
+MVP scope: a **manual** move, only at a **turn boundary** (no turn running), for repositories whose branch has a
+**GitHub remote**. The unit of a handoff is:
+
+1. a git snapshot of the working tree (`packages/qaap-shared-core/src/node/qaap-handoff-snapshot.ts`);
+2. the conversation document under the **same id** (messages, queued messages, compaction summary, title, agent and
+   model, composer settings); machine-local fields (task ids, run flags, checkpoints, worktrees, PR watches) stay behind;
+3. a **lease** `handoff: { state: 'local' | 'moving' | 'cloud' | 'returning', epoch, baseSha, uploadedSha, lastSyncAt }`
+   on the conversation: only the side named by `state` starts turns (`assertQaapConversationWritableHere` in
+   `postUserMessage` and `retry`; the other side answers `handoff_elsewhere`). Every move bumps the epoch, and a
+   request carrying an older epoch is refused (`stale_epoch`). Messages get `executionLocation: 'local' | 'cloud'`
+   once they travel. Both fields are optional; conversations that never moved are unchanged.
+
+### Snapshot and bundle (step 2)
+
+- **S** = a commit whose parent is HEAD and whose tree is the working tree (tracked and untracked, `.gitignore`
+  honoured), built through throwaway indexes (`snapshotWorktreeTree`); the real index is never touched. The
+  snapshot is kept under `refs/qaap/handoff/<id>/out`.
+- **Deny-list** (changed paths put back to their HEAD version, or dropped when HEAD lacks them): `.env*`, `*.pem`,
+  `*.key`, `*.p12`, `id_*`, `.npmrc`, `.netrc`, `credentials*`, `.aws/**`, `.qaap-attachments/**` → `manifest.excluded`.
+  A tracked `.env.example` edited locally travels at its committed version.
+- **Caps**: a changed file above **5 MB** is left out (`manifest.skipped`); a bundle above **100 MB** is refused
+  (`bundle_too_large`).
+- **P** = the newest ancestor of HEAD on the remote: `merge-base HEAD @{upstream}`, else the remote's default branch
+  (`origin/HEAD`, `main`, `master`). None → `no_remote_base`; a remote that is not `github.com` → `not_github_remote`.
+- **Bundle** = `git bundle create - S --not P` (only unpushed commits plus the snapshot), written to **stdout**. The
+  receiver checks the header (exactly one ref, the expected snapshot, every prerequisite present) and feeds the pack to
+  `git index-pack --stdin --fix-thin --strict` (objects checked like `transfer.fsckObjects`, no hooks), then writes only
+  `refs/qaap/handoff/<id>/{in,return}`. No bundle file is ever written: a tenant backend is root without
+  `CAP_DAC_OVERRIDE` and cannot write into a git directory that belongs to the tenant uid. Works with git 2.39 (no
+  `merge-tree --merge-base`).
+- **Apply** (cloud): fetch P from the remote when missing (hosted: `fetchHostedTaskBase`), create a task worktree of the
+  project at the manifest's HEAD (`QaapConversationWorktreeService.create`, branch renamed to `qaap/handoff/<id>`), then
+  `read-tree -u --reset S^{tree}` + `reset`: the changes are uncommitted, as on the desktop.
+- **Return**: snapshot **C** of the cloud worktree, bundle `C --not S` (empty when nothing changed). Locally, the **fast
+  path** applies when HEAD is still S's parent, the filtered working tree still equals S's tree and the cloud HEAD
+  descends from ours: a two-tree `read-tree -m -u S C` switches only the changed paths (git refuses up front rather than
+  lose a local edit), the branch fast-forwards to the cloud's commits, and C's changes stay uncommitted. Otherwise the
+  local tree is **not touched**: C is materialized in a new local task worktree (`qaap/handoff/<id>`), the conversation
+  moves to it with `parallelBaseCwd` = the project (one sidebar card), and the result is `conflict`, so the existing
+  worktree review / merge flow applies.
+
+### Framing
+
+Import requests and export answers use `Content-Type: application/x-qaap-handoff`:
+
+```
+"QHO1" | uint32 BE header length | UTF-8 JSON header | raw git bundle (to the end, may be empty)
+```
+
+Header ≤ 16 MB, bundle ≤ 100 MB; bodies are read with a hard cap (`readQaapHandoffBody`, refused early on a larger
+`Content-Length`), never with `json()`.
+
+### Endpoints
+
+Transfer routes (`QAAP_HANDOFF_TRANSFER_ROUTES`, added to `QAAP_HANDOFF_LINK_TOKEN_ROUTES`: a link token reaches exactly
+these, `whoami` and unlink):
+
+| Method | Path | Body → answer |
+|---|---|---|
+| POST | `/qaap/api/handoff/conversations/import` | framed `{ clientRequestId, epoch, manifest, conversation, localPath?, start? }` + bundle → 201 `{ conversationId, lease, cloudPath, started? }` (200 + `replayed` for the same `clientRequestId`) |
+| POST | `/qaap/api/handoff/conversations/:id/export` | `{ clientRequestId, epoch, haveSha, force? }` → framed `{ lease, returnManifest, delta, replayed? }` + return bundle |
+| GET | `/qaap/api/handoff/conversations/:id/lease` | → `{ conversationId, state, epoch, baseSha?, busy, heartbeatAt? }` |
+| POST | `/qaap/api/handoff/conversations/:id/heartbeat` | `{ epoch }` → lease, or 409 `stale_epoch` |
+
+Errors are `{ error, message }` with `error` one of `bad_request` (400), `not_linked` (401), `not_found` (404, also
+someone else's conversation), `stale_epoch` / `busy` / `already_in_cloud` / `cloud_sign_in_required` (409),
+`bundle_too_large` (413), `bundle_invalid` / `no_remote_base` / `not_github_remote` / `repository_unavailable` (422),
+`cloud_unreachable` (502). Import and export are limited to 10/min per login.
+
+- **Import** (tenant): idempotent by `clientRequestId`; refused while the cloud holds the lease (`already_in_cloud`) or
+  with an epoch not newer than the cloud's (`stale_epoch`). Clones the repository when missing
+  (`QaapMissingCloneRecovery`), applies the snapshot, stores the conversation (same id, `cwd` = the handoff worktree,
+  `parallelBaseCwd` = the project, owner = the caller) with a `contextPreamble` telling the agent that earlier turns ran
+  on the user's computer at `<path>` and the repository is now at `<cloud path>`, the lease `{ state: 'cloud', epoch }`
+  and a notice row "Moved to cloud · n files · size · k excluded". `start: { message }` starts a turn right away.
+- **Export** (tenant): only at a turn boundary (409 `busy`), unless `force: true`, which cancels the turn and waits up to
+  30 s. Answers the return bundle and the **delta** (messages after the imported ones, marked `executionLocation:
+  'cloud'`, plus title, agent, model, queue, compaction) and hands the lease back (`state: 'local'`, epoch + 1). The
+  cloud copy becomes read-only. A lost answer is fetched again with the same `clientRequestId` (rebuilt from
+  `refs/qaap/handoff/<id>/return`). The worktree and refs are kept (no automatic cleanup yet, see below).
+
+### How the control plane forwards
+
+The transfer paths are control-plane paths (`isControlPlanePath`), so the generic tenant proxy never forwards them.
+`QaapHandoffConversationEndpoint` on the control plane (per-tenant backends on):
+
+1. resolves the `Authorization: Bearer qaap_lnk_…` token (`resolveHandoffLinkToken`, exact route allowlist) → login;
+   nothing else (cookies, `qaap_pat_`) is accepted;
+2. picks the login's newest GitHub session (`listSessionsForLogin`); none → 409 `cloud_sign_in_required` (no tenant
+   assertion can be minted without a GitHub token);
+3. ensures **that login's** tenant backend (the tenant is chosen by the token only, never by the request) and streams the
+   request to it with a fresh `createQaapTenantBackendAssertion`; the link token, cookies and every other header are
+   dropped; only `content-type`, `content-length`, `retry-after` come back (no `Set-Cookie`). Bodies are capped both
+   ways; the transfer times out after 10 minutes.
+
+In a tenant backend only the control plane's assertion authenticates (a link token is never honoured there); a shared
+hosted backend (no per-tenant split) accepts the link token directly. The tenant receives `QAAP_CLOUD_HANDOFF=1` from
+the orchestrator (`tenantBackendCloudHandoffEnv`). The step 1 link endpoint no longer 404s the conversation paths in a
+tenant.
+
+### Desktop side
+
+- **Token**: still only in Electron main. The desktop backend asks main to send each transfer
+  (`QaapCloudLinkMainService.sendTransfer`): over the forked backend's IPC channel (`QaapCloudHandoffMainBridge`, which
+  observes upstream's `fork` of the backend main to keep the child) or, with `--no-cluster`, a global function. Main
+  only sends `QAAP_HANDOFF_TRANSFER_ROUTES` to the cloud the token was issued by, with `redirect: 'error'`. Bodies
+  cross through files in a private exchange directory (`<tmp>/qaap-cloud-handoff-<uid>`, 0700, owner-checked; only
+  `<uuid>.req|res` directly inside it), deleted after each request. Page JavaScript reaches neither.
+- `QaapCloudHandoffDesktopClient` (desktop backend):
+  - `moveToCloud(id, { start? })`: refuses mid-turn (`busy`) or when already moved; marks the conversation `moving`
+    (epoch + 1), snapshots `conv.cwd`, uploads, then marks it `cloud` with `baseSha` = S and `headSha` = S's parent. Any
+    failure restores the previous lease. A lost answer is reconciled: a later `already_in_cloud` adopts the cloud's lease
+    when its snapshot exists locally, and a `moving` lease left by a crash is retried with the same epoch and request
+    id (the cloud replays the import if it landed). Known gap: between a failed retry and the next move, both copies
+    accept turns (split brain until the next move adopts the cloud lease).
+  - `bringBack(id, { force? })`: marks it `returning` with an export request id (kept on transport failures, so a retry
+    replays the export), applies the return bundle (fast path or conflict worktree), merges the delta by message id
+    (`mergeQaapHandoffDelta`) and marks it `local` with the cloud's new epoch.
+- Desktop routes for the frontend (desktop runtime + flag only, 404 elsewhere; posts must be JSON):
+  `POST /qaap/api/cloud-handoff/conversations/:id/move-to-cloud` (`{ start?: { message } }`),
+  `POST …/:id/bring-back` (`{ force?: boolean }`), `GET …/:id/lease`.
+
+### Not handled yet
+
+- Moving **mid-turn** (only at turn boundaries; `force` on export cancels the cloud turn).
+- **Lid-close mirroring** (automatic handoff when the laptop sleeps) and heartbeat-driven lease expiry: the heartbeat
+  only confirms the epoch today.
+- **Non-GitHub** repositories and branches with nothing on the remote (`no_remote_base`: push first).
+- Submodules, LFS objects and files above 5 MB do not travel (reported, not uploaded).
+- **Cleanup**: returned handoff worktrees and `refs/qaap/handoff/*` are kept indefinitely (meant: 7 days,
+  `QAAP_HANDOFF_RETENTION_MS`); a sweeper is still to write.
+- Edits the cloud makes to messages that were imported (only appended messages travel back).
+- The UI (step 4).
+
 ## Next steps
 
-Later steps reuse this link (token + `whoami`) and add their own routes to the link-token allowlist:
-
-1. Conversation snapshot / bundle format (transcript, agent session, workspace diff).
-2. Import/export endpoints with a lease, so one side owns a conversation at a time.
-3. "Move to cloud" / "Bring back" UI in the Work Hub.
+1. ~~Conversation snapshot / bundle format~~ (step 2, above).
+2. ~~Import/export endpoints with a lease~~ (step 3, above).
+3. "Move to cloud" / "Bring back" UI in the Work Hub (step 4), on the desktop routes above.
 4. Lid-close mirroring (hand the running conversation to the cloud when the laptop sleeps).
