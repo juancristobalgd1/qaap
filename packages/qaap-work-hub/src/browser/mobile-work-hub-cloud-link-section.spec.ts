@@ -1,0 +1,261 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+
+// Modules below may touch the DOM while loading; it is removed again after the imports.
+const disableImportJSDOM = enableJSDOM();
+
+import { expect } from 'chai';
+import type {
+    QaapCloudLinkPending,
+    QaapCloudLinkPollResult,
+    QaapCloudLinkStatus,
+    QaapCloudLinkUnlinkResult,
+} from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkScheduler } from './mobile-work-hub-cloud-link-section';
+
+disableImportJSDOM();
+
+const PENDING: QaapCloudLinkPending = {
+    userCode: 'BCDF-GHJK',
+    verificationUri: 'https://qaaq.dev/qaap/handoff/link',
+    verificationUriComplete: 'https://qaaq.dev/qaap/handoff/link?code=BCDF-GHJK',
+    expiresIn: 600,
+    interval: 5,
+};
+
+const flush = async (): Promise<void> => {
+    for (let round = 0; round < 5; round++) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+};
+
+/** Timers that only fire when the test says so. */
+class ManualScheduler implements MobileWorkHubCloudLinkScheduler {
+    readonly timers = new Map<number, { callback: () => void; ms: number }>();
+    protected next = 1;
+    setTimeout(callback: () => void, ms: number): unknown {
+        const handle = this.next++;
+        this.timers.set(handle, { callback, ms });
+        return handle;
+    }
+    clearTimeout(handle: unknown): void {
+        this.timers.delete(handle as number);
+    }
+    /** Fires every pending timer once; returns their delays. */
+    fire(): number[] {
+        const due = [...this.timers.entries()];
+        this.timers.clear();
+        due.forEach(([, timer]) => timer.callback());
+        return due.map(([, timer]) => timer.ms);
+    }
+}
+
+describe('MobileWorkHubCloudLinkSection', () => {
+
+    useSuiteJSDOM();
+
+    interface Harness {
+        section: MobileWorkHubCloudLinkSection;
+        scheduler: ManualScheduler;
+        calls: string[];
+        state: {
+            status: QaapCloudLinkStatus;
+            polls: QaapCloudLinkPollResult[];
+            startError?: Error;
+            unlink: QaapCloudLinkUnlinkResult;
+        };
+    }
+
+    const createHarness = (status: Partial<QaapCloudLinkStatus> = {}): Harness => {
+        const calls: string[] = [];
+        const scheduler = new ManualScheduler();
+        const state: Harness['state'] = {
+            status: { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status },
+            polls: [],
+            unlink: { revokedRemotely: true },
+        };
+        const section = new MobileWorkHubCloudLinkSection({
+            scheduler,
+            service: {
+                async getStatus(): Promise<QaapCloudLinkStatus> {
+                    calls.push('status');
+                    return state.status;
+                },
+                async startLink(): Promise<QaapCloudLinkPending> {
+                    calls.push('start');
+                    if (state.startError) {
+                        throw state.startError;
+                    }
+                    return PENDING;
+                },
+                async openVerificationPage(): Promise<void> {
+                    calls.push('open');
+                },
+                async pollLink(): Promise<QaapCloudLinkPollResult> {
+                    calls.push('poll');
+                    return state.polls.shift() ?? { state: 'pending', interval: 5 };
+                },
+                async cancelLink(): Promise<void> {
+                    calls.push('cancel');
+                },
+                async unlink(): Promise<QaapCloudLinkUnlinkResult> {
+                    calls.push('unlink');
+                    return state.unlink;
+                },
+            },
+        });
+        document.body.append(section.node);
+        return { section, scheduler, calls, state };
+    };
+
+    const click = (harness: Harness, selector: string): void => {
+        const button = harness.section.node.querySelector<HTMLButtonElement>(selector);
+        expect(button, selector).to.not.equal(null);
+        button!.click();
+    };
+
+    it('stays hidden while the desktop flag is off', async () => {
+        const harness = createHarness({ enabled: false });
+        await harness.section.show();
+        expect(harness.section.currentState.kind).to.equal('hidden');
+        expect(harness.section.node.hidden).to.equal(true);
+    });
+
+    it('goes not linked → pending with the code → linked', async () => {
+        const harness = createHarness();
+        await harness.section.show();
+        expect(harness.section.currentState.kind).to.equal('not-linked');
+        expect(harness.section.node.hidden).to.equal(false);
+        expect(harness.section.node.textContent).to.contain('Link to qaaq.dev');
+
+        click(harness, '.qaap-cloud-link-start');
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('pending');
+        expect(harness.section.node.querySelector('.qaap-cloud-link-code')?.textContent).to.equal('BCDF-GHJK');
+        expect(harness.section.node.querySelector('.codicon-loading')).to.not.equal(null);
+        // Polls at the server's interval.
+        expect([...harness.scheduler.timers.values()].map(timer => timer.ms)).to.deep.equal([5000]);
+
+        harness.state.polls.push({ state: 'pending', interval: 10 });
+        harness.scheduler.fire();
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('pending');
+        expect([...harness.scheduler.timers.values()].map(timer => timer.ms)).to.deep.equal([10_000]);
+
+        click(harness, '.qaap-cloud-link-open');
+        await flush();
+        expect(harness.calls).to.include('open');
+
+        harness.state.polls.push({ state: 'linked', account: { login: 'alice', deviceName: 'Laptop' } });
+        harness.scheduler.fire();
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('linked');
+        expect(harness.section.node.textContent).to.contain('Linked as @alice · Laptop');
+        expect(harness.scheduler.timers.size).to.equal(0);
+        expect(harness.calls.filter(call => call === 'poll')).to.have.length(2);
+    });
+
+    it('offers to try again when the code expires or is denied, and starts a fresh flow', async () => {
+        const harness = createHarness();
+        await harness.section.show();
+        click(harness, '.qaap-cloud-link-start');
+        await flush();
+        harness.state.polls.push({ state: 'expired' });
+        harness.scheduler.fire();
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('expired');
+        expect(harness.section.node.textContent).to.contain('expired');
+
+        click(harness, '.qaap-cloud-link-retry');
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('pending');
+        expect(harness.calls.filter(call => call === 'start')).to.have.length(2);
+
+        harness.state.polls.push({ state: 'denied' });
+        harness.scheduler.fire();
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('denied');
+        expect(harness.section.node.querySelector('.qaap-cloud-link-retry')).to.not.equal(null);
+    });
+
+    it('keeps polling through a transient error', async () => {
+        const harness = createHarness();
+        await harness.section.show();
+        click(harness, '.qaap-cloud-link-start');
+        await flush();
+        harness.state.polls.push({ state: 'error' });
+        harness.scheduler.fire();
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('pending');
+        expect(harness.scheduler.timers.size).to.equal(1);
+    });
+
+    it('cancels a pending flow and stops polling', async () => {
+        const harness = createHarness();
+        await harness.section.show();
+        click(harness, '.qaap-cloud-link-start');
+        await flush();
+        click(harness, '.qaap-cloud-link-cancel');
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('not-linked');
+        expect(harness.scheduler.timers.size).to.equal(0);
+        expect(harness.calls).to.include('cancel');
+    });
+
+    it('shows the storage problem instead of a link button when safeStorage is unavailable', async () => {
+        const harness = createHarness({ storageAvailable: false });
+        await harness.section.show();
+        expect(harness.section.currentState.kind).to.equal('storage-unavailable');
+        expect(harness.section.node.querySelector('.qaap-cloud-link-start')).to.equal(null);
+
+        const other = createHarness();
+        other.state.startError = new Error('storage-unavailable');
+        await other.section.show();
+        click(other, '.qaap-cloud-link-start');
+        await flush();
+        expect(other.section.currentState.kind).to.equal('storage-unavailable');
+    });
+
+    it('reports a start failure with a retry', async () => {
+        const harness = createHarness();
+        harness.state.startError = new Error('offline');
+        await harness.section.show();
+        click(harness, '.qaap-cloud-link-start');
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('error');
+        expect(harness.section.node.querySelector('.qaap-cloud-link-retry')).to.not.equal(null);
+    });
+
+    it('unlinks, and says so when the cloud could not be told', async () => {
+        const harness = createHarness({ linked: { login: 'alice', deviceName: 'Laptop' } });
+        await harness.section.show();
+        expect(harness.section.currentState.kind).to.equal('linked');
+        harness.state.unlink = { revokedRemotely: false };
+        click(harness, '.qaap-cloud-link-unlink');
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('not-linked');
+        expect(harness.section.node.textContent).to.contain('qaaq.dev could not be reached');
+    });
+
+    it('tells the user when the link was revoked on qaaq.dev', async () => {
+        const harness = createHarness({ revokedRemotely: true });
+        await harness.section.show();
+        expect(harness.section.node.textContent).to.contain('unlinked from your account on qaaq.dev');
+    });
+
+    it('cancels the pending flow when disposed', async () => {
+        const harness = createHarness();
+        await harness.section.show();
+        click(harness, '.qaap-cloud-link-start');
+        await flush();
+        harness.section.dispose();
+        await flush();
+        expect(harness.scheduler.timers.size).to.equal(0);
+        expect(harness.calls).to.include('cancel');
+    });
+});

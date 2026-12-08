@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { app } from 'electron';
+import * as os from 'os';
+import * as path from 'path';
+import { app, safeStorage, shell } from 'electron';
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { RpcConnectionHandler } from '@theia/core/lib/common/messaging/proxy-factory';
 import { ElectronMainApplication, ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
@@ -12,6 +14,8 @@ import {
     QAAP_NATIVE_BROWSER_SERVICE_PATH,
     type QaapNativeBrowserClient,
 } from '@theia/qaap-adapters/lib/common/qaap-native-browser-protocol';
+import { QAAP_CLOUD_LINK_SERVICE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapCloudLinkEnvironment, QaapCloudLinkMainService } from './qaap-cloud-link-main-service';
 import { QaapElectronMainApplication } from './qaap-electron-main-application';
 import { QaapDesktopUpdater } from './qaap-desktop-updater';
 import { QaapNativeBrowserMainService } from './qaap-native-browser-main-service';
@@ -33,5 +37,18 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
             service.setClient(client);
             return service;
         })
+    ).inSingletonScope();
+    // Desktop ↔ cloud handoff, step 1: the link to the user's Qaaq cloud account (QAAP_CLOUD_HANDOFF). The token
+    // never leaves this process: the renderer only drives the flow and reads the status.
+    bind(QaapCloudLinkEnvironment).toDynamicValue((): QaapCloudLinkEnvironment => ({
+        env: process.env,
+        safeStorage,
+        tokenFilePath: path.join(app.getPath('userData'), 'qaap-cloud-link.bin'),
+        hostName: () => os.hostname(),
+        openExternal: url => shell.openExternal(url),
+    })).inSingletonScope();
+    bind(QaapCloudLinkMainService).toSelf().inSingletonScope();
+    bind(ElectronConnectionHandler).toDynamicValue(context =>
+        new RpcConnectionHandler(QAAP_CLOUD_LINK_SERVICE_PATH, () => context.container.get(QaapCloudLinkMainService))
     ).inSingletonScope();
 });

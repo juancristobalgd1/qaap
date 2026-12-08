@@ -1,0 +1,227 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { inject, injectable } from '@theia/core/shared/inversify';
+import {
+    isQaapCloudHandoffEnabled,
+    resolveQaapCloudUrl,
+    sanitizeQaapHandoffDeviceName,
+    type QaapCloudLinkPending,
+    type QaapCloudLinkPollResult,
+    type QaapCloudLinkService,
+    type QaapCloudLinkStatus,
+    type QaapCloudLinkUnlinkResult,
+} from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapCloudHandoffClient, type QaapCloudHandoffFetch } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-client';
+import { QaapCloudLinkTokenVault, type QaapSafeStorageLike } from './qaap-cloud-link-token-vault';
+
+/** What the service needs from Electron and the OS, bound in the electron-main module and faked in tests. */
+export const QaapCloudLinkEnvironment = Symbol('QaapCloudLinkEnvironment');
+export interface QaapCloudLinkEnvironment {
+    readonly env: NodeJS.ProcessEnv;
+    readonly safeStorage: QaapSafeStorageLike;
+    /** Where the encrypted token file lives (under the app's userData directory). */
+    readonly tokenFilePath: string;
+    /** This computer's name as the user knows it, shown on the approval page and in the device list. */
+    readonly hostName: () => string;
+    readonly openExternal: (url: string) => Promise<void>;
+    readonly fetch?: QaapCloudHandoffFetch;
+    readonly now?: () => number;
+}
+
+interface PendingLink {
+    readonly deviceCode: string;
+    readonly info: QaapCloudLinkPending;
+    readonly expiresAt: number;
+    interval: number;
+    nextPollAt: number;
+}
+
+/**
+ * Electron main side of linking the desktop app to a Qaaq cloud account (`doc/qaap-cloud-handoff.md`). It is the only
+ * place that talks to the cloud's link endpoints and the only holder of the link token: the renderer gets the status,
+ * the user code and the verification page, never the device code nor the token. The token is kept encrypted with
+ * `safeStorage` ({@link QaapCloudLinkTokenVault}); without it the flow does not even start.
+ */
+@injectable()
+export class QaapCloudLinkMainService implements QaapCloudLinkService {
+
+    @inject(QaapCloudLinkEnvironment)
+    protected readonly environment: QaapCloudLinkEnvironment;
+
+    protected pending: PendingLink | undefined;
+    protected vaultInstance: QaapCloudLinkTokenVault | undefined;
+
+    async getStatus(): Promise<QaapCloudLinkStatus> {
+        const cloudUrl = this.cloudUrl();
+        const enabled = this.isEnabled();
+        const storageAvailable = this.vault().isAvailable();
+        if (!enabled) {
+            return { enabled, storageAvailable, cloudUrl };
+        }
+        const stored = this.vault().read();
+        if (!stored || stored.cloudUrl !== cloudUrl) {
+            return { enabled, storageAvailable, cloudUrl };
+        }
+        try {
+            const account = await this.client().whoami(stored.token);
+            if (!account) {
+                // Revoked on qaaq.dev (or the account is gone): the local copy is useless.
+                this.vault().clear();
+                return { enabled, storageAvailable, cloudUrl, revokedRemotely: true };
+            }
+            return { enabled, storageAvailable, cloudUrl, linked: { login: account.login, deviceName: account.deviceName || stored.deviceName } };
+        } catch {
+            // Offline: still linked as far as this machine knows.
+            return { enabled, storageAvailable, cloudUrl, linked: { login: stored.login, deviceName: stored.deviceName } };
+        }
+    }
+
+    async startLink(): Promise<QaapCloudLinkPending> {
+        if (!this.isEnabled()) {
+            throw new Error('Linking to Qaaq cloud is not enabled.');
+        }
+        if (!this.vault().isAvailable()) {
+            throw new Error('storage-unavailable');
+        }
+        const started = await this.client().start(this.deviceName());
+        const cloudUrl = this.cloudUrl();
+        if (!this.isCloudPage(started.verificationUri, cloudUrl) || !this.isCloudPage(started.verificationUriComplete, cloudUrl)) {
+            throw new Error('Qaaq cloud answered with a verification page on another site.');
+        }
+        const now = this.now();
+        const interval = Math.max(1, Math.min(60, Math.floor(started.interval) || 5));
+        const info: QaapCloudLinkPending = {
+            userCode: started.userCode,
+            verificationUri: started.verificationUri,
+            verificationUriComplete: started.verificationUriComplete,
+            expiresIn: started.expiresIn,
+            interval,
+        };
+        this.pending = { deviceCode: started.deviceCode, info, expiresAt: now + started.expiresIn * 1000, interval, nextPollAt: now + interval * 1000 };
+        await this.openVerificationPage();
+        return info;
+    }
+
+    async openVerificationPage(): Promise<void> {
+        if (this.pending) {
+            await this.environment.openExternal(this.pending.info.verificationUriComplete).catch(() => undefined);
+        }
+    }
+
+    async pollLink(): Promise<QaapCloudLinkPollResult> {
+        const pending = this.pending;
+        if (!pending) {
+            return { state: 'expired' };
+        }
+        const now = this.now();
+        if (now >= pending.expiresAt) {
+            this.pending = undefined;
+            return { state: 'expired' };
+        }
+        if (now < pending.nextPollAt) {
+            // Never faster than the server allows, whatever the renderer's pace.
+            return { state: 'pending', interval: pending.interval };
+        }
+        pending.nextPollAt = now + pending.interval * 1000;
+        let outcome;
+        try {
+            outcome = await this.client().pollToken(pending.deviceCode);
+        } catch (error) {
+            return { state: 'error', message: error instanceof Error ? error.message : undefined };
+        }
+        if (this.pending !== pending) {
+            // Cancelled or restarted while the request was in flight.
+            return { state: 'expired' };
+        }
+        if (outcome.kind === 'error') {
+            switch (outcome.error) {
+                case 'authorization_pending':
+                    return { state: 'pending', interval: pending.interval };
+                case 'slow_down':
+                    pending.interval += 5;
+                    pending.nextPollAt = now + pending.interval * 1000;
+                    return { state: 'pending', interval: pending.interval };
+                case 'access_denied':
+                    this.pending = undefined;
+                    return { state: 'denied' };
+                case 'expired_token':
+                default:
+                    this.pending = undefined;
+                    return { state: 'expired' };
+            }
+        }
+        this.pending = undefined;
+        const { token } = outcome;
+        const deviceName = token.deviceName || this.deviceName();
+        const stored = this.vault().store({ token: token.accessToken, login: token.login, deviceName, cloudUrl: this.cloudUrl(), linkedAt: now });
+        if (stored === 'unavailable') {
+            await this.client().revoke(token.accessToken).catch(() => undefined);
+            return { state: 'storage-unavailable' };
+        }
+        return { state: 'linked', account: { login: token.login, deviceName } };
+    }
+
+    async cancelLink(): Promise<void> {
+        this.pending = undefined;
+    }
+
+    async unlink(): Promise<QaapCloudLinkUnlinkResult> {
+        const stored = this.vault().read();
+        this.vault().clear();
+        if (!stored) {
+            return { revokedRemotely: true };
+        }
+        if (stored.cloudUrl !== this.cloudUrl()) {
+            return { revokedRemotely: false };
+        }
+        try {
+            await new QaapCloudHandoffClient(stored.cloudUrl, this.environment.fetch).revoke(stored.token);
+            return { revokedRemotely: true };
+        } catch {
+            return { revokedRemotely: false };
+        }
+    }
+
+    protected isEnabled(): boolean {
+        return isQaapCloudHandoffEnabled(this.environment.env);
+    }
+
+    protected cloudUrl(): string {
+        return resolveQaapCloudUrl(this.environment.env);
+    }
+
+    protected client(): QaapCloudHandoffClient {
+        return new QaapCloudHandoffClient(this.cloudUrl(), this.environment.fetch);
+    }
+
+    protected vault(): QaapCloudLinkTokenVault {
+        return this.vaultInstance ??= new QaapCloudLinkTokenVault(this.environment.safeStorage, this.environment.tokenFilePath);
+    }
+
+    /** `Juans-MacBook-Pro.local` → `Juans-MacBook-Pro`. */
+    protected deviceName(): string {
+        let host = '';
+        try {
+            host = this.environment.hostName().replace(/\.local$/i, '');
+        } catch {
+            host = '';
+        }
+        return sanitizeQaapHandoffDeviceName(host);
+    }
+
+    /** Only a page of the configured cloud is ever opened in the system browser. */
+    protected isCloudPage(url: string, cloudUrl: string): boolean {
+        try {
+            return new URL(url).origin === cloudUrl;
+        } catch {
+            return false;
+        }
+    }
+
+    protected now(): number {
+        return this.environment.now?.() ?? Date.now();
+    }
+}

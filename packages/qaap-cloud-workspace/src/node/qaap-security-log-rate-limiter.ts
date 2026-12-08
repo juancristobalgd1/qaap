@@ -63,6 +63,14 @@ export class QaapSecurityLogRateLimiter {
     protected trustedProxies: net.BlockList | undefined;
 
     /**
+     * The client address as {@link clientAddress} resolves it, for keying per-client rate limits (the desktop link
+     * start endpoint). A spoofed `X-Forwarded-For` from an untrusted peer is ignored, so it cannot pick its own bucket.
+     */
+    clientKey(request: http.IncomingMessage): string {
+        return this.clientAddress(request);
+    }
+
+    /**
      * The client address used ONLY to key log sampling and fill the logged `client` field; it never
      * feeds an authorization decision (the callers decide before calling `admit`). When the peer is
      * a trusted proxy (`QAAP_TRUSTED_PROXY_CIDRS`), the right-most `X-Forwarded-For` hop that is not

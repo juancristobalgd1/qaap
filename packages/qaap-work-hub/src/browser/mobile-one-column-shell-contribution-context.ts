@@ -98,6 +98,7 @@ export type MobileOneColumnShellContributionContextMember =
     | 'markLayoutRecoveryAttempted'
     | 'markdownPreviewHandler'
     | 'mcpFrontendService'
+    | 'cloudLinkService'
     | 'messageService'
     | 'miniBrowserOpenHandler'
     | 'mobileActive'

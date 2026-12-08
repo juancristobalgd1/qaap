@@ -392,3 +392,71 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+
+/* Settings → Profile → Qaaq cloud account (MobileWorkHubCloudLinkSection, desktop only). */
+.qaap-cloud-link-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-cloud-link-text {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.45;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-cloud-link-account {
+  color: var(--theia-foreground);
+  font-weight: 600;
+}
+
+.qaap-cloud-link-notice {
+  color: var(--theia-foreground);
+}
+
+.qaap-cloud-link-error {
+  color: var(--theia-errorForeground);
+}
+
+.qaap-cloud-link-code {
+  align-self: flex-start;
+  padding: var(--q-space-4, 8px) var(--q-space-6, 12px);
+  border: 1px solid var(--theia-input-border, var(--theia-widget-border));
+  border-radius: var(--q-radius-s, 6px);
+  background: var(--theia-input-background);
+  color: var(--theia-input-foreground);
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.qaap-cloud-link-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-4, 8px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-cloud-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--q-space-4, 8px);
+}
+
+.qaap-cloud-link-actions .theia-button {
+  min-height: 36px;
+  margin: 0;
+  touch-action: manipulation;
+}
+
+.qaap-cloud-link-skeleton {
+  height: 56px;
+  border-radius: var(--q-radius-s, 6px);
+}

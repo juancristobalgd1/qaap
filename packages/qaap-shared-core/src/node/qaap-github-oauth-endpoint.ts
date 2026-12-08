@@ -116,6 +116,10 @@ import { QaapAsyncRoute } from './qaap-async-route';
 import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-device-flow';
 import { readQaapGithubDeviceFlowConfig } from './qaap-github-oauth-config';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
+import { sanitizeQaapOAuthReturnTo } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+
+/** Where a sign-in started from the desktop link page returns to (see `handleOAuthStart`). */
+const QAAP_OAUTH_RETURN_TO_COOKIE = 'qaap_oauth_return';
 
 const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const GITHUB_OAUTH_SCOPE = 'read:user repo';
@@ -567,6 +571,12 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         const state = this.sessions.createOAuthState();
+        // The desktop link page sends a signed-out user here and asks to come back (only to itself, see
+        // `sanitizeQaapOAuthReturnTo`). Kept in a short-lived cookie scoped to the OAuth paths.
+        const returnTo = sanitizeQaapOAuthReturnTo(req.query?.return_to);
+        if (returnTo) {
+            res.setHeader('Set-Cookie', `${QAAP_OAUTH_RETURN_TO_COOKIE}=${encodeURIComponent(returnTo)}; ${this.oauthReturnToCookieFlags()}; Max-Age=600`);
+        }
         const authorizeUrl = new URL(GITHUB_AUTHORIZE_URL);
         authorizeUrl.searchParams.set('client_id', config.clientId);
         authorizeUrl.searchParams.set('redirect_uri', config.callbackUrl);
@@ -629,6 +639,12 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const sessionId = await signIn;
         if (sessionId) {
             this.setSessionCookie(res, sessionId);
+            const returnTo = this.readOAuthReturnTo(req);
+            if (returnTo) {
+                res.append('Set-Cookie', `${QAAP_OAUTH_RETURN_TO_COOKIE}=; ${this.oauthReturnToCookieFlags()}; Max-Age=0`);
+                res.redirect(302, `${config.publicUrl}${returnTo}`);
+                return;
+            }
             this.redirectAfterOAuth(res, config.publicUrl, true);
         } else {
             this.redirectAfterOAuth(res, config.publicUrl, false, 'exchange_failed');
@@ -2940,6 +2956,28 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         // Theia restores the most recent workspace when there is no hash. Use
         // the explicit empty-window hash to avoid reopening a stale workspace.
         res.redirect(302, `${target.toString()}#${THEIA_EMPTY_WINDOW_HASH}`);
+    }
+
+    protected oauthReturnToCookieFlags(): string {
+        const config = readQaapGithubOAuthConfig();
+        const secure = config?.publicUrl.startsWith('https://') ? '; Secure' : '';
+        return `Path=/qaap/oauth; HttpOnly; SameSite=Lax${secure}`;
+    }
+
+    /** The page a sign-in started from the desktop link page returns to; re-validated, never trusted as stored. */
+    protected readOAuthReturnTo(req: Request): string | undefined {
+        const cookieHeader = typeof req.headers?.cookie === 'string' ? req.headers.cookie : '';
+        for (const part of cookieHeader.split(';')) {
+            const [name, ...rest] = part.trim().split('=');
+            if (name === QAAP_OAUTH_RETURN_TO_COOKIE) {
+                try {
+                    return sanitizeQaapOAuthReturnTo(decodeURIComponent(rest.join('=')));
+                } catch {
+                    return undefined;
+                }
+            }
+        }
+        return undefined;
     }
 
     protected sessionCookieFlags(): string {
