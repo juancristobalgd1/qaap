@@ -80,6 +80,33 @@ function killProcessGroup(child: { readonly pid?: number; kill(signal: NodeJS.Si
 }
 /** A read of the task's changes may reuse a worktree snapshot taken this recently (the Changes list debounces). */
 const TASK_SNAPSHOT_REUSE_MS = 1000;
+/**
+ * Upper bound of one shared worktree snapshot, for the read that started it and every read that joined it. Each git
+ * and helper step is bounded on its own; this also covers a stuck spawn, so a wedged snapshot fails its readers and
+ * the next read takes a fresh one instead of every read waiting on it forever.
+ */
+const TASK_SNAPSHOT_DEADLINE_MS = 150_000;
+/** Budget of a non-git helper (`cp`, `rm`) run in the tenant worker around a snapshot. */
+const TENANT_HELPER_TIMEOUT_MS = 30_000;
+/** A `/changes` read slower than this is logged, so a backend that hangs the Changes view leaves a trace. */
+const SLOW_CHANGES_LOG_MS = 10_000;
+
+/** Rejects with `message` when `work` has not settled within `timeoutMs`; `work` itself is left to its own bounds. */
+export function qaapWithDeadline<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        work.then(
+            value => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            error => {
+                clearTimeout(timer);
+                reject(error);
+            },
+        );
+    });
+}
 
 /** How many commits of a file's history {@link QaapGitReviewEndpoint.baselineMatchesEarlierHead} compares the baseline with. */
 const TASK_BASELINE_HISTORY_COMMITS = 20;
@@ -169,6 +196,10 @@ export function isQaapTaskWorktreePath(fsPath: string): boolean {
 export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     /** Task worktree snapshots per repository root (see `snapshotTaskTree`). */
     protected readonly taskSnapshots = new Map<string, QaapTaskSnapshot>();
+    /** See {@link TASK_SNAPSHOT_DEADLINE_MS}; a field so a spec can shorten it. */
+    protected taskSnapshotDeadlineMs = TASK_SNAPSHOT_DEADLINE_MS;
+    /** See {@link TENANT_HELPER_TIMEOUT_MS}; a field so a spec can shorten it. */
+    protected tenantHelperTimeoutMs = TENANT_HELPER_TIMEOUT_MS;
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
@@ -252,6 +283,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         if (baseCommit === null) {
             return;
         }
+        const startedAt = Date.now();
+        const scope = baseCommit ? 'task' : 'repository';
         try {
             const [files, branch, prReadiness] = await Promise.all([
                 baseCommit ? this.collectChangedFilesSinceBaseline(root, baseCommit, true) : this.collectChangedFiles(root),
@@ -260,9 +293,15 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             ]);
             const gitIdentity = await this.readGitIdentity(root);
             this.rememberChangedFilesSnapshot(root, files);
+            const elapsed = Date.now() - startedAt;
+            if (elapsed >= SLOW_CHANGES_LOG_MS) {
+                console.warn(`[qaap-git-review] slow ${scope} changes read: ${elapsed} ms, ${files.length} files, root=${root}`);
+            }
             res.json({ root, branch, files, prReadiness, gitIdentity } satisfies QaapGitChangesResponse);
         } catch (error) {
-            res.status(500).json({ error: this.errorMessage(error) });
+            const message = this.errorMessage(error);
+            console.warn(`[qaap-git-review] ${scope} changes read failed after ${Date.now() - startedAt} ms, root=${root}: ${message}`);
+            res.status(500).json({ error: message });
         }
     }
 
@@ -967,6 +1006,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
         const running = entry.inflight;
         if (running) {
+            // `running` is deadline-bound (see below): waiting on it can never hang this read.
             if (!reuseSnapshot) {
                 await running.catch(() => undefined);
                 return this.snapshotTaskTree(root, false, arrivedAt);
@@ -983,7 +1023,10 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
         const current = entry;
         current.startedAt = Date.now();
-        const snapshot: Promise<string> = this.takeTaskSnapshot(root)
+        // Bounded for the read that starts it and every read that joins it: past the deadline they all fail and the
+        // entry is freed, so the next read snapshots afresh (each snapshot uses its own throwaway index).
+        const snapshot: Promise<string> = qaapWithDeadline(this.takeTaskSnapshot(root), this.taskSnapshotDeadlineMs,
+            `Snapshotting the worktree took longer than ${Math.ceil(this.taskSnapshotDeadlineMs / 1000)} seconds.`)
             .then(tree => {
                 current.tree = tree;
                 return tree;
@@ -1182,8 +1225,12 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         await Promise.all(files.map(file => fs.promises.rm(file, { force: true }).catch(() => undefined)));
     }
 
-    /** Runs a non-git helper (`rm`, `cp`) through the tenant executor, as git runs; rejects on a non-zero exit. */
-    protected async runTenantCommand(root: string, file: string, args: readonly string[]): Promise<void> {
+    /**
+     * Runs a non-git helper (`rm`, `cp`) through the tenant executor, as git runs; rejects on a non-zero exit. Bounded
+     * like {@link gitInTenant}: on timeout the process group is killed and the call rejects once it has closed (or
+     * after a grace period), so a stuck helper can never hold the shared worktree snapshot.
+     */
+    protected async runTenantCommand(root: string, file: string, args: readonly string[], timeoutMs: number = this.tenantHelperTimeoutMs): Promise<void> {
         if (!this.tenantProcess) {
             throw new Error('Hosted git execution is unavailable: the tenant worker is not bound.');
         }
@@ -1191,14 +1238,47 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             cwd: root,
             env: this.tenantProcess.resolveProcessEnv(root, { PATH: process.env.PATH ?? '/usr/bin:/bin' }),
             stdio: ['ignore', 'ignore', 'pipe'],
+            detached: true,
         });
         await new Promise<void>((resolve, reject) => {
             let stderr = '';
+            let settled = false;
+            let timedOut = false;
+            let grace: ReturnType<typeof setTimeout> | undefined;
+            const timedOutError = (): Error => new Error(`${file} timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`);
+            const complete = (callback: () => void): void => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timeout);
+                if (grace) {
+                    clearTimeout(grace);
+                }
+                callback();
+            };
             child.stderr?.on('data', chunk => {
                 stderr = (stderr + String(chunk)).slice(-2000);
             });
-            child.on('error', reject);
-            child.on('close', code => code === 0 ? resolve() : reject(new Error(`${file} failed (${code}): ${stderr.trim()}`)));
+            child.on('error', error => complete(() => reject(error)));
+            child.on('close', code => complete(() => {
+                if (timedOut) {
+                    reject(timedOutError());
+                } else if (code === 0) {
+                    resolve();
+                } else {
+                    reject(new Error(`${file} failed (${code}): ${stderr.trim()}`));
+                }
+            }));
+            const timeout = setTimeout(() => {
+                timedOut = true;
+                console.warn(`[qaap-git-review] tenant ${file} timed out after ${timeoutMs} ms, killing it`);
+                killProcessGroup(child);
+                grace = setTimeout(() => {
+                    child.stderr?.destroy();
+                    complete(() => reject(timedOutError()));
+                }, GIT_KILL_GRACE_MS);
+            }, timeoutMs);
         });
     }
 

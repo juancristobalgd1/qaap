@@ -17,6 +17,7 @@ import { isAgentToolResultFailure } from '@theia/qaap-shared-core/lib/common/qaa
 import type { MobileProjectsTranscriptMessagesContentUi } from './mobile-projects-transcript-messages-content-ui';
 import type { MobileProjectsTranscriptMessagesHost } from './mobile-projects-transcript-messages-ui';
 import { isTranscriptWebSearchTool } from '../common/qaap-transcript-web-search-core';
+import { isTranscriptToolCallRejected, isTranscriptWriteToolFailed } from '../common/qaap-transcript-tool-rejection';
 
 export class MobileProjectsTranscriptMessagesResolversUi {
     constructor(
@@ -78,6 +79,10 @@ export class MobileProjectsTranscriptMessagesResolversUi {
             if (!kind) {
                 continue;
             }
+            // A write the user (or the Tool Gate) refused, or one that failed, changed nothing: never count it.
+            if (this.transcriptToolCallDidNotChangeFile(segment)) {
+                continue;
+            }
             const path = this.extractTranscriptToolPath(segment.args);
             if (!path) {
                 continue;
@@ -134,7 +139,7 @@ export class MobileProjectsTranscriptMessagesResolversUi {
                 continue;
             }
             const path = this.extractTranscriptToolPath(segment.args);
-            if (path !== filePath) {
+            if (path !== filePath || this.transcriptToolCallDidNotChangeFile(segment)) {
                 continue;
             }
             let segmentStats: { readonly added?: number; readonly removed?: number } | undefined;
@@ -233,6 +238,15 @@ export class MobileProjectsTranscriptMessagesResolversUi {
 
     transcriptToolResultFailed(result: string | undefined, toolName?: string): boolean {
         return isAgentToolResultFailure(result, { toolName });
+    }
+
+    /** A finished write tool call whose approval was refused or whose result failed: the file was not changed. */
+    transcriptToolCallDidNotChangeFile(segment: { readonly name?: string; readonly finished: boolean; readonly result?: string }): boolean {
+        if (!segment.finished || !segment.result?.trim()) {
+            return false;
+        }
+        // Not `transcriptToolResultFailed`: its keyword scan reads the edited-file snippet a successful Edit quotes.
+        return isTranscriptToolCallRejected(segment.result) || isTranscriptWriteToolFailed(segment.result);
     }
 
     shouldOpenTranscriptToolDetails(segment: { readonly name?: string; readonly finished: boolean; readonly result?: string }): boolean {
