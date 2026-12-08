@@ -222,9 +222,14 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             this.sendEnterCode(res, 404, login, { error: 'That code has expired or was already used. Start again from the desktop app.' });
             return;
         }
+        const approverAddress = this.clientAddress(req);
+        // Audit who opened which pending link (never the code itself): pairs with link_approved / link_denied.
+        this.auth.logSecurityEvent('link_confirm_viewed', {
+            userLogin: login, deviceName: pending.deviceName, startedFrom: pending.startedFrom, approverAddress,
+        });
         this.sendPage(res, 200, {
             kind: 'confirm', login, code, deviceName: pending.deviceName, startedAt: pending.createdAt, now: Date.now(),
-            startedFrom: pending.startedFrom, approverAddress: this.clientAddress(req),
+            startedFrom: pending.startedFrom, approverAddress,
         });
     }
 
