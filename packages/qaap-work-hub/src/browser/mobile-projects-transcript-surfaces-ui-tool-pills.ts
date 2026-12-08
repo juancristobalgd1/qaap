@@ -854,9 +854,30 @@ export async function revealTranscriptReviewFileExtracted(ctx: MobileProjectsTra
         return;
     }
     ctx.host.executionSurfaceTabsUi.selectTranscriptTab('review', project, summary);
-    await ctx.mountTranscriptReviewWidget(project, summary);
-    if (!ctx.host.diffReviewWidget?.focusTranscriptReviewFile(trimmed)) {
+    // Changes is the files surface in Changes mode, which mounts the review widget itself. Mounting it
+    // here again moved it into the hidden legacy review host and left the panel empty, so only wait for
+    // the widget to be on screen, then focus the file (it queues the focus while the list loads).
+    const widget = await waitForVisibleTranscriptReviewWidget(ctx);
+    if (!widget?.focusTranscriptReviewFile(trimmed)) {
         console.warn('[qaap-mobile-shell] Review file not found in diff list:', trimmed);
+    }
+}
+
+const REVIEW_WIDGET_VISIBLE_WAIT_MS = 1500;
+
+async function waitForVisibleTranscriptReviewWidget(
+    ctx: MobileProjectsTranscriptSurfacesUiContext,
+): Promise<MobileProjectsTranscriptSurfacesUiContext['host']['diffReviewWidget']> {
+    const deadline = Date.now() + REVIEW_WIDGET_VISIBLE_WAIT_MS;
+    for (;;) {
+        const widget = ctx.host.diffReviewWidget;
+        if (widget?.node.isConnected && widget.node.getClientRects().length > 0) {
+            return widget;
+        }
+        if (Date.now() >= deadline) {
+            return widget;
+        }
+        await new Promise(resolve => setTimeout(resolve, 50));
     }
 }
 
