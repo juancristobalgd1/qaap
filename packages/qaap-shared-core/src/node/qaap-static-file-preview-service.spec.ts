@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import * as express from '@theia/core/shared/express';
 import { FileUri } from '@theia/core/lib/node';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
@@ -15,7 +16,28 @@ import { QAAP_STATIC_FILE_PREVIEW_CLAIM_PATH } from '@theia/qaap-adapters/lib/co
 import { QAAP_PREVIEW_ROUTE_HEADER } from '../common/qaap-preview-route';
 import type { QaapGithubAuthContext, QaapGithubAuthGuard } from './qaap-github-auth-guard';
 import { isRealPathUnder } from './qaap-realpath-guard';
-import { QaapStaticFilePreviewService, resolveQaapStaticFilePreviewPath } from './qaap-static-file-preview-service';
+import {
+    QAAP_STATIC_FILE_PREVIEW_CLAIMS_PER_WINDOW,
+    QAAP_STATIC_FILE_PREVIEW_MAX_LIFETIME_MS,
+    QaapStaticFilePreviewService,
+    isQaapStaticFilePreviewSensitivePath,
+    openQaapStaticFilePreviewFile,
+    resolveQaapStaticFilePreviewPath,
+    type QaapStaticFilePreviewGitResult,
+    type QaapStaticFilePreviewGrant,
+} from './qaap-static-file-preview-service';
+
+/** The protected surface the specs drive directly. */
+interface QaapStaticFilePreviewServiceInternals {
+    auth: QaapGithubAuthGuard;
+    grantFor(ownerLogin: string | undefined, root: string, gitRoot: boolean, now?: number): QaapStaticFilePreviewGrant | undefined;
+    runCheckIgnore(root: string, relativePath: string): Promise<QaapStaticFilePreviewGitResult>;
+    claimTimes: Map<string, number[]>;
+}
+
+function internals(service: QaapStaticFilePreviewService): QaapStaticFilePreviewServiceInternals {
+    return service as unknown as QaapStaticFilePreviewServiceInternals;
+}
 
 interface HttpResult {
     readonly status: number;
@@ -42,19 +64,22 @@ describe('QaapStaticFilePreviewService', () => {
         const userRoot = (login: string): string => path.join(tmp, 'users', login);
         return {
             authenticate: (req: { headers: http.IncomingHttpHeaders }): QaapGithubAuthContext => {
+                if (req.headers['x-test-skip'] === '1') {
+                    return { kind: 'skip', userLogin: '_dev' };
+                }
                 const login = req.headers['x-test-user'];
                 return typeof login === 'string'
                     ? { kind: 'authenticated', userLogin: login, sessionId: 's', session: {} } as unknown as QaapGithubAuthContext
                     : { kind: 'unauthorized' } as QaapGithubAuthContext;
             },
             ownsWorkspacePathStrictly: (ctx: QaapGithubAuthContext, target: string): boolean =>
-                ctx.kind === 'authenticated' && isRealPathUnder(target, userRoot(ctx.userLogin)),
+                ctx.kind === 'skip' || (ctx.kind === 'authenticated' && isRealPathUnder(target, userRoot(ctx.userLogin))),
             resolveUserLogin: (ctx: QaapGithubAuthContext): string | undefined => ctx.kind === 'authenticated' ? ctx.userLogin : undefined,
             logSecurityEvent: (): void => undefined,
         } as unknown as QaapGithubAuthGuard;
     }
 
-    function request(options: { method?: string; host: string; path: string; user?: string; body?: unknown }): Promise<HttpResult> {
+    function request(options: { method?: string; host: string; path: string; user?: string; skip?: boolean; body?: unknown }): Promise<HttpResult> {
         return new Promise((resolve, reject) => {
             const payload = options.body === undefined ? undefined : JSON.stringify(options.body);
             const req = http.request({
@@ -65,6 +90,7 @@ describe('QaapStaticFilePreviewService', () => {
                 headers: {
                     host: options.host,
                     ...(options.user ? { 'x-test-user': options.user } : {}),
+                    ...(options.skip ? { 'x-test-skip': '1' } : {}),
                     ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
                 },
             }, res => {
@@ -97,8 +123,21 @@ describe('QaapStaticFilePreviewService', () => {
         tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-static-preview-')));
         repo = path.join(tmp, 'users', 'alice', 'o', 'r');
         bobRepo = path.join(tmp, 'users', 'bob', 'o', 'r');
-        fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
-        write(path.join(repo, '.git', 'config'), '[remote] url = https://token@github.com/o/r');
+        fs.mkdirSync(repo, { recursive: true });
+        execFileSync('git', ['init', '-q', repo]);
+        fs.appendFileSync(path.join(repo, '.git', 'config'), '[remote]\n\turl = https://token@github.com/o/r\n');
+        write(path.join(repo, '.gitignore'), 'secrets/\n*.local.html\nconfig/master.key\n');
+        write(path.join(repo, 'secrets', 'api.json'), '{"token":"SECRET"}');
+        write(path.join(repo, 'docs', 'draft.local.html'), '<p>SECRET draft</p>');
+        write(path.join(repo, 'config', 'master.key'), 'SECRET-master-key');
+        // Sensitive names refused even when tracked / not ignored.
+        write(path.join(repo, 'certs', 'server.pem'), 'SECRET pem');
+        write(path.join(repo, 'terraform.tfstate'), 'SECRET state');
+        write(path.join(repo, 'infra', 'terraform.tfstate.1700000000.backup'), 'SECRET state backup');
+        write(path.join(repo, 'infra', 'prod.tfvars'), 'SECRET vars');
+        write(path.join(repo, 'credentials.json'), 'SECRET creds');
+        write(path.join(repo, 'keys', 'id_ed25519'), 'SECRET ssh key');
+        write(path.join(repo, 'android', 'release.keystore'), 'SECRET keystore');
         write(path.join(repo, '.env'), 'SECRET=1');
         write(path.join(repo, 'docs', 'index.html'), '<link rel="stylesheet" href="../assets/site.css"><h1>Docs</h1>');
         write(path.join(repo, 'docs', 'guide', 'index.html'), '<p>guide</p>');
@@ -168,9 +207,13 @@ describe('QaapStaticFilePreviewService', () => {
         expect(js.headers['content-type']).to.match(/javascript/);
         expect(js.headers['x-content-type-options']).to.equal('nosniff');
 
-        // A second file of the same repository shares the origin.
+        // Every claim rotates: a second claim mints a fresh label (a leaked one is never handed out
+        // again); the earlier label keeps working until its own deadline.
         const again = JSON.parse((await claim(path.join(repo, 'assets', 'site.css'))).body);
-        expect(again.previewId).to.equal(previewId);
+        expect(again.previewId).to.match(/^[0-9a-f]{32}$/);
+        expect(again.previewId).to.not.equal(previewId);
+        expect((await request(isolated(again.previewUrl))).status).to.equal(200);
+        expect((await request(isolated(previewUrl))).status).to.equal(200);
     });
 
     it('requires the capability: unknown labels and the main host are never served', async () => {
@@ -259,6 +302,151 @@ describe('QaapStaticFilePreviewService', () => {
             expect(claimed.headers[QAAP_PREVIEW_ROUTE_HEADER]).to.equal(`preview:${previewId}`);
         } finally {
             delete process.env.QAAP_TENANT_BACKEND_MODE;
+        }
+    });
+
+    it('never serves git-ignored files or sensitive names, even through a valid label', async () => {
+        const { previewUrl } = JSON.parse((await claim(path.join(repo, 'docs', 'index.html'))).body);
+        const host = isolated(previewUrl).host;
+        const refused = [
+            '/secrets/api.json', '/docs/draft.local.html', '/config/master.key', '/certs/server.pem',
+            '/terraform.tfstate', '/infra/terraform.tfstate.1700000000.backup', '/infra/prod.tfvars',
+            '/credentials.json', '/keys/id_ed25519', '/android/release.keystore', '/.gitignore',
+        ];
+        for (const requestPath of refused) {
+            const result = await request({ host, path: requestPath });
+            expect(result.status, requestPath).to.equal(404);
+            expect(result.body, requestPath).to.not.contain('SECRET');
+            const refusedHead = await request({ method: 'HEAD', host, path: requestPath });
+            expect(refusedHead.status, `HEAD ${requestPath}`).to.equal(404);
+        }
+        // Nor can such a file be claimed.
+        for (const file of ['secrets/api.json', 'docs/draft.local.html', 'certs/server.pem', 'credentials.json']) {
+            expect((await claim(path.join(repo, ...file.split('/')))).status, file).to.equal(404);
+        }
+        // Normal files keep working, including HEAD with the verified length and no body.
+        const head = await request({ method: 'HEAD', host, path: '/assets/site.css' });
+        expect(head.status).to.equal(200);
+        expect(head.headers['content-length']).to.equal(String(Buffer.byteLength('h1 { color: red; }')));
+        expect(head.headers['x-content-type-options']).to.equal('nosniff');
+        expect(head.headers['content-security-policy']).to.contain('frame-ancestors https://qaap.example.test');
+        expect(head.body).to.equal('');
+    });
+
+    it('fails closed when git cannot tell whether a file of a repository is ignored', async () => {
+        const { previewUrl } = JSON.parse((await claim(path.join(repo, 'docs', 'index.html'))).body);
+        const original = internals(service).runCheckIgnore;
+        internals(service).runCheckIgnore = async () => ({ status: undefined, stderr: '' });
+        try {
+            // A path not answered from the per-grant cache yet.
+            expect((await request({ host: isolated(previewUrl).host, path: '/docs/guide/index.html' })).status).to.equal(404);
+            expect((await claim(path.join(repo, 'assets', 'app.js'))).status).to.equal(404);
+        } finally {
+            internals(service).runCheckIgnore = original;
+        }
+    });
+
+    it('gives every label an absolute lifetime that use never extends', () => {
+        const fresh = new QaapStaticFilePreviewService();
+        const grant = internals(fresh).grantFor('alice', repo, true, 0)!;
+        const halfway = QAAP_STATIC_FILE_PREVIEW_MAX_LIFETIME_MS / 2;
+        expect(fresh.lookup(grant.hostLabel, halfway)).to.equal(grant);
+        expect(fresh.lookup(grant.hostLabel, QAAP_STATIC_FILE_PREVIEW_MAX_LIFETIME_MS - 1)).to.equal(grant);
+        expect(fresh.lookup(grant.hostLabel, QAAP_STATIC_FILE_PREVIEW_MAX_LIFETIME_MS)).to.equal(undefined);
+        expect(QAAP_STATIC_FILE_PREVIEW_MAX_LIFETIME_MS).to.be.at.most(2 * 60 * 60_000);
+    });
+
+    it('rate-limits minted labels per owner, answering the newest live label of the same directory instead', () => {
+        const fresh = new QaapStaticFilePreviewService();
+        const labels = new Set<string>();
+        let last: QaapStaticFilePreviewGrant | undefined;
+        for (let i = 0; i < QAAP_STATIC_FILE_PREVIEW_CLAIMS_PER_WINDOW; i++) {
+            last = internals(fresh).grantFor('alice', repo, true, 1_000 + i);
+            labels.add(last!.hostLabel);
+        }
+        expect(labels.size).to.equal(QAAP_STATIC_FILE_PREVIEW_CLAIMS_PER_WINDOW);
+        // Over the limit: nothing new to route; the newest grant of that directory is reused.
+        expect(internals(fresh).grantFor('ALICE', repo, true, 2_000)).to.equal(last);
+        // A directory without a live grant is refused (429) until the window passes.
+        expect(internals(fresh).grantFor('alice', bobRepo, false, 2_000)).to.equal(undefined);
+        // Another owner has its own budget.
+        expect(internals(fresh).grantFor('bob', bobRepo, false, 2_000)).to.not.equal(undefined);
+        const later = internals(fresh).grantFor('alice', bobRepo, false, 1_000 + 61_000);
+        expect(later).to.not.equal(undefined);
+        expect(labels.has(later!.hostLabel)).to.equal(false);
+    });
+
+    it('serves only the file\'s own directory under skip-auth (never climbs to $HOME or /)', async () => {
+        const claimed = await request({
+            method: 'POST', host: 'qaap.example.test', path: QAAP_STATIC_FILE_PREVIEW_CLAIM_PATH, skip: true,
+            body: { uri: FileUri.create(path.join(repo, 'docs', 'index.html')).toString() },
+        });
+        expect(claimed.status).to.equal(200);
+        const { previewUrl } = JSON.parse(claimed.body);
+        expect(previewUrl).to.match(/\/index\.html$/);
+        const host = isolated(previewUrl).host;
+        expect((await request({ host, path: '/index.html' })).status).to.equal(200);
+        expect((await request({ host, path: '/assets/site.css' })).status).to.equal(404);
+        expect((await request({ host, path: '/docs/index.html' })).status).to.equal(404);
+    });
+
+    it('re-verifies the opened descriptor: no final symlink, no non-regular file, no swapped path component', async () => {
+        const outside = path.join(tmp, 'root-only');
+        write(path.join(outside, 'secret.txt'), 'SECRET root only');
+        write(path.join(repo, 'swap', 'page.html'), '<p>page</p>');
+        const ok = await openQaapStaticFilePreviewFile(repo, path.join(repo, 'swap', 'page.html'));
+        expect(ok?.relativePath).to.equal('swap/page.html');
+        await ok?.handle.close();
+
+        // The last component swapped for a symlink after the path check: O_NOFOLLOW refuses it.
+        fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(repo, 'swap', 'link.html'));
+        expect(await openQaapStaticFilePreviewFile(repo, path.join(repo, 'swap', 'link.html'))).to.equal(undefined);
+        // A directory component swapped for a symlink: the opened file's real location is outside the root.
+        fs.symlinkSync(outside, path.join(repo, 'swapdir'));
+        expect(await openQaapStaticFilePreviewFile(repo, path.join(repo, 'swapdir', 'secret.txt'))).to.equal(undefined);
+        // Non-regular files are refused (a FIFO would otherwise block the open).
+        if (process.platform !== 'win32') {
+            execFileSync('mkfifo', [path.join(repo, 'swap', 'pipe.html')]);
+            expect(await openQaapStaticFilePreviewFile(repo, path.join(repo, 'swap', 'pipe.html'))).to.equal(undefined);
+        }
+        expect(await openQaapStaticFilePreviewFile(repo, path.join(repo, 'swap'))).to.equal(undefined);
+        // Sensitive names are refused on the descriptor too.
+        expect(await openQaapStaticFilePreviewFile(repo, path.join(repo, 'certs', 'server.pem'))).to.equal(undefined);
+
+        // End to end: the path checked earlier now leads outside; the response never carries it.
+        const { previewUrl } = JSON.parse((await claim(path.join(repo, 'docs', 'index.html'))).body);
+        const grant = service.lookup(new URL(previewUrl).hostname.split('.')[0])!;
+        const res = await new Promise<HttpResult>((resolve, reject) => {
+            const app = express();
+            app.get('/', (req, response) => {
+                (service as unknown as { sendVerifiedFile(g: QaapStaticFilePreviewGrant, f: string, h: boolean, r: express.Response): Promise<void> })
+                    .sendVerifiedFile(grant, path.join(repo, 'swapdir', 'secret.txt'), false, response).catch(reject);
+            });
+            const probe = http.createServer(app).listen(0, '127.0.0.1', () => {
+                http.get({ host: '127.0.0.1', port: (probe.address() as AddressInfo).port, path: '/' }, response => {
+                    let body = '';
+                    response.on('data', chunk => body += chunk);
+                    response.on('end', () => {
+                        probe.close();
+                        resolve({ status: response.statusCode ?? 0, headers: response.headers, body });
+                    });
+                }).on('error', reject);
+            });
+        });
+        expect(res.status).to.equal(404);
+        expect(res.body).to.not.contain('SECRET');
+    });
+
+    it('classifies sensitive paths', () => {
+        for (const sensitive of [
+            'config/master.key', 'a/b.pem', 'x.p12', 'x.pfx', 'terraform.tfstate', 'terraform.tfstate.backup', 'env/prod.tfvars',
+            'credentials.json', 'credentials', 'keys/id_rsa', 'id_rsa.pub', 'id_ed25519', '.npmrc', '.netrc', 'app.keystore', 'app.jks',
+            'secring.gpg', '.aws/credentials', 'home/.ssh/config', '.docker/config.json', 'aws/.env.local',
+        ]) {
+            expect(isQaapStaticFilePreviewSensitivePath(sensitive), sensitive).to.equal(true);
+        }
+        for (const fine of ['index.html', 'assets/site.css', 'docs/keys.html', 'src/tfstate-viewer.js', 'credits.html']) {
+            expect(isQaapStaticFilePreviewSensitivePath(fine), fine).to.equal(false);
         }
     });
 
