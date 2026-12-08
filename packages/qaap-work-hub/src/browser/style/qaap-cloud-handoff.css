@@ -1,0 +1,203 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/* Desktop <-> cloud handoff UI (doc/qaap-cloud-handoff.md, step 4). Desktop app only; nothing here renders elsewhere. */
+
+/* Banner at the top of the transcript while the conversation is in (or travelling to / from) the cloud. */
+.qaap-cloud-handoff-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--q-space-3, 6px) var(--q-space-6, 12px);
+  margin: var(--q-space-4, 8px) var(--q-space-6, 12px) 0;
+  padding: var(--q-space-4, 8px) var(--q-space-6, 12px);
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-row, 12px);
+  background: var(--theia-editorWidget-background, var(--theia-editor-background));
+  color: var(--theia-foreground);
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.qaap-cloud-handoff-banner > .codicon {
+  flex: 0 0 auto;
+  color: var(--theia-textLink-foreground);
+}
+
+.qaap-cloud-handoff-banner.qaap-mod-moving:not(.qaap-mod-in-flight) > .codicon,
+.qaap-cloud-handoff-banner.qaap-mod-returning:not(.qaap-mod-in-flight) > .codicon {
+  color: var(--theia-editorWarning-foreground);
+}
+
+.qaap-cloud-handoff-banner-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.qaap-cloud-handoff-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--q-space-4, 8px);
+  margin-left: auto;
+}
+
+.qaap-cloud-handoff-banner-action.theia-button {
+  margin: 0;
+  min-width: 0;
+}
+
+.qaap-cloud-handoff-banner-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--theia-textLink-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.qaap-cloud-handoff-banner-link:hover,
+.qaap-cloud-handoff-banner-link:focus-visible {
+  color: var(--theia-textLink-activeForeground);
+  text-decoration: underline;
+}
+
+/* The local composer is read-only while the conversation is away. */
+.theia-mobile-projects-sticky-composer-column.qaap-mod-handoff-readonly .theia-mobile-projects-sticky-composer-input {
+  cursor: not-allowed;
+}
+
+.theia-mobile-projects-sticky-composer-column.qaap-mod-handoff-readonly .theia-mobile-projects-sticky-composer-send {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Transcript: "Moved to cloud · …" / "Back on this computer · …" rows and the "ran in the cloud" badge. */
+.qaap-transcript-handoff-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-3, 6px);
+  margin: var(--q-space-4, 8px) 0 0;
+  color: var(--theia-descriptionForeground);
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.qaap-transcript-handoff-notice > .codicon {
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+
+.qaap-transcript-handoff-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-transcript-msg.qaap-mod-handoff-notice-only {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.qaap-transcript-cloud-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--q-space-2, 4px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+  vertical-align: middle;
+}
+
+/* Sidebar / list rows: a cloud badge while the conversation is away. */
+.qaap-cloud-handoff-row-badge {
+  flex: 0 0 auto;
+  margin-left: var(--q-space-2, 4px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+/* New task: "This Mac | Cloud" under the welcome line (the welcome block is pointer-events: none). */
+.qaap-cloud-handoff-target {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-pill, 99px);
+  overflow: hidden;
+}
+
+.qaap-cloud-handoff-target-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--q-space-2, 4px);
+  padding: var(--q-space-2, 4px) var(--q-space-5, 10px);
+  border: 0;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font: inherit;
+  font-size: var(--q-text-meta, 13px);
+  cursor: pointer;
+}
+
+.qaap-cloud-handoff-target-option:hover,
+.qaap-cloud-handoff-target-option:focus-visible {
+  color: var(--theia-foreground);
+  background: var(--theia-toolbar-hoverBackground);
+}
+
+.qaap-cloud-handoff-target-option.qaap-mod-selected {
+  color: var(--theia-foreground);
+  background: var(--theia-list-inactiveSelectionBackground);
+}
+
+/* Confirmation dialog contents. */
+.qaap-cloud-handoff-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  max-width: 520px;
+  min-width: 0;
+}
+
+.qaap-cloud-handoff-dialog-intro,
+.qaap-cloud-handoff-dialog-note {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.qaap-cloud-handoff-dialog-summary,
+.qaap-cloud-handoff-dialog-paths {
+  margin: 0;
+  padding-left: var(--q-space-10, 20px);
+}
+
+.qaap-cloud-handoff-dialog-paths {
+  font-family: var(--theia-code-font-family);
+  font-size: var(--q-text-meta, 13px);
+  overflow-wrap: anywhere;
+}
+
+.qaap-cloud-handoff-dialog-section-title {
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-cloud-handoff-dialog-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--q-space-3, 6px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-cloud-handoff-dialog-remember {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-3, 6px);
+  margin-top: var(--q-space-6, 12px);
+  cursor: pointer;
+}

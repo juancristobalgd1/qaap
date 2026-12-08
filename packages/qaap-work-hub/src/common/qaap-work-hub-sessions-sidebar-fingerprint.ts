@@ -14,6 +14,8 @@ export interface WorkHubSessionsSidebarConversationFingerprint {
     readonly paused?: boolean;
     readonly turnProgressCurrent?: number;
     readonly turnProgressTotal?: number;
+    /** Desktop ↔ cloud lease: the row shows a cloud badge while the conversation is away. */
+    readonly handoff?: { readonly state: string };
 }
 
 export const QAAP_SESSIONS_SIDEBAR_STRUCTURE_FP_ATTR = 'data-qaap-sessions-sidebar-structure-fp';
@@ -64,6 +66,7 @@ export function buildWorkHubSessionsSidebarRowFingerprint(
         turnTotal,
         options.failedDuplicateCount ?? 0,
         options.failureKey ?? '',
+        conversation.handoff?.state ?? '',
         title,
     ].join(':');
 }

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { ChatService } from '@theia/ai-chat';
 import { dismissQaapAccountMenu } from './qaap-workbench-account-menu';
@@ -116,6 +117,12 @@ export interface MobileProjectsPanelLifecycleHost {
     updateTasksAttentionChrome(): void;
     cardMenuUi: import('./mobile-projects-card-menu-ui').MobileProjectsCardMenuUi;
     syncWorkHubProjectSkillRoots(): void;
+    /** Desktop ↔ cloud handoff; unavailable off the desktop app (`doc/qaap-cloud-handoff.md`). */
+    cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
+    readonly transcriptStickyComposerUi?: { syncTranscriptCloudHandoff(): void };
+    openPreferencesSheet?: (query?: string) => Promise<void>;
+    /** Repaints the new-task "This Mac | Cloud" chip. */
+    syncCloudHandoffNewTaskChip?(): void;
 }
 
 export class MobileProjectsPanelLifecycleUi {
@@ -420,10 +427,32 @@ export class MobileProjectsPanelLifecycleUi {
             if (this.host.conversationFlags) {
                 conversationUpdates.push(this.host.conversationFlags.onDidChange(id => this.refreshConversationFlagChrome(id)));
             }
+            const cloudHandoff = this.host.cloudHandoff;
+            if (cloudHandoff) {
+                cloudHandoff.setLinkSettingsOpener(() => this.host.openPreferencesSheet?.(workHubSettingsSectionQuery('profile')));
+                conversationUpdates.push(cloudHandoff.onDidChange(id => this.refreshCloudHandoffChrome(id)));
+            }
             this.host.conversationsDispose = conversationUpdates;
         }
         this.subscribeToChatServiceSessions();
         this.subscribeToInboxStream();
+    }
+
+    /**
+     * A handoff transfer started or ended (`conversationId`), or availability / the link changed (`undefined`): repaint
+     * the banner and composer, refetch the open conversation once its transfer ended, and repaint the sidebar rows.
+     */
+    protected refreshCloudHandoffChrome(conversationId: string | undefined): void {
+        this.host.transcriptStickyComposerUi?.syncTranscriptCloudHandoff();
+        this.host.syncCloudHandoffNewTaskChip?.();
+        if (!this.host.visible) {
+            return;
+        }
+        if (conversationId && this.host.transcriptOpenSummaryId === conversationId) {
+            void this.host.transcriptLiveUi.refreshOpenTranscriptConversation({ forcePoll: true, bypassCache: true });
+        }
+        this.host.sessionsSidebar?.refreshList({ force: true });
+        this.host.scheduleRenderList();
     }
 
     /** Read marks and priority/pause flags only change row chrome: repaint it right away. */

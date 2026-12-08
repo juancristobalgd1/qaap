@@ -1,6 +1,7 @@
 import type { MobileProjectsProjectRowsUiContext } from './mobile-projects-project-rows-ui-context';
 // Extracted from mobile-projects-project-rows-ui.ts
 
+import { createCloudHandoffRowBadge } from './mobile-projects-cloud-handoff-menu';
 import { nls } from '@theia/core/lib/common/nls';
 import { conversationTurnProgressRatio } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
 import {
@@ -318,6 +319,11 @@ export function createTaskItemExtracted(ctx: MobileProjectsProjectRowsUiContext,
         sideBadge.textContent = nls.localizeByDefault('Side');
         sideBadge.title = nls.localize('qaap/mobileProjects/sideChatBadgeTitle', 'Side chat: opened beside another conversation');
         taskTitleRow.append(sideBadge);
+    }
+    // Desktop ↔ cloud handoff: a cloud badge while the conversation is away (rows stay under their project).
+    const handoffBadge = createCloudHandoffRowBadge(ctx.host.cloudHandoff, summary);
+    if (handoffBadge) {
+        taskTitleRow.append(handoffBadge);
     }
     if (compact) {
         // One line: the time sits at the row's right edge; the reason and model are in the tooltip.

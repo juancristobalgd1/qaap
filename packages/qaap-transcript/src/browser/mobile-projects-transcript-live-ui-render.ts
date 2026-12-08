@@ -427,8 +427,11 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 if (summary) {
                     const previousVisualPending = ctx.host.transcriptOpenSummary.visualVerificationPending ?? false;
                     const nextVisualPending = summary.visualVerificationPending ?? false;
+                    const handoffChanged = ctx.host.transcriptOpenSummary.handoff?.state !== summary.handoff?.state
+                        || ctx.host.transcriptOpenSummary.handoff?.epoch !== summary.handoff?.epoch;
                     const liveTurnFieldsChanged = JSON.stringify(ctx.host.transcriptOpenSummary.turnPhase) !== JSON.stringify(summary.turnPhase)
-                        || ctx.host.transcriptOpenSummary.discardCheckpointId !== summary.discardCheckpointId;
+                        || ctx.host.transcriptOpenSummary.discardCheckpointId !== summary.discardCheckpointId
+                        || handoffChanged;
                     ctx.host.transcriptOpenSummary = {
                         ...ctx.host.transcriptOpenSummary,
                         ...summary,
@@ -439,6 +442,8 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                         pullRequestWatch: summary.pullRequestWatch,
                         // Omitted once the last job ends: assign verbatim so a cleared field does not stick.
                         backgroundJobs: summary.backgroundJobs,
+                        // Desktop ↔ cloud lease: verbatim too (a conversation brought back keeps `handoff`, but stay exact).
+                        handoff: summary.handoff,
                     };
                     if (ctx.host.transcriptComposerSummary?.id === conversationId) {
                         ctx.host.transcriptComposerSummary = {
@@ -447,6 +452,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                             visualVerificationPending: summary.visualVerificationPending,
                             pullRequestWatch: summary.pullRequestWatch,
                             backgroundJobs: summary.backgroundJobs,
+                            handoff: summary.handoff,
                         };
                     }
                     // A settled turn that emitted `[QAAP capture]`/`[QAAP record]` flips this
@@ -467,6 +473,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                                 ...open,
                                 turnPhase: summary.turnPhase,
                                 discardCheckpointId: summary.discardCheckpointId,
+                                ...(handoffChanged && summary.handoff ? { handoff: { ...open.handoff, ...summary.handoff } } : {}),
                             };
                         }
                         ctx.ensureTranscriptConversationRefresh();

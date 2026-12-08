@@ -55,6 +55,16 @@ describe('mergeConversationCwdProjects', () => {
         expect(merged.map(project => project.name)).to.deep.equal(['claude-of-duty']);
     });
 
+    // Desktop ↔ cloud handoff: a conversation in the cloud, or brought back into a handoff worktree (conflict), stays on
+    // the source project's card; the handoff never creates a card.
+    it('keeps a conversation in the cloud and its handoff worktree on the source project card', () => {
+        const merged = mergeConversationCwdProjects([baseProject('claude-of-duty')], [
+            summary('moved', BASE, 1, { handoff: { state: 'cloud', epoch: 1 } }),
+            summary('returned', WT1, 2, { parallelBaseCwd: BASE, worktreeOrdinal: 1, worktreeBranch: 'qaap/handoff/returned', handoff: { state: 'local', epoch: 2 } }),
+        ]);
+        expect(merged.map(project => project.name)).to.deep.equal(['claude-of-duty']);
+    });
+
     it('drops a worktree card cached before its source was known, once the source project has a card', () => {
         const stale = mergeConversationCwdProjects([baseProject('Claude of Duty')], [summary('wt1', WT1, 2)]);
         expect(stale.map(project => project.name), 'no source known yet: the hash card keeps the chat reachable').to.deep.equal(['Claude of Duty', 'e895ac21']);

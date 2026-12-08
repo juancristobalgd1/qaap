@@ -259,6 +259,8 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 openModelPicker,
                 imagePreviews,
                 effort: resolveComposerEffortLevel(chipCwd ?? summary.cwd, selectedAgentId, newTaskAgentModel?.modelId),
+                // "This Mac | Cloud" chip (desktop + QAAP_CLOUD_HANDOFF): create here, then move with the first message.
+                ...(ctx.host.cloudHandoff?.newTaskTarget(project.id) === 'cloud' ? { runInCloud: true } : {}),
             });
             // Background submission reports preflight/create failures as `undefined` after
             // surfacing the actionable error (for example when QAIQ is missing). Keep the

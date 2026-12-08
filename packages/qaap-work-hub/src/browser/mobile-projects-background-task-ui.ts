@@ -57,7 +57,17 @@ import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 
+/** A new task meant for the cloud whose move did not happen; the conversation was removed again. */
+export class QaapCloudNewTaskNotMovedError extends Error {
+    constructor(readonly outcome: string) {
+        super(`cloud move ${outcome}`);
+        this.name = 'QaapCloudNewTaskNotMovedError';
+    }
+}
+
 export interface MobileProjectsBackgroundTaskHost {
+    /** Desktop ↔ cloud handoff (new task in the cloud); unavailable off the desktop app. */
+    cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
     projects: MobileProjectEntry[];
     preparedCwdByProjectId: Map<string, string>;
     justAddedTaskId: string | undefined;
@@ -260,6 +270,8 @@ export class MobileProjectsBackgroundTaskUi {
             imagePreviews?: readonly QaapTranscriptUserImagePreview[];
             /** Create without a message, then start an "Until done" goal loop with the draft. */
             untilDone?: boolean;
+            /** Create without a message, then move the conversation to Qaaq cloud and start its first turn there. */
+            runInCloud?: boolean;
             /** Reasoning effort the composer picked; the backend drops it when the harness or model does not take it. */
             effort?: QaapAgentEffortLevel;
         } = {},
@@ -392,6 +404,8 @@ export class MobileProjectsBackgroundTaskUi {
             imagePreviews?: readonly QaapTranscriptUserImagePreview[];
             /** Create without a message, then start an "Until done" goal loop with the draft. */
             untilDone?: boolean;
+            /** Create without a message, then move the conversation to Qaaq cloud and start its first turn there. */
+            runInCloud?: boolean;
             /** Reasoning effort the composer picked; the backend drops it when the harness or model does not take it. */
             effort?: QaapAgentEffortLevel;
             /** Repository cwd submitBackgroundAgentTask already prepared (and routed with) for this submit. */
@@ -455,6 +469,25 @@ export class MobileProjectsBackgroundTaskUi {
      * sharing the tree, Cancel resolves `undefined` so the caller restores the draft as not sent.
      */
     async createWithDirtyWorkspaceDecision(
+        project: MobileProjectEntry,
+        cwd: string,
+        draft: string,
+        options: Parameters<MobileProjectsBackgroundTaskUi['createProjectChatSession']>[3],
+        startup?: QaapNewTaskStartup,
+    ): Promise<QaapProjectChatSessionCreated | undefined> {
+        try {
+            return await this.createWithDirtyWorkspaceDecisionUnguarded(project, cwd, draft, options, startup);
+        } catch (error) {
+            if (error instanceof QaapCloudNewTaskNotMovedError) {
+                // A new task for the cloud that did not move (cancelled, or the service reported why): nothing stays.
+                this.host.rollbackTranscriptOptimisticSubmit?.();
+                return undefined;
+            }
+            throw error;
+        }
+    }
+
+    protected async createWithDirtyWorkspaceDecisionUnguarded(
         project: MobileProjectEntry,
         cwd: string,
         draft: string,
@@ -574,6 +607,8 @@ export class MobileProjectsBackgroundTaskUi {
             agentModel?: QaapCreateAgentTaskQaiqModel;
             latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks'];
             untilDone?: boolean;
+            /** Create without a message, then move the conversation to Qaaq cloud and start its first turn there. */
+            runInCloud?: boolean;
             /** Reasoning effort the composer picked; the backend drops it when the harness or model does not take it. */
             effort?: QaapAgentEffortLevel;
         },
@@ -615,8 +650,9 @@ export class MobileProjectsBackgroundTaskUi {
             clientRequestId,
             agent,
             title: draft,
-            // "Until done": the goal loop posts the first turn itself (start requires an idle thread).
-            ...(options.untilDone ? {} : { message: outbound }),
+            // "Until done": the goal loop posts the first turn itself (start requires an idle thread). In the cloud: the
+            // move starts the first turn there (a move requires an idle thread too).
+            ...(options.untilDone || options.runInCloud ? {} : { message: outbound }),
             interactionModeId: options.modeId,
             effort: options.effort,
             approvalPolicyId,
@@ -647,6 +683,12 @@ export class MobileProjectsBackgroundTaskUi {
                 { duration: 2200 },
             );
         }
+        if (options.runInCloud && !options.untilDone) {
+            const moved = await this.moveCreatedConversationToCloud(conversation, cwd, outbound);
+            const movedSummary = conversationToSummary(moved);
+            this.host.conversations?.recordSnapshot(movedSummary);
+            return { summary: movedSummary, outbound };
+        }
         if (options.untilDone) {
             const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound);
             const startedSummary = conversationToSummary(started);
@@ -656,6 +698,24 @@ export class MobileProjectsBackgroundTaskUi {
         const summary = conversationToSummary(conversation);
         this.host.conversations?.recordSnapshot(summary);
         return { summary, outbound };
+    }
+
+    /**
+     * New task with "Cloud" picked: the conversation was created here without a message; move it to Qaaq cloud and
+     * start its first turn there (`doc/qaap-cloud-handoff.md`). When the move is cancelled or fails (the service has
+     * said why) the empty conversation is removed again and the draft goes back to the composer.
+     */
+    protected async moveCreatedConversationToCloud(conversation: QaapAgentConversationDTO, cwd: string, outbound: string): Promise<QaapAgentConversationDTO> {
+        const outcome = await this.host.cloudHandoff?.moveToCloud({
+            conversationId: conversation.id,
+            projectKey: conversation.parallelBaseCwd ?? cwd,
+            start: outbound,
+        }) ?? 'unavailable';
+        if (outcome !== 'moved') {
+            void deleteConversation(conversation.id).catch(() => undefined);
+            throw new QaapCloudNewTaskNotMovedError(outcome);
+        }
+        return getConversation(conversation.id).catch(() => conversation);
     }
 
     /**

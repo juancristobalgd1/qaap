@@ -81,6 +81,7 @@ import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import {
     markPreferAgentsSurface,
     peekPreferDesktopIde,
@@ -292,6 +293,10 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     @inject(QaapWorkHubDiffService)
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public readonly workHubDiff: QaapWorkHubDiffService;
+
+    @inject(QaapCloudHandoffService) @optional()
+    /** @internal Desktop ↔ cloud handoff UI (renders nothing off the desktop app or with the flag off). */
+    public readonly cloudHandoff?: QaapCloudHandoffService;
 
     @inject(QaapCommitMessageAi) @optional()
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */

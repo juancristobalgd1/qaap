@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { createCloudHandoffTargetChip, syncCloudHandoffTargetChips } from './mobile-projects-cloud-handoff-target-chip';
 import { Event as TheiaEvent } from '@theia/core/lib/common/event';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -761,6 +762,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public readonly commitMessageAi: MobileProjectsPanelOptions['commitMessageAi'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly composerPromptImprover: MobileProjectsPanelOptions['composerPromptImprover'];
+    /** Desktop ↔ cloud handoff UI; `undefined` or unavailable outside the desktop app (`doc/qaap-cloud-handoff.md`). */
+    public readonly cloudHandoff: MobileProjectsPanelOptions['cloudHandoff'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly openPreferencesSheet: MobileProjectsPanelOptions['openPreferencesSheet'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
@@ -2477,11 +2480,21 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         const controls = document.createElement('div');
         controls.className = 'qaap-empty-welcome-workspace-controls';
         controls.append(...(['project', 'branch', 'destination'] as const).map(kind => this.createEmptyWelcomeProjectLink(project, kind)));
+        // Desktop app + QAAP_CLOUD_HANDOFF: where the next task runs ("This Mac | Cloud").
+        const target = createCloudHandoffTargetChip(this.cloudHandoff, project.id);
+        if (target) {
+            controls.append(target);
+        }
         extras.append(controls);
         if (hints) {
             extras.append(hints);
         }
         return extras;
+    }
+
+    /** Repaints (or adds / removes) the new-task "This Mac | Cloud" chips when the handoff state changes. */
+    syncCloudHandoffNewTaskChip(): void {
+        syncCloudHandoffTargetChips(this.root, this.cloudHandoff, this.hubHeaderUi.resolveHeaderProject()?.id);
     }
 
     protected createEmptyWelcomeProjectLink(project: MobileProjectEntry, kind: 'project' | 'branch' | 'destination'): HTMLButtonElement {
