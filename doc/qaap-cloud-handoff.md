@@ -5,7 +5,9 @@ This document covers **step 1: linking the desktop app to the user's Qaaq accoun
 conversation and its working tree** ([Moving a conversation](#moving-a-conversation-steps-23)), and **step 4: the Work
 Hub UI** ([Using it](#using-it-step-4)).
 
-Everything is behind the flag `QAAP_CLOUD_HANDOFF=1`, off by default on both sides.
+Everything is behind the flag `QAAP_CLOUD_HANDOFF=1`. Since 2026-12-08 it is on in production (qaaq.dev `.env`, forwarded
+by `docker-compose.yml`) and on by default in the desktop app (installed builds and `start:electron`; `QAAP_CLOUD_HANDOFF=0`
+turns it off). Anywhere else it is off unless set.
 
 ## Why a link at all
 
@@ -149,7 +151,7 @@ Logged with `logSecurityEvent` (`[qaap-security]` lines): `link_started`, `link_
 | Variable | Where | Effect |
 |---|---|---|
 | `QAAP_CLOUD_HANDOFF=1` | cloud (control plane) | Serves the endpoints above. |
-| `QAAP_CLOUD_HANDOFF=1` | desktop (Electron main env) | Shows the Profile card and enables the main-process service. |
+| `QAAP_CLOUD_HANDOFF=1` | desktop (Electron main env) | Shows the Profile card and enables the main-process service. Default on (`resolveQaapPackagedRuntimeEnvironment`, `qaap-start-electron.mjs`); `0` turns it off. |
 | `QAAP_CLOUD_URL` | desktop | Cloud to link to. Default `https://qaaq.dev`. Must be `https://…`, or `http://` on `localhost`/`127.0.0.1`/`[::1]`; anything else falls back to the default. |
 
 `verificationUri` is built from the cloud's public origin (`resolveQaapPublicOrigin`, i.e. `QAAP_OAUTH_PUBLIC_URL` in
