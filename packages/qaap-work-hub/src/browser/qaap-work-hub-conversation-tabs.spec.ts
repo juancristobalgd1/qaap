@@ -283,6 +283,40 @@ describe('QaapWorkHubConversationTabs (strip)', () => {
         deepLinked.dispose();
     });
 
+    it('after a reload waits for the conversation list to know the thread before reopening it', async () => {
+        let before: string | undefined = 'late';
+        const first = new QaapWorkHubConversationTabs({
+            activeConversationId: () => before,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: () => undefined,
+            openNewChat: () => undefined,
+        });
+        first.sync();
+        first.dispose();
+        before = undefined;
+        let listLoaded = false;
+        const opened: string[] = [];
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => undefined,
+            describeConversation: id => listLoaded ? { title: id } : undefined,
+            isConversationDeleted: () => false,
+            openConversation: id => { opened.push(id); },
+            openNewChat: () => undefined,
+        });
+        strip.sync();
+        await Promise.resolve();
+        expect(opened).to.deep.equal([], 'not before the list knows it');
+        expect(strip.node.querySelector<HTMLElement>('.qaap-work-hub-conversation-tab.theia-mod-active')?.dataset.tabKey)
+            .to.equal('conversation:late', 'the tab stays active while waiting');
+        listLoaded = true;
+        strip.sync();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(opened).to.deep.equal(['late']);
+        strip.dispose();
+    });
+
     it('does not reopen a conversation that was deleted while the page reloaded', async () => {
         let before: string | undefined = 'gone';
         const first = new QaapWorkHubConversationTabs({

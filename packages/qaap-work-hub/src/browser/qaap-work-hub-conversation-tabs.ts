@@ -441,6 +441,11 @@ interface QaapConversationTabMenuItem {
     readonly run: () => void | Promise<void>;
 }
 
+/** How long a reload waits for the previously active conversation before settling on New chat. */
+const RESTORE_ACTIVE_TIMEOUT_MS = 20_000;
+/** How often the strip looks again while it waits for that conversation. */
+const RESTORE_ACTIVE_RETRY_MS = 250;
+
 /** The tab strip (left of the header) and its "+" (new chat); one per Work Hub panel. */
 export class QaapWorkHubConversationTabs {
     readonly node: HTMLElement;
@@ -462,8 +467,10 @@ export class QaapWorkHubConversationTabs {
      * the first sync, so a reload in the middle of a turn lands back on the live thread instead of New chat.
      */
     protected pendingRestoreConversationId: string | undefined;
-    /** That conversation while it loads: the idle settle must not move the strip to New chat meanwhile. */
-    protected restoringConversationId: string | undefined;
+    /** openConversation was called for {@link pendingRestoreConversationId}. */
+    protected restoreRequested = false;
+    protected restoreDeadline: number | undefined;
+    protected restoreRetryTimer: ReturnType<typeof setTimeout> | undefined;
     /** The open tab menu (right click, long press, or the menu key) and what removes it. */
     protected tabMenu: HTMLElement | undefined;
     protected tabMenuDispose: (() => void) | undefined;
@@ -541,42 +548,62 @@ export class QaapWorkHubConversationTabs {
     }
 
     /**
-     * First sync after a reload: reopens the conversation that was active (unless something else is already open,
-     * e.g. a notification deep link, or it was deleted meanwhile). True while that conversation is still loading.
+     * First syncs after a reload: reopens the conversation that was active, unless something else is already open
+     * (e.g. a notification deep link), New chat was asked for, or it was deleted meanwhile. It waits until the
+     * conversation list knows the thread (opening earlier finds no project for it), then holds the tab until the
+     * transcript shows it, up to {@link RESTORE_ACTIVE_TIMEOUT_MS}. True while the strip must keep waiting.
      */
     protected restoreActiveConversationAfterReload(active: string | undefined): boolean {
-        if (this.restoringConversationId !== undefined) {
-            if (active === undefined && !this.newChatRequested) {
-                this.render();
-                return true;
-            }
-            this.restoringConversationId = undefined;
-            return false;
-        }
         const pending = this.pendingRestoreConversationId;
         if (pending === undefined) {
             return false;
         }
-        this.pendingRestoreConversationId = undefined;
-        if (active !== undefined || this.newChatRequested || this.host.isConversationDeleted(pending)) {
-            return false;
+        if (this.restoreDeadline === undefined) {
+            this.restoreDeadline = Date.now() + RESTORE_ACTIVE_TIMEOUT_MS;
         }
-        this.restoringConversationId = pending;
-        const settle = (): void => {
-            if (this.restoringConversationId === pending) {
-                this.restoringConversationId = undefined;
-                this.sync();
-            }
+        const give = (): false => {
+            this.pendingRestoreConversationId = undefined;
+            this.restoreRequested = false;
+            this.clearRestoreRetry();
+            return false;
         };
-        void Promise.resolve()
-            .then(() => this.host.openConversation(pending))
-            .then(settle, settle);
+        if (active !== undefined || this.newChatRequested || this.host.isConversationDeleted(pending)
+            || Date.now() > this.restoreDeadline) {
+            return give();
+        }
+        if (!this.restoreRequested && this.host.describeConversation(pending) !== undefined) {
+            this.restoreRequested = true;
+            void Promise.resolve()
+                .then(() => this.host.openConversation(pending))
+                .catch(() => undefined);
+        }
+        // The conversation list and the transcript arrive asynchronously: look again shortly even if nothing
+        // else re-syncs the strip.
+        this.scheduleRestoreRetry();
         this.render();
         return true;
     }
 
+    protected scheduleRestoreRetry(): void {
+        if (this.restoreRetryTimer !== undefined) {
+            return;
+        }
+        this.restoreRetryTimer = setTimeout(() => {
+            this.restoreRetryTimer = undefined;
+            this.sync();
+        }, RESTORE_ACTIVE_RETRY_MS);
+    }
+
+    protected clearRestoreRetry(): void {
+        if (this.restoreRetryTimer !== undefined) {
+            clearTimeout(this.restoreRetryTimer);
+            this.restoreRetryTimer = undefined;
+        }
+    }
+
     dispose(): void {
         this.clearIdleSync();
+        this.clearRestoreRetry();
         this.cancelLongPress();
         this.closeTabMenu();
         if (this.scrollFadeFrame !== undefined && typeof cancelAnimationFrame === 'function') {
