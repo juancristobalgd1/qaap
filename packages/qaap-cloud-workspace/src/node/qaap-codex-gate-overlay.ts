@@ -15,6 +15,7 @@ import { QAAP_AGENT_DELEGATION_ENV_PREFIX, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP
 import { QAAP_AGENT_MCP_TOOLSETS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { resolveQaapCloudWorkspaceResource } from './qaap-cloud-workspace-resource';
 import { nls } from '@theia/core/lib/common/nls';
+import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
 
 /** File name of the standalone Codex PreToolUse hook shipped in this package's `resources/`. */
 export const QAAP_TOOL_GATE_CODEX_HOOK_FILE = 'qaap-tool-gate-codex-hook.mjs';
@@ -797,7 +798,7 @@ export class QaapCodexGateOverlayBuilder {
     protected runAsOwner(owner: { uid: number; gid: number }, input: object): boolean {
         const result = spawnSync(process.execPath, ['-e', QaapCodexGateOverlayBuilder.AGENT_FINISH_SCRIPT], {
             uid: owner.uid, gid: owner.gid, cwd: '/', input: JSON.stringify(input), timeout: 30000,
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, stdio: ['pipe', 'ignore', 'ignore'],
+            env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), stdio: ['pipe', 'ignore', 'ignore'],
         });
         return result.status === 0;
     }
@@ -833,7 +834,7 @@ export class QaapCodexGateOverlayBuilder {
         const result = spawnSync(process.execPath, ['-e', script], {
             ...(owner ? { uid: owner.uid, gid: owner.gid ?? owner.uid } : {}),
             cwd: '/', input: JSON.stringify(input), timeout: 30000, maxBuffer: 16 * 1024 * 1024,
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'],
+            env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), stdio: ['pipe', 'pipe', 'ignore'],
         });
         return result.status === 0 ? String(result.stdout) : undefined;
     }

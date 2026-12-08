@@ -14,6 +14,7 @@ import { ElectronMainApplication } from '@theia/core/lib/electron-main/electron-
 import { isOSX } from '@theia/core/lib/common/os';
 import { QaapRemoteWindowContentsPolicy } from '@theia/qaap-remote-electron/lib/electron-main/qaap-remote-window-contents-policy';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
+import { isQaapMisdirectedNodeLaunch } from './qaap-desktop-second-instance';
 
 /**
  * Raster icon of the product (`resources/media`). BrowserWindow and the macOS dock cannot use the
@@ -58,6 +59,20 @@ export class QaapElectronMainApplication extends ElectronMainApplication {
      * server wrote) must not be able to navigate a subframe to `file:` or a custom scheme, or open links with the system without asking: see
      * `QaapRemoteWindowContentsPolicy`, which runs upstream's own handlers unchanged for every other window.
      */
+    /**
+     * A child the backend meant to run as Node (`process.execPath -e <script>` or `process.execPath <script.js>`) but
+     * started without `ELECTRON_RUN_AS_NODE=1` reaches here as a "second instance". Upstream answers every second
+     * instance by opening a window, so each such helper used to open an extra Qaap window. Ignore those launches; a
+     * real relaunch by the user still opens a window as before.
+     */
+    protected override async onSecondInstance(event: ElectronEvent, argv: string[], cwd: string, originalArgv: string[]): Promise<void> {
+        if (isQaapMisdirectedNodeLaunch(originalArgv)) {
+            console.warn('[qaap-desktop] Ignored a Node helper launched as a second app instance (missing ELECTRON_RUN_AS_NODE).');
+            return;
+        }
+        return super.onSecondInstance(event, argv, cwd, originalArgv);
+    }
+
     protected override onWebContentsCreated(event: ElectronEvent, webContents: WebContents): void {
         this.remoteWindowContents.configure(webContents, () => super.onWebContentsCreated(event, webContents));
     }

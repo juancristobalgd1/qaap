@@ -11,6 +11,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { signalAgentProcess } from './qaap-agent-process-signal';
+import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
 
 /** Result of checking that an OpenCode binary loads the Qaap gate plugin and fires `tool.execute.before`. */
 export interface QaapOpencodeGateProbeVerdict {
@@ -252,7 +253,7 @@ export class QaapOpencodeGateProbe {
     protected createAgentDirectory(agentDir: string, drop: { uid: number; gid: number }): boolean {
         const result = spawnSync(process.execPath, ['-e', "require('fs').mkdirSync(process.argv[1],{mode:0o700})", agentDir], {
             uid: drop.uid, gid: drop.gid, cwd: '/', timeout: 30000,
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, stdio: 'ignore',
+            env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), stdio: 'ignore',
         });
         return result.status === 0;
     }
@@ -414,7 +415,7 @@ export class QaapOpencodeGateProbe {
     /** Same guarded read as {@link readProbeFile}, in a child running as the agent; overridable for tests. */
     protected async readProbeFileAsAgent(file: string, drop: { uid: number; gid: number }): Promise<string[]> {
         const result = await this.runBounded(process.execPath, ['-e', AGENT_READ_PROBE_FILE_SCRIPT, file, String(MAX_PROBE_FILE_BYTES)], {
-            env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+            env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }),
             cwd: path.parse(os.tmpdir()).root,
             timeoutMs: AGENT_READ_TIMEOUT_MS,
             maxStdoutBytes: MAX_PROBE_FILE_BYTES,
