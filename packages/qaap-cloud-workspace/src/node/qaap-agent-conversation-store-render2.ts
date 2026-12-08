@@ -1,4 +1,5 @@
 // Extracted from qaap-agent-conversation-store.ts
+import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { neutralizeQaapAgentMentions } from '../common/qaap-agent-delegation-protocol';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
@@ -71,10 +72,10 @@ export function mutatingGitExtracted(ctx: QaapAgentConversationStoreContext, cwd
 
 /** {@link mutatingGitExtracted} with stdout kept as the exact bytes git wrote (for patches). */
 export function mutatingGitBufferExtracted(ctx: QaapAgentConversationStoreContext, cwd: string, args: string[],
-    timeoutMs: number = QAAP_GIT_DEFAULT_TIMEOUT_MS, env?: NodeJS.ProcessEnv): Promise<QaapGitBufferRunResult> {
+    timeoutMs: number = QAAP_GIT_DEFAULT_TIMEOUT_MS, env?: NodeJS.ProcessEnv, maxBuffer = 64 * 1024 * 1024): Promise<QaapGitBufferRunResult> {
     try {
         const wrapped = wrapMutatingGit(ctx, cwd, args, env);
-        return runGitBufferAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+        return runGitBufferAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer });
     } catch (error) {
         return Promise.resolve({ status: null, stdout: Buffer.alloc(0), stderr: error instanceof Error ? error.message : String(error) });
     }
@@ -685,6 +686,8 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
     if (!conv) {
         throw new Error('Conversation not found.');
     }
+    // Desktop ↔ cloud handoff: only the side holding the lease starts turns (doc/qaap-cloud-handoff.md).
+    assertQaapConversationWritableHere(conv);
     if (internal?.clientMessageId) {
         // A queued submission is accepted before it becomes a transcript message. Include the
         // pending queue in the idempotency check so a retry cannot enqueue the same follow-up twice.
@@ -1004,6 +1007,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     if (!conv) {
         throw new Error('Conversation not found.');
     }
+    assertQaapConversationWritableHere(conv);
     const force = options?.force === true;
     if (conv.status === 'streaming') {
         if (!force) {

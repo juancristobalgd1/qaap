@@ -49,6 +49,11 @@ import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
 import { QaapAgentHookEndpoint } from './qaap-agent-hook-endpoint';
 import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endpoint';
 import { QaapHandoffLinkEndpoint } from './qaap-handoff-link-endpoint';
+import { QaapHandoffConversationEndpoint } from './qaap-handoff-conversation-endpoint';
+import { QaapHandoffConversationService } from './qaap-handoff-conversation-service';
+import { QaapCloudHandoffBridgeTransport, QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
+import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
+import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
 import { QaapUserMcpAgentService } from './user-mcp/qaap-user-mcp-agent-service';
@@ -548,6 +553,16 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     // Desktop ↔ cloud handoff, step 1: linking a desktop app to the account (QAAP_CLOUD_HANDOFF, control plane only).
     bind(QaapHandoffLinkEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapHandoffLinkEndpoint);
+    // Steps 2–3: moving conversations between the desktop and the cloud (control plane forwards, tenant serves).
+    bind(QaapHandoffConversationService).toSelf().inSingletonScope();
+    bind(QaapHandoffConversationEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapHandoffConversationEndpoint);
+    // Desktop side (desktop runtime only, 404 elsewhere): the link token stays in Electron main (bridge transport).
+    bind(QaapCloudHandoffBridgeTransport).toSelf().inSingletonScope();
+    bind(QaapCloudHandoffTransport).toService(QaapCloudHandoffBridgeTransport);
+    bind(QaapCloudHandoffDesktopClient).toSelf().inSingletonScope();
+    bind(QaapLocalHandoffEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapLocalHandoffEndpoint);
     // User MCP gateway: a root singleton (one per backend, i.e. one per tenant in production), not per frontend connection.
     bind(QaapUserMcpRegistry).toDynamicValue(() => new QaapUserMcpRegistry()).inSingletonScope();
     bind(QaapUserMcpGateway).toDynamicValue(({ container }) => new QaapUserMcpGateway({

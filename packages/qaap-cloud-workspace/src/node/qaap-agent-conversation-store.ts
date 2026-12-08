@@ -118,6 +118,7 @@ import { applyAccumulatorStructuredOutputExtracted, applyTaskOutcomeExtracted, b
 import { appendAgentReplyExtracted, appendCheckpointTraceExtracted, appendClosingReportTraceExtracted, appendRunCancelledTraceExtracted, buildTaskCreateRequestExtracted, clearRunActiveExtracted, detectAgentBlockedNeedExtracted, extractAgentMentionFromUserMessageExtracted, failTurnBeforeSpawnExtracted, finalizeStreamingAgentMessageExtracted, markTurnFailedExtracted, maybeAutoContinueIncompleteTurnExtracted, maybeRetryTurnWithFallbackModelExtracted, postAutoContinueMessageExtracted, prepareContextCompactionForTurnExtracted, publishFinalizedAgentMessageExtracted, reportPreviewBootstrapFailureExtracted, resolveTurnAgentExtracted, stripLeadingAgentMentionExtracted } from './qaap-agent-conversation-store-tool-pills2';
 import { applyAgUiTranscriptEventExtracted, buildPromptExtracted, clearAgUiReducerExtracted, cwdMatchesGithubRepoExtracted, fireAgentMessageWireUpdateExtracted, flushPersistExtracted, forceStopZombieTurnExtracted, maybeAutoResumeInterruptedTurnExtracted, recordStreamMetricsExtracted, resolveRunAgentMessageIdExtracted, restoreFromDiskExtracted, schedulePersistExtracted, stageWireMetricsBaselineExtracted, startTurnWatchdogExtracted, sweepZombieStreamingTurnsExtracted, tryAutoLinkConversationToGitBranchExtracted } from './qaap-agent-conversation-store-live-status2';
 import { ensureQaapLoopStallMonitor } from './qaap-loop-stall-monitor';
+import { allocateQaapWorktreeOrdinal } from './qaap-worktree-ordinal-allocator';
 import { captureCheckpointExtracted, discardCheckpointRefExtracted, countDurableLoopSpawnsExtracted, findLiveChatTurnRunExtracted, interruptStreamingTurnForRestartExtracted, maybeRetryTurnWithFallbackModelViaGraphExtracted, persistExtracted, reapOrphanedChatTurnRunsExtracted, resumeInterruptedTurnViaGraphExtracted, settleChatTurnRunExtracted } from './qaap-agent-conversation-store-thought-brief2';
 import { previewRewindExtracted, restoreCheckpointExtracted, rewindToMessageExtracted } from './qaap-agent-conversation-store-diff2';
 import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
@@ -161,9 +162,9 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         return mutatingGitExtracted(this, cwd, args, env, timeoutMs, input);
     }
 
-    /** @internal Like {@link mutatingGit} but stdout is the exact bytes git wrote (patches). */
-    public mutatingGitBuffer(cwd: string, args: string[], timeoutMs?: number, env?: NodeJS.ProcessEnv): Promise<QaapGitBufferRunResult> {
-        return mutatingGitBufferExtracted(this, cwd, args, timeoutMs, env);
+    /** @internal Like {@link mutatingGit} but stdout is the exact bytes git wrote (patches, handoff bundles). */
+    public mutatingGitBuffer(cwd: string, args: string[], timeoutMs?: number, env?: NodeJS.ProcessEnv, maxBuffer?: number): Promise<QaapGitBufferRunResult> {
+        return mutatingGitBufferExtracted(this, cwd, args, timeoutMs, env, maxBuffer);
     }
 
     /** Per-repository chain for checkpoint/restore git sequences (see {@link QaapGitCwdSerializer}). */
@@ -665,6 +666,34 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         }
         const next: QaapAgentConversation = { ...conv, ...patch, updatedAt: Date.now() };
         this.conversations.set(conversationId, next);
+        this.fire({ type: 'updated', conversation: toConversationSummary(next) });
+        this.flushPersist();
+        return next;
+    }
+
+    /**
+     * Desktop ↔ cloud handoff (`doc/qaap-cloud-handoff.md`): inserts a conversation as a whole under its own id, or
+     * replaces it, allocating a worktree ordinal so a handoff worktree stays under its project's sidebar card.
+     */
+    upsertHandoffConversation(conversation: QaapAgentConversation): QaapAgentConversation {
+        const existed = this.conversations.has(conversation.id);
+        const worktreeOrdinal = conversation.worktreeOrdinal
+            ?? allocateQaapWorktreeOrdinal(this, conversation.cwd, conversation.parallelBaseCwd, conversation.ownerLogin);
+        const next: QaapAgentConversation = { ...conversation, ...(worktreeOrdinal ? { worktreeOrdinal } : {}) };
+        this.conversations.set(next.id, next);
+        this.fire(existed ? { type: 'updated', conversation: toConversationSummary(next) } : { type: 'created', conversation: toConversationSummary(next) });
+        this.flushPersist();
+        return next;
+    }
+
+    /** Desktop ↔ cloud handoff: replaces a conversation with `update(current)` and persists it at once. */
+    updateHandoffConversation(id: string, update: (current: QaapAgentConversation) => QaapAgentConversation): QaapAgentConversation | undefined {
+        const conv = this.conversations.get(id);
+        if (!conv) {
+            return undefined;
+        }
+        const next = update(conv);
+        this.conversations.set(id, next);
         this.fire({ type: 'updated', conversation: toConversationSummary(next) });
         this.flushPersist();
         return next;

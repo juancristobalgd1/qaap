@@ -1034,7 +1034,8 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
     }
 
     protected isControlPlanePath(url: string | undefined): boolean {
-        const pathname = (url ?? '/').split('?', 1)[0];
+        // Lower-cased: Express matches routes case-insensitively, so `/QAAP/API/HANDOFF/…` must not slip past to a tenant.
+        const pathname = (url ?? '/').split('?', 1)[0].toLowerCase();
         return pathname === QAAP_HEALTH_API_PATH
             || pathname.startsWith(`${QAAP_AUTH_API_PATH}/`)
             || pathname === QAAP_GITHUB_OAUTH_START_PATH

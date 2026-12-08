@@ -29,6 +29,12 @@ export interface QaapTenantBackendAssertionPayload {
     readonly user: QaapAuthSessionUser;
     /** Forwarded only over the private loopback proxy; never emitted to browser responses. */
     readonly githubAccessToken: string;
+    /**
+     * Set only by the control plane when it forwards a desktop handoff transfer it authenticated with a link token
+     * (`doc/qaap-cloud-handoff.md`). The tenant's handoff routes require it, so a browser session proxied to the tenant
+     * (through any path spelling) can never reach them. Signed like the rest of the body.
+     */
+    readonly purpose?: 'handoff';
 }
 /**
  * The user as carried by an assertion. `githubId` travels inside the signed body, so only the control plane
@@ -79,6 +85,7 @@ export function createQaapTenantBackendAssertion(
         expiresAt,
         user: normalizeAssertionUser(payload.user),
         githubAccessToken: payload.githubAccessToken,
+        ...(payload.purpose === 'handoff' ? { purpose: 'handoff' as const } : {}),
     };
     const encoded = encode(JSON.stringify(body));
     return `${encoded}.${signature(encoded, secret)}`;
@@ -141,6 +148,7 @@ export function verifyQaapTenantBackendAssertion(
             expiresAt,
             user: normalizeAssertionUser(user),
             githubAccessToken,
+            ...(parsed.purpose === 'handoff' ? { purpose: 'handoff' as const } : {}),
         };
     } catch {
         return undefined;

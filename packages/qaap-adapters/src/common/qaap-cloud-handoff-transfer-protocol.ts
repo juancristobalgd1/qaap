@@ -1,0 +1,344 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+/**
+ * Desktop ↔ cloud handoff, steps 2 and 3 (`doc/qaap-cloud-handoff.md`): moving a conversation and its working tree
+ * between the desktop app and the user's Qaaq cloud tenant, at turn boundaries, for repositories with a GitHub remote.
+ *
+ * The unit of a handoff is (1) a git snapshot of the working tree (a bundle of the commits the remote does not have,
+ * plus one snapshot commit of the uncommitted changes), (2) the conversation document with the SAME id, and (3) a
+ * lease with an epoch, so only one side owns (may write) the conversation at a time.
+ */
+
+import { QAAP_HANDOFF_API_PATH } from './qaap-cloud-handoff-protocol';
+
+/** `POST`, framed body ({@link QAAP_HANDOFF_FRAMING_CONTENT_TYPE}: {@link QaapHandoffImportHeader} + bundle) → {@link QaapHandoffImportResponse}. */
+export const QAAP_HANDOFF_CONVERSATIONS_PATH = `${QAAP_HANDOFF_API_PATH}/conversations`;
+export const QAAP_HANDOFF_IMPORT_PATH = `${QAAP_HANDOFF_CONVERSATIONS_PATH}/import`;
+/** `POST /:id/export` JSON {@link QaapHandoffExportRequest} → framed {@link QaapHandoffExportHeader} + return bundle. */
+export const qaapHandoffExportPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/export`;
+/** `GET /:id/lease` → {@link QaapHandoffLease}. */
+export const qaapHandoffLeasePath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/lease`;
+/** `POST /:id/heartbeat` JSON `{ epoch }` → {@link QaapHandoffLease}, or 409 `stale_epoch`. */
+export const qaapHandoffHeartbeatPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/heartbeat`;
+
+/** A conversation id as it may appear in a handoff route (UUIDs and the store's own ids). */
+export const QAAP_HANDOFF_CONVERSATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const ID_SEGMENT = '[A-Za-z0-9][A-Za-z0-9_-]{0,127}';
+
+/**
+ * The handoff transfer routes, exactly: the only ones (with whoami and unlink) a desktop link token may call, and the
+ * only handoff paths the control plane forwards to the token owner's tenant backend.
+ */
+export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: string; readonly path: RegExp }> = [
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_IMPORT_PATH}$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/export$`) },
+    { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/lease$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/heartbeat$`) },
+];
+
+/** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
+export function isQaapHandoffTransferRoute(method: string | undefined, url: string | undefined): boolean {
+    const verb = (method ?? '').toUpperCase();
+    // Lower-cased: Express matches routes case-insensitively, so every check must too.
+    const pathname = (url ?? '').split('?', 1)[0].toLowerCase();
+    return QAAP_HANDOFF_TRANSFER_ROUTES.some(route => route.method === verb && route.path.test(pathname));
+}
+
+/** True for any path under {@link QAAP_HANDOFF_CONVERSATIONS_PATH} (served by the conversation side, not the link side). */
+export function isQaapHandoffConversationsPath(url: string | undefined): boolean {
+    const pathname = (url ?? '').split('?', 1)[0].toLowerCase();
+    return pathname === QAAP_HANDOFF_CONVERSATIONS_PATH || pathname.startsWith(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/`);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Limits
+// ---------------------------------------------------------------------------------------------------------------
+
+/** A changed file above this size is left out of the snapshot (reported in {@link QaapHandoffManifest.skipped}). */
+export const QAAP_HANDOFF_MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** A bundle above this size is refused (`bundle_too_large`). */
+export const QAAP_HANDOFF_MAX_BUNDLE_BYTES = 100 * 1024 * 1024;
+/** The JSON header of a framed body (manifest + conversation document). */
+export const QAAP_HANDOFF_MAX_HEADER_BYTES = 16 * 1024 * 1024;
+/** Whole framed request/response body accepted by the control plane and the tenant. */
+export const QAAP_HANDOFF_MAX_BODY_BYTES = QAAP_HANDOFF_MAX_BUNDLE_BYTES + QAAP_HANDOFF_MAX_HEADER_BYTES + 8;
+/** How long a cloud tenant keeps a returned handoff worktree, its refs and its export (idempotent re-export). */
+export const QAAP_HANDOFF_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Framing: `QHO1` + uint32 big-endian header length + UTF-8 JSON header + raw git bundle bytes (to the end).
+// ---------------------------------------------------------------------------------------------------------------
+
+export const QAAP_HANDOFF_FRAMING_CONTENT_TYPE = 'application/x-qaap-handoff';
+export const QAAP_HANDOFF_FRAMING_MAGIC = 'QHO1';
+/** Bytes before the JSON header: the magic and the header length. */
+export const QAAP_HANDOFF_FRAMING_PREFIX_BYTES = 8;
+
+// ---------------------------------------------------------------------------------------------------------------
+// DTOs
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Where a conversation lives. `moving` / `returning`: in transit; neither side accepts new turns. */
+export type QaapConversationHandoffLocation = 'local' | 'moving' | 'cloud' | 'returning';
+
+/** Optional `handoff` field of a conversation (absent for conversations that never moved). */
+export interface QaapConversationHandoffState {
+    readonly state: QaapConversationHandoffLocation;
+    /** Lease generation: bumped on every move, so a request carrying an older epoch is fenced off (`stale_epoch`). */
+    readonly epoch: number;
+    /** Snapshot commit S the cloud copy started from (both sides keep it under `refs/qaap/handoff/<id>/`). */
+    readonly baseSha?: string;
+    /** Desktop only: HEAD when the conversation moved (S's parent), to tell whether the local tree moved on since. */
+    readonly headSha?: string;
+    /** Last snapshot uploaded or returned. */
+    readonly uploadedSha?: string;
+    readonly lastSyncAt?: number;
+    /** Idempotency key of the import that created this lease. */
+    readonly clientRequestId?: string;
+    /** Cloud only: messages the import brought, so the export returns only what the cloud added. */
+    readonly importedMessageCount?: number;
+    /** Cloud only: when the lease went back to the desktop (worktree and refs are kept {@link QAAP_HANDOFF_RETENTION_MS}). */
+    readonly returnedAt?: number;
+    /** Cloud only: idempotency key of the export that returned the lease (a lost answer can be fetched again). */
+    readonly exportRequestId?: string;
+    /** Last heartbeat of the owner. */
+    readonly heartbeatAt?: number;
+    /**
+     * Desktop only: when the current move or return started (`moving` / `returning`), so an interrupted transfer can be
+     * told apart from one the cloud may still be processing.
+     */
+    readonly transitStartedAt?: number;
+    /** Cloud only: when the sweeper removed the returned worktree and refs ({@link QAAP_HANDOFF_RETENTION_MS} after return). */
+    readonly sweptAt?: number;
+}
+
+/** Which side this process is, for {@link isQaapConversationHandoffWritableHere}. */
+export type QaapHandoffSide = 'local' | 'cloud';
+
+/** A conversation may take new turns on this side only while it never moved or its lease says it lives here. */
+export function isQaapConversationHandoffWritableHere(handoff: QaapConversationHandoffState | undefined, side: QaapHandoffSide): boolean {
+    return !handoff || handoff.state === side;
+}
+
+export interface QaapHandoffManifest {
+    /** `github:owner/repo` of the remote the base commit exists on. */
+    readonly repoIdentity: string;
+    /** Local branch (`undefined` on a detached HEAD). */
+    readonly branch?: string;
+    readonly headSha: string;
+    /** Newest ancestor of HEAD known to exist on the remote: the bundle's prerequisite. */
+    readonly baseSha: string;
+    /** Remote branch the base was taken from, so a receiver missing it knows what to fetch. */
+    readonly baseRef: string;
+    /** Snapshot commit S: parent HEAD, tree = the working tree minus the deny-list and the oversized files. */
+    readonly snapshotSha: string;
+    /** Changed paths left out by the deny-list (secrets). */
+    readonly excluded: readonly string[];
+    /** Changed paths left out because they exceed {@link QAAP_HANDOFF_MAX_FILE_BYTES}. */
+    readonly skipped: readonly string[];
+    /** Paths whose content differs between HEAD and S. */
+    readonly changedFiles: number;
+    /** Bundle size. */
+    readonly bytes: number;
+}
+
+/** Header of `POST …/conversations/import`. */
+export interface QaapHandoffImportHeader {
+    readonly clientRequestId: string;
+    /** Epoch the desktop proposes for the cloud lease (its own epoch + 1). */
+    readonly epoch: number;
+    readonly manifest: QaapHandoffManifest;
+    /** The conversation document, same id (sanitized on the cloud side). */
+    readonly conversation: QaapHandoffConversationDocument;
+    /** Where the conversation ran on the desktop, for the agent's context note. */
+    readonly localPath?: string;
+    /** Start a turn right after the import with this message. */
+    readonly start?: { readonly message: string };
+}
+
+/**
+ * The part of a conversation that travels. Messages are kept as-is (the cloud strips local task ids and run flags);
+ * everything machine-local (checkpoints, worktree, tasks, pull request watches) stays behind.
+ */
+export interface QaapHandoffConversationDocument {
+    readonly id: string;
+    readonly title: string;
+    readonly agentId: string;
+    readonly agentModel?: unknown;
+    readonly createdAt: number;
+    readonly messages: readonly QaapHandoffMessageDocument[];
+    readonly pendingUserMessages?: readonly unknown[];
+    readonly contextCompaction?: unknown;
+    readonly interactionModeId?: string;
+    readonly effort?: string;
+    readonly approvalPolicyId?: string;
+    readonly toolApprovalRules?: unknown;
+    readonly autoApprove?: boolean;
+    readonly contextWindowSize?: number;
+}
+
+export interface QaapHandoffMessageDocument {
+    readonly id: string;
+    readonly role: 'user' | 'agent';
+    readonly content: string;
+    readonly createdAt: number;
+    readonly [key: string]: unknown;
+}
+
+export interface QaapHandoffImportResponse {
+    readonly conversationId: string;
+    readonly lease: QaapHandoffLease;
+    /** The cloud worktree the conversation now runs in. */
+    readonly cloudPath: string;
+    /** The import was a replay of an earlier one with the same `clientRequestId`. */
+    readonly replayed?: boolean;
+    /** A turn was started (`start`). */
+    readonly started?: boolean;
+}
+
+/** Body of `POST …/:id/export`. */
+export interface QaapHandoffExportRequest {
+    readonly clientRequestId: string;
+    /** The lease epoch the desktop believes the cloud holds. */
+    readonly epoch: number;
+    /** The snapshot the desktop still has (`refs/qaap/handoff/<id>/out`): the return bundle is built against it. */
+    readonly haveSha: string;
+    /** Cancel a running turn instead of answering 409 `busy`. */
+    readonly force?: boolean;
+}
+
+/** Header of the framed export answer; the return bundle follows it. */
+export interface QaapHandoffExportHeader {
+    readonly lease: QaapHandoffLease;
+    readonly returnManifest: QaapHandoffReturnManifest;
+    readonly delta: QaapHandoffConversationDelta;
+    readonly replayed?: boolean;
+}
+
+export interface QaapHandoffReturnManifest {
+    /** The snapshot the return bundle is built against (the desktop's S). */
+    readonly haveSha: string;
+    /** Return snapshot C: parent = the cloud worktree's HEAD, tree = its working tree. */
+    readonly snapshotSha: string;
+    /** The cloud worktree's HEAD (C's parent): equal to S's parent unless the cloud committed. */
+    readonly headSha: string;
+    readonly excluded: readonly string[];
+    readonly skipped: readonly string[];
+    readonly changedFiles: number;
+    readonly bytes: number;
+}
+
+/** What the cloud added or changed since the import. */
+export interface QaapHandoffConversationDelta {
+    readonly messages: readonly QaapHandoffMessageDocument[];
+    readonly title: string;
+    readonly agentId: string;
+    readonly agentModel?: unknown;
+    readonly pendingUserMessages?: readonly unknown[];
+    readonly contextCompaction?: unknown;
+    readonly updatedAt: number;
+}
+
+export interface QaapHandoffLease {
+    readonly conversationId: string;
+    readonly state: QaapConversationHandoffLocation;
+    readonly epoch: number;
+    readonly baseSha?: string;
+    /** A turn is running in the cloud. */
+    readonly busy: boolean;
+    readonly heartbeatAt?: number;
+}
+
+/** Error codes of the transfer routes (`{ error, message? }`). */
+export type QaapHandoffErrorCode =
+    | 'no_remote_base'
+    | 'secrets_in_unpushed_commits'
+    | 'snapshot_failed'
+    | 'not_github_remote'
+    | 'bundle_too_large'
+    | 'bundle_invalid'
+    | 'stale_epoch'
+    | 'busy'
+    | 'not_found'
+    | 'cloud_sign_in_required'
+    | 'repository_unavailable'
+    | 'already_in_cloud'
+    | 'not_owner'
+    | 'bad_request'
+    | 'not_linked'
+    | 'cloud_unreachable'
+    | 'conflict'
+    /** The cloud's work cannot travel back (a committed file above the per-file cap, or too much in total); the lease stays in the cloud. */
+    | 'return_too_large'
+    /** Desktop only: the answer was lost (connection dropped, gateway error); the cloud may have done it. Retrying replays the same request. */
+    | 'transfer_interrupted';
+
+export interface QaapHandoffErrorResponse {
+    readonly error: QaapHandoffErrorCode;
+    readonly message?: string;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Desktop backend ↔ Electron main bridge (the link token never leaves the main process).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Global the main process installs when the backend runs in-process (`--no-cluster`). */
+export const QAAP_CLOUD_HANDOFF_IN_PROCESS_BRIDGE = '__qaapCloudHandoffMainBridge';
+
+/** A transfer request the desktop backend asks the main process to send with the link token. */
+export interface QaapCloudHandoffBridgeRequest {
+    readonly method: 'GET' | 'POST';
+    /** One of {@link QAAP_HANDOFF_TRANSFER_ROUTES}; anything else is refused by the main process. */
+    readonly path: string;
+    readonly contentType?: string;
+    /** File holding the request body, inside the bridge's exchange directory. */
+    readonly bodyFile?: string;
+    readonly timeoutMs?: number;
+}
+
+export interface QaapCloudHandoffBridgeResponse {
+    readonly status: number;
+    readonly contentType?: string;
+    /** File holding the response body (the backend deletes it), inside the bridge's exchange directory. */
+    readonly bodyFile?: string;
+    /** The main process refused or failed before an HTTP answer: `not_linked`, `cloud_unreachable`, `bad_request`. */
+    readonly error?: QaapHandoffErrorCode;
+}
+
+/** IPC envelope over the forked backend's channel (`process.send` / `child.on('message')`). */
+export interface QaapCloudHandoffBridgeMessage {
+    readonly qaapCloudHandoff: 'request' | 'response';
+    readonly id: string;
+    readonly request?: QaapCloudHandoffBridgeRequest;
+    readonly response?: QaapCloudHandoffBridgeResponse;
+}
+
+export function isQaapCloudHandoffBridgeMessage(value: unknown): value is QaapCloudHandoffBridgeMessage {
+    const message = value as Partial<QaapCloudHandoffBridgeMessage> | undefined;
+    return !!message && typeof message === 'object'
+        && (message.qaapCloudHandoff === 'request' || message.qaapCloudHandoff === 'response')
+        && typeof message.id === 'string';
+}
+
+/** Directory name (under the OS temp dir) where request and response bodies cross between the two processes. */
+export const QAAP_CLOUD_HANDOFF_EXCHANGE_DIR_NAME = 'qaap-cloud-handoff';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Desktop backend endpoints for the frontend (desktop runtime only; UI comes in step 4).
+// ---------------------------------------------------------------------------------------------------------------
+
+export const QAAP_LOCAL_HANDOFF_API_PATH = '/qaap/api/cloud-handoff';
+/** `POST` `{ start?: { message } }` → {@link QaapLocalHandoffResult}. */
+export const qaapLocalHandoffMovePath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/move-to-cloud`;
+/** `POST` `{ force?: boolean }` → {@link QaapLocalHandoffResult}. */
+export const qaapLocalHandoffBringBackPath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/bring-back`;
+/** `GET` → {@link QaapHandoffLease} of the cloud copy. */
+export const qaapLocalHandoffLeasePath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/lease`;
+
+export type QaapLocalHandoffResult =
+    | { readonly ok: true; readonly state: QaapConversationHandoffLocation; readonly epoch: number; readonly manifest?: QaapHandoffManifest;
+        readonly applied?: 'fast-forward' | 'conflict'; readonly worktreePath?: string; readonly cloudPath?: string }
+    | { readonly ok: false; readonly error: QaapHandoffErrorCode; readonly message?: string };

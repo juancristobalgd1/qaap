@@ -41,6 +41,7 @@ import type { QaapAgentTaskReview, QaapAgentTaskState, QaapAgentTaskVerification
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 import type { QaapAgentGoalLoopPhase, QaapAgentGoalLoopState } from './qaap-agent-goal-loop';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 
 /** Where a conversation came from when it is not a plain thread: only a side chat today. */
 export type QaapAgentConversationOrigin = 'side-chat';
@@ -136,6 +137,11 @@ export interface QaapAgentMessage {
     readonly createdAt: number;
     /** When set on a user message, points at the agent-task spawned for that turn. */
     readonly taskId?: string;
+    /**
+     * Where this message's turn ran, once the conversation moved between the desktop and the cloud
+     * (`doc/qaap-cloud-handoff.md`). Absent: the side holding the conversation (always for conversations that never moved).
+     */
+    readonly executionLocation?: 'local' | 'cloud';
     /**
      * On a user message: the verdict its turn settled with, persisted so task pull requests read it
      * after the task runner pruned or lost the task (restart).
@@ -472,12 +478,19 @@ export interface QaapAgentConversation {
      * process has exited, so the UI can offer "Discard changes". Cleared by the next turn.
      */
     readonly discardCheckpointId?: string;
+    /**
+     * Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`): where the conversation lives and its epoch. Absent for
+     * conversations that never moved. Only the side named by `state` accepts new turns.
+     */
+    readonly handoff?: QaapConversationHandoffState;
 }
 
 /** Summary row used by list endpoints — omits messages to keep payloads small. */
 export interface QaapAgentConversationSummary {
     readonly id: string;
     readonly cwd: string;
+    /** Desktop ↔ cloud handoff lease, see {@link QaapAgentConversation.handoff}. */
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt'>;
     readonly agentId: string;
     readonly title: string;
     readonly status: QaapAgentConversationStatus;
@@ -951,6 +964,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...(conv.externalTask ? { externalTask: conv.externalTask } : {}),
+        ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}) } } : {}),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,
         ...(conv.goalLoop ? {
