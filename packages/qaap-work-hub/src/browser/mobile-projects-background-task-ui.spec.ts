@@ -16,7 +16,7 @@ import { MobileProjectsBackgroundTaskUi } from './mobile-projects-background-tas
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { localizeMissingCodingAgentMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
+import { beginNewTaskStartup, requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
 import { clearRememberedDirtyWorkspaceChoice } from './mobile-projects-workspace-dirty-dialog';
 import { isTurnUserDecisionPending } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 
@@ -278,6 +278,34 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(create.body).to.not.have.property('message');
             expect(moves).to.deep.equal([{ conversationId: 'conv-1', projectKey: '/repo', start: 'fix it' }]);
             expect((created as { summary: { handoff?: unknown } }).summary.handoff).to.deep.equal({ state: 'cloud', epoch: 1 });
+        });
+
+        it('paints no local optimistic turn (no "Starting the agent…" or stall watchdog) for a task started in the cloud', async () => {
+            const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            const host = (ui as unknown as { host: Record<string, unknown> }).host;
+            let seeded = 0;
+            let opened = 0;
+            host.seedTranscriptOptimisticSubmit = () => { seeded++; };
+            host.transcriptSheetUi = { openTranscriptSheet: async () => { opened++; } };
+            host.cloudHandoff = { moveToCloud: async () => 'moved' };
+            const conversation = { id: 'conv-1', cwd: '/repo', status: 'idle', messages: [], createdAt: 1, updatedAt: 1, title: 'fix it', agentId: '@shell' };
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (_input: unknown, init?: { method?: string }) => ({
+                ok: true, status: init?.method === 'POST' ? 201 : 200,
+                json: async () => (init?.method === 'POST' ? conversation : { ...conversation, handoff: { state: 'cloud', epoch: 1 } }),
+            })) as unknown as typeof globalThis.fetch;
+            try {
+                const inner = (ui as unknown as {
+                    submitBackgroundAgentTaskInner(project: MobileProjectEntry, draft: string, options: Record<string, unknown>, startup: unknown): Promise<unknown>;
+                }).submitBackgroundAgentTaskInner.bind(ui);
+                const started = await inner({ id: 'p', name: 'repo' } as MobileProjectEntry, 'fix it',
+                    { selectedAgentId: '@shell', runInCloud: true, preparedCwd: '/repo' }, beginNewTaskStartup('p'));
+                expect(started).to.include({ id: 'conv-1' });
+                expect(seeded).to.equal(0);
+                expect(opened).to.equal(1);
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
         });
 
         it('removes the empty conversation and restores the draft when the move is cancelled or fails', async () => {

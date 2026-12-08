@@ -48,6 +48,7 @@ class TestHandoffService extends QaapCloudHandoffService {
     forcePrompts = 0;
     successes: string[] = [];
     failures: unknown[] = [];
+    progress: string[] = [];
     stored = new Map<string, unknown>();
 
     constructor(status: Partial<QaapCloudLinkStatus> | undefined) {
@@ -86,6 +87,14 @@ class TestHandoffService extends QaapCloudHandoffService {
     protected override async confirmForceBringBack(): Promise<boolean> {
         this.forcePrompts++;
         return this.forceAnswer;
+    }
+
+    protected override notifyProgress(message: string): void {
+        this.progress.push(message);
+    }
+
+    protected override endProgress(): void {
+        this.progress.push('<end>');
     }
 
     protected override notifySuccess(message: string): void {
@@ -198,6 +207,22 @@ describe('QaapCloudHandoffService', () => {
         expect(service.posts.map(call => call.path.split('/').pop())).to.deep.equal(['move-to-cloud']);
         expect(service.posts[0].body).to.deep.equal({ start: { message: 'Fix the login page' } });
         expect(service.confirms).to.have.length(2);
+    });
+
+    it('shows a neutral "Moving to the cloud…" progress for a new task (no banner yet), ended on failure', async () => {
+        const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+        service.replies.push(() => PREVIEW, () => ({ ok: true, state: 'cloud', epoch: 1 }));
+        expect(await service.moveToCloud({ ...MOVE, start: 'hello' })).to.equal('moved');
+        expect(service.progress).to.deep.equal(['Moving to the cloud…']);
+        service.progress = [];
+        service.replies.push(() => PREVIEW, () => { throw new QaapCloudHandoffRequestError('no_remote_base', undefined, 422); });
+        expect(await service.moveToCloud({ ...MOVE, start: 'hello' })).to.equal('failed');
+        expect(service.progress).to.deep.equal(['Moving to the cloud…', '<end>']);
+        // An open conversation shows the banner instead.
+        service.progress = [];
+        service.replies.push(() => PREVIEW);
+        await service.moveToCloud(MOVE);
+        expect(service.progress).to.deep.equal([]);
     });
 
     it('reports a refused preview or move with its code and clears the in-flight state', async () => {

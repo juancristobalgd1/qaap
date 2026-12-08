@@ -54,20 +54,30 @@ describe('transcript handoff rows', () => {
         expect(row.querySelectorAll(`.${TRANSCRIPT_HANDOFF_NOTICE_CLASS}`)).to.have.length(1);
     });
 
-    it('marks a turn that ran in the cloud with a cloud badge next to its agent', () => {
+    it('marks a turn that ran in the cloud with a cloud badge inline right after the agent name', () => {
         const row = document.createElement('div');
         const body = document.createElement('div');
         body.className = 'theia-mobile-agent-transcript-segments';
-        const provenance = document.createElement('div');
-        provenance.className = MOBILE_TURN_PROVENANCE_STANDALONE_CLASS;
-        body.append(provenance);
+        const provenance = document.createElement('span');
+        provenance.className = `theia-qaap-agent-identity ${MOBILE_TURN_PROVENANCE_STANDALONE_CLASS}`;
+        const avatar = document.createElement('span');
+        avatar.className = 'theia-qaap-agent-identity-avatar';
+        const name = document.createElement('span');
+        name.className = 'theia-qaap-agent-identity-label';
+        name.textContent = 'OpenCode';
+        provenance.append(avatar, name);
+        body.append(provenance, document.createElement('p'));
         row.append(body);
         syncTranscriptCloudExecutionBadge(row, { role: 'agent', executionLocation: 'cloud' });
         syncTranscriptCloudExecutionBadge(row, { role: 'agent', executionLocation: 'cloud' });
         const badges = row.querySelectorAll(`.${TRANSCRIPT_CLOUD_EXECUTION_BADGE_CLASS}`);
         expect(badges).to.have.length(1);
-        expect(provenance.nextElementSibling).to.equal(badges[0]);
+        // Inline in the agent header, right after the agent name: not a block between the header and the reply.
+        expect(badges[0].parentElement).to.equal(provenance);
+        expect(name.nextElementSibling).to.equal(badges[0]);
+        expect(provenance.nextElementSibling?.tagName).to.equal('P');
         expect(badges[0].getAttribute('aria-label')).to.equal('Ran in Qaaq cloud');
+        expect((badges[0] as HTMLElement).title).to.equal('Ran in Qaaq cloud');
         syncTranscriptCloudExecutionBadge(row, { role: 'agent', executionLocation: 'local' });
         expect(row.querySelector(`.${TRANSCRIPT_CLOUD_EXECUTION_BADGE_CLASS}`)).to.equal(null);
     });

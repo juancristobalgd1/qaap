@@ -432,8 +432,11 @@ export class MobileProjectsBackgroundTaskUi {
                 // message, so the turn may be running: cancel it, then decide from what it produced.
                 return this.cancelStoppedNewTask(project, summary);
             }
-            this.host.seedTranscriptOptimisticSubmit(summary, outbound, options.selectedAgentId, options.imagePreviews);
-            const wantsDevPreview = messageRequestsDevPreview(draft);
+            if (!options.runInCloud) {
+                // A task moved to the cloud ran no local turn: no optimistic "Starting the agent…" row or stall watchdog.
+                this.host.seedTranscriptOptimisticSubmit(summary, outbound, options.selectedAgentId, options.imagePreviews);
+            }
+            const wantsDevPreview = !options.runInCloud && messageRequestsDevPreview(draft);
             if (wantsDevPreview || (options.openConversation ?? true)) {
                 await this.host.transcriptSheetUi.openTranscriptSheet(project, summary);
             }
@@ -443,10 +446,10 @@ export class MobileProjectsBackgroundTaskUi {
                 this.host.transcriptLiveUi.ensureTranscriptConversationRefresh();
             }
             this.applyTaskStartedToProject(cwd, draft, summary.id);
-            MobileSnackbar.show(
-                nls.localize('qaap/mobileProjects/taskStarted', 'Task started'),
-                { kind: 'success', duration: 1400 }
-            );
+            const startedLabel = options.runInCloud
+                ? nls.localize('qaap/handoff/taskStartedInCloud', 'Task started in Qaaq cloud')
+                : nls.localize('qaap/mobileProjects/taskStarted', 'Task started');
+            MobileSnackbar.show(startedLabel, { kind: 'success', duration: 1400 });
             return summary;
         } catch (error) {
             // The composer painted an optimistic "streaming" conversation BEFORE this create.

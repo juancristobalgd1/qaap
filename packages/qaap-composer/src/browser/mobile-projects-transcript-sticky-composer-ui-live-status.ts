@@ -229,8 +229,11 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     }
     clearComposerDraft();
     if (isAgentsHubIdleConversationSummary(summary)) {
+        // "This Mac | Cloud" chip on Cloud (desktop + QAAP_CLOUD_HANDOFF): no local turn starts, so no optimistic
+        // "Starting the agent…" row or stall watchdog; the move shows its own progress and opens the conversation.
+        const runInCloud = ctx.host.cloudHandoff?.newTaskTarget(project.id) === 'cloud';
         try {
-            const activeChatHost = ctx.resolveComposerTranscriptChatHost(chatHost);
+            const activeChatHost = runInCloud ? undefined : ctx.resolveComposerTranscriptChatHost(chatHost);
             if (activeChatHost) {
                 ctx.workHub.renderIdleSubmitOptimistic(activeChatHost, summary, draft, selectedAgentId, imagePreviews);
             }
@@ -260,7 +263,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 imagePreviews,
                 effort: resolveComposerEffortLevel(chipCwd ?? summary.cwd, selectedAgentId, newTaskAgentModel?.modelId),
                 // "This Mac | Cloud" chip (desktop + QAAP_CLOUD_HANDOFF): create here, then move with the first message.
-                ...(ctx.host.cloudHandoff?.newTaskTarget(project.id) === 'cloud' ? { runInCloud: true } : {}),
+                ...(runInCloud ? { runInCloud: true } : {}),
             });
             // Background submission reports preflight/create failures as `undefined` after
             // surfacing the actionable error (for example when QAIQ is missing). Keep the

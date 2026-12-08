@@ -222,12 +222,20 @@ export class QaapCloudHandoffService {
             }
         }
         this.setInFlight(conversationId, 'moving');
+        // A new task for the cloud is not open yet (no banner): say what is happening until the move answers.
+        const progress = !!request.start?.trim();
+        if (progress) {
+            this.notifyProgress(nls.localize('qaap/handoff/banner/moving', 'Moving to the cloud…'));
+        }
         try {
             const start = request.start?.trim();
             await this.post<QaapLocalHandoffResult>(qaapLocalHandoffMovePath(conversationId), start ? { start: { message: start } } : {});
             this.notifySuccess(nls.localize('qaap/handoff/moved', 'Moved to Qaaq cloud'));
             return 'moved';
         } catch (error) {
+            if (progress) {
+                this.endProgress();
+            }
             this.notifyFailure(error);
             return 'failed';
         } finally {
@@ -297,6 +305,15 @@ export class QaapCloudHandoffService {
                 'Bringing the conversation back now stops the running cloud turn. What it did so far comes back with it.'),
             confirmLabel: nls.localize('qaap/handoff/force/confirm', 'Bring back now (stops the cloud turn)'),
         }).open() === true;
+    }
+
+    /** A progress toast that stays until the next notification (or {@link endProgress}). */
+    protected notifyProgress(message: string): void {
+        MobileSnackbar.show(message, { kind: 'loading', duration: 0 });
+    }
+
+    protected endProgress(): void {
+        MobileSnackbar.dismiss();
     }
 
     protected notifySuccess(message: string): void {

@@ -63,10 +63,14 @@ export function createQaapCloudHandoffPreviewContent(preview: QaapLocalHandoffPr
         preview.branch
             ? nls.localize('qaap/handoff/dialog/repoBranch', 'Repository {0} · branch {1}', repo, preview.branch)
             : nls.localize('qaap/handoff/dialog/repo', 'Repository {0}', repo),
-        nls.localize('qaap/handoff/dialog/files', '{0} changed files (uncommitted changes travel as they are)', String(preview.changedFiles)),
-        ...(preview.unpushedCommits > 0
-            ? [nls.localize('qaap/handoff/dialog/commits', '{0} commits not pushed to GitHub yet', String(preview.unpushedCommits))]
-            : []),
+        preview.changedFiles === 1
+            ? nls.localize('qaap/handoff/dialog/oneFile', '1 changed file (uncommitted changes travel as they are)')
+            : nls.localize('qaap/handoff/dialog/files', '{0} changed files (uncommitted changes travel as they are)', String(preview.changedFiles)),
+        ...(preview.unpushedCommits === 1
+            ? [nls.localize('qaap/handoff/dialog/oneCommit', '1 commit not pushed to GitHub yet')]
+            : preview.unpushedCommits > 1
+                ? [nls.localize('qaap/handoff/dialog/commits', '{0} commits not pushed to GitHub yet', String(preview.unpushedCommits))]
+                : []),
         nls.localize('qaap/handoff/dialog/size', 'About {0} to upload', formatQaapCloudHandoffBytes(preview.bytes)),
     ];
     for (const text of rows) {
@@ -105,7 +109,8 @@ export class QaapCloudHandoffMoveDialog extends AbstractDialog<QaapCloudHandoffM
         label.className = 'qaap-cloud-handoff-dialog-remember';
         this.rememberInput = this.node.ownerDocument.createElement('input');
         this.rememberInput.type = 'checkbox';
-        this.rememberInput.className = 'theia-input';
+        // A native checkbox, not `theia-input`: the Work Hub dialog stretches `input.theia-input` to a full-width 40px field.
+        this.rememberInput.className = 'qaap-cloud-handoff-dialog-remember-input';
         const text = this.node.ownerDocument.createElement('span');
         text.textContent = nls.localize('qaap/handoff/dialog/remember', 'Remember for this project');
         label.append(this.rememberInput, text);

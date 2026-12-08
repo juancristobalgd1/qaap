@@ -368,7 +368,11 @@ takes you to that card.
   card: a handoff never creates a card.
 - **New task in the cloud**: under the Work Hub welcome line, pick **Cloud** in the "This Mac | Cloud" chip. The task is
   created on this computer without a message and moved right away with the first message, which starts its first turn
-  in the cloud. Cancelling the confirmation (or a failed move) removes the empty conversation and gives the draft back.
+  in the cloud. No local turn starts (no "Starting the agent…" row): a "Moving to the cloud…" toast shows until the
+  move answers, then the conversation opens in its cloud state. Such a conversation gets no "Moved to cloud" row ahead
+  of its first message. Cancelling the confirmation (or a failed move) removes the empty conversation and gives the
+  draft back.
+- Empty agent rows (no text, error, trace or segments: optimistic placeholders) never travel in either direction.
 
 ### Bring it back
 
@@ -377,8 +381,8 @@ takes you to that card.
 - When the local tree is as you left it, the cloud's changes land in it (uncommitted, as in the cloud). When it changed
   meanwhile, they land in a separate task worktree of the same project to review and merge.
 - The transcript shows the trip as muted cloud rows ("Moved to cloud · n files · size · k excluded", "Back on this
-  computer · n turns ran in the cloud · m files changed"), and turns that ran in the cloud carry a small cloud badge next
-  to their agent.
+  computer · n turns ran in the cloud · m files changed", with singular forms for one), and turns that ran in the cloud carry a small cloud badge right
+  after their agent's name.
 
 ### Never uploaded
 

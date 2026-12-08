@@ -78,8 +78,8 @@ export function createTranscriptHandoffNoticeOnlyRow(message: QaapAgentMessageDT
 }
 
 /**
- * Marks an agent turn that ran in Qaaq cloud (`executionLocation: 'cloud'`) with a small cloud badge right after its
- * agent / model badge (or at the top of the row when it has none). Removes it otherwise.
+ * Marks an agent turn that ran in Qaaq cloud (`executionLocation: 'cloud'`) with a small cloud badge inline in its agent
+ * header, right after the agent name (or at the start of the turn when it has no header). Removes it otherwise.
  */
 export function syncTranscriptCloudExecutionBadge(row: HTMLElement, message: Pick<QaapAgentMessageDTO, 'role' | 'executionLocation'>): void {
     const existing = row.querySelector(`.${TRANSCRIPT_CLOUD_EXECUTION_BADGE_CLASS}`);
@@ -97,10 +97,15 @@ export function syncTranscriptCloudExecutionBadge(row: HTMLElement, message: Pic
     badge.title = label;
     badge.setAttribute('role', 'img');
     badge.setAttribute('aria-label', label);
-    const provenance = row.querySelector(`.${MOBILE_TURN_PROVENANCE_STANDALONE_CLASS}`);
-    if (provenance?.parentElement) {
-        provenance.after(badge);
-        provenance.parentElement.classList.add('qaap-mod-ran-in-cloud');
+    // Inline in the agent header, right after the agent name (the provenance badge is the agent identity row).
+    const provenance = row.querySelector<HTMLElement>(`.${MOBILE_TURN_PROVENANCE_STANDALONE_CLASS}`);
+    if (provenance) {
+        const label = provenance.querySelector(':scope > .theia-qaap-agent-identity-label');
+        if (label) {
+            label.after(badge);
+        } else {
+            provenance.append(badge);
+        }
         return;
     }
     const body = row.querySelector('.theia-mobile-agent-transcript-segments') ?? row;
