@@ -229,9 +229,10 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     }
     clearComposerDraft();
     if (isAgentsHubIdleConversationSummary(summary)) {
-        // "This Mac | Cloud" chip on Cloud (desktop + QAAP_CLOUD_HANDOFF): no local turn starts, so no optimistic
+        // "Run in → Cloud" (desktop + QAAP_CLOUD_HANDOFF): no local turn starts, so no optimistic
         // "Starting the agent…" row or stall watchdog; the move shows its own progress and opens the conversation.
-        const runInCloud = ctx.host.cloudHandoff?.newTaskTarget(project.id) === 'cloud';
+        const destination = ctx.host.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestination(project);
+        const runInCloud = destination === 'cloud' || ctx.host.cloudHandoff?.newTaskTarget(project.id) === 'cloud';
         try {
             const activeChatHost = runInCloud ? undefined : ctx.resolveComposerTranscriptChatHost(chatHost);
             if (activeChatHost) {
@@ -252,7 +253,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 modeId,
                 variables,
                 autoApprove,
-                isolation: ctx.host.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestination(project) === 'worktree' ? 'worktree' : 'auto',
+                isolation: !runInCloud && destination === 'worktree' ? 'worktree' : 'auto',
                 approvalPolicyId: reconcileAgentApprovalPolicyId(
                     ctx.host.transcriptComposerApprovalPolicyId,
                     summary.cwd,
@@ -262,7 +263,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 openModelPicker,
                 imagePreviews,
                 effort: resolveComposerEffortLevel(chipCwd ?? summary.cwd, selectedAgentId, newTaskAgentModel?.modelId),
-                // "This Mac | Cloud" chip (desktop + QAAP_CLOUD_HANDOFF): create here, then move with the first message.
+                // "Run in → Cloud" (desktop + QAAP_CLOUD_HANDOFF): create here, then move with the first message.
                 ...(runInCloud ? { runInCloud: true } : {}),
             });
             // Background submission reports preflight/create failures as `undefined` after

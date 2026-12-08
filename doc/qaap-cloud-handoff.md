@@ -356,22 +356,25 @@ takes you to that card.
 
 ### Move a conversation to the cloud
 
-- Open the conversation's menu (the "…" on a sidebar row, or the task options chevron in the header) → **Move to cloud**.
-  It is disabled while a turn runs: moves happen at turn boundaries.
+- Click **Move to cloud** in the Work Hub header of the open conversation (one click; it turns into **Bring back** while
+  the conversation is in the cloud), or open the conversation's menu (the "…" on a sidebar row, or the task options
+  chevron in the header) → **Move to cloud**. It is disabled while a turn runs: moves happen at turn boundaries.
 - The first move of a project shows what will be uploaded, from a dry run (`POST …/:id/preview`): repository and branch,
   changed files, commits not pushed yet, the approximate size, and what is left out (secrets; files over 5 MB).
   **Remember for this project** skips the dialog next time (kept per source repository in the desktop's local storage).
 - While it moves, a banner at the top of the transcript shows a spinner. Then it reads **Running in the cloud** with
-  **Open on qaaq.dev** (the cloud's Work Hub; the web app has no conversation deep link yet, the conversation is under
-  its project there) and **Bring back**. The local composer is read-only ("This conversation is running in the cloud.
+  **Continue on phone** (a QR code of the conversation's deep link, plus **Copy link** and **Open in browser**),
+  **Open on qaaq.dev** (the same deep link, `https://qaaq.dev/?qaap_conversation=<id>`) and **Bring back**.
+- When the move lands, the cloud sends a push notification ("Ready on your phone") to the devices where the user enabled
+  notifications on qaaq.dev; tapping it opens the conversation (`route: 'conversation'`, same as other agent pushes). The local composer is read-only ("This conversation is running in the cloud.
   Bring it back to continue here."), and the sidebar row shows a cloud badge. The conversation stays on its project's
   card: a handoff never creates a card.
-- **New task in the cloud**: under the Work Hub welcome line, pick **Cloud** in the "This Mac | Cloud" chip. The task is
-  created on this computer without a message and moved right away with the first message, which starts its first turn
-  in the cloud. No local turn starts (no "Starting the agent…" row): a "Moving to the cloud…" toast shows until the
-  move answers, then the conversation opens in its cloud state. Such a conversation gets no "Moved to cloud" row ahead
-  of its first message. Cancelling the confirmation (or a failed move) removes the empty conversation and gives the
-  draft back.
+- **New task in the cloud**: under the Work Hub welcome line, open the **Run in** menu and pick **Cloud** (listed by
+  priority after **Current workspace** and **New Worktree**). The task is created on this computer without a message and
+  moved right away with the first message, which starts its first turn in the cloud. No local turn starts (no "Starting
+  the agent…" row): a "Moving to the cloud…" toast shows until the move answers, then the conversation opens in its
+  cloud state. Such a conversation gets no "Moved to cloud" row ahead of its first message. Cancelling the confirmation
+  (or a failed move) removes the empty conversation and gives the draft back.
 - Empty agent rows (no text, error, trace or segments: optimistic placeholders) never travel in either direction.
 
 ### Bring it back
@@ -380,6 +383,9 @@ takes you to that card.
   (stops the cloud turn)** sends the export with `force`.
 - When the local tree is as you left it, the cloud's changes land in it (uncommitted, as in the cloud). When it changed
   meanwhile, they land in a separate task worktree of the same project to review and merge.
+- On qaaq.dev (web/mobile) the cloud copy then shows **Back on your computer — continue in the Qaap desktop app, or move
+  it back to the cloud from there.** and its composer is read-only, so a message typed on the phone is never refused
+  with `handoff_elsewhere`. Moving it to the cloud again unlocks it.
 - The transcript shows the trip as muted cloud rows ("Moved to cloud · n files · size · k excluded", "Back on this
   computer · n turns ran in the cloud · m files changed", with singular forms for one), and turns that ran in the cloud carry a small cloud badge right
   after their agent's name.
@@ -403,7 +409,10 @@ the banner offers **Try again**, which settles or replays the same transfer), un
 | Piece | Where |
 |---|---|
 | State, flows, dialogs (link first, preview + remember, stop the cloud turn) | `qaap-shared-core/src/browser/qaap-cloud-handoff-service.ts`, `qaap-cloud-handoff-dialogs.ts`, `src/common/qaap-cloud-handoff-ui-model.ts` |
-| Transcript banner, read-only composer | `qaap-composer/src/browser/qaap-cloud-handoff-banner.ts`, synced by `syncTranscriptCloudHandoffExtracted` |
+| Transcript banner, read-only composer (desktop and the web "Back on your computer") | `qaap-composer/src/browser/qaap-cloud-handoff-banner.ts`, synced by `syncTranscriptCloudHandoffExtracted` |
+| Continue on phone (QR dialog, deep link) | `QaapCloudHandoffPhoneDialog` in `qaap-cloud-handoff-dialogs.ts`, dependency-free encoder `qaap-shared-core/src/common/qaap-qr-svg.ts` |
+| Header 1-click Move to cloud / Bring back | `syncHeaderCloudHandoffButton` in `qaap-work-hub/src/browser/mobile-projects-hub-header-ui.ts` |
+| "Ready on your phone" push | `notifyMovedToCloud` in `qaap-cloud-workspace/src/node/qaap-handoff-conversation-service.ts` |
 | Conversation menu item, sidebar badge | `qaap-work-hub/src/browser/mobile-projects-cloud-handoff-menu.ts` |
 | "This Mac \| Cloud" chip, new task in the cloud | `qaap-work-hub/src/browser/mobile-projects-cloud-handoff-target-chip.ts`, `runInCloud` in `mobile-projects-background-task-ui.ts` |
 | Notice rows, cloud badge on turns | `qaap-transcript/src/browser/qaap-transcript-cloud-handoff-rows.ts` |
@@ -411,10 +420,11 @@ the banner offers **Try again**, which settles or replays the same transfer), un
 
 ### Known limits
 
-- Desktop only: the cloud copy on qaaq.dev has no "this conversation went back to the desktop" banner yet (its turns are
-  refused with `handoff_elsewhere`).
 - The link status is read when a handoff action starts; a link made or revoked elsewhere shows up on the next action.
 - "Remember for this project" lives in this desktop's local storage; there is no UI to forget it yet.
-- No conversation deep link on qaaq.dev: **Open on qaaq.dev** opens the cloud's Work Hub.
+- The deep link needs a signed-in qaaq.dev session on the phone: signing in from the link lands on the Work Hub, not on
+  the conversation.
+- The push notification reaches only devices subscribed to qaaq.dev notifications (and needs the control plane's VAPID
+  keys).
 - The rest of [Not handled yet](#not-handled-yet) applies (turn boundaries only, GitHub only, 5 MB per file, no lid-close
   mirroring).

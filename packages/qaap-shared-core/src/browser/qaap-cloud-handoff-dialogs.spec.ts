@@ -10,7 +10,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { createQaapCloudHandoffPreviewContent, QaapCloudHandoffMoveDialog } from './qaap-cloud-handoff-dialogs';
+import { createQaapCloudHandoffPhoneContent, createQaapCloudHandoffPreviewContent, QaapCloudHandoffMoveDialog } from './qaap-cloud-handoff-dialogs';
 
 disableImportJSDOM();
 
@@ -74,5 +74,26 @@ describe('Move to cloud confirmation contents', () => {
         } finally {
             dialog.dispose();
         }
+    });
+
+    it('Continue on phone shows a QR of the deep link, the link itself, Copy link and Open in browser', async () => {
+        const url = 'https://qaaq.dev/?qaap_conversation=conv-123';
+        const calls: string[] = [];
+        const root = createQaapCloudHandoffPhoneContent({
+            url,
+            onOpenBrowser: () => calls.push('open'),
+            onCopyUrl: () => { calls.push('copy'); },
+        });
+        const svg = root.querySelector('.qaap-cloud-handoff-phone-qr svg');
+        expect(svg).to.not.equal(null);
+        expect(svg!.getAttribute('aria-label')).to.contain('QR code');
+        expect(root.querySelector('.qaap-cloud-handoff-phone-url')!.textContent).to.equal(url);
+        const copy = root.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-phone-copy')!;
+        copy.click();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(copy.textContent).to.equal('Copied');
+        root.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-phone-open')!.click();
+        expect(calls).to.deep.equal(['copy', 'open']);
     });
 });

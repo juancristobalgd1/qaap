@@ -29,6 +29,7 @@ import {
 } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
+import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import type { MobileProjectsTranscriptComposerUi } from './mobile-projects-transcript-composer-ui';
 import type { MobileProjectsTranscriptStickyComposerUi } from './mobile-projects-transcript-sticky-composer-ui';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -72,10 +73,12 @@ activateAgentsHubProject(project: MobileProjectEntry): Promise<void>;
 openEmptyMobileChatSheet?(project: MobileProjectEntry): Promise<void>;
 stickyComposerRenderUi: import('./mobile-projects-sticky-composer-render-ui').MobileProjectsStickyComposerRenderUi;
 stickyComposerSheetsUi: import('./mobile-projects-sticky-composer-sheets-ui').MobileProjectsStickyComposerSheetsUi;
+cloudHandoff?: QaapCloudHandoffService;
+syncCloudHandoffNewTaskChip?(): void;
 }
 
-/** Where a new composer task runs: the project's working tree or a fresh isolated git worktree. */
-export type QaapComposerWorkspaceDestination = 'local' | 'worktree';
+/** Where a new composer task runs: the project's working tree, an isolated git worktree, or Qaaq cloud. */
+export type QaapComposerWorkspaceDestination = 'local' | 'worktree' | 'cloud';
 
 export type ComposerWorkspaceSheetOpenIntent = 'toggle' | 'switch';
 
@@ -95,17 +98,29 @@ export class MobileProjectsStickyComposerWorkspaceUi {
     constructor(protected readonly host: MobileProjectsStickyComposerWorkspaceHost) { }
 
     resolveComposerWorkspaceDestination(project: MobileProjectEntry): QaapComposerWorkspaceDestination {
-        return this.workspaceDestinationByProjectId.get(project.id) ?? 'local';
+        if (this.host.cloudHandoff?.isAvailable() && this.host.cloudHandoff.newTaskTarget(project.id) === 'cloud') {
+            return 'cloud';
+        }
+        const stored = this.workspaceDestinationByProjectId.get(project.id);
+        return stored === 'worktree' ? 'worktree' : 'local';
     }
 
     resolveComposerWorkspaceDestinationLabel(project: MobileProjectEntry): string {
-        return this.resolveComposerWorkspaceDestination(project) === 'worktree'
+        const destination = this.resolveComposerWorkspaceDestination(project);
+        if (destination === 'cloud') {
+            return nls.localize('qaap/handoff/target/cloud', 'Cloud');
+        }
+        return destination === 'worktree'
             ? nls.localize('qaap/composerWorkspace/destinationWorktree', 'New Worktree')
             : nls.localize('qaap/composerWorkspace/destinationCurrentWorkspace', 'Current workspace');
     }
 
     resolveComposerWorkspaceDestinationIconClass(project: MobileProjectEntry): string {
-        return this.resolveComposerWorkspaceDestination(project) === 'worktree'
+        const destination = this.resolveComposerWorkspaceDestination(project);
+        if (destination === 'cloud') {
+            return 'codicon-cloud';
+        }
+        return destination === 'worktree'
             ? 'codicon-repo-forked'
             : 'codicon-repo';
     }
@@ -542,10 +557,11 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         list.className = 'theia-mobile-sticky-composer-sheet-list';
         attachSheetListEdgeFades(list);
         const current = this.resolveComposerWorkspaceDestination(project);
-        const destinations: ReadonlyArray<{
+        const destinations: Array<{
             readonly id: QaapComposerWorkspaceDestination;
             readonly iconClass: string;
             readonly label: string;
+            readonly title?: string;
         }> = [
             {
                 id: 'local',
@@ -558,10 +574,24 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 label: nls.localize('qaap/composerWorkspace/destinationWorktree', 'New Worktree'),
             },
         ];
+        if (this.host.cloudHandoff?.isAvailable()) {
+            destinations.push({
+                id: 'cloud',
+                iconClass: 'codicon-cloud',
+                label: nls.localize('qaap/handoff/target/cloud', 'Cloud'),
+                title: nls.localize(
+                    'qaap/handoff/target/cloudTitle',
+                    'Run the task in Qaaq cloud: it keeps going when this computer sleeps.',
+                ),
+            });
+        }
         for (const destination of destinations) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'theia-mobile-sticky-composer-sheet-option';
+            if (destination.title) {
+                btn.title = destination.title;
+            }
             if (destination.id === current) {
                 btn.classList.add('theia-mod-selected');
             }
@@ -582,9 +612,29 @@ export class MobileProjectsStickyComposerWorkspaceUi {
             }
             btn.append(content);
             btn.addEventListener('click', () => {
-                this.workspaceDestinationByProjectId.set(project.id, destination.id);
                 this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
+                if (destination.id === 'cloud') {
+                    const handoff = this.host.cloudHandoff;
+                    if (!handoff) {
+                        return;
+                    }
+                    void handoff.chooseNewTaskTarget(project.id, 'cloud').then(chosen => {
+                        if (chosen === 'cloud') {
+                            this.workspaceDestinationByProjectId.set(project.id, 'cloud');
+                        }
+                        this.remountComposerWithWorkspaceBar(project);
+                        this.host.syncCloudHandoffNewTaskChip?.();
+                    });
+                    return;
+                }
+                this.workspaceDestinationByProjectId.set(project.id, destination.id);
+                if (this.host.cloudHandoff?.isAvailable() && this.host.cloudHandoff.newTaskTarget(project.id) === 'cloud') {
+                    void this.host.cloudHandoff.chooseNewTaskTarget(project.id, 'local').then(() => {
+                        this.host.syncCloudHandoffNewTaskChip?.();
+                    });
+                }
                 this.remountComposerWithWorkspaceBar(project);
+                this.host.syncCloudHandoffNewTaskChip?.();
             });
             list.append(btn);
         }

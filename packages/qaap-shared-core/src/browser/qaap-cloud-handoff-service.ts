@@ -31,7 +31,12 @@ import {
     type QaapCloudHandoffLeaseView,
     type QaapCloudHandoffUiState,
 } from '../common/qaap-cloud-handoff-ui-model';
-import { QaapCloudHandoffChoiceDialog, QaapCloudHandoffMoveDialog, type QaapCloudHandoffMoveChoice } from './qaap-cloud-handoff-dialogs';
+import {
+    QaapCloudHandoffChoiceDialog,
+    QaapCloudHandoffMoveDialog,
+    QaapCloudHandoffPhoneDialog,
+    type QaapCloudHandoffMoveChoice,
+} from './qaap-cloud-handoff-dialogs';
 
 /** A refused or failed request to the desktop backend's handoff routes. */
 export class QaapCloudHandoffRequestError extends Error implements QaapCloudHandoffFailure {
@@ -107,6 +112,14 @@ export class QaapCloudHandoffService {
         return environment.electron.is();
     }
 
+    /**
+     * The web/mobile app (qaaq.dev), which holds the cloud copy of a moved conversation. Never true in the desktop
+     * app, even with the handoff flag off: there a returned conversation is simply local.
+     */
+    isCloudSide(): boolean {
+        return !this.isDesktop();
+    }
+
     /** Desktop app with `QAAP_CLOUD_HANDOFF` on: the handoff UI renders. */
     isAvailable(): boolean {
         return this.isDesktop() && !!this.linkService && !!this.status?.enabled;
@@ -148,14 +161,35 @@ export class QaapCloudHandoffService {
         this.linkSettingsOpener = opener;
     }
 
-    /** Opens the cloud's Work Hub in the system browser. */
-    openOnWeb(): void {
-        const url = resolveQaapCloudOpenUrl(this.cloudUrl());
+    /** Deep link to this conversation on qaaq.dev (or the Work Hub root when no id is passed). */
+    cloudConversationUrl(conversationId?: string): string {
+        return resolveQaapCloudOpenUrl(this.cloudUrl(), conversationId);
+    }
+
+    /** Opens the moved conversation (or the cloud's Work Hub) in the system browser. */
+    openOnWeb(conversationId?: string): void {
+        const url = this.cloudConversationUrl(conversationId);
         if (this.windowService) {
             this.windowService.openNewWindow(url, { external: true });
         } else {
             window.open(url, '_blank', 'noopener');
         }
+    }
+
+    /** Shows a QR code + copyable deep link to continue this conversation directly on a phone. */
+    showContinueOnPhone(conversationId: string): void {
+        const url = this.cloudConversationUrl(conversationId);
+        void new QaapCloudHandoffPhoneDialog({
+            url,
+            onOpenBrowser: () => this.openOnWeb(conversationId),
+            onCopyUrl: async () => {
+                try {
+                    await navigator.clipboard?.writeText(url);
+                } catch {
+                    // Clipboard may be unavailable in restricted contexts; URL remains selectable in the dialog.
+                }
+            },
+        }).open();
     }
 
     // -----------------------------------------------------------------------------------------------------------

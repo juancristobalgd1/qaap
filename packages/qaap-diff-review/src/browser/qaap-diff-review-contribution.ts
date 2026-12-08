@@ -42,13 +42,14 @@ export class QaapDiffReviewContribution implements FrontendApplicationContributi
     protected consumeRouteFromUrl(): void {
         const params = new URLSearchParams(window.location.search);
         const route = params.get('qaap_route');
-        const conversationId = params.get('qaap_conversation') ?? undefined;
+        const conversationId = params.get('qaap_conversation') ?? params.get('conversation') ?? undefined;
         if (!route && !conversationId) {
             return;
         }
         const cwd = params.get('qaap_cwd') ?? undefined;
         params.delete('qaap_route');
         params.delete('qaap_conversation');
+        params.delete('conversation');
         params.delete('qaap_cwd');
         const search = params.toString();
         window.history.replaceState({}, '', window.location.pathname + (search ? `?${search}` : '') + window.location.hash);

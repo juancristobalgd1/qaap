@@ -589,12 +589,19 @@ export async function mountSideSheetWidgetExtracted(ctx: MobileOneColumnShellCon
  */
 export async function openConversationInWorkHubExtracted(ctx: MobileOneColumnShellContributionContext, conversationId: string, cwd?: string): Promise<void> {
     try {
-        const { getConversation, conversationToSummary } = await import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client');
-        const dto = await getConversation(conversationId);
+        const {
+            getConversation,
+            conversationToSummary,
+            QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+        } = await import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client');
+        const dto = await getConversation(conversationId, {
+            limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+            compact: true,
+        });
         const summary = conversationToSummary(dto);
         const normalize = (value: string | undefined): string => (value ?? '').replace(/\/+$/, '');
-        // The task cwd (worktree runs included) and the conversation cwd can differ — accept either.
-        const candidateCwds = new Set([normalize(cwd), normalize(summary.cwd)].filter(value => value !== ''));
+        // The task cwd (worktree / cloud handoff worktree) and source repo (parallelBaseCwd) can differ — accept any.
+        const candidateCwds = new Set([normalize(cwd), normalize(summary.parallelBaseCwd), normalize(summary.cwd)].filter(value => value !== ''));
         const projects = await ctx.projectsService.loadProjects();
         const project = projects.find(candidate => candidateCwds.has(normalize(ctx.projectsService.getProjectCwd(candidate))))
             ?? projects.find(candidate => candidate.isCurrent)

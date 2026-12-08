@@ -7,6 +7,7 @@ import { AbstractDialog, DialogProps } from '@theia/core/lib/browser/dialogs';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapLocalHandoffPreview } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { formatQaapCloudHandoffBytes } from '../common/qaap-cloud-handoff-ui-model';
+import { renderQaapQrSvgElement } from '../common/qaap-qr-svg';
 
 /** How many paths a list in the move dialog names; the count always covers all of them. */
 const LISTED_PATH_LIMIT = 6;
@@ -157,5 +158,87 @@ export class QaapCloudHandoffChoiceDialog extends AbstractDialog<boolean> {
 
     get value(): boolean {
         return this.confirmed;
+    }
+}
+
+export interface QaapCloudHandoffPhoneDialogOptions {
+    readonly url: string;
+    readonly onOpenBrowser: () => void;
+    readonly onCopyUrl: () => Promise<void> | void;
+}
+
+/**
+ * Body of the "Continue on phone" dialog: scannable QR code pointing straight at the conversation
+ * deep link on qaaq.dev, plus Copy link and Open in browser actions. Exported for the specs.
+ */
+export function createQaapCloudHandoffPhoneContent(options: QaapCloudHandoffPhoneDialogOptions, doc: Document = document): HTMLElement {
+    const root = doc.createElement('div');
+    root.className = 'qaap-cloud-handoff-dialog qaap-cloud-handoff-phone-dialog';
+
+    const intro = doc.createElement('p');
+    intro.className = 'qaap-cloud-handoff-dialog-intro';
+    intro.textContent = nls.localize(
+        'qaap/handoff/phoneDialog/intro',
+        'Scan this QR code with your phone to open this conversation directly on qaaq.dev and continue on the go.',
+    );
+    root.append(intro);
+
+    const qrWrap = doc.createElement('div');
+    qrWrap.className = 'qaap-cloud-handoff-phone-qr';
+    try {
+        const svg = renderQaapQrSvgElement(options.url, doc, 196);
+        svg.setAttribute('aria-label', nls.localize('qaap/handoff/phoneDialog/qrAria', 'QR code to open this conversation on your phone'));
+        qrWrap.append(svg);
+    } catch {
+        // Fallback when an unusually long URL exceeds QR Version 10 capacity.
+    }
+    root.append(qrWrap);
+
+    const urlBox = doc.createElement('code');
+    urlBox.className = 'qaap-cloud-handoff-phone-url';
+    urlBox.textContent = options.url;
+    root.append(urlBox);
+
+    const actions = doc.createElement('div');
+    actions.className = 'qaap-cloud-handoff-phone-actions';
+
+    const copyBtn = doc.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'theia-button secondary qaap-cloud-handoff-phone-copy';
+    copyBtn.textContent = nls.localize('qaap/handoff/phoneDialog/copyLink', 'Copy link');
+    copyBtn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        void Promise.resolve(options.onCopyUrl()).then(() => {
+            copyBtn.textContent = nls.localize('qaap/handoff/phoneDialog/copied', 'Copied');
+        });
+    });
+
+    const openBtn = doc.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'theia-button secondary qaap-cloud-handoff-phone-open';
+    openBtn.textContent = nls.localize('qaap/handoff/phoneDialog/openBrowser', 'Open in browser');
+    openBtn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        options.onOpenBrowser();
+    });
+
+    actions.append(copyBtn, openBtn);
+    root.append(actions);
+    return root;
+}
+
+/** Shows the "Continue on phone" QR modal with deep link, Copy link, and Open in browser. */
+export class QaapCloudHandoffPhoneDialog extends AbstractDialog<void> {
+
+    constructor(options: QaapCloudHandoffPhoneDialogOptions) {
+        super({ title: nls.localize('qaap/handoff/phoneDialog/title', 'Continue on phone') } as DialogProps);
+        this.contentNode.append(createQaapCloudHandoffPhoneContent(options, this.node.ownerDocument));
+        this.appendAcceptButton(nls.localizeByDefault('Done'));
+    }
+
+    get value(): void {
+        return undefined;
     }
 }

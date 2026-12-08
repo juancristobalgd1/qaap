@@ -138,6 +138,9 @@ services:
       QAAP_VAPID_PUBLIC_KEY: ${QAAP_VAPID_PUBLIC_KEY:-}
       QAAP_VAPID_PRIVATE_KEY: ${QAAP_VAPID_PRIVATE_KEY:-}
       QAAP_VAPID_SUBJECT: ${QAAP_VAPID_SUBJECT:-mailto:qaap@localhost}
+      # Desktop <-> cloud handoff (doc/qaap-cloud-handoff.md): link, move/return routes and the phone push.
+      # Off (empty) answers 404 on every handoff route; the orchestrator forwards it to tenant backends.
+      QAAP_CLOUD_HANDOFF: ${QAAP_CLOUD_HANDOFF:-}
       # Master keys that seal stored API keys and GitHub tokens (kid:base64-32-bytes, comma separated).
       QAAP_SECRETS_KEYS: ${QAAP_SECRETS_KEYS:-}
       # Background-agent CLI template for Jobs tasks ({prompt} = task description).

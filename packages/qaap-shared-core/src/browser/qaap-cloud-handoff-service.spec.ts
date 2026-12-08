@@ -20,6 +20,8 @@ import {
     describeQaapCloudHandoffFailure,
     isQaapCloudHandoffComposerReadOnly,
     resolveQaapCloudHandoffUiState,
+    resolveQaapCloudOpenUrl,
+    resolveQaapCloudWebHandoffUiState,
 } from '../common/qaap-cloud-handoff-ui-model';
 
 disableImportJSDOM();
@@ -135,6 +137,21 @@ describe('QaapCloudHandoffService', () => {
             expect(canOfferQaapMoveToCloud(cloud, 'idle')).to.equal(false);
             expect([cloud, returningHere, returningLeftover].map(canOfferQaapBringBack)).to.deep.equal([true, false, true]);
             expect([local, cloud, returningHere].map(isQaapCloudHandoffComposerReadOnly)).to.deep.equal([false, true, true]);
+        });
+
+        it('on the web side, only a lease the desktop took back locks the cloud copy', () => {
+            expect(resolveQaapCloudWebHandoffUiState(undefined)).to.equal(undefined);
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud' })).to.equal(undefined);
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'returning' })).to.equal(undefined);
+            const returned = resolveQaapCloudWebHandoffUiState({ state: 'local' })!;
+            expect(returned).to.deep.equal({ phase: 'local', inFlight: false, returnedToDesktop: true });
+            expect(isQaapCloudHandoffComposerReadOnly(returned)).to.equal(true);
+        });
+
+        it('deep-links Open on qaaq.dev / Continue on phone to the conversation', () => {
+            expect(resolveQaapCloudOpenUrl('https://qaaq.dev')).to.equal('https://qaaq.dev/');
+            expect(resolveQaapCloudOpenUrl('https://qaaq.dev//', '  ')).to.equal('https://qaaq.dev/');
+            expect(resolveQaapCloudOpenUrl('https://qaaq.dev/', 'conv 1/2')).to.equal('https://qaaq.dev/?qaap_conversation=conv%201%2F2');
         });
 
         it('maps error codes to friendly messages, listing the paths', () => {
