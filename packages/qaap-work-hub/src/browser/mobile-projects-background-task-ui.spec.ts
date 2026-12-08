@@ -244,6 +244,52 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         return { body, snackbar: document.querySelector('.theia-mobile-snackbar-message')?.textContent ?? undefined };
     }
 
+    describe('new task in the cloud ("This Mac | Cloud" chip set to Cloud)', () => {
+        async function createForCloud(outcome: string): Promise<{
+            created: unknown; requests: Array<{ url: string; method: string; body?: Record<string, unknown> }>; moves: unknown[]; rollbacks: number;
+        }> {
+            const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            const moves: unknown[] = [];
+            let rollbacks = 0;
+            const host = (ui as unknown as { host: Record<string, unknown> }).host;
+            host.cloudHandoff = { moveToCloud: async (request: unknown) => { moves.push(request); return outcome; } };
+            host.rollbackTranscriptOptimisticSubmit = () => { rollbacks++; };
+            const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+            const conversation = { id: 'conv-1', cwd: '/repo', status: 'idle', messages: [], createdAt: 1, updatedAt: 1, title: 'fix it', agentId: '@shell' };
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
+                const method = init?.method ?? 'GET';
+                requests.push({ url: String(input), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+                const moved = { ...conversation, handoff: { state: 'cloud', epoch: 1 } };
+                return { ok: true, status: method === 'POST' ? 201 : 200, json: async () => (method === 'GET' ? moved : conversation) };
+            }) as unknown as typeof globalThis.fetch;
+            try {
+                const created = await ui.createWithDirtyWorkspaceDecision({ id: 'p', name: 'repo' } as MobileProjectEntry, '/repo', 'fix it',
+                    { selectedAgentId: '@shell', runInCloud: true });
+                return { created, requests, moves, rollbacks };
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+        }
+
+        it('creates the conversation here without a message, then moves it with the first message', async () => {
+            const { created, requests, moves } = await createForCloud('moved');
+            const create = requests.find(request => request.method === 'POST')!;
+            expect(create.body).to.not.have.property('message');
+            expect(moves).to.deep.equal([{ conversationId: 'conv-1', projectKey: '/repo', start: 'fix it' }]);
+            expect((created as { summary: { handoff?: unknown } }).summary.handoff).to.deep.equal({ state: 'cloud', epoch: 1 });
+        });
+
+        it('removes the empty conversation and restores the draft when the move is cancelled or fails', async () => {
+            for (const outcome of ['cancelled', 'failed']) {
+                const { created, requests, rollbacks } = await createForCloud(outcome);
+                expect(created).to.equal(undefined);
+                expect(requests.some(request => request.method === 'DELETE' && request.url.includes('conv-1'))).to.equal(true);
+                expect(rollbacks).to.equal(1);
+            }
+        });
+    });
+
     it('passes the requested isolation through and leaves the default to the server', async () => {
         expect((await createSession('worktree', 'qaap/worktree/a')).body.isolation).to.equal('worktree');
         expect((await createSession('auto', undefined)).body.isolation).to.equal('auto');

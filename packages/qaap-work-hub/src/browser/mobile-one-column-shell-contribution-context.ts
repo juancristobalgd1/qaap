@@ -35,6 +35,7 @@ export type MobileOneColumnShellContributionContextMember =
     | 'collapseMobileSideSheets'
     | 'colorRegistry'
     | 'commands'
+    | 'cloudHandoff'
     | 'commitMessageAi'
     | 'composerEditorContextService'
     | 'composerPromptImprover'

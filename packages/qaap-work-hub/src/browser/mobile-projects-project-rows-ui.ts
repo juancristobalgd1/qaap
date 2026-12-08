@@ -36,6 +36,8 @@ export interface MobileProjectsProjectRowsHost {
 
     cardMenuUi: import('./mobile-projects-card-menu-ui').MobileProjectsCardMenuUi;
     conversationIndexUi: import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-index-ui').MobileProjectsConversationIndexUi;
+    /** Desktop ↔ cloud handoff (row cloud badge); unavailable off the desktop app. */
+    cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
     conversationOpenUi: import('./mobile-projects-conversation-open-ui').MobileProjectsConversationOpenUi;
     openProjectDetail(project: MobileProjectEntry): void | Promise<void>;
     toggleRowExpanded(project: MobileProjectEntry): void | Promise<void>;

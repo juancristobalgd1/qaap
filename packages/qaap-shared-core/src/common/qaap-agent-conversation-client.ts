@@ -6,6 +6,7 @@
 import { sideChatVisibleTitle } from './qaap-agent-conversation-side-chat';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import type { QaapTaskPullRequest } from './qaap-task-pull-request';
 import {
     summarizePullRequestWatch,
@@ -185,6 +186,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly providerRetry?: QaapProviderRetryStatus;
     /** Pre-turn checkpoint of the last cancelled turn, published once its agent process exited. */
     readonly discardCheckpointId?: string;
+    /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt'>;
 }
 
 /**
@@ -270,6 +273,8 @@ export interface QaapAgentMessageDTO {
     readonly goalLoopIteration?: number;
     /** Set on a user message re-posted by Retry: 2 for the first retry, 3 for the second, … */
     readonly retryAttempt?: number;
+    /** Where this message's turn ran once the conversation moved between the desktop and Qaaq cloud (absent: here). */
+    readonly executionLocation?: 'local' | 'cloud';
 }
 
 export interface QaapContextCompactionDTO {
@@ -377,6 +382,8 @@ export interface QaapAgentConversationDTO {
     readonly providerRetry?: QaapProviderRetryStatus;
     /** Pre-turn checkpoint of the last cancelled turn, published once its agent process exited. */
     readonly discardCheckpointId?: string;
+    /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
+    readonly handoff?: QaapConversationHandoffState;
 }
 
 // ─── Goal loop ("Until done") ────────────────────────────────────────────────
@@ -720,6 +727,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.turnPhase && status === 'streaming' ? { turnPhase: conv.turnPhase } : {}),
         ...(conv.providerRetry && status === 'streaming' ? { providerRetry: conv.providerRetry } : {}),
         ...(conv.discardCheckpointId ? { discardCheckpointId: conv.discardCheckpointId } : {}),
+        ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}) } } : {}),
     };
 }
 

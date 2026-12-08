@@ -24,6 +24,8 @@ export interface WorkHubInboxRowFingerprintInput {
     readonly linesAdded?: number;
     readonly linesRemoved?: number;
     readonly activityLabel?: string;
+    /** Desktop ↔ cloud lease state (the row's cloud badge). */
+    readonly handoffState?: string;
 }
 
 export interface WorkHubInboxProjectGroupFingerprintInput {
@@ -61,6 +63,7 @@ export function buildWorkHubInboxRowFingerprint(input: WorkHubInboxRowFingerprin
         input.linesAdded ?? '',
         input.linesRemoved ?? '',
         input.activityLabel ?? '',
+        input.handoffState ?? '',
         input.title,
     ].join(':');
 }
@@ -93,6 +96,7 @@ export function buildWorkHubInboxRowFingerprintFromSummary(
         linesAdded: summary.linesAdded,
         linesRemoved: summary.linesRemoved,
         activityLabel: summary.activityLabel,
+        handoffState: summary.handoff?.state,
     });
 }
 
