@@ -11,6 +11,14 @@ export interface QaapCommitFeedbackStat {
     readonly deletions: number;
 }
 
+export interface QaapCommitFeedbackOptions {
+    /**
+     * The workflow committed without pushing ("Approve & Commit", "Create Branch & Commit"): say so, so nobody looks
+     * for the commit on GitHub (QA did, and reported the commit as missing).
+     */
+    readonly localOnly?: boolean;
+}
+
 /**
  * Build the commit-success confirmation shown in the snackbar. Surfaces the target branch and the
  * insertion/deletion counts when the backend reported them, so the user sees exactly what landed
@@ -23,10 +31,12 @@ export function formatCommitFeedback(
     branch?: string,
     stat?: QaapCommitFeedbackStat,
     pushedTo?: QaapGitPushDestination,
+    options?: QaapCommitFeedbackOptions,
 ): string {
+    const notPushed = options?.localOnly && !pushedTo ? ' · not pushed yet' : '';
     const trimmedBranch = branch?.trim();
     if (!trimmedBranch) {
-        return fallback;
+        return `${fallback}${notPushed}`;
     }
     let message = `Committed to ${trimmedBranch}`;
     if (stat && (stat.insertions > 0 || stat.deletions > 0)) {
@@ -36,5 +46,5 @@ export function formatCommitFeedback(
     if (pushedTo) {
         message += ` · pushed to ${pushedTo.repository}:${pushedTo.branch}`;
     }
-    return message;
+    return `${message}${notPushed}`;
 }

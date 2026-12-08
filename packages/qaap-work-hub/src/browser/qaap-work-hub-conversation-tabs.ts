@@ -457,6 +457,13 @@ export class QaapWorkHubConversationTabs {
      * tab or New chat, intermediate renders still report it as open and must not snap back to it.
      */
     protected closingConversationId: string | undefined;
+    /**
+     * The conversation tab that was active when this browser tab was last left (F5 / reload): reopened once on
+     * the first sync, so a reload in the middle of a turn lands back on the live thread instead of New chat.
+     */
+    protected pendingRestoreConversationId: string | undefined;
+    /** That conversation while it loads: the idle settle must not move the strip to New chat meanwhile. */
+    protected restoringConversationId: string | undefined;
     /** The open tab menu (right click, long press, or the menu key) and what removes it. */
     protected tabMenu: HTMLElement | undefined;
     protected tabMenuDispose: (() => void) | undefined;
@@ -497,6 +504,8 @@ export class QaapWorkHubConversationTabs {
         });
         this.node.append(this.list, this.newButton);
         this.model.restore(this.readStored());
+        const restoredActive = this.model.tabs.find(tab => qaapConversationTabKey(tab) === this.model.active);
+        this.pendingRestoreConversationId = restoredActive?.kind === 'conversation' ? restoredActive.id : undefined;
     }
 
     /**
@@ -507,6 +516,9 @@ export class QaapWorkHubConversationTabs {
     sync(): void {
         const active = this.host.activeConversationId();
         this.clearIdleSync();
+        if (this.restoreActiveConversationAfterReload(active)) {
+            return;
+        }
         if (this.closingConversationId !== undefined) {
             if (active === this.closingConversationId) {
                 this.render();
@@ -526,6 +538,41 @@ export class QaapWorkHubConversationTabs {
             return;
         }
         this.apply(active);
+    }
+
+    /**
+     * First sync after a reload: reopens the conversation that was active (unless something else is already open,
+     * e.g. a notification deep link, or it was deleted meanwhile). True while that conversation is still loading.
+     */
+    protected restoreActiveConversationAfterReload(active: string | undefined): boolean {
+        if (this.restoringConversationId !== undefined) {
+            if (active === undefined && !this.newChatRequested) {
+                this.render();
+                return true;
+            }
+            this.restoringConversationId = undefined;
+            return false;
+        }
+        const pending = this.pendingRestoreConversationId;
+        if (pending === undefined) {
+            return false;
+        }
+        this.pendingRestoreConversationId = undefined;
+        if (active !== undefined || this.newChatRequested || this.host.isConversationDeleted(pending)) {
+            return false;
+        }
+        this.restoringConversationId = pending;
+        const settle = (): void => {
+            if (this.restoringConversationId === pending) {
+                this.restoringConversationId = undefined;
+                this.sync();
+            }
+        };
+        void Promise.resolve()
+            .then(() => this.host.openConversation(pending))
+            .then(settle, settle);
+        this.render();
+        return true;
     }
 
     dispose(): void {

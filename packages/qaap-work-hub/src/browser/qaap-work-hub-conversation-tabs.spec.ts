@@ -242,6 +242,73 @@ describe('QaapWorkHubConversationTabs (strip)', () => {
         strip.dispose();
     });
 
+    it('after a reload reopens the conversation that was active, and holds its tab while it loads', async () => {
+        const host = (open: () => string | undefined, opened: string[], deleted = new Set<string>()) => ({
+            activeConversationId: open,
+            describeConversation: (id: string) => ({ title: id }),
+            isConversationDeleted: (id: string) => deleted.has(id),
+            openConversation: (id: string) => { opened.push(id); },
+            openNewChat: () => undefined,
+        });
+        // Before the reload: c1 then c2 open, c2 active.
+        let before: string | undefined = 'c1';
+        const first = new QaapWorkHubConversationTabs(host(() => before, []));
+        first.sync();
+        before = 'c2';
+        first.sync();
+        first.dispose();
+
+        // After the reload the transcript is idle: the strip reopens c2 once and keeps it active while it loads.
+        let open: string | undefined;
+        const opened: string[] = [];
+        const strip = new QaapWorkHubConversationTabs(host(() => open, opened));
+        strip.sync();
+        await Promise.resolve();
+        strip.sync();
+        expect(opened).to.deep.equal(['c2']);
+        expect(strip.node.querySelector<HTMLElement>('.qaap-work-hub-conversation-tab.theia-mod-active')?.dataset.tabKey)
+            .to.equal('conversation:c2');
+        open = 'c2';
+        strip.sync();
+        strip.sync();
+        expect(opened).to.deep.equal(['c2'], 'reopened only once');
+        strip.dispose();
+
+        // Something else already open (a notification deep link): no restore.
+        const otherOpened: string[] = [];
+        const deepLinked = new QaapWorkHubConversationTabs(host(() => 'c9', otherOpened));
+        deepLinked.sync();
+        await Promise.resolve();
+        expect(otherOpened).to.deep.equal([]);
+        deepLinked.dispose();
+    });
+
+    it('does not reopen a conversation that was deleted while the page reloaded', async () => {
+        let before: string | undefined = 'gone';
+        const first = new QaapWorkHubConversationTabs({
+            activeConversationId: () => before,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: () => undefined,
+            openNewChat: () => undefined,
+        });
+        first.sync();
+        first.dispose();
+        before = undefined;
+        const opened: string[] = [];
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => undefined,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: id => id === 'gone',
+            openConversation: id => { opened.push(id); },
+            openNewChat: () => undefined,
+        });
+        strip.sync();
+        await Promise.resolve();
+        expect(opened).to.deep.equal([]);
+        strip.dispose();
+    });
+
     it('clicking "+" opens a new chat tab immediately next to the active tab and holds it while openNewChat resolves', () => {
         let open: string | undefined;
         let newChatCalls = 0;

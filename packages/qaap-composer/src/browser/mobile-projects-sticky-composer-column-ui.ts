@@ -180,14 +180,16 @@ export class MobileProjectsStickyComposerColumnUi {
                 options.composerCwd,
             );
         const modelLabel = agentModel ? formatQaiqModelSelectionLabel(agentModel) : undefined;
-        agentBtn.title = modelLabel
-            ? nls.localize(
-                'qaap/mobileProjects/stickyComposerAgentWithModel',
-                'Agent: {0}, model: {1}',
-                agentLabel,
-                modelLabel,
-            )
-            : nls.localize('qaap/mobileProjects/stickyComposerAgent', 'Agent: {0}', agentLabel);
+        // While the agent catalog warms up the label is the generic placeholder "Agent": an aria label of
+        // "Agent: Agent" read as broken (QA), so name the wait instead.
+        const agentPending = agentLabel === nls.localize('qaap/mobileProjects/stickyComposerAgentPending', 'Agent');
+        if (agentPending) {
+            agentBtn.title = nls.localize('qaap/mobileProjects/stickyComposerAgentLoading', 'Loading agents…');
+        } else if (modelLabel) {
+            agentBtn.title = nls.localize('qaap/mobileProjects/stickyComposerAgentWithModel', 'Agent: {0}, model: {1}', agentLabel, modelLabel);
+        } else {
+            agentBtn.title = nls.localize('qaap/mobileProjects/stickyComposerAgent', 'Agent: {0}', agentLabel);
+        }
         agentBtn.setAttribute('aria-label', agentBtn.title);
         // The pill paints the catalog name when known, else a readable form of the slug; it repaints when labels arrive.
         const paintAgentPill = (): void => {

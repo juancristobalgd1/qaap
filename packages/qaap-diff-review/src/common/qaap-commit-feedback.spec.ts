@@ -38,4 +38,14 @@ describe('formatCommitFeedback', () => {
         expect(formatCommitFeedback(fallback, 'feature/x', { files: 1, insertions: 2, deletions: 1 }, pushedTo))
             .to.equal('Committed to feature/x (+2 −1) · pushed to acme/widget:feature/x');
     });
+
+    it('says a local-only commit is not pushed yet, with or without a branch, and never after a push', () => {
+        const pushedTo = { repository: 'acme/widget', branch: 'main' };
+        expect(formatCommitFeedback(fallback, 'main', { files: 1, insertions: 2, deletions: 0 }, undefined, { localOnly: true }))
+            .to.equal('Committed to main (+2 −0) · not pushed yet');
+        expect(formatCommitFeedback(fallback, undefined, undefined, undefined, { localOnly: true }))
+            .to.equal(`${fallback} · not pushed yet`);
+        expect(formatCommitFeedback(fallback, 'main', undefined, pushedTo, { localOnly: true }))
+            .to.equal('Committed to main · pushed to acme/widget:main');
+    });
 });
