@@ -27,6 +27,9 @@ directories:
 #    skills, sandbox helpers), located by `findQaapPackageFile`;
 #  - the platform's @parcel/watcher-<platform>-<arch> prebuild, which the bundled file watcher loads with a
 #    computed `require()` (without it every file watcher fails with "subscribe is not a function").
+#  - playwright-core, which the agents' visual verification and preview interaction tools load with a runtime
+#    `require()` (qaap-headless-visual-capture.ts: it cannot be bundled). It drives the system Chrome; without it
+#    the desktop showed "Screenshot unavailable" and agents could not click in the preview (Dec 9 2026).
 # Nothing else from node_modules is needed: the rest is inside the bundle or is build tooling.
 files:
   - package.json
@@ -40,7 +43,7 @@ files:
   - '!node_modules/@theia/qaap-*/lib/**/*.d.ts'
   - '!node_modules/@theia/qaap-*/lib/**/*.map'
   - '!node_modules/@theia/qaap-*/node_modules/**/*'
-  - '!node_modules/!(@theia|@parcel)/**/*'
+  - '!node_modules/!(@theia|@parcel|playwright-core)/**/*'
   - '!node_modules/@theia/!(qaap-*)/**/*'
   - '!node_modules/@parcel/!(watcher-*)/**/*'
   - '!node_modules/.bin'

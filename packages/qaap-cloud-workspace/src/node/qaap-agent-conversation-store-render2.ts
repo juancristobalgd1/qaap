@@ -55,6 +55,7 @@ import {
     type PostUserMessageInternalOptions,
 } from './qaap-agent-conversation-store-constants';
 import { capturePreTurnCheckpointGate, capturePreTurnCheckpointThenPrepare } from './qaap-agent-conversation-store-pre-turn-checkpoint';
+import { combineTurnSpawnGates } from './qaap-agent-conversation-store-attachment-seed';
 import { childProcessEnv } from './qaap-child-process-env';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 import { QaapNeutralGit } from './qaap-neutral-git';
@@ -930,9 +931,11 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         }
         // Snapshot the worktree BEFORE the agent can write (bounded wait, see
         // capturePreTurnCheckpointGate) so a cancelled turn can later be discarded.
-        const spawnGate = internal?.prepareWorkspace
+        const checkpointGate = internal?.prepareWorkspace
             ? capturePreTurnCheckpointThenPrepare(ctx, id, next.cwd, userMessage, internal.prepareWorkspace)
             : capturePreTurnCheckpointGate(ctx, id, next.cwd, userMessage);
+        // A worktree turn also needs the composer attachments its messages name (bounded, see attachment-seed).
+        const spawnGate = combineTurnSpawnGates(checkpointGate, ctx.seedWorktreeTurnAttachments?.(next));
         const createRequest = ctx.buildTaskCreateRequest(next, turnAgentId, latencyMarks, userMessage.id);
         task = ctx.taskRunner.create(
             internal?.interactiveQuestions ? { ...createRequest, interactiveQuestions: true } : createRequest,

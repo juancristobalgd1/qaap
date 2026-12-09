@@ -445,3 +445,228 @@ describe('QaapConversationWorktreeService.previewVersion', function (): void {
         expect(version).to.not.have.property('behindBy');
     });
 });
+
+describe('QaapConversationWorktreeService.seedComposerAttachments', function (): void {
+    this.timeout(20_000);
+
+    let scratch: string;
+    let baseRepo: string;
+    let worktreePath: string;
+    let limits: { fileBytes: number; totalBytes: number };
+
+    const git = (cwd: string, ...args: string[]): string =>
+        execFileSync('git', ['-C', cwd, ...args], {
+            encoding: 'utf8',
+            env: {
+                ...process.env,
+                GIT_AUTHOR_NAME: 'seed-spec', GIT_AUTHOR_EMAIL: 'seed@spec',
+                GIT_COMMITTER_NAME: 'seed-spec', GIT_COMMITTER_EMAIL: 'seed@spec',
+            },
+        });
+
+    const buildService = (): QaapConversationWorktreeService => {
+        const service = Object.create(QaapConversationWorktreeService.prototype) as QaapConversationWorktreeService;
+        Object.assign(service, {
+            tenantSpawn: {},
+            composerAttachmentLimits: () => limits,
+        });
+        return service;
+    };
+
+    /** Writes `<base>/.qaap-attachments/<id>/<name>` (with the folder's own .gitignore, as the composer does). */
+    const attach = (id: string, name: string, content: string | Buffer = `image ${id}`): string => {
+        const dir = path.join(baseRepo, '.qaap-attachments', id);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(baseRepo, '.qaap-attachments', '.gitignore'), '*\n');
+        fs.writeFileSync(path.join(dir, name), content);
+        return `.qaap-attachments/${id}/${name}`;
+    };
+
+    const imagePrompt = (relative: string): string => [
+        'The user attached the following context with this message. Use it to answer; do not claim nothing was provided.',
+        '',
+        `### imageContext: ${relative}`,
+        `Workspace image attached: ${relative} (image/png).`,
+        'Read this file from the workspace if you need visual details.',
+        '',
+        '---',
+        '',
+        'What is wrong in this screenshot?',
+    ].join('\n');
+
+    const seeded = (relative: string): string => path.join(worktreePath, ...relative.split('/'));
+
+    beforeEach(() => {
+        limits = { fileBytes: 1024, totalBytes: 4096 };
+        scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-seed-'));
+        baseRepo = path.join(scratch, 'base');
+        fs.mkdirSync(baseRepo, { recursive: true });
+        git(baseRepo, 'init', '-q', '-b', 'main');
+        git(baseRepo, 'config', 'core.autocrlf', 'false');
+        fs.writeFileSync(path.join(baseRepo, 'README.md'), 'hi\n');
+        git(baseRepo, 'add', '.');
+        git(baseRepo, 'commit', '-qm', 'init');
+        worktreePath = path.join(scratch, 'worktrees', 'seed1234');
+        fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
+        git(baseRepo, 'worktree', 'add', '-q', '-b', 'qaap/worktree/seed1234', worktreePath, 'HEAD');
+    });
+
+    afterEach(() => {
+        fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    it('copies an image and a file attachment into a fresh worktree, git-ignored', async () => {
+        const image = attach('a1b2c3d4', 'screen shot.png');
+        const file = attach('e5f6a7b8', 'notes.txt', 'some notes');
+        const filePrompt = `The user attached the following context with this message.\n\n### file: ${file}\n\`\`\`\nsome notes\n\`\`\`\n\n---\n\nRead it`;
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [imagePrompt(image), filePrompt]);
+
+        expect(fs.readFileSync(seeded(image), 'utf8')).to.equal('image a1b2c3d4');
+        expect(fs.readFileSync(seeded(file), 'utf8')).to.equal('some notes');
+        expect(fs.readFileSync(path.join(worktreePath, '.qaap-attachments', '.gitignore'), 'utf8')).to.contain('*');
+        expect(git(worktreePath, 'status', '--porcelain').trim()).to.equal('');
+        // Keep / Merge stage everything: the copies must still never be committed.
+        git(worktreePath, 'add', '-A');
+        expect(git(worktreePath, 'diff', '--cached', '--name-only').trim()).to.equal('');
+    });
+
+    it('is idempotent and resolves attachments from earlier messages', async () => {
+        const first = attach('11111111', 'one.png');
+        const service = buildService();
+        await service.seedComposerAttachments(baseRepo, worktreePath, [imagePrompt(first)]);
+        const before = fs.statSync(seeded(first));
+        const second = attach('22222222', 'two.png');
+
+        await service.seedComposerAttachments(baseRepo, worktreePath, [imagePrompt(first), 'plain follow-up', imagePrompt(second)]);
+
+        expect(fs.statSync(seeded(first)).ino).to.equal(before.ino);
+        expect(fs.readFileSync(seeded(second), 'utf8')).to.equal('image 22222222');
+        expect(fs.readdirSync(path.join(worktreePath, '.qaap-attachments', '11111111'))).to.deep.equal(['one.png']);
+    });
+
+    it('keeps the newest message\'s attachment when a long history passes the reference cap', async () => {
+        limits = { fileBytes: 1024, totalBytes: 1024 * 1024 };
+        const history: string[] = [];
+        for (let i = 0; i < 70; i++) {
+            history.push(imagePrompt(`.qaap-attachments/${String(10000000 + i)}/old.png`));
+        }
+        const latest = attach('99999999', 'latest.png');
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [...history, imagePrompt(latest)]);
+
+        expect(fs.readFileSync(seeded(latest), 'utf8')).to.equal('image 99999999');
+    });
+
+    it('rejects parent segments, absolute paths and paths outside the attachments folder', async () => {
+        fs.writeFileSync(path.join(baseRepo, 'secret.txt'), 'secret');
+        fs.writeFileSync(path.join(scratch, 'outside.png'), 'outside');
+        attach('33333333', 'ok.png');
+        const texts = [
+            imagePrompt('.qaap-attachments/../secret.txt'),
+            imagePrompt('.qaap-attachments/33333333/../../secret.txt'),
+            imagePrompt(path.join(scratch, 'outside.png')),
+            imagePrompt('/etc/passwd'),
+            imagePrompt('src/secret.txt'),
+            imagePrompt('.qaap-attachments/33333333/..'),
+        ];
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, texts);
+
+        expect(fs.existsSync(path.join(worktreePath, '.qaap-attachments'))).to.equal(false);
+        expect(fs.existsSync(path.join(worktreePath, 'secret.txt'))).to.equal(false);
+    });
+
+    it('never copies through a symlinked source file or attachment folder', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.writeFileSync(path.join(baseRepo, 'secret.txt'), 'secret');
+        attach('44444444', 'real.png');
+        fs.symlinkSync(path.join(baseRepo, 'secret.txt'), path.join(baseRepo, '.qaap-attachments', '44444444', 'link.png'));
+        fs.symlinkSync(baseRepo, path.join(baseRepo, '.qaap-attachments', '55555555'));
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [
+            imagePrompt('.qaap-attachments/44444444/link.png'),
+            imagePrompt('.qaap-attachments/55555555/secret.txt'),
+        ]);
+
+        expect(fs.existsSync(path.join(worktreePath, '.qaap-attachments', '44444444', 'link.png'))).to.equal(false);
+        expect(fs.existsSync(path.join(worktreePath, '.qaap-attachments', '55555555'))).to.equal(false);
+    });
+
+    it('never copies a hard-linked source', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.writeFileSync(path.join(baseRepo, 'secret.txt'), 'secret');
+        attach('45454545', 'real.png');
+        fs.linkSync(path.join(baseRepo, 'secret.txt'), path.join(baseRepo, '.qaap-attachments', '45454545', 'hard.png'));
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [imagePrompt('.qaap-attachments/45454545/hard.png')]);
+
+        expect(fs.existsSync(path.join(worktreePath, '.qaap-attachments', '45454545', 'hard.png'))).to.equal(false);
+    });
+
+    it('does not copy when the attachments folder itself is a symlink', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const elsewhere = path.join(scratch, 'elsewhere');
+        fs.mkdirSync(path.join(elsewhere, '66666666'), { recursive: true });
+        fs.writeFileSync(path.join(elsewhere, '66666666', 'x.png'), 'x');
+        fs.symlinkSync(elsewhere, path.join(baseRepo, '.qaap-attachments'));
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [imagePrompt('.qaap-attachments/66666666/x.png')]);
+
+        expect(fs.existsSync(path.join(worktreePath, '.qaap-attachments'))).to.equal(false);
+    });
+
+    it('replaces a symlink planted at the destination instead of writing through it', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const victim = path.join(scratch, 'victim.txt');
+        fs.writeFileSync(victim, 'untouched');
+        const image = attach('77777777', 'shot.png', 'new image!');
+        fs.mkdirSync(path.join(worktreePath, '.qaap-attachments', '77777777'), { recursive: true });
+        fs.symlinkSync(victim, seeded(image));
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [imagePrompt(image)]);
+
+        expect(fs.readFileSync(victim, 'utf8')).to.equal('untouched');
+        expect(fs.lstatSync(seeded(image)).isSymbolicLink()).to.equal(false);
+        expect(fs.readFileSync(seeded(image), 'utf8')).to.equal('new image!');
+    });
+
+    it('skips missing sources and files over the size limits without throwing', async () => {
+        const big = attach('88888888', 'big.png', Buffer.alloc(2048, 1));
+        const fits = attach('99999999', 'fits.png', Buffer.alloc(1000, 2));
+        const overTotal = [1, 2, 3, 4].map(index => attach(`aaaa000${index}`, 'part.png', Buffer.alloc(1000, index)));
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [
+            ...overTotal.map(imagePrompt),
+            imagePrompt(fits),
+            imagePrompt(big),
+            imagePrompt('.qaap-attachments/deadbeef/missing.png'),
+        ]);
+
+        expect(fs.existsSync(seeded(big))).to.equal(false);
+        expect(fs.statSync(seeded(fits)).size).to.equal(1000);
+        // The 4096-byte budget fits the four newest valid attachments.
+        expect(overTotal.filter(relative => fs.existsSync(seeded(relative)))).to.deep.equal(overTotal.slice(1));
+    });
+
+    it('never throws when the worktree or the project is gone', async () => {
+        const image = attach('bbbbbbbb', 'shot.png');
+        await buildService().seedComposerAttachments(baseRepo, path.join(scratch, 'no-such-worktree'), [imagePrompt(image)]);
+        await buildService().seedComposerAttachments(path.join(scratch, 'no-such-base'), worktreePath, [imagePrompt(image)]);
+        expect(fs.existsSync(path.join(worktreePath, '.qaap-attachments'))).to.equal(false);
+    });
+
+    it('does nothing when the conversation runs in the project itself', async () => {
+        const image = attach('cccccccc', 'shot.png');
+        await buildService().seedComposerAttachments(baseRepo, baseRepo, [imagePrompt(image)]);
+        expect(fs.readdirSync(path.join(baseRepo, '.qaap-attachments', 'cccccccc'))).to.deep.equal(['shot.png']);
+    });
+});

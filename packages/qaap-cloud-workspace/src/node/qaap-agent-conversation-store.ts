@@ -131,6 +131,8 @@ import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/
 import type { QaapPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { qaapGitReadEnv } from './qaap-child-process-env';
+import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
+import { seedWorktreeTurnAttachments } from './qaap-agent-conversation-store-attachment-seed';
 
 /**
  * Persistent multi-turn conversations with the coding agent. Each user message spawns a one-shot
@@ -157,6 +159,15 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     @inject(QaapTenantSpawnService)
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly tenantSpawn!: QaapTenantSpawnService;
+
+    /** Copies composer attachments into a worktree conversation's worktree before each turn. Optional for test harnesses. */
+    @inject(QaapConversationWorktreeService) @optional()
+    protected readonly conversationWorktrees: QaapConversationWorktreeService | undefined;
+
+    /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
+    public seedWorktreeTurnAttachments(conv: QaapAgentConversation): Promise<void> | undefined {
+        return seedWorktreeTurnAttachments(this.conversationWorktrees, conv, id => this.conversations.get(id));
+    }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public mutatingGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv, timeoutMs?: number, input?: string | Buffer): Promise<QaapGitRunResult> {
