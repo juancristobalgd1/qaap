@@ -442,6 +442,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     ? { supersedes: current.divergence.previousNumber } : {}),
                 ...(builtOnForeignPush || current.divergence?.resolution === 'built-on-remote' ? { builtOnForeignPush: true } : {}),
                 ...(this.closesIssue(conv, destination) ? { closesIssue: this.closesIssue(conv, destination) } : {}),
+                ...(this.fixesLinearIssue(conv, destination) ? { fixesLinearIssue: this.fixesLinearIssue(conv, destination) } : {}),
             };
             const red = isTaskPullRequestRed(bodyInput);
             current = await this.upsertPullRequest(conv, current, token, bodyInput, red);
@@ -1064,6 +1065,15 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             && origin.owner.toLowerCase() === destination.owner.toLowerCase()
             && origin.repo.toLowerCase() === destination.repo.toLowerCase()
             ? origin.issueNumber : undefined;
+    }
+
+    /** The Linear issue a task started from Linear fixes, when the PR goes to the repository the task was bound to. */
+    protected fixesLinearIssue(conv: QaapAgentConversation, destination: { owner: string; repo: string }): string | undefined {
+        const origin = conv.externalTask;
+        return origin?.source === 'linear'
+            && origin.owner.toLowerCase() === destination.owner.toLowerCase()
+            && origin.repo.toLowerCase() === destination.repo.toLowerCase()
+            ? origin.linearIdentifier : undefined;
     }
 
     /** The owner's GitHub token (by login, request-less); the test token only in {@link isTestMode}. */

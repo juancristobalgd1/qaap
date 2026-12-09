@@ -7,9 +7,14 @@ import { inject, injectable, optional, postConstruct } from '@theia/core/shared/
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { nls } from '@theia/core/lib/common/nls';
 import { latestConversationTurnHasError, type QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
-import type { QaapExternalTaskOrigin, QaapExternalTaskStatus } from '../common/qaap-external-task';
+import {
+    externalTaskSubjectLabel,
+    isRelayedExternalTaskOrigin,
+    type QaapExternalTaskOrigin,
+    type QaapExternalTaskStatus,
+} from '../common/qaap-external-task';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
-import { isQaapExternalTasksGithubEnabled } from './qaap-external-task-intake';
+import { isAnyQaapExternalTaskSourceEnabled } from './qaap-external-task-flags';
 import { QaapExternalTaskLauncher } from './qaap-external-task-launcher';
 import { QaapExternalTaskStore } from './qaap-external-task-store';
 import { QaapTaskPullRequestService, type QaapTaskPullRequestSyncOutcome } from './qaap-task-pull-request-service';
@@ -43,7 +48,7 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
 
     @postConstruct()
     protected init(): void {
-        if (!isQaapExternalTasksGithubEnabled()) {
+        if (!isAnyQaapExternalTaskSourceEnabled()) {
             return;
         }
         this.store.onDidChange(event => this.onConversationEvent(event));
@@ -66,13 +71,16 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         }
         const origin = conv.externalTask;
         const pr = conv.taskPullRequest;
+        const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
         if (pr?.number && pr.url) {
-            this.notify(conversationId, origin, `pr:${pr.number}`, {
+            // GitHub comments once per PR. A Linear session (and a Slack thread) needs an answer to every follow-up,
+            // or the session it opened stays "working" forever: the key carries the turn.
+            const key = isRelayedExternalTaskOrigin(origin) ? `pr:${pr.number}:${lastUser?.id ?? ''}` : `pr:${pr.number}`;
+            this.notify(conversationId, origin, key, {
                 kind: 'pull-request', number: pr.number, url: pr.url, needsAttention: pr.state === 'draft-needs-attention',
             });
             return;
         }
-        const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
         if (pr?.state === 'awaiting-consent' || pr?.state === 'needs-sign-in') {
             this.notify(conversationId, origin, `${pr.state}:${lastUser?.id ?? ''}`, { kind: pr.state });
             return;
@@ -108,10 +116,17 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
     protected notify(conversationId: string, origin: QaapExternalTaskOrigin, key: string, status: QaapExternalTaskStatus): void {
         const previous = this.chains.get(conversationId) ?? Promise.resolve();
         const next = previous.then(async () => {
-            if (!this.tasks.markNotified(conversationId, key)) {
-                return;
+            if (isRelayedExternalTaskOrigin(origin)) {
+                // Queued for the control plane, marked in the same write (doc/qaap-external-task-linear.md, "Vuelta").
+                if (!this.tasks.enqueueRelayed(conversationId, key, origin.handle, status)) {
+                    return;
+                }
+            } else {
+                if (!this.tasks.markNotified(conversationId, key)) {
+                    return;
+                }
+                await this.launcher.postStatus(origin, status);
             }
-            await this.launcher.postStatus(origin, status);
             await this.pushStatus(conversationId, origin, status);
         }).catch(error => console.warn('[qaap-external-task] notification failed:', error));
         this.chains.set(conversationId, next);
@@ -130,7 +145,7 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         try {
             const conv = this.store.get(conversationId);
             await this.push.notify({
-                title: `Qaap: ${origin.owner}/${origin.repo}#${origin.issueNumber}`,
+                title: `Qaap: ${externalTaskSubjectLabel(origin)}`,
                 body,
                 tag: `qaap-external-task:${conversationId}`,
                 userLogin: origin.requester,

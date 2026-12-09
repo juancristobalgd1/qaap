@@ -26,7 +26,7 @@ import { QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, 
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
 import { parseQaapPublicPreviewSharePath } from '../common/qaap-preview-share';
-import { QAAP_EXTERNAL_TASK_SIGNATURE_HEADER } from '../common/qaap-external-task';
+import { QAAP_EXTERNAL_TASK_OUTBOX_SIGNATURE_HEADER, QAAP_EXTERNAL_TASK_SIGNATURE_HEADER } from '../common/qaap-external-task';
 import { QaapTenantPreviewRouteTable } from './qaap-tenant-preview-route-table';
 import { QaapDockerOrchestrator, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
@@ -966,8 +966,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 && lowerKey !== 'cookie'
                 // Same for a personal API token (`Authorization: Bearer qaap_pat_…`).
                 && !(lowerKey === 'authorization' && /^\s*Bearer\s+qaap_pat_/i.test(String(value)))
-                // Only the control plane signs external task hand-offs (QaapExternalTaskIntake); a browser never does.
-                && lowerKey !== QAAP_EXTERNAL_TASK_SIGNATURE_HEADER) {
+                // Only the control plane signs external task hand-offs and outbox polls (QaapExternalTaskDispatcher);
+                // a browser never does.
+                && lowerKey !== QAAP_EXTERNAL_TASK_SIGNATURE_HEADER
+                && lowerKey !== QAAP_EXTERNAL_TASK_OUTBOX_SIGNATURE_HEADER) {
                 headers[key] = value;
             }
         }

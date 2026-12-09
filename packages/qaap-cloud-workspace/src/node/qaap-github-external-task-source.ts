@@ -17,9 +17,9 @@ import {
     normalizeExternalTaskText,
     QAAP_EXTERNAL_TASK_GITHUB_LABEL,
     QAAP_EXTERNAL_TASK_TRUSTED_ASSOCIATIONS,
-    type QaapExternalTaskOrigin,
     type QaapExternalTaskStatus,
-    type QaapExternalTaskTriggerEvent,
+    type QaapGithubExternalTaskOrigin,
+    type QaapGithubExternalTaskTriggerEvent,
 } from '../common/qaap-external-task';
 import type { QaapExternalTaskSource, QaapExternalTaskVerification } from './qaap-external-task-source';
 
@@ -55,7 +55,7 @@ export class QaapGithubExternalTaskSource implements QaapExternalTaskSource {
 
     protected api: QaapGithubExternalTaskApi = DEFAULT_API;
 
-    async verify(event: QaapExternalTaskTriggerEvent, token: string): Promise<QaapExternalTaskVerification> {
+    async verify(event: QaapGithubExternalTaskTriggerEvent, token: string): Promise<QaapExternalTaskVerification> {
         try {
             // Bound by id: a forged or stale payload naming a renamed / recreated repository does not match.
             const access = await this.api.repositoryAccess(token, event.owner, event.repo);
@@ -108,7 +108,7 @@ export class QaapGithubExternalTaskSource implements QaapExternalTaskSource {
         }
     }
 
-    async postStatus(origin: QaapExternalTaskOrigin, token: string, status: QaapExternalTaskStatus): Promise<void> {
+    async postStatus(origin: QaapGithubExternalTaskOrigin, token: string, status: QaapExternalTaskStatus): Promise<void> {
         await this.api.createComment(token, origin.owner, origin.repo, origin.issueNumber, buildExternalTaskStatusComment(status, origin));
     }
 }

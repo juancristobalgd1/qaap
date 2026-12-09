@@ -3,31 +3,21 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import * as http from 'http';
-import { inject, injectable, optional } from '@theia/core/shared/inversify';
-import { QAAP_SKIP_AUTH_USER_LOGIN, resolveQaapReposRoot, resolveUserReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
-import { createQaapTenantBackendAssertion, QAAP_TENANT_BACKEND_ASSERTION_HEADER } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
-import { QaapGithubSessionStore, type QaapGithubStoredSession } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
+import { inject, injectable } from '@theia/core/shared/inversify';
+import { QAAP_SKIP_AUTH_USER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { QaapGithubSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
 import type { QaapGithubWebhookDelivery, QaapGithubWebhookListener } from '@theia/qaap-shared-core/lib/node/qaap-github-webhook-listener';
 import {
     parseGithubExternalTaskTrigger,
-    QAAP_EXTERNAL_TASK_INTAKE_PATH,
-    QAAP_EXTERNAL_TASK_SIGNATURE_HEADER,
-    type QaapExternalTaskIntakeRequest,
     type QaapExternalTaskRefusal,
-    type QaapExternalTaskTriggerEvent,
+    type QaapGithubExternalTaskTriggerEvent,
 } from '../common/qaap-external-task';
-import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
-import { signQaapExternalTaskIntake } from './qaap-external-task-intake-signature';
-import { QaapExternalTaskLauncher } from './qaap-external-task-launcher';
+import { describeExternalTaskDispatch, QaapExternalTaskDispatcher, type QaapExternalTaskRequester } from './qaap-external-task-dispatcher';
+import { isQaapExternalTasksGithubEnabled } from './qaap-external-task-flags';
 import { QaapGithubExternalTaskSource } from './qaap-github-external-task-source';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
-import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 
-/** `QAAP_EXTERNAL_TASKS_GITHUB=1` turns GitHub issue tasks on (off by default). */
-export function isQaapExternalTasksGithubEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-    return /^(1|true|on|yes)$/i.test(env.QAAP_EXTERNAL_TASKS_GITHUB?.trim() ?? '');
-}
+export { isQaapExternalTasksGithubEnabled } from './qaap-external-task-flags';
 
 /** `QAAP_EXTERNAL_TASKS_REPO_ALLOWLIST`: comma-separated `owner/repo` or `owner/*`; unset allows every repository. */
 export function isExternalTaskRepositoryAllowed(owner: string, repo: string, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -52,12 +42,6 @@ const TOLD_REFUSALS: ReadonlySet<QaapExternalTaskRefusal> = new Set(['no-push-pe
 /** Sessions of one requester tried when GitHub rejects a token, newest first. */
 const MAX_SESSIONS_TRIED = 3;
 
-interface QaapExternalTaskRequester {
-    readonly login: string;
-    readonly token: string;
-    readonly session?: QaapGithubStoredSession;
-}
-
 /**
  * Control-plane side of external tasks (doc/qaap-external-task-inputs.md): receives every verified GitHub
  * webhook delivery, keeps the ones that ask for a task, identifies the requester (a Qaap user with a live
@@ -76,14 +60,8 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
     @inject(QaapTaskPullRequestService)
     protected readonly pullRequests: QaapTaskPullRequestService;
 
-    @inject(QaapExternalTaskLauncher)
-    protected readonly launcher: QaapExternalTaskLauncher;
-
-    @inject(QaapDockerOrchestrator) @optional()
-    protected readonly docker: QaapDockerOrchestrator | undefined;
-
-    @inject(QaapTenantActivityTracker) @optional()
-    protected readonly activity: QaapTenantActivityTracker | undefined;
+    @inject(QaapExternalTaskDispatcher)
+    protected readonly dispatcher: QaapExternalTaskDispatcher;
 
     /** A cache in front of the durable dedup in the requester's backend. */
     protected readonly recentDeliveries = new Map<string, number>();
@@ -102,7 +80,7 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
     }
 
     /** Everything after parsing; returns what happened, for logs and specs. */
-    async accept(event: QaapExternalTaskTriggerEvent, now: number = Date.now()): Promise<string> {
+    async accept(event: QaapGithubExternalTaskTriggerEvent, now: number = Date.now()): Promise<string> {
         const label = `delivery ${event.deliveryId} (${event.owner}/${event.repo}#${event.issueNumber}, @${event.requester})`;
         if (!this.rememberDelivery(event.deliveryId, now)) {
             return this.log(label, 'duplicate');
@@ -136,12 +114,12 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
         }
         if (!verified.ok) {
             if (TOLD_REFUSALS.has(verified.reason)) {
-                await this.dispatch(requester, { kind: 'refused', requester: requester.login, event, reason: verified.reason });
+                await this.dispatcher.dispatch(requester, { kind: 'refused', requester: requester.login, event, reason: verified.reason });
             }
             return this.log(label, `refused: ${verified.reason}${verified.detail ? ` (${verified.detail})` : ''}`);
         }
-        const result = await this.dispatch(requester, { kind: 'launch', requester: requester.login, event });
-        return this.log(label, `dispatched: ${result}`);
+        const result = await this.dispatcher.dispatch(requester, { kind: 'launch', requester: requester.login, event });
+        return this.log(label, `dispatched: ${describeExternalTaskDispatch(result)}`);
     }
 
     protected log(label: string, outcome: string): string {
@@ -196,50 +174,5 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
         this.requesterHits.set(requesterKey, [...requesterRecent, now]);
         this.repositoryHits.set(repositoryKey, [...repositoryRecent, now]);
         return true;
-    }
-
-    /** In-process in a shared backend; otherwise a signed call to the requester's tenant backend. */
-    protected async dispatch(requester: QaapExternalTaskRequester, request: QaapExternalTaskIntakeRequest): Promise<string> {
-        if (!this.docker?.isBackendPerTenantEnabled()) {
-            return (await this.launcher.launch(request)).status;
-        }
-        if (!requester.session) {
-            return 'no session for the tenant assertion';
-        }
-        const body = JSON.stringify(request);
-        const root = resolveUserReposRoot(resolveQaapReposRoot(), requester.login);
-        const target = await this.docker.ensureTenantBackend(requester.login, root);
-        this.activity?.touch(requester.login, 'agent');
-        const secret = this.docker.getTenantBackendAssertionSecret(requester.login);
-        const assertion = createQaapTenantBackendAssertion({
-            tenantLogin: requester.login,
-            user: requester.session.user,
-            githubAccessToken: requester.token,
-        }, secret);
-        const signature = signQaapExternalTaskIntake(secret, requester.login, request.event.deliveryId, body);
-        return new Promise<string>(resolve => {
-            const upstream = http.request({
-                host: target.host,
-                port: target.port,
-                method: 'POST',
-                path: QAAP_EXTERNAL_TASK_INTAKE_PATH,
-                headers: {
-                    host: `${target.host}:${target.port}`,
-                    'content-type': 'application/json',
-                    'content-length': String(Buffer.byteLength(body)),
-                    [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: assertion,
-                    [QAAP_EXTERNAL_TASK_SIGNATURE_HEADER]: signature,
-                },
-                timeout: 60_000,
-            }, response => {
-                let text = '';
-                response.setEncoding('utf8');
-                response.on('data', chunk => { text += chunk; });
-                response.on('end', () => resolve(`tenant HTTP ${response.statusCode} ${text.slice(0, 200)}`));
-            });
-            upstream.on('timeout', () => upstream.destroy(new Error('tenant intake timed out')));
-            upstream.on('error', error => resolve(`tenant intake failed: ${error.message}`));
-            upstream.end(body);
-        });
     }
 }
