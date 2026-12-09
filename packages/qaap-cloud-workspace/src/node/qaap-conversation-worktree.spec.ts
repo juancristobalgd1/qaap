@@ -545,6 +545,19 @@ describe('QaapConversationWorktreeService.seedComposerAttachments', function ():
         expect(fs.readdirSync(path.join(worktreePath, '.qaap-attachments', '11111111'))).to.deep.equal(['one.png']);
     });
 
+    it('keeps the newest message\'s attachment when a long history passes the reference cap', async () => {
+        limits = { fileBytes: 1024, totalBytes: 1024 * 1024 };
+        const history: string[] = [];
+        for (let i = 0; i < 70; i++) {
+            history.push(imagePrompt(`.qaap-attachments/${String(10000000 + i)}/old.png`));
+        }
+        const latest = attach('99999999', 'latest.png');
+
+        await buildService().seedComposerAttachments(baseRepo, worktreePath, [...history, imagePrompt(latest)]);
+
+        expect(fs.readFileSync(seeded(latest), 'utf8')).to.equal('image 99999999');
+    });
+
     it('rejects parent segments, absolute paths and paths outside the attachments folder', async () => {
         fs.writeFileSync(path.join(baseRepo, 'secret.txt'), 'secret');
         fs.writeFileSync(path.join(scratch, 'outside.png'), 'outside');

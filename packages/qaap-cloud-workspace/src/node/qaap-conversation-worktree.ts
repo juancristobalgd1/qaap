@@ -228,12 +228,17 @@ export class QaapConversationWorktreeService {
         }
     }
 
-    /** `[id, name]` of each distinct, well-formed `.qaap-attachments/<id>/<name>` reference in `texts`. */
+    /**
+     * `[id, name]` of each distinct, well-formed `.qaap-attachments/<id>/<name>` reference in `texts`, newest message
+     * first: the {@link MAX_WORKTREE_ATTACHMENTS} cap and the copy budget then keep the current turn's attachments
+     * instead of a long history's oldest ones (`texts` is chronological).
+     */
     protected composerAttachmentReferences(texts: readonly string[]): Array<readonly [string, string]> {
         const marker = `${QAAP_COMPOSER_ATTACHMENTS_DIR}/`;
         const seen = new Set<string>();
         const references: Array<readonly [string, string]> = [];
-        for (const text of texts) {
+        for (let index = texts.length - 1; index >= 0; index--) {
+            const text = texts[index];
             if (typeof text !== 'string' || !text.includes(marker)) {
                 continue;
             }
