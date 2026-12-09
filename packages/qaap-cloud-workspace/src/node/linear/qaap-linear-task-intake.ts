@@ -132,6 +132,9 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
     @inject(QaapExternalTaskDispatcher)
     protected readonly dispatcher: QaapExternalTaskDispatcher;
 
+    /** The GitHub call, swappable in specs. */
+    protected repositoryAccess: typeof fetchGithubRepositoryAccess = fetchGithubRepositoryAccess;
+
     protected readonly requesterHits = new Map<string, number[]>();
     protected readonly workspaceHits = new Map<string, number[]>();
 
@@ -353,7 +356,7 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
         }
         for (let index = 0; index < Math.min(requesters.length, MAX_SESSIONS_TRIED); index++) {
             try {
-                const access = await fetchGithubRepositoryAccess(requesters[index].token, wanted.owner, wanted.repo);
+                const access = await this.repositoryAccess(requesters[index].token, wanted.owner, wanted.repo);
                 if (!(access.id > 0) || (mapping && mapping.repositoryId !== access.id)) {
                     return 'no-repository';
                 }

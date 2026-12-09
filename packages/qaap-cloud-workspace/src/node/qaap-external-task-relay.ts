@@ -78,6 +78,11 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
     @inject(ContributionProvider) @named(QaapRelayedExternalTaskPublisher) @optional()
     protected readonly publisherProvider: ContributionProvider<QaapRelayedExternalTaskPublisher> | undefined;
 
+    /** The GitHub call, swappable in specs. */
+    protected pullRequestForBranch: typeof fetchGithubPullRequestNumberForBranch = fetchGithubPullRequestNumberForBranch;
+
+    protected now: () => number = Date.now;
+
     protected timer: ReturnType<typeof setInterval> | undefined;
     protected readonly polling = new Map<string, Promise<void>>();
 
@@ -155,7 +160,7 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
             }
         }
         await this.dispatcher.ackOutbox(requesters[0], done.filter(seq => Number.isSafeInteger(seq)));
-        const now = Date.now();
+        const now = this.now();
         for (const handle of new Set(page.active)) {
             const found = tasks.get(handle);
             if (found && now - (found.task.keepAliveAt ?? found.task.createdAt) >= KEEP_ALIVE_EVERY_MS) {
@@ -234,7 +239,7 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
     protected async confirmPullRequest(task: QaapExternalIntegrationOpenTask, number: number, requesters: readonly QaapExternalTaskRequester[]): Promise<boolean | 'retry'> {
         for (const requester of requesters.slice(0, 3)) {
             try {
-                const found = await fetchGithubPullRequestNumberForBranch(requester.token, task.repository.owner, task.repository.repo, `qaap/task/${task.conversationId}`);
+                const found = await this.pullRequestForBranch(requester.token, task.repository.owner, task.repository.repo, `qaap/task/${task.conversationId}`);
                 return found === number;
             } catch (error) {
                 if (error instanceof GithubApiError && error.status === 401) {
