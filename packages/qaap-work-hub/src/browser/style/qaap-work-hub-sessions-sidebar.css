@@ -2780,9 +2780,13 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
     display: none !important;
   }
 
+  /* The right padding is left to the view's own header rule (12px pad on the Work Hub task view), so the view
+   * switch keeps the same edge with the sidebar open or closed: a 28px right here put it 16px further in. */
   body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects-header {
     flex: 0 0 auto;
-    padding: 14px 28px 10px;
+    padding-top: 14px;
+    padding-bottom: 10px;
+    padding-left: 28px;
     border-bottom: none;
   }
 
@@ -2823,7 +2827,6 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
   body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-agents-hub-inline-active .theia-mobile-projects-header,
   body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-agents-hub-shell-active .theia-mobile-projects-header {
     padding-left: 28px;
-    padding-right: 28px;
   }
 
   body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects-scroll {
