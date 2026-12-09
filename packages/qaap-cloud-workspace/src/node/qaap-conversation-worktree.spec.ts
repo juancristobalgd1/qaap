@@ -645,16 +645,16 @@ describe('QaapConversationWorktreeService.seedComposerAttachments', function ():
         const overTotal = [1, 2, 3, 4].map(index => attach(`aaaa000${index}`, 'part.png', Buffer.alloc(1000, index)));
 
         await buildService().seedComposerAttachments(baseRepo, worktreePath, [
-            imagePrompt('.qaap-attachments/deadbeef/missing.png'),
-            imagePrompt(big),
-            imagePrompt(fits),
             ...overTotal.map(imagePrompt),
+            imagePrompt(fits),
+            imagePrompt(big),
+            imagePrompt('.qaap-attachments/deadbeef/missing.png'),
         ]);
 
         expect(fs.existsSync(seeded(big))).to.equal(false);
         expect(fs.statSync(seeded(fits)).size).to.equal(1000);
-        // 4096-byte pass budget: `fits` plus three parts, the fourth does not fit.
-        expect(overTotal.filter(relative => fs.existsSync(seeded(relative)))).to.have.length(3);
+        // The 4096-byte budget fits the four newest valid attachments.
+        expect(overTotal.filter(relative => fs.existsSync(seeded(relative)))).to.deep.equal(overTotal.slice(1));
     });
 
     it('never throws when the worktree or the project is gone', async () => {
