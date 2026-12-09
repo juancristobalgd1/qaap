@@ -11,6 +11,7 @@ import {
     TRANSCRIPT_INFINITE_SCROLL_BUTTON_CLASS,
 } from './qaap-transcript-infinite-scroll';
 import { TranscriptVirtualList } from './qaap-transcript-virtual-list';
+import { ensureTranscriptScrollController } from './qaap-transcript-scroll-controller';
 
 describe('qaap-transcript-infinite-scroll', () => {
     let disableJSDOM: (() => void) | undefined;
@@ -143,5 +144,138 @@ describe('qaap-transcript-infinite-scroll', () => {
         expect(scrollTop).to.equal(1400);
 
         list.dispose();
+    });
+
+    describe('a load asked for while the scroll controller is still positioning', () => {
+        interface FakeScroller {
+            readonly scroller: HTMLElement;
+            scrollTo(top: number): void;
+            setPhase(phase: string): void;
+        }
+
+        /** A scroller with settable geometry and the transcript scroll controller's phase under test control. */
+        function fakeScroller(geometry: { scrollTop?: number; clientHeight?: number; scrollHeight?: number } = {}): FakeScroller {
+            const scroller = document.createElement('div');
+            document.body.append(scroller);
+            let scrollTop = geometry.scrollTop ?? 900;
+            Object.defineProperties(scroller, {
+                scrollTop: { configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; } },
+                clientHeight: { configurable: true, value: geometry.clientHeight ?? 0 },
+                scrollHeight: { configurable: true, value: geometry.scrollHeight ?? 0 },
+            });
+            const controller = ensureTranscriptScrollController(scroller) as unknown as { currentPhase: string };
+            return {
+                scroller,
+                scrollTo: top => {
+                    scrollTop = top;
+                    scroller.dispatchEvent(new window.Event('scroll'));
+                },
+                setPhase: phase => { controller.currentPhase = phase; },
+            };
+        }
+
+        const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+        let originalRaf: typeof requestAnimationFrame | undefined;
+        let originalDebug: typeof console.debug;
+        let debugLines: string[];
+
+        beforeEach(() => {
+            originalRaf = globalThis.requestAnimationFrame;
+            (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = undefined;
+            originalDebug = console.debug;
+            debugLines = [];
+            console.debug = (line: string) => { debugLines.push(String(line)); };
+        });
+
+        afterEach(() => {
+            (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = originalRaf;
+            console.debug = originalDebug;
+        });
+
+        it('waits for a stuck phase to settle, then loads once, and logs the skip once', async () => {
+            const { scroller, scrollTo, setPhase } = fakeScroller();
+            setPhase('restoring');
+            let loads = 0;
+            const disposable = attachTranscriptInfiniteScroll(scroller, {
+                hasOlderMessages: () => true,
+                isLoading: () => false,
+                onLoadOlder: () => { loads++; },
+                triggerTopPx: 300,
+                phaseRetryMs: 10,
+                stuckPhaseMs: 10_000,
+            });
+            scrollTo(0);
+            expect(loads, 'held back while restoring').to.equal(0);
+            await wait(40);
+            expect(loads, 'still restoring').to.equal(0);
+            expect(debugLines.filter(line => line.includes('held back'))).to.have.length(1);
+
+            setPhase('detached');
+            await wait(40);
+            expect(loads, 'loads once the phase settles, without another scroll').to.equal(1);
+            disposable.dispose();
+        });
+
+        it('goes ahead when the phase never settles while the reader stays at the top', async () => {
+            const { scroller, scrollTo, setPhase } = fakeScroller();
+            setPhase('positioning-turn');
+            let loads = 0;
+            const disposable = attachTranscriptInfiniteScroll(scroller, {
+                hasOlderMessages: () => true,
+                isLoading: () => false,
+                onLoadOlder: () => { loads++; },
+                triggerTopPx: 300,
+                phaseRetryMs: 10,
+                stuckPhaseMs: 50,
+            });
+            scrollTo(0);
+            await wait(120);
+            expect(loads).to.equal(1);
+            expect(debugLines.some(line => line.includes('did not settle'))).to.equal(true);
+            disposable.dispose();
+        });
+
+        it('drops the held-back load when the reader scrolls back down out of the top zone', async () => {
+            const { scroller, scrollTo, setPhase } = fakeScroller();
+            setPhase('restoring');
+            let loads = 0;
+            const disposable = attachTranscriptInfiniteScroll(scroller, {
+                hasOlderMessages: () => true,
+                isLoading: () => false,
+                onLoadOlder: () => { loads++; },
+                triggerTopPx: 300,
+                phaseRetryMs: 10,
+                stuckPhaseMs: 50,
+            });
+            scrollTo(100);
+            scrollTo(800);
+            setPhase('idle');
+            await wait(120);
+            expect(loads).to.equal(0);
+            disposable.dispose();
+        });
+
+        it('fills a viewport the messages do not overflow while older messages exist', async () => {
+            const { scroller } = fakeScroller({ scrollTop: 0, clientHeight: 600, scrollHeight: 400 });
+            let loads = 0;
+            let hasOlder = true;
+            const disposable = attachTranscriptInfiniteScroll(scroller, {
+                hasOlderMessages: () => hasOlder,
+                isLoading: () => false,
+                onLoadOlder: async () => {
+                    loads++;
+                    if (loads === 2) {
+                        hasOlder = false;
+                    }
+                },
+                triggerTopPx: 300,
+                phaseRetryMs: 10,
+            });
+            await wait(30);
+            expect(loads, 'keeps loading while the viewport is not filled and older messages remain').to.equal(2);
+            await wait(30);
+            expect(loads, 'stops once nothing older is left').to.equal(2);
+            disposable.dispose();
+        });
     });
 });
