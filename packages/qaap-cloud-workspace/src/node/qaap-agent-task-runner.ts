@@ -3032,6 +3032,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (task) {
             fireStopAgentHook(this, task, previousState, state);
             this.recordLastTurn(task).catch(() => undefined);
+            // Files the turn copied in with an explicit mode stay read-only to the IDE (backend uid) otherwise.
+            // Fire-and-forget: it never rejects and nothing waits for it (optional call: partial test doubles).
+            this.tenantSpawn?.repairBackendAccessToAgentEntries?.(task.cwd)?.catch(() => undefined);
         }
         return task;
     }

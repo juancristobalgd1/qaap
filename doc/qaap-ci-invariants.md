@@ -155,6 +155,22 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 - **Guard:** `scripts/qaap-vps-tenant-image.test.sh` (fake Docker) runs in the required
   `qaap-guards` job.
 
+### Backend access to what the agent creates (per-tenant backend, ACL mode)
+
+- **Rule:** a per-tenant backend is root in a rootless container with `CapDrop: ALL` (no `CAP_DAC_OVERRIDE`, no
+  `CAP_FOWNER`), and agents run as `QAAP_AGENT_UID`. Access must go both ways in the tenant workspace (repos, worktrees and
+  the legacy parallel root): every directory grant there is `u:<agent>:rwx,d:u:<agent>:rwx,d:u:0:rwx`
+  (`agentDirectoryAcl`, sweep stamp variant `acl-backend-v1`), and `repairBackendAccessToAgentEntries` runs **as the agent
+  uid** (`setpriv … find -uid <agent> … setfacl -m u:0:…`) after the startup sweep of each root and after every finished
+  task. The repair is fire-and-forget: no spawn awaits it and its failures only warn. It runs with `PATH` and `LC_ALL=C`
+  only (never the backend env, which holds `QAAP_TENANT_BACKEND_SECRET`) and selects changed entries with
+  `-newerct @<epoch>`, never `-cnewer <stamp>` (the agent cannot read the backend's stamp directory). Agent storage and
+  HOME grants keep the agent-only entries. gVisor (group mode) needs none of this.
+- **Symptoms if broken:** the IDE cannot save a file the agent created (`EACCES`), "Git: Create Worktree" fails with
+  `could not create directory of '.git/worktrees/<id>': Permission denied` (leaving a stray branch). `getfacl` on the host
+  shows only `user:<agent host uid>` on agent-created entries and no `default:user:<rootless uid>`.
+- **Guard:** the ACL and repair specs in `qaap-tenant-spawn-service.spec.ts` (including a real `find` precedence check).
+
 ### 1. The portable rlimit fallback must exec the real command
 
 - **Rule:** in `packages/qaap-cloud-workspace/src/node/qaap-tenant-spawn-service.ts` (`applyResourceLimits`), the fallback script is `ulimit -v "$1" && ulimit -t "$2" && shift 2 && exec "$@"`. `$0` is the `qaap-resource-limited` label, `$1`/`$2` are the limits, `$3…` is the command. Shift exactly **2**.

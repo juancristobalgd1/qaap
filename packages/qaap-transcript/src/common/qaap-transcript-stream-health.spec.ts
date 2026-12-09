@@ -11,6 +11,7 @@ import {
     TRANSCRIPT_FIRST_OUTPUT_AUTO_RETRY_MS,
     TRANSCRIPT_SSE_STALE_MS,
     TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS,
+    TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS,
     TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS,
 } from './qaap-transcript-stream-health';
 import { TRANSCRIPT_STREAM_STALL_MS, TRANSCRIPT_STREAM_TIMEOUT_MS } from './qaap-transcript-stream-status';
@@ -62,17 +63,40 @@ describe('qaap-transcript-stream-health', () => {
         expect(health.timedOut).to.equal(false);
     });
 
-    it('times out on semantic idle after the default budget', () => {
+    it('times out on semantic idle after the default budget when the stream is not known to be live', () => {
         const now = TRANSCRIPT_STREAM_TIMEOUT_MS + 1_000;
         const health = resolveTranscriptStreamHealth({
             streaming: true,
             lastProgressAtMs: 0,
-            lastTransportEventAtMs: now,
+            lastTransportEventAtMs: undefined,
             segments: [{ type: 'thinking', content: 'plan' }],
             now,
         });
         expect(health.timedOut).to.equal(true);
         expect(health.timeoutCause).to.equal('semantic_idle');
+    });
+
+    it('keeps a quiet mid-turn agent alive while the stream still delivers heartbeats, up to the connected budget', () => {
+        const segments = [{ type: 'thinking' as const, content: 'plan' }];
+        // 3m43s without output, the stream heartbeat 10 s ago (the QA round 3 big-pickle case).
+        const quiet = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: 213_000,
+            segments,
+            now: 223_000,
+        });
+        expect(quiet.timedOut).to.equal(false);
+        expect(quiet.stalled).to.equal(true);
+        const silent = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS,
+            segments,
+            now: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS + 1_000,
+        });
+        expect(silent.timedOut).to.equal(true);
+        expect(silent.timeoutCause).to.equal('semantic_idle');
     });
 
     it('gives a cold first run the longer first-output budget before timing out', () => {
@@ -104,12 +128,22 @@ describe('qaap-transcript-stream-health', () => {
         const afterToolBudget = resolveTranscriptStreamHealth({
             streaming: true,
             lastProgressAtMs: 0,
-            lastTransportEventAtMs: TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS + 1_000,
+            lastTransportEventAtMs: undefined,
             segments: [{ type: 'tool', finished: false }],
             now: TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS + 1_000,
         });
         expect(afterToolBudget.timedOut).to.equal(true);
         expect(afterToolBudget.timeoutCause).to.equal('active_tool');
+
+        // A long tool (npm install) with a live stream gets the connected budget instead.
+        const liveLongTool = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS,
+            segments: [{ type: 'tool', finished: false }],
+            now: TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS + 1_000,
+        });
+        expect(liveLongTool.timedOut).to.equal(false);
     });
 
     it('prefers sse_disconnected when transport is stale at timeout', () => {

@@ -274,6 +274,24 @@ describe('QaapAgentTaskRunner cancellation', () => {
         expect(drains).to.equal(0);
     });
 
+    it('starts the repair of the backend access to what the turn created, without waiting for it', () => {
+        const runner = Object.create(TestableQaapAgentTaskRunner.prototype) as TestableQaapAgentTaskRunner;
+        const task = runningTask('task-repair');
+        const repaired: string[] = [];
+        Object.assign(runner, {
+            tasks: new Map([[task.id, task]]),
+            persist: async () => undefined,
+            onDidChangeTaskEmitter: { fire: () => undefined },
+            notifyCompletion: async () => undefined,
+            drainQueuedTasks: () => undefined,
+            // Never settles: finishTask must not wait for it.
+            tenantSpawn: { repairBackendAccessToAgentEntries: (cwd: string) => { repaired.push(cwd); return new Promise<void>(() => undefined); } },
+        });
+
+        expect(runner.exposeFinishTask(task.id, 'failed')?.state).to.equal('failed');
+        expect(repaired).to.deep.equal([task.cwd]);
+    });
+
     it('escalates from SIGTERM to SIGKILL and then releases the grace period', async function (): Promise<void> {
         if (globalThis.process.platform === 'win32') {
             this.skip();
