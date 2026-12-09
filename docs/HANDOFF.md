@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-09 — QA ronda 3: el IDE no podía escribir lo que crea el agente (rama `fix/qa-r3-backend-acl`)
+
+- P1 de Dot («Git: Create Worktree» → `Permission denied` en `.git/worktrees`): el backend del tenant es root sin `CAP_DAC_OVERRIDE` y nada le daba acceso a lo creado por el agente (uid 1001), que le quedaba en `other` (solo lectura). Afectaba al editor, al git del IDE y a crear/renombrar dentro de carpetas del agente; los terminales no (corren como el agente).
+- Arreglo (diseño revisado por deep-reasoner): `d:u:0:rwx` en las carpetas del workspace (stamp `acl-backend-v1`, primer barrido completo tras desplegar) + `repairBackendAccessToAgentEntries`: reparación como el uid del agente (`setpriv … find -uid <agente> … setfacl u:0`), en segundo plano, nunca bloquea el arranque; al arrancar y en `finishTask`. Entorno mínimo (sin secretos). Monta también `/tmp/qaap-parallel/<login>` en el prewarm.
+- Aviso «The agent didn't respond in time» a mitad de turno: con el stream vivo (latidos cada 25 s) el presupuesto pasa a 5 min.
+- Pendiente tras desplegar: medir el primer barrido completo y `getfacl` en un fichero del agente (esperado `user:1000:rw-`, `default:user:1000:rwx`).
+- **Pendiente de seguridad (PR aparte, en curso):** el git del IDE (plugin host, root del backend, entorno completo con `QAAP_TENANT_BACKEND_SECRET`) honra `.git/config`/hooks que el agente puede escribir (`core.fsmonitor`, filtros) → ejecución como backend. Además, carrera con symlinks en el barrido root (`setfacl` sigue enlaces en argumentos), severidad media.
+
 ## 2026-12-09 — Arranque con red lenta: QA ronda 3 de Dot (rama `fix/dot-r3-slow-network-boot`)
 
 - P0 de Dot: tras «Continue with GitHub» volvía al login (el servidor sí registró `GitHub sign-in OK`) y «The application bundle could not load» a los 30 s. Causa en `qaap-product/resources/qaap-login-gate.js`: la comprobación de sesión (6 s) compite con la descarga del bundle (~6 MB gzip, 25 MB en 24 ficheros) y su timeout se leía como «sin sesión» (borraba la sesión guardada); el watchdog del bundle era fijo a 30 s aunque siguieran llegando chunks.

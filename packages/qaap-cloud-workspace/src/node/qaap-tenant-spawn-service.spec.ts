@@ -269,9 +269,11 @@ describe('QaapTenantSpawnService tenant backend workspace ACL', () => {
             expect(service.commands).to.have.length(2);
             expect(service.commands[0]).to.deep.equal({
                 file: 'setfacl',
-                args: ['-m', 'u:1001:rwx,d:u:1001:rwx', tenantRoot],
+                args: ['-m', 'u:1001:rwx,d:u:1001:rwx,d:u:0:rwx', tenantRoot],
             });
             expect(service.commands[1]?.args).to.include.members(['-uid', '0']);
+            // Workspace directories also get a default entry for the backend, so agent-created children stay writable to it.
+            expect(service.commands[1]?.args).to.include.members(['u:1001:rwx,d:u:1001:rwx,d:u:0:rwx', 'u:1001:rwX']);
             expect(findTypes(service.commands[1]!.args)).to.deep.equal(['d', 'f']);
             expect(service.commands.flatMap(command => command.args).join(' ')).not.to.include(path.join(reposRoot, 'users', 'bob'));
         } finally {
@@ -372,6 +374,8 @@ describe('QaapTenantSpawnService tenant backend workspace ACL', () => {
             expect(findTypes(forDir[0]!.args)).to.deep.equal(['d', 'f']);
             expect(forDir[0]?.args).to.include.members(['-uid', '0', 'u:1001:rwx,d:u:1001:rwx', 'u:1001:rwX']);
         }
+        // The backend default entry is for the workspace only: the IDE never edits harness state, read as the agent.
+        expect(service.commands.flatMap(command => command.args).some(arg => arg.includes('d:u:0:'))).to.equal(false);
     });
 
     it('attempts the agent storage grant once per root and logs its concrete cause once per directory', async () => {
@@ -595,6 +599,27 @@ describe('QaapTenantSpawnService tenant backend workspace ACL', () => {
             }
         });
 
+        it('walks the whole tree once when only a stamp of the sweep without the backend default entry exists', async () => {
+            class StampService extends SweepFailureService {
+                stampOf(uid: number, dir: string, backendInherits: boolean): string | undefined {
+                    return this.aclSweepStampPath(uid, dir, backendInherits);
+                }
+            }
+            const tenantRoot = path.join(reposRoot, 'users', 'alice');
+            const legacy = new StampService();
+            const oldStamp = legacy.stampOf(1001, tenantRoot, false)!;
+            const newStamp = legacy.stampOf(1001, tenantRoot, true)!;
+            expect(newStamp).not.to.equal(oldStamp);
+            // A stamp the previous release wrote after its last complete sweep.
+            fs.writeFileSync(oldStamp, 'old\n');
+            await legacy.prepare(cwd);
+            expect(legacy.commands.filter(command => command.file === 'find').some(command => command.args.includes('-cnewer'))).to.equal(false);
+            const next = new StampService();
+            await next.prepare(cwd);
+            const find = next.commands.find(command => command.file === 'find')!;
+            expect(find.args[find.args.indexOf('-cnewer') + 1]).to.equal(newStamp);
+        });
+
         it('records no stamp after a failed sweep, so the next attempt sweeps the whole tree', async () => {
             const failing = new SweepFailureService();
             failing.failures.d = { ok: false, reason: 'find exit status 2: boom', stderr: ['find: boom'] };
@@ -772,7 +797,7 @@ describe('QaapTenantSpawnService tenant backend workspace ACL', () => {
             const service = new DeferredSweepService();
             service.prepareTenantIsolation(cwd);
             service.prepareTenantIsolation(cwd);
-            expect(service.commands[0]).to.deep.equal({ file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx', tenantRoot] });
+            expect(service.commands[0]).to.deep.equal({ file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx,d:u:0:rwx', tenantRoot] });
             expect(service.finds()).to.have.length(1);
             expect(service.commands).to.have.length(2);
             expect(service.isPrepared(tenantRoot)).to.equal(false);
@@ -839,7 +864,7 @@ describe('QaapTenantSpawnService tenant backend workspace ACL', () => {
             process.env.QAAP_TENANT_LOGIN = 'alice';
             const service = new DeferredSweepService();
             service.prewarm();
-            expect(service.commands[0]).to.deep.equal({ file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx', tenantRoot] });
+            expect(service.commands[0]).to.deep.equal({ file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx,d:u:0:rwx', tenantRoot] });
             // The repos root first; the tenant worktrees root too when it exists on this machine.
             expect(service.finds()[0].args[0]).to.equal(tenantRoot);
             const walks = service.finds().length;
@@ -866,6 +891,253 @@ describe('QaapTenantSpawnService tenant backend workspace ACL', () => {
                 await gate;
             } finally {
                 delete process.env.QAAP_TENANT_AGENT_ACCESS;
+            }
+        });
+    });
+
+    describe('repair of the backend access to agent-created entries, run as the agent uid', () => {
+        const setprivPath = '/usr/bin/setpriv';
+        interface RepairCall { args: readonly string[]; options: { env?: NodeJS.ProcessEnv; cwd?: string } }
+
+        class RepairTestService extends TenantBackendAclTestService {
+            readonly repairs: RepairCall[] = [];
+            backendRoot = true;
+            repairResponder: () => Promise<QaapTenantAccessCommandResult> = () => Promise.resolve({ ok: true });
+            protected override isBackendRoot(): boolean { return this.backendRoot; }
+            protected override isSetprivAvailable(): boolean { return true; }
+            protected override resolveSetprivExecutable(): string | undefined { return setprivPath; }
+            protected override runTenantAccessCommandAsync(
+                file: string,
+                args: readonly string[],
+                options: { env?: NodeJS.ProcessEnv; cwd?: string } = {},
+            ): Promise<QaapTenantAccessCommandResult> {
+                this.commands.push({ file, args });
+                if (file === setprivPath) {
+                    this.repairs.push({ args, options });
+                    return this.repairResponder();
+                }
+                return Promise.resolve({ ok: true });
+            }
+            isFailed(root: string): boolean {
+                return this.failedTenantBackendAgentRoots.has(root);
+            }
+            prewarm(): void {
+                this.prewarmTenantBackendAgentAccess();
+            }
+        }
+
+        /** The `find` argv inside the dropped command (after setpriv and the self-enforced deadline). */
+        const findArgsOf = (call: RepairCall): string[] => [...call.args.slice(call.args.indexOf('find') + 1)];
+        const flush = async (): Promise<void> => {
+            for (let i = 0; i < 5; i++) {
+                await new Promise(resolve => setImmediate(resolve));
+            }
+        };
+
+        let repairRoot: string;
+        let tenantRoot: string;
+        let cwd: string;
+        let savedWarn: typeof console.warn;
+        let warnings: string[];
+        const savedSecret = process.env.QAAP_TENANT_BACKEND_SECRET;
+
+        beforeEach(() => {
+            repairRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-backend-repair-')));
+            tenantRoot = path.join(repairRoot, 'users', 'alice');
+            cwd = path.join(tenantRoot, 'octocat', 'hello');
+            fs.mkdirSync(cwd, { recursive: true });
+            process.env.QAAP_REPOS_ROOT = repairRoot;
+            process.env.QAAP_TENANT_BACKEND_SECRET = 'tenant-secret-never-for-the-agent';
+            savedWarn = console.warn;
+            warnings = [];
+            console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
+        });
+
+        afterEach(() => {
+            console.warn = savedWarn;
+            delete process.env.QAAP_TENANT_LOGIN;
+            delete process.env[QAAP_TENANT_AGENT_ACCESS_ENV];
+            if (savedSecret === undefined) {
+                delete process.env.QAAP_TENANT_BACKEND_SECRET;
+            } else {
+                process.env.QAAP_TENANT_BACKEND_SECRET = savedSecret;
+            }
+            fs.rmSync(repairRoot, { recursive: true, force: true });
+        });
+
+        it('drops to the agent uid and grants the backend uid on agent-owned directories and files, in grouped find branches', async () => {
+            const service = new RepairTestService();
+            await service.repairBackendAccessToAgentEntries(cwd);
+            expect(service.repairs).to.have.length(1);
+            const call = service.repairs[0];
+            expect(call.args.slice(0, 6)).to.deep.equal(['--reuid', '1001', '--regid', '1001', '--clear-groups', '--']);
+            expect(findArgsOf(call)).to.deep.equal([
+                cwd, '-xdev', '-uid', '1001',
+                '(', '(', '-type', 'd', '-exec', 'setfacl', '-m', 'u:0:rwx,d:u:0:rwx', '{}', '+', ')',
+                '-o', '(', '-type', 'f', '-exec', 'setfacl', '-m', 'u:0:rwX', '{}', '+', ')', ')',
+            ]);
+            expect(warnings).to.deep.equal([]);
+        });
+
+        it('runs with a fixed PATH and LC_ALL=C only, so no backend secret reaches a process the agent uid can inspect', async () => {
+            const service = new RepairTestService();
+            await service.repairBackendAccessToAgentEntries(cwd);
+            const { options } = service.repairs[0];
+            expect(options.env).to.deep.equal({ PATH: '/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL: 'C' });
+            expect(JSON.stringify(options.env)).not.to.include('tenant-secret-never-for-the-agent');
+            expect(options.cwd).to.equal('/');
+        });
+
+        it('looks only at entries changed since the last complete repair started, by -newerct @epoch and never -cnewer', async () => {
+            const before = Math.floor(Date.now() / 1000);
+            await new RepairTestService().repairBackendAccessToAgentEntries(cwd);
+            // A new backend process (container restart) repairs the same directory again.
+            const next = new RepairTestService();
+            await next.repairBackendAccessToAgentEntries(cwd);
+            const args = findArgsOf(next.repairs[0]);
+            expect(args).not.to.include('-cnewer');
+            const since = args[args.indexOf('-newerct') + 1];
+            expect(since).to.match(/^@\d+$/);
+            const epoch = Number(since.slice(1));
+            expect(epoch).to.be.at.most(Math.floor(Date.now() / 1000));
+            expect(epoch).to.be.at.least(before - 3);
+            // The test before -newerct guards both branches.
+            expect(args.indexOf('-newerct')).to.be.lessThan(args.indexOf('('));
+        });
+
+        it('never holds the agent spawn gate: prepareTenantIsolationAsync resolves while a repair never ends, and repeats share one walk', async () => {
+            const service = new RepairTestService();
+            service.repairResponder = () => new Promise<QaapTenantAccessCommandResult>(() => undefined);
+            const first = service.repairBackendAccessToAgentEntries(cwd);
+            const second = service.repairBackendAccessToAgentEntries(cwd);
+            expect(second).to.equal(first);
+            await service.prepareTenantIsolationAsync(cwd);
+            service.prepareTenantIsolation(cwd);
+            expect(service.repairs).to.have.length(1);
+        });
+
+        it('only warns when the repair fails: no stamp, no replayed workspace failure, spawns still prepare', async () => {
+            const service = new RepairTestService();
+            service.repairResponder = () => Promise.resolve({
+                ok: false,
+                reason: 'setfacl exit status 1: setfacl: x: Operation not permitted',
+                stderr: ['setfacl: x: Operation not permitted'],
+            });
+            await service.repairBackendAccessToAgentEntries(cwd);
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.include('could not give the tenant backend access to agent-created entries').and.to.include('Operation not permitted');
+            expect(service.isFailed(tenantRoot)).to.equal(false);
+            expect(() => service.prepareTenantIsolation(cwd)).not.to.throw();
+            await service.prepareTenantIsolationAsync(cwd);
+            service.repairResponder = () => Promise.resolve({ ok: true });
+            await service.repairBackendAccessToAgentEntries(cwd);
+            expect(findArgsOf(service.repairs[1])).not.to.include('-newerct');
+        });
+
+        it('tolerates directories the agent cannot read, like the backend sweep', async () => {
+            const service = new RepairTestService();
+            service.repairResponder = () => Promise.resolve({ ok: false, reason: 'find exit status 1', stderr: [`find: '${cwd}/private': Permission denied`] });
+            await service.repairBackendAccessToAgentEntries(cwd);
+            expect(warnings).to.deep.equal([]);
+            await service.repairBackendAccessToAgentEntries(cwd);
+            expect(findArgsOf(service.repairs[1])).to.include('-newerct');
+        });
+
+        it('is a no-op under gVisor group access, on a non-root backend, outside a tenant backend and outside a tenant tree', async () => {
+            process.env[QAAP_TENANT_AGENT_ACCESS_ENV] = QAAP_TENANT_AGENT_ACCESS_GROUP;
+            const group = new RepairTestService();
+            await group.repairBackendAccessToAgentEntries(cwd);
+            expect(group.repairs).to.deep.equal([]);
+            delete process.env[QAAP_TENANT_AGENT_ACCESS_ENV];
+
+            const nonRoot = new RepairTestService();
+            nonRoot.backendRoot = false;
+            await nonRoot.repairBackendAccessToAgentEntries(cwd);
+            expect(nonRoot.repairs).to.deep.equal([]);
+
+            const outsideTree = new RepairTestService();
+            await outsideTree.repairBackendAccessToAgentEntries(repairRoot);
+            expect(outsideTree.repairs).to.deep.equal([]);
+
+            process.env.QAAP_TENANT_BACKEND_MODE = '0';
+            const local = new RepairTestService();
+            await local.repairBackendAccessToAgentEntries(cwd);
+            expect(local.repairs).to.deep.equal([]);
+            expect(warnings).to.deep.equal([]);
+        });
+
+        it('runs once more after an in-flight repair when it was requested again meanwhile', async () => {
+            const service = new RepairTestService();
+            let release!: (result: QaapTenantAccessCommandResult) => void;
+            service.repairResponder = () => new Promise(resolve => { release = resolve; });
+            const first = service.repairBackendAccessToAgentEntries(cwd);
+            service.repairBackendAccessToAgentEntries(cwd);
+            service.repairResponder = () => Promise.resolve({ ok: true });
+            release({ ok: true });
+            await first;
+            await flush();
+            expect(service.repairs).to.have.length(2);
+        });
+
+        it('starts a repair of each tenant root after its early workspace sweep', async () => {
+            process.env.QAAP_TENANT_LOGIN = 'alice';
+            const service = new RepairTestService();
+            service.prewarm();
+            expect(service.repairs).to.deep.equal([]);
+            await flush();
+            expect(service.repairs.map(call => findArgsOf(call)[0])).to.include(tenantRoot);
+            // The workspace sweep ran first.
+            const firstFind = service.commands.findIndex(command => command.file === 'find');
+            const firstRepair = service.commands.findIndex(command => command.file === setprivPath);
+            expect(firstFind).to.be.greaterThan(-1);
+            expect(firstFind).to.be.lessThan(firstRepair);
+        });
+
+        it('matches only agent-owned entries in both branches, and only changed ones with -newerct (real find check)', async function (): Promise<void> {
+            if (process.platform === 'win32' || typeof process.getuid !== 'function') {
+                this.skip();
+            }
+            const subDir = path.join(cwd, 'sub');
+            const filePath = path.join(subDir, 'copied.txt');
+            fs.mkdirSync(subDir);
+            fs.writeFileSync(filePath, 'ok\n');
+            const service = new RepairTestService();
+            await service.repairBackendAccessToAgentEntries(cwd);
+            /** `-exec ... +` actions become `-print`; `-uid` becomes `uid`; grouping is kept as is. */
+            const forRealFind = (repairArgs: readonly string[], uid: number, since?: number): string[] => {
+                const out: string[] = [];
+                for (let i = 0; i < repairArgs.length; i++) {
+                    if (repairArgs[i] === '-uid') {
+                        out.push('-uid', String(uid));
+                        if (since !== undefined) {
+                            out.push('-newerct', `@${since}`);
+                        }
+                        i++;
+                    } else if (repairArgs[i] === '-exec') {
+                        out.push('-print');
+                        while (i < repairArgs.length && repairArgs[i] !== '+') {
+                            i++;
+                        }
+                    } else {
+                        out.push(repairArgs[i]);
+                    }
+                }
+                return out;
+            };
+            const args = findArgsOf(service.repairs[0]);
+            const currentUid = process.getuid!();
+            const run = (uid: number, since?: number): string[] => {
+                const result = spawnSync('find', forRealFind(args, uid, since), { encoding: 'utf8' });
+                expect(result.status, result.stderr).to.equal(0);
+                return result.stdout.trim().split(/\r?\n/).filter(Boolean);
+            };
+            expect(run(currentUid)).to.include.members([cwd, subDir, filePath]);
+            expect(run(currentUid + 1), 'entries of another uid must not match either branch').to.deep.equal([]);
+            // `-newerct @<epoch>` is GNU findutils (the tenant image); macOS find cannot parse `@<epoch>`.
+            if (process.platform === 'linux') {
+                const now = Math.floor(Date.now() / 1000);
+                expect(run(currentUid, now + 60), 'unchanged entries must not match either branch').to.deep.equal([]);
+                expect(run(currentUid, now - 60)).to.include.members([subDir, filePath]);
             }
         });
     });
@@ -1621,7 +1893,7 @@ describe('QaapTenantSpawnService.grantAgentWorkspaceDirectories (directories cre
         const service = new TenantBackendAclTestService();
         service.grantAgentWorkspaceDirectories(localDir, [localDir, target]);
         expect(service.commands).to.deep.equal([
-            { file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx', localDir, target] },
+            { file: 'setfacl', args: ['-m', 'u:1001:rwx,d:u:1001:rwx,d:u:0:rwx', localDir, target] },
         ]);
     });
 

@@ -88,7 +88,10 @@ The token is used by:
 ### Permission assumptions (N3b)
 
 The backend has `CapDrop: ALL` and no `CAP_DAC_OVERRIDE`. It is uid 1000, or 0 under rootless
-Docker. It reads agent-created files only through their permission bits:
+Docker. In a per-tenant backend (ACL mode) workspace directories carry a default ACL entry for the backend
+(`d:u:0:rwx`), and a repair run as the agent uid grants it the entries the agent created
+(`repairBackendAccessToAgentEntries`, see `doc/qaap-ci-invariants.md`). The repair runs after the startup sweep and
+after each task, so an entry created in between (or outside the workspace) is read only through its permission bits:
 
 - **Objects:** the push and the incremental fetch read the project's `objects` as an alternate. Git
   creates loose objects and packs `0444` and directories `0755` under the default `022` umask, so
