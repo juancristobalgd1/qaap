@@ -19,6 +19,7 @@ import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-sha
 import { filterQaapReservedSetCookies, QAAP_PREVIEW_ACCESS_COOKIE_NAME, stripQaapReservedCookies } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers';
 import { QAAP_DEV_PREVIEW_PREFIX, QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { QAAP_CLIENT_ERROR_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-client-error-report';
+import { QAAP_INTEGRATIONS_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-linear-integration-client';
 import { QAAP_REMOTE_SSH_API_PATH } from '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol';
 import { QAAP_HANDOFF_API_PATH, QAAP_HANDOFF_PAGE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
@@ -1066,7 +1067,11 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             || pathname === QAAP_PUSH_NOTIFY_PATH
             // GitHub delivers webhooks to the control plane, whose inbox hub streams them.
             || pathname === `${QAAP_GITHUB_API_PATH}/webhook`
-            || pathname.startsWith(`${QAAP_GITHUB_API_PATH}/inbox/`);
+            || pathname.startsWith(`${QAAP_GITHUB_API_PATH}/inbox/`)
+            // Linear and Slack: installs, account links, repository defaults, OAuth callbacks and webhooks live on the
+            // control plane with the workspace tokens; a tenant backend (where the agent runs) never sees them.
+            || pathname === QAAP_INTEGRATIONS_API_PATH
+            || pathname.startsWith(`${QAAP_INTEGRATIONS_API_PATH}/`);
     }
 
     protected getTenantProxyIdleTimeoutMs(): number {

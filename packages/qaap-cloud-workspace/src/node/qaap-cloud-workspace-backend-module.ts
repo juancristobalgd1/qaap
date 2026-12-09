@@ -82,6 +82,13 @@ import { QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
 import { QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consent-store';
 import { QaapExternalTaskDispatcher } from './qaap-external-task-dispatcher';
+import { QaapExternalTaskRelay, QaapRelayedExternalTaskPublisher, QaapTenantIdleListener } from './qaap-external-task-relay';
+import { QaapLinearApi } from './linear/qaap-linear-api';
+import { QaapExternalIntegrationStoreProvider, QaapLinearConfig } from './linear/qaap-linear-config';
+import { QaapLinearIntegrationEndpoint } from './linear/qaap-linear-integration-endpoint';
+import { QaapLinearTaskIntake } from './linear/qaap-linear-task-intake';
+import { QaapLinearTokenService } from './linear/qaap-linear-token-service';
+import { QaapLinearWebhookEndpoint } from './linear/qaap-linear-webhook-endpoint';
 import { QaapExternalTaskEndpoint } from './qaap-external-task-endpoint';
 import { QaapExternalTaskIntake } from './qaap-external-task-intake';
 import { QaapExternalTaskLauncher } from './qaap-external-task-launcher';
@@ -510,6 +517,22 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapExternalTaskNotifier);
     bind(QaapExternalTaskEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapExternalTaskEndpoint);
+    // Tasks from Linear (doc/qaap-external-task-linear.md): control plane only, behind QAAP_EXTERNAL_TASKS_LINEAR.
+    bind(QaapLinearApi).toSelf().inSingletonScope();
+    bind(QaapLinearConfig).toSelf().inSingletonScope();
+    bind(QaapExternalIntegrationStoreProvider).toSelf().inSingletonScope();
+    bind(QaapLinearTokenService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapLinearTokenService);
+    bind(QaapLinearTaskIntake).toSelf().inSingletonScope();
+    bind(QaapRelayedExternalTaskPublisher).toService(QaapLinearTaskIntake);
+    bindRootContributionProvider(bind, QaapRelayedExternalTaskPublisher);
+    bind(QaapExternalTaskRelay).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapExternalTaskRelay);
+    bind(QaapTenantIdleListener).toService(QaapExternalTaskRelay);
+    bind(QaapLinearIntegrationEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapLinearIntegrationEndpoint);
+    bind(QaapLinearWebhookEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapLinearWebhookEndpoint);
     bind(QaapAgentConversationEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentConversationEndpoint);
     // Per-user read marks behind the Work Hub unread dot (shared by every device of the user).
