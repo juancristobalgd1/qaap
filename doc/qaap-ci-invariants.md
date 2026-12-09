@@ -171,6 +171,25 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   shows only `user:<agent host uid>` on agent-created entries and no `default:user:<rootless uid>`.
 - **Guard:** the ACL and repair specs in `qaap-tenant-spawn-service.spec.ts` (including a real `find` precedence check).
 
+### Plugin host git runs as the agent uid (per-tenant root backend)
+
+- **Rule:** in a per-tenant backend that runs as root, the plugin host gets `QaapTenantPluginHostEnvironment`
+  (`packages/qaap-product/src/node/qaap-tenant-plugin-host-environment.ts`): `/opt/qaap/plugin-host-bin` first on its
+  PATH, and no backend secret or credential variable (`QAAP_TENANT_BACKEND_SECRET`, `QAAP_SECRETS_KEYS`, `*_TOKEN`,
+  `*_API_KEY`, ...). That directory's `git` (`packages/qaap-product/resources/qaap-plugin-host-git.sh`, installed
+  `0:0 0755` by the `Dockerfile`) runs `/usr/local/bin/git -c safe.directory=*` through
+  `setpriv --reuid/--regid $QAAP_AGENT_UID/GID --clear-groups`, and exits 128 without a non-root agent uid. Never add
+  `git.path` to a default, user or workspace setting, and never put a git that runs as the backend ahead of this
+  directory: repository config, hooks and attributes are agent-writable, and git runs what they name
+  (`core.fsmonitor` on every `git status`, filter and textconv drivers, hooks).
+- **Symptoms if broken:** the backend logs `[qaap-security] plugin host git would run as the tenant backend` (missing or
+  writable wrapper; the plugin host then runs git as root with hooks and fsmonitor off and without the system
+  `safe.directory`, so repositories the agent owns show no Git state). The IDE's Source Control errors with
+  `refusing to run git as the tenant backend` when the backend has no agent uid. An IDE push or fetch that needs a
+  credential prompt fails with `terminal prompts disabled` by design (see `doc/qaap-github-token-boundary.md`).
+- **Guard:** `qaap-tenant-plugin-host-environment.spec.ts` (env, gating, wrapper fail-closed and argv) and the
+  Dockerfile's build-time check of the wrapper's owner, mode and refusal.
+
 ### 1. The portable rlimit fallback must exec the real command
 
 - **Rule:** in `packages/qaap-cloud-workspace/src/node/qaap-tenant-spawn-service.ts` (`applyResourceLimits`), the fallback script is `ulimit -v "$1" && ulimit -t "$2" && shift 2 && exec "$@"`. `$0` is the `qaap-resource-limited` label, `$1`/`$2` are the limits, `$3…` is the command. Shift exactly **2**.

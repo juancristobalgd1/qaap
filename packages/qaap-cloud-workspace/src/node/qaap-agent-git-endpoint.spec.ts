@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as path from 'path';
 import * as sinon from 'sinon';
 import { nls } from '@theia/core/lib/common/nls';
 import type { Request, Response } from '@theia/core/shared/express';
@@ -36,7 +37,7 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
     createError: unknown = undefined;
     /** Pull requests GitHub lists for the head branch when asked for open ones (state filter honored). */
     headPulls: Array<{ number: number; state?: string }> = [];
-    directories = new Set<string>(['/repos/users/alice/octo/demo']);
+    directories = new Set<string>(['/repos/users/alice/octo/demo', path.resolve('/repos/users/alice/octo/demo')]);
 
     async callUserPr(req: Request, res: Response): Promise<void> {
         try {
@@ -323,7 +324,8 @@ describe('QaapAgentGitEndpoint', () => {
     });
 
     describe('user route (Push & create PR)', () => {
-        const root = '/repos/users/alice/octo/demo';
+        // The route resolves the posted root: on Windows '/repos/…' becomes 'D:\repos\…'.
+        const root = path.resolve('/repos/users/alice/octo/demo');
 
         function userHarness(options: {
             readonly login?: string | undefined;

@@ -8,6 +8,7 @@ import { BackendApplicationContribution, BackendApplicationServer } from '@theia
 import { LocalizationContribution } from '@theia/core/lib/node/i18n/localization-contribution';
 import {
     PluginDeployerParticipant,
+    PluginHostEnvironmentVariable,
     PluginServer,
 } from '@theia/plugin-ext/lib/common/plugin-protocol';
 import { QaapBackendStartupLogFilterContribution } from './qaap-backend-startup-log-filter';
@@ -22,6 +23,7 @@ import { QaapTerminalEnvironmentContribution } from './qaap-terminal-environment
 import { bindQaapLazyPlugins } from './qaap-lazy-plugin-bindings';
 import { HostedPluginLocalizationService } from '@theia/plugin-ext/lib/hosted/node/hosted-plugin-localization-service';
 import { QaapHostedPluginLocalizationService } from './qaap-hosted-plugin-localization-service';
+import { QaapTenantPluginHostEnvironment } from './qaap-tenant-plugin-host-environment';
 
 export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     bind(QaapLocalizationContribution).toSelf().inSingletonScope();
@@ -58,6 +60,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     }
     bind(QaapPluginDeployerSecurityParticipant).toSelf().inSingletonScope();
     bind(PluginDeployerParticipant).toService(QaapPluginDeployerSecurityParticipant);
+    // Per-tenant root backend only: plugin host git runs as the agent uid, and the backend's secrets stay out.
+    bind(QaapTenantPluginHostEnvironment).toSelf().inSingletonScope();
+    bind(PluginHostEnvironmentVariable).toService(QaapTenantPluginHostEnvironment);
 
     bindQaapLazyPlugins(bind, isBound, rebind);
 });

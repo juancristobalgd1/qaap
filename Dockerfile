@@ -402,6 +402,15 @@ COPY --from=build /app-out /app
 # under /home/theia/.qaap/users/{login}/skills on the qaap-auth-data volume.
 COPY packages/qaap-product/resources/qaap-system-skills /opt/qaap/system-skills
 
+# `git` of the plugin host in a per-tenant backend (QaapTenantPluginHostEnvironment puts this directory first on its
+# PATH): runs the real git as the agent uid, so repository config the agent wrote never runs as the backend. Root-owned
+# and read-only for everyone else; the backend refuses a wrapper that is not.
+COPY packages/qaap-product/resources/qaap-plugin-host-git.sh /opt/qaap/plugin-host-bin/git
+RUN chown -R root:root /opt/qaap/plugin-host-bin \
+    && chmod 0755 /opt/qaap/plugin-host-bin /opt/qaap/plugin-host-bin/git \
+    && test "$(stat -c '%u %a' /opt/qaap/plugin-host-bin/git)" = '0 755' \
+    && { QAAP_AGENT_UID= /opt/qaap/plugin-host-bin/git --version 2>&1 || true; } | grep -q 'refusing to run git as the tenant backend'
+
 # Stable PATH entries for the sealed agent CLIs. The backend also prepends a per-task wrapper dir to
 # the agent's PATH, but login shells (Debian /etc/profile hard-sets PATH) drop it, and agents then
 # report "qaaq-git: command not found". The credentials still arrive through QAAP_GIT_* /
