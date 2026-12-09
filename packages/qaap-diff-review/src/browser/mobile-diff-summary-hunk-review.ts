@@ -23,9 +23,12 @@ export interface MobileDiffHunkReviewServices {
     readonly rejectHunk: (file: string, hunk: QaapGitHunk) => Promise<void>;
 }
 
-/** A failed `/diff` request, with its HTTP status. */
+/**
+ * A failed `/diff` request, with its HTTP status. `local` marks the 404 raised without a request (the file is outside
+ * the turn's repository).
+ */
 export class MobileDiffHunkLoadError extends Error {
-    constructor(readonly status: number) {
+    constructor(readonly status: number, readonly local: boolean = false) {
         super(`diff failed (${status})`);
         this.name = 'MobileDiffHunkLoadError';
     }
@@ -49,7 +52,7 @@ export function createMobileDiffHunkReviewHttpServices(root: string, fetchImpl: 
             const repoPath = toGitReviewRepoRelativePath(root, file);
             if (!repoPath) {
                 // An absolute path outside this repository: there is nothing of this turn to review here.
-                throw new MobileDiffHunkLoadError(404);
+                throw new MobileDiffHunkLoadError(404, true);
             }
             const query = new URLSearchParams({ root, file: repoPath });
             const response = await fetchImpl(`${QAAP_GIT_REVIEW_API_PATH}/diff?${query.toString()}`, { credentials: 'include' });
@@ -109,11 +112,23 @@ export function attachMobileDiffHunkReview(
         try {
             diff = await services.loadFileDiff(file);
         } catch (error) {
-            // 400/404: the turn ran in a workspace that no longer exists (a removed task worktree).
-            const gone = error instanceof MobileDiffHunkLoadError && (error.status === 410 || error.status === 400 || error.status === 404);
-            panel.replaceChildren(statusLine(gone
-                ? nls.localize('qaap/mobileProjects/transcriptHunksWorkspaceGone', 'The workspace of this turn is no longer available.')
-                : nls.localize('qaap/mobileProjects/transcriptHunksFailed', 'Could not load the changes of this file.')));
+            if (isWorkspaceGone(error)) {
+                panel.replaceChildren(statusLine(
+                    nls.localize('qaap/mobileProjects/transcriptHunksWorkspaceGone', 'The workspace of this turn is no longer available.')));
+                return;
+            }
+            // Anything else (git could not run in a busy tenant: 503, a 400, a network error) may pass: offer a retry.
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'theia-mobile-diff-summary-hunk-action theia-mod-retry';
+            retry.textContent = nls.localize('qaap/mobileProjects/transcriptHunksRetry', 'Retry');
+            retry.addEventListener('click', event => {
+                event.stopPropagation();
+                void render();
+            });
+            const failed = statusLine(nls.localize('qaap/mobileProjects/transcriptHunksFailed', 'Could not load the changes of this file.'));
+            failed.append(' ', retry);
+            panel.replaceChildren(failed);
             return;
         }
         if (diff.kind !== 'text' || diff.hunks.length === 0) {
@@ -215,6 +230,15 @@ export function attachMobileDiffHunkReview(
 export interface MobileDiffHunkReviewController {
     readonly toggle: () => void;
     readonly isOpen: () => boolean;
+}
+
+/**
+ * Only the server saying the turn's workspace is gone (410: a removed task worktree) or a file outside the turn's
+ * repository (the local 404) means there is nothing to review. A 400 or 503 is no such proof: under pid exhaustion git
+ * fails to start and used to read as "workspace gone" for a perfectly fine repository.
+ */
+function isWorkspaceGone(error: unknown): boolean {
+    return error instanceof MobileDiffHunkLoadError && (error.status === 410 || (error.status === 404 && error.local));
 }
 
 function statusLine(text: string, modifier?: string): HTMLElement {

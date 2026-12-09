@@ -86,7 +86,13 @@ export class QaapThreadStore {
         // WebSocket and HTTP terminal updates can share a millisecond with the last streaming
         // delta. Keep the server's terminal state instead of leaving this store (and the Work Hub)
         // permanently on "Processing".
-        const next = previous ? preferQaapConversationSummary(previous, summary) : summary;
+        const preferred = previous ? preferQaapConversationSummary(previous, summary) : summary;
+        // Only server summaries carry the linked worktree source (read from disk); one rebuilt on the client from a
+        // full conversation keeps the one already known for the same cwd.
+        const next = previous?.linkedWorktreeSourceCwd && !preferred.linkedWorktreeSourceCwd
+            && normalizeCwd(previous.cwd) === normalizeCwd(preferred.cwd)
+            ? { ...preferred, linkedWorktreeSourceCwd: previous.linkedWorktreeSourceCwd }
+            : preferred;
         const cwd = normalizeCwd(next.cwd);
         const listOrderChanged = streamingSortOrderMayChange(previous, next);
         if (!this.idsByCwd.has(cwd)) {
@@ -222,13 +228,15 @@ export class QaapThreadStore {
 
     /**
      * Parallel-run variants live in a tmpdir worktree but carry {@link parallelBaseCwd}
-     * pointing at the originating repo.
+     * pointing at the originating repo; conversations in a linked worktree the IDE made carry
+     * `linkedWorktreeSourceCwd` instead. Both belong to the source repo's card.
      */
     getVariantsForBaseCwd(baseCwd: string): QaapAgentConversationSummaryDTO[] {
         const normalized = normalizeCwd(baseCwd);
         const variants: QaapAgentConversationSummaryDTO[] = [];
         for (const summary of this.summariesById.values()) {
-            if (summary.parallelBaseCwd && normalizeCwd(summary.parallelBaseCwd) === normalized) {
+            const source = summary.parallelBaseCwd ?? summary.linkedWorktreeSourceCwd;
+            if (source && normalizeCwd(source) === normalized) {
                 variants.push(summary);
             }
         }

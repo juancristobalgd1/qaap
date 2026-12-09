@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapWorktreesContainerSourceName } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+
 const VPS_WORKSPACE_MOUNT = '/workspace';
 const VPS_REPOS_ROOT = '/workspace/repos';
 
@@ -39,7 +41,8 @@ function isOwnerRepoTail(relative: string): boolean {
     if (parts[0] === 'users' && parts.length < 4) {
         return false;
     }
-    return tail.length === 2 && !tail[0].startsWith('.') && !tail[1].startsWith('.');
+    // `{repo}.worktrees` is the folder VS Code's "Git: Create Worktree" keeps a clone's worktrees in, not a repository.
+    return tail.length === 2 && !tail[0].startsWith('.') && !tail[1].startsWith('.') && !qaapWorktreesContainerSourceName(tail[1]);
 }
 
 /**
@@ -68,7 +71,7 @@ export function isUserRepositoryFilesystemPath(fsPath: string): boolean {
     if (reposIndex >= 0 && segments.length === reposIndex + 3) {
         const owner = segments[reposIndex + 1];
         const name = segments[reposIndex + 2];
-        return !!owner && !!name && !owner.startsWith('.') && !name.startsWith('.');
+        return !!owner && !!name && !owner.startsWith('.') && !name.startsWith('.') && !qaapWorktreesContainerSourceName(name);
     }
 
     return false;

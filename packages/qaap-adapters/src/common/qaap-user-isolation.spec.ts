@@ -12,6 +12,9 @@ import {
     normalizeIsolationPath,
     parseGithubFullNameFromWorkspacePath,
     parseQaapWorkspaceRepoRoot,
+    parseQaapWorkspaceRepoPath,
+    parseQaapWorkspaceWorktreeRoot,
+    qaapWorktreesContainerSourceName,
     resolveTenantIsolationRoot,
     resolveTenantSegmentFromWorkspacePath,
     isQaapMultiUserBackend,
@@ -208,6 +211,36 @@ describe('parseQaapWorkspaceRepoRoot', () => {
         expect(parseQaapWorkspaceRepoRoot('/workspace/repos/users/me/repos/web/src')).to.equal(undefined);
         expect(parseQaapWorkspaceRepoRoot('/home/u/repos/data/repos/acme/web')).to.deep.equal({ owner: 'acme', repo: 'web' });
         expect(parseQaapWorkspaceRepoRoot('/tmp/scratch/acme/web')).to.equal(undefined);
+    });
+});
+
+describe('VS Code worktree folders ({owner}/{repo}.worktrees/{name})', () => {
+    const container = '/workspace/repos/users/me/acme/web.worktrees';
+
+    it('never reads the {repo}.worktrees container as a clone', () => {
+        expect(qaapWorktreesContainerSourceName('web.worktrees')).to.equal('web');
+        expect(qaapWorktreesContainerSourceName('web')).to.equal(undefined);
+        expect(qaapWorktreesContainerSourceName('.worktrees')).to.equal(undefined);
+        expect(parseQaapWorkspaceRepoRoot(container)).to.equal(undefined);
+        expect(parseQaapWorkspaceRepoPath(container)).to.equal(undefined);
+        expect(parseQaapWorkspaceRepoPath('/workspace/repos/acme/web.worktrees')).to.equal(undefined);
+        expect(parseGithubFullNameFromWorkspacePath(container)).to.equal(undefined);
+    });
+
+    it('reads a worktree in it, and any folder below that, as the source clone', () => {
+        expect(parseQaapWorkspaceRepoPath(`${container}/QA-R4-wt`)).to.deep.equal({ owner: 'acme', repo: 'web', login: 'me' });
+        expect(parseGithubFullNameFromWorkspacePath(`${container}/QA-R4-wt/src`)).to.equal('acme/web');
+        expect(parseGithubFullNameFromWorkspacePath('/workspace/repos/acme/web.worktrees/wt')).to.equal('acme/web');
+        // The worktree root is not the source clone's root: deleting "its clone" must never reach the source.
+        expect(parseQaapWorkspaceRepoRoot(`${container}/QA-R4-wt`)).to.equal(undefined);
+    });
+
+    it('resolves the source clone of a worktree root only', () => {
+        expect(parseQaapWorkspaceWorktreeRoot(`${container}/QA-R4-wt`)).to.deep.equal({ owner: 'acme', repo: 'web', login: 'me' });
+        expect(parseQaapWorkspaceWorktreeRoot('/workspace/repos/acme/web.worktrees/wt')).to.deep.equal({ owner: 'acme', repo: 'web' });
+        expect(parseQaapWorkspaceWorktreeRoot(`${container}/QA-R4-wt/src`)).to.equal(undefined);
+        expect(parseQaapWorkspaceWorktreeRoot(container)).to.equal(undefined);
+        expect(parseQaapWorkspaceWorktreeRoot('/workspace/repos/users/me/acme/web/wt')).to.equal(undefined);
     });
 });
 

@@ -120,6 +120,7 @@ describe('mobile-diff-summary-hunk-review', () => {
         let outside: unknown;
         await services.loadFileDiff('/elsewhere/server.js').catch(error => { outside = error; });
         expect(outside).to.be.instanceOf(MobileDiffHunkLoadError);
+        expect((outside as MobileDiffHunkLoadError).local).to.equal(true);
         expect(calls).to.have.length(2);
 
         const list = document.createElement('div');
@@ -129,6 +130,47 @@ describe('mobile-diff-summary-hunk-review', () => {
         attachMobileDiffHunkReview(row, `${root}/server.js`, root, services, 'qa-sandbox/notes-mobile/server.js');
         expect(row.querySelector('.theia-mobile-diff-summary-hunk-toggle')!.getAttribute('title')).to.contain('qa-sandbox/notes-mobile/server.js');
     });
+    it('says the workspace is gone only for a 410 or a file outside the repository; a 400/503 offers a retry', async () => {
+        const gone = 'The workspace of this turn is no longer available.';
+        const failed = 'Could not load the changes of this file.';
+        const statusFor = async (error: unknown): Promise<HTMLElement> => {
+            resetMobileDiffHunkReviewStateForTests();
+            document.body.replaceChildren();
+            const { toggle, panel } = mount({ loadFileDiff: async () => { throw error; }, rejectHunk: async () => undefined });
+            toggle.click();
+            await settle();
+            return panel();
+        };
+        expect((await statusFor(new MobileDiffHunkLoadError(410))).textContent).to.equal(gone);
+        expect((await statusFor(new MobileDiffHunkLoadError(404, true))).textContent).to.equal(gone);
+        for (const status of [400, 404, 503, 500]) {
+            const panel = await statusFor(new MobileDiffHunkLoadError(status));
+            expect(panel.textContent, String(status)).to.contain(failed);
+            expect(panel.textContent, String(status)).not.to.contain(gone);
+            expect(panel.querySelector('.theia-mod-retry'), String(status)).to.not.equal(null);
+        }
+
+        let attempts = 0;
+        resetMobileDiffHunkReviewStateForTests();
+        document.body.replaceChildren();
+        const { toggle, panel } = mount({
+            loadFileDiff: async () => {
+                attempts += 1;
+                if (attempts === 1) {
+                    throw new MobileDiffHunkLoadError(503);
+                }
+                return { path: 'src/f.ts', binary: false, kind: 'text', hunks: [top] };
+            },
+            rejectHunk: async () => undefined,
+        });
+        toggle.click();
+        await settle();
+        panel().querySelector<HTMLButtonElement>('.theia-mod-retry')!.click();
+        await settle();
+        expect(attempts).to.equal(2);
+        expect(panel().querySelectorAll('.theia-mobile-diff-summary-hunk')).to.have.length(1);
+    });
+
     it('expands the hunks from anywhere on the row, while the file name opens the file in Changes', async () => {
         const opened: string[] = [];
         const services: MobileDiffHunkReviewServices = {

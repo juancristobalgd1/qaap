@@ -463,6 +463,7 @@ async function maybeAutoRetryTranscriptFirstOutput(
         streaming: conv.status === 'streaming',
         awaitingFirstOutput: health.awaitingFirstOutput,
         idleMs: health.idleMs,
+        timedOut: health.timedOut,
         retryAttempt: lastUserMessage.retryAttempt,
     })) {
         return;
@@ -492,6 +493,7 @@ async function maybeAutoRetryTranscriptFirstOutput(
         streaming: latest.status === 'streaming',
         awaitingFirstOutput: latestHealth.awaitingFirstOutput,
         idleMs: latestHealth.idleMs,
+        timedOut: latestHealth.timedOut,
         retryAttempt: latestUserMessage.retryAttempt,
     })) {
         return;

@@ -21,6 +21,7 @@ import { QaapWorkspaceIsolationContribution } from './qaap-workspace-isolation-c
 import { QaapTenantRuntimeUiContribution } from './qaap-tenant-runtime-ui-contribution';
 import { QaapDeferredStartup } from './qaap-deferred-startup';
 import { QaapAgentHooksTrustContribution } from './qaap-agent-hooks-trust-contribution';
+import { QaapFrontendConnectionReleaseContribution } from './qaap-frontend-connection-release-contribution';
 import {
     WorkspaceHandlingContribution,
     WorkspaceOpenHandlerContribution,
@@ -64,4 +65,8 @@ export default new ContainerModule(bind => {
 
     bind(QaapAgentHooksTrustContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapAgentHooksTrustContribution);
+
+    // A reloaded / closed page frees its backend connection context (plugin host) at once instead of after the grace.
+    bind(QaapFrontendConnectionReleaseContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapFrontendConnectionReleaseContribution);
 });

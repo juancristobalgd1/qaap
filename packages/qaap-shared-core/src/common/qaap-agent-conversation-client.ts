@@ -126,6 +126,12 @@ export interface QaapAgentConversationSummaryDTO {
     readonly forkedFromId?: string;
     /** Base repository root when this conversation runs in an isolated worktree. */
     readonly parallelBaseCwd?: string;
+    /**
+     * Clone the cwd is a linked git worktree of when it is not a Qaap task worktree (no {@link parallelBaseCwd}), e.g.
+     * one the IDE's "Git: Create Worktree" made. Display-only: the conversation is listed under that clone's card.
+     * Never use it where `parallelBaseCwd` drives behaviour (task PRs, merge-back, worktree GC).
+     */
+    readonly linkedWorktreeSourceCwd?: string;
     /** Branch of the dedicated git worktree this conversation runs in (composer "New Worktree"). */
     readonly worktreeBranch?: string;
     /** Per-source-project worktree number; the sidebar labels the worktree `<projectName>_<n>`. */

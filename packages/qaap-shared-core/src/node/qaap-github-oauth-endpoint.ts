@@ -41,6 +41,7 @@ import {
     QAAP_ANONYMOUS_USER_LOGIN,
     isPathUnderUserWorkspace,
     parseGithubFullNameFromWorkspacePath,
+    qaapWorktreesContainerSourceName,
     resolveQaapConversationWorktreeRoots,
     resolveQaapReposRoot,
     resolveRepositoryWorkspacePath,
@@ -112,6 +113,7 @@ import {
 } from './qaap-github-workspace-jobs';
 import { qaapGitReadEnv } from './qaap-child-process-env';
 import { localProjectOwnerLogin, QAAP_LOCAL_PROJECTS_SEGMENT, resolveLocalProjectWorkspacePath } from './qaap-local-project-path';
+import { QaapLinkedWorktree } from './qaap-linked-worktree';
 import { QaapWorkspaceDirectoryAccess } from './qaap-workspace-directory-access';
 import { QaapAsyncRoute } from './qaap-async-route';
 import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-device-flow';
@@ -396,21 +398,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
 
     /** Clone a linked worktree was added from, read from its `.git` file; the clone itself may be gone. */
     protected async readWorktreeSourceRepository(worktreePath: string): Promise<string | undefined> {
-        const gitFile = path.join(worktreePath, '.git');
-        try {
-            if (!(await fs.lstat(gitFile)).isFile()) {
-                return undefined;
-            }
-            const gitdir = /^gitdir:\s*(.+)$/m.exec(await fs.readFile(gitFile, 'utf8'))?.[1]?.trim();
-            if (!gitdir) {
-                return undefined;
-            }
-            const resolved = path.resolve(worktreePath, gitdir).split(path.sep).join('/');
-            const marker = resolved.lastIndexOf('/.git/worktrees/');
-            return marker > 0 ? resolved.slice(0, marker) : undefined;
-        } catch {
-            return undefined;
-        }
+        return QaapLinkedWorktree.readSource(worktreePath);
     }
 
     /**
@@ -492,7 +480,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                     continue;
                 }
                 const target = path.join(ownerDir, repoEnt.name);
-                if (!existsSync(path.join(target, '.git'))) {
+                // A clone has a `.git` DIRECTORY. A `.git` file is a linked worktree (e.g. VS Code's "Git: Create
+                // Worktree" next to the clone): it belongs to its source clone's project, never a project of its own.
+                if (QaapLinkedWorktree.gitEntryKindSync(target) !== 'directory') {
                     continue;
                 }
                 sessions.push({
@@ -508,13 +498,44 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         login: string,
         stored: readonly QaapProjectSessionSummary[],
     ): QaapProjectSessionSummary[] {
-        const byKey = new Map(stored.map(session => [session.repoKey, session]));
+        // Rows recorded for a folder that is no clone (an IDE-made linked worktree, a `{repo}.worktrees` container)
+        // before the hub knew better: one repository = one card, so they are not listed.
+        const byKey = new Map(stored
+            .filter(session => !this.isNonCloneRepositoryFolder(login, session.repoKey))
+            .map(session => [session.repoKey, session]));
         for (const disk of this.listOnDiskGithubCloneSessions(login)) {
             if (!byKey.has(disk.repoKey) && !this.projectSessions.isRepositoryRemoved(login, disk.repoKey)) {
                 byKey.set(disk.repoKey, disk);
             }
         }
         return [...byKey.values()];
+    }
+
+    /**
+     * True when `repoKey` (`github:owner/name`) names a folder of the user's repos root that exists but is no clone:
+     * a linked worktree (`.git` is a file, e.g. VS Code's "Git: Create Worktree" made it next to the clone) or VS
+     * Code's `{repo}.worktrees` container (no `.git` directory). Such a folder belongs to its source clone's card.
+     * A folder that does not exist yet (a clone still to come) is never refused here.
+     */
+    protected isNonCloneRepositoryFolder(login: string, repoKey: string): boolean {
+        if (!repoKey.startsWith('github:')) {
+            return false;
+        }
+        const [owner, name] = repoKey.slice('github:'.length).split('/');
+        if (!owner || !name) {
+            return false;
+        }
+        let target: string;
+        try {
+            target = resolveRepositoryWorkspacePath(this.reposRoot, login, owner, name);
+        } catch {
+            return false;
+        }
+        const kind = QaapLinkedWorktree.gitEntryKindSync(target);
+        if (kind === 'file') {
+            return true;
+        }
+        return kind !== 'directory' && !!qaapWorktreesContainerSourceName(name) && existsSync(target);
     }
 
     protected rememberGithubCloneSession(
@@ -549,6 +570,11 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (this.projectSessions.isRepositoryRemoved(login, body.repoKey)) {
             // Late hub traffic for a project the user removed (bootstrap phase, preview URL, chat sync)
             // must not list it again.
+            res.json({ session: undefined });
+            return;
+        }
+        if (this.isNonCloneRepositoryFolder(login, body.repoKey)) {
+            // A workspace open on a linked worktree is a session of its source clone, never a card of its own.
             res.json({ session: undefined });
             return;
         }
@@ -1895,6 +1921,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(400).json({ error: 'Invalid repository name' });
             return;
         }
+        if (this.refuseReservedWorktreesName(name, res)) {
+            return;
+        }
         const startedAt = Date.now();
         const outcome = (result: string, detail?: string): void => console.info(
             `[qaap-oauth] create-repo ${result}: ${name} (${Date.now() - startedAt} ms)${detail ? `: ${detail.slice(0, 300)}` : ''}`);
@@ -1947,6 +1976,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const parsed = this.parseGithubRepositoryInput(typeof body.repository === 'string' ? body.repository : '');
         if (!parsed) {
             res.status(400).json({ error: 'Enter a GitHub repository as owner/name or URL' });
+            return;
+        }
+        if (this.refuseReservedWorktreesName(parsed.name, res)) {
             return;
         }
         try {
@@ -2025,6 +2057,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         if (!kind || !target) {
             res.status(400).json({ error: 'Enter a GitHub repository as owner/name or URL' });
+            return;
+        }
+        if (this.refuseReservedWorktreesName(target.name, res)) {
             return;
         }
         if (kind === 'open' && auth.kind === 'unauthorized') {
@@ -2157,6 +2192,22 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return undefined;
         }
         return decoded;
+    }
+
+    /**
+     * A `{repo}.worktrees` folder is where VS Code's "Git: Create Worktree" puts a clone's linked worktrees, and the
+     * project identity treats every such folder as that container, never as a clone. A repository with that name could
+     * be cloned but never opened, so it is refused up front with a clear reason (400). True when it answered.
+     */
+    protected refuseReservedWorktreesName(name: string, res: Response): boolean {
+        if (!qaapWorktreesContainerSourceName(name)) {
+            return false;
+        }
+        res.status(400).json({
+            error: 'Repository names ending in ".worktrees" are reserved in Qaaq for git worktree folders. Rename the repository to use it here.',
+            code: 'reserved_worktrees_name',
+        });
+        return true;
     }
 
     protected isValidRepositoryName(value: string): boolean {
@@ -2599,8 +2650,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 continue;
             }
             for (const repo of repos) {
-                // Staging clones and trashed clones are not active repositories.
-                if (!repo.startsWith('.') && await this.isGitRepository(path.join(ownerPath, repo))) {
+                // Staging clones and trashed clones are not active repositories, nor are linked worktrees of a clone
+                // (a `.git` file, e.g. made by the IDE's "Git: Create Worktree" next to it): same repository.
+                const repoPath = path.join(ownerPath, repo);
+                if (!repo.startsWith('.') && !this.isLinkedWorktreeFolder(repoPath) && await this.isGitRepository(repoPath)) {
                     count += 1;
                 }
             }
@@ -2641,6 +2694,11 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             message: err.message,
         });
         return true;
+    }
+
+    /** `target/.git` is a file: a linked worktree of another clone, not a repository of its own. */
+    protected isLinkedWorktreeFolder(target: string): boolean {
+        return QaapLinkedWorktree.gitEntryKindSync(target) === 'file';
     }
 
     protected async isGitRepository(target: string): Promise<boolean> {

@@ -591,9 +591,53 @@ function perUserCloneAbove(segments: readonly string[]): QaapWorkspaceRepoClone 
  * roots and removal tracking must agree on it.
  */
 export function parseQaapWorkspaceRepoRoot(workspacePath: string): QaapWorkspaceRepoClone | undefined {
-    const segments = workspacePathSegments(workspacePath);
+    const clone = exactCloneRootOf(workspacePathSegments(workspacePath));
+    // `{owner}/{repo}.worktrees` is the folder VS Code's "Git: Create Worktree" puts a clone's worktrees in, never a clone.
+    return clone && qaapWorktreesContainerSourceName(clone.repo) ? undefined : clone;
+}
+
+function exactCloneRootOf(segments: readonly string[]): QaapWorkspaceRepoClone | undefined {
     return exactCloneRoot(segments, true)
         ?? (perUserCloneAbove(segments) ? undefined : exactCloneRoot(segments, false));
+}
+
+/**
+ * `{repo}` when `name` is `{repo}.worktrees`: the sibling folder VS Code's git extension ("Git: Create Worktree")
+ * creates a clone's linked worktrees in (`{owner}/{repo}.worktrees/{name}`). Such a folder is a container, never a
+ * repository, and every worktree in it belongs to the clone `{owner}/{repo}`. `undefined` for any other name.
+ */
+export function qaapWorktreesContainerSourceName(name: string): string | undefined {
+    const match = /^(.+)\.worktrees$/i.exec(name);
+    const source = match?.[1];
+    return source && !source.startsWith('.') ? source : undefined;
+}
+
+/**
+ * The source clone of an IDE-made linked worktree whose ROOT is `workspacePath`:
+ * `…/{owner}/{repo}.worktrees/{name}` resolves to the clone `{owner}/{repo}` (same layouts as
+ * {@link parseQaapWorkspaceRepoRoot}). A folder below the worktree root is not its root and returns `undefined`.
+ */
+export function parseQaapWorkspaceWorktreeRoot(workspacePath: string): QaapWorkspaceRepoClone | undefined {
+    const segments = workspacePathSegments(workspacePath);
+    const name = segments[segments.length - 1];
+    if (!name || name.startsWith('.')) {
+        return undefined;
+    }
+    const container = exactCloneRootOf(segments.slice(0, -1));
+    const source = container ? qaapWorktreesContainerSourceName(container.repo) : undefined;
+    return container && source ? { ...container, repo: source } : undefined;
+}
+
+/**
+ * A clone found for a path, read through VS Code's worktree layout: the `{repo}.worktrees` container itself is no
+ * clone (`exact`), a path inside it belongs to `{repo}`.
+ */
+function throughWorktreesContainer(clone: QaapWorkspaceRepoClone, exact: boolean): QaapWorkspaceRepoClone | undefined {
+    const source = qaapWorktreesContainerSourceName(clone.repo);
+    if (!source) {
+        return clone;
+    }
+    return exact ? undefined : { ...clone, repo: source };
 }
 
 /**
@@ -603,22 +647,28 @@ export function parseQaapWorkspaceRepoRoot(workspacePath: string): QaapWorkspace
  * anchored on the last `repos` segment as before. Unlike a clone root, `repos/users/{x}` is never read here as an
  * owner named `users`: it is also the per-user container `repos/users/{login}` (and `repos/users/{login}/{repo}/…` a
  * legacy per-user path without the owner), so it stays ambiguous rather than inventing `users/{login}`.
+ * A path inside VS Code's `{owner}/{repo}.worktrees/{name}` worktree folder belongs to `{owner}/{repo}`; the
+ * container folder itself is no clone.
  */
 export function parseQaapWorkspaceRepoPath(workspacePath: string): QaapWorkspaceRepoClone | undefined {
     const segments = workspacePathSegments(workspacePath);
-    const perUser = exactCloneRoot(segments, true) ?? perUserCloneAbove(segments);
+    const perUserRoot = exactCloneRoot(segments, true);
+    if (perUserRoot) {
+        return throughWorktreesContainer(perUserRoot, true);
+    }
+    const perUser = perUserCloneAbove(segments);
     if (perUser) {
-        return perUser;
+        return throughWorktreesContainer(perUser, false);
     }
     const flatRoot = exactCloneRoot(segments, false);
     if (flatRoot && !isFlatUsersOwner(flatRoot)) {
-        return flatRoot;
+        return throughWorktreesContainer(flatRoot, true);
     }
     for (let index = segments.length - 3; index >= 0; index--) {
         const clone = isQaapReposRootSegment(segments, index) ? cloneRootAt(segments.slice(0, index + 3), index) : undefined;
         if (clone) {
             // `repos/users/{x}` anchors here (the per-user container): ambiguous, never an outer `repos` reading.
-            return isFlatUsersOwner(clone) ? undefined : clone;
+            return isFlatUsersOwner(clone) ? undefined : throughWorktreesContainer(clone, index + 3 === segments.length);
         }
     }
     return undefined;

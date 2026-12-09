@@ -533,6 +533,12 @@ export interface QaapAgentConversationSummary {
     readonly forkedFromId?: string;
     /** Base repository root an isolated worktree conversation was derived from. */
     readonly parallelBaseCwd?: string;
+    /**
+     * Clone the cwd is a linked git worktree of, when it is not a Qaap task worktree (no {@link parallelBaseCwd}), e.g.
+     * one made by the IDE's "Git: Create Worktree". Display-only: the Work Hub lists the conversation under that
+     * clone's card. Filled by the server from the worktree's `.git` file; never drives task PRs, merge-back or GC.
+     */
+    readonly linkedWorktreeSourceCwd?: string;
     /** Branch of the dedicated git worktree this conversation runs in (composer "New Worktree"). */
     readonly worktreeBranch?: string;
     /**
