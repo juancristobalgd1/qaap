@@ -81,6 +81,8 @@ const TENANT_BACKEND_PORT = 4873;
 const TENANT_BACKEND_INGRESS_RELAY_MEMORY_CAP = 256 * 1024 ** 2;
 const TENANT_BACKEND_INGRESS_RELAY_CPU_CAP = 500_000_000;
 const TENANT_BACKEND_INGRESS_RELAY_PIDS_CAP = 64;
+/** Default tenant PidsLimit (`QAAP_TENANT_PIDS_LIMIT` overrides it); see `getTenantPidsLimit`. */
+export const QAAP_TENANT_DEFAULT_PIDS_LIMIT = 1024;
 const TENANT_BUILD_PREDICTION_TIMEOUT_MS = 1_500;
 const TENANT_IMAGE_BUILD_CACHE_MS = 60_000;
 /**
@@ -3089,14 +3091,17 @@ export class QaapDockerOrchestrator {
     ): Promise<Dockerode.ContainerInspectInfo> {
         const memory = this.getTenantMemoryLimitFor(ownerLogin);
         const nanoCpus = this.getTenantCpuLimitFor(ownerLogin);
-        const host = inspect.HostConfig as { Memory?: number; NanoCpus?: number } | undefined;
-        if (host?.Memory === memory && host?.NanoCpus === nanoCpus) {
+        // PidsLimit too: a raised default reaches running tenants live instead of failing the hostConfig match
+        // (which would recreate the backend on its next wake).
+        const pidsLimit = this.getTenantPidsLimitFor(ownerLogin);
+        const host = inspect.HostConfig as { Memory?: number; NanoCpus?: number; PidsLimit?: number | null } | undefined;
+        if (host?.Memory === memory && host?.NanoCpus === nanoCpus && host?.PidsLimit === pidsLimit) {
             return inspect;
         }
         try {
             const container = docker.getContainer(name);
-            await container.update({ Memory: memory, MemorySwap: memory, NanoCpus: nanoCpus });
-            console.info(`[qaap-docker] Updated resource limits of ${name}: ${memory} bytes memory, ${nanoCpus / 1e9} CPU.`);
+            await container.update({ Memory: memory, MemorySwap: memory, NanoCpus: nanoCpus, PidsLimit: pidsLimit });
+            console.info(`[qaap-docker] Updated resource limits of ${name}: ${memory} bytes memory, ${nanoCpus / 1e9} CPU, ${pidsLimit} pids.`);
             return await container.inspect();
         } catch (error) {
             console.warn(`[qaap-docker] Could not update resource limits of ${name}: ${error instanceof Error ? error.message : String(error)}`);
@@ -3141,7 +3146,10 @@ export class QaapDockerOrchestrator {
     protected getTenantPidsLimit(): number {
         const raw = process.env.QAAP_TENANT_PIDS_LIMIT?.trim();
         const num = raw ? Number.parseInt(raw, 10) : Number.NaN;
-        return Number.isInteger(num) && num > 0 ? num : 256;
+        // Docker's pids cgroup counts THREADS: one IDE session (plugin host + eslint/json/python language servers)
+        // is ~35-50, a busy agent turn adds its own tools. 256 was exhausted by a few page reloads (QA, Dec 2026);
+        // 1024 matches the task sandbox and still contains a fork bomb (memory is the real bound).
+        return Number.isInteger(num) && num > 0 ? num : QAAP_TENANT_DEFAULT_PIDS_LIMIT;
     }
 
     protected getTenantPidsLimitFor(ownerLogin: string | undefined): number {

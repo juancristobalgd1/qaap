@@ -17,6 +17,7 @@ import {
 import { spawnSync, SpawnSyncReturns } from 'child_process';
 import { QaapSqliteStore, resolveQaapSqlitePath } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
+import { QaapLinkedWorktree } from '@theia/qaap-shared-core/lib/node/qaap-linked-worktree';
 import { QAAP_CONVERSATION_LEGACY_NAMESPACE, QAAP_CONVERSATION_ROWS_NAMESPACE, flushConversationRowsSync, stopFullConversationSweep } from './qaap-agent-conversation-store-rows';
 import {
     QaapAgentConversation,
@@ -292,11 +293,38 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     }
 
     list(cwd: string | undefined): QaapAgentConversationSummary[] {
-        return listExtracted(this, cwd);
+        return listExtracted(this, cwd).map(summary => this.withLinkedWorktreeSource(summary));
     }
 
     listAllGroupedByCwd(): QaapAgentConversationCwdGroup[] {
-        return listAllGroupedByCwdHelper(this.conversations);
+        return listAllGroupedByCwdHelper(this.conversations).map(group => ({
+            ...group,
+            conversations: group.conversations.map(summary => this.withLinkedWorktreeSource(summary)),
+        }));
+    }
+
+    /** Clone each conversation cwd is a linked worktree of (`''`: none), read once per cwd. */
+    protected readonly linkedWorktreeSourceByCwd = new Map<string, string>();
+
+    /**
+     * Adds `linkedWorktreeSourceCwd` to a summary whose cwd is a linked git worktree that is not a Qaap task worktree
+     * (no `parallelBaseCwd`), e.g. one the IDE's "Git: Create Worktree" made: the Work Hub lists its conversations
+     * under the source clone's card (one repository = one card). Read once per cwd from the `.git` file, never
+     * throws, never runs git; `parallelBaseCwd` is never touched (task PRs, merge-back and GC key on it).
+     */
+    withLinkedWorktreeSource(summary: QaapAgentConversationSummary): QaapAgentConversationSummary {
+        if (summary.parallelBaseCwd || summary.linkedWorktreeSourceCwd || !summary.cwd) {
+            return summary;
+        }
+        let source = this.linkedWorktreeSourceByCwd.get(summary.cwd);
+        if (source === undefined) {
+            source = QaapLinkedWorktree.readSourceSync(summary.cwd) ?? '';
+            if (this.linkedWorktreeSourceByCwd.size >= 4096) {
+                this.linkedWorktreeSourceByCwd.delete(this.linkedWorktreeSourceByCwd.keys().next().value!);
+            }
+            this.linkedWorktreeSourceByCwd.set(summary.cwd, source);
+        }
+        return source ? { ...summary, linkedWorktreeSourceCwd: source } : summary;
     }
 
     get(id: string, options?: { readonly compact?: boolean }): QaapAgentConversation | undefined {
@@ -956,6 +984,9 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public fire(event: QaapAgentConversationEvent): void {
+        if (event.type === 'created' || event.type === 'updated') {
+            event = { ...event, conversation: this.withLinkedWorktreeSource(event.conversation) };
+        }
         this.sseBatcher.enqueue(event);
     }
 

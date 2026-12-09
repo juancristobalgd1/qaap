@@ -40,6 +40,13 @@ describe('qaapCloneRootIdentity', () => {
         expect(qaapCloneRootIdentity('/tmp/scratch')).to.equal(undefined);
         expect(qaapCloneRootIdentity(undefined)).to.equal(undefined);
     });
+
+    it('gives a worktree made by VS Code ({repo}.worktrees/{name}) its source repository, and its container none', () => {
+        expect(qaapCloneRootIdentity('/workspace/repos/users/me/acme/web.worktrees/QA-R4-wt')).to.equal('github:acme/web');
+        expect(qaapCloneRootIdentity('/workspace/repos/acme/web.worktrees/wt/')).to.equal('github:acme/web');
+        expect(qaapCloneRootIdentity('/workspace/repos/users/me/acme/web.worktrees')).to.equal(undefined);
+        expect(qaapCloneRootIdentity('/workspace/repos/users/me/acme/web.worktrees/QA-R4-wt/src')).to.equal(undefined);
+    });
 });
 
 describe('qaapProjectCloneIdentities', () => {

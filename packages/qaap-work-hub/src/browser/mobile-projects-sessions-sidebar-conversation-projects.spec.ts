@@ -291,4 +291,51 @@ describe('mergeConversationCwdProjects canonical project identity', () => {
 
         expect(merged.map(project => project.uri?.path.toString())).to.deep.equal([CLONE, fork, subfolder]);
     });
+
+    // CRITICAL: worktrees the IDE's "Git: Create Worktree" made (no `parallelBaseCwd`) are not projects either.
+    const OWNER_DIR = '/workspace/repos/users/jcristgd/juancristobalgd1';
+    const VSCODE_WORKTREE = `${OWNER_DIR}/OpenDots.worktrees/QA-R4-wt`;
+    const SIBLING_WORKTREE = `${OWNER_DIR}/QA-R4-pr`;
+
+    it('never lists a worktree in VS Code\'s {repo}.worktrees folder as a project', () => {
+        const merged = mergeConversationCwdProjects([githubCard(CLONE)], [summary('wt', VSCODE_WORKTREE, 1)]);
+
+        expect(merged.map(project => project.id)).to.deep.equal(['github:juancristobalgd1/OpenDots']);
+    });
+
+    it('lists the conversations of a VS Code {repo}.worktrees worktree under the source card', () => {
+        const listed = listedByCard([githubCard(CLONE)], [summary('main', CLONE, 1), summary('wt', VSCODE_WORKTREE, 2)]);
+
+        expect([...listed.entries()]).to.deep.equal([['github:juancristobalgd1/OpenDots', ['main', 'wt']]]);
+    });
+
+    it('never lists a linked worktree made next to the clone (linkedWorktreeSourceCwd) as a project, and lists its chats once', () => {
+        const summaries = [
+            summary('main', CLONE, 1),
+            summary('pr', SIBLING_WORKTREE, 2, { linkedWorktreeSourceCwd: CLONE }),
+        ];
+        const listed = listedByCard([githubCard(CLONE)], summaries);
+
+        expect([...listed.entries()]).to.deep.equal([['github:juancristobalgd1/OpenDots', ['main', 'pr']]]);
+        // A card cached before the source was known is dropped once it is.
+        const stale = mergeConversationCwdProjects([githubCard(CLONE)], [summary('pr', SIBLING_WORKTREE, 2)]);
+        expect(stale.map(project => project.uri?.path.toString())).to.deep.equal([CLONE, SIBLING_WORKTREE]);
+        expect(mergeConversationCwdProjects(stale, summaries).map(project => project.id)).to.deep.equal(['github:juancristobalgd1/OpenDots']);
+    });
+
+    it('never lists a linked worktree open right now as a second card next to its source', () => {
+        const current: MobileProjectEntry = {
+            ...baseProject('QA-R4-pr'), id: conversationCwdProjectId(SIBLING_WORKTREE), uri: FileUri.create(SIBLING_WORKTREE), isCurrent: true,
+        };
+        const merged = mergeConversationCwdProjects([current, githubCard(CLONE)], [summary('pr', SIBLING_WORKTREE, 1, { linkedWorktreeSourceCwd: CLONE })]);
+
+        expect(merged.map(project => project.id)).to.deep.equal(['github:juancristobalgd1/OpenDots']);
+    });
+
+    it('keeps parallelBaseCwd untouched for a linked worktree (display-only source)', () => {
+        const linked = summary('pr', SIBLING_WORKTREE, 2, { linkedWorktreeSourceCwd: CLONE });
+        const listed = listedSummariesByCard([githubCard(CLONE)], [linked]);
+
+        expect(listed.get('github:juancristobalgd1/OpenDots')!.map(entry => [entry.cwd, entry.parallelBaseCwd])).to.deep.equal([[SIBLING_WORKTREE, undefined]]);
+    });
 });

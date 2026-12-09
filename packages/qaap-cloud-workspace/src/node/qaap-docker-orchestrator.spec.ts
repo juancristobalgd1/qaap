@@ -1131,6 +1131,42 @@ describe('QaapDockerOrchestrator', () => {
             delete process.env.QAAP_TENANT_PIDS_LIMIT;
         });
 
+        it('defaults the tenant PidsLimit to 1024 (Docker counts threads; one IDE session is ~35-50)', () => {
+            const limits = new QaapDockerOrchestrator() as unknown as { getTenantPidsLimit(): number };
+            delete process.env.QAAP_TENANT_PIDS_LIMIT;
+            expect(limits.getTenantPidsLimit()).to.equal(1024);
+            process.env.QAAP_TENANT_PIDS_LIMIT = '300';
+            expect(limits.getTenantPidsLimit()).to.equal(300);
+            delete process.env.QAAP_TENANT_PIDS_LIMIT;
+        });
+
+        it('applies a changed PidsLimit to a running tenant live, with memory and CPU, and skips an up-to-date one', async () => {
+            const orchestrator = new QaapDockerOrchestrator() as unknown as {
+                syncTenantResourceLimits(docker: unknown, name: string, inspect: unknown, login: string): Promise<unknown>;
+                getTenantMemoryLimitFor(login: string): number;
+                getTenantCpuLimitFor(login: string): number;
+                getTenantPidsLimitFor(login: string): number;
+            };
+            delete process.env.QAAP_TENANT_PIDS_LIMIT;
+            const updates: Array<Record<string, unknown>> = [];
+            const refreshed = { HostConfig: { refreshed: true } };
+            const docker = {
+                getContainer: () => ({
+                    update: async (options: Record<string, unknown>) => { updates.push(options); },
+                    inspect: async () => refreshed,
+                }),
+            };
+            const memory = orchestrator.getTenantMemoryLimitFor('bob');
+            const nanoCpus = orchestrator.getTenantCpuLimitFor('bob');
+            const current = { HostConfig: { Memory: memory, NanoCpus: nanoCpus, PidsLimit: 1024 } };
+            expect(await orchestrator.syncTenantResourceLimits(docker, 'tenant-bob', current, 'bob')).to.equal(current);
+            expect(updates).to.deep.equal([]);
+
+            const stale = { HostConfig: { Memory: memory, NanoCpus: nanoCpus, PidsLimit: 256 } };
+            expect(await orchestrator.syncTenantResourceLimits(docker, 'tenant-bob', stale, 'bob')).to.equal(refreshed);
+            expect(updates).to.deep.equal([{ Memory: memory, MemorySwap: memory, NanoCpus: nanoCpus, PidsLimit: 1024 }]);
+        });
+
         it('tells only a gVisor backend to use the shared group, and gives only it a longer start', async () => {
             const backend = new QaapDockerOrchestrator() as unknown as { tenantBackendAgentDropEnv(login: string): string[] };
             expect(backend.tenantBackendAgentDropEnv('alice')).to.include('QAAP_TENANT_AGENT_ACCESS=group');

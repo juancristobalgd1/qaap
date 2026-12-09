@@ -126,6 +126,72 @@ describe('QaapGithubOauthEndpoint skip-auth and on-disk clone sessions', () => {
         expect(merged[0].branch).to.equal('master');
         expect(merged[0].lastTask).to.equal('from-store');
     });
+
+    /** A linked worktree of `source`, as `git worktree add` (and VS Code's "Git: Create Worktree") writes it. */
+    const makeLinkedWorktree = (worktree: string, source: string, id: string): void => {
+        fs.mkdirSync(path.join(source, '.git', 'worktrees', id), { recursive: true });
+        fs.mkdirSync(worktree, { recursive: true });
+        fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(source, '.git', 'worktrees', id)}\n`);
+    };
+
+    it('never lists an IDE-made linked worktree (a .git file) next to its clone as a project', () => {
+        const owner = path.join(reposRoot, 'users', login, 'acme');
+        const clone = path.join(owner, 'web');
+        fs.mkdirSync(path.join(clone, '.git'), { recursive: true });
+        makeLinkedWorktree(path.join(owner, 'QA-R4-pr'), clone, 'QA-R4-pr');
+        makeLinkedWorktree(path.join(owner, 'web.worktrees', 'QA-R4-wt'), clone, 'QA-R4-wt');
+        const listed = (endpoint as unknown as {
+            listOnDiskGithubCloneSessions(l: string): QaapProjectSessionSummary[];
+        }).listOnDiskGithubCloneSessions(login);
+        expect(listed.map(s => s.repoKey)).to.deep.equal(['github:acme/web']);
+    });
+
+    it('drops stored rows of a linked worktree and of a {repo}.worktrees container, and keeps real clones', () => {
+        const owner = path.join(reposRoot, 'users', login, 'acme');
+        const clone = path.join(owner, 'web');
+        fs.mkdirSync(path.join(clone, '.git'), { recursive: true });
+        makeLinkedWorktree(path.join(owner, 'QA-R4-pr'), clone, 'QA-R4-pr');
+        makeLinkedWorktree(path.join(owner, 'web.worktrees', 'QA-R4-wt'), clone, 'QA-R4-wt');
+        // A real repository named `*.worktrees` (it has a `.git` directory) stays.
+        fs.mkdirSync(path.join(owner, 'odd.worktrees', '.git'), { recursive: true });
+        const stored: QaapProjectSessionSummary[] = [
+            { repoKey: 'github:acme/web', branch: 'main' },
+            { repoKey: 'github:acme/QA-R4-pr', branch: 'main' },
+            { repoKey: 'github:acme/web.worktrees', branch: 'main' },
+            { repoKey: 'github:acme/odd.worktrees', branch: 'main' },
+            // Not cloned yet: never refused.
+            { repoKey: 'github:acme/later', branch: 'main' },
+        ];
+        const merged = (endpoint as unknown as {
+            mergeOnDiskGithubSessions(l: string, s: QaapProjectSessionSummary[]): QaapProjectSessionSummary[];
+        }).mergeOnDiskGithubSessions(login, stored);
+        expect(merged.map(s => s.repoKey).sort()).to.deep.equal(['github:acme/later', 'github:acme/odd.worktrees', 'github:acme/web']);
+    });
+
+    it('refuses to record a session for a linked worktree folder', () => {
+        const owner = path.join(reposRoot, 'users', login, 'acme');
+        const clone = path.join(owner, 'web');
+        fs.mkdirSync(path.join(clone, '.git'), { recursive: true });
+        makeLinkedWorktree(path.join(owner, 'QA-R4-pr'), clone, 'QA-R4-pr');
+        const upserts: unknown[] = [];
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'authenticated' }), resolveUserLogin: () => login },
+            projectSessions: {
+                isRepositoryRemoved: () => false,
+                upsertForUser: (_login: string, row: unknown) => { upserts.push(row); return row; },
+            },
+        });
+        const answers: unknown[] = [];
+        const res = { status: () => res, json: (body: unknown) => { answers.push(body); return res; } };
+        const upsert = (repoKey: string): void => (endpoint as unknown as {
+            handleUpsertProjectSession(req: unknown, res: unknown): void;
+        }).handleUpsertProjectSession({ body: { repoKey, branch: 'main' } }, res);
+        upsert('github:acme/QA-R4-pr');
+        expect(upserts).to.deep.equal([]);
+        expect(answers).to.deep.equal([{ session: undefined }]);
+        upsert('github:acme/web');
+        expect(upserts).to.have.length(1);
+    });
 });
 
 describe('QaapGithubOauthEndpoint.handleDeleteGithubRepository', () => {
@@ -309,6 +375,19 @@ describe('QaapGithubOauthEndpoint active repository count', () => {
         Object.assign(endpoint, { reposRoot });
         const count = await (endpoint as unknown as { countActiveRepos(login: string): Promise<number> }).countActiveRepos('alice');
         expect(count).to.equal(2);
+    });
+
+    it('never counts a linked worktree of a clone (a .git file) as another active repository', async () => {
+        makeRepo('acme', 'web');
+        const source = path.join(reposRoot, 'users', 'alice', 'acme', 'web');
+        const worktree = path.join(reposRoot, 'users', 'alice', 'acme', 'QA-R4-pr');
+        fs.mkdirSync(path.join(source, '.git', 'worktrees', 'QA-R4-pr'), { recursive: true });
+        fs.mkdirSync(worktree, { recursive: true });
+        fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(source, '.git', 'worktrees', 'QA-R4-pr')}\n`);
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, { reposRoot });
+        const count = await (endpoint as unknown as { countActiveRepos(login: string): Promise<number> }).countActiveRepos('alice');
+        expect(count).to.equal(1);
     });
 
     it('lets a user whose plan is full of local projects still create a GitHub repository', async () => {
