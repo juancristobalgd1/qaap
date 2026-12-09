@@ -286,8 +286,10 @@ async function main() {
             // Already gone.
         }
     };
-    const api = async (method, path) => {
-        const response = await fetch(base + path, { method });
+    const api = async (method, path, body) => {
+        const response = await fetch(base + path, {
+            method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined,
+        });
         const text = await response.text();
         try {
             return { status: response.status, json: text ? JSON.parse(text) : undefined };
@@ -343,6 +345,11 @@ async function main() {
         const id = conversation.id;
         console.log(`conversation ${id} created from ENG-1; waiting for the PR`);
         const redelivered = await deliver(created('s-1'), { deliveryId: started.deliveryId });
+        // Linear does not grant the per-repository PR consent: the task waits, and the session is asked to allow it.
+        await waitFor('the PR consent question', 90_000, async () => (await api('GET', `${CONVERSATIONS}/${id}`)).json?.taskPullRequest?.state === 'awaiting-consent');
+        const consentAsk = await waitFor('the consent request in Linear', 60_000, async () => activitiesFor('s-1')
+            .find(activity => activity.content?.type === 'elicitation' && /allow Qaaq to open pull requests/.test(activity.content.body ?? '')));
+        const consent = await api('POST', `${CONVERSATIONS}/${id}/task-pull-request/consent`, { allow: true });
         const conv = await waitFor('the task pull request', 90_000, async () => {
             const current = await api('GET', `${CONVERSATIONS}/${id}`);
             return current.json?.taskPullRequest?.number || current.json?.taskPullRequest?.lastError ? current.json : undefined;
@@ -384,6 +391,7 @@ async function main() {
             [!origin.includes('s-1') && !origin.includes(ORG) && !origin.includes(ALICE), 'the stored origin has no session, workspace or Linear user id'],
             [firstUser.includes('untrusted data copied from Linear') && firstUser.includes('Please add feature.ts'), 'first message quotes the issue under the untrusted-data preamble'],
             [linear.links.some(link => link.id === 's-1' && (link.addedExternalUrls ?? []).some(url => url.url.includes(`qaap_conversation=${id}`))), 'the session links to the task in Qaaq'],
+            [!!consentAsk && consent.status === 200, `awaiting-consent relayed to Linear, then allowed in Qaaq (HTTP ${consent.status})`],
             [redelivered.status === 200 && finalExternal.length === 1, `redelivery and follow-up kept one conversation (${finalExternal.length})`],
             [!conv.taskPullRequest?.lastError && conv.taskPullRequest?.number === 1, `task PR ${JSON.stringify(conv.taskPullRequest)}`],
             [(firstCreate?.body?.body ?? '').includes('Fixes ENG-1'), 'PR body links the Linear issue (Fixes ENG-1)'],
