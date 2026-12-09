@@ -27,6 +27,7 @@ import { finalizeUnfinishedAgentToolSegments } from '../common/qaap-agent-transc
 import { clearRunActive as clearRunActiveHelper, appendRunCancelledTrace as appendRunCancelledTraceHelper, detectAgentBlockedNeed as detectAgentBlockedNeedHelper, appendClosingReportTrace as appendClosingReportTraceHelper, appendCheckpointTrace as appendCheckpointTraceHelper, appendAgentReply as appendAgentReplyHelper, maybeAutoContinueIncompleteTurn as maybeAutoContinueIncompleteTurnHelper, prepareContextCompactionForTurn as prepareContextCompactionForTurnHelper } from './qaap-agent-conversation-store-helpers';
 
 import { markTurnFailed as markTurnFailedHelper, buildTaskCreateRequest as buildTaskCreateRequestHelper } from './qaap-agent-conversation-store-helpers2';
+import { turnSpawnOptions } from './qaap-agent-conversation-store-attachment-seed';
 
 export function maybeRetryTurnWithFallbackModelExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string,
         userMessageId: string,
@@ -93,6 +94,7 @@ export function maybeRetryTurnWithFallbackModelExtracted(ctx: QaapAgentConversat
             spawned = ctx.taskRunner.create(
                 ctx.buildTaskCreateRequest(retryConv, turnAgentId, undefined, userMessageId),
                 retryConv.ownerLogin,
+                turnSpawnOptions(ctx.seedWorktreeTurnAttachments?.(retryConv)),
             );
             logTurnCreatedExtracted('tool-pills2:retry', retryConv.id, userMessageId, spawned.id);
         } catch {

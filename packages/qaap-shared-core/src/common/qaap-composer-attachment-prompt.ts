@@ -35,6 +35,29 @@ export function extractComposerAttachmentImagePaths(content: string): string[] {
     return [...paths];
 }
 
+/** Any attachment section header (`### file: <path>`, `### imageContext: <path>`, ...), whole line. */
+const ATTACHMENT_SECTION_HEADER_PATTERN = /^### [\w-]+:[ \t]*(.+)$/gm;
+/** `Workspace image attached: <path> (<mime>).` keeping spaces in the path (the image pattern above stops at one). */
+const WORKSPACE_IMAGE_ATTACHED_LINE_PATTERN = /^Workspace image attached:[ \t]*(.+?)(?:[ \t]\([^()\n]*\))?\.[ \t]*$/gm;
+
+/**
+ * Every workspace path a composer attachment block names: image attachments (see
+ * {@link extractComposerAttachmentImagePaths}) plus the header of each attached file section, whose label is the
+ * workspace-relative path of the file. Candidates only: callers validate them (e.g. keep `.qaap-attachments/` paths).
+ */
+export function extractComposerAttachmentFilePaths(content: string): string[] {
+    const paths = new Set(extractComposerAttachmentImagePaths(content));
+    for (const pattern of [ATTACHMENT_SECTION_HEADER_PATTERN, WORKSPACE_IMAGE_ATTACHED_LINE_PATTERN]) {
+        for (const match of content.matchAll(pattern)) {
+            const candidate = match[1]?.trim();
+            if (candidate) {
+                paths.add(candidate);
+            }
+        }
+    }
+    return [...paths];
+}
+
 /** Returns only the typed user draft, omitting composer attachment preamble blocks. */
 export function stripComposerAttachmentPreamble(content: string): string {
     if (!content.includes(ATTACHMENT_PREAMBLE_HEADER)

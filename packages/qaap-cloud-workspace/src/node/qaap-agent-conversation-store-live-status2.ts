@@ -51,6 +51,7 @@ import {
 import { QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX } from './qaap-tracked-conversation-map';
 import { isGoalLoopStateActive } from '../common/qaap-agent-goal-loop';
 import { TURN_WATCHDOG_SWEEP_MS, QAAP_AUTO_RESUME_TURNS_ENABLED, MAX_RESTART_RESUMES } from './qaap-agent-conversation-store-constants';
+import { turnSpawnOptions } from './qaap-agent-conversation-store-attachment-seed';
 
 export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, conv: QaapAgentConversation, turnAgentId = conv.agentId): string {
     const lastUser = conv.messages[conv.messages.length - 1];
@@ -532,6 +533,7 @@ export async function maybeAutoResumeInterruptedTurnExtracted(ctx: QaapAgentConv
         spawned = ctx.taskRunner.create(
             ctx.buildTaskCreateRequest(resumeConv, turnAgentId, undefined, userMessageId),
             resumeConv.ownerLogin,
+            turnSpawnOptions(ctx.seedWorktreeTurnAttachments?.(resumeConv)),
         );
         logTurnCreatedExtracted('live-status2:resume', resumeConv.id, userMessageId, spawned.id);
     } catch {

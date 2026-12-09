@@ -32,6 +32,7 @@ import { agentModelKey, agentTurnQualifiesForModelFallback, resolveAgentModelFal
 import { countDurableLoopSpawns as countDurableLoopSpawnsHelper } from './qaap-agent-conversation-store-helpers';
 
 import { MAX_RESTART_RESUMES, MAX_LOOP_SPAWNS_PER_USER_MESSAGE } from './qaap-agent-conversation-store-constants';
+import { turnSpawnOptions } from './qaap-agent-conversation-store-attachment-seed';
 
 export async function resumeInterruptedTurnViaGraphExtracted(ctx: QaapAgentConversationStoreContext, conv: QaapAgentConversation,
         turnUserMessage: QaapAgentMessage,
@@ -97,6 +98,7 @@ export async function resumeInterruptedTurnViaGraphExtracted(ctx: QaapAgentConve
             spawned = ctx.taskRunner.create(
                 ctx.buildTaskCreateRequest(resumeConv, turnAgentId, undefined, userMessageId),
                 resumeConv.ownerLogin,
+                turnSpawnOptions(ctx.seedWorktreeTurnAttachments?.(resumeConv)),
             );
             logTurnCreatedExtracted('thought-brief2:resume', resumeConv.id, userMessageId, spawned.id);
         } catch {
@@ -276,6 +278,7 @@ export async function maybeRetryTurnWithFallbackModelViaGraphExtracted(ctx: Qaap
             spawned = ctx.taskRunner.create(
                 ctx.buildTaskCreateRequest(retryConv, turnAgentId, undefined, userMessageId),
                 retryConv.ownerLogin,
+                turnSpawnOptions(ctx.seedWorktreeTurnAttachments?.(retryConv)),
             );
             logTurnCreatedExtracted('thought-brief2:retry', retryConv.id, userMessageId, spawned.id);
         } catch {

@@ -336,6 +336,12 @@ export interface QaapAgentConversationStoreContext {
         latencyMarks?: QaapCreateAgentConversationRequest['latencyMarks'],
         turnUserMessageId?: string,
     ): QaapCreateAgentTaskRequest;
+    /**
+     * Spawn gate that copies the composer attachments of a worktree conversation into its worktree before the turn's
+     * agent starts (bounded, never rejects); undefined when there is nothing to copy. Optional so test fakes need not
+     * provide it.
+     */
+    seedWorktreeTurnAttachments?(conv: QaapAgentConversation): Promise<void> | undefined;
     stripLeadingAgentMention(content: string): string;
     buildPrompt(conv: QaapAgentConversation, turnAgentId: string): string;
     contextPreambleWithCompaction(contextPreamble: string | undefined, summary: string): string;

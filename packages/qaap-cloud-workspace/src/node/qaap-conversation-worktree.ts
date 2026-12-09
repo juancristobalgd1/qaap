@@ -19,10 +19,21 @@ import { QaapNeutralGit } from './qaap-neutral-git';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
 import type { QaapPreviewVersion } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { extractComposerAttachmentFilePaths } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-prompt';
+import { QAAP_COMPOSER_ATTACHMENTS_DIR, QAAP_COMPOSER_ATTACHMENTS_GITIGNORE } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 import type { QaapApplyConversationWorktreeResponse } from '../common/qaap-agent-conversation';
 
 const execFileAsync = promisify(execFile);
 const GIT_MAX_BUFFER = 16 * 1024 * 1024;
+
+/** Largest single composer attachment copied into a worktree (see {@link QaapConversationWorktreeService.seedComposerAttachments}). */
+export const QAAP_WORKTREE_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+/** Most bytes one seeding pass copies; attachments past it are skipped (they stay in the source project). */
+export const QAAP_WORKTREE_ATTACHMENTS_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+/** Most distinct attachments one seeding pass looks at. */
+const MAX_WORKTREE_ATTACHMENTS = 64;
+/** `.qaap-attachments/<id>/<name>`: the id the composer generates, one plain file name. */
+const ATTACHMENT_RELATIVE_PATH_PATTERN = /^\.qaap-attachments\/([\w-]{1,32})\/([^/\\\u0000-\u001f]{1,255})$/;
 
 /** Result of provisioning an isolated worktree for a composer "New Worktree" task. */
 export interface QaapConversationWorktree {
@@ -189,6 +200,263 @@ export class QaapConversationWorktreeService {
     protected tenantWorktreePath(ownerLogin: string | undefined, name: string): string {
         const tenant = ownerLogin?.trim() ? safeUserIdSegment(ownerLogin.trim()) : '__anonymous__';
         return path.join(resolveQaapWorktreesRoot(), tenant, name);
+    }
+
+    /**
+     * Copies the composer attachments that `texts` reference (`.qaap-attachments/<id>/<name>`, see
+     * `qaap-composer-attachment-store.ts`) from the source project `baseCwd` into the worktree at the same relative
+     * path. The composer stores them in the project's git-ignored folder, which a worktree does not carry, and the
+     * agent may only read inside its worktree (Tool Gate containment, task sandbox mounts). Idempotent (a copy of the
+     * same size is kept), bounded ({@link QAAP_WORKTREE_ATTACHMENT_MAX_BYTES} per file,
+     * {@link QAAP_WORKTREE_ATTACHMENTS_MAX_TOTAL_BYTES} per pass), and never throws: a failure is logged and the turn
+     * runs without that file.
+     *
+     * The agent can write both trees and the backend may be root, so nothing here follows a link: a source must be a
+     * regular file whose canonical path is exactly `<baseCwd>/.qaap-attachments/<id>/<name>`, every destination folder
+     * a real directory, and each copy lands through a fresh temp file renamed into place. The folder gets its own
+     * `.gitignore` of `*`, so Keep/Merge (`git add -A`) never commits a copy and a merge never brings one back to the
+     * project; removing the worktree removes them with it.
+     */
+    async seedComposerAttachments(baseCwd: string, worktreePath: string, texts: readonly string[]): Promise<void> {
+        try {
+            const references = this.composerAttachmentReferences(texts);
+            if (references.length > 0) {
+                await this.copyComposerAttachments(path.resolve(baseCwd), path.resolve(worktreePath), references);
+            }
+        } catch (error) {
+            console.warn(`[qaap-worktree] could not copy composer attachments into ${worktreePath}: ${this.errorMessage(error)}`);
+        }
+    }
+
+    /** `[id, name]` of each distinct, well-formed `.qaap-attachments/<id>/<name>` reference in `texts`. */
+    protected composerAttachmentReferences(texts: readonly string[]): Array<readonly [string, string]> {
+        const marker = `${QAAP_COMPOSER_ATTACHMENTS_DIR}/`;
+        const seen = new Set<string>();
+        const references: Array<readonly [string, string]> = [];
+        for (const text of texts) {
+            if (typeof text !== 'string' || !text.includes(marker)) {
+                continue;
+            }
+            for (const candidate of extractComposerAttachmentFilePaths(text)) {
+                const relative = candidate.startsWith('./') ? candidate.slice(2) : candidate;
+                const match = ATTACHMENT_RELATIVE_PATH_PATTERN.exec(relative);
+                if (!match || match[2] === '.' || match[2] === '..' || seen.has(relative)) {
+                    continue;
+                }
+                seen.add(relative);
+                references.push([match[1], match[2]]);
+                if (references.length >= MAX_WORKTREE_ATTACHMENTS) {
+                    return references;
+                }
+            }
+        }
+        return references;
+    }
+
+    protected async copyComposerAttachments(baseCwd: string, worktreePath: string, references: ReadonlyArray<readonly [string, string]>): Promise<void> {
+        const sourceRoot = await this.realDirectory(path.join(baseCwd, QAAP_COMPOSER_ATTACHMENTS_DIR));
+        if (!sourceRoot) {
+            return;
+        }
+        const worktree = await fs.promises.realpath(worktreePath);
+        if (worktree === path.dirname(sourceRoot)) {
+            return; // the conversation runs in the project itself
+        }
+        const targetRoot = path.join(worktree, QAAP_COMPOSER_ATTACHMENTS_DIR);
+        const createdDirectories: string[] = [];
+        const writtenFiles: string[] = [];
+        const limits = this.composerAttachmentLimits();
+        let budget = limits.totalBytes;
+        try {
+            for (const [id, name] of references) {
+                const relative = `${QAAP_COMPOSER_ATTACHMENTS_DIR}/${id}/${name}`;
+                const handle = await this.openAttachmentSource(path.join(sourceRoot, id, name));
+                if (!handle) {
+                    continue; // missing, a link or not a regular file: the agent is told it is unavailable
+                }
+                try {
+                    const { size } = await handle.stat();
+                    if (size > limits.fileBytes || size > budget) {
+                        console.warn(`[qaap-worktree] not copying ${relative} into ${worktree}: ${size} bytes is over the attachment limit`);
+                        continue;
+                    }
+                    await this.ensureAttachmentsFolder(targetRoot, createdDirectories, writtenFiles);
+                    const targetDirectory = path.join(targetRoot, id);
+                    await this.ensureRealDirectory(targetDirectory, createdDirectories);
+                    const target = path.join(targetDirectory, name);
+                    if (await this.isFileOfSize(target, size)) {
+                        continue;
+                    }
+                    const data = await handle.readFile();
+                    if (data.length > limits.fileBytes || data.length > budget) {
+                        continue;
+                    }
+                    budget -= data.length;
+                    await this.writeFileWithoutFollowingLinks(target, data);
+                    writtenFiles.push(target);
+                } catch (error) {
+                    console.warn(`[qaap-worktree] could not copy ${relative} into ${worktree}: ${this.errorMessage(error)}`);
+                } finally {
+                    await handle.close().catch(() => undefined);
+                }
+            }
+        } finally {
+            await this.grantSeededAttachmentAccess(worktree, createdDirectories, writtenFiles);
+        }
+    }
+
+    /** Size limits of one seeding pass; overridable in tests. */
+    protected composerAttachmentLimits(): { readonly fileBytes: number; readonly totalBytes: number } {
+        return { fileBytes: QAAP_WORKTREE_ATTACHMENT_MAX_BYTES, totalBytes: QAAP_WORKTREE_ATTACHMENTS_MAX_TOTAL_BYTES };
+    }
+
+    /** Canonical path of `dir` when it is a real directory (not a link to one), else undefined. */
+    protected async realDirectory(dir: string): Promise<string | undefined> {
+        try {
+            const stat = await fs.promises.lstat(dir);
+            return stat.isDirectory() ? await fs.promises.realpath(dir) : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /**
+     * Opens `source` (a path built from canonical segments) for reading only when it is a regular file with a single
+     * hard link, reached through no symbolic link: its canonical path must be itself, the open refuses a final link, and on Linux the opened descriptor must
+     * still point there (a folder swapped for a link in between is caught).
+     */
+    protected async openAttachmentSource(source: string): Promise<fs.promises.FileHandle | undefined> {
+        try {
+            if (await fs.promises.realpath(source) !== source) {
+                return undefined;
+            }
+            const handle = await fs.promises.open(source, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+            try {
+                // A second hard link could be the agent's way to a file it cannot read itself: the composer writes one.
+                const stat = await handle.stat();
+                if (stat.isFile() && stat.nlink === 1 && await this.isOpenedAt(handle, source)) {
+                    return handle;
+                }
+            } catch {
+                // closed below
+            }
+            await handle.close().catch(() => undefined);
+            return undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** Whether the descriptor still names `expected` (Linux `/proc/self/fd`); true where that cannot be checked. */
+    protected async isOpenedAt(handle: fs.promises.FileHandle, expected: string): Promise<boolean> {
+        if (process.platform !== 'linux') {
+            return true;
+        }
+        try {
+            return await fs.promises.readlink(`/proc/self/fd/${handle.fd}`) === expected;
+        } catch {
+            return !fs.existsSync('/proc/self/fd');
+        }
+    }
+
+    /** `<worktree>/.qaap-attachments` as a real directory with its `.gitignore` of `*` (written only when absent). */
+    protected async ensureAttachmentsFolder(targetRoot: string, createdDirectories: string[], writtenFiles: string[]): Promise<void> {
+        await this.ensureRealDirectory(targetRoot, createdDirectories);
+        const gitignore = path.join(targetRoot, '.gitignore');
+        try {
+            await fs.promises.lstat(gitignore);
+            return;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                throw error;
+            }
+        }
+        await this.writeFileWithoutFollowingLinks(gitignore, Buffer.from(QAAP_COMPOSER_ATTACHMENTS_GITIGNORE, 'utf8'));
+        writtenFiles.push(gitignore);
+    }
+
+    /** Creates `dir` (its parent is already verified) or checks it is a real directory; never follows a link. */
+    protected async ensureRealDirectory(dir: string, createdDirectories: string[]): Promise<void> {
+        try {
+            if (!(await fs.promises.lstat(dir)).isDirectory()) {
+                throw new Error(`${dir} is not a plain directory`);
+            }
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                throw error;
+            }
+            await fs.promises.mkdir(dir);
+            createdDirectories.push(dir);
+        }
+        if (await fs.promises.realpath(dir) !== dir) {
+            throw new Error(`${dir} is not a plain directory`);
+        }
+    }
+
+    protected async isFileOfSize(file: string, size: number): Promise<boolean> {
+        try {
+            const stat = await fs.promises.lstat(file);
+            return stat.isFile() && stat.size === size;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Writes `data` to a fresh temp file next to `target` (exclusive create, no link followed, verified on Linux) and
+     * renames it over `target`: a link planted at `target` is replaced, never written through.
+     */
+    protected async writeFileWithoutFollowingLinks(target: string, data: Uint8Array): Promise<void> {
+        const temp = path.join(path.dirname(target), `.qaap-${randomUUID().slice(0, 12)}.tmp`);
+        const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
+        const handle = await fs.promises.open(temp, flags, 0o644);
+        try {
+            if (!await this.isOpenedAt(handle, temp)) {
+                throw new Error(`${path.dirname(target)} changed while copying`);
+            }
+            await handle.writeFile(data);
+            await handle.chmod(0o644);
+            await handle.close();
+            await fs.promises.rename(temp, target);
+        } catch (error) {
+            await handle.close().catch(() => undefined);
+            await fs.promises.unlink(temp).catch(() => undefined);
+            throw error;
+        }
+    }
+
+    /**
+     * Lets the agent read (and the worktree removal delete) what a root backend just created: on a tenant backend the
+     * new folders get the agent's workspace grant (files are 0644 and inherit the folder's default entries); with
+     * uid-per-user they are handed to the tenant uid, like the worktree itself. A no-op for a non-root backend.
+     */
+    protected async grantSeededAttachmentAccess(worktree: string, directories: readonly string[], files: readonly string[]): Promise<void> {
+        if (directories.length === 0 && files.length === 0) {
+            return;
+        }
+        try {
+            if (this.tenantSpawn.isAgentWorkspaceDirectoryGrantApplicable?.()) {
+                this.tenantSpawn.grantAgentWorkspaceDirectories(worktree, directories);
+                return;
+            }
+            if (!this.isProcessRoot()) {
+                return;
+            }
+            const { uid, gid } = this.tenantSpawn.resolveSpawnIdentity(worktree);
+            if (uid === undefined) {
+                return;
+            }
+            for (const entry of [...directories, ...files]) {
+                await fs.promises.lchown(entry, uid, gid ?? uid);
+            }
+        } catch (error) {
+            console.warn(`[qaap-security] could not give the agent access to the attachments copied into ${worktree}: ${this.errorMessage(error)}`);
+        }
+    }
+
+    /** Whether the backend runs as root (and must hand what it writes to the agent uid). Overridable in tests. */
+    protected isProcessRoot(): boolean {
+        return typeof process.getuid === 'function' && process.getuid() === 0;
     }
 
     /**
