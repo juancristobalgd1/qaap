@@ -15972,3 +15972,27 @@ body.qaap-theme-dark .theia-mobile-agent-login-dialog-provider-logo .theia-mod-t
   color: var(--theia-foreground);
   line-height: 1.4;
 }
+
+/* Why the last Create did not go through (plan limit, name taken…), shown in the dialog with "Upgrade plan". */
+.qaap-new-project-dialog-submit-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--q-space-8, 8px);
+  margin-top: var(--q-space-12, 12px);
+}
+
+.qaap-new-project-dialog-submit-error[hidden] {
+  display: none;
+}
+
+.qaap-new-project-dialog-submit-error-message {
+  color: var(--theia-errorForeground);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.qaap-new-project-dialog-upgrade[hidden] {
+  display: none;
+}

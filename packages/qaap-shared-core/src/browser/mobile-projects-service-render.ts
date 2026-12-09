@@ -8,10 +8,9 @@ import {
     createQaapGithubRepository,
     createQaapLocalProject,
     openQaapGithubRepository,
-    QAAP_GITHUB_WORKSPACE_TIMEOUT_MS,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { QaapUserFacingError } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
-import { QAAP_OPEN_BILLING_COMMAND_ID, QaapPlanLimit, type QaapPlanLimitReason } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
+import { QAAP_OPEN_BILLING_COMMAND_ID, QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import type { QaapGithubOpenRepositoryResponse, QaapGithubRepositorySummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     formatRepositoryImportStatus,
@@ -35,7 +34,7 @@ import { setLocalProjectRemoved } from './mobile-projects-session-cache';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { QaapWorkspaceService } from './qaap-workspace-service';
 import { readQaapAuthUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
-import { QaapNewProjectDialog } from './qaap-new-project-dialog';
+import { QaapNewProjectDialog, type QaapNewProjectSubmitFailure } from './qaap-new-project-dialog';
 import { parseQaapWorkspaceRepoRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import {
     mobileProjectsUserStorageKey,
@@ -374,53 +373,64 @@ export async function openGithubProjectExtracted(ctx: MobileProjectsServiceConte
 export async function createGithubProjectExtracted(ctx: MobileProjectsServiceContext): Promise<MobileProjectEntry[] | undefined> {
         // The owner is the signed-in account (the API creates repositories for the token's user).
         const owner = readQaapAuthUser()?.login;
-        const value = await new QaapNewProjectDialog({ kind: 'github', owner }).open();
-        const name = value?.name;
-        if (!name) {
-            return undefined;
-        }
-        MobileSnackbar.show(
-            nls.localize('qaap/mobileProjects/creatingRepo', 'Creating {0}…', name),
-            { kind: 'loading' }
-        );
-        // The request is bounded by the client (QAAP_GITHUB_WORKSPACE_TIMEOUT_MS); the workspace open after it is not.
-        // "Creating…" must never outlive the attempt, whatever path it takes.
-        const loading = armLoadingSnackbarWatchdog(QAAP_GITHUB_WORKSPACE_TIMEOUT_MS + CREATE_REPOSITORY_WATCHDOG_GRACE_MS);
-        let result: QaapGithubOpenRepositoryResponse;
-        try {
-            result = await createQaapGithubRepository({ name, private: value.private });
-        } catch (err) {
-            loading.settle(true);
-            const planLimit = err instanceof QaapUserFacingError ? QaapPlanLimit.fromResponseBody(err.code, err.details) : undefined;
-            if (planLimit) {
-                await showPlanLimitExtracted(ctx, planLimit);
-                return undefined;
-            }
-            await ctx.messageService.error(err instanceof Error ? err.message : String(err));
+        const commandService = ctx.commandService;
+        let result: QaapGithubOpenRepositoryResponse | undefined;
+        // The dialog stays open (busy) while the server creates the repository and shows a refusal inline, with
+        // "Upgrade plan" at the plan limit, like the import dialog. It closes only once the repository exists.
+        const value = await new QaapNewProjectDialog({
+            kind: 'github',
+            owner,
+            submit: async request => {
+                const attempt = await createGithubRepositoryForDialog(request.name, request.private);
+                result = attempt.created;
+                return attempt.failure;
+            },
+            onUpgrade: commandService ? () => { void commandService.executeCommand(QAAP_OPEN_BILLING_COMMAND_ID); } : undefined,
+        }).open();
+        if (!value?.name || !result) {
             return undefined;
         }
         try {
             const workspaceUri = new URI(result.workspaceUri);
             ctx.registerGithubWorkspaceProject(result.repository, workspaceUri);
             if (!await ctx.openWorkspaceUri(workspaceUri)) {
-                loading.settle(true);
                 return ctx.loadProjects();
             }
-            loading.settle(false);
             MobileSnackbar.show(
                 nls.localize('qaap/mobileProjects/repoCreated', 'Created {0}', result.repository.fullName),
                 { kind: 'success', duration: 2400 }
             );
             return ctx.loadProjects();
         } catch (err) {
-            loading.settle(true);
             await ctx.messageService.error(err instanceof Error ? err.message : String(err));
             return undefined;
         }
 }
 
-/** Extra time past the client's own request timeout before the watchdog drops a still-showing "Creating…". */
-const CREATE_REPOSITORY_WATCHDOG_GRACE_MS = 30_000;
+/**
+ * One create attempt from the dialog: the repository, or the failure the dialog shows inline. Logs one line with the
+ * elapsed time and the outcome, so a QA trace shows where the time went.
+ */
+async function createGithubRepositoryForDialog(name: string, isPrivate: boolean): Promise<{
+    readonly created?: QaapGithubOpenRepositoryResponse;
+    readonly failure?: QaapNewProjectSubmitFailure;
+}> {
+        const startedAt = Date.now();
+        try {
+            const created = await createQaapGithubRepository({ name, private: isPrivate });
+            console.info(`[qaap-projects] create-repo ok in ${Date.now() - startedAt} ms`);
+            return { created };
+        } catch (err) {
+            const status = err instanceof QaapUserFacingError ? err.status : undefined;
+            const planLimit = err instanceof QaapUserFacingError ? QaapPlanLimit.fromResponseBody(err.code, err.details) : undefined;
+            console.warn(`[qaap-projects] create-repo failed in ${Date.now() - startedAt} ms status=${status ?? 'none'}${planLimit ? ` plan_limit=${planLimit}` : ''}`);
+            return {
+                failure: planLimit
+                    ? { message: QaapPlanLimit.describe(planLimit), planLimit }
+                    : { message: err instanceof Error && err.message ? err.message : nls.localize('qaap/newProject/createFailed', 'Could not create the repository.') },
+            };
+        }
+}
 
 /**
  * Drops the loading snackbar after `timeoutMs` if the flow that showed it has not settled by then. `settle(dismiss)`
@@ -447,18 +457,6 @@ export function armLoadingSnackbarWatchdog(timeoutMs: number): { settle(dismiss:
                 }
             },
         };
-}
-
-/** The plan boundary message the import dialog shows, with its "Upgrade plan" action opening the billing sheet. */
-async function showPlanLimitExtracted(ctx: MobileProjectsServiceContext, reason: QaapPlanLimitReason): Promise<void> {
-        const upgrade = QaapPlanLimit.ctaLabel(reason);
-        const commandService = ctx.commandService;
-        const choice = commandService
-            ? await ctx.messageService.warn(QaapPlanLimit.describe(reason), upgrade)
-            : await ctx.messageService.warn(QaapPlanLimit.describe(reason));
-        if (choice === upgrade && commandService) {
-            await commandService.executeCommand(QAAP_OPEN_BILLING_COMMAND_ID);
-        }
 }
 
 /** "New local project": a git folder on this workspace only; nothing is created on GitHub. */
