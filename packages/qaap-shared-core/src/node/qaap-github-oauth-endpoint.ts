@@ -1921,6 +1921,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(400).json({ error: 'Invalid repository name' });
             return;
         }
+        if (this.refuseReservedWorktreesName(name, res)) {
+            return;
+        }
         const startedAt = Date.now();
         const outcome = (result: string, detail?: string): void => console.info(
             `[qaap-oauth] create-repo ${result}: ${name} (${Date.now() - startedAt} ms)${detail ? `: ${detail.slice(0, 300)}` : ''}`);
@@ -1973,6 +1976,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const parsed = this.parseGithubRepositoryInput(typeof body.repository === 'string' ? body.repository : '');
         if (!parsed) {
             res.status(400).json({ error: 'Enter a GitHub repository as owner/name or URL' });
+            return;
+        }
+        if (this.refuseReservedWorktreesName(parsed.name, res)) {
             return;
         }
         try {
@@ -2051,6 +2057,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         if (!kind || !target) {
             res.status(400).json({ error: 'Enter a GitHub repository as owner/name or URL' });
+            return;
+        }
+        if (this.refuseReservedWorktreesName(target.name, res)) {
             return;
         }
         if (kind === 'open' && auth.kind === 'unauthorized') {
@@ -2183,6 +2192,22 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return undefined;
         }
         return decoded;
+    }
+
+    /**
+     * A `{repo}.worktrees` folder is where VS Code's "Git: Create Worktree" puts a clone's linked worktrees, and the
+     * project identity treats every such folder as that container, never as a clone. A repository with that name could
+     * be cloned but never opened, so it is refused up front with a clear reason (400). True when it answered.
+     */
+    protected refuseReservedWorktreesName(name: string, res: Response): boolean {
+        if (!qaapWorktreesContainerSourceName(name)) {
+            return false;
+        }
+        res.status(400).json({
+            error: 'Repository names ending in ".worktrees" are reserved in Qaaq for git worktree folders. Rename the repository to use it here.',
+            code: 'reserved_worktrees_name',
+        });
+        return true;
     }
 
     protected isValidRepositoryName(value: string): boolean {

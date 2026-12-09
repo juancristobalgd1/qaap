@@ -505,6 +505,30 @@ describe('QaapGithubOauthEndpoint clone-by-URL lookup', () => {
         }]);
         expect(res.body).to.deep.include({ repository });
     });
+
+    it('refuses a repository named *.worktrees (the IDE worktree folder name) before looking it up', async () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        let looked = false;
+        const res = {
+            statusCode: undefined as number | undefined,
+            body: undefined as unknown,
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: unknown) => { res.body = b; } };
+            },
+        };
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'github-token' } }) },
+            fetchRepositoryForClone: async () => { looked = true; return undefined; },
+        });
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: typeof res): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'acme/web.worktrees' } }, res);
+        expect(res.statusCode).to.equal(400);
+        expect(res.body).to.deep.include({ code: 'reserved_worktrees_name' });
+        expect(looked).to.equal(false);
+    });
 });
 
 describe('QaapGithubOauthEndpoint clone workspace cleanup', () => {
