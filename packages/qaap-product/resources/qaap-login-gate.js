@@ -562,7 +562,19 @@
             return -1;
         }
     }
-    var bundleLoadResourceCount = countLoadedAppResources();
+    var bundleLoadResourceCount = -1;
+    var bundleLoadWatchdog;
+    /**
+     * Starts the watchdog when loadBundle() requests the app, not at page start: a signed-in load
+     * first confirms the session, which on a slow link may take up to ~51 s of retries
+     * (EXPECTED_SESSION_TIMEOUTS_MS) before the bundle is even requested.
+     */
+    function startBundleLoadWatchdog() {
+        window.clearTimeout(bundleLoadWatchdog);
+        bundleLoadWaitedMs = 0;
+        bundleLoadResourceCount = countLoadedAppResources();
+        armBundleLoadWatchdog(BUNDLE_LOAD_WATCHDOG_MS);
+    }
     function armBundleLoadWatchdog(delayMs) {
         bundleLoadWatchdog = window.setTimeout(function () {
             if (window.__qaapBundleLoaded) {
@@ -581,8 +593,6 @@
             showStartupError('bundle');
         }, delayMs);
     }
-    var bundleLoadWatchdog;
-    armBundleLoadWatchdog(BUNDLE_LOAD_WATCHDOG_MS);
 
     // Startup watchdog: bundle loaded but Theia DI/startup never completed.
     // Arms after bundle.js executes; fires if the splash is still visible 30s later.
@@ -1543,6 +1553,7 @@
         activateBundleStylesheet(mobileEntryActive);
         attachBootStylesheets();
         window.__qaapBundleLoading = true;
+        startBundleLoadWatchdog();
         var script = document.createElement('script');
         // The frontend builds as ES modules (esbuild code-splitting); the
         // browser resolves and parallel-loads the shared chunks itself.

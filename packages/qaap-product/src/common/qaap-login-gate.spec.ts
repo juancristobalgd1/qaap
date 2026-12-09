@@ -264,6 +264,36 @@ describe('Qaap login gate', () => {
             }
         });
 
+        it('does not report a bundle failure while a slow callback session is still being retried (mobile)', async () => {
+            let clock: InstalledClock | undefined;
+            const run = start(
+                (pathname, call) => pathname === SESSION
+                    ? (call < 2 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
+                    : undefined,
+                'http://localhost:3000/?qaap_oauth=github',
+                {
+                    beforeRun: window => {
+                        stubMobileViewport(window);
+                        clock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] });
+                    },
+                },
+            );
+            try {
+                await run.waitFor(() => run.requests.includes(SESSION), 'first session check');
+                clock!.tick(6_001);
+                await run.waitFor(() => run.requests.filter(request => request === SESSION).length === 2, 'second session check');
+                // 21 s in, past the 15 s second attempt; the third answers.
+                clock!.tick(15_001);
+                await run.bundleAppended;
+                // 35 s after page start, the bundle has been downloading for a few seconds only.
+                clock!.tick(14_000);
+                expect(run.document.getElementById('qaap-startup-error')).to.equal(null);
+                expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+            } finally {
+                clock?.uninstall();
+            }
+        });
+
         it('shows sign-in only after every longer session attempt timed out', async () => {
             let clock: InstalledClock | undefined;
             const run = start(
