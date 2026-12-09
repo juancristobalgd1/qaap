@@ -6,15 +6,16 @@
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { nls } from '@theia/core/lib/common/nls';
-import { latestConversationTurnHasError, type QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
+import { latestConversationTurnHasError, type QaapAgentConversation, type QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
 import {
     externalTaskSubjectLabel,
     isRelayedExternalTaskOrigin,
     type QaapExternalTaskOrigin,
     type QaapExternalTaskStatus,
+    type QaapRelayedExternalTaskOrigin,
 } from '../common/qaap-external-task';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
-import { isAnyQaapExternalTaskSourceEnabled } from './qaap-external-task-flags';
+import { isAnyQaapExternalTaskSourceEnabled, isQaapExternalTaskSourceEnabled } from './qaap-external-task-flags';
 import { QaapExternalTaskLauncher } from './qaap-external-task-launcher';
 import { QaapExternalTaskStore } from './qaap-external-task-store';
 import { QaapTaskPullRequestService, type QaapTaskPullRequestSyncOutcome } from './qaap-task-pull-request-service';
@@ -70,13 +71,14 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
             return;
         }
         const origin = conv.externalTask;
+        if (isRelayedExternalTaskOrigin(origin)) {
+            this.onRelayedConversation(conv, origin);
+            return;
+        }
         const pr = conv.taskPullRequest;
         const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
         if (pr?.number && pr.url) {
-            // GitHub comments once per PR. A Linear session (and a Slack thread) needs an answer to every follow-up,
-            // or the session it opened stays "working" forever: the key carries the turn.
-            const key = isRelayedExternalTaskOrigin(origin) ? `pr:${pr.number}:${lastUser?.id ?? ''}` : `pr:${pr.number}`;
-            this.notify(conversationId, origin, key, {
+            this.notify(conversationId, origin, `pr:${pr.number}`, {
                 kind: 'pull-request', number: pr.number, url: pr.url, needsAttention: pr.state === 'draft-needs-attention',
             });
             return;
@@ -100,6 +102,39 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         }
     }
 
+    /**
+     * Linear and Slack (doc/qaap-external-task-linear.md): every trigger (a delegation, a mention, a prompt) gets exactly
+     * one final answer, keyed by the trigger's delivery, so neither a turn the agent has not run yet (the PR from the
+     * previous trigger is still there) nor an autofix turn (#677, same trigger) can answer it.
+     */
+    protected onRelayedConversation(conv: QaapAgentConversation, origin: QaapRelayedExternalTaskOrigin): void {
+        const trigger = origin.deliveryId;
+        const pr = conv.taskPullRequest;
+        const idle = conv.status !== 'streaming';
+        const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
+        // The PR answers this trigger only once it was synced after the trigger arrived.
+        if (pr?.number && pr.url && idle && (pr.updatedAt ?? 0) >= origin.requestedAt) {
+            this.notify(conv.id, origin, `final:${trigger}`, {
+                kind: 'pull-request', number: pr.number, url: pr.url, needsAttention: pr.state === 'draft-needs-attention',
+            });
+            return;
+        }
+        if (pr?.state === 'awaiting-consent' || pr?.state === 'needs-sign-in') {
+            this.notify(conv.id, origin, `${pr.state}:${trigger}`, { kind: pr.state });
+            return;
+        }
+        if (!idle || !lastUser) {
+            return;
+        }
+        if (lastUser.turnVerdict?.taskState === 'blocked') {
+            this.notify(conv.id, origin, `final:${trigger}`, { kind: 'blocked' });
+            return;
+        }
+        if (latestConversationTurnHasError(conv.messages) || pr?.lastError) {
+            this.notify(conv.id, origin, `final:${trigger}`, { kind: 'failed' });
+        }
+    }
+
     protected onPullRequestOutcome(outcome: QaapTaskPullRequestSyncOutcome): void {
         const conv = this.store.get(outcome.conversationId);
         if (!conv?.externalTask || conv.taskPullRequest?.number || conv.taskPullRequest?.lastError) {
@@ -110,12 +145,18 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         if (latestConversationTurnHasError(conv.messages) || lastUser?.turnVerdict?.taskState === 'blocked') {
             return;
         }
-        this.notify(conv.id, conv.externalTask, `no-changes:${outcome.lastUserMessageId ?? ''}`, { kind: 'no-changes' });
+        const origin = conv.externalTask;
+        const key = isRelayedExternalTaskOrigin(origin) ? `final:${origin.deliveryId}` : `no-changes:${outcome.lastUserMessageId ?? ''}`;
+        this.notify(conv.id, origin, key, { kind: 'no-changes' });
     }
 
     protected notify(conversationId: string, origin: QaapExternalTaskOrigin, key: string, status: QaapExternalTaskStatus): void {
         const previous = this.chains.get(conversationId) ?? Promise.resolve();
         const next = previous.then(async () => {
+            // A conversation from a source that is off now (or never on in this backend) is not answered.
+            if (!isQaapExternalTaskSourceEnabled(origin.source)) {
+                return;
+            }
             if (isRelayedExternalTaskOrigin(origin)) {
                 // Queued for the control plane, marked in the same write (doc/qaap-external-task-linear.md, "Vuelta").
                 if (!this.tasks.enqueueRelayed(conversationId, key, origin.handle, status)) {

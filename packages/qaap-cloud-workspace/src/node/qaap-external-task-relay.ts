@@ -10,16 +10,11 @@ import { QAAP_SKIP_AUTH_USER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapAuthSessionUser } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapGithubSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
-import { fetchGithubPullRequestNumberForBranch, GithubApiError } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
+import { fetchGithubPullRequestHead, GithubApiError } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import type { QaapRelayedExternalTaskOutboxEntry, QaapRelayedExternalTaskSourceId } from '../common/qaap-external-task';
 import { QaapExternalTaskDispatcher, type QaapExternalTaskRequester } from './qaap-external-task-dispatcher';
 import { isQaapExternalTaskSourceEnabled } from './qaap-external-task-flags';
-import {
-    QAAP_EXTERNAL_INTEGRATION_MAX_REPLIES_PER_HANDLE,
-    type QaapExternalIntegrationOpenTask,
-    type QaapExternalIntegrationOwner,
-    type QaapExternalIntegrationStore,
-} from './qaap-external-integration-store';
+import type { QaapExternalIntegrationOpenTask, QaapExternalIntegrationOwner, QaapExternalIntegrationStore } from './qaap-external-integration-store';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 
 /**
@@ -27,7 +22,7 @@ import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
  * confirmed with GitHub, and the attention flag survive. No text or URL from the tenant reaches a source.
  */
 export type QaapRelayedExternalTaskReply =
-    | { readonly kind: 'pull-request'; readonly number: number; readonly url: string; readonly needsAttention: boolean }
+    | { readonly kind: 'pull-request'; readonly number: number; readonly url: string; readonly needsAttention: boolean; readonly updated: boolean }
     | { readonly kind: 'no-changes' | 'failed' | 'blocked' | 'needs-sign-in' | 'awaiting-consent' };
 
 export const QaapRelayedExternalTaskPublisher = Symbol('QaapRelayedExternalTaskPublisher');
@@ -51,7 +46,14 @@ export interface QaapTenantIdleListener {
 
 const POLL_INTERVAL_MS = 15_000;
 const KEEP_ALIVE_EVERY_MS = 10 * 60 * 1000;
+/** A task is kept alive in its source for at most a day; a tenant reporting it "running" forever cannot pin a handle. */
+const KEEP_ALIVE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** An entry that keeps failing to post is dropped after this many polls (~10 min), so it cannot block the queue. */
+const MAX_RETRIES_PER_ENTRY = 40;
 const STATUS_KINDS: ReadonlySet<string> = new Set(['pull-request', 'no-changes', 'failed', 'blocked', 'needs-sign-in', 'awaiting-consent']);
+const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+type Delivery = 'posted' | 'dropped' | 'retry';
 
 /**
  * The way back for relayed sources (doc/qaap-external-task-linear.md, "Vuelta"): every 15 s, for each login with an open
@@ -60,8 +62,8 @@ const STATUS_KINDS: ReadonlySet<string> = new Set(['pull-request', 'no-changes',
  *
  * The tenant is untrusted here (the agent shares its container): an entry is dropped unless its handle was issued to
  * that same login and the conversation matches; a pull request is announced only after GitHub confirms, with the
- * requester's token, that it exists in the bound repository on that conversation's branch; every handle has a reply cap.
- * The worst a compromised tenant can do is misreport the state of its own tasks.
+ * requester's token, that it is in the bound repository on that conversation's task branch; every handle has a reply
+ * cap, reserved in one transaction per reply. The worst a compromised tenant can do is misreport its own tasks.
  */
 @injectable()
 export class QaapExternalTaskRelay implements BackendApplicationContribution, QaapTenantIdleListener {
@@ -79,12 +81,14 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
     protected readonly publisherProvider: ContributionProvider<QaapRelayedExternalTaskPublisher> | undefined;
 
     /** The GitHub call, swappable in specs. */
-    protected pullRequestForBranch: typeof fetchGithubPullRequestNumberForBranch = fetchGithubPullRequestNumberForBranch;
+    protected pullRequestHead: typeof fetchGithubPullRequestHead = fetchGithubPullRequestHead;
 
     protected now: () => number = Date.now;
 
     protected timer: ReturnType<typeof setInterval> | undefined;
     protected readonly polling = new Map<string, Promise<void>>();
+    /** Failed posting attempts per `handle#seq` (in memory: a restart only grants a few more tries). */
+    protected readonly retries = new Map<string, number>();
 
     initialize(): void {
         if (!this.enabledPublishers().length) {
@@ -127,13 +131,7 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
     }
 
     protected async doPoll(login: string): Promise<void> {
-        const publishers = this.enabledPublishers();
-        const tasks = new Map<string, { task: QaapExternalIntegrationOpenTask; publisher: QaapRelayedExternalTaskPublisher }>();
-        for (const publisher of publishers) {
-            for (const task of publisher.store().listOpenTasksFor(login)) {
-                tasks.set(task.handle, { task, publisher });
-            }
-        }
+        const tasks = this.openTasksFor(login);
         if (!tasks.size) {
             return;
         }
@@ -148,42 +146,42 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
         }
         const done: number[] = [];
         for (const entry of [...page.entries].sort((a, b) => a.seq - b.seq)) {
-            const found = typeof entry?.handle === 'string' ? tasks.get(entry.handle) : undefined;
-            if (!found || !this.belongsTo(found.task, login, entry)) {
-                // Not a handle of this login, or not its conversation: never posted, just dropped.
-                done.push(entry?.seq);
-                continue;
+            const outcome = await this.handleEntry(login, entry, requesters);
+            if (outcome === 'retry') {
+                const key = `${entry.handle}#${entry.seq}`;
+                const attempts = (this.retries.get(key) ?? 0) + 1;
+                this.retries.set(key, attempts);
+                if (attempts < MAX_RETRIES_PER_ENTRY) {
+                    continue;
+                }
+                console.warn(`[qaap-external-task] relay gave up on entry ${entry.seq} of handle ${entry.handle} after ${attempts} attempts`);
             }
-            const outcome = await this.deliver(found.publisher, found.task, entry, requesters);
-            if (outcome !== 'retry') {
+            this.retries.delete(`${entry.handle}#${entry.seq}`);
+            if (Number.isSafeInteger(entry.seq)) {
                 done.push(entry.seq);
             }
         }
-        await this.dispatcher.ackOutbox(requesters[0], done.filter(seq => Number.isSafeInteger(seq)));
-        const now = this.now();
-        for (const handle of new Set(page.active)) {
-            const found = tasks.get(handle);
-            if (found && now - (found.task.keepAliveAt ?? found.task.createdAt) >= KEEP_ALIVE_EVERY_MS) {
-                found.publisher.store().touchKeepAlive(handle);
-                await found.publisher.keepAlive(found.task).catch(() => undefined);
-            }
+        await this.dispatcher.ackOutbox(requesters[0], done);
+        await this.keepAlive(login, page.active);
+    }
+
+    protected async handleEntry(login: string, entry: QaapRelayedExternalTaskOutboxEntry, requesters: readonly QaapExternalTaskRequester[]): Promise<Delivery> {
+        // Re-read the handle for every entry: a page may hold many entries for one handle (reply cap, published keys).
+        const found = typeof entry?.handle === 'string' ? this.openTasksFor(login).get(entry.handle) : undefined;
+        if (!found || !this.isWellFormed(entry)) {
+            // Not a handle of this login (or not an entry at all): never posted, just dropped.
+            return 'dropped';
         }
-    }
-
-    protected belongsTo(task: QaapExternalIntegrationOpenTask, login: string, entry: QaapRelayedExternalTaskOutboxEntry): boolean {
-        return task.owner.login.toLowerCase() === login.toLowerCase()
-            && typeof entry.conversationId === 'string' && entry.conversationId === task.conversationId
-            && typeof entry.key === 'string' && entry.key.length <= 200
-            && Number.isSafeInteger(entry.seq) && entry.seq > 0;
-    }
-
-    protected async deliver(
-        publisher: QaapRelayedExternalTaskPublisher,
-        task: QaapExternalIntegrationOpenTask,
-        entry: QaapRelayedExternalTaskOutboxEntry,
-        requesters: readonly QaapExternalTaskRequester[],
-    ): Promise<'posted' | 'dropped' | 'retry'> {
-        if (task.published.includes(entry.key)) {
+        let { task } = found;
+        if (!task.conversationId) {
+            // The intake lost the backend's answer: the first entry of this handle names the conversation.
+            if (!CONVERSATION_ID.test(entry.conversationId)) {
+                return 'dropped';
+            }
+            found.publisher.store().setConversation(task.handle, entry.conversationId);
+            task = { ...task, conversationId: entry.conversationId };
+        }
+        if (entry.conversationId !== task.conversationId || task.published.includes(entry.key)) {
             return 'dropped';
         }
         const reply = await this.sanitize(task, entry, requesters);
@@ -194,15 +192,34 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
             console.warn(`[qaap-external-task] relay dropped ${entry.key} for handle ${task.handle}: it did not check out`);
             return 'dropped';
         }
-        if (task.replies >= QAAP_EXTERNAL_INTEGRATION_MAX_REPLIES_PER_HANDLE) {
+        const store = found.publisher.store();
+        if (!store.reserveReply(task.handle, entry.key, entry.seq)) {
             return 'dropped';
         }
-        if (!await publisher.publish(task, reply)) {
+        if (!await found.publisher.publish(task, reply)) {
+            store.releaseReply(task.handle, entry.key);
             return 'retry';
         }
-        // Recorded before the tenant is told to drop the entry: a lost acknowledgement never posts it twice.
-        publisher.store().recordPublished(task.handle, entry.key, entry.seq);
         return 'posted';
+    }
+
+    protected isWellFormed(entry: QaapRelayedExternalTaskOutboxEntry): boolean {
+        return typeof entry.conversationId === 'string' && entry.conversationId.length <= 64
+            && typeof entry.key === 'string' && entry.key.length > 0 && entry.key.length <= 200
+            && Number.isSafeInteger(entry.seq) && entry.seq > 0;
+    }
+
+    protected async keepAlive(login: string, active: readonly string[]): Promise<void> {
+        const now = this.now();
+        const tasks = this.openTasksFor(login);
+        for (const handle of new Set(active)) {
+            const found = tasks.get(handle);
+            if (!found || now - found.task.createdAt > KEEP_ALIVE_MAX_AGE_MS || now - (found.task.keepAliveAt ?? found.task.createdAt) < KEEP_ALIVE_EVERY_MS) {
+                continue;
+            }
+            found.publisher.store().touchKeepAlive(handle);
+            await found.publisher.keepAlive(found.task).catch(() => undefined);
+        }
     }
 
     protected async sanitize(
@@ -232,24 +249,43 @@ export class QaapExternalTaskRelay implements BackendApplicationContribution, Qa
             number,
             url: `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pull/${number}`,
             needsAttention: status?.needsAttention === true,
+            updated: task.published.some(key => key.startsWith('pr:') || key.startsWith('final:')),
         };
     }
 
-    /** The PR exists in the bound repository and its head is this conversation's task branch. */
+    /**
+     * The PR is in the bound repository, from a branch of that same repository named after this conversation
+     * (`qaap/task/<id>`, or `qaap/task/<id>-<n>` once the task service had to start a fresh branch).
+     */
     protected async confirmPullRequest(task: QaapExternalIntegrationOpenTask, number: number, requesters: readonly QaapExternalTaskRequester[]): Promise<boolean | 'retry'> {
+        const branch = new RegExp(`^qaap/task/${task.conversationId!.replace(/[^0-9a-f-]/gi, '')}(?:-\\d{1,4})?$`);
         for (const requester of requesters.slice(0, 3)) {
             try {
-                const found = await this.pullRequestForBranch(requester.token, task.repository.owner, task.repository.repo, `qaap/task/${task.conversationId}`);
-                return found === number;
+                const head = await this.pullRequestHead(requester.token, task.repository.owner, task.repository.repo, number);
+                return head.number === number && branch.test(head.headRef)
+                    && head.headRepositoryId === task.repository.repositoryId && head.baseRepositoryId === task.repository.repositoryId;
             } catch (error) {
                 if (error instanceof GithubApiError && error.status === 401) {
                     this.sessions.markTokenRejected(requester.token);
                     continue;
                 }
+                if (error instanceof GithubApiError && (error.status === 403 || error.status === 404) && !error.rateLimited) {
+                    return false;
+                }
                 return 'retry';
             }
         }
         return 'retry';
+    }
+
+    protected openTasksFor(login: string): Map<string, { task: QaapExternalIntegrationOpenTask; publisher: QaapRelayedExternalTaskPublisher }> {
+        const tasks = new Map<string, { task: QaapExternalIntegrationOpenTask; publisher: QaapRelayedExternalTaskPublisher }>();
+        for (const publisher of this.enabledPublishers()) {
+            for (const task of publisher.store().listOpenTasksFor(login)) {
+                tasks.set(task.handle, { task, publisher });
+            }
+        }
+        return tasks;
     }
 
     /** The owner's GitHub sessions, newest first, bound to the same account id (never the login alone). */

@@ -78,7 +78,9 @@ export class QaapLinearTokenService implements BackendApplicationContribution {
             if (!(error instanceof QaapLinearApiError) || !error.authFailed) {
                 throw error;
             }
-            const fresh = await this.refresh(workspaceId);
+            // Another call may have refreshed meanwhile: use what is stored before rotating the refresh token again.
+            const stored = this.stores.get().openTokens('linear', workspaceId)?.accessToken;
+            const fresh = stored && stored !== token ? stored : await this.refresh(workspaceId);
             if (!fresh || fresh === token) {
                 throw error;
             }

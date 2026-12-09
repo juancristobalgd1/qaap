@@ -94,7 +94,9 @@ export class QaapExternalTaskLauncher {
         const subjectKey = externalTaskSubjectKey(event);
         const existingId = this.tasks.conversationForSubject(event.source, subjectKey);
         const existing = existingId ? this.store.get(existingId) : undefined;
-        if (existing && !existing.archived && existing.ownerLogin?.toLowerCase() === login.toLowerCase()) {
+        // A relayed trigger naming another repository (a new `repo:` hint) is a new task: its PR lives elsewhere.
+        const sameRepository = !existing?.externalTask || existing.externalTask.repositoryId === event.repositoryId;
+        if (existing && !existing.archived && existing.ownerLogin?.toLowerCase() === login.toLowerCase() && sameRepository) {
             return this.followUp(existing.id, login, event);
         }
         if (existingId) {
@@ -190,17 +192,25 @@ export class QaapExternalTaskLauncher {
         const content = isRelayedExternalTaskEvent(event)
             ? buildRelayedExternalTaskFollowUp(event)
             : event.trigger === 'comment' ? buildExternalTaskFollowUp(event) : buildExternalTaskPrompt(event);
+        let conv = this.store.get(conversationId);
+        const previousOrigin = conv?.externalTask;
+        if (previousOrigin && isRelayedExternalTaskEvent(event) && isRelayedExternalTaskOrigin(previousOrigin)) {
+            // Before the message: this trigger is answered under its own handle (a second Linear session would hang
+            // otherwise), and only by what happens after it (QaapExternalTaskNotifier keys on delivery and time).
+            conv = this.store.setExternalTask(conversationId, {
+                ...previousOrigin, handle: event.handle, deliveryId: event.deliveryId, requestedAt: Date.now(),
+            }) ?? conv;
+        }
         try {
             this.store.postUserMessage(conversationId, content, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'queue');
         } catch (error) {
             console.warn(`[qaap-external-task] follow-up on ${conversationId} failed:`, error);
+            if (previousOrigin && conv?.externalTask !== previousOrigin) {
+                this.store.setExternalTask(conversationId, previousOrigin);
+            }
             return this.refuse(login, event, 'failed');
         }
-        let conv = this.store.get(conversationId);
-        if (conv?.externalTask && isRelayedExternalTaskEvent(event) && isRelayedExternalTaskOrigin(conv.externalTask)) {
-            // A new Linear session (a second mention) answers under its own handle from now on, or it would hang.
-            conv = this.store.setExternalTask(conversationId, { ...conv.externalTask, handle: event.handle, deliveryId: event.deliveryId }) ?? conv;
-        }
+        conv = this.store.get(conversationId);
         if (conv?.externalTask) {
             await this.postStatus(conv.externalTask, { kind: 'follow-up' });
         }

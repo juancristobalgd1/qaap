@@ -22,11 +22,17 @@ export class QaapExternalTaskOutbox {
     @inject(QaapAgentConversationStore)
     protected readonly store: QaapAgentConversationStore;
 
-    page(limit: number = 100): QaapRelayedExternalTaskOutboxPage {
+    /** `ownerLogin`: in a shared backend (one process for everyone) only that user's conversations. */
+    page(limit: number = 100, ownerLogin?: string): QaapRelayedExternalTaskOutboxPage {
+        const owns = (conversationOwner: string | undefined): boolean => !ownerLogin || conversationOwner?.toLowerCase() === ownerLogin.toLowerCase();
         const active = this.store.list(undefined)
-            .filter(summary => !!summary.externalTask && isRelayedExternalTaskOrigin(summary.externalTask) && !summary.archived && summary.status === 'streaming')
+            .filter(summary => !!summary.externalTask && isRelayedExternalTaskOrigin(summary.externalTask) && !summary.archived
+                && summary.status === 'streaming' && owns(this.store.get(summary.id)?.ownerLogin))
             .map(summary => (summary.externalTask as { handle: string }).handle);
-        return { entries: this.tasks.listOutbox(limit), active: [...new Set(active)] };
+        const entries = this.tasks.listOutbox(ownerLogin ? 500 : limit)
+            .filter(entry => owns(this.store.get(entry.conversationId)?.ownerLogin))
+            .slice(0, limit);
+        return { entries, active: [...new Set(active)] };
     }
 
     ack(seqs: readonly number[]): number {

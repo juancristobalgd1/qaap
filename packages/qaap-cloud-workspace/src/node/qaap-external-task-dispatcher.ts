@@ -105,7 +105,8 @@ export class QaapExternalTaskDispatcher {
      */
     async readOutbox(requester: QaapExternalTaskRequester, limit: number = 100): Promise<QaapRelayedExternalTaskOutboxPage | undefined> {
         if (!this.isPerTenant()) {
-            return this.outbox.page(limit);
+            // One shared backend holds every user's outbox: only this login's entries.
+            return this.outbox.page(limit, requester.login);
         }
         const answer = await this.callRunningTenant(requester, QAAP_EXTERNAL_TASK_OUTBOX_PATH, JSON.stringify({ limit }));
         const page = answer?.json as Partial<QaapRelayedExternalTaskOutboxPage> | undefined;
@@ -128,7 +129,8 @@ export class QaapExternalTaskDispatcher {
 
     protected async callRunningTenant(requester: QaapExternalTaskRequester, path: string, body: string): Promise<{ json: unknown } | undefined> {
         const docker = this.docker!;
-        const target = docker.getTenantBackendTarget(requester.login);
+        // After a control-plane restart the cache is empty while the tenant still runs: inspect it, never wake it.
+        const target = await docker.resolveRunningTenantBackendTarget(requester.login);
         if (!target) {
             return undefined;
         }

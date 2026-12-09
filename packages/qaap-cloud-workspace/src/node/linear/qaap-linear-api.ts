@@ -80,8 +80,14 @@ export interface QaapLinearSessionContext {
         readonly creator?: { readonly id: string; readonly guest: boolean; readonly app: boolean };
         /** Created through an integration (Intercom, Asks, an API app …) or by an external user. */
         readonly createdByIntegration: boolean;
-        /** Who changed the description after it was created (`undefined` actor: an integration or the system). */
+        /** Who changed the description after it was created (`undefined`: an integration, the system, or unknown). */
         readonly descriptionEditors: ReadonlyArray<string | undefined>;
+        /** Who renamed the issue after it was created (`undefined`: an integration, the system, or unknown). */
+        readonly titleEditors: ReadonlyArray<string | undefined>;
+        /** People who delegated the issue to the app user (`toDelegate`), proving they asked for the work themselves. */
+        readonly delegatedBy: ReadonlyArray<string>;
+        /** The history has more pages than were read: older edits are unknown, so the text is treated as edited. */
+        readonly historyTruncated: boolean;
     };
 }
 
@@ -181,7 +187,16 @@ export class QaapLinearApi {
                     creator?: { id?: string; guest?: boolean; app?: boolean } | null;
                     botActor?: { type?: string } | null;
                     externalUserCreator?: { id?: string } | null;
-                    history?: { nodes?: Array<{ actorId?: string | null; updatedDescription?: boolean | null }> };
+                    history?: {
+                        nodes?: Array<{
+                            actorId?: string | null;
+                            updatedDescription?: boolean | null;
+                            descriptionUpdatedBy?: Array<{ id?: string }> | null;
+                            toTitle?: string | null;
+                            toDelegate?: { id?: string } | null;
+                        }>;
+                        pageInfo?: { hasNextPage?: boolean };
+                    };
                 } | null;
             } | null;
         }
@@ -198,7 +213,10 @@ export class QaapLinearApi {
                     creator { id guest app }
                     botActor { type }
                     externalUserCreator { id }
-                    history(first: 100) { nodes { actorId updatedDescription } }
+                    history(first: 100) {
+                        nodes { actorId updatedDescription descriptionUpdatedBy { id } toTitle toDelegate { id } }
+                        pageInfo { hasNextPage }
+                    }
                 }
             }
         }`, { id: sessionId });
@@ -225,7 +243,15 @@ export class QaapLinearApi {
                     ...(issue.project?.id ? { projectId: issue.project.id } : {}),
                     ...(issue.creator?.id ? { creator: { id: issue.creator.id, guest: issue.creator.guest === true, app: issue.creator.app === true } } : {}),
                     createdByIntegration: !!issue.botActor || !!issue.externalUserCreator?.id,
-                    descriptionEditors: (issue.history?.nodes ?? []).filter(node => node.updatedDescription === true).map(node => node.actorId ?? undefined),
+                    descriptionEditors: (issue.history?.nodes ?? []).filter(node => node.updatedDescription === true).flatMap(node => {
+                        const editors = (node.descriptionUpdatedBy ?? []).map(user => user.id).filter((id): id is string => !!id);
+                        return editors.length ? editors : [node.actorId ?? undefined];
+                    }),
+                    titleEditors: (issue.history?.nodes ?? []).filter(node => typeof node.toTitle === 'string').map(node => node.actorId ?? undefined),
+                    delegatedBy: (issue.history?.nodes ?? [])
+                        .filter(node => !!node.toDelegate?.id && node.toDelegate.id === session.appUser?.id && !!node.actorId)
+                        .map(node => node.actorId!),
+                    historyTruncated: issue.history?.pageInfo?.hasNextPage === true,
                 },
             } : {}),
         };
@@ -279,8 +305,9 @@ export class QaapLinearApi {
         });
         const body = json as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string } | undefined;
         if (status !== 200 || !body?.access_token) {
-            // `invalid_grant`: the code or refresh token is spent or revoked — permanent.
-            throw new QaapLinearApiError(`Linear OAuth: ${body?.error ?? `HTTP ${status}`}`, status, status === 400 || status === 401);
+            // Only `invalid_grant` (the code or refresh token is spent or revoked) is permanent. `invalid_client` is our
+            // configuration (a wrong secret) and must not break every installation for good.
+            throw new QaapLinearApiError(`Linear OAuth: ${body?.error ?? `HTTP ${status}`}`, status, body?.error === 'invalid_grant');
         }
         return {
             accessToken: body.access_token,

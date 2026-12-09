@@ -114,15 +114,18 @@ describe('QaapExternalIntegrationStore', () => {
         expect(store.findOpenTaskBySubject('linear', 'linear:i-1', alice)?.handle).to.equal(task.handle);
         expect(store.findOpenTaskBySubject('linear', 'linear:i-1', bob)).to.equal(undefined);
         store.setConversation(task.handle, 'conv-1');
-        expect(store.recordPublished(task.handle, 'pr:1:m1', 4)).to.equal(true);
-        expect(store.recordPublished(task.handle, 'pr:1:m1', 4)).to.equal(false);
+        expect(store.reserveReply(task.handle, 'pr:1:m1', 4)).to.equal(true);
+        expect(store.reserveReply(task.handle, 'pr:1:m1', 4)).to.equal(false);
         const reread = store.getOpenTask(task.handle)!;
         expect(reread).to.include({ conversationId: 'conv-1', replies: 1, lastSeq: 4 });
         expect(reread.published).to.deep.equal(['pr:1:m1']);
+        store.releaseReply(task.handle, 'pr:1:m1');
+        expect(store.getOpenTask(task.handle)).to.include({ replies: 0 });
+        expect(store.reserveReply(task.handle, 'pr:1:m1', 4)).to.equal(true);
         for (let i = 1; i < QAAP_EXTERNAL_INTEGRATION_MAX_REPLIES_PER_HANDLE; i++) {
             store.countReply(task.handle);
         }
-        expect(store.recordPublished(task.handle, 'failed:m2', 5)).to.equal(false);
+        expect(store.reserveReply(task.handle, 'failed:m2', 5)).to.equal(false);
         expect(store.countReply(task.handle)).to.equal(false);
         expect(store.listOpenLogins()).to.deep.equal(['alice']);
         clock += QAAP_EXTERNAL_INTEGRATION_HANDLE_TTL_MS + 1;

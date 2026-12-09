@@ -217,8 +217,8 @@ export class QaapLinearIntegrationEndpoint implements BackendApplicationContribu
                 this.finish(res, 'installed');
                 return;
             }
-            // The user token only proved who they are: drop it.
-            void this.api.revoke(tokens.accessToken);
+            // The user token only proved who they are. It is not revoked: revoking it might end the admin's own app
+            // authorization in Linear (to be confirmed on a real workspace); it is never stored and expires in a day.
             if (!store.getInstallation('linear', viewer.organization.id)) {
                 this.finish(res, 'not-installed');
                 return;

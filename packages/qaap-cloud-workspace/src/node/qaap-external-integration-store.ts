@@ -489,10 +489,11 @@ export class QaapExternalIntegrationStore {
     }
 
     /**
-     * Records that `key` (outbox sequence `seq`) was posted, before the tenant is told to drop it. `false` when it had
-     * been posted already or the handle reached its reply cap (the caller then only acknowledges).
+     * Reserves one reply for `key` (outbox sequence `seq`) in a single transaction, before posting: `false` when it was
+     * posted already or the handle reached its reply cap. A post that then fails gives it back ({@link releaseReply}).
+     * Recorded before the tenant is told to drop the entry, so a lost acknowledgement never posts it twice.
      */
-    recordPublished(handle: string, key: string, seq: number): boolean {
+    reserveReply(handle: string, key: string, seq: number): boolean {
         return this.transaction(connection => {
             const row = connection.prepare('SELECT published, replies, last_seq FROM integration_open_tasks WHERE handle = ?').get(handle) as
                 Pick<OpenTaskRow, 'published' | 'replies' | 'last_seq'> | undefined;
@@ -506,6 +507,17 @@ export class QaapExternalIntegrationStore {
             connection.prepare('UPDATE integration_open_tasks SET published = ?, replies = replies + 1, last_seq = MAX(last_seq, ?), last_seen_at = ? WHERE handle = ?')
                 .run(JSON.stringify([...published, key].slice(-100)), seq, this.now(), handle);
             return true;
+        });
+    }
+
+    releaseReply(handle: string, key: string): void {
+        this.transaction(connection => {
+            const row = connection.prepare('SELECT published FROM integration_open_tasks WHERE handle = ?').get(handle) as Pick<OpenTaskRow, 'published'> | undefined;
+            if (!row) {
+                return;
+            }
+            connection.prepare('UPDATE integration_open_tasks SET published = ?, replies = MAX(replies - 1, 0) WHERE handle = ?')
+                .run(JSON.stringify(this.parseKeys(row.published).filter(candidate => candidate !== key)), handle);
         });
     }
 

@@ -466,6 +466,17 @@ export class QaapDockerOrchestrator {
         return entry.promise;
     }
 
+    /**
+     * The target of a tenant backend that is running right now (cached, or found by inspecting its container after a
+     * control-plane restart), never waking or resuming it: `undefined` when it is stopped, paused or missing.
+     */
+    async resolveRunningTenantBackendTarget(ownerLogin: string): Promise<QaapTenantBackendTarget | undefined> {
+        if (!this.isBackendPerTenantEnabled() || !ownerLogin.trim()) {
+            return undefined;
+        }
+        return this.getTenantBackendTarget(ownerLogin) ?? this.inspectRunningTenantBackendTarget(ownerLogin);
+    }
+
     getTenantBackendTarget(ownerLogin: string | undefined): QaapTenantBackendTarget | undefined {
         const tenant = ownerLogin?.trim().toLowerCase();
         return tenant ? this.tenantBackendTargets.get(tenant) : undefined;

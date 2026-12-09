@@ -30,6 +30,8 @@ import { cleanQaapLinearRequest, parseQaapLinearRepositoryHint, type QaapLinearA
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_SESSIONS_TRIED = 3;
+/** Conversation ids are UUIDs; anything else from a tenant is refused (it ends up in a branch name and a URL). */
+export const QAAP_CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function positiveInt(raw: string | undefined, fallback: number): number {
     const value = Number.parseInt(raw?.trim() ?? '', 10);
@@ -45,6 +47,8 @@ export namespace QaapLinearReplies {
     export const noCreator = 'Qaaq only takes tasks a person starts: delegate the issue to Qaaq or mention it yourself.';
     export const noIssue = 'Qaaq works on issues: mention it in an issue or delegate one to it.';
     export const stop = 'Stopping from Linear is not supported yet. Open the task in Qaaq to stop it.';
+    export const mentionYourself = 'Qaaq starts work only when you ask for it yourself: mention Qaaq in a comment with what to change.';
+    export const notConfirmed = 'Qaaq could not confirm the task started. If it did, it will report here; otherwise try again in a few minutes.';
     export const nothingToDo = 'Qaaq cannot read this issue\'s text as a request (it was written or edited by someone else). Mention Qaaq with what to change.';
     export const unreachable = 'Qaaq could not start the task right now. Try again in a few minutes.';
 
@@ -70,13 +74,15 @@ export namespace QaapLinearReplies {
 
     export function status(reply: QaapRelayedExternalTaskReply): QaapLinearActivityContent {
         switch (reply.kind) {
-            case 'pull-request':
+            case 'pull-request': {
+                const verb = reply.updated ? 'Updated' : 'Opened';
                 return {
                     type: 'response',
                     body: reply.needsAttention
-                        ? `Opened ${reply.url} as a draft: it needs attention before review.`
-                        : `Opened ${reply.url}.`,
+                        ? `${verb} ${reply.url} as a draft: it needs attention before review.`
+                        : `${verb} ${reply.url}.`,
                 };
+            }
             case 'no-changes': return { type: 'response', body: 'Finished without changing any file, so there is no pull request.' };
             case 'failed': return { type: 'error', body: 'Qaaq could not finish this task. Open it in Qaaq to see why.' };
             case 'blocked': return { type: 'elicitation', body: 'Qaaq is blocked and needs you. Open the task in Qaaq to see what it needs.' };
@@ -136,6 +142,8 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
     protected repositoryAccess: typeof fetchGithubRepositoryAccess = fetchGithubRepositoryAccess;
 
     protected readonly requesterHits = new Map<string, number[]>();
+    /** One delivery at a time per session: a `created` and a fast `prompted` must not open two handles. */
+    protected readonly sessionChains = new Map<string, Promise<string>>();
     protected readonly workspaceHits = new Map<string, number[]>();
 
     store(): QaapExternalIntegrationStore {
@@ -143,7 +151,22 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
     }
 
     /** Everything after the signature check; returns what happened, for logs and specs. */
-    async handle(event: QaapLinearWebhookEvent): Promise<string> {
+    handle(event: QaapLinearWebhookEvent): Promise<string> {
+        if (event.kind !== 'agent-session') {
+            return this.handleOne(event);
+        }
+        const previous = this.sessionChains.get(event.sessionId) ?? Promise.resolve('');
+        const next = previous.catch(() => '').then(() => this.handleOne(event));
+        this.sessionChains.set(event.sessionId, next);
+        void next.finally(() => {
+            if (this.sessionChains.get(event.sessionId) === next) {
+                this.sessionChains.delete(event.sessionId);
+            }
+        }).catch(() => undefined);
+        return next;
+    }
+
+    protected async handleOne(event: QaapLinearWebhookEvent): Promise<string> {
         if (event.kind === 'ignored') {
             return `ignored: ${event.reason}`;
         }
@@ -152,8 +175,7 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
             return 'ignored: another OAuth app';
         }
         if (event.kind === 'revoked') {
-            this.store().removeWorkspace('linear', event.organizationId);
-            return this.log(`workspace ${event.organizationId}`, 'app revoked: workspace forgotten');
+            return this.revoked(event.organizationId);
         }
         const label = `delivery ${event.deliveryId} (session ${event.sessionId}, ${event.action})`;
         if (!this.store().claimDelivery('linear', event.deliveryId)) {
@@ -194,6 +216,12 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
         }
         const requesterText = context.comment && context.comment.userId === context.creatorId ? context.comment.body : '';
         const request = cleanQaapLinearRequest(requesterText);
+        // An automation (a triage rule, a Loop) delegates on the assignee's behalf: the session's creator then never asked.
+        // Work starts only on the creator's own comment or their own delegation in the issue history.
+        if (!requesterText && !issue.delegatedBy.includes(context.creatorId!)) {
+            await this.reply(workspaceId, event.sessionId, undefined, { type: 'elicitation', body: QaapLinearReplies.mentionYourself });
+            return this.log(label, 'refused: the creator did not ask (no own comment or delegation)');
+        }
         if (!this.withinRateLimits(link.owner.login, workspaceId)) {
             return this.refuse(workspaceId, event.sessionId, label, 'rate-limited');
         }
@@ -203,9 +231,10 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
         }
         const trustedAuthor = !!issue.creator && !issue.creator.guest && !issue.creator.app && !issue.createdByIntegration;
         const requesterWrote = trustedAuthor && issue.creator!.id === context.creatorId;
-        const editedByOthers = issue.descriptionEditors.some(actor => actor !== context.creatorId);
-        const title = trustedAuthor ? issue.title : '';
-        const body = requesterWrote && !editedByOthers ? issue.description : '';
+        // A truncated history hides older edits: treat the text as edited by someone else.
+        const onlyRequester = (editors: ReadonlyArray<string | undefined>): boolean => !issue.historyTruncated && editors.every(actor => actor === context.creatorId);
+        const title = trustedAuthor && onlyRequester(issue.titleEditors) ? issue.title : '';
+        const body = requesterWrote && onlyRequester(issue.descriptionEditors) ? issue.description : '';
         if (!title.trim() && !body.trim() && !request) {
             await this.reply(workspaceId, event.sessionId, undefined, { type: 'elicitation', body: QaapLinearReplies.nothingToDo });
             return this.log(label, 'refused: no trusted text');
@@ -292,6 +321,9 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
         switch (result.status) {
             case 'started':
             case 'follow-up':
+                if (!QAAP_CONVERSATION_ID_PATTERN.test(result.conversationId)) {
+                    return this.log(label, 'refused: the backend answered with an invalid conversation id');
+                }
                 this.store().setConversation(task.handle, result.conversationId);
                 await this.tokens.withToken(task.workspaceId, token => this.api.addExternalUrl(token, sessionId, 'Open in Qaaq', this.config.conversationUrl(result.conversationId)))
                     .catch(error => console.warn(`[qaap-linear] could not link the session to the task: ${error instanceof Error ? error.message : String(error)}`));
@@ -304,12 +336,33 @@ export class QaapLinearTaskIntake implements QaapRelayedExternalTaskPublisher {
             case 'duplicate':
                 return this.log(label, 'duplicate in the backend');
             default:
-                if (event.trigger === 'mention') {
-                    this.store().closeTask(task.handle);
-                }
-                await this.reply(task.workspaceId, sessionId, undefined, { type: 'error', body: QaapLinearReplies.unreachable });
+                // The answer may be what got lost, not the task: keep the handle, so the first status the backend queues
+                // for it is still delivered (the relay adopts its conversation).
+                await this.reply(task.workspaceId, sessionId, undefined, { type: 'thought', body: QaapLinearReplies.notConfirmed });
                 return this.log(label, `unreachable (${result.detail})`);
         }
+    }
+
+    /**
+     * `OAuthApp revoked` is taken at its word only when the installation's own token stops working: a user revoking their
+     * own authorization must never uninstall the app for the whole workspace.
+     */
+    protected async revoked(workspaceId: string): Promise<string> {
+        if (!this.store().getInstallation('linear', workspaceId)) {
+            return this.log(`workspace ${workspaceId}`, 'revocation for an unknown workspace');
+        }
+        try {
+            const viewer = await this.tokens.withToken(workspaceId, token => this.api.viewer(token));
+            if (viewer) {
+                return this.log(`workspace ${workspaceId}`, 'revocation ignored: the installation token still works');
+            }
+        } catch (error) {
+            if (!(error instanceof QaapLinearApiError) || !error.authFailed) {
+                return this.log(`workspace ${workspaceId}`, 'revocation not confirmed: Linear unreachable, kept');
+            }
+        }
+        this.store().removeWorkspace('linear', workspaceId);
+        return this.log(`workspace ${workspaceId}`, 'app revoked: workspace forgotten');
     }
 
     /** The creator's link and live GitHub sessions, or why not (already answered in Linear). */

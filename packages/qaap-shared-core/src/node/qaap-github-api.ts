@@ -711,6 +711,27 @@ export async function fetchGithubPullRequestDetail(
     };
 }
 
+/** Where a pull request comes from, as `GET /repos/{owner}/{repo}/pulls/{number}` says (no files, checks or reviews). */
+export interface QaapGithubPullRequestHead {
+    readonly number: number;
+    readonly headRef: string;
+    /** The repository the head branch lives in (a fork has another id). */
+    readonly headRepositoryId?: number;
+    readonly baseRepositoryId?: number;
+}
+
+/** {@link QaapGithubPullRequestHead} of one pull request; throws {@link GithubApiError} (404 when it does not exist). */
+export async function fetchGithubPullRequestHead(accessToken: string, owner: string, repo: string, number: number): Promise<QaapGithubPullRequestHead> {
+    const pull = await githubGetJson<{ number?: number; head?: { ref?: string; repo?: { id?: number } | null }; base?: { repo?: { id?: number } | null } }>(
+        accessToken, `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${number}`);
+    return {
+        number: Number(pull?.number ?? 0),
+        headRef: String(pull?.head?.ref ?? ''),
+        ...(typeof pull?.head?.repo?.id === 'number' ? { headRepositoryId: pull.head.repo.id } : {}),
+        ...(typeof pull?.base?.repo?.id === 'number' ? { baseRepositoryId: pull.base.repo.id } : {}),
+    };
+}
+
 /** Pull requests of `GET /repos/{owner}/{repo}/pulls?head=…` as far as the branch lookup reads them. */
 export interface GithubPullRequestHeadCandidate {
     readonly number: number;
