@@ -30,6 +30,19 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
         }
     }
 
+    commitMessage = 'Add the login page\n\nWires the form to the auth API.\n';
+    createError: unknown = undefined;
+    existingPr: number | undefined = undefined;
+    directories = new Set<string>(['/repos/users/alice/octo/demo']);
+
+    async callUserPr(req: Request, res: Response): Promise<void> {
+        try {
+            await this.handleUserPushPullRequest(req, res);
+        } catch (error) {
+            this.sendError(res, error);
+        }
+    }
+
     async callPr(req: Request, res: Response): Promise<void> {
         try {
             await this.handlePr(req, res);
@@ -44,6 +57,9 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
         }
         if (args[0] === 'rev-parse' && args[1] === '--verify') {
             return `${this.sha}\n`;
+        }
+        if (args[0] === 'log') {
+            return this.commitMessage;
         }
         if (args[0] === 'symbolic-ref') {
             if (!this.originHead) {
@@ -72,6 +88,9 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
         input: { owner: string; repo: string; title: string; head: string; base: string; body: string; draft: boolean },
     ): ReturnType<QaapAgentGitEndpoint['createPullRequest']> {
         this.prs.push({ token, input });
+        if (this.createError) {
+            throw this.createError;
+        }
         return {
             number: 42,
             url: `https://github.com/${input.owner}/${input.repo}/pull/42`,
@@ -81,6 +100,14 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
             state: 'open',
             merged: false,
         };
+    }
+
+    protected override async findPullRequestNumber(): Promise<number | undefined> {
+        return this.existingPr;
+    }
+
+    protected override isDirectory(target: string): boolean {
+        return this.directories.has(target);
     }
 
     protected override env(): NodeJS.ProcessEnv {
@@ -285,5 +312,143 @@ describe('QaapAgentGitEndpoint', () => {
         expect(response.statusCode).to.equal(401);
         expect(String((response.body as { error?: string }).error)).to.match(/Sign in with GitHub/);
         expect(endpoint.pushed).to.have.length(0);
+    });
+
+    describe('user route (Push & create PR)', () => {
+        const root = '/repos/users/alice/octo/demo';
+
+        function userHarness(options: {
+            readonly login?: string | undefined;
+            readonly owned?: boolean;
+            readonly resolvedProject?: QaapHostedProject | undefined;
+            readonly conversationOwner?: string;
+        } = {}): { endpoint: TestableAgentGitEndpoint; linkedPrs: unknown[]; denied: string[] } {
+            const harness = 'resolvedProject' in options
+                ? createHarness({ resolvedProject: options.resolvedProject })
+                : createHarness();
+            const denied: string[] = [];
+            const login = 'login' in options ? options.login : 'alice';
+            const store = (harness.endpoint as unknown as { store: Record<string, unknown> }).store;
+            store.get = (id: string) => id === 'conv-1' ? { id, ownerLogin: options.conversationOwner ?? 'alice' } : undefined;
+            Object.assign(harness.endpoint, {
+                auth: {
+                    authenticate: () => login
+                        ? { kind: 'authenticated', userLogin: login, sessionId: 's1', session: { accessToken: 'gho_user_session_token', user: { login, provider: 'github' } } }
+                        : { kind: 'unauthorized' },
+                    resolveUserLogin: (ctx: { userLogin?: string }) => ctx.userLogin,
+                    assertWorkspacePathOwned: (_req: Request, res: Response, target: string) => {
+                        if (options.owned === false) {
+                            denied.push(target);
+                            res.status(403).json({ error: 'Forbidden' });
+                            return false;
+                        }
+                        return true;
+                    },
+                },
+            });
+            return { endpoint: harness.endpoint, linkedPrs: harness.linkedPrs, denied };
+        }
+
+        function userReq(body: unknown): Request {
+            return { body, header: () => undefined, headers: {} } as unknown as Request;
+        }
+
+        it('pushes the branch with the user\'s session token, opens a PR titled with the last commit and links it', async () => {
+            const { endpoint, linkedPrs } = userHarness();
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+            expect(response.statusCode).to.equal(200);
+            expect(endpoint.pushed).to.have.length(1);
+            expect(endpoint.pushed[0]).to.include({ token: 'gho_user_session_token', ref: 'refs/heads/feat/demo', force: false });
+            expect(endpoint.prs).to.have.length(1);
+            expect(endpoint.prs[0].input).to.deep.equal({
+                owner: 'octo',
+                repo: 'demo',
+                title: 'Add the login page',
+                head: 'feat/demo',
+                base: 'master',
+                body: 'Wires the form to the auth API.',
+                draft: false,
+            });
+            expect(response.body).to.deep.equal({
+                ok: true,
+                owner: 'octo',
+                repo: 'demo',
+                branch: 'feat/demo',
+                base: 'master',
+                number: 42,
+                url: 'https://github.com/octo/demo/pull/42',
+                title: 'Add the login page',
+            });
+            expect(JSON.stringify(response.body)).to.not.include('gho_');
+            expect(linkedPrs).to.deep.equal([{
+                owner: 'octo', repo: 'demo', number: 42, branch: 'feat/demo', title: 'Add the login page', state: 'open', draft: false,
+            }]);
+        });
+
+        it('refuses a root the user does not own, and an anonymous caller, without pushing', async () => {
+            const notOwned = userHarness({ owned: false });
+            const r1 = makeRes();
+            await notOwned.endpoint.callUserPr(userReq({ root }), r1.res);
+            expect(r1.statusCode).to.equal(403);
+            expect(notOwned.denied).to.deep.equal([root]);
+            expect(notOwned.endpoint.pushed).to.have.length(0);
+
+            const anonymous = userHarness({ login: undefined });
+            const r2 = makeRes();
+            await anonymous.endpoint.callUserPr(userReq({ root }), r2.res);
+            expect(r2.statusCode).to.equal(401);
+            expect(anonymous.endpoint.pushed).to.have.length(0);
+        });
+
+        it('refuses to link a conversation of another user', async () => {
+            const { endpoint } = userHarness({ conversationOwner: 'mallory' });
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+            expect(response.statusCode).to.equal(403);
+            expect(endpoint.pushed).to.have.length(0);
+        });
+
+        it('answers 422 with an actionable message for a project without a GitHub repository', async () => {
+            const { endpoint } = userHarness({ resolvedProject: undefined });
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root }), response.res);
+            expect(response.statusCode).to.equal(422);
+            expect(String((response.body as { error?: string }).error)).to.match(/not connected to a GitHub repository.*Publish it to GitHub/);
+            expect(endpoint.pushed).to.have.length(0);
+            expect(endpoint.prs).to.have.length(0);
+        });
+
+        it('answers 409 asking for a branch when the current branch is the default branch', async () => {
+            const { endpoint } = userHarness();
+            endpoint.defaultBranch = 'develop';
+            endpoint.branch = 'develop';
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root }), response.res);
+            expect(response.statusCode).to.equal(409);
+            expect(String((response.body as { error?: string }).error)).to.match(/default branch "develop".*Create Branch & Commit/);
+            expect(endpoint.pushed).to.have.length(0);
+        });
+
+        it('returns the branch\'s open pull request when GitHub says one already exists', async () => {
+            const { endpoint, linkedPrs } = userHarness();
+            endpoint.createError = Object.assign(new Error('A pull request already exists for octo:feat/demo.'), { status: 422 });
+            endpoint.existingPr = 7;
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+            expect(response.statusCode).to.equal(200);
+            expect(response.body).to.include({ number: 7, url: 'https://github.com/octo/demo/pull/7', existing: true });
+            expect(endpoint.pushed).to.have.length(1);
+            expect(linkedPrs).to.have.length(1);
+        });
+
+        it('rejects a missing or non-directory root with 400', async () => {
+            const { endpoint } = userHarness();
+            for (const body of [{}, { root: 'relative/path' }, { root: '/nope' }]) {
+                const response = makeRes();
+                await endpoint.callUserPr(userReq(body), response.res);
+                expect(response.statusCode, JSON.stringify(body)).to.equal(400);
+            }
+        });
     });
 });

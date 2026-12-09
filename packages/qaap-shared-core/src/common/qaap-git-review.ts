@@ -6,6 +6,38 @@
 /** HTTP base path for the git review endpoints. */
 export const QAAP_GIT_REVIEW_API_PATH = '/qaap/api/git-review';
 
+/**
+ * `POST`: the signed-in user pushes the current branch of a repository root they own (sealed backend push, the
+ * GitHub token never leaves the server) and opens a pull request into the default branch. Served by
+ * `QaapAgentGitEndpoint` (qaap-cloud-workspace), which shares the push and PR code with the agent `qaaq-git` CLI
+ * and can link the pull request to the conversation.
+ */
+export const QAAP_GIT_PUSH_PULL_REQUEST_API_PATH = `${QAAP_GIT_REVIEW_API_PATH}/push-pull-request`;
+
+/** Body of {@link QAAP_GIT_PUSH_PULL_REQUEST_API_PATH}. */
+export interface QaapGitPushPullRequestRequest {
+    /** Absolute repository root (the task's worktree when isolated). */
+    readonly root: string;
+    /** Conversation to record the pull request on (`linkedPullRequest`). */
+    readonly conversationId?: string;
+    /** Pull request body; defaults to the last commit's body. The title is always the last commit's subject. */
+    readonly body?: string;
+}
+
+/** Response of {@link QAAP_GIT_PUSH_PULL_REQUEST_API_PATH}. */
+export interface QaapGitPushPullRequestResponse {
+    readonly ok: true;
+    readonly owner: string;
+    readonly repo: string;
+    readonly branch: string;
+    readonly base: string;
+    readonly number: number;
+    readonly url: string;
+    readonly title: string;
+    /** `true` when the branch already had an open pull request (it was pushed, and that one is returned). */
+    readonly existing?: boolean;
+}
+
 /** A single file with working-tree changes. */
 export interface QaapGitChangedFile {
     /** Repository-relative POSIX path. */

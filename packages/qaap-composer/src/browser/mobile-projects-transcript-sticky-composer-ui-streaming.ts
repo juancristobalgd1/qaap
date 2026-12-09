@@ -4,6 +4,7 @@ import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-p
 import { nls } from '@theia/core/lib/common/nls';
 import { evaluateVerifyCommitReadiness, invalidateVerifyWorkspaceSnapshots } from '@theia/qaap-diff-review/lib/common/qaap-verify-commit-readiness';
 import { confirmVerifyCommitReadiness } from '@theia/qaap-diff-review/lib/browser/qaap-verify-commit-confirm';
+import { pushAndCreateQaapPullRequest } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
 import { ensureTranscriptDevPreview } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
 import { ConfirmDialog } from '@theia/core/lib/browser';
 import {
@@ -471,13 +472,6 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             result.baseCommit,
             ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv.taskBaselineCommit : undefined,
         );
-        if (action === 'commit-create-pr' && ctx.host.commands) {
-            try {
-                await ctx.host.commands.executeCommand('pr.pushAndCreate', { repoPath: cwd });
-            } catch {
-                await ctx.host.commands.executeCommand('pr.create', { repoPath: cwd });
-            }
-        }
         // `git add -A && git commit` leaves the tree clean — hide the Changes pill and the
         // commit buttons right away, then re-verify against the real working tree.
         invalidateVerifyWorkspaceSnapshots(ctx.host.verifyResults ?? []);
@@ -491,7 +485,9 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         // "Approve & Commit" and "Create Branch & Commit" stay on this machine: say so, and offer the push + PR
         // right there (a QA round looked for the commit on GitHub and reported it missing).
         const localOnly = (action === 'commit' || action === 'create-branch-commit') && !result.pushedTo;
-        const commands = ctx.host.commands;
+        // Pushing and opening the pull request needs the project's GitHub repository; a local project's toast has no action.
+        const canPushToGithub = !!project.github;
+        const createPr = action === 'commit-create-pr';
         MobileSnackbar.show(
             formatCommitFeedback(
                 nls.localize('qaap/mobileProjects/stickyComposerCommitDone', 'Changes committed'),
@@ -500,14 +496,13 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
                 result.pushedTo,
                 { localOnly },
             ),
-            localOnly && commands
+            localOnly && canPushToGithub
                 ? {
                     kind: 'success',
                     duration: 8000,
                     actionLabel: nls.localize('qaap/mobileProjects/stickyComposerPushCreatePr', 'Push & create PR'),
                     onAction: () => {
-                        void commands.executeCommand('pr.pushAndCreate', { repoPath: cwd })
-                            .catch(() => commands.executeCommand('pr.create', { repoPath: cwd }));
+                        void pushAndCreateQaapPullRequest(cwd, summary.id);
                     },
                 }
                 : { kind: 'success', duration: localOnly ? 5000 : 2400 },
@@ -519,6 +514,10 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             replaceMessageId: pendingGitActionId,
             baselineCommit: result.baseCommit,
         });
+        if (createPr) {
+            // The commit is done; the pull request reports its own progress and outcome (it never fails the commit).
+            await pushAndCreateQaapPullRequest(cwd, summary.id);
+        }
     } catch (error) {
         ctx.markPendingGitActionFailed(summary, action);
         void ctx.recordComposerGitActionInTranscript(summary, action, {
