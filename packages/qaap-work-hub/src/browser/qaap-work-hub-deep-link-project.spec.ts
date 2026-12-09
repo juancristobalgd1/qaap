@@ -43,7 +43,7 @@ describe('resolveWorkHubDeepLinkProject', () => {
     it('opens a local project conversation under its own ws: card, never the unrelated current card', () => {
         const project = resolveWorkHubDeepLinkProject([unrelatedCurrent, githubCard], summary(LOCAL_PROJECT), { projectCwd });
         expect(project?.id).to.equal(conversationCwdProjectId(LOCAL_PROJECT));
-        expect(project?.uri?.path.fsPath()).to.equal(LOCAL_PROJECT);
+        expect(project?.uri?.path.toString()).to.equal(LOCAL_PROJECT);
     });
 
     it('opens a local project under its catalog card when the browser has one (custom: entry)', () => {
