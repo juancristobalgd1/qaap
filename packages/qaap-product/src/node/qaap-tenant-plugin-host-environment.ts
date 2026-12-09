@@ -61,8 +61,9 @@ export class QaapTenantPluginHostEnvironment implements PluginHostEnvironmentVar
             this.applyGitFallbackConfig(env);
             return;
         }
-        const entries = (env.PATH ?? '').split(path.delimiter).filter(entry => entry !== '' && entry !== directory);
-        env.PATH = [directory, ...entries].join(path.delimiter);
+        // Only a Linux tenant container gets here (root backend): its PATH is POSIX whatever host runs the specs.
+        const entries = (env.PATH ?? '').split(path.posix.delimiter).filter(entry => entry !== '' && entry !== directory);
+        env.PATH = [directory, ...entries].join(path.posix.delimiter);
     }
 
     /** Same gating as the tenant spawn service: tenant-backend mode, running as root, never the desktop app. */
