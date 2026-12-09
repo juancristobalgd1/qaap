@@ -64,6 +64,11 @@ export function attachTranscriptScrollChromeExtracted(ctx: MobileProjectsTranscr
                 hasOlderMessages: () => Boolean(ctx.host.transcriptLastConv?.hasOlderMessages),
                 isLoading: () => ctx.olderMessagesLoadingConvId === ctx.host.transcriptLastConv?.id,
                 onLoadOlder: () => ctx.loadOlderTranscriptMessages(host),
+                // The loader records a failed page (Retry) and resolves: automatic loads must stop on it.
+                hasLoadError: () => {
+                    const id = ctx.host.transcriptLastConv?.id;
+                    return !!id && ctx.olderMessagesErrorByConvId.has(id);
+                },
             }),
             attachTranscriptRowDeferObserver(messageHost, {
                 renderMarkdown: (target, content, streaming) => {

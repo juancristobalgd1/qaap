@@ -277,5 +277,82 @@ describe('qaap-transcript-infinite-scroll', () => {
             expect(loads, 'stops once nothing older is left').to.equal(2);
             disposable.dispose();
         });
+
+        it('stops filling after a failed page (loader resolves with an error), then Retry resumes', async () => {
+            const { scroller, scrollTo } = fakeScroller({ scrollTop: 0, clientHeight: 600, scrollHeight: 400 });
+            let requests = 0;
+            let failing = true;
+            let loadError = false;
+            let loading = false;
+            let hasOlder = true;
+            // Like loadOlderTranscriptMessages: a failure is recorded (Retry shows) and the promise resolves.
+            const load = async (): Promise<void> => {
+                requests++;
+                loading = true;
+                loadError = false;
+                await wait(1);
+                loading = false;
+                if (failing) {
+                    loadError = true;
+                } else if (requests >= 3) {
+                    hasOlder = false;
+                }
+            };
+            const retry = document.createElement('button');
+            retry.className = TRANSCRIPT_INFINITE_SCROLL_BUTTON_CLASS;
+            scroller.append(retry);
+            retry.addEventListener('click', () => { void load(); });
+            const disposable = attachTranscriptInfiniteScroll(scroller, {
+                hasOlderMessages: () => hasOlder,
+                isLoading: () => loading,
+                hasLoadError: () => loadError,
+                onLoadOlder: load,
+                triggerTopPx: 300,
+                phaseRetryMs: 5,
+                failureBackoffMs: 500,
+            });
+            await wait(80);
+            expect(requests, 'one failed request, no tight loop').to.equal(1);
+
+            // An upward scroll inside the backoff does not refetch either.
+            scrollTo(10);
+            scrollTo(0);
+            expect(requests).to.equal(1);
+
+            failing = false;
+            retry.click();
+            await wait(60);
+            expect(loadError).to.equal(false);
+            expect(requests, 'Retry loads, then filling resumes until nothing older is left').to.equal(3);
+            disposable.dispose();
+        });
+
+        it('backs off exponentially when the callback rejects', async () => {
+            const { scroller, scrollTo } = fakeScroller({ scrollTop: 900 });
+            let requests = 0;
+            const disposable = attachTranscriptInfiniteScroll(scroller, {
+                hasOlderMessages: () => true,
+                isLoading: () => false,
+                onLoadOlder: async () => { requests++; throw new Error('network down'); },
+                triggerTopPx: 300,
+                failureBackoffMs: 40,
+            });
+            scrollTo(100);
+            await wait(5);
+            expect(requests).to.equal(1);
+            scrollTo(900);
+            scrollTo(50);
+            expect(requests, 'inside the first 40 ms backoff').to.equal(1);
+            await wait(50);
+            scrollTo(900);
+            scrollTo(40);
+            await wait(5);
+            expect(requests, 'a real upward scroll after the backoff tries again').to.equal(2);
+            scrollTo(900);
+            await wait(50);
+            scrollTo(30);
+            expect(requests, 'the second backoff is 80 ms').to.equal(2);
+            disposable.dispose();
+        });
     });
 });

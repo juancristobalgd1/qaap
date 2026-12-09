@@ -21,6 +21,9 @@ export const TRANSCRIPT_INFINITE_SCROLL_PHASE_RETRY_MS = 250;
  * prod after a new-tab open) must not leave the reader stuck at the top with nothing loading.
  */
 export const TRANSCRIPT_INFINITE_SCROLL_STUCK_PHASE_MS = 2000;
+/** First cooldown after a failed page; doubles with each consecutive failure up to the max. */
+export const TRANSCRIPT_INFINITE_SCROLL_FAILURE_BACKOFF_MS = 1500;
+export const TRANSCRIPT_INFINITE_SCROLL_FAILURE_BACKOFF_MAX_MS = 60_000;
 
 export interface TranscriptOlderLoaderState {
     readonly hasOlderMessages: boolean;
@@ -36,12 +39,19 @@ export interface TranscriptInfiniteScrollOptions {
     readonly isLoading: () => boolean;
     /** Triggers fetching and prepending the next older chunk of messages. */
     readonly onLoadOlder: () => Promise<void> | void;
+    /**
+     * Whether the last older-page fetch failed (the loader shows Retry). A loader that records its failure and
+     * resolves normally reports it here; a rejected {@link onLoadOlder} counts as a failure too.
+     */
+    readonly hasLoadError?: () => boolean;
     /** Distance from top (px) that triggers automatic upward loading. */
     readonly triggerTopPx?: number;
     /** See {@link TRANSCRIPT_INFINITE_SCROLL_PHASE_RETRY_MS}; overridable for specs. */
     readonly phaseRetryMs?: number;
     /** See {@link TRANSCRIPT_INFINITE_SCROLL_STUCK_PHASE_MS}; overridable for specs. */
     readonly stuckPhaseMs?: number;
+    /** See {@link TRANSCRIPT_INFINITE_SCROLL_FAILURE_BACKOFF_MS}; overridable for specs. */
+    readonly failureBackoffMs?: number;
 }
 
 /**
@@ -116,6 +126,9 @@ export function createTranscriptOlderMessagesLoaderElement(
  * dropped: it is re-checked until the phase settles (or goes ahead after {@link TRANSCRIPT_INFINITE_SCROLL_STUCK_PHASE_MS}
  * if it never does) while the reader stays in the top zone. Content that does not fill the viewport while older
  * messages exist loads them too, since there is nothing to scroll.
+ *
+ * After a failed page the automatic loads (viewport filling, the held-back retry) stop until the reader presses
+ * Retry; an upward scroll into the top zone may try again once an exponential backoff has passed.
  */
 export function attachTranscriptInfiniteScroll(
     scroller: HTMLElement,
@@ -124,6 +137,13 @@ export function attachTranscriptInfiniteScroll(
     const triggerTopPx = options.triggerTopPx ?? TRANSCRIPT_INFINITE_SCROLL_TRIGGER_PX;
     const phaseRetryMs = options.phaseRetryMs ?? TRANSCRIPT_INFINITE_SCROLL_PHASE_RETRY_MS;
     const stuckPhaseMs = options.stuckPhaseMs ?? TRANSCRIPT_INFINITE_SCROLL_STUCK_PHASE_MS;
+    const failureBackoffMs = options.failureBackoffMs ?? TRANSCRIPT_INFINITE_SCROLL_FAILURE_BACKOFF_MS;
+    const hasLoadError = (): boolean => options.hasLoadError?.() ?? false;
+    /** Consecutive failed pages (drives the backoff); reset by a page that loads. */
+    let consecutiveFailures = 0;
+    /** Automatic loads stay off after a failure until an explicit Retry or a page that loads. */
+    let autoLoadSuspended = false;
+    let retryWatchTimer: number | undefined;
     const view = scroller.ownerDocument.defaultView ?? window;
     let disposed = false;
     /** A load the reader asked for (or an underfilled viewport needs) waits on the positioning phase. */
@@ -162,16 +182,41 @@ export function attachTranscriptInfiniteScroll(
         phaseBlockedSince = 0;
     };
 
+    /** A page failed: back off, and stop the automatic loads until Retry. */
+    const recordFailure = (): void => {
+        consecutiveFailures++;
+        autoLoadSuspended = true;
+        cooldownUntil = Date.now() + Math.min(
+            failureBackoffMs * 2 ** (consecutiveFailures - 1),
+            TRANSCRIPT_INFINITE_SCROLL_FAILURE_BACKOFF_MAX_MS,
+        );
+        clearPhaseRetry();
+    };
+
+    const recordSuccess = (): void => {
+        consecutiveFailures = 0;
+        autoLoadSuspended = false;
+        scheduleUnderflowCheck();
+    };
+
     const startLoad = (): void => {
         clearPhaseRetry();
         inFlight = true;
+        let rejected = false;
         Promise.resolve(options.onLoadOlder())
             .catch(() => {
-                cooldownUntil = Date.now() + 1500;
+                rejected = true;
             })
             .finally(() => {
                 inFlight = false;
-                scheduleUnderflowCheck();
+                if (disposed) {
+                    return;
+                }
+                if (rejected || hasLoadError()) {
+                    recordFailure();
+                } else {
+                    recordSuccess();
+                }
             });
     };
 
@@ -179,8 +224,8 @@ export function attachTranscriptInfiniteScroll(
      * Loads now, or, when only the positioning phase is in the way, re-checks until it settles (or has been stuck for
      * {@link stuckPhaseMs}) as long as the reader is still in the top zone.
      */
-    const triggerLoad = (): void => {
-        if (!loaderIdle()) {
+    const triggerLoad = (automatic = false): void => {
+        if (!loaderIdle() || (automatic && (autoLoadSuspended || hasLoadError()))) {
             return;
         }
         const phase = positioningPhase();
@@ -208,7 +253,7 @@ export function attachTranscriptInfiniteScroll(
                     phaseBlockedSince = 0;
                     return;
                 }
-                triggerLoad();
+                triggerLoad(automatic);
             }, phaseRetryMs);
         }
     };
@@ -221,9 +266,41 @@ export function attachTranscriptInfiniteScroll(
         underflowTimer = view.setTimeout(() => {
             underflowTimer = undefined;
             if (!disposed && contentUnderflows()) {
-                triggerLoad();
+                triggerLoad(true);
             }
         }, 0);
+    };
+
+    /**
+     * The loader's Retry (or load) button runs the fetch itself: resume the automatic loads, and once that fetch
+     * settles either fill the viewport again or, if it failed too, back off.
+     */
+    const onLoaderButtonClick = (event: MouseEvent): void => {
+        const target = event.target as Element | null;
+        if (disposed || !target?.closest?.(`.${TRANSCRIPT_INFINITE_SCROLL_BUTTON_CLASS}`)) {
+            return;
+        }
+        autoLoadSuspended = false;
+        cooldownUntil = 0;
+        if (retryWatchTimer !== undefined) {
+            view.clearTimeout(retryWatchTimer);
+        }
+        const watch = (): void => {
+            retryWatchTimer = undefined;
+            if (disposed) {
+                return;
+            }
+            if (options.isLoading()) {
+                retryWatchTimer = view.setTimeout(watch, phaseRetryMs);
+                return;
+            }
+            if (hasLoadError()) {
+                recordFailure();
+            } else {
+                recordSuccess();
+            }
+        };
+        retryWatchTimer = view.setTimeout(watch, 0);
     };
 
     const syncSentinelObservation = (): void => {
@@ -288,6 +365,7 @@ export function attachTranscriptInfiniteScroll(
 
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('wheel', onWheel, { passive: true });
+    scroller.addEventListener('click', onLoaderButtonClick, true);
 
     if (typeof IntersectionObserver !== 'undefined') {
         intersectionObserver = new IntersectionObserver(entries => {
@@ -317,6 +395,11 @@ export function attachTranscriptInfiniteScroll(
     return Disposable.create(() => {
         disposed = true;
         clearPhaseRetry();
+        if (retryWatchTimer !== undefined) {
+            view.clearTimeout(retryWatchTimer);
+            retryWatchTimer = undefined;
+        }
+        scroller.removeEventListener('click', onLoaderButtonClick, true);
         if (underflowTimer !== undefined) {
             view.clearTimeout(underflowTimer);
             underflowTimer = undefined;
