@@ -371,6 +371,15 @@
     /** Shared read of `/qaap/api/auth/config` for this page load; see fetchAuthConfigOnce. */
     var authConfigMemo = null;
     var AUTH_SESSION_TIMEOUT_MS = 6000;
+    /**
+     * Per-attempt timeouts of a session check that should find a session (right after the GitHub
+     * callback, or with one stored in this browser). On a slow link the session request competes
+     * with the multi-megabyte app download that starts beside it, so a single 6 s attempt can time
+     * out on a valid session; that used to read as "signed out", clear the stored sign-in and show
+     * the sign-in screen again (QA round 3, Dec 9 2026). Only timeouts are retried: an answer, even
+     * a refusal, is final.
+     */
+    var EXPECTED_SESSION_TIMEOUTS_MS = [AUTH_SESSION_TIMEOUT_MS, 15000, 30000];
 
     function storagePrefix() {
         var pathname = window.location.pathname || '/';
@@ -531,12 +540,59 @@
         }
     })();
     var BUNDLE_LOAD_WATCHDOG_MS = isSshRemoteWindow ? 300000 : 30000;
-    var bundleLoadWatchdog = window.setTimeout(function () {
-        if (!window.__qaapBundleLoaded) {
+    // A download that is still finishing app chunks is slow, not broken: while new chunks keep
+    // arriving the watchdog re-checks every BUNDLE_LOAD_RECHECK_MS, up to BUNDLE_LOAD_CAP_MS in
+    // total. Without this a slow link (≈6 MB compressed module graph) hit the error screen at a
+    // fixed 30 s mid-download, and Retry restarted the same download (QA round 3, Dec 9 2026).
+    var BUNDLE_LOAD_RECHECK_MS = 15000;
+    var BUNDLE_LOAD_CAP_MS = Math.max(BUNDLE_LOAD_WATCHDOG_MS, 180000);
+    var bundleLoadWaitedMs = 0;
+    /** Same-origin script/style resources finished so far, or -1 when the browser cannot tell. */
+    function countLoadedAppResources() {
+        try {
+            if (!window.performance || typeof window.performance.getEntriesByType !== 'function') {
+                return -1;
+            }
+            var origin = window.location.origin;
+            return window.performance.getEntriesByType('resource').filter(function (entry) {
+                return entry && typeof entry.name === 'string' && entry.name.indexOf(origin) === 0
+                    && /\.(js|css)(\?|#|$)/.test(entry.name);
+            }).length;
+        } catch (e) {
+            return -1;
+        }
+    }
+    var bundleLoadResourceCount = -1;
+    var bundleLoadWatchdog;
+    /**
+     * Starts the watchdog when loadBundle() requests the app, not at page start: a signed-in load
+     * first confirms the session, which on a slow link may take up to ~51 s of retries
+     * (EXPECTED_SESSION_TIMEOUTS_MS) before the bundle is even requested.
+     */
+    function startBundleLoadWatchdog() {
+        window.clearTimeout(bundleLoadWatchdog);
+        bundleLoadWaitedMs = 0;
+        bundleLoadResourceCount = countLoadedAppResources();
+        armBundleLoadWatchdog(BUNDLE_LOAD_WATCHDOG_MS);
+    }
+    function armBundleLoadWatchdog(delayMs) {
+        bundleLoadWatchdog = window.setTimeout(function () {
+            if (window.__qaapBundleLoaded) {
+                return;
+            }
+            bundleLoadWaitedMs += delayMs;
+            var loaded = countLoadedAppResources();
+            var progressing = loaded >= 0 && loaded > bundleLoadResourceCount;
+            bundleLoadResourceCount = loaded;
+            if (progressing && bundleLoadWaitedMs < BUNDLE_LOAD_CAP_MS) {
+                console.info('[Qaap] bundle.js still downloading (' + loaded + ' files so far) — slow connection, waiting');
+                armBundleLoadWatchdog(Math.min(BUNDLE_LOAD_RECHECK_MS, BUNDLE_LOAD_CAP_MS - bundleLoadWaitedMs));
+                return;
+            }
             console.warn('[Qaap] bundle.js slow or failed — check network / console');
             showStartupError('bundle');
-        }
-    }, BUNDLE_LOAD_WATCHDOG_MS);
+        }, delayMs);
+    }
 
     // Startup watchdog: bundle loaded but Theia DI/startup never completed.
     // Arms after bundle.js executes; fires if the splash is still visible 30s later.
@@ -1497,6 +1553,7 @@
         activateBundleStylesheet(mobileEntryActive);
         attachBootStylesheets();
         window.__qaapBundleLoading = true;
+        startBundleLoadWatchdog();
         var script = document.createElement('script');
         // The frontend builds as ES modules (esbuild code-splitting); the
         // browser resolves and parallel-loads the shared chunks itself.
@@ -1880,14 +1937,32 @@
     }
 
     /** Resolves with the parsed session JSON; rejects on network/HTTP failure. */
-    function fetchSessionProbe() {
-        return fetchWithTimeout('/qaap/api/auth/session', { credentials: 'include' }, AUTH_SESSION_TIMEOUT_MS)
+    function fetchSessionProbe(timeoutMs) {
+        // High priority: on a slow link this tiny request must not queue behind the app bundle.
+        return fetchWithTimeout('/qaap/api/auth/session', { credentials: 'include', priority: 'high' }, timeoutMs || AUTH_SESSION_TIMEOUT_MS)
             .then(function (response) {
                 if (!response.ok) {
                     throw new Error('session');
                 }
                 return response.json();
             });
+    }
+
+    /**
+     * Session check for a page that expects to be signed in: a timed-out attempt is retried with a
+     * longer timeout (EXPECTED_SESSION_TIMEOUTS_MS) before the caller treats the session as missing.
+     */
+    function fetchExpectedSession() {
+        var attempt = function (index) {
+            return fetchSessionProbe(EXPECTED_SESSION_TIMEOUTS_MS[index]).catch(function (err) {
+                if (err && err.message === 'timeout' && index + 1 < EXPECTED_SESSION_TIMEOUTS_MS.length) {
+                    console.warn('[Qaap] session check timed out; retrying with a longer timeout (slow connection?)');
+                    return attempt(index + 1);
+                }
+                throw err;
+            });
+        };
+        return attempt(0);
     }
 
     /**
@@ -1904,13 +1979,7 @@
             } catch (e) { /* ignore */ }
         }
         if (window.location.search.indexOf('qaap_oauth=github') !== -1) {
-            fetchWithTimeout('/qaap/api/auth/session', { credentials: 'include' }, AUTH_SESSION_TIMEOUT_MS)
-                .then(function (response) {
-                    if (!response.ok) {
-                        throw new Error('session');
-                    }
-                    return response.json();
-                })
+            fetchExpectedSession()
                 .then(function (data) {
                     stripOAuthQueryParams();
                     noteServerMobileEntry(data);
@@ -2047,13 +2116,7 @@
     }
 
     function verifyStoredSessionThenLoad() {
-        fetchWithTimeout('/qaap/api/auth/session', { credentials: 'include' }, AUTH_SESSION_TIMEOUT_MS)
-            .then(function (response) {
-                if (!response.ok) {
-                    throw new Error('session');
-                }
-                return response.json();
-            })
+        fetchExpectedSession()
             .then(function (data) {
                 noteServerMobileEntry(data);
                 if (data && data.signedIn && data.user && data.user.provider) {

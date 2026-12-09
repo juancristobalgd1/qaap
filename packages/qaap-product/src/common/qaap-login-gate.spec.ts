@@ -81,6 +81,53 @@ describe('Qaap login gate', () => {
             expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
         });
 
+        it('keeps waiting while app chunks are still arriving on a slow link, and reports once they stop', async () => {
+            const loaded: { name: string }[] = [];
+            const run = start(
+                pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,
+                'http://localhost:3000/',
+                {
+                    beforeRun: window => {
+                        bundleClock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] });
+                        window.performance.getEntriesByType = ((type: string) => type === 'resource' ? loaded.slice() : []) as Performance['getEntriesByType'];
+                    },
+                },
+            );
+            await run.bundleAppended;
+            loaded.push({ name: 'http://localhost:3000/bundle.js?qaap-build=x' }, { name: 'http://localhost:3000/chunk-A.js' });
+            bundleClock!.tick(31_000);
+            expect(run.document.getElementById('qaap-startup-error'), 'still downloading at 30 s').to.equal(null);
+            loaded.push({ name: 'http://localhost:3000/chunk-B.css' });
+            bundleClock!.tick(15_000);
+            expect(run.document.getElementById('qaap-startup-error'), 'still downloading at 45 s').to.equal(null);
+            // Nothing new for a whole re-check: the download stalled.
+            bundleClock!.tick(15_000);
+            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
+        });
+
+        it('gives up on a download that keeps trickling after the 180 s cap', async () => {
+            const loaded: { name: string }[] = [];
+            const run = start(
+                pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,
+                'http://localhost:3000/',
+                {
+                    beforeRun: window => {
+                        bundleClock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] });
+                        window.performance.getEntriesByType = ((type: string) => type === 'resource' ? loaded.slice() : []) as Performance['getEntriesByType'];
+                    },
+                },
+            );
+            await run.bundleAppended;
+            for (let elapsed = 0; elapsed < 175_000; elapsed += 5_000) {
+                loaded.push({ name: `http://localhost:3000/chunk-${elapsed}.js` });
+                bundleClock!.tick(5_000);
+            }
+            expect(run.document.getElementById('qaap-startup-error'), 'still waiting just before the cap').to.equal(null);
+            loaded.push({ name: 'http://localhost:3000/chunk-last.js' });
+            bundleClock!.tick(5_000);
+            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
+        });
+
         it('gives a window opened on an SSH server (localPort) minutes, since its bundle comes through the tunnel', async () => {
             const run = startWithClock('http://localhost:51473/?port=51473&localPort=51318');
             await run.bundleAppended;
@@ -194,6 +241,102 @@ describe('Qaap login gate', () => {
             // The callback trusts the session endpoint only; it never asks for the auth config.
             // The confirmed session then starts the Work Hub data reads with the bundle.
             expect(run.requests).to.deep.equal([SESSION, PROJECT_SESSIONS, USER_SETTINGS]);
+        });
+
+        it('retries a callback session check that timed out on a slow link instead of showing sign-in again', async () => {
+            let clock: InstalledClock | undefined;
+            const run = start(
+                (pathname, call) => pathname === SESSION
+                    ? (call === 0 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
+                    : undefined,
+                'http://localhost:3000/?qaap_oauth=github',
+                { beforeRun: window => { clock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] }); } },
+            );
+            try {
+                await run.waitFor(() => run.requests.includes(SESSION), 'first session check');
+                clock!.tick(6_001);
+                await run.bundleAppended;
+                expect(run.requests.filter(request => request === SESSION)).to.have.length(2);
+                expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+                expect(run.window.localStorage.getItem('theia:/:qaap.auth.signedIn')).to.equal('true');
+            } finally {
+                clock?.uninstall();
+            }
+        });
+
+        it('does not report a bundle failure while a slow callback session is still being retried (mobile)', async () => {
+            let clock: InstalledClock | undefined;
+            const run = start(
+                (pathname, call) => pathname === SESSION
+                    ? (call < 2 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
+                    : undefined,
+                'http://localhost:3000/?qaap_oauth=github',
+                {
+                    beforeRun: window => {
+                        stubMobileViewport(window);
+                        clock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] });
+                    },
+                },
+            );
+            try {
+                await run.waitFor(() => run.requests.includes(SESSION), 'first session check');
+                clock!.tick(6_001);
+                await run.waitFor(() => run.requests.filter(request => request === SESSION).length === 2, 'second session check');
+                // 21 s in, past the 15 s second attempt; the third answers.
+                clock!.tick(15_001);
+                await run.bundleAppended;
+                // 35 s after page start, the bundle has been downloading for a few seconds only.
+                clock!.tick(14_000);
+                expect(run.document.getElementById('qaap-startup-error')).to.equal(null);
+                expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+            } finally {
+                clock?.uninstall();
+            }
+        });
+
+        it('shows sign-in only after every longer session attempt timed out', async () => {
+            let clock: InstalledClock | undefined;
+            const run = start(
+                pathname => pathname === SESSION ? new Promise<undefined>(() => undefined) : undefined,
+                'http://localhost:3000/?qaap_oauth=github',
+                { beforeRun: window => { clock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] }); } },
+            );
+            try {
+                await run.waitFor(() => run.requests.includes(SESSION), 'first session check');
+                clock!.tick(6_001);
+                await run.waitFor(() => run.requests.filter(request => request === SESSION).length === 2, 'second session check');
+                clock!.tick(15_001);
+                await run.waitFor(() => run.requests.filter(request => request === SESSION).length === 3, 'third session check');
+                expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+                clock!.tick(30_001);
+                await run.waitFor(() => run.document.getElementById('qaap-login-host') !== null, 'sign-in gate');
+            } finally {
+                clock?.uninstall();
+            }
+        });
+
+        it('keeps a stored sign-in when its first session check times out on a slow link', async () => {
+            let clock: InstalledClock | undefined;
+            const run = start(
+                (pathname, call) => pathname === SESSION
+                    ? (call === 0 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
+                    : undefined,
+                'http://localhost:3000/#/workspace/demo',
+                {
+                    localStorage: { 'theia:/:qaap.auth.signedIn': 'true', 'theia:/:qaap.auth.user': JSON.stringify(SIGNED_IN_USER) },
+                    beforeRun: window => { clock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] }); },
+                },
+            );
+            try {
+                await run.waitFor(() => run.requests.includes(SESSION), 'first session check');
+                clock!.tick(6_001);
+                await run.bundleAppended;
+                expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+                expect(run.window.localStorage.getItem('theia:/:qaap.auth.signedIn')).to.equal('true');
+                expect(run.requests).to.not.include(CONFIG);
+            } finally {
+                clock?.uninstall();
+            }
         });
 
         it('falls back to the sign-in gate when the callback session cannot be confirmed', async () => {
