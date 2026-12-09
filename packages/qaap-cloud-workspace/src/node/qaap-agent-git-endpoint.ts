@@ -16,7 +16,13 @@ import {
     QAAP_GIT_PUSH_PULL_REQUEST_API_PATH,
     type QaapGitPushPullRequestResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
-import { createGithubPullRequest, fetchGithubPullRequestNumberForBranch, fetchGithubRepository } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
+import {
+    createGithubPullRequest,
+    fetchGithubPullRequestsForHead,
+    fetchGithubRepository,
+    pickGithubOpenPullRequestNumber,
+    type GithubPullRequestHeadCandidate,
+} from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapGithubOwnerTokenCache } from '@theia/qaap-shared-core/lib/node/qaap-github-owner-token-cache';
 import { QaapGithubSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
@@ -54,11 +60,30 @@ export interface QaapAgentGitCaller extends QaapGitPushCaller {
     readonly taskId: string;
 }
 
-/** Why a push was refused, so the user route can answer with its own status and message. */
-type QaapAgentGitErrorReason = 'no-github-project' | 'protected-branch';
+/**
+ * Why a push or pull request was refused, so the user route answers with its own localized message (the agent CLI
+ * keeps the English one it was thrown with).
+ */
+type QaapAgentGitErrorReason =
+    | 'no-github-project'
+    | 'protected-branch'
+    | 'not-configured'
+    | 'github-sign-in'
+    | 'no-commit'
+    | 'no-default-branch'
+    | 'github-session-expired'
+    | 'github-refused'
+    | 'github-failed';
 
 class QaapAgentGitError extends Error {
-    constructor(readonly status: number, message: string, readonly reason?: QaapAgentGitErrorReason, readonly branch?: string) {
+    constructor(
+        readonly status: number,
+        message: string,
+        readonly reason?: QaapAgentGitErrorReason,
+        readonly branch?: string,
+        /** What GitHub answered, for a `github-refused` / `github-failed` error. */
+        readonly detail?: string,
+    ) {
         super(message);
     }
 }
@@ -217,17 +242,23 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
      */
     protected authenticateUser(req: Request, res: Response): QaapGitPushCaller | undefined {
         if (!this.auth) {
-            throw new QaapAgentGitError(503, 'Signed-in git actions are not configured on this server.');
+            throw new QaapAgentGitError(503, nls.localize('theia/qaap/gitPushPr/notConfigured',
+                'Pushing and creating pull requests is not available on this server.'), 'not-configured');
         }
         const ctx = this.auth.authenticate(req);
         const login = this.auth.resolveUserLogin(ctx);
         if (!login) {
-            throw new QaapAgentGitError(401, nls.localize('qaap/gitPullRequest/signIn', 'Sign in to Qaap to push branches and open pull requests.'));
+            throw new QaapAgentGitError(401, nls.localize('theia/qaap/gitPushPr/signIn', 'Sign in to Qaap to push branches and open pull requests.'));
         }
         const raw = typeof req.body?.root === 'string' ? req.body.root.trim() : '';
         const root = raw && path.isAbsolute(raw) ? path.resolve(raw) : '';
-        if (!root || !this.isDirectory(root)) {
-            throw new QaapAgentGitError(400, 'Missing or invalid "root" in request body.');
+        if (!root) {
+            throw new QaapAgentGitError(400, nls.localize('theia/qaap/gitPushPr/noProject',
+                'No project folder was given for the pull request. Open the project and try again.'));
+        }
+        if (!this.isDirectory(root)) {
+            throw new QaapAgentGitError(410, nls.localize('theia/qaap/gitPushPr/projectGone',
+                'The project folder of this conversation no longer exists (its worktree may have been removed), so there is nothing to push.'));
         }
         if (!this.auth.assertWorkspacePathOwned(req, res, root, 'git_review')) {
             return undefined;
@@ -237,7 +268,8 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
         if (rawConversationId) {
             const conversation = this.store.get(rawConversationId, { compact: true });
             if (conversation?.ownerLogin && conversation.ownerLogin.toLowerCase() !== login.toLowerCase()) {
-                throw new QaapAgentGitError(403, 'This conversation belongs to another user.');
+                throw new QaapAgentGitError(403, nls.localize('theia/qaap/gitPushPr/conversationNotYours',
+                    'This conversation belongs to another account, so its pull request cannot be created from here.'));
             }
             conversationId = conversation ? rawConversationId : undefined;
         }
@@ -247,31 +279,59 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
         return { ownerLogin: login, cwd: root, conversationId, githubToken };
     }
 
-    /** User-facing status and message for a refused user push (the agent CLI keeps the raw ones). */
-    protected toUserPushError(error: unknown): unknown {
+    /**
+     * User-facing status and localized message for any failure of the user route; the agent CLI keeps the raw English
+     * ones. An error thrown here already carries its localized message (no reason, or one handled below).
+     */
+    protected toUserPushError(error: unknown): QaapAgentGitError {
         if (!(error instanceof QaapAgentGitError)) {
-            return error;
+            return new QaapAgentGitError(500, nls.localize('theia/qaap/gitPushPr/failed', 'Could not push and create the pull request: {0}',
+                error instanceof Error && error.message ? error.message : String(error)));
         }
-        if (error.reason === 'no-github-project') {
-            return new QaapAgentGitError(422, nls.localize(
-                'qaap/gitPullRequest/noGithubRepository',
-                'This project is not connected to a GitHub repository (it is a local project or was not cloned from GitHub), so there is nowhere to push. Publish it to GitHub first, then create the pull request.',
-            ), error.reason);
+        switch (error.reason) {
+            case 'no-github-project':
+                return new QaapAgentGitError(422, nls.localize(
+                    'theia/qaap/gitPushPr/noGithubRepository',
+                    'This project is not connected to a GitHub repository (it is a local project or was not cloned from GitHub), so there is nowhere to push. Publish it to GitHub first, then create the pull request.',
+                ), error.reason);
+            case 'protected-branch': {
+                const message = !error.branch || error.branch === 'HEAD'
+                    ? nls.localize(
+                        'theia/qaap/gitPushPr/detachedHead',
+                        'No branch is checked out (detached HEAD). Use "Create Branch & Commit" to put these changes on a branch, then push and create the pull request.',
+                    )
+                    : nls.localize(
+                        'theia/qaap/gitPushPr/defaultBranch',
+                        'You are on the default branch "{0}", and a pull request needs its own branch. Use "Create Branch & Commit" to move these changes to a new branch, then push and create the pull request.',
+                        error.branch,
+                    );
+                return new QaapAgentGitError(409, message, error.reason, error.branch);
+            }
+            case 'not-configured':
+                return new QaapAgentGitError(503, nls.localize('theia/qaap/gitPushPr/notConfigured',
+                    'Pushing and creating pull requests is not available on this server.'), error.reason);
+            case 'github-sign-in':
+                return new QaapAgentGitError(401, nls.localize('theia/qaap/gitPushPr/githubSignIn',
+                    'Sign in with GitHub in Qaap to push branches and open pull requests.'), error.reason);
+            case 'github-session-expired':
+                return new QaapAgentGitError(401, nls.localize('theia/qaap/gitPushPr/githubSessionExpired',
+                    'Your GitHub session expired or was rejected. Sign in with GitHub in Qaap again, then retry.'), error.reason);
+            case 'no-commit':
+                return new QaapAgentGitError(400, nls.localize('theia/qaap/gitPushPr/noCommit',
+                    'Could not read the current branch or commit. Commit your changes on a branch first.'), error.reason);
+            case 'no-default-branch':
+                return new QaapAgentGitError(400, nls.localize('theia/qaap/gitPushPr/noDefaultBranch',
+                    'Could not tell which branch the pull request should go into: the repository\'s default branch is unknown.'), error.reason);
+            case 'github-refused':
+                return new QaapAgentGitError(error.status, nls.localize('theia/qaap/gitPushPr/githubRefused',
+                    'GitHub refused the request: {0}', error.detail ?? ''), error.reason);
+            case 'github-failed':
+                return new QaapAgentGitError(error.status, nls.localize('theia/qaap/gitPushPr/githubFailed',
+                    'GitHub could not complete the push or pull request: {0}', error.detail ?? ''), error.reason);
+            default:
+                // Thrown by this route with a localized message already.
+                return error;
         }
-        if (error.reason === 'protected-branch') {
-            const message = !error.branch || error.branch === 'HEAD'
-                ? nls.localize(
-                    'qaap/gitPullRequest/detachedHead',
-                    'No branch is checked out (detached HEAD). Use "Create Branch & Commit" to put these changes on a branch, then push and create the pull request.',
-                )
-                : nls.localize(
-                    'qaap/gitPullRequest/defaultBranch',
-                    'You are on the default branch "{0}", and a pull request needs its own branch. Use "Create Branch & Commit" to move these changes to a new branch, then push and create the pull request.',
-                    error.branch,
-                );
-            return new QaapAgentGitError(409, message, error.reason, error.branch);
-        }
-        return error;
     }
 
     /**
@@ -287,7 +347,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
         const { token, project, branch, sha, url, defaultBranch } = prepared;
         const base = input.base ?? defaultBranch ?? await this.resolveLocalDefaultBranch(caller.cwd, branch);
         if (!base) {
-            throw new QaapAgentGitError(400, 'Could not determine the repository default branch. Pass --base <branch>.');
+            throw new QaapAgentGitError(400, 'Could not determine the repository default branch. Pass --base <branch>.', 'no-default-branch');
         }
         if (base.toLowerCase() === branch.toLowerCase()) {
             throw new QaapAgentGitError(400, `Cannot open a pull request from "${branch}" into itself.`, 'protected-branch', branch);
@@ -308,8 +368,9 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             });
             opened = { base, number: pr.number, url: pr.url, draft: pr.draft, existing: false };
         } catch (error) {
+            // Only an OPEN pull request of this head is reused; a closed or merged one leaves the creation error.
             const existing = options.reuseOpenPullRequest && (error as { status?: number })?.status === 422
-                ? await this.findPullRequestNumber(token, project.owner, project.repo, branch).catch(() => undefined)
+                ? await this.findOpenPullRequestNumber(token, project.owner, project.repo, branch).catch(() => undefined)
                 : undefined;
             if (existing === undefined) {
                 throw this.mapGithubError(caller.ownerLogin, error, 'Failed to create GitHub pull request');
@@ -372,11 +433,11 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
 
     protected async preparePush(caller: QaapGitPushCaller): Promise<QaapPreparedPush> {
         if (!this.hostedPush || !this.projectResolver) {
-            throw new QaapAgentGitError(503, 'Sealed GitHub push is not configured on this server.');
+            throw new QaapAgentGitError(503, 'Sealed GitHub push is not configured on this server.', 'not-configured');
         }
         const token = caller.githubToken ?? this.resolveOwnerToken(caller.ownerLogin);
         if (!token) {
-            throw new QaapAgentGitError(401, 'GitHub sign-in required. Sign in with GitHub in Qaap to push branches or open pull requests.');
+            throw new QaapAgentGitError(401, 'GitHub sign-in required. Sign in with GitHub in Qaap to push branches or open pull requests.', 'github-sign-in');
         }
         const git: QaapHostedProjectGit = (cwd, args) => this.runReadOnlyGit(cwd, args);
         const project = await this.projectResolver.resolve(caller.ownerLogin, caller.cwd, git);
@@ -389,7 +450,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             branch = (await this.runReadOnlyGit(caller.cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
             sha = (await this.runReadOnlyGit(caller.cwd, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
         } catch {
-            throw new QaapAgentGitError(400, 'Could not read current git branch or commit. Make a commit on a feature branch first.');
+            throw new QaapAgentGitError(400, 'Could not read current git branch or commit. Make a commit on a feature branch first.', 'no-commit');
         }
         if (isProtectedDefaultBranch(branch)) {
             throw new QaapAgentGitError(400, `Direct push to "${branch}" is refused. Create and switch to a feature branch first.`, 'protected-branch', branch);
@@ -484,9 +545,13 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
         return createGithubPullRequest(token, input);
     }
 
-    /** Number of the pull request whose head is `branch` (an open one first). */
-    protected findPullRequestNumber(token: string, owner: string, repo: string, branch: string): Promise<number | undefined> {
-        return fetchGithubPullRequestNumberForBranch(token, owner, repo, branch);
+    /** Number of the OPEN pull request whose head is `branch`, if any; closed and merged ones do not count. */
+    protected async findOpenPullRequestNumber(token: string, owner: string, repo: string, branch: string): Promise<number | undefined> {
+        return pickGithubOpenPullRequestNumber(await this.fetchPullRequestsForHead(token, owner, repo, branch));
+    }
+
+    protected fetchPullRequestsForHead(token: string, owner: string, repo: string, branch: string): Promise<GithubPullRequestHeadCandidate[]> {
+        return fetchGithubPullRequestsForHead(token, owner, repo, branch, 'open');
     }
 
     /** Subject and body of the HEAD commit (the user route's pull request title and default body). */
@@ -528,12 +593,12 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
         const message = error instanceof Error ? error.message : fallback;
         if (status === 401 || /authentication failed|bad credentials|401/i.test(message)) {
             this.ownerTokens?.forget(ownerLogin);
-            return new QaapAgentGitError(401, 'GitHub session expired or rejected. Sign in with GitHub in Qaap and retry.');
+            return new QaapAgentGitError(401, 'GitHub session expired or rejected. Sign in with GitHub in Qaap and retry.', 'github-session-expired');
         }
         if (status === 422 || status === 403 || status === 404) {
-            return new QaapAgentGitError(status, message);
+            return new QaapAgentGitError(status, message, 'github-refused', undefined, message);
         }
-        return new QaapAgentGitError(502, message || fallback);
+        return new QaapAgentGitError(502, message || fallback, 'github-failed', undefined, message || fallback);
     }
 
     protected sendError(res: Response, error: unknown): void {

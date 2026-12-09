@@ -24,6 +24,7 @@ import {
     fetchGithubPullRequests,
     mergeGithubPullRequest,
     pickGithubPullRequestNumberForBranch,
+    pickGithubOpenPullRequestNumber,
     fetchGithubRepositoryRequest,
     resolveGithubApiBaseUrl,
     resolveGithubApiTimeoutMs,
@@ -656,6 +657,14 @@ describe('PR autofix reads (newest pages, permission, job log)', () => {
         expect(tail).to.deep.equal({ text: 'aaaTHE END', truncated: true });
         expect(calls[0].auth).to.equal('Bearer secret-token');
         expect(calls[1]).to.deep.equal({ url: 'https://blob.example/log?sig=1', auth: undefined });
+    });
+});
+
+describe('pickGithubOpenPullRequestNumber', () => {
+    it('answers only with an open pull request, never a closed or merged one', () => {
+        expect(pickGithubOpenPullRequestNumber([{ number: 9, state: 'closed' }, { number: 8, state: 'merged' }])).to.equal(undefined);
+        expect(pickGithubOpenPullRequestNumber([{ number: 9, state: 'closed' }, { number: 4, state: 'open' }])).to.equal(4);
+        expect(pickGithubOpenPullRequestNumber([])).to.equal(undefined);
     });
 });
 

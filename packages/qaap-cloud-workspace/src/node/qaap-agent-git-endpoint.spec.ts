@@ -4,6 +4,8 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as sinon from 'sinon';
+import { nls } from '@theia/core/lib/common/nls';
 import type { Request, Response } from '@theia/core/shared/express';
 import type { QaapHostedGitPushRequest } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import type { QaapHostedProject } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
@@ -32,7 +34,8 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
 
     commitMessage = 'Add the login page\n\nWires the form to the auth API.\n';
     createError: unknown = undefined;
-    existingPr: number | undefined = undefined;
+    /** Pull requests GitHub lists for the head branch when asked for open ones (state filter honored). */
+    headPulls: Array<{ number: number; state?: string }> = [];
     directories = new Set<string>(['/repos/users/alice/octo/demo']);
 
     async callUserPr(req: Request, res: Response): Promise<void> {
@@ -51,7 +54,12 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
         }
     }
 
+    failRevParse = false;
+
     protected override async runReadOnlyGit(_cwd: string, args: string[]): Promise<string> {
+        if (this.failRevParse && args[0] === 'rev-parse') {
+            throw new Error('fatal: not a git repository');
+        }
         if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
             return `${this.branch}\n`;
         }
@@ -102,8 +110,8 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
         };
     }
 
-    protected override async findPullRequestNumber(): Promise<number | undefined> {
-        return this.existingPr;
+    protected override async fetchPullRequestsForHead(): Promise<Array<{ number: number; state?: string }>> {
+        return this.headPulls;
     }
 
     protected override isDirectory(target: string): boolean {
@@ -433,7 +441,7 @@ describe('QaapAgentGitEndpoint', () => {
         it('returns the branch\'s open pull request when GitHub says one already exists', async () => {
             const { endpoint, linkedPrs } = userHarness();
             endpoint.createError = Object.assign(new Error('A pull request already exists for octo:feat/demo.'), { status: 422 });
-            endpoint.existingPr = 7;
+            endpoint.headPulls = [{ number: 7, state: 'open' }];
             const response = makeRes();
             await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
             expect(response.statusCode).to.equal(200);
@@ -442,12 +450,98 @@ describe('QaapAgentGitEndpoint', () => {
             expect(linkedPrs).to.have.length(1);
         });
 
-        it('rejects a missing or non-directory root with 400', async () => {
+        it('rejects a missing root with 400 and a root that no longer exists with 410', async () => {
             const { endpoint } = userHarness();
-            for (const body of [{}, { root: 'relative/path' }, { root: '/nope' }]) {
+            for (const body of [{}, { root: 'relative/path' }]) {
                 const response = makeRes();
                 await endpoint.callUserPr(userReq(body), response.res);
                 expect(response.statusCode, JSON.stringify(body)).to.equal(400);
+            }
+            const gone = makeRes();
+            await endpoint.callUserPr(userReq({ root: '/nope' }), gone.res);
+            expect(gone.statusCode).to.equal(410);
+            expect(String((gone.body as { error?: string }).error)).to.match(/no longer exists/);
+        });
+
+        it('does not reuse a closed or merged pull request of the branch: the creation error is reported', async () => {
+            for (const state of ['closed', 'merged']) {
+                const { endpoint, linkedPrs } = userHarness();
+                endpoint.createError = Object.assign(new Error('Validation Failed: no commits between main and feat/demo'), { status: 422 });
+                endpoint.headPulls = [{ number: 3, state }];
+                const response = makeRes();
+                await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+                expect(response.statusCode, state).to.equal(422);
+                expect(String((response.body as { error?: string }).error), state).to.match(/GitHub refused the request: Validation Failed/);
+                expect(linkedPrs, state).to.deep.equal([]);
+            }
+        });
+
+        it('localizes every message the user route can answer with (theia/qaap/gitPushPr/…)', async () => {
+            const keys: string[] = [];
+            const localize = sinon.stub(nls, 'localize').callsFake((key: string) => {
+                keys.push(key);
+                return `«${key}»`;
+            });
+            try {
+                const cases: Array<{ name: string; setup: () => { endpoint: TestableAgentGitEndpoint; body: unknown } }> = [
+                    { name: 'anonymous', setup: () => ({ endpoint: userHarness({ login: undefined }).endpoint, body: { root } }) },
+                    { name: 'no root', setup: () => ({ endpoint: userHarness().endpoint, body: {} }) },
+                    { name: 'root gone', setup: () => ({ endpoint: userHarness().endpoint, body: { root: '/nope' } }) },
+                    { name: 'other account', setup: () => ({ endpoint: userHarness({ conversationOwner: 'mallory' }).endpoint, body: { root, conversationId: 'conv-1' } }) },
+                    { name: 'no GitHub project', setup: () => ({ endpoint: userHarness({ resolvedProject: undefined }).endpoint, body: { root } }) },
+                    {
+                        name: 'default branch', setup: () => {
+                            const { endpoint } = userHarness();
+                            endpoint.branch = 'master';
+                            return { endpoint, body: { root } };
+                        },
+                    },
+                    {
+                        name: 'no commit', setup: () => {
+                            const { endpoint } = userHarness();
+                            endpoint.failRevParse = true;
+                            return { endpoint, body: { root } };
+                        },
+                    },
+                    {
+                        name: 'GitHub refused', setup: () => {
+                            const { endpoint } = userHarness();
+                            endpoint.createError = Object.assign(new Error('Validation Failed'), { status: 422 });
+                            return { endpoint, body: { root } };
+                        },
+                    },
+                    {
+                        name: 'GitHub session expired', setup: () => {
+                            const { endpoint } = userHarness();
+                            endpoint.createError = Object.assign(new Error('Bad credentials'), { status: 401 });
+                            return { endpoint, body: { root } };
+                        },
+                    },
+                    {
+                        name: 'GitHub down', setup: () => {
+                            const { endpoint } = userHarness();
+                            endpoint.createError = Object.assign(new Error('GitHub API failed (500)'), { status: 500 });
+                            return { endpoint, body: { root } };
+                        },
+                    },
+                    {
+                        name: 'not configured', setup: () => {
+                            const { endpoint } = userHarness();
+                            Object.assign(endpoint, { auth: undefined });
+                            return { endpoint, body: { root } };
+                        },
+                    },
+                ];
+                for (const testCase of cases) {
+                    const { endpoint, body } = testCase.setup();
+                    const response = makeRes();
+                    await endpoint.callUserPr(userReq(body), response.res);
+                    expect(response.statusCode, testCase.name).to.be.at.least(400);
+                    expect(String((response.body as { error?: string }).error), testCase.name).to.match(/^«theia\/qaap\/gitPushPr\/\w+»$/);
+                }
+                expect(keys.every(key => key.startsWith('theia/qaap/gitPushPr/'))).to.equal(true);
+            } finally {
+                localize.restore();
             }
         });
     });

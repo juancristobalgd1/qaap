@@ -725,14 +725,30 @@ export function pickGithubPullRequestNumberForBranch(pulls: readonly GithubPullR
 
 /** Number of the pull request whose head is `branch` in `owner/repo` (open, closed or merged), if any. */
 export async function fetchGithubPullRequestNumberForBranch(accessToken: string, owner: string, repo: string, branch: string): Promise<number | undefined> {
+    return pickGithubPullRequestNumberForBranch(await fetchGithubPullRequestsForHead(accessToken, owner, repo, branch, 'all'));
+}
+
+/** Pull requests whose head is `branch` in `owner/repo`, most recently updated first (`state`: GitHub's filter). */
+export async function fetchGithubPullRequestsForHead(
+    accessToken: string,
+    owner: string,
+    repo: string,
+    branch: string,
+    state: 'open' | 'all',
+): Promise<GithubPullRequestHeadCandidate[]> {
     const url = new URL(`${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`);
     url.searchParams.set('head', `${owner}:${branch}`);
-    url.searchParams.set('state', 'all');
+    url.searchParams.set('state', state);
     url.searchParams.set('sort', 'updated');
     url.searchParams.set('direction', 'desc');
     url.searchParams.set('per_page', '10');
     const pulls = await githubGetJson<GithubPullRequestHeadCandidate[]>(accessToken, url.toString());
-    return pickGithubPullRequestNumberForBranch(Array.isArray(pulls) ? pulls : []);
+    return Array.isArray(pulls) ? pulls : [];
+}
+
+/** The open pull request among `pulls`, never a closed or merged one. */
+export function pickGithubOpenPullRequestNumber(pulls: readonly GithubPullRequestHeadCandidate[]): number | undefined {
+    return pulls.find(pull => pull.state === 'open')?.number;
 }
 
 /** One row of a repository's pull request list: just enough to reference it (`#687 title`). */
