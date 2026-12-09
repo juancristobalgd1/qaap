@@ -51,6 +51,11 @@ export interface TranscriptFirstOutputRetryInput {
     readonly idleMs: number;
     /** The original turn is attempt 1; a missing value is also the original turn. */
     readonly retryAttempt?: number;
+    /**
+     * {@link TranscriptStreamHealth.timedOut} of the same health read. `false` (a live stream inside its
+     * longer budget) keeps the retry off: it kills the running agent.
+     */
+    readonly timedOut?: boolean;
 }
 
 /**
@@ -60,6 +65,7 @@ export interface TranscriptFirstOutputRetryInput {
 export function shouldAutoRetryTranscriptFirstOutput(input: TranscriptFirstOutputRetryInput): boolean {
     return input.streaming
         && input.awaitingFirstOutput
+        && input.timedOut !== false
         && input.idleMs >= TRANSCRIPT_FIRST_OUTPUT_AUTO_RETRY_MS
         && (input.retryAttempt ?? 1) <= 1;
 }
@@ -133,10 +139,12 @@ export function resolveTranscriptStreamHealth(
     const awaitingFirstOutput = input.segments.length === 0;
     // A known-live stream (an event within TRANSCRIPT_SSE_STALE_MS) earns the longer mid-turn budget.
     const streamConnected = input.lastTransportEventAtMs !== undefined && !sseStale;
-    const timeoutBudget = awaitingFirstOutput
-        ? TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS
-        : streamConnected
-            ? TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS
+    // A live stream also covers a slow first token: QA round 4 (Dec 9 2026) saw the 90 s card on a
+    // big-pickle turn that then streamed all of its answer. The 45 s slow-start hint stays the signal.
+    const timeoutBudget = streamConnected
+        ? TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS
+        : awaitingFirstOutput
+            ? TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS
             : hasActiveTool ? TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS : TRANSCRIPT_STREAM_TIMEOUT_MS;
     const timedOut = idleMs >= timeoutBudget;
     let timeoutCause: TranscriptStreamTimeoutCause | undefined;

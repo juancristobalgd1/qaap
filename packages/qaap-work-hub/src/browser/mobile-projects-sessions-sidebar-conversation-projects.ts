@@ -17,8 +17,16 @@ export const conversationCwdProjectId = (cwd: string): string => `ws:${FileUri.c
 const uriKey = (uri: { toString(): string } | undefined): string | undefined => uri?.toString().toLowerCase().replace(/\/+$/, '');
 
 /**
- * Source clone (`parallelBaseCwd`) of the task worktree at `uri`, from the conversations run in it, or
- * `undefined` when `uri` is not a known task worktree.
+ * Source clone of the conversation's worktree: `parallelBaseCwd` of a Qaap task worktree, else the clone a linked
+ * worktree made outside Qaap (the IDE's "Git: Create Worktree") was added from. Display only: a worktree is never a
+ * project of its own. `undefined` when the conversation does not run in a worktree.
+ */
+export const conversationWorktreeSourceCwd = (summary: QaapAgentConversationSummaryDTO): string | undefined =>
+    summary.parallelBaseCwd ?? summary.linkedWorktreeSourceCwd;
+
+/**
+ * Source clone ({@link conversationWorktreeSourceCwd}) of the worktree at `uri`, from the conversations run in it, or
+ * `undefined` when `uri` is not a known worktree.
  */
 export const worktreeSourceCwdOf = (
     uri: { toString(): string } | undefined,
@@ -28,8 +36,9 @@ export const worktreeSourceCwdOf = (
     if (!key) {
         return undefined;
     }
-    return summaries.find(summary => !!summary.cwd && !!summary.parallelBaseCwd
-        && uriKey(FileUri.create(summary.cwd)) === key)?.parallelBaseCwd;
+    const summary = summaries.find(candidate => !!candidate.cwd && !!conversationWorktreeSourceCwd(candidate)
+        && uriKey(FileUri.create(candidate.cwd)) === key);
+    return summary ? conversationWorktreeSourceCwd(summary) : undefined;
 };
 
 /**
@@ -93,10 +102,12 @@ export const mergeConversationCwdProjects = (
         return key ? labelsByUri.get(key) : undefined;
     };
 
+    // Task worktrees (`parallelBaseCwd`) and linked worktrees the IDE made (`linkedWorktreeSourceCwd`) alike.
     const worktreeSources = new Map<string, string>();
     for (const summary of summaries) {
-        if (summary.cwd && summary.parallelBaseCwd) {
-            worktreeSources.set(uriKey(FileUri.create(summary.cwd))!, summary.parallelBaseCwd);
+        const source = conversationWorktreeSourceCwd(summary);
+        if (summary.cwd && source) {
+            worktreeSources.set(uriKey(FileUri.create(summary.cwd))!, source);
         }
     }
 
@@ -151,12 +162,13 @@ export const mergeConversationCwdProjects = (
     }
     const seen = new Set(merged.map(project => uriKey(project.uri)).filter((key): key is string => !!key));
     for (const summary of summaries) {
-        if (!summary.cwd || summary.archived || inRemovedProject(summary.cwd) || inRemovedProject(summary.parallelBaseCwd)) {
+        const sourceCwd = conversationWorktreeSourceCwd(summary);
+        if (!summary.cwd || summary.archived || inRemovedProject(summary.cwd) || inRemovedProject(sourceCwd)) {
             continue;
         }
         const uri = FileUri.create(summary.cwd);
         const key = uriKey(uri)!;
-        if (seen.has(key) || coveredByCatalog(summary.cwd) || sourceHasCard(summary.parallelBaseCwd)) {
+        if (seen.has(key) || coveredByCatalog(summary.cwd) || sourceHasCard(sourceCwd)) {
             continue;
         }
         const id = conversationCwdProjectId(summary.cwd);
@@ -165,7 +177,7 @@ export const mergeConversationCwdProjects = (
         }
         seen.add(key);
         merged.push({
-            id, name: labelFor(uri) ?? uri.path.base, uri, ...(summary.parallelBaseCwd ? { worktreeSourceCwd: summary.parallelBaseCwd } : {}),
+            id, name: labelFor(uri) ?? uri.path.base, uri, ...(sourceCwd ? { worktreeSourceCwd: sourceCwd } : {}),
             color: 'var(--theia-descriptionForeground)', branch: '', status: 'idle',
             task: '', progress: 0, agents: [], lastActive: '', tokens: '—', cost: '—', pinned: false, isCurrent: false
         });

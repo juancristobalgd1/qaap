@@ -105,12 +105,40 @@ describe('qaap-transcript-stream-health', () => {
         expect(early.awaitingFirstOutput).to.equal(true);
         expect(early.timedOut).to.equal(false);
         expect(early.stalled).to.equal(true);
+        // Without a known-live stream the 90 s first-output budget applies.
         const late = resolveTranscriptStreamHealth({
             ...base,
-            lastTransportEventAtMs: TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS + 1_000,
+            lastTransportEventAtMs: undefined,
             now: TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS + 1_000,
         });
         expect(late.timedOut).to.equal(true);
+    });
+
+    it('keeps a slow first token alive on a live stream: slow-start hint, no timeout card, no automatic retry', () => {
+        const base = { streaming: true, lastProgressAtMs: 0, segments: [] };
+        // 1m41s without a first token, heartbeat 10 s ago (the QA round 4 big-pickle case).
+        const slow = resolveTranscriptStreamHealth({ ...base, lastTransportEventAtMs: 91_000, now: 101_000 });
+        expect(slow.timedOut).to.equal(false);
+        expect(slow.slowFirstOutput).to.equal(true);
+        const pastRetry = resolveTranscriptStreamHealth({ ...base, lastTransportEventAtMs: 190_000, now: 200_000 });
+        expect(shouldAutoRetryTranscriptFirstOutput({
+            streaming: true,
+            awaitingFirstOutput: pastRetry.awaitingFirstOutput,
+            idleMs: pastRetry.idleMs,
+            timedOut: pastRetry.timedOut,
+        })).to.equal(false);
+        const silent = resolveTranscriptStreamHealth({
+            ...base,
+            lastTransportEventAtMs: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS,
+            now: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS + 1_000,
+        });
+        expect(silent.timedOut).to.equal(true);
+        expect(shouldAutoRetryTranscriptFirstOutput({
+            streaming: true,
+            awaitingFirstOutput: silent.awaitingFirstOutput,
+            idleMs: silent.idleMs,
+            timedOut: silent.timedOut,
+        })).to.equal(true);
     });
 
     it('extends the timeout budget while a tool is still running', () => {

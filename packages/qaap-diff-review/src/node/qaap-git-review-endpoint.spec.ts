@@ -666,3 +666,61 @@ describe('qaap-git-review-endpoint commit-workflow without a remote', function (
         expect(String(result.json.error)).to.include('no git remote configured');
     });
 });
+
+describe('QaapGitReviewEndpoint repository check when git cannot run', () => {
+    class FailingGitRoot extends QaapGitReviewEndpoint {
+        constructor(protected readonly failure: unknown, protected readonly output = 'true\n') {
+            super();
+            Object.assign(this, { auth: { assertWorkspacePathOwned: () => true } });
+        }
+        protected override git(): Promise<string> {
+            return this.failure === undefined ? Promise.resolve(this.output) : Promise.reject(this.failure);
+        }
+        async probe(repositoryRoot: string): Promise<{ status?: number; body?: { error?: string; retryable?: boolean }; root?: string }> {
+            const out: { status?: number; body?: { error?: string; retryable?: boolean }; root?: string } = {};
+            const res = {
+                status: (code: number): unknown => { out.status = code; return res; },
+                json: (body: { error?: string; retryable?: boolean }): unknown => { out.body = body; return res; },
+            };
+            out.root = await this.resolveRepositoryRoot(repositoryRoot, {} as never, res as never);
+            return out;
+        }
+    }
+    let root: string;
+
+    beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-git-root-check-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it('answers a retryable 503, not "not a git repository", when git cannot be spawned (EAGAIN: tenant pids full)', async () => {
+        const result = await new FailingGitRoot(Object.assign(new Error('spawn setpriv EAGAIN'), { code: 'EAGAIN' })).probe(root);
+        expect(result.status).to.equal(503);
+        expect(result.body?.retryable).to.equal(true);
+        expect(result.root).to.equal(undefined);
+    });
+
+    it('answers 503 for a wrapper reporting no resources, a timeout, and ENOMEM/EMFILE/ENFILE', async () => {
+        const failures = [
+            Object.assign(new Error('git exited with status 1'), { stderr: 'setpriv: fork failed: Resource temporarily unavailable' }),
+            new Error('Git operation timed out after 120 seconds.'),
+            Object.assign(new Error('spawn git ENOMEM'), { code: 'ENOMEM' }),
+            Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' }),
+            Object.assign(new Error('spawn git ENFILE'), { code: 'ENFILE' }),
+        ];
+        for (const failure of failures) {
+            expect((await new FailingGitRoot(failure).probe(root)).status, String(failure)).to.equal(503);
+        }
+    });
+
+    it('keeps 400 only for a real "not a git repository"', async () => {
+        const notRepo = Object.assign(new Error('Command failed'), { code: 128, stderr: 'fatal: not a git repository (or any of the parent directories): .git' });
+        expect((await new FailingGitRoot(notRepo).probe(root)).status).to.equal(400);
+        expect((await new FailingGitRoot(undefined, 'false\n').probe(root)).status).to.equal(400);
+        expect((await new FailingGitRoot(Object.assign(new Error('fatal: detected dubious ownership'), { code: 128 })).probe(root)).status).to.equal(500);
+        expect((await new FailingGitRoot(undefined).probe(root)).root).to.equal(root);
+    });
+});

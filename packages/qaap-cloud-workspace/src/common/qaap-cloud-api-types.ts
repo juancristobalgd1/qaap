@@ -19,6 +19,14 @@ export const QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH = `${QAAP_TENANT_RUNTIME_API_PA
  * plane only (outside `/qaap/api/cloud/`, so the action never counts as tenant activity).
  */
 export const QAAP_TENANT_UPDATE_API_PATH = '/qaap/api/tenant-update';
+/**
+ * `POST {frontendId}`: the page with that frontend id was unloaded (reload, tab closed), so the backend frees its
+ * connection context (plugin host, language servers) now instead of after the reconnect grace. Sent as a
+ * `pagehide` beacon; served by whichever backend holds the page's websocket (the tenant backend when per-tenant).
+ */
+export const QAAP_FRONTEND_CONNECTION_RELEASE_API_PATH = '/qaap/api/frontend-connection/release';
+/** Shape of a frontend id (`generateUuid()` in `BrowserFrontendIdProvider`). */
+export const QAAP_FRONTEND_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Web Push routes owned by the control plane (subscriptions and VAPID keys never leave it). */
 export const QAAP_PUSH_VAPID_PATH = `${QAAP_CLOUD_API_PATH}/push/vapid`;
 export const QAAP_PUSH_SUBSCRIBE_PATH = `${QAAP_CLOUD_API_PATH}/push/subscribe`;

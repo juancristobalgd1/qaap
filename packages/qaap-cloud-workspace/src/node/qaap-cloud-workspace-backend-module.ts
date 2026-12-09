@@ -191,6 +191,9 @@ import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapTenantContainerReaper } from './qaap-tenant-container-reaper';
 import { QaapTenantRuntimeEndpoint } from './qaap-tenant-runtime-endpoint';
 import { QaapTenantUpdateEndpoint } from './qaap-tenant-update-endpoint';
+import { QaapFrontendConnectionReleaseEndpoint } from './qaap-frontend-connection-release-endpoint';
+import { QaapWebsocketFrontendConnectionService } from './qaap-websocket-frontend-connection-service';
+import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
 import { QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
 import { QaapTenantEgressEndpoint } from './qaap-tenant-egress-endpoint';
 import { QaapTenantEgressHostValidator } from './qaap-tenant-egress-host-validator';
@@ -264,6 +267,11 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapTenantRuntimeEndpoint);
     bind(QaapTenantUpdateEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTenantUpdateEndpoint);
+    // A reloaded / closed page frees its connection context (plugin host, language servers) at once, not after the
+    // 10-min reconnect grace: `pagehide` beacon -> release endpoint -> markForClose closes an already-dropped socket.
+    rebind(WebsocketFrontendConnectionService).to(QaapWebsocketFrontendConnectionService).inSingletonScope();
+    bind(QaapFrontendConnectionReleaseEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapFrontendConnectionReleaseEndpoint);
     bind(QaapTenantEgressAllowlist).toSelf().inSingletonScope();
     bind(QaapTenantEgressHostValidator).toSelf().inSingletonScope();
     bind(QaapTenantEgressEndpoint).toSelf().inSingletonScope();

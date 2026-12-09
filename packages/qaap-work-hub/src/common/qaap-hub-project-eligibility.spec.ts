@@ -35,6 +35,14 @@ describe('qaap-hub-project-eligibility', () => {
         expect(isUserRepositoryFilesystemPath('/workspace/repos/acme/demo/nested')).to.be.false;
     });
 
+    it('never treats a VS Code {repo}.worktrees container as a repository', () => {
+        expect(isUserRepositoryFilesystemPath('/workspace/repos/users/u/acme/web.worktrees')).to.be.false;
+        expect(isUserRepositoryFilesystemPath('/workspace/repos/acme/web.worktrees')).to.be.false;
+        expect(isUserRepositoryFilesystemPath('/home/u/.qaap/workspaces/users/u/acme/web.worktrees')).to.be.false;
+        expect(isUserRepositoryFilesystemPath('/srv/repos/acme/web.worktrees')).to.be.false;
+        expect(isUserRepositoryFilesystemPath('/workspace/repos/users/u/acme/web')).to.be.true;
+    });
+
     it('isValidHubUserRepositoryProjectCandidate prefers github metadata over filesystem path', () => {
         expect(isValidHubUserRepositoryProjectCandidate({
             hasGithub: true,

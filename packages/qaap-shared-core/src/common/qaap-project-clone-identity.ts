@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { parseQaapWorkspaceRepoRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { parseQaapWorkspaceRepoRoot, parseQaapWorkspaceWorktreeRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { qaapProjectRemovalIdentity } from './qaap-project-removal-identity';
 
 /** The fields of a Work Hub project card that name the repository clone it stands for. */
@@ -47,9 +47,14 @@ export function qaapCloneRootIdentity(cwd: string | undefined): string | undefin
     return result;
 }
 
-/** `github:owner/repo` of the clone whose root is exactly `cwd`, by the shared {@link parseQaapWorkspaceRepoRoot}. */
+/**
+ * `github:owner/repo` of the clone whose root is exactly `cwd`, by the shared {@link parseQaapWorkspaceRepoRoot}. The
+ * root of a linked worktree VS Code's git extension made in `{owner}/{repo}.worktrees/{name}` is the same repository
+ * (one repository = one card); the `{repo}.worktrees` container itself is no clone.
+ */
 function cloneRootIdentity(cwd: string): string | undefined {
-    const clone = parseQaapWorkspaceRepoRoot(cwd.replace(/^file:\/\//i, ''));
+    const path = cwd.replace(/^file:\/\//i, '');
+    const clone = parseQaapWorkspaceRepoRoot(path) ?? parseQaapWorkspaceWorktreeRoot(path);
     return clone ? `github:${clone.owner}/${clone.repo}`.toLowerCase() : undefined;
 }
 

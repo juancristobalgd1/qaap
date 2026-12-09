@@ -7,7 +7,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { qaapCloneRootIdentity, qaapProjectCloneIdentities } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
-import { mergeConversationCwdProjects } from './mobile-projects-sessions-sidebar-conversation-projects';
+import { conversationWorktreeSourceCwd, mergeConversationCwdProjects } from './mobile-projects-sessions-sidebar-conversation-projects';
 
 const nonEmpty = (value: string | undefined): string | undefined => {
     const trimmed = value?.trim();
@@ -25,7 +25,8 @@ const uriKey = (uri: { toString(): string } | undefined): string | undefined => 
  *   the synthetic `ws:` card the sidebar builds from the conversation cwd.
  * - Cards are matched by canonical clone identity (`qaapProjectCloneIdentities` / `qaapCloneRootIdentity`), not only
  *   by literal URI: a legacy clone path, a trailing slash or another casing still resolves to the repository's card.
- * - A task worktree (`parallelBaseCwd` set) opens under its source project's card, never a `<project>_<n>` card.
+ * - A task worktree (`parallelBaseCwd` set), or a linked worktree the IDE made (`linkedWorktreeSourceCwd`), opens
+ *   under its source project's card, never a `<project>_<n>` card.
  * - A conversation with a cwd never falls back to an unrelated card (the current workspace, the first card). Only a
  *   conversation without any cwd uses the current card, then the first one.
  *
@@ -37,7 +38,7 @@ export function resolveWorkHubDeepLinkProject(
     options: { readonly cwd?: string; readonly projectCwd?: (project: MobileProjectEntry) => string | undefined } = {},
 ): MobileProjectEntry | undefined {
     const conversationCwd = nonEmpty(summary.cwd) ?? nonEmpty(options.cwd);
-    const sourceCwd = nonEmpty(summary.parallelBaseCwd);
+    const sourceCwd = nonEmpty(conversationWorktreeSourceCwd(summary));
     if (!conversationCwd && !sourceCwd) {
         return projects.find(project => project.isCurrent) ?? projects[0];
     }
@@ -45,7 +46,7 @@ export function resolveWorkHubDeepLinkProject(
     // conversation is archived or the thread store has not loaded it yet.
     const seeds: QaapAgentConversationSummaryDTO[] = [];
     if (sourceCwd) {
-        seeds.push({ ...summary, id: `${summary.id}#source`, cwd: sourceCwd, parallelBaseCwd: undefined, archived: false });
+        seeds.push({ ...summary, id: `${summary.id}#source`, cwd: sourceCwd, parallelBaseCwd: undefined, linkedWorktreeSourceCwd: undefined, archived: false });
     }
     if (conversationCwd) {
         seeds.push({ ...summary, cwd: conversationCwd, archived: false });

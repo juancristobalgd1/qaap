@@ -1,5 +1,14 @@
 # Handoff
 
+## 2026-12-09 — QA ronda 4 de Dot: el tenant se quedaba sin PIDs (rama `fix/qa-r4-pids-worktrees`)
+
+- Causa de Review a 364 s, `setpriv EAGAIN` y recargas lentas: `PidsLimit` 256 (Docker cuenta hilos) y cada recarga dejaba vivo 10 min (`frontendConnectionTimeout`) un plugin host con jedi/eslint/json (~35–50 hilos). `pids.events max` llegó a 489. Mitigado en vivo el 9 dic con `docker update --pids-limit 1024` en el backend del usuario (se pierde si el contenedor se recrea antes de desplegar este PR).
+- Arreglo: PidsLimit por defecto 1024 y aplicado en vivo por `syncTenantResourceLimits`; `pagehide` → beacon `POST /qaap/api/frontend-connection/release` + `QaapWebsocketFrontendConnectionService.markForClose` cierra al momento una conexión ya caída (el móvil en segundo plano conserva los 10 min).
+- Worktrees del IDE (`<repo>.worktrees/<n>` o hermanos con `.git` fichero) ya no son tarjetas propias: escaneo exige `.git` directorio, `.worktrees` se mapea al repo origen, `linkedWorktreeSourceCwd` (solo visual, nunca `parallelBaseCwd`) agrupa sus conversaciones.
+- Git review: errores de spawn (EAGAIN…) → 503 reintentable; el cliente solo dice «workspace no longer available» con 410.
+- Aviso de timeout: con stream vivo también la primera respuesta espera 5 min; el auto-reintento (mata al agente) solo tras agotar el plazo.
+- Pendiente tras desplegar: reiniciar backends de tenant, comprobar 204 del beacon al recargar y `closing connection` inmediato en el log.
+
 ## 2026-12-09 — QA ronda 3: el IDE no podía escribir lo que crea el agente (rama `fix/qa-r3-backend-acl`)
 
 - P1 de Dot («Git: Create Worktree» → `Permission denied` en `.git/worktrees`): el backend del tenant es root sin `CAP_DAC_OVERRIDE` y nada le daba acceso a lo creado por el agente (uid 1001), que le quedaba en `other` (solo lectura). Afectaba al editor, al git del IDE y a crear/renombrar dentro de carpetas del agente; los terminales no (corren como el agente).

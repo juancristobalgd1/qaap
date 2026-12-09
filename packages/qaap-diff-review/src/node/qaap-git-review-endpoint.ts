@@ -188,6 +188,22 @@ export const QAAP_GIT_REVIEW_WORKSPACE_GONE_MESSAGE =
     'The workspace of this conversation no longer exists: its task worktree was removed (merged, discarded or cleaned up).';
 
 /** `{root}/qaap-worktrees/{tenant}/{slug}…`: a Qaap task worktree path (see qaap-project-removal-identity.ts). */
+/** Errno codes of a child process that could not be created or could not get resources: retry, nothing is wrong with the repo. */
+const QAAP_TRANSIENT_SPAWN_CODES = new Set(['EAGAIN', 'ENOMEM', 'EMFILE', 'ENFILE', 'ETIMEDOUT']);
+
+/**
+ * True when a git invocation failed for lack of resources or time rather than because of the repository: a spawn
+ * errno (`EAGAIN` when the tenant's pids cgroup is full, `ENOMEM`, `EMFILE`/`ENFILE`), the same reported by a wrapper
+ * (`setpriv: … Resource temporarily unavailable`), a timeout, or a kill.
+ */
+export function isQaapTransientGitFailure(code: unknown, text: string, killed: boolean = false): boolean {
+    if (typeof code === 'string' && QAAP_TRANSIENT_SPAWN_CODES.has(code)) {
+        return true;
+    }
+    return killed
+        || /\b(?:EAGAIN|ENOMEM|EMFILE|ENFILE)\b|resource temporarily unavailable|cannot allocate memory|too many open files|timed out/i.test(text);
+}
+
 export function isQaapTaskWorktreePath(fsPath: string): boolean {
     return fsPath.replace(/\\/g, '/').split('/').includes('qaap-worktrees');
 }
@@ -748,16 +764,39 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         if (!this.auth.assertWorkspacePathOwned(req, res, root, 'git_review')) {
             return undefined;
         }
+        let inside: string;
         try {
-            const inside = (await this.git(root, ['rev-parse', '--is-inside-work-tree'])).trim();
-            if (inside !== 'true') {
-                throw new Error('not a work tree');
-            }
-        } catch {
+            inside = (await this.git(root, ['rev-parse', '--is-inside-work-tree'])).trim();
+        } catch (error) {
+            this.answerRepositoryCheckFailure(res, root, error);
+            return undefined;
+        }
+        if (inside !== 'true') {
             res.status(400).json({ error: 'The given root is not a git repository.' });
             return undefined;
         }
         return root;
+    }
+
+    /**
+     * Why `git rev-parse` failed decides the answer: only git saying "not a git repository" is a 400 (the client reads it
+     * as a workspace that is gone). A git that could not start or finish (no free pids/threads, memory or file handles
+     * in the tenant, a timeout) is a 503 the client may retry; the repository is fine. Anything else is a 500.
+     */
+    protected answerRepositoryCheckFailure(res: Response, root: string, error: unknown): void {
+        const failure = error as { code?: unknown; stderr?: unknown; message?: unknown; killed?: unknown; signal?: unknown } | undefined;
+        const text = `${typeof failure?.stderr === 'string' ? failure.stderr : ''}\n${typeof failure?.message === 'string' ? failure.message : ''}`;
+        if (/not a git repository/i.test(text)) {
+            res.status(400).json({ error: 'The given root is not a git repository.' });
+            return;
+        }
+        if (isQaapTransientGitFailure(failure?.code, text, failure?.killed === true || !!failure?.signal)) {
+            console.warn('[qaap-git-review] repository check could not run git', JSON.stringify({ root, error: this.errorMessage(error) }));
+            res.status(503).json({ error: 'Git could not run right now. Try again.', retryable: true });
+            return;
+        }
+        console.warn('[qaap-git-review] repository check failed', JSON.stringify({ root, error: this.errorMessage(error) }));
+        res.status(500).json({ error: this.errorMessage(error) });
     }
 
     protected async handleDiff(req: Request, res: Response): Promise<void> {
