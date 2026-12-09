@@ -143,6 +143,20 @@ Any process of the same uid can read `/proc/<pid>/environ`, open its fds and (de
 `http.sslVerify=false` intercepts it. So the sealed push and fetch never read the project's config.
 They read only object data, and only as the backend uid.
 
+## IDE git (plugin host) runs as the agent uid
+
+The vscode.git extension in the plugin host of a per-tenant root backend starts `git` itself. Run as the backend, that git
+would execute what the agent-writable repository config names (`core.fsmonitor` on every `git status`, filter and textconv
+drivers, hooks) with the backend's rights. So the plugin host finds `git` in `/opt/qaap/plugin-host-bin` first, a root-owned
+wrapper that runs the real git as the agent uid (`QaapTenantPluginHostEnvironment`, see `doc/qaap-ci-invariants.md`), and
+the plugin host env carries no backend secret or credential variable.
+
+The askpass and editor helpers of vscode.git reach the extension through a Unix socket it creates as root (`/tmp/vscode-git-*.sock`,
+or under `XDG_RUNTIME_DIR`). Connecting needs write permission on it, which the agent uid does not have, and this is kept on
+purpose: with it, any agent process could open credential prompts in the IDE and read the answers, and a credential typed
+for git running as the agent uid is exposed to that uid anyway (previous section). An IDE push or fetch that needs a
+credential therefore fails (`terminal prompts disabled`). Pushes go through the sealed path (`qaaq-git`, Push & create PR).
+
 ## Not covered (by design)
 
 - `git push` / `gh` typed in a terminal or run by an agent have no credential. A user who wants them
