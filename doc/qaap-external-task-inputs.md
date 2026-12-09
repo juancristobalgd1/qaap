@@ -2,7 +2,8 @@
 
 Estado: implementado para GitHub detrás de `QAAP_EXTERNAL_TASKS_GITHUB` (apagado por defecto en el código), octubre 2026.
 En producción está encendido, con la GitHub App privada «Qaaq Tasks» como fuente de webhooks (diciembre 2026).
-Slack y Linear vienen después, detrás de la misma interfaz.
+Linear está implementado detrás de `QAAP_EXTERNAL_TASKS_LINEAR` como fuente *relayed*: el plano de control habla con
+Linear y el tenant solo recibe un evento neutro (`doc/qaap-external-task-linear.md`). Slack viene después, igual.
 
 Objetivo: lanzar una tarea de Qaap sin abrir la app y avisar al terminar. Un issue con la etiqueta `qaap`,
 o un comentario que empieza por `@qaap`, abre una conversación en el backend del usuario que lo pidió.
@@ -254,4 +255,4 @@ su outbox (`QaapPushOutbox`) y el plano de control lo recoge y lo entrega (`3a81
 - **Comentarios `@qaap` en PRs ajenos** (revisar o arreglar un PR que Qaap no abrió). En el PR de la propia
   tarea, el autofix (`doc/qaap-pr-autofix.md`) ya atiende el CI rojo, las revisiones de quien tiene permiso de
   escritura y los comentarios `@qaap` del dueño.
-- **Slack y Linear.**
+- **Slack** (Linear ya está: `doc/qaap-external-task-linear.md`).

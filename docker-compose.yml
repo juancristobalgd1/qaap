@@ -123,6 +123,12 @@ services:
       QAAP_EXTERNAL_TASKS_MAX_PER_HOUR: ${QAAP_EXTERNAL_TASKS_MAX_PER_HOUR:-}
       QAAP_EXTERNAL_TASKS_MAX_PER_REPO_HOUR: ${QAAP_EXTERNAL_TASKS_MAX_PER_REPO_HOUR:-}
       QAAP_EXTERNAL_TASKS_MAX_ACTIVE: ${QAAP_EXTERNAL_TASKS_MAX_ACTIVE:-}
+      # Tasks from Linear (doc/qaap-external-task-linear.md): control plane only; tenants get the flag alone.
+      QAAP_EXTERNAL_TASKS_LINEAR: ${QAAP_EXTERNAL_TASKS_LINEAR:-0}
+      QAAP_EXTERNAL_TASKS_MAX_PER_WORKSPACE_HOUR: ${QAAP_EXTERNAL_TASKS_MAX_PER_WORKSPACE_HOUR:-}
+      QAAP_LINEAR_CLIENT_ID: ${QAAP_LINEAR_CLIENT_ID:-}
+      QAAP_LINEAR_CLIENT_SECRET: ${QAAP_LINEAR_CLIENT_SECRET:-}
+      QAAP_LINEAR_WEBHOOK_SECRET: ${QAAP_LINEAR_WEBHOOK_SECRET:-}
       # PR autofix (doc/qaap-pr-autofix.md): failed CI and reviews on a task pull request wake its agent, up
       # to a cap of attempts. Off by default; passed on to tenant backends (turning it off recreates them).
       QAAP_PR_AUTOFIX: ${QAAP_PR_AUTOFIX:-0}

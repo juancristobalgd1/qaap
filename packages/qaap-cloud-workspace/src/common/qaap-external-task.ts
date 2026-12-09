@@ -460,7 +460,7 @@ export function buildExternalTaskStatusComment(status: QaapExternalTaskStatus, o
 export function describeExternalTaskRefusal(reason: QaapExternalTaskRefusal, repository: string): string {
     switch (reason) {
         case 'not-linked': return 'Link your account in Qaap (Settings → Integrations) first.';
-        case 'no-repository': return `Qaap does not know which repository to use. Write "repo:owner/name" or map this team or channel to a repository in Qaap.`;
+        case 'no-repository': return 'Qaap does not know which repository to use. Write "repo:owner/name" or map this team or channel to a repository in Qaap.';
         case 'not-opted-in': return `GitHub issue tasks are off for ${repository}. Turn them on in Qaap first.`;
         case 'no-push-permission': return `You cannot push to ${repository}, so Qaap did not start the task.`;
         case 'no-clone': return `Open ${repository} in Qaap once so it has a checkout, then label the issue again.`;
