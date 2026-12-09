@@ -1,5 +1,11 @@
 # Handoff
 
+## 2026-12-09 — Arranque con red lenta: QA ronda 3 de Dot (rama `fix/dot-r3-slow-network-boot`)
+
+- P0 de Dot: tras «Continue with GitHub» volvía al login (el servidor sí registró `GitHub sign-in OK`) y «The application bundle could not load» a los 30 s. Causa en `qaap-product/resources/qaap-login-gate.js`: la comprobación de sesión (6 s) compite con la descarga del bundle (~6 MB gzip, 25 MB en 24 ficheros) y su timeout se leía como «sin sesión» (borraba la sesión guardada); el watchdog del bundle era fijo a 30 s aunque siguieran llegando chunks.
+- Arreglo: `fetchExpectedSession()` reintenta solo timeouts (6 s → 15 s → 30 s) tras el callback de OAuth y con sesión guardada, con `priority: 'high'`; el watchdog re-mira cada 15 s mientras `performance` muestre chunks nuevos, tope 180 s. 5 specs nuevas (fallan con el gate anterior).
+- Pendiente: el arranque en frío del tenant sigue en ~35 s (`backend wake … ready=26007ms`, 9 dic 08:25 UTC); repetir la ronda 3 de Dot tras el despliegue.
+
 ## 2026-12-08 — Handoff Mac → móvil → Mac (rama `feat/unify-run-in-cloud-destination`, sobre #709)
 
 - **Continue on phone**: botón en el banner «Running in the cloud» que abre un QR del deep link `https://qaaq.dev/?qaap_conversation=<id>` + Copy link / Open in browser. Codificador QR propio sin dependencias (`qaap-shared-core/src/common/qaap-qr-svg.ts`, Byte/M, v1–10); validado descodificando con jsQR v1–v10 (72 longitudes, 0 fallos) tras corregir las alineaciones sobre la línea de timing en v7+.
