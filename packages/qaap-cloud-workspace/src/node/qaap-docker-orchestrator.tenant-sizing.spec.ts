@@ -99,15 +99,15 @@ describe('QaapDockerOrchestrator tenant sizing', () => {
         expect((orchestrator as any).getTenantCpuLimitFor('bob')).to.equal(4e9);
     });
 
-    it('updates a live container whose Memory or NanoCpus drifted from the plan, and re-reads it', async () => {
+    it('updates a live container whose Memory, NanoCpus or PidsLimit drifted from the plan, and re-reads it', async () => {
         const orchestrator = orchestratorWithPlan(2, 4e9);
         const updates: Array<Record<string, number>> = [];
-        let live = { Memory: 3 * GIB, NanoCpus: 2e9 };
+        let live = { Memory: 3 * GIB, NanoCpus: 2e9, PidsLimit: 256 };
         const docker = {
             getContainer: () => ({
                 update: async (options: Record<string, number>) => {
                     updates.push(options);
-                    live = { Memory: options.Memory, NanoCpus: options.NanoCpus };
+                    live = { Memory: options.Memory, NanoCpus: options.NanoCpus, PidsLimit: options.PidsLimit };
                 },
                 inspect: async () => ({ HostConfig: live }),
             }),
@@ -115,15 +115,15 @@ describe('QaapDockerOrchestrator tenant sizing', () => {
         const stale = { HostConfig: { ...live } };
         const after = await (orchestrator as any).syncTenantResourceLimits(docker, 'tenant', stale, 'alice');
 
-        expect(updates).to.deep.equal([{ Memory: 3 * GIB, MemorySwap: 3 * GIB, NanoCpus: 4e9 }]);
-        expect(after.HostConfig).to.deep.equal({ Memory: 3 * GIB, NanoCpus: 4e9 });
+        expect(updates).to.deep.equal([{ Memory: 3 * GIB, MemorySwap: 3 * GIB, NanoCpus: 4e9, PidsLimit: 1024 }]);
+        expect(after.HostConfig).to.deep.equal({ Memory: 3 * GIB, NanoCpus: 4e9, PidsLimit: 1024 });
     });
 
     it('does not touch a container that already matches the plan', async () => {
         const orchestrator = orchestratorWithPlan(2, 4e9);
         let calls = 0;
         const docker = { getContainer: () => ({ update: async () => { calls++; } }) };
-        const inspect = { HostConfig: { Memory: 3 * GIB, NanoCpus: 4e9 } };
+        const inspect = { HostConfig: { Memory: 3 * GIB, NanoCpus: 4e9, PidsLimit: 1024 } };
         const result = await (orchestrator as any).syncTenantResourceLimits(docker, 'tenant', inspect, 'alice');
         expect(calls).to.equal(0);
         expect(result).to.equal(inspect);
