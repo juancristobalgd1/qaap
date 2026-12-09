@@ -131,6 +131,7 @@ export function resolveQaapStaticFilePreviewPath(root: string, rawUrl: string): 
     if (isQaapStaticFilePreviewSensitivePath(segments.join('/'))) {
         return { kind: 'not-found' };
     }
+    root = canonicalPreviewRoot(root);
     const realTarget = realPathInside(root, path.join(root, ...segments));
     if (!realTarget) {
         return { kind: 'not-found' };
@@ -155,6 +156,18 @@ export function resolveQaapStaticFilePreviewPath(root: string, rawUrl: string): 
         return { kind: 'not-found' };
     }
     return { kind: 'file', filePath: realTarget };
+}
+
+/**
+ * `root` as the native real path the checks below compare against. On Windows a path with 8.3 short names
+ * (`C:\Users\RUNNER~1\…`) resolves to its long form, so an uncanonicalised root put every file "outside" it.
+ */
+function canonicalPreviewRoot(root: string): string {
+    try {
+        return fs.realpathSync.native(root);
+    } catch {
+        return root;
+    }
 }
 
 /** The real path of `candidate` when it lies at or below `root` (a real path) without a hidden or credentials-directory segment. */
@@ -216,6 +229,7 @@ export async function openQaapStaticFilePreviewFile(root: string, filePath: stri
         return undefined;
     }
     try {
+        root = canonicalPreviewRoot(root);
         const stat = await handle.stat();
         if (!stat.isFile()) {
             throw new Error('not a regular file');
@@ -246,7 +260,8 @@ async function realPathOfDescriptor(handle: fs.promises.FileHandle, filePath: st
     }
     // No /proc: the path, resolved after the open, must still name the very file that was opened.
     try {
-        const real = await fs.promises.realpath(filePath);
+        // Native, like canonicalPreviewRoot: the JS realpath keeps Windows 8.3 short names.
+        const real = fs.realpathSync.native(filePath);
         const current = await fs.promises.stat(real);
         return current.dev === stat.dev && current.ino === stat.ino ? real : undefined;
     } catch {
