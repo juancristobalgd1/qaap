@@ -107,7 +107,7 @@ Linear ──AgentSessionEvent firmado──▶ plano de control: POST /qaap/api
 - **Solo trabajo que alguien pidió.** El `creator` de una sesión que abre una automatización (una regla de triage, un
   Loop) es el asignado, que no ha pedido nada. Por eso una tarea solo empieza con un comentario del propio creador o
   con su propia delegación en el historial del issue (`toDelegate` = la app, `actorId` = el creador). Si no, Qaaq
-  pide «mention Qaaq yourself». Las entregas de una misma sesión se procesan en orden.
+  pide que lo mencione él mismo («ask for it yourself»). Las entregas de una misma sesión se procesan en orden.
 - **Solo personas vinculadas, con sesión de GitHub viva en Qaaq.**
   - El requester es el `creator` de la sesión, confirmado con la API.
   - Su vínculo apunta a un login más el id estable de GitHub; nunca al login solo.
@@ -227,7 +227,7 @@ apagado).
   - el historial: `descriptionUpdatedBy`, `toTitle`, y que la delegación aparece con `toDelegate` y `actorId`
     cuando llega el webhook;
   - que vincular la cuenta con el mismo admin que instaló no revoca la instalación;
-  - que una sesión abierta por una automatización acaba en «mention Qaaq yourself».
+  - que una sesión abierta por una automatización acaba en «ask for it yourself».
 - **El relay en modo por tenant** (`readOutbox`/`ack` contra un contenedor real) solo está cubierto por specs: el E2E
   local corre en modo compartido.
 - **La UI de Ajustes** sigue el patrón de «Servers»; no se ha probado en el navegador.
