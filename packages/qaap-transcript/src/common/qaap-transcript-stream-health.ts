@@ -15,6 +15,16 @@ import {
 export const TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS = 120_000;
 
 /**
+ * Mid-turn budget (after the first output) while the conversation stream is still delivering events,
+ * server heartbeats included (every 25 s). A slow model can go quiet for minutes between outputs and
+ * then finish normally: with a healthy stream the 60 s / 120 s budgets showed "The agent didn't respond
+ * in time" on a turn that was alive (QA round 3, Dec 9 2026, OpenCode big-pickle at 3m43s). The
+ * backend still stops a turn after 20 minutes without output; the 20 s stall status stays as the
+ * "slow" signal. A stale stream keeps the short budgets.
+ */
+export const TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS = 300_000;
+
+/**
  * Budget before the turn's first agent output. A cold first run (tenant wake, CLI boot, provider
  * auth, model cold start) can need more than a minute, so 60s was too eager; past 90s the user
  * gets the timeout card with Retry instead of an open-ended "Starting the agent…" spinner. The
@@ -121,9 +131,13 @@ export function resolveTranscriptStreamHealth(
     const sseStale = input.lastTransportEventAtMs !== undefined
         && now - input.lastTransportEventAtMs >= TRANSCRIPT_SSE_STALE_MS;
     const awaitingFirstOutput = input.segments.length === 0;
-    const timeoutBudget = hasActiveTool
-        ? TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS
-        : awaitingFirstOutput ? TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS : TRANSCRIPT_STREAM_TIMEOUT_MS;
+    // A known-live stream (an event within TRANSCRIPT_SSE_STALE_MS) earns the longer mid-turn budget.
+    const streamConnected = input.lastTransportEventAtMs !== undefined && !sseStale;
+    const timeoutBudget = awaitingFirstOutput
+        ? TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS
+        : streamConnected
+            ? TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS
+            : hasActiveTool ? TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS : TRANSCRIPT_STREAM_TIMEOUT_MS;
     const timedOut = idleMs >= timeoutBudget;
     let timeoutCause: TranscriptStreamTimeoutCause | undefined;
     if (timedOut) {

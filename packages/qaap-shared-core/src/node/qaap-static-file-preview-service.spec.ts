@@ -120,7 +120,7 @@ describe('QaapStaticFilePreviewService', () => {
         }
         process.env.QAAP_PREVIEW_BASE_DOMAIN = 'preview.example.test';
         process.env.QAAP_OAUTH_PUBLIC_URL = 'https://qaap.example.test';
-        tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-static-preview-')));
+        tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-static-preview-')));
         repo = path.join(tmp, 'users', 'alice', 'o', 'r');
         bobRepo = path.join(tmp, 'users', 'bob', 'o', 'r');
         fs.mkdirSync(repo, { recursive: true });

@@ -39,6 +39,7 @@ import { QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP } from './
 import { QAAP_TENANT_BACKEND_HOME, QaapTenantPersistentHome, type QaapTenantPersistentHomeAccessGrant, type QaapTenantPersistentHomeOwner } from './qaap-tenant-persistent-home';
 import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTrustedSystemExecutable } from './qaap-trusted-executable';
 import { childProcessEnv } from './qaap-child-process-env';
+import { withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 
 /** How the spawned process's stdio streams are wired. */
@@ -62,6 +63,22 @@ const FIND_PERMISSION_DENIED_LINE = /^find: '(.+)': Permission denied$/;
 const TENANT_ACCESS_COMMAND_TIMEOUT_MS = 120_000;
 /** Stderr kept from an asynchronous access command; a longer one is a failure (its diagnostics are unknown). */
 const TENANT_ACCESS_COMMAND_STDERR_LIMIT = 1024 * 1024;
+/**
+ * The uid of a root tenant backend inside its rootless user namespace. ACL entries are stored with host ids, so on the
+ * host this entry reads as the rootless Docker user (1000 on the VPS), which already owns everything the backend created.
+ */
+const TENANT_BACKEND_ROOT_UID = 0;
+/**
+ * Sweep-stamp variant of the workspace sweep that also gives directories a default ACL entry for the backend. A new value
+ * invalidates the stamps of the older entries, so the first sweep after the change walks the whole tree once.
+ */
+const ACL_SWEEP_BACKEND_INHERITS_VARIANT = 'acl-backend-v1';
+/** Stamp variant of {@link QaapTenantSpawnService.repairBackendAccessToAgentEntries}; bump it to repeat a full repair. */
+const BACKEND_ACCESS_REPAIR_VARIANT = 'agent-entries-v1';
+/** Fixed PATH of the repair run as the agent uid: never the backend's PATH or environment. */
+const BACKEND_ACCESS_REPAIR_PATH = '/usr/sbin:/usr/bin:/sbin:/bin';
+/** How far before the last repair started the next one looks back, for ctime granularity and clock skew. */
+const BACKEND_ACCESS_REPAIR_SLACK_SECONDS = 2;
 
 export { QAAP_TENANT_BACKEND_HOME };
 
@@ -159,6 +176,10 @@ export class QaapTenantSpawnService {
     protected readonly tenantBackendAgentRootSweeps = new Map<string, Promise<void>>();
     /** Best-effort harness-state sweeps of the agent storage (never reject), keyed by {@link aclSweepKey}. */
     protected readonly tenantAgentStorageSweeps = new Map<string, Promise<void>>();
+    /** Repairs of the backend's access to agent-created entries still running, keyed by stamp key; never awaited by a spawn. */
+    protected readonly backendAccessRepairs = new Map<string, Promise<void>>();
+    /** Repair keys requested again while their repair ran: they run once more when it ends. */
+    protected readonly backendAccessRepairReruns = new Set<string>();
 
     /**
      * On a root tenant backend, start the agent access preparation of this tenant's mounted trees as soon as the
@@ -183,13 +204,15 @@ export class QaapTenantSpawnService {
             const roots = [
                 resolveUserReposRoot(resolveQaapReposRoot(), login),
                 path.join(resolveQaapWorktreesRoot(), safeUserIdSegment(login)),
+                // Legacy Run-variants worktrees: mounted into every tenant backend and a tenant tree like the others.
+                path.join(resolveQaapParallelRoot(), safeUserIdSegment(login)),
             ];
             for (const root of roots) {
                 if (fs.existsSync(root)) {
                     this.prepareTenantBackendAgentAccessAsync(root).catch(error => {
                         console.warn(`[qaap-security] early agent access preparation of ${root} failed; the first agent spawn `
                             + `reports it: ${error instanceof Error ? error.message : String(error)}`);
-                    });
+                    }).then(() => this.repairBackendAccessToAgentEntries(root));
                 }
             }
         } catch (error) {
@@ -643,7 +666,7 @@ export class QaapTenantSpawnService {
         if (uid === undefined) {
             throw new Error('Refusing to grant workspace directory access without a non-root agent uid.');
         }
-        const result = this.grantAgentAccess(uid, 'directory', directories);
+        const result = this.grantAgentAccess(uid, 'directory', directories, true);
         if (!result.ok) {
             throw new Error(`Could not grant the non-root agent uid ${uid} access to ${directories.join(', ')} (${result.reason}).`);
         }
@@ -684,12 +707,12 @@ export class QaapTenantSpawnService {
                 throw new Error('Refusing to prepare tenant workspace access without a non-root agent uid.');
             }
             uid = resolved;
-            key = this.aclSweepKey(uid, root);
+            key = this.aclSweepKey(uid, root, true);
             const inFlight = this.tenantBackendAgentRootSweeps.get(key);
             if (inFlight) {
                 return inFlight;
             }
-            const rootAcl = this.grantAgentAccess(uid, 'directory', [root]);
+            const rootAcl = this.grantAgentAccess(uid, 'directory', [root], true);
             if (!rootAcl.ok) {
                 throw new Error(`Could not grant the non-root agent access to its tenant workspace ${root} (${rootAcl.reason}); install the acl package.`);
             }
@@ -722,7 +745,7 @@ export class QaapTenantSpawnService {
 
     /** Sweeps what the backend owns under the tenant root in a child process; rejects with the fatal cause. */
     protected async sweepTenantBackendAgentRoot(root: string, uid: number): Promise<void> {
-        const result = await this.sweepAgentAccessSinceLastSweep(uid, root);
+        const result = await this.sweepAgentAccessSinceLastSweep(uid, root, true);
         if (!result.ok) {
             throw new Error(`Could not prepare tenant workspace directories for agent uid ${uid} (${result.reason}); install find and acl.`);
         }
@@ -751,11 +774,28 @@ export class QaapTenantSpawnService {
     }
 
     /**
+     * The ACL of a directory granted to the agent uid: read and write for it, plus a default entry so later children
+     * inherit it. With `backendInherits` (the tenant workspace only), children also inherit an entry for the backend's own
+     * uid: an entry the agent creates is owned by the agent, and the backend (root without CAP_DAC_OVERRIDE) would
+     * otherwise fall into `other` and could not save an agent-created file or create `.git/worktrees/<id>`. It adds no
+     * access for the agent.
+     */
+    protected agentDirectoryAcl(uid: number, backendInherits: boolean): string {
+        return `u:${uid}:rwx,d:u:${uid}:rwx${backendInherits ? `,d:u:${TENANT_BACKEND_ROOT_UID}:rwx` : ''}`;
+    }
+
+    /**
      * Gives the agent uid access to `paths`: `directory` for read and write with later entries included, `file` for read
      * and write, `traverse` to pass through a directory it cannot list. `chgrp -h` never follows a link: the agent can
      * replace entries in the directories it writes to, and a followed link could put a backend file in the agent's group.
+     * `backendInherits` (directories of the tenant workspace): see {@link agentDirectoryAcl}; group mode needs nothing more.
      */
-    protected grantAgentAccess(uid: number, access: 'directory' | 'file' | 'traverse', paths: readonly string[]): QaapTenantAccessCommandResult {
+    protected grantAgentAccess(
+        uid: number,
+        access: 'directory' | 'file' | 'traverse',
+        paths: readonly string[],
+        backendInherits = false,
+    ): QaapTenantAccessCommandResult {
         if (this.usesAgentGroupAccess()) {
             const group = this.runTenantAccessCommand('chgrp', ['-h', this.agentAccessGroup(uid), ...paths]);
             if (!group.ok) {
@@ -764,7 +804,7 @@ export class QaapTenantSpawnService {
             const mode = access === 'directory' ? 'g+rwxs' : access === 'file' ? 'g+rw' : 'g=x';
             return this.runTenantAccessCommand('chmod', [mode, ...paths]);
         }
-        const spec = access === 'directory' ? `u:${uid}:rwx,d:u:${uid}:rwx` : access === 'file' ? `u:${uid}:rw` : `u:${uid}:--x`;
+        const spec = access === 'directory' ? this.agentDirectoryAcl(uid, backendInherits) : access === 'file' ? `u:${uid}:rw` : `u:${uid}:--x`;
         return this.runTenantAccessCommand('setfacl', ['-m', spec, ...paths]);
     }
 
@@ -789,31 +829,39 @@ export class QaapTenantSpawnService {
      * the ctime of what it touched) and is written only after a complete successful sweep; an entry created during
      * the sweep inherits the parent's default ACL. The walk runs in a child process (`find`), never on the event loop.
      */
-    protected async sweepAgentAccessSinceLastSweep(uid: number, dir: string): Promise<QaapTenantAccessCommandResult> {
-        const stamp = this.aclSweepStampPath(uid, dir);
+    protected async sweepAgentAccessSinceLastSweep(uid: number, dir: string, backendInherits = false): Promise<QaapTenantAccessCommandResult> {
+        const stamp = this.aclSweepStampPath(uid, dir, backendInherits);
         const changedSince = stamp && fs.existsSync(stamp) ? stamp : undefined;
         // One walk grants directories and files: the walk itself is the cost once few entries changed (~63,000
         // stats per cold start on staging, twice), so two passes doubled it.
-        const result = await this.sweepAgentAccessBothTypes(uid, dir, changedSince);
+        const result = await this.sweepAgentAccessBothTypes(uid, dir, changedSince, backendInherits);
         if (stamp && result.ok) {
             this.writeAclSweepStamp(stamp);
         }
         return result;
     }
 
-    /** Identity of a sweep: the same root, uid and access mode share one sweep and one stamp. */
-    protected aclSweepKey(uid: number, dir: string): string {
-        const mode = this.usesAgentGroupAccess() ? `group-${this.agentAccessGroup(uid)}` : 'acl';
+    /**
+     * Identity of a sweep: the same root, uid and access mode share one sweep and one stamp. A sweep that also gives the
+     * backend a default entry ({@link agentDirectoryAcl}) has its own ACL variant, so stamps of the older sweep do not
+     * hide the directories it never gave that entry.
+     */
+    protected aclSweepKey(uid: number, dir: string, backendInherits = false): string {
+        const mode = this.usesAgentGroupAccess() ? `group-${this.agentAccessGroup(uid)}` : backendInherits ? ACL_SWEEP_BACKEND_INHERITS_VARIANT : 'acl';
         return `${path.resolve(dir)}\0${uid}\0${mode}`;
     }
 
     /** Stamp of the last complete sweep of `dir` for `uid` in the current access mode, or `undefined` when stamps are off. */
-    protected aclSweepStampPath(uid: number, dir: string): string | undefined {
+    protected aclSweepStampPath(uid: number, dir: string, backendInherits = false): string | undefined {
+        return this.stampPathForKey(this.aclSweepKey(uid, dir, backendInherits));
+    }
+
+    protected stampPathForKey(key: string): string | undefined {
         const directory = this.aclSweepStampDirectory();
         if (!directory) {
             return undefined;
         }
-        const id = createHash('sha256').update(this.aclSweepKey(uid, dir)).digest('hex').slice(0, 32);
+        const id = createHash('sha256').update(key).digest('hex').slice(0, 32);
         return path.join(directory, `${id}.stamp`);
     }
 
@@ -831,11 +879,11 @@ export class QaapTenantSpawnService {
             : undefined;
     }
 
-    /** Best effort: without a stamp the next sweep is a full one, which is only slower. */
-    protected writeAclSweepStamp(stamp: string): void {
+    /** Best effort: without a stamp the next sweep is a full one, which is only slower. `at` defaults to now. */
+    protected writeAclSweepStamp(stamp: string, at?: Date): void {
         try {
             fs.mkdirSync(path.dirname(stamp), { recursive: true, mode: 0o700 });
-            const now = new Date();
+            const now = at ?? new Date();
             fs.writeFileSync(stamp, `${now.toISOString()}\n`, { mode: 0o600 });
             fs.utimesSync(stamp, now, now);
         } catch (error) {
@@ -844,19 +892,12 @@ export class QaapTenantSpawnService {
     }
 
     /** {@link sweepAgentAccess} for directories and files in a single `find` walk, run asynchronously. */
-    protected async sweepAgentAccessBothTypes(uid: number, dir: string, changedSince?: string): Promise<QaapTenantAccessCommandResult> {
+    protected async sweepAgentAccessBothTypes(uid: number, dir: string, changedSince?: string, backendInherits = false): Promise<QaapTenantAccessCommandResult> {
         const select = [dir, '-xdev', '-uid', '0', ...(changedSince ? ['-cnewer', changedSince] : [])];
-        const branch = (type: 'd' | 'f', actions: readonly string[]): string[] => ['(', '-type', type, ...actions, ')'];
         // Group the `-o` branches so `-xdev`, `-uid 0` and `-cnewer` apply to both directories and files.
         // In POSIX/GNU `find`, implicit `-a` binds tighter than `-o`, so an ungrouped `-o` dropped `-uid 0`
         // (and `-cnewer`) on the file branch and ran `setfacl`/`chgrp` on every agent-owned file.
-        const both = (dirActions: readonly string[], fileActions: readonly string[]): string[] => [
-            '(',
-            ...branch('d', dirActions),
-            '-o',
-            ...branch('f', fileActions),
-            ')',
-        ];
+        const both = (dirActions: readonly string[], fileActions: readonly string[]): string[] => this.findBothTypes(dirActions, fileActions);
         if (this.usesAgentGroupAccess()) {
             const group = this.agentAccessGroup(uid);
             return this.tolerateUnreadableSubtrees(await this.runTenantAccessCommandAsync('find', [
@@ -870,10 +911,115 @@ export class QaapTenantSpawnService {
         return this.tolerateUnreadableSubtrees(await this.runTenantAccessCommandAsync('find', [
             ...select,
             ...both(
-                ['-exec', 'setfacl', '-m', `u:${uid}:rwx,d:u:${uid}:rwx`, '{}', '+'],
+                ['-exec', 'setfacl', '-m', this.agentDirectoryAcl(uid, backendInherits), '{}', '+'],
                 ['-exec', 'setfacl', '-m', `u:${uid}:rwX`, '{}', '+'],
             ),
         ]));
+    }
+
+    /**
+     * `( ( -type d <dirActions> ) -o ( -type f <fileActions> ) )`. Grouped, so every test before it (`-uid`, `-cnewer`,
+     * `-newerct`) applies to both branches: in POSIX/GNU `find`, implicit `-a` binds tighter than `-o`.
+     */
+    protected findBothTypes(dirActions: readonly string[], fileActions: readonly string[]): string[] {
+        const branch = (type: 'd' | 'f', actions: readonly string[]): string[] => ['(', '-type', type, ...actions, ')'];
+        return ['(', ...branch('d', dirActions), '-o', ...branch('f', fileActions), ')'];
+    }
+
+    /**
+     * Gives the backend (its own uid, {@link TENANT_BACKEND_ROOT_UID}) access to what the agent uid owns under `cwd`, as
+     * the agent uid: only an entry's owner can change its ACL (the backend has no CAP_FOWNER). Directories get the entry
+     * and a default entry, files read and write. Catches what the default entry of {@link agentDirectoryAcl} cannot:
+     * entries created before it existed, and files created with an explicit mode (`cp`, `tar`, `fs.copyFile`, `chmod`)
+     * or moved in from another filesystem, whose mask hides the inherited entry.
+     *
+     * Fire-and-forget, best effort: it never rejects, no spawn waits for it, and a failure is logged and never recorded
+     * as a workspace sweep failure (a failed ACL sweep that blocked spawns once hung every agent). The walk after the
+     * first complete one only looks at entries whose status changed since that one started (`-newerct @<epoch>`: the
+     * agent cannot read the backend's stamp file, so `-cnewer <stamp>` would fail and pass as tolerated). It runs with a
+     * fixed PATH and no other environment, so the backend's secrets never reach a process the agent uid can inspect.
+     * A no-op outside a root tenant backend in ACL mode (gVisor's group mode already shares new entries with the backend).
+     */
+    repairBackendAccessToAgentEntries(cwd: string): Promise<void> {
+        try {
+            if (!this.isAgentWorkspaceDirectoryGrantApplicable() || this.usesAgentGroupAccess()) {
+                return Promise.resolve();
+            }
+            const dir = path.resolve(this.canonicalizeCwd(cwd));
+            if (!resolveTenantIsolationRoot(resolveQaapReposRoot(), resolveQaapWorktreesRoot(), dir) || !fs.existsSync(dir)) {
+                return Promise.resolve();
+            }
+            const identity = this.resolveSpawnIdentity(dir);
+            if (identity.uid === undefined || identity.uid === TENANT_BACKEND_ROOT_UID) {
+                return Promise.resolve();
+            }
+            this.assertDropIsComplete(identity);
+            const uid = identity.uid;
+            const gid = identity.gid ?? uid;
+            const key = `${dir}\0${uid}\0${BACKEND_ACCESS_REPAIR_VARIANT}`;
+            const inFlight = this.backendAccessRepairs.get(key);
+            if (inFlight) {
+                // Entries created after that walk passed them would wait for the next repair: run once more after it.
+                this.backendAccessRepairReruns.add(key);
+                return inFlight;
+            }
+            const repair: Promise<void> = this.runBackendAccessRepair(dir, uid, gid, key)
+                .catch(error => this.warnBackendAccessRepair(dir, error instanceof Error ? error.message : String(error)))
+                .finally(() => {
+                    if (this.backendAccessRepairs.get(key) === repair) {
+                        this.backendAccessRepairs.delete(key);
+                    }
+                    if (this.backendAccessRepairReruns.delete(key)) {
+                        this.repairBackendAccessToAgentEntries(dir).catch(() => undefined);
+                    }
+                });
+            this.backendAccessRepairs.set(key, repair);
+            return repair;
+        } catch (error) {
+            this.warnBackendAccessRepair(cwd, error instanceof Error ? error.message : String(error));
+            return Promise.resolve();
+        }
+    }
+
+    protected async runBackendAccessRepair(dir: string, uid: number, gid: number, key: string): Promise<void> {
+        const stamp = this.stampPathForKey(key);
+        const startedAt = new Date();
+        let since: number | undefined;
+        if (stamp) {
+            try {
+                since = Math.floor(fs.statSync(stamp).mtimeMs / 1000) - BACKEND_ACCESS_REPAIR_SLACK_SECONDS;
+            } catch {
+                since = undefined;
+            }
+        }
+        const findArgs = [
+            dir, '-xdev', '-uid', String(uid),
+            ...(since !== undefined ? ['-newerct', `@${since}`] : []),
+            ...this.findBothTypes(
+                ['-exec', 'setfacl', '-m', `u:${TENANT_BACKEND_ROOT_UID}:rwx,d:u:${TENANT_BACKEND_ROOT_UID}:rwx`, '{}', '+'],
+                ['-exec', 'setfacl', '-m', `u:${TENANT_BACKEND_ROOT_UID}:rwX`, '{}', '+'],
+            ),
+        ];
+        // The backend cannot signal the agent uid (no CAP_KILL): the deadline is enforced as that uid.
+        const deadline = withSelfEnforcedDeadline('find', findArgs, TENANT_ACCESS_COMMAND_TIMEOUT_MS);
+        const result = this.tolerateUnreadableSubtrees(await this.runTenantAccessCommandAsync(
+            this.setprivCommand(),
+            ['--reuid', String(uid), '--regid', String(gid), '--clear-groups', '--', deadline.file, ...deadline.args],
+            // `/`: the backend never changes into an agent-owned directory (it may not be able to enter it); `find` takes `dir`.
+            { env: { PATH: BACKEND_ACCESS_REPAIR_PATH, LC_ALL: 'C' }, cwd: '/' },
+        ));
+        if (!result.ok) {
+            this.warnBackendAccessRepair(dir, result.reason ?? 'unknown reason');
+            return;
+        }
+        if (stamp) {
+            this.writeAclSweepStamp(stamp, startedAt);
+        }
+    }
+
+    protected warnBackendAccessRepair(dir: string, reason: string): void {
+        console.warn(`[qaap-security] could not give the tenant backend access to agent-created entries under ${dir} (${reason}); `
+            + 'the IDE may not save or create entries there until the next repair.');
     }
 
     /**
@@ -906,7 +1052,11 @@ export class QaapTenantSpawnService {
      * which take seconds on a large tree. Same deadline and the same result shape; a stderr longer than
      * {@link TENANT_ACCESS_COMMAND_STDERR_LIMIT} is reported without its lines, so it can never pass as tolerated.
      */
-    protected runTenantAccessCommandAsync(file: string, args: readonly string[]): Promise<QaapTenantAccessCommandResult> {
+    protected runTenantAccessCommandAsync(
+        file: string,
+        args: readonly string[],
+        options: { readonly env?: NodeJS.ProcessEnv; readonly cwd?: string } = {},
+    ): Promise<QaapTenantAccessCommandResult> {
         return new Promise(resolve => {
             let stderr = '';
             let truncated = false;
@@ -923,7 +1073,7 @@ export class QaapTenantSpawnService {
             };
             let child: ChildProcess;
             try {
-                child = spawn(file, [...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+                child = spawn(file, [...args], { stdio: ['ignore', 'ignore', 'pipe'], ...(options.env ? { env: options.env } : {}), ...(options.cwd ? { cwd: options.cwd } : {}) });
             } catch (error) {
                 finish(this.tenantAccessCommandResult(file, error instanceof Error ? error : new Error(String(error)), undefined, undefined, ''));
                 return;
