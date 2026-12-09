@@ -40,6 +40,8 @@ import {
     fingerprintMobileExecutionEvent,
     fingerprintMobileExecutionEvents,
     formatMobileEventSummary,
+    mobileToolGroupStateIconClass,
+    resolveMobileToolGroupState,
 } from './mobile-execution-event-fingerprint';
 import {
     renderMobileTerminalOutput,
@@ -52,6 +54,7 @@ import {
     createMobileToolFileDetailSpan,
     createMobileExecutionEventElement,
     mobileToolGroupStateLabel,
+    mobileToolStateIconClass,
     syncMobileNarrativeToggle,
 } from './mobile-execution-event-renderer';
 import { MOBILE_EXECUTION_TIMELINE_CLASS, createMobileExecutionEventTimeline } from './qaap-execution-event-timeline';
@@ -177,7 +180,10 @@ function patchMobileExecutionEventSection(
         // function is ever called.
         throw new Error('patchMobileExecutionEventSection: missing tool group despite passing validation');
     }
+    const prevState = resolveMobileToolGroupState(prev);
+    const nextState = resolveMobileToolGroupState(next);
     group.classList.toggle('failed', next.hasError);
+    group.classList.toggle('denied', nextState === 'denied');
     group.classList.toggle('running', next.hasPending);
     group.classList.toggle('finished', !next.hasPending);
     // Preserve classes added at create time (e.g. theia-mod-web-search).
@@ -206,16 +212,17 @@ function patchMobileExecutionEventSection(
     }
 
     const state = group.querySelector<HTMLElement>('.theia-mobile-tool-group-state');
-    if (state && (prev.hasPending !== next.hasPending || prev.hasError !== next.hasError)) {
-        state.classList.toggle('failed', next.hasError);
-        state.classList.toggle('running', next.hasPending && !next.hasError);
-        state.classList.toggle('complete', !next.hasPending && !next.hasError);
+    if (state && prevState !== nextState) {
+        state.classList.toggle('failed', nextState === 'failed');
+        state.classList.toggle('running', nextState === 'running');
+        state.classList.toggle('denied', nextState === 'denied');
+        state.classList.toggle('complete', nextState === 'complete');
         const stateLabel = mobileToolGroupStateLabel(next);
         state.setAttribute('aria-label', stateLabel);
         state.title = stateLabel;
         const stateIcon = state.querySelector<HTMLElement>('.codicon');
         if (stateIcon) {
-            stateIcon.className = `codicon ${next.hasError ? 'codicon-error' : next.hasPending ? 'codicon-loading theia-animation-spin' : 'codicon-check'}`;
+            stateIcon.className = `codicon ${mobileToolGroupStateIconClass(nextState)}`;
         }
     }
 
@@ -250,14 +257,14 @@ function patchMobileToolDetail(
 ): void {
     if (el instanceof HTMLDetailsElement && el.classList.contains('theia-mobile-terminal-output')) {
         el.classList.toggle('failed', nextTool.isError);
-        el.classList.toggle('complete', nextTool.isFinished && !nextTool.isError);
+        el.classList.toggle('denied', nextTool.isRejected);
+        el.classList.toggle('complete', nextTool.isFinished && !nextTool.isError && !nextTool.isRejected);
         el.classList.toggle('running', !nextTool.isFinished);
 
-        if (prevTool.isError !== nextTool.isError || prevTool.isFinished !== nextTool.isFinished) {
+        if (prevTool.isError !== nextTool.isError || prevTool.isRejected !== nextTool.isRejected || prevTool.isFinished !== nextTool.isFinished) {
             const stateIcon = el.querySelector<HTMLElement>('.theia-mobile-terminal-output-state');
             if (stateIcon) {
-                stateIcon.className =
-                    `codicon ${nextTool.isError ? 'codicon-error' : nextTool.isFinished ? 'codicon-check' : 'codicon-loading theia-animation-spin'} theia-mobile-terminal-output-state`;
+                stateIcon.className = `codicon ${mobileToolStateIconClass(nextTool)} theia-mobile-terminal-output-state`;
             }
         }
 
@@ -314,6 +321,7 @@ function patchMobileToolDetail(
     // changes icon/link semantics) are rare one-shot changes and plain rows
     // carry no animations, so a targeted row replace is safe there.
     if (prevTool.isError !== nextTool.isError
+        || prevTool.isRejected !== nextTool.isRejected
         || prevEvent.kind !== event.kind
         || prevTool.kind !== nextTool.kind) {
         el.replaceWith(createMobileToolDetailElement(event, nextTool, index));

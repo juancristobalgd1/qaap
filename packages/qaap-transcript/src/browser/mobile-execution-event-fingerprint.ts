@@ -9,15 +9,51 @@
 // the timeline renderer and patcher to detect whether a re-render can be
 // skipped (signature unchanged). Extracted from qaap-execution-event-timeline.ts.
 
+import { nls } from '@theia/core/lib/common/nls';
 import type {
     MobileExecutionTool,
     MobileExecutionEvent,
+    MobileToolGroupState,
 } from './mobile-execution-event-types';
 
+/**
+ * "3 files", leaving out the calls that were refused and never ran: "1 file, 1 denied", or just "denied" when every
+ * call of the group was refused.
+ */
 export function formatMobileEventSummary(event: MobileExecutionEvent): string {
-    const count = event.tools.length;
+    const denied = event.deniedCount ?? 0;
+    const count = event.tools.length - denied;
+    if (denied > 0 && count <= 0) {
+        return nls.localize('qaap/mobileProjects/toolGroupAllDenied', 'denied');
+    }
     const noun = pluralize(count, mobileToolNoun(event));
-    return `${count} ${noun}`;
+    return denied > 0
+        ? nls.localize('qaap/mobileProjects/toolGroupSomeDenied', '{0} {1}, {2} denied', count, noun, denied)
+        : `${count} ${noun}`;
+}
+
+/** Failed wins, then running; a settled group whose calls were all refused is denied, otherwise complete. */
+export function resolveMobileToolGroupState(
+    event: Pick<MobileExecutionEvent, 'hasError' | 'hasPending'> & Partial<Pick<MobileExecutionEvent, 'deniedCount' | 'tools'>>,
+): MobileToolGroupState {
+    if (event.hasError) {
+        return 'failed';
+    }
+    if (event.hasPending) {
+        return 'running';
+    }
+    const denied = event.deniedCount ?? 0;
+    return denied > 0 && denied >= (event.tools?.length ?? 0) ? 'denied' : 'complete';
+}
+
+/** Codicon classes of a tool group's (or tool row's) state icon. */
+export function mobileToolGroupStateIconClass(state: MobileToolGroupState): string {
+    switch (state) {
+        case 'failed': return 'codicon-error';
+        case 'running': return 'codicon-loading theia-animation-spin';
+        case 'denied': return 'codicon-circle-slash';
+        default: return 'codicon-check';
+    }
 }
 
 /**
@@ -56,6 +92,7 @@ export function fingerprintMobileTool(tool: MobileExecutionTool): string {
         tool.filePath ?? '',
         tool.isFinished ? '1' : '0',
         tool.isError ? '1' : '0',
+        tool.isRejected ? '1' : '0',
         `${args?.length ?? 0}:${result?.length ?? 0}`,
         result?.slice(0, 16) ?? '',
         result?.slice(-32) ?? '',
@@ -72,6 +109,7 @@ export function fingerprintMobileExecutionEvent(event: MobileExecutionEvent): st
         event.narrative,
         event.hasPending ? '1' : '0',
         event.hasError ? '1' : '0',
+        String(event.deniedCount ?? 0),
         event.tools.map(fingerprintMobileTool).join('\u001e'),
     ].join('\u001d');
 }
