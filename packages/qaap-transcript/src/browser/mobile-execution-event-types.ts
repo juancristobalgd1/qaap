@@ -23,6 +23,8 @@ export interface MobileExecutionTool {
     isTerminal: boolean;
     isVerification: boolean;
     isError: boolean;
+    /** The call was refused (user denial or Tool Gate) and never ran; not an error and not a completed change. */
+    isRejected: boolean;
     isFinished: boolean;
 }
 
@@ -36,7 +38,12 @@ export interface MobileExecutionEvent {
     tools: MobileExecutionTool[];
     hasPending: boolean;
     hasError: boolean;
+    /** How many of {@link tools} were refused and never ran (left out of the summary count). */
+    deniedCount?: number;
 }
+
+/** Visual state of a tool group: an all-refused group is "denied", never "completed". */
+export type MobileToolGroupState = 'failed' | 'running' | 'denied' | 'complete';
 
 export interface MobileExecutionTimeline {
     events: MobileExecutionEvent[];

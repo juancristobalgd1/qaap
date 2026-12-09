@@ -16,6 +16,7 @@ import { classifyTranscriptToolActivityKind, extractTranscriptTaskSummary } from
 import { isTranscriptSubagentToolName } from '../common/qaap-transcript-activity-nesting';
 import { parseQaapTranscriptPreviewToolOperation } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isAgentToolResultFailure } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
+import { isTranscriptToolCallRejected } from '../common/qaap-transcript-tool-rejection';
 import {
     isTranscriptWebSearchTool,
     parseTranscriptWebSearchQuery,
@@ -98,6 +99,7 @@ export function buildMobileExecutionEvents(segments: readonly QaapAgentMessageSe
             tools: [toMobileTool(segment, i, descriptor)],
             hasPending: !segment.finished,
             hasError: isToolError(segment),
+            deniedCount: isToolRejected(segment) ? 1 : 0,
         };
         events.push(event);
     }
@@ -124,6 +126,7 @@ function toMobileTool(
         isTerminal: descriptor.kind === 'run' || descriptor.kind === 'verification',
         isVerification: descriptor.kind === 'verification',
         isError: isToolError(segment),
+        isRejected: isToolRejected(segment),
         isFinished: segment.finished,
     };
 }
@@ -131,10 +134,16 @@ function toMobileTool(
 function updateMobileEventState(event: MobileExecutionEvent): void {
     event.hasPending = event.tools.some(t => !t.isFinished);
     event.hasError = event.tools.some(t => t.isError);
+    event.deniedCount = event.tools.filter(t => t.isRejected).length;
+}
+
+/** A finished call the user (or the Tool Gate) refused: it never ran, so it is neither an error nor a completed step. */
+function isToolRejected(segment: Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>): boolean {
+    return segment.finished && isTranscriptToolCallRejected(segment.result);
 }
 
 function isToolError(segment: Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>): boolean {
-    if (!segment.finished) {
+    if (!segment.finished || isToolRejected(segment)) {
         return false;
     }
     // Use the shared failure detector so substrings inside file paths

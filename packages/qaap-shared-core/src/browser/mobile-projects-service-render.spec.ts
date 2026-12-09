@@ -77,6 +77,11 @@ describe('createGithubProjectExtracted when the plan has no room for another rep
     let disableJSDOM: (() => void) | undefined;
     let originalFetch: typeof fetch;
     let dialogStub: sinon.SinonStub | undefined;
+    let consoleWarn: sinon.SinonStub | undefined;
+    let consoleInfo: sinon.SinonStub | undefined;
+    /** What the dialog showed inline for each Create: the submit's failure, or `undefined` once it succeeded. */
+    let submitOutcomes: Array<{ message: string; planLimit?: string } | undefined>;
+    let upgradeAvailable: boolean;
 
     before(() => {
         disableJSDOM = enableJSDOM();
@@ -86,43 +91,74 @@ describe('createGithubProjectExtracted when the plan has no room for another rep
 
     beforeEach(() => {
         originalFetch = globalThis.fetch;
+        submitOutcomes = [];
+        upgradeAvailable = false;
+        consoleWarn = sinon.stub(console, 'warn');
+        consoleInfo = sinon.stub(console, 'info');
         const { QaapNewProjectDialog } = require('./qaap-new-project-dialog');
-        dialogStub = sinon.stub(QaapNewProjectDialog.prototype, 'open').resolves({ name: 'demo', private: true });
+        // The real dialog stays open and calls `submit`; here one Create is pressed and the dialog closes only on success.
+        dialogStub = sinon.stub(QaapNewProjectDialog.prototype, 'open').callsFake(async function (this: {
+            options: { submit?: (v: unknown) => Promise<{ message: string; planLimit?: string } | undefined>; onUpgrade?: () => void };
+        }) {
+            const value = { name: 'demo', private: true };
+            upgradeAvailable = !!this.options.onUpgrade;
+            const failure = await this.options.submit!(value);
+            submitOutcomes.push(failure);
+            if (failure?.planLimit) {
+                this.options.onUpgrade?.();
+            }
+            return failure ? undefined : value;
+        });
     });
 
     afterEach(() => {
         globalThis.fetch = originalFetch;
         dialogStub?.restore();
+        consoleWarn?.restore();
+        consoleInfo?.restore();
     });
 
-    it('shows the plan-limit message with Upgrade (opening billing) and no lingering "Creating…"', async () => {
+    it('shows the plan limit inside the dialog with Upgrade plan, logs one timed line, and shows no toast or notification', async () => {
         globalThis.fetch = (async () => new Response(JSON.stringify({
             error: 'plan_repo_limit', code: 'plan_limit', reason: 'repo_limit', planId: 'starter', limit: 3,
             message: 'Your starter plan allows 3 active repositories.',
         }), { status: 403, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
-        const warnings: Array<{ message: string; actions: string[] }> = [];
-        const errors: string[] = [];
+        const notifications: string[] = [];
         const commands: string[] = [];
         const ctx = {
             messageService: {
-                warn: async (message: string, ...actions: string[]) => {
-                    warnings.push({ message, actions });
-                    return actions[0];
-                },
-                error: async (message: string) => { errors.push(message); return undefined; },
+                warn: async (message: string) => { notifications.push(message); return undefined; },
+                error: async (message: string) => { notifications.push(message); return undefined; },
             },
             commandService: { executeCommand: async (id: string) => { commands.push(id); } },
         };
         const { createGithubProjectExtracted } = require('./mobile-projects-service-render');
         const result = await createGithubProjectExtracted(ctx);
         expect(result).to.equal(undefined);
-        expect(errors).to.deep.equal([]);
-        expect(warnings).to.have.length(1);
-        expect(warnings[0].message).to.match(/reached the number of active repositories your plan allows/);
-        expect(warnings[0].actions).to.deep.equal(['Upgrade plan']);
+        expect(submitOutcomes).to.have.length(1);
+        expect(submitOutcomes[0]?.planLimit).to.equal('repo_limit');
+        expect(submitOutcomes[0]?.message).to.match(/reached the number of active repositories your plan allows/);
+        expect(upgradeAvailable).to.equal(true);
         expect(commands).to.deep.equal(['qaap.workHub.openBilling']);
+        expect(notifications, 'the outcome is in the dialog, not a notification').to.deep.equal([]);
         const toast = document.querySelector('.theia-mobile-snackbar');
-        expect(toast?.classList.contains('theia-mod-visible') ?? false, 'the "Creating…" toast is gone').to.equal(false);
+        expect(toast?.classList.contains('theia-mod-visible') ?? false, 'no "Creating…" toast').to.equal(false);
+        const lines = consoleWarn!.getCalls().map(call => String(call.args[0])).filter(line => line.includes('create-repo'));
+        expect(lines).to.have.length(1);
+        expect(lines[0]).to.match(/^\[qaap-projects\] create-repo failed in \d+ ms status=403 plan_limit=repo_limit$/);
+    });
+
+    it('shows any other refusal inline too, without Upgrade plan', async () => {
+        globalThis.fetch = (async () => new Response(JSON.stringify({ error: 'name already exists on this account' }),
+            { status: 422, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+        const ctx = {
+            messageService: { warn: async () => undefined, error: async () => undefined },
+            commandService: { executeCommand: async () => undefined },
+        };
+        const { createGithubProjectExtracted } = require('./mobile-projects-service-render');
+        expect(await createGithubProjectExtracted(ctx)).to.equal(undefined);
+        expect(submitOutcomes[0]?.planLimit).to.equal(undefined);
+        expect(submitOutcomes[0]?.message).to.contain('already exists');
     });
 
     it('drops a loading toast the flow never settled once its watchdog fires', () => {

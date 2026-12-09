@@ -26,6 +26,34 @@ export function mergeFailedComposerDraft(failedDraft: string, currentDraft: stri
     return `${failedDraft}\n\n${currentDraft}`;
 }
 
+/**
+ * Puts a draft that a send gave back (a cancelled dirty-workspace dialog, a refused create) into the composer's
+ * visible input and focuses it. The draft state is already restored by then, but the input the user typed in was
+ * emptied on send and is not always rebuilt (its host was replaced while the dialog was open, or the composer has
+ * no live target to remount for), which looked like the message was discarded. An input that already shows text
+ * is left alone. The `input` event runs the composer's own draft bookkeeping and Send button state.
+ * Returns true when the input shows the draft afterwards.
+ */
+export function showRestoredComposerDraft(host: ParentNode | undefined, draft: string): boolean {
+    const input = host?.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input');
+    if (!input || !input.isConnected || input.disabled || !draft.trim()) {
+        return false;
+    }
+    if (!input.value.trim()) {
+        input.value = draft;
+        input.dispatchEvent(new (input.ownerDocument.defaultView ?? window).Event('input', { bubbles: true }));
+    }
+    if (input.ownerDocument.activeElement !== input) {
+        input.focus({ preventScroll: true });
+    }
+    try {
+        input.setSelectionRange(input.value.length, input.value.length);
+    } catch {
+        /* selection unsupported on this element */
+    }
+    return input.value.trim() === draft.trim();
+}
+
 // ─── Focus steal check ───────────────────────────────────────────────────────
 
 /**

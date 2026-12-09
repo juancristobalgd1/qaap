@@ -42,7 +42,9 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { QaapTranscriptUserImagePreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview';
 import {
     mergeFailedComposerDraft,
+    showRestoredComposerDraft,
 } from './mobile-projects-transcript-sticky-composer-helpers';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 
 export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, draft: string,
     project: MobileProjectEntry,
@@ -100,6 +102,12 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         } else {
             writeConversationComposerDraft(summary.id, ctx.host.transcriptComposerDraft);
         }
+        // After the caller's remount/render (same task): make sure the text is back in the box the user typed in.
+        const restoredDraft = ctx.host.transcriptComposerDraft;
+        window.setTimeout(() => {
+            const host = ctx.host.transcriptComposerHost;
+            showRestoredComposerDraft(host?.isConnected ? host : MobileSnackbar.findVisibleStickyComposer(), restoredDraft);
+        }, 0);
     };
     const clearComposerDraft = (): void => {
         clearComposerDraftRestored(restoredDraftKey);

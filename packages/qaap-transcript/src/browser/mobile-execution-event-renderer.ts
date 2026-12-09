@@ -37,7 +37,7 @@ import {
     timelineTerminalOpenStateKey,
     recordTimelineDetailsOpenState,
 } from './mobile-execution-timeline-state';
-import { formatMobileEventSummary } from './mobile-execution-event-fingerprint';
+import { formatMobileEventSummary, mobileToolGroupStateIconClass, resolveMobileToolGroupState } from './mobile-execution-event-fingerprint';
 
 export function renderMobileTerminalOutput(content: HTMLElement, result: string): void {
     const clean = stripAnsiEscapes(result);
@@ -202,15 +202,16 @@ export function createMobileExecutionEventElement(
     return section;
 }
 
-/** Localized accessible name of a tool group's state icon (completed, failed or running). */
-export function mobileToolGroupStateLabel(event: Pick<MobileExecutionEvent, 'hasError' | 'hasPending'>): string {
-    if (event.hasError) {
-        return nls.localize('qaap/mobileProjects/toolGroupStateFailed', 'Failed');
+/** Localized accessible name of a tool group's state icon (completed, failed, running or denied). */
+export function mobileToolGroupStateLabel(
+    event: Pick<MobileExecutionEvent, 'hasError' | 'hasPending'> & Partial<Pick<MobileExecutionEvent, 'deniedCount' | 'tools'>>,
+): string {
+    switch (resolveMobileToolGroupState(event)) {
+        case 'failed': return nls.localize('qaap/mobileProjects/toolGroupStateFailed', 'Failed');
+        case 'running': return nls.localize('qaap/mobileProjects/toolGroupStateRunning', 'Running');
+        case 'denied': return nls.localize('qaap/mobileProjects/toolGroupStateDenied', 'Denied');
+        default: return nls.localize('qaap/mobileProjects/toolGroupStateCompleted', 'Completed');
     }
-    if (event.hasPending) {
-        return nls.localize('qaap/mobileProjects/toolGroupStateRunning', 'Running');
-    }
-    return nls.localize('qaap/mobileProjects/toolGroupStateCompleted', 'Completed');
 }
 
 export function createMobileToolGroupElement(
@@ -250,14 +251,18 @@ export function createMobileToolGroupElement(
     meta.className = `theia-mobile-tool-group-meta ${event.hasPending ? 'theia-mod-shimmer' : ''}`;
     meta.textContent = formatMobileEventSummary(event);
 
+    const groupState = resolveMobileToolGroupState(event);
+    if (groupState === 'denied') {
+        details.classList.add('denied');
+    }
     const state = document.createElement('span');
-    state.className = `theia-mobile-tool-group-state ${event.hasError ? 'failed' : event.hasPending ? 'running' : 'complete'}`;
+    state.className = `theia-mobile-tool-group-state ${groupState}`;
     const stateLabel = mobileToolGroupStateLabel(event);
     state.setAttribute('role', 'img');
     state.setAttribute('aria-label', stateLabel);
     state.title = stateLabel;
     const stateIcon = document.createElement('span');
-    stateIcon.className = `codicon ${event.hasError ? 'codicon-error' : event.hasPending ? 'codicon-loading theia-animation-spin' : 'codicon-check'}`;
+    stateIcon.className = `codicon ${mobileToolGroupStateIconClass(groupState)}`;
     state.append(stateIcon);
 
     const chevron = document.createElement('span');
@@ -307,6 +312,11 @@ export function createMobileToolGroupElement(
     return details;
 }
 
+/** State icon of one tool row: error, denied (refused, never ran), done or running. */
+export function mobileToolStateIconClass(tool: Pick<MobileExecutionTool, 'isError' | 'isRejected' | 'isFinished'>): string {
+    return mobileToolGroupStateIconClass(tool.isError ? 'failed' : tool.isRejected ? 'denied' : tool.isFinished ? 'complete' : 'running');
+}
+
 export function createMobileToolDetailElement(
     event: MobileExecutionEvent,
     tool: MobileExecutionTool,
@@ -332,6 +342,26 @@ export function createMobileToolDetailElement(
         ? createMobileFileIconSpan(tool.detail)
         : undefined;
     const canOpenFile = isMobileFileDetailKind(event.kind) && event.kind !== 'delete' && !!tool.filePath;
+
+    // A refused call never ran: a "denied" line, not an error and not a completed change.
+    if (tool.isRejected) {
+        const row = document.createElement('div');
+        row.className = `theia-mobile-tool-detail theia-mod-denied theia-mod-${event.kind}`;
+        row.setAttribute(TRANSCRIPT_TOOL_USE_ID_ATTR, tool.segment.toolUseId);
+        const detail = createMobileToolFileDetailSpan(tool, false);
+        const deniedIcon = document.createElement('span');
+        deniedIcon.className = 'codicon codicon-circle-slash theia-mobile-tool-detail-denied-icon';
+        const deniedLabel = nls.localize('qaap/mobileProjects/toolDetailDenied', 'Denied: this change was not made');
+        deniedIcon.setAttribute('role', 'img');
+        deniedIcon.setAttribute('aria-label', deniedLabel);
+        deniedIcon.title = deniedLabel;
+        if (fileIcon) {
+            row.append(fileIcon, detail, deniedIcon);
+        } else {
+            row.append(detail, deniedIcon);
+        }
+        return row;
+    }
 
     // Error tools get a simple error line
     if (tool.isError) {
@@ -413,7 +443,7 @@ export function createMobileTerminalOutputElement(
     index: number,
 ): HTMLElement {
     const details = document.createElement('details');
-    details.className = `theia-mobile-terminal-output ${tool.isError ? 'failed' : tool.isFinished ? 'complete' : 'running'}`;
+    details.className = `theia-mobile-terminal-output ${tool.isError ? 'failed' : tool.isRejected ? 'denied' : tool.isFinished ? 'complete' : 'running'}`;
     details.setAttribute(TRANSCRIPT_TOOL_USE_ID_ATTR, tool.segment.toolUseId);
 
     // Restore a user-opened state that survives full row rematerialization
@@ -445,7 +475,7 @@ export function createMobileTerminalOutputElement(
     detail.title = tool.detail;
 
     const state = document.createElement('span');
-    state.className = `codicon ${tool.isError ? 'codicon-error' : tool.isFinished ? 'codicon-check' : 'codicon-loading theia-animation-spin'} theia-mobile-terminal-output-state`;
+    state.className = `codicon ${mobileToolStateIconClass(tool)} theia-mobile-terminal-output-state`;
 
     summary.append(detail, state);
     details.append(summary);

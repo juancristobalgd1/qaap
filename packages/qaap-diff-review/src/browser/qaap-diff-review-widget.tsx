@@ -48,12 +48,11 @@ import { confirmVerifyCommitReadiness } from './qaap-verify-commit-confirm';
 import { QaapBulkReviewAction, runQaapBulkReviewAction } from './qaap-diff-review-bulk-action';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { QAAP_DIFF_REVIEW_CHANGES_TIMEOUT_MS, QaapDiffReviewChangesTimeoutError, runQaapDiffReviewChangesRequest } from './qaap-diff-review-changes-request';
+import { pushAndCreateQaapPullRequest } from './qaap-git-push-pull-request';
 
 /** Git extension commands used by the commit without a message (see also QAAP_BULK_REVIEW_GIT_COMMANDS). */
 const GIT_STAGE_ALL = 'git.stageAll';
 const GIT_COMMIT = 'git.commit';
-const PR_CREATE = 'pr.create';
-const PR_PUSH_AND_CREATE = 'pr.pushAndCreate';
 
 interface QaapGitCommitMenuOption {
     action: QaapGitCommitWorkflowAction;
@@ -1479,11 +1478,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         if (!repoPath) {
             return;
         }
-        try {
-            await this.commands.executeCommand(PR_PUSH_AND_CREATE, { repoPath });
-        } catch {
-            await this.commands.executeCommand(PR_CREATE, { repoPath });
-        }
+        await pushAndCreateQaapPullRequest(repoPath, undefined);
     }
 
     protected renderAgentBulkActions(disabled: boolean): React.ReactNode {

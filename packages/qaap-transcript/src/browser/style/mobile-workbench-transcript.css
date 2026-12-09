@@ -3043,6 +3043,11 @@ body.qaap-theme-light .theia-mobile-tool-group.running .theia-mobile-tool-group-
   color: var(--theia-errorForeground);
 }
 
+/* A refused call never ran: muted, neither a success check nor an error. */
+.theia-mobile-tool-group-state.denied {
+  color: var(--theia-descriptionForeground);
+}
+
 .theia-mobile-tool-group-state .codicon {
   font-size: 14px;
 }
@@ -3137,6 +3142,20 @@ body.qaap-theme-light .theia-mobile-tool-group.running .theia-mobile-tool-group-
 
 .theia-mobile-tool-detail.theia-mod-error .theia-mobile-tool-detail-error-icon {
   color: var(--theia-errorForeground);
+  font-size: 14px;
+  margin-left: auto;
+}
+
+.theia-mobile-tool-detail.theia-mod-denied {
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-tool-detail.theia-mod-denied .theia-mobile-tool-detail-detail {
+  text-decoration: line-through;
+}
+
+.theia-mobile-tool-detail.theia-mod-denied .theia-mobile-tool-detail-denied-icon {
+  color: var(--theia-descriptionForeground);
   font-size: 14px;
   margin-left: auto;
 }

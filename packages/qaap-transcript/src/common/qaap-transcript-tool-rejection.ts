@@ -11,6 +11,9 @@
  *   out; ask the user again.", "Blocked by a PreToolUse hook: …", "… this tool was blocked.", "This task is
  *   read-only; it may not modify the workspace.".
  * - Codex / other CLIs: "patch rejected by user", "permission denied by the user", "User declined …".
+ * - OpenCode (`Error: ` prefixed by the stream parser): "The user rejected permission to use this specific tool call.
+ *   …" when a permission prompt is denied, and "The user has specified a rule which prevents you from using this
+ *   specific tool call. …" when a `deny` permission rule refused it.
  */
 const TOOL_CALL_REJECTION_PATTERNS: readonly RegExp[] = [
     /\btool use was rejected\b/i,
@@ -23,6 +26,7 @@ const TOOL_CALL_REJECTION_PATTERNS: readonly RegExp[] = [
     /\b(?:it|this tool|this call|the tool call) was blocked\b/i,
     /\bapproval timed out\b/i,
     /\bmay not modify the workspace\b/i,
+    /\bprevents you from using this specific tool call\b/i,
 ];
 
 /** Whether a tool result says the call was refused (by the user or the Tool Gate) and therefore did not run. */

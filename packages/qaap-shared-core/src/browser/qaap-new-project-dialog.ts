@@ -4,7 +4,9 @@
 // *****************************************************************************
 
 import { AbstractDialog, DialogError, DialogMode } from '@theia/core/lib/browser/dialogs';
+import { Widget } from '@theia/core/lib/browser/widgets';
 import { nls } from '@theia/core/lib/common/nls';
+import { QaapPlanLimit, type QaapPlanLimitReason } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 
 export type QaapNewProjectKind = 'local' | 'github';
 
@@ -14,10 +16,25 @@ export interface QaapNewProjectValue {
     readonly private: boolean;
 }
 
+/** Why {@link QaapNewProjectDialogOptions.submit} did not create the project; shown inside the dialog. */
+export interface QaapNewProjectSubmitFailure {
+    readonly message: string;
+    /** The plan refused it: the dialog offers "Upgrade plan" (when {@link QaapNewProjectDialogOptions.onUpgrade} is set). */
+    readonly planLimit?: QaapPlanLimitReason;
+}
+
 export interface QaapNewProjectDialogOptions {
     readonly kind: QaapNewProjectKind;
     /** GitHub only: the account that will own the repository. */
     readonly owner?: string;
+    /**
+     * Creates the project while the dialog stays open in a busy state. Resolves `undefined` on success (the dialog
+     * closes with the value) or the failure to show inline (the dialog stays open for another try). Without it the
+     * dialog closes on Create and the caller does the work.
+     */
+    readonly submit?: (value: QaapNewProjectValue) => Promise<QaapNewProjectSubmitFailure | undefined>;
+    /** Opens the billing sheet; the dialog closes first. */
+    readonly onUpgrade?: () => void;
 }
 
 let nestedDialogsOpen = 0;
@@ -39,6 +56,12 @@ export class QaapNewProjectDialog extends AbstractDialog<QaapNewProjectValue> {
     protected readonly nameInput: HTMLInputElement;
     protected privateRadio: HTMLInputElement | undefined;
     protected readonly kind: QaapNewProjectKind;
+    protected readonly options: QaapNewProjectDialogOptions;
+    /** True while {@link QaapNewProjectDialogOptions.submit} runs. */
+    protected busy = false;
+    protected submitErrorNode: HTMLElement | undefined;
+    protected upgradeButton: HTMLButtonElement | undefined;
+    protected acceptLabel = '';
 
     protected readonly onEscapeCapture = (event: KeyboardEvent): void => {
         if (event.key !== 'Escape') {
@@ -47,7 +70,9 @@ export class QaapNewProjectDialog extends AbstractDialog<QaapNewProjectValue> {
         // Handled here in the capture phase so no parent overlay or workbench handler closes first.
         event.preventDefault();
         event.stopImmediatePropagation();
-        this.close();
+        if (!this.busy) {
+            this.close();
+        }
     };
 
     constructor(options: QaapNewProjectDialogOptions) {
@@ -57,6 +82,7 @@ export class QaapNewProjectDialog extends AbstractDialog<QaapNewProjectValue> {
                 : nls.localize('qaap/newProject/localTitle', 'New local project'),
         });
         this.kind = options.kind;
+        this.options = options;
 
         if (options.kind === 'github') {
             // Compact Work Hub styling (mobile-workbench-open-repo.css) for the repository form.
@@ -92,9 +118,123 @@ export class QaapNewProjectDialog extends AbstractDialog<QaapNewProjectValue> {
 
         this.controlPanel.removeChild(this.errorMessageNode);
         this.contentNode.appendChild(this.errorMessageNode);
-        this.appendAcceptButton(options.kind === 'github'
+        if (options.submit) {
+            this.contentNode.appendChild(this.createSubmitErrorArea());
+        }
+        this.acceptLabel = options.kind === 'github'
             ? nls.localize('qaap/newProject/createRepository', 'Create repository')
-            : nls.localize('qaap/newProject/createProject', 'Create project'));
+            : nls.localize('qaap/newProject/createProject', 'Create project');
+        this.appendAcceptButton(this.acceptLabel);
+    }
+
+    /** True while the project is being created (the dialog stays open, its inputs locked). */
+    get isBusy(): boolean {
+        return this.busy;
+    }
+
+    protected override async accept(): Promise<void> {
+        const submit = this.options.submit;
+        if (!submit) {
+            return super.accept();
+        }
+        if (!this.resolve || this.busy) {
+            return;
+        }
+        const value = this.value;
+        const error = await this.isValid(value, 'open');
+        if (!DialogError.getResult(error)) {
+            this.setErrorMessage(error);
+            return;
+        }
+        this.showSubmitFailure(undefined);
+        this.setBusy(true);
+        let failure: QaapNewProjectSubmitFailure | undefined;
+        try {
+            failure = await submit(value);
+        } catch (err) {
+            failure = { message: err instanceof Error && err.message ? err.message : String(err) };
+        }
+        this.setBusy(false);
+        if (failure) {
+            this.showSubmitFailure(failure);
+            return;
+        }
+        if (this.resolve) {
+            this.resolve(value);
+            Widget.detach(this);
+        }
+    }
+
+    override close(): void {
+        if (this.busy) {
+            // The request is bounded by the client; closing now would hide its outcome.
+            return;
+        }
+        super.close();
+    }
+
+    protected override setErrorMessage(error: DialogError): void {
+        super.setErrorMessage(error);
+        if (this.busy && this.acceptButton) {
+            this.acceptButton.disabled = true;
+        }
+    }
+
+    protected setBusy(busy: boolean): void {
+        this.busy = busy;
+        this.node.classList.toggle('qaap-mod-busy', busy);
+        this.nameInput.disabled = busy;
+        this.contentNode.querySelectorAll<HTMLInputElement>('input[type="radio"]').forEach(radio => { radio.disabled = busy; });
+        if (this.closeButton) {
+            this.closeButton.disabled = busy;
+        }
+        if (this.acceptButton) {
+            this.acceptButton.disabled = busy;
+            this.acceptButton.textContent = busy
+                ? nls.localize('qaap/newProject/creating', 'Creating…')
+                : this.acceptLabel;
+        }
+        this.contentNode.setAttribute('aria-busy', String(busy));
+    }
+
+    protected createSubmitErrorArea(): HTMLElement {
+        const area = document.createElement('div');
+        area.className = 'qaap-new-project-dialog-submit-error';
+        area.setAttribute('role', 'alert');
+        area.hidden = true;
+        this.submitErrorNode = document.createElement('div');
+        this.submitErrorNode.className = 'qaap-new-project-dialog-submit-error-message';
+        area.appendChild(this.submitErrorNode);
+        if (this.options.onUpgrade) {
+            const onUpgrade = this.options.onUpgrade;
+            this.upgradeButton = document.createElement('button');
+            this.upgradeButton.type = 'button';
+            this.upgradeButton.className = 'theia-button main qaap-new-project-dialog-upgrade';
+            this.upgradeButton.textContent = QaapPlanLimit.ctaLabel('repo_limit');
+            this.upgradeButton.hidden = true;
+            this.upgradeButton.addEventListener('click', () => {
+                this.close();
+                onUpgrade();
+            });
+            area.appendChild(this.upgradeButton);
+        }
+        return area;
+    }
+
+    /** Shows (or, with `undefined`, clears) why the last Create did not go through. */
+    protected showSubmitFailure(failure: QaapNewProjectSubmitFailure | undefined): void {
+        const area = this.submitErrorNode?.parentElement;
+        if (!area || !this.submitErrorNode) {
+            return;
+        }
+        area.hidden = !failure;
+        this.submitErrorNode.textContent = failure?.message ?? '';
+        if (this.upgradeButton) {
+            this.upgradeButton.hidden = !failure?.planLimit;
+            if (failure?.planLimit) {
+                this.upgradeButton.textContent = QaapPlanLimit.ctaLabel(failure.planLimit);
+            }
+        }
     }
 
     get value(): QaapNewProjectValue {
