@@ -5,6 +5,7 @@
 
 import type { QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import { buildQaapCodexFileChangeToolArgs, type QaapCodexFileUpdateChange } from './qaap-codex-file-change';
+import { readCodexTopLevelErrorText } from './qaap-codex-stream';
 import { normalizeQaiqToolName } from './qaap-qaiq-stream';
 import type { QaapCliAgUiStreamEmitter } from './qaap-cli-ag-ui-stream';
 
@@ -77,6 +78,12 @@ export class QaapCodexAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         const events: QaapAgUiEvent[] = [];
         if (envelope.msg?.type === 'text' && envelope.msg.content?.trim()) {
             events.push(...this.appendText(envelope.msg.content));
+            return events;
+        }
+        const topLevelError = readCodexTopLevelErrorText(envelope);
+        if (topLevelError) {
+            events.push(...this.endLiveStreams());
+            events.push({ type: 'RUN_ERROR', message: topLevelError });
             return events;
         }
         if (envelope.error?.message?.trim()) {

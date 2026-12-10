@@ -60,6 +60,7 @@ import {
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { formatQaapUserMcpDetachedHintNote } from './user-mcp/qaap-user-mcp-detached-hint-note';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
+import { createAgentFatalStreamErrorWatcher, type QaapAgentFatalStreamError } from './qaap-agent-fatal-stream-error';
 import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
 import { createOpencodeSessionErrorWatcher } from './qaap-opencode-fatal-error';
@@ -1383,6 +1384,21 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 },
             })
             : undefined;
+        // Every harness but OpenCode (which keeps its watchers below): a sign-in, quota or model error that the CLI prints
+        // while it keeps running ends the turn at once, instead of after the CLI's own exit or the idle timeout.
+        const agentFatalStreamErrorWatchers = requestedAdapter.spawnQuirks.watchesFatalStderr
+            ? undefined
+            : { stdout: createAgentFatalStreamErrorWatcher('stdout'), stderr: createAgentFatalStreamErrorWatcher('stderr') };
+        let agentFatalStreamErrorStopped = false;
+        const stopOnAgentFatalStreamError = (error: QaapAgentFatalStreamError): void => {
+            if (agentFatalStreamErrorStopped || ctx.tasks.get(task.id)?.state !== 'running') {
+                return;
+            }
+            agentFatalStreamErrorStopped = true;
+            logStream.write(`\n[qaap] The agent reported: ${error.message}\n`);
+            clearIdleTimer();
+            ctx.killAgentProcessTree(child);
+        };
         child.stdout?.on('data', chunk => {
             const chunkText = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
             opencodeSilentStartWatch?.pushStdout(chunkText);
@@ -1425,6 +1441,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ctx.fireOutput(task.id, chunk);
             piProviderErrorWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             opencodeStdoutErrorWatcher?.push(chunkText);
+            const fatalStdoutError = agentFatalStreamErrorWatchers?.stdout.push(chunkText);
+            if (fatalStdoutError) {
+                stopOnAgentFatalStreamError(fatalStdoutError);
+            }
             if (ctx.qaiqStdioTasks.has(task.id)) {
                 scanStdioApprovalChunk(chunk);
             }
@@ -1447,6 +1467,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 logStream.write(`\n[qaap] OpenCode reported: ${fatalError}\n`);
                 clearIdleTimer();
                 ctx.killAgentProcessTree(child);
+            }
+            const fatalStderrError = agentFatalStreamErrorWatchers?.stderr.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+            if (fatalStderrError) {
+                stopOnAgentFatalStreamError(fatalStderrError);
             }
         });
         // The gate plugin reports in at startup (`/arm`). The inline `ask` baseline keeps every gated tool

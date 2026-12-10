@@ -9,6 +9,22 @@ import { normalizeQaiqToolName } from './qaap-qaiq-stream';
 import type { QaapAgentContextUsage } from './qaap-agent-context-usage';
 import { segmentsToTraceEvents, type QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
 
+/**
+ * The error text of a top-level Codex failure event: `{"type":"error","message":…}` or `{"type":"turn.failed","error":{…}}`.
+ * Items (command output, tool results) are never failures of the turn. A `Reconnecting…` notice is retried by Codex itself.
+ */
+export function readCodexTopLevelErrorText(envelope: {
+    readonly type?: string;
+    readonly message?: string;
+    readonly error?: { readonly message?: string };
+}): string | undefined {
+    if (envelope.type !== 'error' && envelope.type !== 'turn.failed') {
+        return undefined;
+    }
+    const text = (envelope.message ?? envelope.error?.message ?? '').trim();
+    return text && !/^reconnecting\b/i.test(text) ? text : undefined;
+}
+
 interface CodexStreamItem {
     readonly id?: string;
     readonly type?: string;
@@ -116,6 +132,11 @@ export class QaapCodexStreamAccumulator {
         this.captureParentContext(envelope);
         if (envelope.msg?.type === 'text' && envelope.msg.content?.trim()) {
             this.appendText(envelope.msg.content);
+            return;
+        }
+        const topLevelError = readCodexTopLevelErrorText(envelope);
+        if (topLevelError) {
+            this.appendText(`\n\n**Error:** ${topLevelError}`);
             return;
         }
         if (envelope.error?.message?.trim()) {

@@ -51,3 +51,11 @@ describe('QaapCodexAgUiStreamEmitter', () => {
         expect(args && 'delta' in args ? JSON.parse(String(args.delta)) : undefined).to.deep.equal({ type: 'file_change', path: '/repo/index.html', kind: 'update' });
     });
 });
+
+describe('QaapCodexAgUiStreamEmitter top-level failures', () => {
+    it('emits RUN_ERROR for a top-level error event', () => {
+        const emitter = new QaapCodexAgUiStreamEmitter();
+        const events = emitter.push('{"type":"error","message":"Something broke"}\n');
+        expect(events).to.deep.equal([{ type: 'RUN_ERROR', message: 'Something broke' }]);
+    });
+});

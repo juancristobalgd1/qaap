@@ -95,3 +95,23 @@ describe('QaapCodexStreamAccumulator', () => {
         ]);
     });
 });
+
+describe('QaapCodexStreamAccumulator top-level failures', () => {
+    it('shows a top-level error event as an error in the chat', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"error","message":"Something broke"}\n');
+        expect(acc.getSegments()).to.deep.equal([{ type: 'text', content: '\n\n**Error:** Something broke' }]);
+    });
+
+    it('shows a turn.failed event with its error message', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}\n');
+        expect(acc.getSegments()).to.deep.equal([{ type: 'text', content: '\n\n**Error:** unexpected status 401 Unauthorized' }]);
+    });
+
+    it('does not show a reconnect notice as an error', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"error","message":"Reconnecting... 1/5"}\n');
+        expect(acc.getSegments()).to.deep.equal([]);
+    });
+});
