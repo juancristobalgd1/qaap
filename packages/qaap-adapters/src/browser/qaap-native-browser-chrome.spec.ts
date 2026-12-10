@@ -223,4 +223,24 @@ describe('mountEmbeddedAgentPreviewChrome with Electron native WebContentsView b
         dialog.hidden = true;
         expect(isPreviewSlotOccludedByOverlay(rightBrowserSlot, document)).to.equal(false);
     });
+
+    it('treats an open Theia dialog (id theia-dialog-shell, no role) as occluding the browser slot', () => {
+        // AbstractDialog renders `<div id="theia-dialog-shell" class="lm-Widget dialogOverlay">`
+        // over the whole window, without role="dialog".
+        const overlay = document.createElement('div');
+        overlay.id = 'theia-dialog-shell';
+        overlay.className = 'lm-Widget dialogOverlay';
+        overlay.getBoundingClientRect = () => ({
+            left: 0, top: 0, right: 1280, bottom: 800, width: 1280, height: 800, x: 0, y: 0, toJSON: () => ({}),
+        });
+        document.body.append(overlay);
+
+        const rightBrowserSlot = { left: 713, top: 120, right: 1192, bottom: 762, width: 479, height: 642 };
+        expect(isPreviewSlotOccludedByOverlay(rightBrowserSlot, document)).to.equal(true);
+
+        // A closed dialog (Theia adds `hidden`, i.e. display: none) no longer hides the browser.
+        overlay.classList.add('hidden');
+        overlay.style.display = 'none';
+        expect(isPreviewSlotOccludedByOverlay(rightBrowserSlot, document)).to.equal(false);
+    });
 });
