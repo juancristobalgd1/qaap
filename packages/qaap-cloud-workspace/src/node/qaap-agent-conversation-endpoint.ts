@@ -1157,7 +1157,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             if (this.rejectUnavailableHarness(res, agent, content, !!parent?.delegation)) {
                 return;
             }
-            await this.warmBilling(this.auth.resolveUserLogin(ctx) ?? parent?.ownerLogin);
+            // Cache warm-up only: the turn's access check does not read billing, and the turn path
+            // creates the same account in the background anyway, so the message need not wait for it.
+            void this.warmBilling(this.auth.resolveUserLogin(ctx) ?? parent?.ownerLogin).catch(() => undefined);
             const conv = this.store.postUserMessage(
                 req.params.id,
                 content,
