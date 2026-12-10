@@ -8,6 +8,7 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import * as fs from 'fs';
 import * as path from 'path';
 import { isValidQaapPluginName, normalizeQaapPluginRelativePath } from '../common/qaap-plugin-manifest';
+import { normalizeQaapPluginOwner } from '../common/qaap-plugin-owner';
 import { QaapPluginComponents } from './qaap-plugin-components';
 import { QaapPluginStore } from './qaap-plugin-store';
 import { isQaapPluginsEnabled } from './qaap-plugin-storage';
@@ -50,12 +51,13 @@ export class QaapInstalledPluginsReader {
     @inject(QaapPluginStore)
     protected readonly store: QaapPluginStore;
 
+    /** `owner` is the login as the agent turn holds it; it is normalized the way the API stores owners. */
     listEnabled(owner: string): QaapEnabledPlugin[] {
         if (!isQaapPluginsEnabled()) {
             return [];
         }
         const plugins: QaapEnabledPlugin[] = [];
-        for (const record of this.store.listInstalled(owner)) {
+        for (const record of this.store.listInstalled(normalizeQaapPluginOwner(owner))) {
             if (!record.enabled || !fs.existsSync(record.path)) {
                 continue;
             }

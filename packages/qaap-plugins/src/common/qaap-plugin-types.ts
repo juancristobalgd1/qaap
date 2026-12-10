@@ -29,25 +29,31 @@ export const QAAP_PLUGIN_BUILT_IN_MARKETPLACES: ReadonlyArray<QaapPluginBuiltInM
     { name: 'claude-plugins-community', repo: 'anthropics/claude-plugins-community', enabled: false, tab: 'community' },
 ];
 
-/** Stable, secret-free error codes. Callers branch on `code`; `message` is for the person. */
-export type QaapPluginErrorCode =
-    | 'unauthorized'
-    | 'api-token'
-    | 'cross-site'
-    | 'json-required'
-    | 'not-found'
-    | 'invalid-input'
-    | 'marketplace-exists'
-    | 'reserved-name'
-    | 'unsupported-host'
-    | 'unsupported-source'
-    | 'invalid-manifest'
-    | 'name-mismatch'
-    | 'fetch-failed'
-    | 'limit-exceeded'
-    | 'not-installed'
-    | 'already-installed'
-    | 'invalid-archive';
+/**
+ * Stable, secret-free error codes. Callers branch on `code`; `message` is for the person. `refresh-failed` is what a
+ * marketplace refresh stores for any failure that has no code of its own.
+ */
+export const QAAP_PLUGIN_ERROR_CODES = [
+    'unauthorized',
+    'api-token',
+    'cross-site',
+    'json-required',
+    'not-found',
+    'invalid-input',
+    'marketplace-exists',
+    'reserved-name',
+    'unsupported-host',
+    'unsupported-source',
+    'invalid-manifest',
+    'name-mismatch',
+    'fetch-failed',
+    'limit-exceeded',
+    'not-installed',
+    'already-installed',
+    'invalid-archive',
+    'refresh-failed',
+] as const;
+export type QaapPluginErrorCode = typeof QAAP_PLUGIN_ERROR_CODES[number];
 
 /** Error body of every non-2xx answer of the plugin API. */
 export interface QaapPluginErrorBody {
@@ -64,6 +70,7 @@ export interface QaapPluginMarketplaceDTO {
     readonly builtIn: boolean;
     readonly tab: QaapPluginCatalogTab;
     readonly lastRefreshedAt?: number;
+    /** Localized reason the last refresh failed; the catalog of the last good refresh is kept. */
     readonly error?: string;
 }
 

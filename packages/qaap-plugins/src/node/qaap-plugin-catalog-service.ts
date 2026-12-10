@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import {
     parseGithubRepositoryReference,
     parseQaapMarketplace,
@@ -15,16 +16,19 @@ import {
 import {
     QAAP_PLUGIN_BUILT_IN_MARKETPLACES,
     QAAP_PLUGIN_CATALOG_MAX_AGE_MS,
+    QAAP_PLUGIN_ERROR_CODES,
     QaapInstalledPluginDTO,
     QaapPluginCatalogEntryDTO,
     QaapPluginCatalogQuery,
     QaapPluginCatalogTab,
     QaapPluginError,
+    QaapPluginErrorCode,
     QaapPluginMarketplaceDTO,
     QAAP_PLUGIN_ID_SEPARATOR,
 } from '../common/qaap-plugin-types';
 import { QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
+import { QaapPluginMessages } from './qaap-plugin-messages';
 import {
     QaapInstalledPluginRecord,
     QaapPluginCatalogRecord,
@@ -36,6 +40,9 @@ import {
 /** Marketplaces, catalogs and the catalog view. Every marketplace is read at one pinned commit. */
 @injectable()
 export class QaapPluginCatalogService {
+
+    @inject(ILogger) @named('qaap-plugins:catalog-service')
+    protected readonly logger: ILogger;
 
     @inject(QaapPluginStore)
     protected readonly store: QaapPluginStore;
@@ -110,8 +117,9 @@ export class QaapPluginCatalogService {
     }
 
     /**
-     * Re-reads a marketplace at the current commit of its ref. On failure the previous catalog stays and the
-     * failure is recorded on the marketplace (`error`), then the error is thrown to the caller.
+     * Re-reads a marketplace at the current commit of its ref. On failure the previous catalog stays and the failure
+     * is recorded on the marketplace as a stable code (`error`), then the error is thrown to the caller. The diagnostic
+     * text goes to the log only.
      */
     async refreshMarketplace(owner: string, name: string): Promise<QaapPluginMarketplaceDTO> {
         const record = this.requireMarketplace(owner, name);
@@ -130,7 +138,9 @@ export class QaapPluginCatalogService {
             this.store.putMarketplace(updated);
             return this.toMarketplaceDto(updated);
         } catch (error) {
-            this.store.putMarketplace({ ...record, error: error instanceof QaapPluginError ? error.message : 'The marketplace could not be read.' });
+            const code: QaapPluginErrorCode = error instanceof QaapPluginError ? error.code : 'refresh-failed';
+            this.logger.error(`Refreshing marketplace ${name} failed (${code}): ${error instanceof Error ? error.message : String(error)}`);
+            this.store.putMarketplace({ ...record, error: code });
             throw error;
         }
     }
@@ -296,13 +306,18 @@ export class QaapPluginCatalogService {
             builtIn: record.builtIn,
             tab: record.tab as QaapPluginCatalogTab,
             lastRefreshedAt: record.refreshedAt,
-            error: record.error,
+            error: record.error === undefined ? undefined : QaapPluginMessages.of(storedRefreshErrorCode(record.error)),
         };
     }
 
     protected isBuiltInName(name: string): boolean {
         return QAAP_PLUGIN_BUILT_IN_MARKETPLACES.some(builtIn => builtIn.name === name);
     }
+}
+
+/** The code a refresh stored. Rows written before codes were stored hold a message, which maps to `refresh-failed`. */
+function storedRefreshErrorCode(stored: string): QaapPluginErrorCode {
+    return (QAAP_PLUGIN_ERROR_CODES as ReadonlyArray<string>).includes(stored) ? stored as QaapPluginErrorCode : 'refresh-failed';
 }
 
 function matchesQuery(entry: QaapPluginCatalogEntryDTO, needle: string): boolean {

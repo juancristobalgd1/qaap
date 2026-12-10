@@ -6,10 +6,10 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
-import { nls } from '@theia/core/lib/common/nls';
 import { json } from 'body-parser';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+import { normalizeQaapPluginOwner } from '../common/qaap-plugin-owner';
 import {
     QAAP_PLUGINS_API_PATH,
     QAAP_PLUGIN_CATALOG_TABS,
@@ -22,55 +22,10 @@ import {
 } from '../common/qaap-plugin-types';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginInstaller } from './qaap-plugin-installer';
+import { QaapPluginMessages } from './qaap-plugin-messages';
 import { isQaapPluginsEnabled } from './qaap-plugin-storage';
 
 const MAX_TEXT_LENGTH = 300;
-
-/**
- * The user-facing text of every refusal (`theia/qaap-plugins/<key>`). The `error` code is the stable contract for
- * programs; the messages of the services are for logs and tests and are never passed through.
- */
-namespace QaapPluginMessages {
-    export function of(code: QaapPluginErrorCode): string {
-        switch (code) {
-            case 'unauthorized':
-                return nls.localize('theia/qaap-plugins/signIn', 'Sign in first.');
-            case 'api-token':
-                return nls.localize('theia/qaap-plugins/apiToken', 'API tokens cannot manage plugins; sign in with the browser.');
-            case 'cross-site':
-                return nls.localize('theia/qaap-plugins/crossSite', 'Cross-site request refused.');
-            case 'json-required':
-                return nls.localize('theia/qaap-plugins/jsonRequired', 'Send the request as application/json.');
-            case 'not-found':
-                return nls.localize('theia/qaap-plugins/notFound', 'Not found.');
-            case 'marketplace-exists':
-                return nls.localize('theia/qaap-plugins/marketplaceExists', 'A marketplace with that name is already added.');
-            case 'reserved-name':
-                return nls.localize('theia/qaap-plugins/reservedName', 'That marketplace cannot be added or removed.');
-            case 'unsupported-host':
-                return nls.localize('theia/qaap-plugins/unsupportedHost', 'Enter owner/repo or a https://github.com/owner/repo address.');
-            case 'unsupported-source':
-                return nls.localize('theia/qaap-plugins/unsupportedSource', 'This plugin comes from a source this build cannot install yet.');
-            case 'invalid-manifest':
-                return nls.localize('theia/qaap-plugins/invalidManifest', 'The plugin or marketplace manifest is not valid.');
-            case 'name-mismatch':
-                return nls.localize('theia/qaap-plugins/nameMismatch', 'The manifest declares another name than the marketplace.');
-            case 'fetch-failed':
-                return nls.localize('theia/qaap-plugins/fetchFailed', 'GitHub could not provide the repository right now.');
-            case 'limit-exceeded':
-                return nls.localize('theia/qaap-plugins/limitExceeded', 'The plugin is larger than the allowed limits.');
-            case 'not-installed':
-                return nls.localize('theia/qaap-plugins/notInstalled', 'This plugin is not installed.');
-            case 'already-installed':
-                return nls.localize('theia/qaap-plugins/alreadyInstalled', 'This plugin is already installed.');
-            case 'invalid-archive':
-                return nls.localize('theia/qaap-plugins/invalidArchive', 'The plugin archive could not be read safely.');
-            case 'invalid-input':
-            default:
-                return nls.localize('theia/qaap-plugins/invalidInput', 'The request is not valid.');
-        }
-    }
-}
 
 const STATUS_BY_CODE: Partial<Record<QaapPluginErrorCode, number>> = {
     'not-found': 404,
@@ -323,6 +278,6 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
             }
         }
         // GitHub logins are case-insensitive: one account, one key in every owner-scoped table.
-        return context.userLogin.trim().toLowerCase();
+        return normalizeQaapPluginOwner(context.userLogin);
     }
 }

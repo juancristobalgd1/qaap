@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginInstaller } from './qaap-plugin-installer';
@@ -66,7 +67,7 @@ describe('QaapInstalledPluginsReader', () => {
         const tokens = new FakeQaapPluginTokenResolver();
         store = new QaapPluginStore({ databasePath: path.join(dir, 'plugins.sqlite'), connections: QaapSqliteConnectionRegistry.shared });
         catalog = new QaapPluginCatalogService();
-        Object.assign(catalog, { store, github, tokens });
+        Object.assign(catalog, { store, github, tokens, logger: new MockLogger() });
         installer = new QaapPluginInstaller();
         Object.assign(installer, { store, catalog, github, tokens });
         reader = new QaapInstalledPluginsReader();
@@ -154,6 +155,13 @@ describe('QaapInstalledPluginsReader', () => {
         await installer.setEnabled('alice', 'demo@mkt', false);
         expect(reader.listEnabled('alice')).to.deep.equal([]);
         await installer.setEnabled('alice', 'demo@mkt', true);
+        expect(reader.listEnabled('bob')).to.deep.equal([]);
+    });
+
+    it('finds the plugins of an owner whose login has another letter case, as the API stores it', async () => {
+        await installDemo('alice');
+        expect(reader.listEnabled('Alice')).to.have.length(1);
+        expect(reader.listEnabled(' ALICE ')).to.have.length(1);
         expect(reader.listEnabled('bob')).to.deep.equal([]);
     });
 

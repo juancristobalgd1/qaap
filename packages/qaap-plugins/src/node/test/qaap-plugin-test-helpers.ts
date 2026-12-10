@@ -56,24 +56,33 @@ export interface FakeRepository {
 export class FakeQaapPluginGithubClient extends QaapPluginGithubClient {
 
     readonly repositories = new Map<string, FakeRepository>();
+    /** Commits other than a repository's default one, by `owner/repo#sha`. */
+    readonly commits = new Map<string, FakeRepository>();
+    /** Commit of a ref other than the default branch, by `owner/repo#ref`. */
+    readonly refs = new Map<string, string>();
     readonly tokensSeen: Array<string | undefined> = [];
 
     override async resolveCommit(repo: string, ref: string | undefined, token: string | undefined): Promise<string> {
         this.tokensSeen.push(token);
-        return this.require(repo).sha;
+        const pinned = ref === undefined ? undefined : this.refs.get(`${repo}#${ref}`);
+        return pinned ?? this.require(repo).sha;
     }
 
     override async readFile(repo: string, sha: string, filePath: string): Promise<string | undefined> {
-        const repository = this.require(repo);
-        return sha === repository.sha ? repository.files[filePath] : undefined;
+        const repository = this.snapshot(repo, sha);
+        return repository && sha === repository.sha ? repository.files[filePath] : undefined;
     }
 
     override async downloadArchive(repo: string, sha: string): Promise<Buffer> {
-        const repository = this.require(repo);
-        if (sha !== repository.sha) {
+        const repository = this.snapshot(repo, sha);
+        if (!repository || sha !== repository.sha) {
             throw new QaapPluginError('fetch-failed', 'Unknown commit.');
         }
         return repository.archive;
+    }
+
+    protected snapshot(repo: string, sha: string): FakeRepository | undefined {
+        return this.commits.get(`${repo}#${sha}`) ?? this.require(repo);
     }
 
     protected require(repo: string): FakeRepository {

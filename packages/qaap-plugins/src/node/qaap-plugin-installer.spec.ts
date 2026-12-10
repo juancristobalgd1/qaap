@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapPluginError } from '../common/qaap-plugin-types';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
@@ -23,6 +24,7 @@ import {
 
 const SHA_1 = '1111111111111111111111111111111111111111';
 const SHA_2 = '2222222222222222222222222222222222222222';
+const SHA_3 = '3333333333333333333333333333333333333333';
 
 const marketplaceJson = (name: string, extra: object[] = []): string => JSON.stringify({
     name,
@@ -81,7 +83,7 @@ describe('QaapPluginInstaller', () => {
         const tokens = new FakeQaapPluginTokenResolver();
         store = new QaapPluginStore({ databasePath: path.join(dir, 'plugins.sqlite'), connections: QaapSqliteConnectionRegistry.shared });
         catalog = new QaapPluginCatalogService();
-        Object.assign(catalog, { store, github, tokens });
+        Object.assign(catalog, { store, github, tokens, logger: new MockLogger() });
         installer = new QaapPluginInstaller();
         Object.assign(installer, { store, catalog, github, tokens });
     });
@@ -192,6 +194,36 @@ describe('QaapPluginInstaller', () => {
         expect(fs.existsSync(first.path)).to.equal(false);
         expect(fs.existsSync(updated.path)).to.equal(true);
         expect(store.getInstalled('alice', 'demo@mkt')?.sha).to.equal(SHA_2);
+    });
+
+    it('keeps a disabled plugin disabled when it is updated', async () => {
+        await addMarketplace('alice', 'o/mkt', await standardRepository(SHA_1, '1.0.0'));
+        await installer.install('alice', 'demo@mkt');
+        await installer.setEnabled('alice', 'demo@mkt', false);
+        github.repositories.set('o/mkt', await standardRepository(SHA_2, '2.0.0'));
+
+        const updated = await installer.update('alice', 'demo@mkt');
+
+        expect(updated.sha).to.equal(SHA_2);
+        expect(updated.enabled).to.equal(false);
+        expect(store.getInstalled('alice', 'demo@mkt')?.enabled).to.equal(false);
+    });
+
+    it('updates a relative-source plugin to the snapshot of a marketplace added on another ref, not the default branch', async () => {
+        github.repositories.set('o/mkt', await standardRepository(SHA_1, '1.0.0'));
+        github.commits.set(`o/mkt#${SHA_2}`, await standardRepository(SHA_2, '2.0.0'));
+        github.commits.set(`o/mkt#${SHA_3}`, await standardRepository(SHA_3, '3.0.0'));
+        github.refs.set('o/mkt#beta', SHA_2);
+        await catalog.addMarketplace('alice', 'o/mkt', 'beta');
+        const first = await installer.install('alice', 'demo@mkt');
+        expect(first.sha).to.equal(SHA_2);
+
+        github.refs.set('o/mkt#beta', SHA_3);
+        const updated = await installer.update('alice', 'demo@mkt');
+
+        expect(updated.sha).to.equal(SHA_3);
+        expect(updated.version).to.equal('3.0.0');
+        expect(fs.existsSync(first.path)).to.equal(false);
     });
 
     it('keeps installed plugins owner-scoped', async () => {

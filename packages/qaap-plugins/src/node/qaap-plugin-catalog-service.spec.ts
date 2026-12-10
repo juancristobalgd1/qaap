@@ -7,9 +7,11 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapPluginError } from '../common/qaap-plugin-types';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
+import { QaapPluginMessages } from './qaap-plugin-messages';
 import { QaapPluginStore } from './qaap-plugin-store';
 import { FakeQaapPluginGithubClient, FakeQaapPluginTokenResolver, makeTarball } from './test/qaap-plugin-test-helpers';
 
@@ -33,15 +35,16 @@ describe('QaapPluginCatalogService', () => {
     let previousConfigRoot: string | undefined;
     let github: FakeQaapPluginGithubClient;
     let catalog: QaapPluginCatalogService;
+    let store: QaapPluginStore;
 
     beforeEach(async () => {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-plugin-catalog-'));
         previousConfigRoot = process.env.QAAP_TENANT_CONFIG_ROOT;
         process.env.QAAP_TENANT_CONFIG_ROOT = path.join(dir, 'users');
         github = new FakeQaapPluginGithubClient();
-        const store = new QaapPluginStore({ databasePath: path.join(dir, 'plugins.sqlite'), connections: QaapSqliteConnectionRegistry.shared });
+        store = new QaapPluginStore({ databasePath: path.join(dir, 'plugins.sqlite'), connections: QaapSqliteConnectionRegistry.shared });
         catalog = new QaapPluginCatalogService();
-        Object.assign(catalog, { store, github, tokens: new FakeQaapPluginTokenResolver() });
+        Object.assign(catalog, { store, github, tokens: new FakeQaapPluginTokenResolver(), logger: new MockLogger() });
         github.repositories.set('o/market', {
             sha: SHA,
             files: { '.claude-plugin/marketplace.json': catalogJson('market') },
@@ -122,8 +125,22 @@ describe('QaapPluginCatalogService', () => {
         github.repositories.delete('o/market');
         await expectError(catalog.refreshMarketplace('alice', 'market'), 'fetch-failed');
         const record = catalog.listMarketplaces('alice').find(item => item.name === 'market');
-        expect(record?.error).to.be.a('string');
+        expect(record?.error).to.equal(QaapPluginMessages.of('fetch-failed'));
+        expect(store.getMarketplace('alice', 'market')?.error).to.equal('fetch-failed');
         expect((await catalog.getCatalog('alice', { tab: 'personal' })).length).to.equal(6);
+    });
+
+    it('localizes a stored refresh code, and maps a row that holds a message to refresh-failed', async () => {
+        await catalog.addMarketplace('alice', 'o/market', undefined);
+        const record = store.getMarketplace('alice', 'market');
+        const errorOf = (): string | undefined => catalog.listMarketplaces('alice').find(item => item.name === 'market')?.error;
+        store.putMarketplace({ ...record!, error: 'invalid-manifest' });
+        expect(errorOf()).to.equal(QaapPluginMessages.of('invalid-manifest'));
+        store.putMarketplace({ ...record!, error: 'The marketplace could not be read.' });
+        expect(errorOf()).to.equal(QaapPluginMessages.of('refresh-failed'));
+        expect(errorOf()).to.not.equal('The marketplace could not be read.');
+        store.putMarketplace({ ...record!, error: undefined });
+        expect(errorOf()).to.equal(undefined);
     });
 
     async function expectError(promise: Promise<unknown>, code: string): Promise<void> {

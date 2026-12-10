@@ -90,7 +90,8 @@ export class QaapPluginInstaller {
             const { name, marketplace } = parsePluginId(id);
             await this.catalog.refreshMarketplace(owner, marketplace);
             const target = this.findTarget(owner, name, marketplace);
-            const record = await this.materialize(owner, target, true);
+            // An update keeps the owner's choice: a disabled plugin stays disabled.
+            const record: QaapInstalledPluginRecord = { ...await this.materialize(owner, target, true), enabled: current.enabled };
             if (record.sha === current.sha) {
                 return current;
             }
@@ -144,13 +145,16 @@ export class QaapPluginInstaller {
     }
 
     /**
-     * Downloads, validates and places one plugin copy. `followRef` ignores a pinned SHA of the catalog and asks GitHub
-     * for the current commit of the ref (update). Returns the record to store; the caller stores it.
+     * Downloads, validates and places one plugin copy. The commit is the pinned SHA of the catalog entry, which is the
+     * marketplace snapshot for a relative source. `followRef` (update) asks GitHub for the current commit of the ref
+     * the source names instead; a source without a ref keeps the snapshot's pinned SHA. Returns the record to store.
      */
     protected async materialize(owner: string, target: InstallTarget, followRef: boolean): Promise<QaapInstalledPluginRecord> {
         const source = target.entry.source as Extract<QaapPluginSource, { kind: 'github' }>;
         const token = this.tokens.resolve(owner);
-        const sha = !followRef && source.sha ? source.sha : await this.github.resolveCommit(source.repo, source.ref, token);
+        const sha = followRef && source.ref
+            ? await this.github.resolveCommit(source.repo, source.ref, token)
+            : source.sha ?? await this.github.resolveCommit(source.repo, source.ref, token);
         const archive = await this.github.downloadArchive(source.repo, sha, token);
         const scratch = this.makeScratchDirectory(owner);
         try {
