@@ -36,6 +36,7 @@ import { applyExecutionSurfaceIconSelectDisplayExtracted, buildExecutionViewTabS
 import { closeExecutionTabOverflowMenuExtracted, mountTranscriptSurfaceTabExtracted, positionExecutionTabOverflowMenuExtracted } from './mobile-projects-execution-surface-tabs-ui-timeline';
 import { recordUserPreviewSurfaceChoiceExtracted } from './mobile-projects-execution-surface-tabs-ui-streaming';
 import { isQaapWorkHubAuxPanelLayout, QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
+import type { QaapOfficeContextRequest } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import { QaapWorkHubPluginsBridge } from './qaap-work-hub-plugins-bridge';
 import { MobileWorkHubAuxSheet, type MobileWorkHubAuxSheetTab } from './mobile-work-hub-aux-sheet';
 import { openAgentLoginDialogInBackground } from './qaap-agent-login-background';
@@ -154,6 +155,8 @@ export interface MobileProjectsExecutionSurfaceTabsHost {
     transcriptStickyComposerUi: import('@theia/qaap-composer/lib/browser/mobile-projects-transcript-sticky-composer-ui').MobileProjectsTranscriptStickyComposerUi;
     stickyComposerSheetsUi?: import('@theia/qaap-composer/lib/browser/mobile-projects-sticky-composer-sheets-ui').MobileProjectsStickyComposerSheetsUi;
     root: HTMLElement;
+    attachExternalComposerContext?(args: { chipTitle: string; contextBody: string; dedupeKey: string }): boolean;
+    sendExternalComposerContext?(args: { chipTitle: string; contextBody: string; dedupeKey: string; prompt?: string }): Promise<boolean>;
     scroll: HTMLElement;
     executionTabOverflowMenu: HTMLElement | undefined;
     executionTabOverflowAnchor: HTMLButtonElement | undefined;
@@ -469,6 +472,7 @@ export class MobileProjectsExecutionSurfaceTabsUi {
                 pluginsEnabled: () => isQaapPluginsMarketplaceEnabled(),
                 openPlugins: () => getQaapPluginsMarketplaceEntry()?.open('browse'),
                 plugins: workHubAuxPluginsBridge,
+                useOfficeSelection: request => resolveWorkHubAuxPanelOwner()?.useOfficeSelection(request) ?? false,
             });
         }
         return workHubAuxPanel;
@@ -495,6 +499,18 @@ export class MobileProjectsExecutionSurfaceTabsUi {
             workHubAuxPanelOwner = this;
         }
         return panel;
+    }
+
+    protected useOfficeSelection(request: QaapOfficeContextRequest): boolean | Promise<boolean> {
+        const { file, selection, text, question } = request;
+        const context = {
+            chipTitle: `${file} · ${selection}`,
+            contextBody: `${file} · ${selection}\n${text}`,
+            dedupeKey: `office:${JSON.stringify([file, selection])}`,
+        };
+        return question
+            ? this.host.sendExternalComposerContext?.({ ...context, prompt: question.trim() }) ?? false
+            : this.host.attachExternalComposerContext?.(context) ?? false;
     }
 
     /** `true` when this UI's Work Hub root is laid out (not a hidden twin). */

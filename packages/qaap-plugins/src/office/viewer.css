@@ -1,12 +1,27 @@
 /* Qaaq's local office viewer, rendered in the same isolated frame as other plugin apps. */
 :root {
     color-scheme: light dark;
+    --office-bg: Canvas;
+    --office-text: CanvasText;
     font: 14px/1.5 system-ui, sans-serif;
-    color: CanvasText;
-    background: Canvas;
-    --office-line: color-mix(in srgb, CanvasText 18%, transparent);
-    --office-muted: color-mix(in srgb, CanvasText 66%, Canvas);
-    --office-surface: color-mix(in srgb, CanvasText 5%, Canvas);
+    color: var(--office-text);
+    background: var(--office-bg);
+    --office-line: color-mix(in srgb, var(--office-text) 18%, transparent);
+    --office-muted: color-mix(in srgb, var(--office-text) 67%, var(--office-bg));
+    --office-surface: color-mix(in srgb, var(--office-text) 7%, var(--office-bg));
+    --office-accent: light-dark(#087c66, #59cfad);
+}
+
+:root[data-office-scheme="light"] {
+    color-scheme: light;
+    --office-bg: #fdfbf8;
+    --office-text: #181715;
+}
+
+:root[data-office-scheme="dark"] {
+    color-scheme: dark;
+    --office-bg: #161513;
+    --office-text: #f4f1e8;
 }
 
 body {
@@ -18,21 +33,35 @@ body {
 }
 
 button,
-select {
+summary,
+select,
+input {
     color: inherit;
     font: inherit;
+}
+
+button,
+select,
+input:not([type="file"]) {
     border: 1px solid var(--office-line);
     border-radius: 6px;
     background: var(--office-surface);
     padding: 5px 9px;
 }
 
-button:enabled {
+button:enabled,
+summary {
     cursor: pointer;
 }
 
-button:enabled:hover {
-    background: color-mix(in srgb, CanvasText 12%, Canvas);
+button:enabled:hover,
+summary:hover {
+    background: color-mix(in srgb, var(--office-text) 12%, var(--office-bg));
+}
+
+:focus-visible {
+    outline: 2px solid var(--office-accent);
+    outline-offset: -2px;
 }
 
 [hidden] {
@@ -40,29 +69,147 @@ button:enabled:hover {
 }
 
 #office-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-    padding: 10px 12px;
+    z-index: 4;
     border-bottom: 1px solid var(--office-line);
+    background: var(--office-bg);
 }
 
-#office-file,
-#office-drop {
+#office-toolbar-main,
+#office-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px;
+}
+
+#office-toolbar-main > button,
+#office-search > button {
+    flex: none;
+    min-width: 30px;
+}
+
+#office-search > input {
+    flex: 1;
     min-width: 0;
 }
 
-#office-file {
-    flex: 1 1 140px;
+#office-search-count {
+    font-size: 11px;
+    color: var(--office-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-#office-filename {
-    margin: 0;
-    font-weight: 600;
+#office-files {
+    flex: 1;
+    min-width: 0;
+}
+
+#office-menu {
+    margin-inline-start: auto;
+}
+
+#office-toolbar summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    list-style: none;
+}
+
+#office-toolbar summary::-webkit-details-marker {
+    display: none;
+}
+
+#office-filename,
+#office-recent button {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+#office-filename {
+    font-weight: 600;
+}
+
+.office-popup {
+    position: absolute;
+    top: calc(100% - 1px);
+    inset-inline-start: 8px;
+    width: min(320px, calc(100% - 16px));
+    max-height: min(50dvh, 360px);
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 5px;
+    border: 1px solid var(--office-line);
+    border-radius: 8px;
+    background: var(--office-surface);
+    box-shadow: 0 8px 24px #0005;
+}
+
+#office-menu .office-popup {
+    inset-inline-start: auto;
+    inset-inline-end: 8px;
+    width: min(224px, calc(100% - 16px));
+}
+
+.office-popup p,
+.office-navigation-panel p {
+    margin: 5px 8px;
+    color: var(--office-muted);
+    font-size: 12px;
+}
+
+.office-popup button,
+.office-outline-entry {
+    display: block;
+    width: 100%;
+    border-color: transparent;
+    background: transparent;
+    text-align: start;
+}
+
+.office-popup :is(button[aria-current], button[aria-pressed="true"]),
+.office-pdf-navigation button[aria-current] {
+    color: var(--office-accent);
+    background: color-mix(in srgb, var(--office-accent) 12%, transparent);
+}
+
+.office-popup :is(kbd, small) {
+    float: inline-end;
+    margin-inline-start: 6px;
+    color: var(--office-muted);
+}
+
+#office-fit,
+#office-recent {
+    border-bottom: 1px solid var(--office-line);
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+}
+
+.office-magnifier {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    position: relative;
+    margin-inline-end: 2px;
+}
+
+.office-magnifier::after {
+    content: "";
+    position: absolute;
+    width: 5px;
+    height: 1.5px;
+    background: currentColor;
+    inset-inline-start: 8px;
+    top: 9px;
+    transform: rotate(45deg);
+    transform-origin: left;
 }
 
 .office-view-controls,
@@ -70,34 +217,72 @@ button:enabled:hover {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
+    min-width: 0;
 }
 
-.office-pager button {
-    min-width: 30px;
+.office-view-controls select {
+    max-width: min(28vw, 150px);
+    text-overflow: ellipsis;
 }
 
 .office-pager span {
+    font-size: 11px;
     font-variant-numeric: tabular-nums;
 }
 
 #office-drop {
-    margin: 14px;
-    padding: 16px;
-    border: 1px dashed var(--office-line);
-    border-radius: 10px;
-    background: var(--office-surface);
+    flex: 1;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 18px;
+    overflow: auto;
+    text-align: center;
 }
 
 #office-drop h1 {
-    margin: 0 0 6px;
-    font-size: 19px;
+    margin: 0;
+    font-size: clamp(18px, 5vw, 23px);
+    font-weight: 680;
+    line-height: 1.2;
+}
+
+#office-drop p,
+#office-drop small {
+    margin: 0;
+    color: var(--office-muted);
+}
+
+#office-pick {
+    margin-top: 6px;
+    border-color: color-mix(in srgb, var(--office-accent) 45%, transparent);
+    padding: 8px 16px;
     font-weight: 650;
 }
 
-#office-drop p {
-    margin: 0;
-    color: var(--office-muted);
+.office-folder {
+    position: relative;
+    display: inline-block;
+    margin-inline-end: 8px;
+    width: 14px;
+    height: 9px;
+    border: 1.5px solid currentColor;
+    border-radius: 2px;
+}
+
+.office-folder::before {
+    content: "";
+    position: absolute;
+    top: -4px;
+    inset-inline-start: -1.5px;
+    width: 6px;
+    height: 3px;
+    border: 1.5px solid currentColor;
+    border-bottom: 0;
+    border-radius: 2px 3px 0 0;
 }
 
 #office-error:not(:empty),
@@ -107,32 +292,53 @@ button:enabled:hover {
 }
 
 #office-error {
-    color: color-mix(in srgb, #cc3b3b 80%, CanvasText);
+    color: color-mix(in srgb, #cc3b3b 80%, var(--office-text));
+}
+
+#office-layout {
+    display: flex;
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+#office-navigation {
+    width: clamp(126px, 34%, 238px);
+    flex: none;
+    overflow: auto;
+    padding: 6px;
+    box-sizing: border-box;
+    background: var(--office-surface);
+    border-inline-end: 1px solid var(--office-line);
+}
+
+.office-outline-entry {
+    padding-inline-start: calc(8px + 10px * var(--office-depth, 0));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 #office-content {
     flex: 1;
+    position: relative;
+    min-width: 0;
     min-height: 0;
     overflow: auto;
 }
 
 .office-viewport {
     min-width: 0;
+    min-height: 100%;
     position: relative;
 }
 
 .office-viewport.office-loading {
-    height: 0;
+    position: absolute;
+    inset: 0;
+    min-height: 0;
     overflow: hidden;
     visibility: hidden;
-}
-
-.office-viewport > canvas {
-    display: block;
-    margin: 10px auto;
-    max-width: 100%;
-    height: auto;
-    background: white;
 }
 
 .office-document {
@@ -141,35 +347,222 @@ button:enabled:hover {
     color-scheme: light;
 }
 
+.office-document > .docx-wrapper {
+    background: var(--office-surface);
+    padding: 12px;
+}
+
+::highlight(office-find) {
+    color: #1b1509;
+    background: #ffce63;
+}
+
+.office-sheet-scroll {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+}
+
 .office-sheet {
     border-spacing: 0;
+    table-layout: fixed;
     font-variant-numeric: tabular-nums;
-    min-width: 100%;
-    white-space: pre-wrap;
+    font-size: 12px;
 }
 
 .office-sheet th,
 .office-sheet td {
-    min-width: 4rem;
-    max-width: 18rem;
-    padding: 4px 8px;
-    border-right: 1px solid var(--office-line);
+    box-sizing: border-box;
+    padding: 1px 5px;
+    border-inline-end: 1px solid var(--office-line);
     border-bottom: 1px solid var(--office-line);
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .office-sheet th {
-    background: var(--office-surface);
+    background: color-mix(in srgb, var(--office-text) 7%, var(--office-bg));
+    color: var(--office-muted);
+    font-weight: 550;
 }
 
 .office-sheet thead {
     position: sticky;
     top: 0;
-    background: Canvas;
+    z-index: 2;
 }
 
 .office-sheet th[scope="row"] {
-    min-width: 2rem;
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+}
+
+.office-sheet td {
+    height: 22px;
+    vertical-align: bottom;
+}
+
+.office-sheet td:focus-visible,
+.office-sheet td[aria-selected="true"] {
+    outline: 2px solid var(--office-accent);
+    outline-offset: -2px;
+}
+
+.office-sheet [data-current="true"] {
+    background: color-mix(in srgb, var(--office-accent) 20%, var(--office-bg));
+}
+
+.office-sheet td.office-cell-match {
+    color: #1b1509;
+    background: #ffce63;
+}
+
+.office-selection {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    padding: 6px;
+    border: 1px solid var(--office-line);
+    border-radius: 8px;
+    background: var(--office-surface);
+    box-shadow: 0 4px 14px #0004;
+}
+
+.office-selection-label {
+    padding-inline: 5px;
     color: var(--office-muted);
-    font-weight: 400;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.office-selection textarea {
+    flex-basis: 100%;
+    box-sizing: border-box;
+    color: inherit;
+    font: inherit;
+    background: var(--office-bg);
+    border: 1px solid var(--office-line);
+    border-radius: 4px;
+    padding: 5px;
+    resize: vertical;
+}
+
+.office-selection [role="status"] {
+    flex-basis: 100%;
+    color: var(--office-muted);
+    font-size: 11px;
+}
+
+.office-pdf-pages {
+    display: grid;
+    justify-items: safe center;
+    gap: 12px;
+    padding: 12px;
+    min-width: max-content;
+    background: var(--office-surface);
+}
+
+.office-pdf-page {
+    position: relative;
+    background: white;
+    color-scheme: light;
+    box-shadow: 0 0 0 1px var(--office-line);
+}
+
+.office-pdf-page canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.office-pdf-navigation {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.office-pdf-navigation > div:first-child {
+    display: flex;
+    gap: 4px;
+}
+
+.office-pdf-thumbnails {
+    display: grid;
+    gap: 6px;
+}
+
+.office-pdf-thumbnails button {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+}
+
+.office-pdf-thumbnails canvas {
+    max-width: 100%;
+    height: auto;
+    background: white;
+}
+
+/* PDF.js positions this selectable text over its canvas. */
+.office-pdf-text {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    line-height: 1;
+    text-size-adjust: none;
+    transform-origin: 0 0;
+    forced-color-adjust: none;
+    --scale-round-x: 1px;
+    --scale-round-y: 1px;
+}
+
+.office-pdf-text :is(span, br) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0 0;
+}
+
+.office-pdf-text[data-main-rotation="90"] {
+    transform: rotate(90deg) translateY(-100%);
+}
+
+.office-pdf-text[data-main-rotation="180"] {
+    transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.office-pdf-text[data-main-rotation="270"] {
+    transform: rotate(270deg) translateX(-100%);
+}
+
+.office-pdf-text .markedContent {
+    display: contents;
+}
+
+.office-pdf-text ::selection {
+    background: #759ffe80;
+}
+
+.office-pdf-text ::highlight(office-find) {
+    color: transparent;
+    background: #ffbb37ac;
+}
+
+.office-pdf-navigation button[aria-pressed="true"] {
+    border-color: var(--office-accent);
+}
+
+.office-pdf-page p {
+    padding: 8px;
+    color: #242424;
 }

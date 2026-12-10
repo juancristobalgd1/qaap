@@ -31,6 +31,7 @@ import { QaapWorkHubAuxPullRequestView, type QaapWorkHubAuxPullRequestWatchActio
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QAAP_WORK_HUB_NO_SIDE_CHAT_HOST, QaapWorkHubAuxSideChatView, type QaapWorkHubAuxSideChatHost } from './qaap-work-hub-aux-side-chat-view';
 import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
+import type { QaapOfficeContextRequest } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import type { QaapInstalledPluginDTO } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
 import {
     createQaapWorkHubPluginIcon,
@@ -67,6 +68,7 @@ export interface QaapWorkHubAuxPanelHost {
     openPlugins?(): void;
     /** The installed plugins, their enable switch, the chat composer and the marketplace. Without it there is no Plugins section. */
     plugins?: QaapWorkHubAuxPluginsHost;
+    useOfficeSelection?(request: QaapOfficeContextRequest): boolean | Promise<boolean>;
 }
 
 /** Marks the chat-header buttons that open and close the panel. */
@@ -299,7 +301,8 @@ export class QaapWorkHubAuxPanel {
         bar.append(this.menuButton, this.tabStrip, addButton, spacer, this.maximizeButton, closeToggle);
 
         this.pluginsHost = host.plugins ?? QAAP_WORK_HUB_NO_AUX_PLUGINS;
-        this.pluginView = new QaapWorkHubAuxPluginView(this.pluginsHost);
+        this.pluginView = new QaapWorkHubAuxPluginView(this.pluginsHost, host.useOfficeSelection);
+        this.toDispose.push(this.pluginView);
         const body = document.createElement('div');
         body.className = 'qaap-work-hub-aux-panel-body';
         this.launcher = document.createElement('div');

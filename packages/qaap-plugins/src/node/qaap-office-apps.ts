@@ -115,28 +115,87 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
         return undefined;
     }
     const extension = QAAP_OFFICE_FORMATS[name];
-    const replace = nls.localize('qaap/office/replace', 'Open another file');
-    const badFormat = nls.localize('qaap/office/badFormat', 'Choose a {0} file.', extension);
-    const tooLarge = nls.localize('qaap/office/tooLarge', 'This viewer supports files up to 48 MB.');
-    const failed = nls.localize('qaap/office/openFailed', 'This file could not be opened. Check that it is readable and unprotected.');
+    const titles: Record<QaapOfficeAppName, string> = {
+        documents: nls.localize('qaap/office/openWord', 'Open your Word file'),
+        spreadsheets: nls.localize('qaap/office/openExcel', 'Open your Excel file'),
+        presentations: nls.localize('qaap/office/openPowerPoint', 'Open your PowerPoint file'),
+        pdf: nls.localize('qaap/office/openPdf', 'Open your PDF file'),
+    };
+    const label = {
+        openFile: nls.localize('qaap/office/openFile', 'Open file'),
+        find: nls.localize('qaap/office/find', 'Find in file'),
+        previous: nls.localize('qaap/office/previous', 'Previous'),
+        next: nls.localize('qaap/office/next', 'Next'),
+    };
+    const folder = '<span class="office-folder" aria-hidden="true"></span>';
     return `
 <style>${style()}</style>
-<header id="office-toolbar">
-    <div id="office-file" hidden><p id="office-filename"></p></div>
-    <div id="office-controls" class="office-view-controls"
-        data-previous="${html(nls.localize('qaap/office/previous', 'Previous'))}"
-        data-next="${html(nls.localize('qaap/office/next', 'Next'))}"
-        data-sheets="${html(nls.localize('qaap/office/chooseSheet', 'Worksheet'))}"></div>
-    <button id="office-pick" type="button" data-replace="${html(replace)}">${html(nls.localize('qaap/office/openFile', 'Open file'))}</button>
-    <input id="office-input" type="file" accept="${extension}" hidden>
+<header id="office-toolbar" hidden>
+    <div id="office-toolbar-main">
+        <button id="office-navigation-toggle" type="button" aria-controls="office-navigation" aria-expanded="false"
+            aria-label="${html(nls.localize('qaap/office/navigation', 'File navigation'))}" hidden><span aria-hidden="true">▤</span></button>
+        <details id="office-files">
+            <summary><span id="office-filename"></span><span aria-hidden="true">⌄</span></summary>
+            <div class="office-popup">
+                <p>${html(nls.localize('qaap/office/recent', 'Recent files'))}</p>
+                <div id="office-recent"></div>
+                <button id="office-replace" type="button">${folder}${html(label.openFile)}</button>
+            </div>
+        </details>
+        <div id="office-controls" class="office-view-controls"
+            data-previous="${html(label.previous)}"
+            data-next="${html(label.next)}"
+            data-sheets="${html(nls.localize('qaap/office/chooseSheet', 'Worksheet'))}"
+            data-page="${html(nls.localize('qaap/office/page', 'Page'))}"
+            data-pages="${html(nls.localize('qaap/office/pages', 'Pages'))}"
+            data-outline="${html(nls.localize('qaap/office/outline', 'Outline'))}"
+            data-no-outline="${html(nls.localize('qaap/office/noOutline', 'This file has no outline.'))}"
+            data-add="${html(nls.localize('qaap/office/add', 'Add'))}"
+            data-ask="${html(nls.localize('qaap/office/ask', 'Ask'))}"
+            data-question="${html(nls.localize('qaap/office/askSelection', 'Ask about this selection'))}"
+            data-send="${html(nls.localize('qaap/office/send', 'Send'))}"
+            data-cancel="${html(nls.localize('qaap/office/cancel', 'Cancel'))}"
+            data-sent="${html(nls.localize('qaap/office/sent', 'Question sent.'))}"
+            data-added="${html(nls.localize('qaap/office/added', 'Added to the conversation draft.'))}"
+            data-no-composer="${html(nls.localize('qaap/office/noComposer', 'Open a conversation or select a project to use this selection.'))}"></div>
+        <button id="office-find" type="button" aria-label="${html(label.find)}" title="${html(label.find)}" hidden><span class="office-magnifier" aria-hidden="true"></span></button>
+        <details id="office-menu">
+            <summary aria-label="${html(nls.localize('qaap/office/viewOptions', 'File options'))}">···</summary>
+            <div class="office-popup">
+                <div id="office-fit" hidden>
+                    <button type="button" data-fit="width" aria-pressed="true">${html(nls.localize('qaap/office/fitWidth', 'Fit width'))}</button>
+                    <button type="button" data-fit="page" aria-pressed="false">${html(nls.localize('qaap/office/fitPage', 'Fit page'))}</button>
+                    <button type="button" data-fit="actual" aria-pressed="false">${html(nls.localize('qaap/office/actualSize', 'Actual size'))}<small>100%</small></button>
+                </div>
+                <button id="office-menu-find" type="button" hidden>${html(label.find)} <kbd id="office-find-shortcut"></kbd></button>
+                <button id="office-reload" type="button">${html(nls.localize('qaap/office/reload', 'Reload from disk'))}</button>
+            </div>
+        </details>
+    </div>
+    <div id="office-search" role="search" hidden>
+        <input id="office-query" type="search" aria-label="${html(label.find)}" placeholder="${html(label.find)}" maxlength="160" autocomplete="off">
+        <span id="office-search-count" aria-live="polite"></span>
+        <button id="office-search-prev" type="button" aria-label="${html(nls.localize('qaap/office/previousMatch', 'Previous match'))}">↑</button>
+        <button id="office-search-next" type="button" aria-label="${html(nls.localize('qaap/office/nextMatch', 'Next match'))}">↓</button>
+        <button id="office-search-close" type="button" aria-label="${html(nls.localize('qaap/office/closeSearch', 'Close search'))}">×</button>
+    </div>
 </header>
-<section id="office-drop">
-    <h1>${html(app.title)}</h1>
-    <p>${html(nls.localize('qaap/office/dropFile', 'Choose or drop a {0} file to open it here.', extension))}</p>
-</section>
+<input id="office-input" type="file" accept="${extension}" hidden>
 <div id="office-status" role="status" hidden>${html(nls.localize('qaap/office/loading', 'Opening file…'))}</div>
-<div id="office-error" role="alert" data-format="${html(badFormat)}" data-size="${html(tooLarge)}" data-open="${html(failed)}"></div>
-<main id="office-content"></main>
+<div id="office-error" role="alert"
+    data-format="${html(nls.localize('qaap/office/badFormat', 'Choose a {0} file.', extension))}"
+    data-size="${html(nls.localize('qaap/office/tooLarge', 'This viewer supports files up to 48 MB.'))}"
+    data-open="${html(nls.localize('qaap/office/openFailed', 'This file could not be opened. Check that it is readable and unprotected.'))}"></div>
+<section id="office-drop">
+    <h1>${html(titles[name])}</h1>
+    <p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>
+    <button id="office-pick" type="button">${folder}${html(label.openFile)}</button>
+    <small>${html(nls.localize('qaap/office/chooseOrDrop', 'Choose or drop a {0} file', extension))}</small>
+</section>
+<div id="office-layout" hidden>
+    <aside id="office-navigation" hidden></aside>
+    <main id="office-content"></main>
+</div>
 <script>${app.bundle.replace(/<\/script/gi, '<\\/script')}</script>`;
 }
 

@@ -359,6 +359,7 @@ export async function sendExternalComposerContextExtracted(ctx: MobileProjectsPa
     readonly chipTitle: string;
     readonly contextBody: string;
     readonly dedupeKey: string;
+    readonly prompt?: string;
     readonly images?: readonly QaapAttachComposerImageAttachment[];
 }): Promise<boolean> {
     return sendExternalComposerContextHelper(args, {

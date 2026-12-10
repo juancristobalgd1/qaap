@@ -171,6 +171,15 @@ describe('QaapPluginInstaller', () => {
         expect(() => installer.readApp('alice', 'demo@mkt', 'editor')).to.throw(QaapPluginError);
     });
 
+    it('lists bundled viewers in Community independently of its external marketplace', async () => {
+        catalog.setMarketplaceEnabled('alice', 'claude-plugins-community', false);
+        const entries = await catalog.getCatalog('alice', { tab: 'community' });
+        expect(entries.filter(entry => entry.bundled).map(entry => entry.name))
+            .to.deep.equal(['pdf', 'presentations', 'spreadsheets', 'documents']);
+        const matching = await catalog.getCatalog('alice', { tab: 'community', q: 'spreadsheets' });
+        expect(matching.map(entry => entry.name)).to.deep.equal(['spreadsheets']);
+    });
+
     it('serves bundled viewers immediately and keeps their enabled setting per owner', async () => {
         const apps = catalog.listInstalled('alice').filter(plugin => plugin.bundled);
         expect(apps.map(plugin => plugin.name)).to.deep.equal(['pdf', 'presentations', 'spreadsheets', 'documents']);

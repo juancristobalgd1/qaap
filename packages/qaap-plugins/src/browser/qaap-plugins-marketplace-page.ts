@@ -540,17 +540,19 @@ export class QaapPluginsMarketplacePage {
     }
 
     protected renderBrowse(): HTMLElement[] {
-        if (this.state.tab === 'community' && !this.isMarketplaceEnabled(COMMUNITY_MARKETPLACE)) {
-            return [this.renderCommunityOff()];
-        }
+        const communityOff = this.state.tab === 'community' && !this.isMarketplaceEnabled(COMMUNITY_MARKETPLACE);
         const nodes: HTMLElement[] = [];
         if (this.state.tab === 'personal') {
             nodes.push(this.renderPersonalChips());
         }
         const tabMarketplaces = new Set(this.state.marketplaces.filter(item => item.tab === this.state.tab).map(item => item.name));
-        const inTab = this.state.entries.filter(entry => tabMarketplaces.has(entry.marketplace) || (entry.bundled && this.state.tab === 'public'));
+        const officeApps = this.state.tab === 'public' || this.state.tab === 'community';
+        const inTab = this.state.entries.filter(entry => entry.bundled ? officeApps : !communityOff && tabMarketplaces.has(entry.marketplace));
         const matches = filterCatalogEntries(inTab, this.state.query);
         if (matches.length === 0) {
+            if (communityOff && this.state.query.trim() === '') {
+                return [this.renderCommunityOff()];
+            }
             if (this.state.tab === 'personal' && this.state.query.trim() === '') {
                 nodes.push(this.renderEmpty(nls.localize('qaap/plugins/personalEmpty', 'Add a marketplace from GitHub to see its plugins here.'), false));
                 nodes[nodes.length - 1].append(this.textButton(nls.localize('qaap/plugins/add', 'Add'), () => {
@@ -568,6 +570,9 @@ export class QaapPluginsMarketplacePage {
         }
         for (const section of groupCatalogEntriesBySection(matches.filter(entry => !entry.bundled))) {
             nodes.push(this.renderSection(section.id, section.title, section.entries));
+        }
+        if (communityOff && this.state.query.trim() === '') {
+            nodes.push(this.renderCommunityOff());
         }
         return nodes;
     }

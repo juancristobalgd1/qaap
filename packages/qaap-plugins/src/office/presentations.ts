@@ -13,7 +13,7 @@ startOfficeViewer({
                 throw new Error('No slides found');
             }
             addOfficePager(controls, viewer.slideCount, index => viewer.goToSlide(index));
-            return () => viewer.destroy();
+            return { dispose: () => viewer.destroy() };
         } catch (error) {
             viewer.destroy();
             throw error;

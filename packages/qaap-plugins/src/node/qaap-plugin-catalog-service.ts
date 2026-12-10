@@ -169,7 +169,7 @@ export class QaapPluginCatalogService {
         }
         const installed = new Map(this.store.listInstalled(owner).map(plugin => [plugin.id, plugin]));
         const needle = query.q?.trim().toLowerCase() ?? '';
-        const entries: QaapPluginCatalogEntryDTO[] = query.tab === undefined || query.tab === 'public'
+        const entries: QaapPluginCatalogEntryDTO[] = query.tab === undefined || query.tab === 'public' || query.tab === 'community'
             ? this.officeApps(owner).map(plugin => this.toOfficeEntryDto(plugin)).filter(entry => !needle || matchesQuery(entry, needle))
             : [];
         for (const record of this.store.listMarketplaces(owner)) {

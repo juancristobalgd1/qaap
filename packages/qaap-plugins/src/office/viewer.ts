@@ -1,30 +1,206 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
+import {
+    QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT, type QaapOfficePickRequest, type QaapOfficePickResult,
+} from '../common/qaap-office-apps';
+
 const MAX_FILE_BYTES = 48 * 1024 * 1024;
+const MAX_RECENT_FILES = 8;
+export const MAX_FIND_RESULTS = 2000;
+
+export type OfficeFit = 'width' | 'page' | 'actual';
+export type OfficeMatch = (signal: AbortSignal) => void | Promise<void>;
+
+export interface OfficeDocument {
+    dispose(): void;
+    setFit?(mode: OfficeFit): void;
+    readonly navigation?: HTMLElement;
+    find?(query: string, signal: AbortSignal): OfficeMatch[] | Promise<OfficeMatch[]>;
+    clearMatch?(): void;
+}
 
 export interface OfficeViewer {
-    open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement): Promise<() => void>;
+    open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement): Promise<OfficeDocument>;
 }
 
 function element<T extends HTMLElement>(id: string): T {
     return document.getElementById(id) as T;
 }
 
+export function officeLabels(): DOMStringMap {
+    return element('office-controls').dataset;
+}
+
+export function officeButton(text: string, action: () => void): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    button.addEventListener('click', action);
+    return button;
+}
+
+export function addOutlineEntry(list: HTMLElement, title: string, depth: number, reveal: () => void): void {
+    const button = officeButton(title, reveal);
+    button.className = 'office-outline-entry';
+    button.title = title;
+    button.style.setProperty('--office-depth', String(Math.min(depth, 8)));
+    list.append(button);
+}
+
+export function pageScale(viewport: HTMLElement, width: number, height: number, mode: OfficeFit): number {
+    const fitWidth = Math.max(1, viewport.clientWidth - 24) / width;
+    const fitHeight = Math.max(1, viewport.clientHeight - 24) / height;
+    return mode === 'actual' ? 1 : Math.min(3, fitWidth, mode === 'page' ? fitHeight : Infinity);
+}
+
+function installFind(): (view?: OfficeDocument) => void {
+    const main = element('office-toolbar-main');
+    const bar = element('office-search');
+    const query = element<HTMLInputElement>('office-query');
+    const count = element('office-search-count');
+    const previous = element<HTMLButtonElement>('office-search-prev');
+    const next = element<HTMLButtonElement>('office-search-next');
+    const find = element<HTMLButtonElement>('office-find');
+    const menuFind = element('office-menu-find');
+    const options = element<HTMLDetailsElement>('office-menu');
+    const files = element<HTMLDetailsElement>('office-files');
+    let view: OfficeDocument | undefined;
+    let matches: OfficeMatch[] = [];
+    let index = 0;
+    let search: AbortController | undefined;
+    let reveal: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    element('office-find-shortcut').textContent = mac ? '⌘F' : 'Ctrl+F';
+
+    const refresh = (): void => {
+        previous.disabled = next.disabled = matches.length === 0;
+        count.textContent = matches.length ? `${index + 1} / ${matches.length}` : query.value.trim() ? '0' : '';
+    };
+    const show = (): void => {
+        refresh();
+        reveal?.abort();
+        reveal = new AbortController();
+        const match = matches[index];
+        if (match) {
+            void Promise.resolve(match(reveal.signal)).catch(() => undefined);
+        }
+    };
+    const reset = (): void => {
+        clearTimeout(timer);
+        search?.abort();
+        reveal?.abort();
+        view?.clearMatch?.();
+        matches = [];
+        index = 0;
+        refresh();
+    };
+    const close = (): void => {
+        main.hidden = false;
+        bar.hidden = true;
+        query.value = '';
+        reset();
+    };
+    const open = (): void => {
+        options.open = files.open = false;
+        main.hidden = true;
+        bar.hidden = false;
+        query.focus();
+        query.select();
+    };
+    const step = (direction: number): void => {
+        if (matches.length) {
+            index = (index + direction + matches.length) % matches.length;
+            show();
+        }
+    };
+    query.addEventListener('input', () => {
+        reset();
+        const term = query.value.trim().toLowerCase();
+        if (!term) {
+            return;
+        }
+        const controller = new AbortController();
+        search = controller;
+        count.textContent = '…';
+        timer = setTimeout(async () => {
+            try {
+                const results = await view?.find?.(term, controller.signal);
+                if (!controller.signal.aborted) {
+                    matches = results ?? [];
+                    show();
+                }
+            } catch {
+                if (!controller.signal.aborted) {
+                    refresh();
+                }
+            }
+        }, 140);
+    });
+    query.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            step(event.shiftKey ? -1 : 1);
+        }
+    });
+    find.addEventListener('click', open);
+    menuFind.addEventListener('click', open);
+    previous.addEventListener('click', () => step(-1));
+    next.addEventListener('click', () => step(1));
+    element('office-search-close').addEventListener('click', () => {
+        close();
+        find.focus();
+    });
+    document.addEventListener('keydown', event => {
+        if (view?.find && (mac ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === 'f') {
+            event.preventDefault();
+            open();
+        } else if (event.key === 'Escape' && !bar.hidden) {
+            close();
+            find.focus();
+        }
+    });
+    return newView => {
+        close();
+        view = newView;
+        find.hidden = menuFind.hidden = !view?.find;
+    };
+}
+
 /** The file picker and application state live inside the sandboxed tab. */
 export function startOfficeViewer(viewer: OfficeViewer): void {
     const input = element<HTMLInputElement>('office-input');
     const pick = element<HTMLButtonElement>('office-pick');
-    const drop = element<HTMLElement>('office-drop');
-    const header = element<HTMLElement>('office-file');
-    const filename = element<HTMLElement>('office-filename');
-    const controls = element<HTMLElement>('office-controls');
-    const content = element<HTMLElement>('office-content');
-    const status = element<HTMLElement>('office-status');
-    const error = element<HTMLElement>('office-error');
+    const drop = element('office-drop');
+    const header = element('office-toolbar');
+    const filename = element('office-filename');
+    const files = element<HTMLDetailsElement>('office-files');
+    const recent = element('office-recent');
+    const menu = element<HTMLDetailsElement>('office-menu');
+    const layout = element('office-layout');
+    const navigation = element('office-navigation');
+    const navigationToggle = element<HTMLButtonElement>('office-navigation-toggle');
+    const fit = element('office-fit');
+    const fitButtons = [...fit.querySelectorAll<HTMLButtonElement>('button[data-fit]')];
+    const controls = element('office-controls');
+    const content = element('office-content');
+    const status = element('office-status');
+    const error = element('office-error');
+    const setSearchView = installFind();
     let active = false;
-    let disposeDocument: (() => void) | undefined;
+    let view: OfficeDocument | undefined;
+    let recentFiles: File[] = [];
+    let currentFile: File | undefined;
+    let picking = false;
+    let nativePicker = false;
+    const handles = new WeakMap<File, number>();
+    let fitMode: OfficeFit = 'width';
 
+    const setNavigation = (visible: boolean): void => {
+        navigation.hidden = !visible;
+        navigationToggle.setAttribute('aria-expanded', String(visible));
+    };
     const open = async (file: File | undefined): Promise<void> => {
         if (!file || active) {
             return;
@@ -38,8 +214,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             error.textContent = error.dataset.size ?? '';
             return;
         }
-        active = true;
-        pick.disabled = true;
+        active = pick.disabled = true;
         status.hidden = false;
         // Leave the previous file visible if a replacement cannot be opened.
         const candidate = document.createElement('section');
@@ -52,32 +227,129 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             if (input.accept !== '.pdf') {
                 checkOfficeArchive(data);
             }
-            const disposeCandidate = await viewer.open(data, candidate, candidateControls);
-            disposeDocument?.();
-            disposeDocument = disposeCandidate;
+            const newView = await viewer.open(data, candidate, candidateControls);
+            setSearchView(newView);
+            view?.dispose();
+            view = newView;
             content.replaceChildren(candidate);
+            content.scrollTo(0, 0);
             controls.replaceChildren(candidateControls);
             candidate.classList.remove('office-loading');
-            filename.textContent = file.name;
-            filename.title = file.name;
-            header.hidden = false;
+            currentFile = file;
+            filename.textContent = filename.title = file.name;
             drop.hidden = true;
-            pick.textContent = pick.dataset.replace ?? '';
+            layout.hidden = header.hidden = false;
+            navigationToggle.hidden = !view.navigation;
+            navigation.replaceChildren(...(view.navigation ? [view.navigation] : []));
+            setNavigation(false);
+            fit.hidden = !view.setFit;
+            view.setFit?.(fitMode);
+
+            const openedHandle = handles.get(file);
+            const otherFiles = recentFiles.filter(item => {
+                if (openedHandle !== undefined && handles.get(item) === openedHandle) {
+                    return false;
+                }
+                return item.name !== file.name || item.lastModified !== file.lastModified || item.size !== file.size;
+            });
+            recentFiles = [file, ...otherFiles].slice(0, MAX_RECENT_FILES);
+            let recentBytes = 0;
+            recentFiles = recentFiles.filter(item => (recentBytes += item.size) <= MAX_FILE_BYTES * 2);
+            recent.replaceChildren(...recentFiles.map(item => {
+                const button = officeButton(item.name, () => {
+                    files.open = false;
+                    if (item !== file) {
+                        void open(item);
+                    }
+                });
+                button.title = item.name;
+                if (item === file) {
+                    button.setAttribute('aria-current', 'true');
+                }
+                return button;
+            }));
         } catch {
             candidate.remove();
             error.textContent = error.dataset.open ?? '';
         } finally {
             status.hidden = true;
-            pick.disabled = false;
-            active = false;
+            active = pick.disabled = false;
         }
     };
 
-    pick.addEventListener('click', () => input.click());
+    const openPicker = (reload: boolean): void => {
+        files.open = menu.open = false;
+        if (active || picking) {
+            return;
+        }
+        if (!nativePicker) {
+            input.click();
+            return;
+        }
+        picking = true;
+        const handle = reload && currentFile ? handles.get(currentFile) : undefined;
+        const request: QaapOfficePickRequest = { type: QAAP_OFFICE_PICK, handle };
+        window.parent.postMessage(request, '*');
+    };
+    for (const id of ['office-pick', 'office-replace', 'office-reload']) {
+        element(id).addEventListener('click', () => openPicker(id === 'office-reload'));
+    }
+    window.addEventListener('message', (event: MessageEvent) => {
+        if (event.source !== window.parent || !event.data) {
+            return;
+        }
+        if (event.data.type === QAAP_OFFICE_APPEARANCE) {
+            const scheme = event.data.scheme;
+            if (scheme === 'light' || scheme === 'dark') {
+                document.documentElement.dataset.officeScheme = scheme;
+            }
+            return;
+        }
+        if (event.data.type === QAAP_OFFICE_PICK_AVAILABLE) {
+            nativePicker = true;
+            return;
+        }
+        if (!picking || event.data.type !== QAAP_OFFICE_PICK_RESULT) {
+            return;
+        }
+        picking = false;
+        const result = event.data as QaapOfficePickResult;
+        if (result.status === 'opened' && result.file instanceof File) {
+            handles.set(result.file, result.handle);
+            void open(result.file);
+        } else if (result.status === 'fallback') {
+            nativePicker = false;
+            input.click();
+        }
+    });
     input.addEventListener('change', () => {
         void open(input.files?.[0]);
         input.value = '';
     });
+    for (const button of fitButtons) {
+        button.addEventListener('click', () => {
+            fitMode = button.dataset.fit as OfficeFit;
+            for (const option of fitButtons) {
+                option.setAttribute('aria-pressed', String(option === button));
+            }
+            menu.open = false;
+            view?.setFit?.(fitMode);
+        });
+    }
+    navigationToggle.addEventListener('click', () => setNavigation(navigation.hidden));
+    for (const popup of [files, menu]) {
+        document.addEventListener('pointerdown', event => {
+            if (event.target instanceof Node && !popup.contains(event.target)) {
+                popup.open = false;
+            }
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && popup.open) {
+                popup.open = false;
+                popup.querySelector('summary')?.focus();
+            }
+        });
+    }
     document.addEventListener('dragover', event => {
         if (event.dataTransfer?.types.includes('Files')) {
             event.preventDefault();
@@ -93,10 +365,17 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             event.preventDefault();
         }
     }, { capture: true });
-    window.addEventListener('pagehide', () => disposeDocument?.(), { once: true });
+    window.addEventListener('pagehide', () => {
+        setSearchView(undefined);
+        view?.dispose();
+    }, { once: true });
 }
 
-export function addOfficePager(controls: HTMLElement, count: number, render: (index: number) => void | Promise<void>): void {
+export function addOfficePager(
+    controls: HTMLElement,
+    count: number,
+    render: (index: number) => void | Promise<void>,
+): (index: number) => void {
     const labels = element('office-controls').dataset;
     const pager = document.createElement('div');
     pager.className = 'office-pager';
@@ -142,6 +421,10 @@ export function addOfficePager(controls: HTMLElement, count: number, render: (in
     refresh();
     pager.append(previous, position, next);
     controls.append(pager);
+    return current => {
+        index = current;
+        refresh();
+    };
 }
 
 /** Inspect the ZIP central directory before handing an Office file to a renderer. */

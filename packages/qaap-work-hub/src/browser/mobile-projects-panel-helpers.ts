@@ -282,6 +282,7 @@ export async function sendExternalComposerContext(
         readonly chipTitle: string;
         readonly contextBody: string;
         readonly dedupeKey: string;
+        readonly prompt?: string;
         readonly images?: readonly QaapAttachComposerImageAttachment[];
     },
     deps: SendExternalComposerContextDeps,
@@ -312,7 +313,7 @@ export async function sendExternalComposerContext(
             imageRequests = [];
         }
     }
-    const prompt = nls.localize(
+    const prompt = args.prompt ?? nls.localize(
         'qaap/workHub/previewFeedbackSubmitPrompt',
         'Please address the attached preview feedback.',
     );
@@ -339,11 +340,14 @@ export async function sendExternalComposerContext(
                 selectedAgentId,
                 summary.cwd,
             );
-            await deps.submitTranscriptViaBackendConversation(project, summary, prompt, {
+            const accepted = await deps.submitTranscriptViaBackendConversation(project, summary, prompt, {
                 selectedAgentId,
                 variables: [request, ...imageRequests],
                 ...(agentModel ? { agentModel } : {}),
             });
+            if (args.prompt !== undefined && !accepted) {
+                return false;
+            }
         } else {
             const idleSummary = state.transcriptOpenSummary
                 && isAgentsHubIdleConversationSummary(state.transcriptOpenSummary)
@@ -382,13 +386,16 @@ export async function sendExternalComposerContext(
                 deps.renderIdleSubmitOptimistic(chatHost, idleSummary, prompt, selectedAgentId, undefined, optimisticContent);
             }
             deps.transcriptStickyComposerUi.refreshComposerActivityStack();
-            await deps.submitBackgroundAgentTask(project, prompt, {
+            const created = await deps.submitBackgroundAgentTask(project, prompt, {
                 forceVps: true,
                 openConversation: true,
                 selectedAgentId,
                 variables: [request, ...imageRequests],
                 ...(agentModel ? { agentModel } : {}),
             });
+            if (args.prompt !== undefined && !created) {
+                return false;
+            }
             // create→openInline may preserve Preview; force Messages again after open.
             deps.activateMessagesSurfaceForExternalSubmit(project);
             deps.ensureExternalSubmitConversationRendered();

@@ -2075,7 +2075,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return attachExternalComposerContextExtracted(this, args);
     }
 
-    async sendExternalComposerContext(args: { readonly chipTitle: string; readonly contextBody: string; readonly dedupeKey: string; readonly images?: readonly QaapAttachComposerImageAttachment[]; }): Promise<boolean> {
+    async sendExternalComposerContext(args: { readonly chipTitle: string; readonly contextBody: string; readonly dedupeKey: string; readonly prompt?: string; readonly images?: readonly QaapAttachComposerImageAttachment[]; }): Promise<boolean> {
         return sendExternalComposerContextExtracted(this, args);
     }
 
