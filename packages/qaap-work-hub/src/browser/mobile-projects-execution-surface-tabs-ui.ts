@@ -36,6 +36,7 @@ import { applyExecutionSurfaceIconSelectDisplayExtracted, buildExecutionViewTabS
 import { closeExecutionTabOverflowMenuExtracted, mountTranscriptSurfaceTabExtracted, positionExecutionTabOverflowMenuExtracted } from './mobile-projects-execution-surface-tabs-ui-timeline';
 import { recordUserPreviewSurfaceChoiceExtracted } from './mobile-projects-execution-surface-tabs-ui-streaming';
 import { isQaapWorkHubAuxPanelLayout, QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
+import { QaapWorkHubPluginsBridge } from './qaap-work-hub-plugins-bridge';
 import { MobileWorkHubAuxSheet, type MobileWorkHubAuxSheetTab } from './mobile-work-hub-aux-sheet';
 import { openAgentLoginDialogInBackground } from './qaap-agent-login-background';
 import { fetchAgentModelsForAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
@@ -55,6 +56,8 @@ type TranscriptTab = ExecutionSurfaceTabId;
 const workHubAuxPanelUis = new Set<MobileProjectsExecutionSurfaceTabsUi>();
 let workHubAuxPanel: QaapWorkHubAuxPanel | undefined;
 let workHubAuxPanelOwner: MobileProjectsExecutionSurfaceTabsUi | undefined;
+/** The right panel's plugin host: the installed plugins, their switch, the composer and the marketplace page. */
+const workHubAuxPluginsBridge = new QaapWorkHubPluginsBridge();
 /** The narrow-viewport twin of the right panel: one bottom sheet per page, shared like the panel. */
 let mobileAuxSheet: MobileWorkHubAuxSheet | undefined;
 
@@ -465,6 +468,7 @@ export class MobileProjectsExecutionSurfaceTabsUi {
                 sideChat: workHubAuxSideChatHost,
                 pluginsEnabled: () => isQaapPluginsMarketplaceEnabled(),
                 openPlugins: () => getQaapPluginsMarketplaceEntry()?.open('browse'),
+                plugins: workHubAuxPluginsBridge,
             });
         }
         return workHubAuxPanel;

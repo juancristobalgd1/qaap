@@ -37,6 +37,7 @@ import '@theia/qaap-composer/src/browser/style/qaap-task-pr-consent.css';
 import '../../src/browser/style/qaap-work-hub-sessions-sidebar.css';
 import '../../src/browser/style/qaap-task-hover-card.css';
 import '../../src/browser/style/qaap-work-hub-aux-panel.css';
+import '../../src/browser/style/qaap-work-hub-plugins.css';
 import '../../src/browser/style/qaap-work-hub-aux-pull-request.css';
 import '../../src/browser/style/qaap-work-hub-aux-side-chat.css';
 import '../../src/browser/style/qaap-work-hub-mobile-aux-sheet.css';

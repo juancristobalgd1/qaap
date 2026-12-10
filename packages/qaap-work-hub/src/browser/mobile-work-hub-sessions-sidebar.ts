@@ -24,6 +24,7 @@ import { TASK_TITLE_OVERFLOW_CLASS } from './mobile-projects-task-title-marquee'
 import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
 import { createLucideCalendarClockIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { UsageDialog } from './usage-dialog';
+import { isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 
 export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-sessions-sidebar-open';
 
@@ -95,6 +96,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     onPullRequestsBack?: () => void;
     /** Opens Automations (scheduled tasks) in the center column. Without it the sidebar has no Automations entry. */
     onAutomations?: () => void;
+    /** Opens the plugin marketplace page in the center column. Without it the sidebar has no Plugins entry. */
+    onPlugins?: () => void;
     /** Opens GitHub Issues in the center column. */
     onIssues?: () => void;
     /** Closes GitHub Issues and returns to the app (footer Back button). */
@@ -480,6 +483,7 @@ export class MobileWorkHubSessionsSidebar {
                 },
             ),
             ...this.createAutomationsNavButton(),
+            ...this.createPluginsNavButton(),
         );
         this.settingsHost = document.createElement('div');
         this.settingsHost.className = 'theia-mobile-work-hub-sessions-sidebar-settings';
@@ -1399,6 +1403,34 @@ export class MobileWorkHubSessionsSidebar {
         button.querySelector(`.${QAAP_AUTOMATIONS_NAV_ICON_CLASS}`)?.append(createLucideCalendarClockIcon());
         this.automationsNavButton = button;
         return [button];
+    }
+
+    /** "Plugins" under "Automations": opens the plugin marketplace page. Shown only while the plugin API is on. */
+    protected createPluginsNavButton(): HTMLButtonElement[] {
+        if (!this.delegate.onPlugins) {
+            return [];
+        }
+        const button = this.createNavButton('codicon-extensions', nls.localize('qaap/sessionsSidebar/plugins', 'Plugins'), () => {
+            this.hideForMobileOverlay();
+            this.delegate.onPlugins?.();
+        });
+        button.classList.add('theia-mod-plugins');
+        button.hidden = !isQaapPluginsMarketplaceEnabled();
+        return [button];
+    }
+
+    /** Shows or hides the Plugins entry of every sessions sidebar under `root`, as the plugin API comes and goes. */
+    static setPluginsAvailableIn(root: ParentNode, available: boolean): void {
+        for (const entry of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-plugins'))) {
+            entry.hidden = !available;
+        }
+    }
+
+    /** Marks the Plugins entry of every sessions sidebar under `root` as the page on screen. */
+    static setPluginsActiveIn(root: ParentNode, active: boolean): void {
+        for (const entry of Array.from(root.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-plugins'))) {
+            MobileWorkHubSessionsSidebar.markAutomationsEntry(entry, active);
+        }
     }
 
     /** Marks the Automations entry as the page on screen. */

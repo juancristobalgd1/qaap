@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
+import { Emitter, Event } from '@theia/core/lib/common/event';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import type {
@@ -16,6 +17,8 @@ import type {
 } from '../common/qaap-plugin-types';
 import { QaapPluginDisplayName } from '../common/qaap-plugin-display-name';
 import { QaapPluginsClient } from './qaap-plugins-client';
+import { fireQaapPluginsInstalledChanged } from './qaap-plugins-installed-changed';
+import { getQaapPluginsPageHosts, type QaapPluginsPageHost } from './qaap-plugins-page-host';
 import {
     QAAP_PLUGINS_SECTION_VISIBLE_LIMIT,
     filterCatalogEntries,
@@ -25,15 +28,15 @@ import {
     shortSha,
 } from './qaap-plugins-catalog-view';
 
-export type QaapPluginsDialogView = 'browse' | 'manage';
+export type QaapPluginsPageView = 'browse' | 'manage';
 
 /** The community catalog's marketplace name, which the Community tab turns on. */
 const COMMUNITY_MARKETPLACE = 'claude-plugins-community';
 const SEARCH_DEBOUNCE_MS = 150;
 const TABS: ReadonlyArray<QaapPluginCatalogTab> = ['public', 'community', 'personal'];
 
-interface QaapPluginsDialogState {
-    view: QaapPluginsDialogView;
+interface QaapPluginsPageState {
+    view: QaapPluginsPageView;
     tab: QaapPluginCatalogTab;
     query: string;
     loading: boolean;
@@ -53,12 +56,13 @@ interface QaapPluginsDialogState {
 }
 
 /**
- * The plugin marketplace dialog (ZCode-style): Public / Community / Personal catalogs, install, enable, update and
- * uninstall, and the Manage view. Plain DOM like the rest of the Work Hub dialogs. One instance per page; the
- * `qaap.plugins.openMarketplace` command opens it. Every mutation reloads the lists from the backend.
+ * The plugin marketplace page (ZCode-style): Public / Community / Personal catalogs, install, enable, update and
+ * uninstall, and the Manage view. It is a page, not a modal: it mounts into the host's center column (the Work Hub
+ * registers it with {@link setQaapPluginsPageHost}), with no backdrop and no focus trap. Plain DOM. One instance; the
+ * `qaap.plugins.openMarketplace` command shows it. Every mutation reloads the lists from the backend.
  */
 @injectable()
-export class QaapPluginsMarketplaceDialog {
+export class QaapPluginsMarketplacePage {
 
     @inject(QaapPluginsClient)
     protected readonly client: QaapPluginsClient;
@@ -66,22 +70,24 @@ export class QaapPluginsMarketplaceDialog {
     @inject(MessageService)
     protected readonly messages: MessageService;
 
-    protected overlay: HTMLElement | undefined;
-    protected dialogElement: HTMLElement | undefined;
+    /** The page element while it is on screen, and the host it is mounted in (`undefined` over the app). */
+    protected page: HTMLElement | undefined;
+    protected mountedHost: QaapPluginsPageHost | undefined;
     protected headerTitle: HTMLElement | undefined;
     protected toolbar: HTMLElement | undefined;
     protected tabList: HTMLElement | undefined;
     protected searchInput: HTMLInputElement | undefined;
     protected body: HTMLElement | undefined;
     protected header: HTMLElement | undefined;
-    protected returnFocus: HTMLElement | undefined;
     protected searchTimer: ReturnType<typeof setTimeout> | undefined;
     protected scrollTop = 0;
-    protected readonly onKeydown = (event: KeyboardEvent): void => this.handleKeydown(event);
+    protected readonly visibilityEmitter = new Emitter<boolean>();
+    /** Fires with the new visibility when the page shows or hides. */
+    readonly onDidChangeVisibility: Event<boolean> = this.visibilityEmitter.event;
 
-    protected state: QaapPluginsDialogState = QaapPluginsMarketplaceDialog.initialState('browse');
+    protected state: QaapPluginsPageState = QaapPluginsMarketplacePage.initialState('browse');
 
-    static initialState(view: QaapPluginsDialogView): QaapPluginsDialogState {
+    static initialState(view: QaapPluginsPageView): QaapPluginsPageState {
         return {
             view,
             tab: 'public',
@@ -99,52 +105,71 @@ export class QaapPluginsMarketplaceDialog {
         };
     }
 
-    /** `true` while the dialog is on screen. */
-    isOpen(): boolean {
-        return this.overlay !== undefined;
+    /** `true` while the page is on screen. */
+    isVisible(): boolean {
+        return this.page !== undefined;
     }
 
-    /** Opens the dialog on `view`, or switches an open one. */
-    open(view: QaapPluginsDialogView = 'browse'): void {
-        if (this.overlay) {
+    /**
+     * Shows the page on `view`, with the details of `pluginId` when given, in the host's center column (or over the
+     * app when no host is on screen). Showing a page that is already visible switches its view instead.
+     */
+    show(view: QaapPluginsPageView = 'browse', pluginId?: string): void {
+        if (this.page) {
             this.setView(view);
+            if (pluginId !== undefined) {
+                this.openDetails(pluginId);
+            }
             return;
         }
-        this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-        this.state = QaapPluginsMarketplaceDialog.initialState(view);
+        this.state = QaapPluginsMarketplacePage.initialState(view);
+        this.state.detailId = pluginId;
         this.build();
-        document.body.append(this.overlay!);
-        document.addEventListener('keydown', this.onKeydown, true);
+        const page = this.page!;
+        this.mountedHost = undefined;
+        for (const host of getQaapPluginsPageHosts()) {
+            const mount = host.resolveMount();
+            if (mount) {
+                mount.append(page);
+                this.mountedHost = host;
+                break;
+            }
+        }
+        if (!this.mountedHost) {
+            page.classList.add('qaap-plugins-page-standalone');
+            document.body.append(page);
+        }
         this.render();
-        this.searchInput?.focus();
         void this.reload();
+        this.mountedHost?.onDidChangeVisibility(true);
+        this.visibilityEmitter.fire(true);
     }
 
-    /** Closes the dialog and gives focus back to the element that opened it. */
-    close(): void {
-        if (!this.overlay) {
+    /** Takes the page off screen and drops its state; the next show starts from the browse view. */
+    hide(): void {
+        if (!this.page) {
             return;
         }
-        document.removeEventListener('keydown', this.onKeydown, true);
         if (this.searchTimer !== undefined) {
             clearTimeout(this.searchTimer);
             this.searchTimer = undefined;
         }
-        this.overlay.remove();
-        this.overlay = undefined;
-        this.dialogElement = undefined;
+        this.page.remove();
+        this.page = undefined;
+        const host = this.mountedHost;
+        this.mountedHost = undefined;
         this.headerTitle = undefined;
+        this.toolbar = undefined;
         this.tabList = undefined;
         this.searchInput = undefined;
         this.body = undefined;
         this.header = undefined;
-        const toFocus = this.returnFocus;
-        this.returnFocus = undefined;
-        toFocus?.focus?.();
+        host?.onDidChangeVisibility(false);
+        this.visibilityEmitter.fire(false);
     }
 
-    /** Switches between the browse and manage views of the open dialog. */
-    setView(view: QaapPluginsDialogView): void {
+    /** Switches between the browse and manage views of the open page. */
+    setView(view: QaapPluginsPageView): void {
         this.state.view = view;
         this.state.detailId = undefined;
         this.render();
@@ -219,6 +244,7 @@ export class QaapPluginsMarketplaceDialog {
             void this.messages.error(QaapUserFacingErrors.toMessage(error, nls.localize('qaap/plugins/actionFailed', 'The plugin action failed.')));
         } finally {
             this.state.busy.delete(pluginId);
+            fireQaapPluginsInstalledChanged();
             await this.reload();
         }
     }
@@ -249,25 +275,15 @@ export class QaapPluginsMarketplaceDialog {
     // ----- Rendering ------------------------------------------------------------------------------------------------
 
     protected build(): void {
-        const overlay = document.createElement('div');
-        overlay.className = 'qaap-plugins-overlay';
-        overlay.addEventListener('mousedown', event => {
-            if (event.target === overlay) {
-                this.close();
-            }
-        });
-
-        const dialog = document.createElement('div');
-        dialog.className = 'qaap-plugins-dialog';
-        dialog.setAttribute('role', 'dialog');
-        dialog.setAttribute('aria-modal', 'true');
-        dialog.setAttribute('aria-labelledby', 'qaap-plugins-dialog-title');
+        const page = document.createElement('section');
+        page.className = 'qaap-plugins-page';
+        page.setAttribute('aria-labelledby', 'qaap-plugins-page-title');
 
         this.header = document.createElement('div');
         this.header.className = 'qaap-plugins-header';
 
         this.headerTitle = document.createElement('h2');
-        this.headerTitle.id = 'qaap-plugins-dialog-title';
+        this.headerTitle.id = 'qaap-plugins-page-title';
         this.headerTitle.className = 'qaap-plugins-title';
         this.headerTitle.textContent = nls.localize('qaap/plugins/title', 'Plugins');
 
@@ -306,14 +322,12 @@ export class QaapPluginsMarketplaceDialog {
         this.toolbar.className = 'qaap-plugins-toolbar';
         this.toolbar.append(this.tabList, searchWrap);
 
-        dialog.append(this.header, this.toolbar, this.body);
-        overlay.append(dialog);
-        this.overlay = overlay;
-        this.dialogElement = dialog;
+        page.append(this.header, this.toolbar, this.body);
+        this.page = page;
     }
 
     protected render(): void {
-        if (!this.overlay) {
+        if (!this.page) {
             return;
         }
         this.renderHeader();
@@ -368,11 +382,9 @@ export class QaapPluginsMarketplaceDialog {
         primary.classList.add('qaap-plugins-primary');
         primary.setAttribute('aria-pressed', String(this.state.view === 'manage'));
 
-        const close = this.iconButton('codicon-close', nls.localize('qaap/plugins/close', 'Close'), () => this.close(), false);
+        this.header.replaceChildren(this.headerTitle!, refresh, addWrap, primary);
 
-        this.header.replaceChildren(this.headerTitle!, refresh, addWrap, primary, close);
-
-        this.dialogElement?.querySelector('.qaap-plugins-add-form')?.remove();
+        this.page?.querySelector('.qaap-plugins-add-form')?.remove();
         if (this.state.adding) {
             this.header.after(this.renderAddForm());
         }
@@ -1022,37 +1034,5 @@ export class QaapPluginsMarketplaceDialog {
         glyph.className = 'codicon codicon-loading codicon-modifier-spin qaap-plugins-spinner';
         glyph.setAttribute('aria-hidden', 'true');
         return glyph;
-    }
-
-    /** Escape closes; Tab stays inside the dialog (focus trap). */
-    protected handleKeydown(event: KeyboardEvent): void {
-        if (!this.overlay) {
-            return;
-        }
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            this.close();
-            return;
-        }
-        if (event.key !== 'Tab' || !this.dialogElement) {
-            return;
-        }
-        const focusable = Array.from(this.dialogElement.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-        )).filter(element => !element.hidden && element.offsetParent !== null);
-        if (focusable.length === 0) {
-            return;
-        }
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        const active = document.activeElement;
-        if (event.shiftKey && (active === first || !this.dialogElement.contains(active))) {
-            event.preventDefault();
-            last.focus();
-        } else if (!event.shiftKey && (active === last || !this.dialogElement.contains(active))) {
-            event.preventDefault();
-            first.focus();
-        }
     }
 }

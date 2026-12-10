@@ -7,8 +7,10 @@ import { expect } from 'chai';
 import {
     clampQaapWorkHubAuxPanelWidth,
     QAAP_WORK_HUB_AUX_PANEL_MIN_CHAT_WIDTH,
+    isQaapWorkHubAuxPanelKeyedKind,
     QAAP_WORK_HUB_AUX_PANEL_MIN_WIDTH,
     QAAP_WORK_HUB_AUX_PANEL_RECENT_LIMIT,
+    QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS,
     QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS,
     QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY,
     QaapWorkHubAuxPanelModel,
@@ -227,5 +229,102 @@ describe('qaap-work-hub-aux-panel-model', () => {
         // A cramped window still keeps the panel usable.
         expect(clampQaapWorkHubAuxPanelWidth(500, 500)).to.equal(QAAP_WORK_HUB_AUX_PANEL_MIN_WIDTH);
         expect(clampQaapWorkHubAuxPanelWidth(Number.NaN, 1600)).to.equal(480);
+    });
+});
+
+describe('qaap-work-hub-aux-panel-model plugin tabs', () => {
+
+    const alpha = 'alpha@claude-plugins-official';
+    const beta = 'beta@claude-plugins-official';
+
+    it('opens one tab per plugin and focuses the tab of a plugin that is already open', () => {
+        const model = new QaapWorkHubAuxPanelModel();
+        const first = model.openView('plugin', alpha);
+        const second = model.openView('plugin', beta);
+        expect(first.kind).to.equal('plugin');
+        expect(first.key).to.equal(alpha);
+        expect(model.tabs.map(tab => tab.key)).to.deep.equal([alpha, beta]);
+        expect(model.openView('plugin', alpha).id).to.equal(first.id);
+        expect(model.activeTab?.id).to.equal(first.id);
+        expect(model.tabs).to.have.length(2);
+        expect(second.key).to.equal(beta);
+    });
+
+    it('keeps the other views one per kind, whatever the plugin tabs hold', () => {
+        const model = new QaapWorkHubAuxPanelModel();
+        model.openView('plugin', alpha);
+        const preview = model.openView('preview');
+        expect(model.openView('preview').id).to.equal(preview.id);
+        expect(model.tabs.map(tab => tab.kind)).to.deep.equal(['plugin', 'preview']);
+    });
+
+    it('is not a launcher kind: the launcher tiles list only the view kinds', () => {
+        expect(QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS).to.not.include('plugin');
+        expect(isQaapWorkHubAuxPanelKeyedKind('plugin')).to.be.true;
+        expect(isQaapWorkHubAuxPanelKeyedKind('preview')).to.be.false;
+    });
+
+    it('snapshots plugin tabs as {kind, key} and keeps the bare kinds of the other views', () => {
+        const model = new QaapWorkHubAuxPanelModel();
+        model.openView('preview');
+        model.openView('plugin', alpha);
+        expect(model.snapshot().tabs).to.deep.equal(['preview', { kind: 'plugin', key: alpha }]);
+    });
+
+    it('restores a snapshot with plugin tabs and still restores the bare-kind snapshots of older builds', () => {
+        const model = new QaapWorkHubAuxPanelModel();
+        model.restore({ open: true, tabs: ['preview', { kind: 'plugin', key: alpha }, { kind: 'plugin', key: beta }], activeIndex: 1 });
+        expect(model.tabs.map(tab => [tab.kind, tab.key])).to.deep.equal([['preview', undefined], ['plugin', alpha], ['plugin', beta]]);
+        expect(model.activeTab?.key).to.equal(alpha);
+
+        const old = new QaapWorkHubAuxPanelModel();
+        old.restore({ open: true, tabs: ['terminal', 'side-chat'] as never, activeIndex: 0 });
+        expect(old.tabs.map(tab => tab.kind)).to.deep.equal(['terminal', 'side-chat']);
+    });
+
+    it('drops a plugin tab whose plugin is not available when it is restored', () => {
+        const model = new QaapWorkHubAuxPanelModel();
+        model.restore({ open: true, tabs: ['preview', { kind: 'plugin', key: alpha }, { kind: 'plugin', key: beta }], activeIndex: 1 },
+            (_kind, key) => key === beta);
+        expect(model.tabs.map(tab => tab.key)).to.deep.equal([undefined, beta]);
+    });
+
+    it('prunes plugin tabs once the installed list is known, and moves the active tab off a dropped one', () => {
+        const model = new QaapWorkHubAuxPanelModel();
+        model.restore({ open: true, tabs: ['preview', { kind: 'plugin', key: alpha }, { kind: 'plugin', key: beta }], activeIndex: 1 });
+        model.prune((_kind, key) => key === beta);
+        expect(model.tabs.map(tab => tab.kind)).to.deep.equal(['preview', 'plugin']);
+        expect(model.tabs[1].key).to.equal(beta);
+        expect(model.activeTab?.key).to.equal(beta);
+
+        model.prune(() => false);
+        expect(model.tabs.map(tab => tab.kind)).to.deep.equal(['preview']);
+        expect(model.activeTab?.kind).to.equal('preview');
+    });
+
+    it('remembers a closed plugin by its key and reopens that plugin only', () => {
+        const model = new QaapWorkHubAuxPanelModel(() => 1000);
+        const a = model.openView('plugin', alpha);
+        model.openView('plugin', beta);
+        model.closeTab(a.id);
+        expect(model.recentlyClosed.map(entry => entry.key)).to.deep.equal([alpha]);
+        model.openView('preview');
+        model.reopenClosed('plugin', beta);
+        expect(model.recentlyClosed.map(entry => entry.key)).to.deep.equal([alpha]);
+        expect(model.reopenClosed('plugin', alpha)?.key).to.equal(alpha);
+        expect(model.tabs.map(tab => tab.key).filter(Boolean)).to.deep.equal([beta, alpha]);
+    });
+
+    it('stores closed plugins with their key and drops the closed ones the plugin list no longer holds on restore', () => {
+        const model = new QaapWorkHubAuxPanelModel(() => 1000);
+        model.openView('plugin', alpha);
+        const closed = model.openView('plugin', beta);
+        model.closeTab(closed.id);
+        model.snapshot();
+        const restored = new QaapWorkHubAuxPanelModel();
+        restored.restore(JSON.parse(JSON.stringify(model.snapshot())), (_kind, key) => key === alpha);
+        expect(restored.recentlyClosed).to.deep.equal([]);
+        model.restore(JSON.parse(JSON.stringify(model.snapshot())));
+        expect(model.recentlyClosed.map(entry => entry.key)).to.deep.equal([beta]);
     });
 });

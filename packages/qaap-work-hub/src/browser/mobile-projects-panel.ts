@@ -110,7 +110,14 @@ import { MobileProjectsPullRequestsSidebarUi, type MobileProjectsPullRequestsSid
 import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
 import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs, type QaapConversationTabsAction } from './qaap-work-hub-conversation-tabs';
-import { QaapWorkHubAutomationsPage, type QaapWorkHubAutomationsProject } from './qaap-work-hub-automations-page';
+import {
+    QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS,
+    QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS,
+    QaapWorkHubAutomationsPage,
+    type QaapWorkHubAutomationsProject,
+} from './qaap-work-hub-automations-page';
+import { QAAP_PLUGINS_OPEN_MARKETPLACE_COMMAND_ID } from '@theia/qaap-plugins/lib/common/qaap-plugins-marketplace-command';
+import { addQaapPluginsPageHost, getQaapPluginsPageController, type QaapPluginsPageHost } from '@theia/qaap-plugins/lib/browser/qaap-plugins-page-host';
 import { QaapWorkHubIssuesPage, type QaapWorkHubIssuesProject } from './qaap-work-hub-issues-page';
 import type { QaapGithubIssueSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
@@ -341,6 +348,15 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly transcriptMarkdownIt = markdownit({ linkify: true }).use(markdownitemoji.full);
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
+    /** The center column as the plugin marketplace page's host. It resolves only while this panel is on screen. */
+    protected readonly pluginsPageHost: QaapPluginsPageHost = {
+        resolveMount: () => this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS) || !this.isVisible()
+            ? undefined
+            : this.currentProjectsScrollHost(),
+        onDidChangeVisibility: visible => { this.onPluginsPageVisibilityChanged(visible); },
+    };
+    /** Registers {@link pluginsPageHost} for the panel's lifetime. */
+    protected readonly pluginsPageHostRelease = addQaapPluginsPageHost(this.pluginsPageHost);
     public readonly root: HTMLElement;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly scroll: HTMLElement;
@@ -1856,6 +1872,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         }
         this.closeIssuesPage();
         this.closePullRequestDetail();
+        this.closePluginsPage();
         this.automationsPage.show();
     }
 
@@ -1956,6 +1973,27 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     closeAutomationsPage(): void {
         QaapWorkHubAutomationsPage.hideAll();
+        this.closePluginsPage();
+    }
+
+    /** Shows the plugin marketplace page in the center column, over the chat. The page mounts through its host. */
+    openPluginsPage(): void {
+        QaapWorkHubAutomationsPage.hideAll();
+        this.closeIssuesPage();
+        this.closePullRequestDetail();
+        void this.commands.executeCommand(QAAP_PLUGINS_OPEN_MARKETPLACE_COMMAND_ID, { view: 'browse' });
+    }
+
+    /** Hides the plugin marketplace page, wherever it is on screen. */
+    closePluginsPage(): void {
+        getQaapPluginsPageController()?.hide();
+    }
+
+    /** Marks the sidebar entry and the composer state while the plugin page is on screen in this panel. */
+    protected onPluginsPageVisibilityChanged(visible: boolean): void {
+        this.currentProjectsScrollHost().classList.toggle(QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS, visible);
+        this.node.closest('.theia-mobile-projects')?.classList.toggle(QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS, visible);
+        MobileWorkHubSessionsSidebar.setPluginsActiveIn(this.node.ownerDocument, visible);
     }
 
     isAutomationsPageVisible(): boolean {

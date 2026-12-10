@@ -16,7 +16,8 @@ import type {
     QaapPluginCatalogEntryDTO,
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
-import { QaapPluginsMarketplaceDialog } from './qaap-plugins-marketplace-dialog';
+import { QaapPluginsMarketplacePage } from './qaap-plugins-marketplace-page';
+import { addQaapPluginsPageHost } from './qaap-plugins-page-host';
 
 disableImportJSDOM();
 
@@ -41,10 +42,10 @@ function docEntries(count: number): QaapPluginCatalogEntryDTO[] {
     }));
 }
 
-describe('QaapPluginsMarketplaceDialog', () => {
+describe('QaapPluginsMarketplacePage', () => {
 
     let disableJSDOM: () => void;
-    let dialog: QaapPluginsMarketplaceDialog;
+    let dialog: QaapPluginsMarketplacePage;
     let client: Record<string, sinon.SinonStub>;
     let messages: { error: sinon.SinonStub };
     let marketplaces: QaapPluginMarketplaceDTO[];
@@ -92,7 +93,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
             removeMarketplace: sinon.stub().resolves(undefined),
         };
         messages = { error: sinon.stub().resolves(undefined) };
-        dialog = new QaapPluginsMarketplaceDialog();
+        dialog = new QaapPluginsMarketplacePage();
         const internals = dialog as unknown as Record<string, unknown>;
         internals.client = client;
         internals.messages = messages;
@@ -100,7 +101,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
     });
 
     afterEach(() => {
-        dialog.close();
+        dialog.hide();
     });
 
     async function waitFor(predicate: () => boolean | Element | null | undefined): Promise<void> {
@@ -113,14 +114,14 @@ describe('QaapPluginsMarketplaceDialog', () => {
         }
     }
 
-    const root = (): HTMLElement => document.querySelector('.qaap-plugins-dialog') as HTMLElement;
+    const root = (): HTMLElement => document.querySelector('.qaap-plugins-page') as HTMLElement;
     const tab = (label: string): HTMLButtonElement => Array.from(root().querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(item => item.textContent === label)!;
     const button = (label: string): HTMLButtonElement | undefined => Array.from(root().querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent === label);
     /** Catalog and installed rows only (the loading skeleton rows carry no plugin id). */
     const rows = (): HTMLElement[] => Array.from(root().querySelectorAll<HTMLElement>('.qaap-plugins-row[data-plugin-id]'));
 
     it('renders the three tabs, the grouped entries and a show-more control after eight', async () => {
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
 
         expect(Array.from(root().querySelectorAll('[role="tab"]')).map(item => item.textContent)).to.deep.equal(['Public', 'Community', 'Personal']);
@@ -133,7 +134,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
     });
 
     it('installs an entry and flips its row to the enable switch', async () => {
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
 
         const install = button('Install')!;
@@ -145,7 +146,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
     });
 
     it('shows the community off card and turns the catalog on', async () => {
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
         tab('Community').click();
         await waitFor(() => root().textContent?.includes('The community catalog is off') === true);
@@ -156,7 +157,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
     });
 
     it('shows the personal empty state with the add action', async () => {
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
         tab('Personal').click();
         await waitFor(() => root().textContent?.includes('Add a marketplace from GitHub') === true);
@@ -165,7 +166,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
     });
 
     it('filters on the search text after the debounce', async () => {
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
         const search = root().querySelector<HTMLInputElement>('.qaap-plugins-search-input')!;
         search.value = 'no-such-plugin';
@@ -177,7 +178,7 @@ describe('QaapPluginsMarketplaceDialog', () => {
     });
 
     it('offers browse in the manage view when nothing is installed', async () => {
-        dialog.open('manage');
+        dialog.show('manage');
         await waitFor(() => root().textContent?.includes('No plugins installed yet.') === true);
         expect(button('Browse plugins')).to.not.be.undefined;
     });
@@ -187,31 +188,60 @@ describe('QaapPluginsMarketplaceDialog', () => {
             id: 'doc-0@claude-plugins-official', name: 'doc-0', marketplace: 'claude-plugins-official', version: '1.0.0',
             sha: 'abcdef1234', enabled: true, installedAt: 1, components: { skills: [], commands: [] }, unsupportedComponents: ['mcp'],
         }];
-        dialog.open('manage');
+        dialog.show('manage');
         await waitFor(() => rows().length === 1);
         expect(rows()[0].querySelector('.qaap-plugins-row-name')?.textContent).to.equal('Doc 0');
         expect(rows()[0].querySelector('.qaap-plugins-row-name')?.getAttribute('title')).to.equal('doc-0@claude-plugins-official');
         expect(root().querySelector('[role="switch"]')?.getAttribute('aria-checked')).to.equal('true');
     });
 
-    it('closes on Escape and gives the focus back', async () => {
+    it('hides the page and takes it off the screen without a focus trap', async () => {
         const opener = document.createElement('button');
         document.body.append(opener);
         opener.focus();
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
-        expect(dialog.isOpen()).to.be.true;
+        expect(dialog.isVisible()).to.be.true;
 
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-        expect(dialog.isOpen()).to.be.false;
-        expect(document.querySelector('.qaap-plugins-overlay')).to.be.null;
-        expect(document.activeElement).to.equal(opener);
+        expect(dialog.isVisible()).to.be.true;
+        dialog.hide();
+        expect(dialog.isVisible()).to.be.false;
+        expect(document.querySelector('.qaap-plugins-page')).to.be.null;
         opener.remove();
+    });
+
+    it('mounts into the host center column and reports its visibility to the host', async () => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const visibility: boolean[] = [];
+        const release = addQaapPluginsPageHost({ resolveMount: () => host, onDidChangeVisibility: (visible: boolean) => { visibility.push(visible); } });
+        try {
+            dialog.show('browse');
+            await waitFor(() => rows().length > 0);
+            expect(host.querySelector('.qaap-plugins-page')).to.not.be.null;
+            expect(document.body.querySelector(':scope > .qaap-plugins-page')).to.be.null;
+            dialog.hide();
+            expect(visibility).to.deep.equal([true, false]);
+        } finally {
+            release();
+            host.remove();
+        }
+    });
+
+    it('opens the details of the plugin it is given', async () => {
+        installed = [{
+            id: 'doc-0@claude-plugins-official', name: 'doc-0', marketplace: 'claude-plugins-official', version: '1.0.0',
+            sha: 'abcdef1234', enabled: true, installedAt: 1, components: { skills: ['doc'], commands: [] }, unsupportedComponents: [],
+        }];
+        dialog.show('browse', 'doc-0@claude-plugins-official');
+        await waitFor(() => root().querySelector('.qaap-plugins-details') !== null);
+        expect(root().querySelector('.qaap-plugins-details h3')?.textContent).to.equal('Doc 0');
     });
 
     it('reports a failed install with the server message and leaves the row installable', async () => {
         client.install.rejects(new QaapUserFacingError('This plugin is already installed.', 409, 'already-installed'));
-        dialog.open('browse');
+        dialog.show('browse');
         await waitFor(() => rows().length > 0);
 
         button('Install')!.click();
