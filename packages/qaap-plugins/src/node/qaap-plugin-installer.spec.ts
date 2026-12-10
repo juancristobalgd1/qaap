@@ -211,6 +211,10 @@ describe('QaapPluginInstaller', () => {
         await installer.uninstall('alice', 'demo@mkt');
         expect(store.getInstalled('alice', 'demo@mkt')).to.equal(undefined);
         expect(fs.existsSync(record.path)).to.equal(false);
+        // The now-empty plugin and marketplace folders go too; the cache root stays.
+        expect(fs.existsSync(path.dirname(record.path))).to.equal(false);
+        expect(fs.existsSync(path.dirname(path.dirname(record.path)))).to.equal(false);
+        expect(fs.existsSync(path.dirname(path.dirname(path.dirname(record.path))))).to.equal(true);
     });
 
     it('sends the owner token only to the GitHub calls it makes, never to a stored copy', async () => {

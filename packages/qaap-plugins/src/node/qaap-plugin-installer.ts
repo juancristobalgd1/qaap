@@ -333,6 +333,14 @@ export class QaapPluginInstaller {
             throw new QaapPluginError('invalid-input', 'Refusing to remove a directory outside the plugin cache.');
         }
         fs.rmSync(target, { recursive: true, force: true });
+        // Drop the plugin and marketplace folders once empty, never the cache root itself.
+        for (let parent = path.dirname(target); parent.startsWith(cache + path.sep); parent = path.dirname(parent)) {
+            try {
+                fs.rmdirSync(parent);
+            } catch {
+                break;
+            }
+        }
     }
 
     protected makeScratchDirectory(owner: string): string {
