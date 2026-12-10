@@ -40,4 +40,14 @@ describe('QaapCodexAgUiStreamEmitter', () => {
         const events = emitter.push('{"type":"message","msg":{"type":"text","content":"Hi"}}\n');
         expect(events.map(event => event.type)).to.deep.equal(['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT']);
     });
+
+    it('sends the patched paths of a file_change as the Edit tool args', () => {
+        const emitter = new QaapCodexAgUiStreamEmitter();
+        const events = emitter.push(
+            '{"type":"item.completed","item":{"id":"item_20","type":"file_change","status":"completed","changes":[{"path":"/repo/index.html","kind":"update"}]}}\n',
+        );
+        expect(events.some(event => event.type === 'TOOL_CALL_START' && event.toolCallId === 'item_20' && event.toolCallName === 'Edit')).to.equal(true);
+        const args = events.find(event => event.type === 'TOOL_CALL_ARGS' && event.toolCallId === 'item_20');
+        expect(args && 'delta' in args ? JSON.parse(String(args.delta)) : undefined).to.deep.equal({ type: 'file_change', path: '/repo/index.html', kind: 'update' });
+    });
 });

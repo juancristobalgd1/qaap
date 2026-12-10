@@ -79,4 +79,19 @@ describe('QaapCodexStreamAccumulator', () => {
             },
         ]);
     });
+
+    it('keeps the files a file_change patched, so the chat can list them', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push([
+            '{"type":"item.completed","item":{"id":"item_20","type":"file_change","status":"completed","changes":[{"path":"/repo/index.html","kind":"update"}]}}',
+            '{"type":"item.completed","item":{"id":"item_21","type":"file_change","status":"completed","changes":[{"path":"/repo/a.ts","kind":"add"},{"path":"/repo/b.ts","kind":"update"}]}}',
+            '{"type":"item.completed","item":{"id":"item_22","type":"file_change","status":"completed"}}',
+        ].join('\n') + '\n');
+        const args = acc.getSegments().map(segment => segment.type === 'tool' ? { name: segment.name, args: JSON.parse(segment.args) } : undefined);
+        expect(args).to.deep.equal([
+            { name: 'Edit', args: { type: 'file_change', path: '/repo/index.html', kind: 'update' } },
+            { name: 'Edit', args: { type: 'file_change', changes: [{ path: '/repo/a.ts', kind: 'add' }, { path: '/repo/b.ts', kind: 'update' }] } },
+            { name: 'Edit', args: { type: 'file_change' } },
+        ]);
+    });
 });

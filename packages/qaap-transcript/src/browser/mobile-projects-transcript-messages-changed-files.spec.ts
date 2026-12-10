@@ -59,4 +59,23 @@ describe('resolveTranscriptChangedFiles', () => {
         ];
         expect(resolvers.resolveTranscriptChangedFiles(segments).map(file => file.path)).to.deep.equal(['src/a.ts', 'src/b.ts']);
     });
+
+    it('lists every file of a Codex patch, marking the added ones as created', () => {
+        const contentUi = new MobileProjectsTranscriptMessagesContentUi({} as never);
+        const resolvers = new MobileProjectsTranscriptMessagesResolversUi({} as never, contentUi);
+        const segments: QaapAgentMessageSegmentDTO[] = [
+            {
+                type: 'tool', name: 'Edit', toolUseId: 'item_21', finished: true,
+                args: JSON.stringify({ type: 'file_change', changes: [{ path: 'src/new.ts', kind: 'add' }, { path: 'src/app.ts', kind: 'update' }] }),
+            },
+            { type: 'tool', name: 'Edit', toolUseId: 'item_22', finished: true, args: JSON.stringify({ type: 'file_change', path: 'index.html', kind: 'update' }) },
+            // A patch from an older backend that dropped its paths changes nothing the card can list.
+            { type: 'tool', name: 'Edit', toolUseId: 'item_23', finished: true, args: JSON.stringify({ type: 'file_change' }) },
+        ];
+        expect(resolvers.resolveTranscriptChangedFiles(segments).map(file => ({ path: file.path, kind: file.kind }))).to.deep.equal([
+            { path: 'src/new.ts', kind: 'created' },
+            { path: 'src/app.ts', kind: 'edited' },
+            { path: 'index.html', kind: 'edited' },
+        ]);
+    });
 });

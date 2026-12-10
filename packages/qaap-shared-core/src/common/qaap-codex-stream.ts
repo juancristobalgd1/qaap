@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import type { QaapAgentMessageSegment } from './qaap-qaiq-stream';
+import { buildQaapCodexFileChangeToolArgs, type QaapCodexFileUpdateChange } from './qaap-codex-file-change';
 import { normalizeQaiqToolName } from './qaap-qaiq-stream';
 import type { QaapAgentContextUsage } from './qaap-agent-context-usage';
 import { segmentsToTraceEvents, type QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
@@ -24,6 +25,8 @@ interface CodexStreamItem {
     readonly prompt?: string;
     readonly parent_id?: string;
     readonly parent_tool_use_id?: string;
+    /** `file_change`: the files the patch touched. */
+    readonly changes?: readonly QaapCodexFileUpdateChange[];
 }
 
 interface CodexStreamEvent {
@@ -350,6 +353,12 @@ function classifyCodexToolName(itemType: string, item: CodexStreamItem): string 
 }
 
 function buildCodexToolArgs(itemType: string, item: CodexStreamItem): string {
+    if (itemType === 'file_change' || itemType === 'apply_patch') {
+        const fileArgs = buildQaapCodexFileChangeToolArgs(itemType, item.changes);
+        if (fileArgs) {
+            return fileArgs;
+        }
+    }
     if (item.command?.trim()) {
         return JSON.stringify({ command: item.command.trim() });
     }
