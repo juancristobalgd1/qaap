@@ -669,13 +669,19 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
         if (ctx.tasks.get(task.id)?.state !== 'running') {
             return;
         }
-        const markedTask = ctx.tasks.get(task.id) ?? task;
-        progress.stage = 'worktree-baseline';
         // Parallel, bounded prefetch of the git and search reads the baseline and the agent command make, so
         // those synchronous readers find their results ready. It runs before the baseline (which is one of
         // them) and before buildAgentCommand; on timeout or failure the readers fall back to their own reads.
         progress.stage = 'turn-context-prefetch';
         await prefetchTurnContextBounded(ctx, task.cwd, request.userQuery);
+        // A Stop can land while the prefetch is pending (up to its bound). cancel() has already settled the
+        // task, so end here exactly as the spawn gate does: keep the state, write nothing, spawn nothing. The
+        // markedTask snapshot is taken only after this check, so the write-back below cannot restore 'running'.
+        if (ctx.tasks.get(task.id)?.state !== 'running') {
+            ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+            return;
+        }
+        const markedTask = ctx.tasks.get(task.id) ?? task;
         progress.stage = 'worktree-baseline';
         const baseline = ctx.captureWorktreeBaseline(task.cwd);
         // Private disk copy of secrets — hashes alone cannot restore a destroyed `.env`.

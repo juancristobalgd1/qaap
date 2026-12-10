@@ -19,6 +19,8 @@ import {
     buildTurnGitPrefetchCalls,
     prefetchTurnContext as runTurnContextPrefetch,
     takePrefetchedOr,
+    turnContextPrefetchCache,
+    turnPrefetchKey,
     TURN_PREFETCH_EXEC_TIMEOUT_MS,
     TURN_PREFETCH_GIT_MAX_BUFFER,
     TURN_PREFETCH_RG_MAX_BUFFER,
@@ -2412,16 +2414,32 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * Never rejects.
      */
     public async prefetchTurnContext(cwd: string, userQuery: string | undefined): Promise<void> {
+        const calls = this.turnPrefetchCalls(cwd, userQuery);
+        if (calls.length === 0) {
+            return;
+        }
+        await runTurnContextPrefetch({ calls, run: call => this.runPrefetchCall(call) });
+    }
+
+    /**
+     * Drops the turn's prefetched results when the turn ends before its synchronous readers take them (a Stop
+     * during the prefetch). Removes exactly the keys {@link prefetchTurnContext} stored.
+     */
+    public discardTurnContextPrefetch(cwd: string, userQuery: string | undefined): void {
+        for (const call of this.turnPrefetchCalls(cwd, userQuery)) {
+            turnContextPrefetchCache.delete(turnPrefetchKey(call));
+        }
+    }
+
+    /** The calls the turn's synchronous readers make for `cwd` and `userQuery`; the prefetch and its discard share this list. */
+    protected turnPrefetchCalls(cwd: string, userQuery: string | undefined): TurnPrefetchCall[] {
         const resolved = path.resolve(cwd);
         const calls: TurnPrefetchCall[] = fs.existsSync(path.join(resolved, '.git')) ? buildTurnGitPrefetchCalls(resolved) : [];
         const rgArgs = buildRelevantFilesRgArgs(userQuery);
         if (rgArgs) {
             calls.push({ kind: 'process', cwd: resolved, file: 'rg', args: rgArgs, maxBuffer: TURN_PREFETCH_RG_MAX_BUFFER });
         }
-        if (calls.length === 0) {
-            return;
-        }
-        await runTurnContextPrefetch({ calls, run: call => this.runPrefetchCall(call) });
+        return calls;
     }
 
     /** Async lifecycle gate: Docker tenant creation/inspection must complete before any child spawn. */
