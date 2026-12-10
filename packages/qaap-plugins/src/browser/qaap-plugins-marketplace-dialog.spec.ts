@@ -189,7 +189,8 @@ describe('QaapPluginsMarketplaceDialog', () => {
         }];
         dialog.open('manage');
         await waitFor(() => rows().length === 1);
-        expect(rows()[0].querySelector('.qaap-plugins-row-name')?.textContent).to.equal('doc-0');
+        expect(rows()[0].querySelector('.qaap-plugins-row-name')?.textContent).to.equal('Doc 0');
+        expect(rows()[0].querySelector('.qaap-plugins-row-name')?.getAttribute('title')).to.equal('doc-0@claude-plugins-official');
         expect(root().querySelector('[role="switch"]')?.getAttribute('aria-checked')).to.equal('true');
     });
 

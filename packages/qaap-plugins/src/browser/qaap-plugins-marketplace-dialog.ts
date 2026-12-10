@@ -14,6 +14,7 @@ import type {
     QaapPluginCatalogTab,
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
+import { QaapPluginDisplayName } from '../common/qaap-plugin-display-name';
 import { QaapPluginsClient } from './qaap-plugins-client';
 import {
     QAAP_PLUGINS_SECTION_VISIBLE_LIMIT,
@@ -68,6 +69,7 @@ export class QaapPluginsMarketplaceDialog {
     protected overlay: HTMLElement | undefined;
     protected dialogElement: HTMLElement | undefined;
     protected headerTitle: HTMLElement | undefined;
+    protected toolbar: HTMLElement | undefined;
     protected tabList: HTMLElement | undefined;
     protected searchInput: HTMLInputElement | undefined;
     protected body: HTMLElement | undefined;
@@ -300,7 +302,11 @@ export class QaapPluginsMarketplaceDialog {
             this.scrollTop = this.body?.scrollTop ?? 0;
         });
 
-        dialog.append(this.header, this.tabList, searchWrap, this.body);
+        this.toolbar = document.createElement('div');
+        this.toolbar.className = 'qaap-plugins-toolbar';
+        this.toolbar.append(this.tabList, searchWrap);
+
+        dialog.append(this.header, this.toolbar, this.body);
         overlay.append(dialog);
         this.overlay = overlay;
         this.dialogElement = dialog;
@@ -360,6 +366,7 @@ export class QaapPluginsMarketplaceDialog {
             () => this.setView(this.state.view === 'manage' ? 'browse' : 'manage'),
         );
         primary.classList.add('qaap-plugins-primary');
+        primary.setAttribute('aria-pressed', String(this.state.view === 'manage'));
 
         const close = this.iconButton('codicon-close', nls.localize('qaap/plugins/close', 'Close'), () => this.close(), false);
 
@@ -375,6 +382,9 @@ export class QaapPluginsMarketplaceDialog {
         }
         if (this.tabList) {
             this.tabList.hidden = this.state.view === 'manage' || this.state.detailId !== undefined;
+        }
+        if (this.toolbar) {
+            this.toolbar.hidden = this.state.view === 'manage' || this.state.detailId !== undefined;
         }
     }
 
@@ -630,7 +640,7 @@ export class QaapPluginsMarketplaceDialog {
         row.dataset.pluginId = entry.id;
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
-        row.title = entry.description;
+        row.title = entry.id;
         row.addEventListener('click', event => {
             if (!(event.target as HTMLElement).closest('button, [role="switch"], input')) {
                 this.openDetails(entry.id);
@@ -649,7 +659,8 @@ export class QaapPluginsMarketplaceDialog {
     protected renderIcon(entry: { readonly name: string; readonly iconUrl?: string }): HTMLElement {
         const monogram = document.createElement('span');
         monogram.className = 'qaap-plugins-icon qaap-plugins-monogram';
-        monogram.textContent = monogramLetter(entry.name);
+        monogram.textContent = monogramLetter(QaapPluginDisplayName.humanize(entry.name));
+        monogram.classList.add(`qaap-plugins-monogram-${QaapPluginDisplayName.monogramTone(entry.name)}`);
         monogram.setAttribute('aria-hidden', 'true');
         if (!entry.iconUrl || !/^https:\/\//i.test(entry.iconUrl)) {
             return monogram;
@@ -668,7 +679,8 @@ export class QaapPluginsMarketplaceDialog {
         text.className = 'qaap-plugins-row-text';
         const name = document.createElement('span');
         name.className = 'qaap-plugins-row-name';
-        name.textContent = entry.name;
+        name.textContent = QaapPluginDisplayName.humanize(entry.name);
+        name.title = entry.id;
         const description = document.createElement('span');
         description.className = 'qaap-plugins-row-description';
         description.textContent = entry.description;
@@ -700,10 +712,10 @@ export class QaapPluginsMarketplaceDialog {
         const install = this.textButton(
             busy ? '' : nls.localize('qaap/plugins/install', 'Install'),
             () => { void this.runPluginAction(entry.id, () => this.client.install(entry.id)); },
-            'qaap-plugins-primary',
+            'qaap-plugins-install',
         );
         install.disabled = busy;
-        install.setAttribute('aria-label', nls.localize('qaap/plugins/installNamed', 'Install {0}', entry.name));
+        install.setAttribute('aria-label', nls.localize('qaap/plugins/installNamed', 'Install {0}', QaapPluginDisplayName.humanize(entry.name)));
         if (busy) {
             install.append(this.spinner());
         }
@@ -850,7 +862,8 @@ export class QaapPluginsMarketplaceDialog {
         heading.append(this.renderIcon({ name, iconUrl: entry?.iconUrl }));
         const titleBox = document.createElement('div');
         const title = document.createElement('h3');
-        title.textContent = name;
+        title.textContent = QaapPluginDisplayName.humanize(name);
+        title.title = pluginId;
         const from = document.createElement('div');
         from.className = 'qaap-plugins-details-meta';
         from.textContent = nls.localize('qaap/plugins/detailsFrom', 'From {0}', marketplace);

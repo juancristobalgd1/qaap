@@ -89,14 +89,29 @@
     cursor: default;
 }
 
-.qaap-plugins-primary {
+/* The main call to action ("Manage plugins"). Two classes so it beats `.qaap-plugins-button`'s own background. */
+.qaap-plugins-button.qaap-plugins-primary {
     background: var(--theia-button-background, #0e639c);
     color: var(--theia-button-foreground, #ffffff);
     border-color: transparent;
+    font-weight: 600;
 }
 
-.qaap-plugins-primary:hover:not(:disabled) {
+.qaap-plugins-button.qaap-plugins-primary:hover:not(:disabled) {
     background: var(--theia-button-hoverBackground, #1177bb);
+}
+
+/* Install: a quiet pill, the secondary button colors. */
+.qaap-plugins-button.qaap-plugins-install {
+    padding: 6px 16px;
+    border-radius: 999px;
+    border-color: transparent;
+    background: var(--theia-button-secondaryBackground, transparent);
+    color: var(--theia-button-secondaryForeground, var(--theia-foreground, #cccccc));
+}
+
+.qaap-plugins-button.qaap-plugins-install:hover:not(:disabled) {
+    background: var(--theia-button-secondaryHoverBackground, var(--theia-list-hoverBackground, rgba(255, 255, 255, 0.06)));
 }
 
 .qaap-plugins-icon-button {
@@ -173,10 +188,23 @@
     display: none;
 }
 
+/* Tabs on the left, search on the right, one row on desktop (the stacked layout is in the 767px block below). */
+.qaap-plugins-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--q-space-6, 12px);
+    padding: 0 var(--q-space-10, 20px) var(--q-space-6, 12px);
+}
+
+.qaap-plugins-toolbar[hidden] {
+    display: none;
+}
+
 .qaap-plugins-tabs {
     display: flex;
+    flex: 0 0 auto;
     gap: var(--q-space-3, 6px);
-    padding: 0 var(--q-space-10, 20px);
 }
 
 .qaap-plugins-tab {
@@ -196,7 +224,10 @@
 }
 
 .qaap-plugins-search {
-    padding: var(--q-space-6, 12px) var(--q-space-10, 20px);
+    flex: 0 1 40%;
+    width: 40%;
+    min-width: 200px;
+    max-width: 460px;
 }
 
 .qaap-plugins-search-input {
@@ -224,15 +255,18 @@
 }
 
 .qaap-plugins-section-title {
-    margin: 0 0 var(--q-space-4, 8px);
-    font-size: var(--q-text-strong, 15px);
+    margin: 0 0 var(--q-space-6, 12px);
+    padding-bottom: var(--q-space-5, 10px);
+    border-bottom: 1px solid var(--theia-widget-border, var(--theia-panel-border, #454545));
+    font-size: 17px;
     font-weight: 600;
 }
 
+/* Rows are separated by spacing only: no card border or background. */
 .qaap-plugins-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--q-space-4, 8px);
+    gap: var(--q-space-2, 4px) var(--q-space-8, 16px);
 }
 
 .qaap-plugins-row {
@@ -240,10 +274,8 @@
     align-items: center;
     gap: var(--q-space-6, 12px);
     min-width: 0;
-    padding: var(--q-space-6, 12px);
-    border-radius: 12px;
-    border: 1px solid var(--theia-widget-border, #3c3c3c);
-    background: var(--theia-sideBar-background, #252526);
+    padding: var(--q-space-4, 8px) var(--q-space-5, 10px);
+    border-radius: 10px;
     cursor: pointer;
 }
 
@@ -264,6 +296,7 @@
 }
 
 .qaap-plugins-row-name {
+    font-size: 15px;
     font-weight: 600;
     white-space: nowrap;
     overflow: hidden;
@@ -271,6 +304,7 @@
 }
 
 .qaap-plugins-row-description {
+    font-size: 13px;
     color: var(--theia-descriptionForeground, #9d9d9d);
     white-space: nowrap;
     overflow: hidden;
@@ -286,19 +320,44 @@
 
 .qaap-plugins-icon {
     flex: 0 0 auto;
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
     object-fit: cover;
 }
 
+/* Fallback icon: the first letter on a theme chart color picked from the plugin name (see QaapPluginDisplayName.monogramTone). */
 .qaap-plugins-monogram {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--theia-button-background, #0e639c);
-    color: var(--theia-button-foreground, #ffffff);
+    color: var(--theia-editor-background);
+    font-size: 18px;
     font-weight: 600;
+}
+
+.qaap-plugins-monogram-blue {
+    background: var(--theia-charts-blue);
+}
+
+.qaap-plugins-monogram-green {
+    background: var(--theia-charts-green);
+}
+
+.qaap-plugins-monogram-orange {
+    background: var(--theia-charts-orange);
+}
+
+.qaap-plugins-monogram-purple {
+    background: var(--theia-charts-purple);
+}
+
+.qaap-plugins-monogram-red {
+    background: var(--theia-charts-red);
+}
+
+.qaap-plugins-monogram-yellow {
+    background: var(--theia-charts-yellow);
 }
 
 .qaap-plugins-toggle {
@@ -503,8 +562,21 @@
         padding: var(--q-space-6, 12px) var(--q-space-8, 16px);
     }
 
-    .qaap-plugins-tabs,
-    .qaap-plugins-search,
+    /* Stacked: tabs above a full-width search, one column of rows. */
+    .qaap-plugins-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+        padding-left: var(--q-space-8, 16px);
+        padding-right: var(--q-space-8, 16px);
+    }
+
+    .qaap-plugins-search {
+        flex: none;
+        width: 100%;
+        max-width: none;
+        min-width: 0;
+    }
+
     .qaap-plugins-body {
         padding-left: var(--q-space-8, 16px);
         padding-right: var(--q-space-8, 16px);
