@@ -14,7 +14,18 @@ import {
     optional,
     postConstruct,
 } from '@theia/core/shared/inversify';
-import { ChildProcess, spawnSync, SpawnSyncReturns } from 'child_process';
+import { ChildProcess, execFile, ExecFileOptionsWithStringEncoding, spawnSync, SpawnSyncReturns } from 'child_process';
+import {
+    buildTurnGitPrefetchCalls,
+    prefetchTurnContext as runTurnContextPrefetch,
+    takePrefetchedOr,
+    TURN_PREFETCH_EXEC_TIMEOUT_MS,
+    TURN_PREFETCH_GIT_MAX_BUFFER,
+    TURN_PREFETCH_RG_MAX_BUFFER,
+    type TurnPrefetchCall,
+    type TurnPrefetchResult,
+} from './qaap-agent-turn-context-prefetch';
+import { buildRelevantFilesRgArgs } from './qaap-agent-task-runner-utils3';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -2334,28 +2345,83 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** Read Git metadata through the tenant worker whenever container/uid isolation is active. */
-    protected readGitSync(cwd: string, args: readonly string[], maxBuffer = 64 * 1024 * 1024): SpawnSyncReturns<string> {
-        const wrapped = this.tenantSpawn.wrapGitForTenant(cwd, args);
-        return spawnSync(wrapped.file, wrapped.args, {
-            cwd,
-            encoding: 'utf8',
-            timeout: 4000,
-            maxBuffer,
-            env: qaapGitReadEnv(),
-            stdio: ['ignore', 'pipe', 'pipe'],
+    protected readGitSync(cwd: string, args: readonly string[], maxBuffer = TURN_PREFETCH_GIT_MAX_BUFFER): SpawnSyncReturns<string> {
+        // A turn's prefetched result for this exact call wins; every other caller gets the synchronous read.
+        return takePrefetchedOr({ kind: 'git', cwd, file: 'git', args, maxBuffer }, () => {
+            const wrapped = this.tenantSpawn.wrapGitForTenant(cwd, args);
+            return spawnSync(wrapped.file, wrapped.args, {
+                cwd,
+                encoding: 'utf8',
+                timeout: 4000,
+                maxBuffer,
+                env: qaapGitReadEnv(),
+                stdio: ['ignore', 'pipe', 'pipe'],
+            });
         });
     }
 
     /** Run bounded repository search through the same validated tenant boundary as Git. */
     protected readProcessSync(cwd: string, file: string, args: readonly string[], maxBuffer: number): SpawnSyncReturns<string> {
-        const wrapped = this.tenantSpawn.wrapArgvForTenant(cwd, file, args);
-        return spawnSync(wrapped.file, wrapped.args, {
-            cwd,
-            encoding: 'utf8',
-            timeout: 4000,
-            maxBuffer,
-            stdio: ['ignore', 'pipe', 'pipe'],
+        return takePrefetchedOr({ kind: 'process', cwd, file, args, maxBuffer }, () => {
+            const wrapped = this.tenantSpawn.wrapArgvForTenant(cwd, file, args);
+            return spawnSync(wrapped.file, wrapped.args, {
+                cwd,
+                encoding: 'utf8',
+                timeout: 4000,
+                maxBuffer,
+                stdio: ['ignore', 'pipe', 'pipe'],
+            });
         });
+    }
+
+    /**
+     * Async twin of {@link readGitSync} / {@link readProcessSync} for the turn-context prefetch: the same
+     * tenant wrapping, environment (git only), timeout and buffer limit. Never rejects.
+     */
+    protected runPrefetchCall(call: TurnPrefetchCall): Promise<TurnPrefetchResult> {
+        return new Promise<TurnPrefetchResult>(resolve => {
+            const isGit = call.kind === 'git';
+            const wrapped = isGit
+                ? this.tenantSpawn.wrapGitForTenant(call.cwd, call.args)
+                : this.tenantSpawn.wrapArgvForTenant(call.cwd, call.file, call.args);
+            const options: ExecFileOptionsWithStringEncoding = {
+                cwd: call.cwd,
+                encoding: 'utf8',
+                timeout: TURN_PREFETCH_EXEC_TIMEOUT_MS,
+                maxBuffer: call.maxBuffer,
+                ...(isGit ? { env: qaapGitReadEnv() } : {}),
+            };
+            const child = execFile(wrapped.file, wrapped.args, options, (error, stdout, stderr) => {
+                if (!error) {
+                    resolve({ status: 0, stdout, stderr });
+                    return;
+                }
+                // Same mapping as spawnSync: a non-zero exit keeps its code; a spawn failure or timeout has no status.
+                const code = (error as NodeJS.ErrnoException).code;
+                resolve({ status: typeof code === 'number' ? code : null, stdout: stdout ?? '', stderr: stderr ?? '', error });
+            });
+            // spawnSync ran with stdin ignored; close it so a read from stdin cannot wait for the timeout.
+            child.stdin?.end();
+        });
+    }
+
+    /**
+     * Starts the turn's git and search reads in parallel before the agent spawns, so the synchronous readers
+     * the turn runs afterwards find their results ready. Calls match the synchronous ones exactly (see
+     * qaap-agent-turn-context-prefetch.ts). Git calls are skipped outside a repository, as their readers skip.
+     * Never rejects.
+     */
+    public async prefetchTurnContext(cwd: string, userQuery: string | undefined): Promise<void> {
+        const resolved = path.resolve(cwd);
+        const calls: TurnPrefetchCall[] = fs.existsSync(path.join(resolved, '.git')) ? buildTurnGitPrefetchCalls(resolved) : [];
+        const rgArgs = buildRelevantFilesRgArgs(userQuery);
+        if (rgArgs) {
+            calls.push({ kind: 'process', cwd: resolved, file: 'rg', args: rgArgs, maxBuffer: TURN_PREFETCH_RG_MAX_BUFFER });
+        }
+        if (calls.length === 0) {
+            return;
+        }
+        await runTurnContextPrefetch({ calls, run: call => this.runPrefetchCall(call) });
     }
 
     /** Async lifecycle gate: Docker tenant creation/inspection must complete before any child spawn. */

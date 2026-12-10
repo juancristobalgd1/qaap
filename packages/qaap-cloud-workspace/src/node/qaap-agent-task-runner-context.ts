@@ -297,6 +297,8 @@ export interface QaapAgentTaskRunnerContext {
     resolveReviewerCandidates(task: QaapAgentTask): string[];
     hasEditedFilesForVerification(task: QaapAgentTask, env: NodeJS.ProcessEnv): Promise<boolean>;
     captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'>;
+    /** Optional: starts the turn's git and search reads in parallel (see qaap-agent-turn-context-prefetch.ts). */
+    prefetchTurnContext?(cwd: string, userQuery: string | undefined): Promise<void>;
     listCommittedPathsSinceBaseline(task: Pick<QaapAgentTask, 'cwd' | 'worktreeBaselineHead'>): readonly string[] | undefined;
     changedSensitiveFiles(task: QaapAgentTask): string[];
     restoreBaselineSensitiveFiles(task: QaapAgentTask): string[];

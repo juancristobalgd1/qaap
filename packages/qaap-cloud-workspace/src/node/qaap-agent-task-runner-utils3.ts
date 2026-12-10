@@ -9,6 +9,7 @@ import { execFileKillingGroup, killProcessGroup } from './qaap-exec-file-group';
 import { spawnSync, type ChildProcess, type SpawnSyncReturns } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import { TURN_PREFETCH_RG_MAX_BUFFER } from './qaap-agent-turn-context-prefetch';
 import { nls } from '@theia/core/lib/common/nls';
 import { agentProcessIdentityOf, signalAgentProcess } from './qaap-agent-process-signal';
 import {
@@ -68,7 +69,11 @@ export type QaapReadProcessSync = (cwd: string, file: string, args: readonly str
 
 // ─── Pure: readRelevantFiles ─────────────────────────────────────────────────
 
-export function readRelevantFiles(cwd: string, userQuery: string | undefined, readProcess: QaapReadProcessSync = (root, file, args, maxBuffer) => spawnSync(file, args, { cwd: root, encoding: 'utf8', timeout: 4000, maxBuffer })): string | undefined {
+/**
+ * The `rg` arguments `readRelevantFiles` runs for `userQuery`, or `undefined` when retrieval is off or the
+ * query has no keywords. Shared with the turn-context prefetch so both sides run the identical search.
+ */
+export function buildRelevantFilesRgArgs(userQuery: string | undefined): string[] | undefined {
     if (!QAAP_AGENT_RETRIEVAL_ENABLED) {
         return undefined;
     }
@@ -76,16 +81,24 @@ export function readRelevantFiles(cwd: string, userQuery: string | undefined, re
     if (keywords.length === 0) {
         return undefined;
     }
+    // Case-insensitive, files-with-matches, count per file so we can rank by hit count.
+    // Exclude the hygiene dirs; -g globs keep it scoped to source.
+    const pattern = keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    const args = ['--count-matches', '--no-messages', '-i', '-e', pattern, '--max-count', '50'];
+    for (const dir of REPO_MAP_EXCLUDED_DIRS) {
+        args.push('-g', `!${dir}/**`);
+    }
+    args.push('--', '.');
+    return args;
+}
+
+export function readRelevantFiles(cwd: string, userQuery: string | undefined, readProcess: QaapReadProcessSync = (root, file, args, maxBuffer) => spawnSync(file, args, { cwd: root, encoding: 'utf8', timeout: 4000, maxBuffer })): string | undefined {
     try {
-        // Case-insensitive, files-with-matches, count per file so we can rank by hit count.
-        // Exclude the hygiene dirs; -g globs keep it scoped to source.
-        const pattern = keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-        const args = ['--count-matches', '--no-messages', '-i', '-e', pattern, '--max-count', '50'];
-        for (const dir of REPO_MAP_EXCLUDED_DIRS) {
-            args.push('-g', `!${dir}/**`);
+        const args = buildRelevantFilesRgArgs(userQuery);
+        if (!args) {
+            return undefined;
         }
-        args.push('--', '.');
-        const out = readProcess(cwd, 'rg', args, 4 * 1024 * 1024);
+        const out = readProcess(cwd, 'rg', args, TURN_PREFETCH_RG_MAX_BUFFER);
         if (out.status !== 0 && out.status !== 1 || !out.stdout) {
             return undefined; // status 1 = no matches; other non-zero = rg missing/error
         }

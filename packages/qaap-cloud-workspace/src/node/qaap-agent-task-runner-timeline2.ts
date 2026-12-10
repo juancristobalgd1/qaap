@@ -2,6 +2,7 @@ import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
 import { lazyPreferenceReader } from './qaap-agent-task-runner-utils2';
+import { TURN_PREFETCH_WAIT_MS } from './qaap-agent-turn-context-prefetch';
 import { createAgySignInWaitWatcher } from './qaap-agy-sign-in-wait-watcher';
 import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 import {
@@ -621,6 +622,27 @@ export function failTaskStartExtracted(ctx: QaapAgentTaskRunnerContext, taskId: 
 }
 
 /** Races a pre-spawn step against the start timeout; the timer is cleared when the step settles. */
+/**
+ * Waits at most {@link TURN_PREFETCH_WAIT_MS} for the turn-context prefetch. It never throws: a slow or failed
+ * prefetch only means the synchronous readers do their own reads, as they did before.
+ */
+async function prefetchTurnContextBounded(ctx: QaapAgentTaskRunnerContext, cwd: string, userQuery: string | undefined): Promise<void> {
+    if (!ctx.prefetchTurnContext) {
+        return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<void>(resolve => {
+        timer = setTimeout(resolve, TURN_PREFETCH_WAIT_MS);
+    });
+    try {
+        await Promise.race([ctx.prefetchTurnContext(cwd, userQuery).catch(() => undefined), expired]);
+    } finally {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+        }
+    }
+}
+
 function withStartStepTimeout<T>(ctx: QaapAgentTaskRunnerContext, step: Promise<T>): Promise<T> {
         const timeoutMs = ctx.taskStartStepTimeoutMs ?? QAAP_TASK_START_STEP_TIMEOUT_MS;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -648,6 +670,12 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             return;
         }
         const markedTask = ctx.tasks.get(task.id) ?? task;
+        progress.stage = 'worktree-baseline';
+        // Parallel, bounded prefetch of the git and search reads the baseline and the agent command make, so
+        // those synchronous readers find their results ready. It runs before the baseline (which is one of
+        // them) and before buildAgentCommand; on timeout or failure the readers fall back to their own reads.
+        progress.stage = 'turn-context-prefetch';
+        await prefetchTurnContextBounded(ctx, task.cwd, request.userQuery);
         progress.stage = 'worktree-baseline';
         const baseline = ctx.captureWorktreeBaseline(task.cwd);
         // Private disk copy of secrets — hashes alone cannot restore a destroyed `.env`.
