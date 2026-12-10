@@ -357,6 +357,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             : this.currentProjectsScrollHost(),
         onDidChangeVisibility: visible => { this.onPluginsPageVisibilityChanged(visible); },
         tryPlugin: plugin => this.addPluginToComposer(plugin),
+        openPluginApp: async (pluginId, appId) => this.executionSurfaceTabsUi.claimWorkHubAuxPanel()?.openPluginApp(pluginId, appId) ?? false,
     };
     /** Registers {@link pluginsPageHost} for the panel's lifetime. */
     protected readonly pluginsPageHostRelease = addQaapPluginsPageHost(this.pluginsPageHost);

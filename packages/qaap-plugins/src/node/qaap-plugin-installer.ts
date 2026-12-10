@@ -19,6 +19,8 @@ import {
     QaapPluginSource,
 } from '../common/qaap-plugin-manifest';
 import { QaapPluginComponentDetails, QaapPluginDetailsDTO, QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
+import { isQaapOfficeAppName, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } from '../common/qaap-office-apps';
+import { officeAppInstalledRecord, renderOfficeApp } from './qaap-office-apps';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginComponents } from './qaap-plugin-components';
 import { QAAP_PLUGIN_MAX_DOWNLOAD_BYTES, QaapPluginGithubClient } from './qaap-plugin-github';
@@ -77,7 +79,7 @@ export class QaapPluginInstaller {
         return this.serialize(owner, async () => {
             const { name, marketplace } = parsePluginId(id);
             const entry = this.store.getMarketplace(owner, marketplace)?.catalog.find(plugin => plugin.name === name);
-            const installed = this.store.getInstalled(owner, id);
+            const installed = this.getInstalled(owner, id);
             if (installed) {
                 const { version, sha, enabled, installedAt } = installed;
                 return {
@@ -116,6 +118,15 @@ export class QaapPluginInstaller {
 
     readApp(owner: string, id: string, surfaceId: string): string {
         const installed = this.requireInstalled(owner, id);
+        if (installed.marketplace === QAAP_OFFICE_MARKETPLACE) {
+            if (installed.enabled && surfaceId === QAAP_OFFICE_VIEWER_ID && isQaapOfficeAppName(installed.name)) {
+                const html = renderOfficeApp(installed.name);
+                if (html !== undefined) {
+                    return html;
+                }
+            }
+            throw new QaapPluginError('not-found', 'This plugin app is not available.');
+        }
         const app = installed.enabled ? installed.manifest.apps?.find(surface => surface.id === surfaceId) : undefined;
         const root = resolveQaapPluginCacheDirectory(owner, installed.marketplace, installed.name, installed.sha);
         const html = app && root === installed.path ? readMetadataFile(root, app.entry, MAX_APP_BYTES) : undefined;
@@ -174,7 +185,7 @@ export class QaapPluginInstaller {
     install(owner: string, id: string): Promise<QaapInstalledPluginRecord> {
         return this.serialize(owner, async () => {
             const { name, marketplace } = parsePluginId(id);
-            if (this.store.getInstalled(owner, id)) {
+            if (this.getInstalled(owner, id)) {
                 throw new QaapPluginError('already-installed', 'This plugin is already installed.');
             }
             const target = this.findTarget(owner, name, marketplace);
@@ -191,6 +202,9 @@ export class QaapPluginInstaller {
     update(owner: string, id: string): Promise<QaapInstalledPluginRecord> {
         return this.serialize(owner, async () => {
             const current = this.requireInstalled(owner, id);
+            if (current.marketplace === QAAP_OFFICE_MARKETPLACE) {
+                return current;
+            }
             const { name, marketplace } = parsePluginId(id);
             await this.catalog.refreshMarketplace(owner, marketplace);
             const target = this.findTarget(owner, name, marketplace);
@@ -220,17 +234,25 @@ export class QaapPluginInstaller {
     uninstall(owner: string, id: string): Promise<void> {
         return this.serialize(owner, async () => {
             const current = this.requireInstalled(owner, id);
+            if (current.marketplace === QAAP_OFFICE_MARKETPLACE) {
+                throw new QaapPluginError('invalid-input', 'Bundled apps can be disabled but cannot be uninstalled.');
+            }
             this.store.deleteInstalled(owner, id);
             this.removeCopy(owner, current.path);
         });
     }
 
     protected requireInstalled(owner: string, id: string): QaapInstalledPluginRecord {
-        const record = this.store.getInstalled(owner, id);
+        const record = this.getInstalled(owner, id);
         if (!record) {
             throw new QaapPluginError('not-installed', 'This plugin is not installed.');
         }
         return record;
+    }
+
+    protected getInstalled(owner: string, id: string): QaapInstalledPluginRecord | undefined {
+        const record = this.store.getInstalled(owner, id);
+        return id.endsWith(`@${QAAP_OFFICE_MARKETPLACE}`) ? officeAppInstalledRecord(owner, id, record) : record;
     }
 
     protected findTarget(owner: string, name: string, marketplaceName: string): InstallTarget {

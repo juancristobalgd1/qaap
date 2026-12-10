@@ -98,6 +98,7 @@ export interface QaapPluginCatalogEntryDTO {
     readonly installable: boolean;
     readonly reason?: 'unsupported-source' | 'invalid-entry';
     readonly installed?: QaapPluginInstalledStateDTO;
+    readonly bundled?: boolean;
 }
 
 /** Components of a plugin this build can run. Only these two are ever copied to a harness staging directory. */
@@ -157,6 +158,7 @@ export interface QaapInstalledPluginDTO {
     readonly iconUrl?: string;
     /** Standalone applications available to open in the Work Hub. */
     readonly apps?: readonly QaapPluginAppDTO[];
+    readonly bundled?: boolean;
     readonly components: QaapPluginComponentsDTO;
     /** Components present in the plugin that this build does not support yet (shown as "not yet supported"). */
     readonly unsupportedComponents: string[];

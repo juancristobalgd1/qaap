@@ -548,7 +548,7 @@ export class QaapPluginsMarketplacePage {
             nodes.push(this.renderPersonalChips());
         }
         const tabMarketplaces = new Set(this.state.marketplaces.filter(item => item.tab === this.state.tab).map(item => item.name));
-        const inTab = this.state.entries.filter(entry => tabMarketplaces.has(entry.marketplace));
+        const inTab = this.state.entries.filter(entry => tabMarketplaces.has(entry.marketplace) || (entry.bundled && this.state.tab === 'public'));
         const matches = filterCatalogEntries(inTab, this.state.query);
         if (matches.length === 0) {
             if (this.state.tab === 'personal' && this.state.query.trim() === '') {
@@ -562,7 +562,11 @@ export class QaapPluginsMarketplacePage {
             }
             return nodes;
         }
-        for (const section of groupCatalogEntriesBySection(matches)) {
+        const bundled = matches.filter(entry => entry.bundled);
+        if (bundled.length) {
+            nodes.push(this.renderSection('bundled-apps', nls.localize('qaap/plugins/officeAppsCategory', 'Office apps'), bundled));
+        }
+        for (const section of groupCatalogEntriesBySection(matches.filter(entry => !entry.bundled))) {
             nodes.push(this.renderSection(section.id, section.title, section.entries));
         }
         return nodes;
@@ -706,7 +710,8 @@ export class QaapPluginsMarketplacePage {
         text.className = 'qaap-plugins-row-text';
         const name = document.createElement('span');
         name.className = 'qaap-plugins-row-name';
-        name.textContent = QaapPluginDisplayName.humanize(entry.name);
+        const bundledTitle = entry.bundled ? this.state.installed.find(plugin => plugin.id === entry.id)?.apps?.[0]?.title : undefined;
+        name.textContent = bundledTitle ?? QaapPluginDisplayName.humanize(entry.name);
         name.title = entry.id;
         const description = document.createElement('span');
         description.className = 'qaap-plugins-row-description';
@@ -721,9 +726,14 @@ export class QaapPluginsMarketplacePage {
         wrap.className = 'qaap-plugins-row-action';
         const busy = this.state.busy.has(entry.id);
         if (entry.installed) {
+            const app = this.state.installed.find(plugin => plugin.id === entry.id);
+            const open = this.renderOpenApp(app);
+            if (open) {
+                wrap.append(open);
+            }
             wrap.append(
                 this.renderToggle(entry.id, entry.installed.enabled, busy),
-                this.renderKebab(entry.id, true),
+                this.renderKebab(entry.id, true, undefined, entry.bundled),
             );
             return wrap;
         }
@@ -772,7 +782,7 @@ export class QaapPluginsMarketplacePage {
 
     protected renderKebab(pluginId: string, installed: boolean, detail?: {
         enabled?: boolean; canInstall: boolean; repositoryUrl?: string;
-    }): HTMLElement {
+    }, bundled = false): HTMLElement {
         const wrap = document.createElement('div');
         wrap.className = 'qaap-plugins-kebab';
         const button = this.iconButton('codicon-kebab-vertical', nls.localize('qaap/plugins/moreActions', 'More actions'), () => {
@@ -804,7 +814,7 @@ export class QaapPluginsMarketplacePage {
         } else if (detail.canInstall) {
             menu.append(item(nls.localize('qaap/plugins/install', 'Install'), () => { void this.runPluginAction(pluginId, () => this.client.install(pluginId)); }));
         }
-        if (installed) {
+        if (installed && !bundled) {
             menu.append(item(nls.localize('qaap/plugins/update', 'Update'), () => {
                 void this.runPluginAction(pluginId, () => this.client.update(pluginId));
             }));
@@ -863,11 +873,16 @@ export class QaapPluginsMarketplacePage {
                 marketplace: plugin.marketplace,
                 description: plugin.description ?? '',
                 installable: true,
+                bundled: plugin.bundled,
                 installed: { version: plugin.version, sha: plugin.sha, enabled: plugin.enabled, installedAt: plugin.installedAt },
             });
             const action = document.createElement('div');
             action.className = 'qaap-plugins-row-action';
-            action.append(this.renderToggle(plugin.id, plugin.enabled, this.state.busy.has(plugin.id)), this.renderKebab(plugin.id, true));
+            const open = this.renderOpenApp(plugin);
+            if (open) {
+                action.append(open);
+            }
+            action.append(this.renderToggle(plugin.id, plugin.enabled, this.state.busy.has(plugin.id)), this.renderKebab(plugin.id, true, undefined, plugin.bundled));
             row.append(icon, text, action);
             list.append(row);
         }
@@ -959,11 +974,30 @@ export class QaapPluginsMarketplacePage {
         }
     }
 
+    protected renderOpenApp(plugin: QaapInstalledPluginDTO | undefined): HTMLButtonElement | undefined {
+        const host = this.mountedHost;
+        const app = plugin?.apps?.[0];
+        if (!plugin || !app || plugin.apps?.length !== 1 || !host?.openPluginApp) {
+            return undefined;
+        }
+        const button = this.textButton(nls.localizeByDefault('Open'), () => {
+            void host.openPluginApp!(plugin.id, app.id).then(opened => {
+                if (!opened) {
+                    void this.messages.error(nls.localize('qaap/plugins/openAppFailed', 'The app could not be opened in the views panel.'));
+                }
+            }).catch(() => this.messages.error(nls.localize('qaap/plugins/openAppFailed', 'The app could not be opened in the views panel.')));
+        }, 'qaap-plugins-open-app');
+        button.disabled = !plugin.enabled || this.state.busy.has(plugin.id);
+        button.setAttribute('aria-label', nls.localize('qaap/plugins/openAppNamed', 'Open {0}', app.title));
+        return button;
+    }
+
     protected renderDetails(pluginId: string): HTMLElement {
         const entry = this.state.entries.find(item => item.id === pluginId);
         const installed = this.state.installed.find(item => item.id === pluginId);
         const details = this.state.details;
-        const name = QaapPluginDisplayName.humanize(entry?.name ?? installed?.name ?? pluginId.split('@')[0]);
+        const name = (installed?.bundled ? installed.apps?.[0]?.title : undefined)
+            ?? QaapPluginDisplayName.humanize(entry?.name ?? installed?.name ?? pluginId.split('@')[0]);
         const marketplace = entry?.marketplace ?? installed?.marketplace ?? pluginId.split('@')[1];
         const iconUrl = installed?.iconUrl ?? entry?.iconUrl;
         const wrap = document.createElement('article');
@@ -1000,9 +1034,14 @@ export class QaapPluginsMarketplacePage {
         if (entry || installed) {
             actions.append(this.renderKebab(pluginId, Boolean(installed), {
                 enabled: installed?.enabled, canInstall, repositoryUrl,
-            }));
+            }, installed?.bundled ?? entry?.bundled));
         }
-        if (this.mountedHost?.tryPlugin && (installed || canInstall)) {
+        const open = this.renderOpenApp(installed);
+        if (open) {
+            open.classList.add('qaap-plugins-primary');
+            actions.append(open);
+        }
+        if (!installed?.bundled && this.mountedHost?.tryPlugin && (installed || canInstall)) {
             const tryButton = this.textButton(nls.localize('qaap/plugins/tryNow', 'Try now'), () => {
                 void this.tryPlugin(pluginId, name, iconUrl);
             }, 'qaap-plugins-primary qaap-plugins-try');

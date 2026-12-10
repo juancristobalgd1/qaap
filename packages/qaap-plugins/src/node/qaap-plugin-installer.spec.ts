@@ -163,12 +163,24 @@ describe('QaapPluginInstaller', () => {
         fixture.files['plugins/demo/app.html'] = '<button>Open file</button>';
         await addMarketplace('alice', 'o/mkt', await repository('o/mkt', SHA_1, fixture.files));
         await installer.install('alice', 'demo@mkt');
-        expect(catalog.listInstalled('alice')[0].apps).to.deep.equal([{ id: 'editor', title: 'Editor' }]);
+        expect(catalog.listInstalled('alice').find(plugin => plugin.id === 'demo@mkt')?.apps).to.deep.equal([{ id: 'editor', title: 'Editor' }]);
         expect(installer.readApp('alice', 'demo@mkt', 'editor')).to.equal('<button>Open file</button>');
         expect(() => installer.readApp('bob', 'demo@mkt', 'editor')).to.throw(QaapPluginError);
         expect(() => installer.readApp('alice', 'demo@mkt', 'mcp')).to.throw(QaapPluginError);
         await installer.setEnabled('alice', 'demo@mkt', false);
         expect(() => installer.readApp('alice', 'demo@mkt', 'editor')).to.throw(QaapPluginError);
+    });
+
+    it('serves bundled viewers immediately and keeps their enabled setting per owner', async () => {
+        const apps = catalog.listInstalled('alice').filter(plugin => plugin.bundled);
+        expect(apps.map(plugin => plugin.name)).to.deep.equal(['pdf', 'presentations', 'spreadsheets', 'documents']);
+        const id = 'pdf@qaaq-office';
+        expect(installer.readApp('alice', id, 'viewer')).to.include('accept=".pdf"');
+        expect(() => installer.readApp('alice', id, 'bad-surface')).to.throw(QaapPluginError);
+        await installer.setEnabled('alice', id, false);
+        expect(() => installer.readApp('alice', id, 'viewer')).to.throw(QaapPluginError);
+        expect(installer.readApp('bob', id, 'viewer')).to.include('accept=".pdf"');
+        expect(catalog.listInstalled('alice').find(plugin => plugin.id === id)?.enabled).to.equal(false);
     });
 
     it('refuses to install twice and refuses sources it cannot run', async () => {

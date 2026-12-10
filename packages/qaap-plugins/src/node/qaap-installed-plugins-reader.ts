@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { isValidQaapPluginName, normalizeQaapPluginRelativePath } from '../common/qaap-plugin-manifest';
 import { normalizeQaapPluginOwner } from '../common/qaap-plugin-owner';
+import { QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
 import { QaapPluginComponents } from './qaap-plugin-components';
 import { QaapPluginStore } from './qaap-plugin-store';
 import { isQaapPluginsEnabled } from './qaap-plugin-storage';
@@ -58,7 +59,7 @@ export class QaapInstalledPluginsReader {
         }
         const plugins: QaapEnabledPlugin[] = [];
         for (const record of this.store.listInstalled(normalizeQaapPluginOwner(owner))) {
-            if (!record.enabled || !fs.existsSync(record.path)) {
+            if (!record.enabled || record.marketplace === QAAP_OFFICE_MARKETPLACE || !fs.existsSync(record.path)) {
                 continue;
             }
             plugins.push({

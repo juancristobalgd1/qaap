@@ -380,6 +380,23 @@ export class QaapWorkHubAuxPanel {
         this.activateTab(this.model.ensureTab());
     }
 
+    async openPluginApp(pluginId: string, appId: string): Promise<boolean> {
+        if (!isQaapWorkHubAuxPanelLayout()) {
+            return false;
+        }
+        const key = `${pluginId}/${appId}`;
+        if (!this.pluginApps.has(key)) {
+            await this.refreshPlugins();
+        }
+        if (!isQaapWorkHubAuxPanelLayout() || !this.pluginApps.has(key)) {
+            return false;
+        }
+        this.reveal();
+        this.restoredTabId = undefined;
+        this.activateTab(this.model.openView('plugin', key));
+        return true;
+    }
+
     /** Opens the "Pull request" tab on exactly `ref` (a mention in the transcript), not the open branch's pull request. */
     openPullRequest(ref: QaapWorkHubPullRequestRef): boolean {
         if (!isQaapWorkHubAuxPanelLayout()) {
@@ -875,7 +892,7 @@ export class QaapWorkHubAuxPanel {
             open.className = 'qaap-work-hub-aux-panel-plugin-open';
             open.textContent = nls.localizeByDefault('Open');
             open.setAttribute('aria-label', `${nls.localizeByDefault('Open')} ${label}`);
-            open.addEventListener('click', () => this.activateTab(this.model.openView('plugin', app.key)));
+            open.addEventListener('click', () => { void this.openPluginApp(plugin.id, app.id); });
             row.append(createQaapWorkHubPluginIcon(plugin.iconUrl), text, open);
             list.append(row);
         }

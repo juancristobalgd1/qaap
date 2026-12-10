@@ -4,7 +4,9 @@
 // *****************************************************************************
 
 import { ILogger } from '@theia/core/lib/common/logger';
+import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
+import { QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
 import {
     parseGithubRepositoryReference,
     parseQaapMarketplace,
@@ -30,6 +32,7 @@ import { QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
 import { QaapPluginMessages } from './qaap-plugin-messages';
 import { qaapPluginIconUrl } from './qaap-plugin-icons';
+import { officeAppInstalledRecord } from './qaap-office-apps';
 import {
     QaapInstalledPluginRecord,
     QaapPluginCatalogRecord,
@@ -166,7 +169,9 @@ export class QaapPluginCatalogService {
         }
         const installed = new Map(this.store.listInstalled(owner).map(plugin => [plugin.id, plugin]));
         const needle = query.q?.trim().toLowerCase() ?? '';
-        const entries: QaapPluginCatalogEntryDTO[] = [];
+        const entries: QaapPluginCatalogEntryDTO[] = query.tab === undefined || query.tab === 'public'
+            ? this.officeApps(owner).map(plugin => this.toOfficeEntryDto(plugin)).filter(entry => !needle || matchesQuery(entry, needle))
+            : [];
         for (const record of this.store.listMarketplaces(owner)) {
             if (!record.enabled || (query.tab !== undefined && record.tab !== query.tab)) {
                 continue;
@@ -184,7 +189,31 @@ export class QaapPluginCatalogService {
 
     /** The owner's installed plugins. */
     listInstalled(owner: string): QaapInstalledPluginDTO[] {
-        return this.store.listInstalled(owner).map(plugin => this.toInstalledDto(plugin));
+        const installed = this.store.listInstalled(owner).filter(plugin => plugin.marketplace !== QAAP_OFFICE_MARKETPLACE);
+        return [...this.officeApps(owner), ...installed].map(plugin => this.toInstalledDto(plugin));
+    }
+
+    protected officeApps(owner: string): QaapInstalledPluginRecord[] {
+        return Object.keys(QAAP_OFFICE_FORMATS).flatMap(name => {
+            const id = `${name}@${QAAP_OFFICE_MARKETPLACE}`;
+            const app = officeAppInstalledRecord(owner, id, this.store.getInstalled(owner, id));
+            return app ? [app] : [];
+        });
+    }
+
+    protected toOfficeEntryDto(plugin: QaapInstalledPluginRecord): QaapPluginCatalogEntryDTO {
+        const { id, name, marketplace, version, sha, enabled, installedAt } = plugin;
+        return {
+            id, name, marketplace, version,
+            description: plugin.manifest.description ?? '',
+            author: 'Qaaq',
+            category: nls.localize('qaap/plugins/officeAppsCategory', 'Office apps'),
+            keywords: [QAAP_OFFICE_FORMATS[name as keyof typeof QAAP_OFFICE_FORMATS]],
+            iconUrl: qaapPluginIconUrl(name, marketplace, undefined),
+            installable: false,
+            bundled: true,
+            installed: { version, sha, enabled, installedAt },
+        };
     }
 
     /** Built-in marketplaces the owner does not have yet are added with their default enabled state. */
@@ -297,6 +326,7 @@ export class QaapPluginCatalogService {
             description: plugin.manifest.description,
             iconUrl: qaapPluginIconUrl(plugin.name, plugin.marketplace, entry?.iconUrl),
             apps: plugin.manifest.apps?.map(({ id, title }) => ({ id, title })),
+            ...(plugin.marketplace === QAAP_OFFICE_MARKETPLACE ? { bundled: true } : {}),
             components: { skills: plugin.components.skills, commands: plugin.components.commands },
             unsupportedComponents: plugin.unsupported,
         };
@@ -315,7 +345,7 @@ export class QaapPluginCatalogService {
     }
 
     protected isBuiltInName(name: string): boolean {
-        return QAAP_PLUGIN_BUILT_IN_MARKETPLACES.some(builtIn => builtIn.name === name);
+        return name === QAAP_OFFICE_MARKETPLACE || QAAP_PLUGIN_BUILT_IN_MARKETPLACES.some(builtIn => builtIn.name === name);
     }
 }
 

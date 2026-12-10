@@ -11,6 +11,7 @@ export interface QaapPluginsPageHost {
     onDidChangeVisibility(visible: boolean): void;
     /** Return to the host's active chat with a plugin selected on its draft. */
     tryPlugin?(selection: QaapPluginComposerSelection): boolean;
+    openPluginApp?(pluginId: string, appId: string): Promise<boolean>;
 }
 
 /** What other packages need from the page: whether it is on screen, and how to take it off. */
