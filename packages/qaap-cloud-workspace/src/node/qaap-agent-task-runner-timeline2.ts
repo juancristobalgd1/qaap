@@ -700,6 +700,12 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             // SessionStart / UserPromptSubmit hooks (doc/qaap-agent-hooks.md): may block or extend the prompt.
             progress.stage = 'pre-turn-hooks';
             const hookedPrompt = await applyPreTurnAgentHooks(ctx, task, prompt, request.agent);
+            // A Stop during the hooks settled the task: end as the spawn gate does, keep its state, and never write
+            // the pre-hook snapshot back over it.
+            if (ctx.tasks.get(task.id)?.state !== 'running') {
+                ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+                return;
+            }
             if (hookedPrompt === undefined) {
                 return;
             }
@@ -707,7 +713,8 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             // Classified on the hooked, mention-stripped prompt so it matches what buildAgentCommand sees.
             progress.stage = 'prompt-classification';
             if (isConversationalTurn(ctx.stripLeadingAgentMention(prompt), request.userQuery)) {
-                task = { ...task, conversationalTurn: true };
+                // Re-read the stored task: `task` is the snapshot taken before the hooks ran.
+                task = { ...(ctx.tasks.get(task.id) ?? task), conversationalTurn: true };
                 ctx.tasks.set(task.id, task);
             }
             // A Pro model needs a confirmed sign-in: give a pending probe its budget before the guard decides.
@@ -715,6 +722,11 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             const signInAgentId = ctx.normalizeAgentId(request.agent);
             if (signInAgentId) {
                 await ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin);
+            }
+            // A Stop during the sign-in probe wait must not reach buildAgentCommand or spawnProcess.
+            if (ctx.tasks.get(task.id)?.state !== 'running') {
+                ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+                return;
             }
             progress.stage = 'agent-command';
             try {
