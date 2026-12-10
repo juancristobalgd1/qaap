@@ -199,15 +199,17 @@ export class QaapPluginInstaller {
                 },
                 filter: (entry: QaapArchiveEntry): boolean => {
                     const segments = entry.path.split('/');
-                    if (entry.type === 'link' || entry.type === 'symlink') {
-                        throw new QaapPluginError('invalid-archive', 'The plugin archive contains a link.');
-                    }
                     if (entry.path.startsWith('/') || segments.some(segment => segment === '..')) {
                         throw new QaapPluginError('invalid-archive', 'The plugin archive contains an unsafe path.');
                     }
                     const [, ...inner] = segments;
                     if (inner.length === 0 || !startsWithSegments(inner, prefix)) {
+                        // Outside the plugin (e.g. another plugin of a monorepo marketplace): never written,
+                        // so a link there must not block this plugin.
                         return false;
+                    }
+                    if (entry.type === 'link' || entry.type === 'symlink') {
+                        throw new QaapPluginError('invalid-archive', 'The plugin contains a link.');
                     }
                     if (entry.type === 'file') {
                         files += 1;

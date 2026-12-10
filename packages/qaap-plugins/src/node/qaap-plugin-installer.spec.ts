@@ -159,6 +159,18 @@ describe('QaapPluginInstaller', () => {
         expect(fs.existsSync(path.join(dir, 'users', 'alice', 'plugins', 'cache'))).to.equal(false);
     });
 
+    it('installs a plugin when a link sits in another plugin of the same marketplace', async () => {
+        await addMarketplace('alice', 'o/mkt', await repository('o/mkt', SHA_1, {
+            '.claude-plugin/marketplace.json': marketplaceJson('mkt'),
+            'plugins/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0' }),
+            'plugins/demo/skills/greet/SKILL.md': skillFile('greet', 'Greets people'),
+        }, [{ name: 'plugins/other/escape', type: 'symlink', linkname: '/etc' }]));
+        const record = await installer.install('alice', 'demo@mkt');
+        expect(record.components.skills).to.deep.equal(['greet']);
+        expect(fs.existsSync(path.join(record.path, 'skills', 'greet', 'SKILL.md'))).to.equal(true);
+        expect(fs.existsSync(path.join(record.path, '..', 'other'))).to.equal(false);
+    });
+
     it('refuses an archive entry that climbs out of the archive', async () => {
         const dots = await repository('o/dots', SHA_1, {
             '.claude-plugin/marketplace.json': marketplaceJson('dots'),
