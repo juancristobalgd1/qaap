@@ -1,0 +1,50 @@
+{
+  "name": "@theia/qaap-plugins",
+  "version": "1.73.0",
+  "description": "Qaap plugin marketplaces, pinned plugin installs (skills and commands) and their HTTP API, behind the QAAP_PLUGINS flag",
+  "dependencies": {
+    "@theia/ai-core": "1.73.0",
+    "@theia/core": "1.73.0",
+    "@theia/qaap-adapters": "1.73.0",
+    "@theia/qaap-archive": "1.73.0",
+    "@theia/qaap-persistence": "1.73.0",
+    "@theia/qaap-shared-core": "1.73.0",
+    "body-parser": "^1.20.6",
+    "tslib": "^2.8.1"
+  },
+  "devDependencies": {
+    "@theia/ext-scripts": "1.73.0",
+    "@types/tar-stream": "^3.1.4",
+    "tar-stream": "3.2.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "theiaExtensions": [
+    {
+      "backend": "lib/node/qaap-plugin-backend-module"
+    }
+  ],
+  "keywords": [
+    "theia-extension"
+  ],
+  "license": "EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juancristobalgd1/qaap.git"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "clean": "theiaext clean",
+    "compile": "theiaext compile",
+    "lint": "theiaext lint",
+    "test": "theiaext test",
+    "watch": "theiaext watch"
+  },
+  "nyc": {
+    "extends": "../../configs/nyc.json"
+  }
+}

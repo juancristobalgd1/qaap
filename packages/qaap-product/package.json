@@ -13,6 +13,7 @@
     "@theia/qaap-ai-config": "1.73.0",
     "@theia/qaap-cloud-workspace": "1.73.0",
     "@theia/qaap-element-inspector": "1.73.0",
+    "@theia/qaap-plugins": "1.73.0",
     "@theia/qaap-product-theme": "1.73.0",
     "@theia/qaap-remote": "1.73.0",
     "@theia/qaap-remote-electron": "1.73.0",
