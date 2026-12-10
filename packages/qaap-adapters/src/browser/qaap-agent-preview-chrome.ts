@@ -45,7 +45,7 @@ import type {
     QaapAgentPreviewChromePagesProvider,
 } from './qaap-agent-preview-chrome-pages';
 import { createPreviewEditButton } from './qaap-preview-edit-menu';
-import { createPreviewMaximizeControl } from './qaap-preview-maximize';
+import { QaapPreviewMaximizeController } from './qaap-preview-maximize';
 import { QaapPreviewFrameHistory } from './qaap-preview-frame-history';
 import {
     getQaapNativeBrowserBridge,
@@ -56,6 +56,7 @@ import { QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX } from '../common/qaap-native-browse
 import {
     mountPreviewOverflowMenu,
     previewNotify,
+    QaapPreviewOverflowMaximizeOption,
 } from './qaap-preview-overflow-actions';
 
 export interface QaapAgentPreviewChromeHost {
@@ -81,6 +82,8 @@ export interface QaapAgentPreviewChromeOptions {
     readonly historyScope?: string;
     /** Extra toast feedback (e.g. mobile snackbar). */
     readonly notify?: (message: string, kind?: 'info' | 'warn') => void;
+    /** Adds Maximize / Restore as the first overflow item when the host can maximize its preview. */
+    readonly maximize?: QaapPreviewOverflowMaximizeOption;
 }
 
 let previewHistoryListId = 0;
@@ -585,6 +588,7 @@ export class QaapAgentPreviewChromeController implements Disposable {
             anchor,
             getContext: () => this.createOverflowActionContext(),
             onClose: () => this.closeOverflowMenu(),
+            maximize: this.options.maximize,
         });
         this.overflowMenu = mounted.menu;
         this.overflowMenuDispose = mounted.dispose;
@@ -827,11 +831,11 @@ export function mountEmbeddedAgentPreviewChrome(
         onSelectAnnotate: annotateHandler,
         toDispose: disposables,
     });
-    const maximizeControl = createPreviewMaximizeControl({
-        getPreviewRoot: () => root,
-        toDispose: disposables,
-    });
-    workbench.append(maximizeControl.button, editBtn);
+    // Maximize lives in the overflow menu (first item) to save toolbar width; the controller keeps
+    // the scope classes and is handed to the overflow menu below.
+    const maximizeController = new QaapPreviewMaximizeController(() => root);
+    disposables.push(maximizeController);
+    workbench.append(editBtn);
 
     // Parent workbench under chrome before mounting annotate toolbar — otherwise
     // ensureAnnotateToolbar cannot resolve `.qaap-agent-preview-embedded-toolbar`.
@@ -1158,6 +1162,7 @@ export function mountEmbeddedAgentPreviewChrome(
         messageService: options.messageService,
         notify: options.notify,
         embedded: true,
+        maximize: maximizeController,
     });
     previewController = controller;
     controller.attachToolbarControls(toolbar, urlField);

@@ -11,10 +11,6 @@ import {
     createQaapPreviewToolbarIconButton,
 } from './qaap-agent-preview-chrome';
 import { createPreviewEditButton } from './qaap-preview-edit-menu';
-import {
-    createPreviewMaximizeButton,
-    QaapPreviewMaximizeController,
-} from './qaap-preview-maximize';
 
 /** Marks the disabled starting-preview copy of the embedded preview toolbar. */
 export const QAAP_PREVIEW_TOOLBAR_SKELETON_CLASS = 'qaap-mod-preview-toolbar-skeleton';
@@ -64,7 +60,6 @@ export function createQaapPreviewToolbarSkeleton(options: QaapPreviewToolbarSkel
 
     // The skeleton never reacts to clicks (disabled), so the handlers are inert and the
     // collection is dropped with the skeleton.
-    const maximize = createPreviewMaximizeButton(new QaapPreviewMaximizeController(() => toolbar));
     const edit = createPreviewEditButton({
         onSelectSelection: () => undefined,
         onSelectAnnotate: () => undefined,
@@ -72,7 +67,7 @@ export function createQaapPreviewToolbarSkeleton(options: QaapPreviewToolbarSkel
     });
     const workbench = document.createElement('div');
     workbench.className = 'theia-mini-browser-workbench-controls';
-    workbench.append(maximize, edit);
+    workbench.append(edit);
 
     const overflow = createQaapPreviewToolbarIconButton(
         nls.localize('qaap/preview/moreActions', 'More preview actions'),
@@ -80,8 +75,8 @@ export function createQaapPreviewToolbarSkeleton(options: QaapPreviewToolbarSkel
         Style.TOOLBAR_OVERFLOW,
     );
 
-    // Same order as the real toolbar: Back, Forward, URL field, Maximize + Edit, overflow.
-    const controls: HTMLButtonElement[] = [back, forward, openButton, maximize, edit, overflow];
+    // Same order as the real toolbar: Back, Forward, URL field, Edit, overflow.
+    const controls: HTMLButtonElement[] = [back, forward, openButton, edit, overflow];
     for (const control of controls) {
         control.disabled = true;
     }
