@@ -26,6 +26,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { conversationEverRequestedDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { buildStickyComposerChangesPillFingerprint, type StickyComposerActivityStackOptions } from './qaap-sticky-composer-activity-stack';
+import { resolveTranscriptComposerCloudMoveExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import {
     composerConversationInvolvesPreview,
     resolveComposerPreviewCandidate,
@@ -282,6 +283,7 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
             ? action => { void ctx.runComposerCommitAction(project, summary, action); }
             : undefined,
         commitBusy: ctx.composerCommitBusy || ctx.composerChangedFilesBulkBusy,
+        cloudMove: resolveTranscriptComposerCloudMoveExtracted(ctx, agentWorking),
     };
 }
 

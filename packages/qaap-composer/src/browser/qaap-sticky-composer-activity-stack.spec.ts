@@ -737,6 +737,79 @@ describe('qaap-sticky-composer-activity-stack', () => {
         });
     });
 
+    describe('Move to cloud chip (desktop handoff)', () => {
+        let disableJSDOM: () => void;
+        beforeEach(() => {
+            disableJSDOM = enableJSDOM();
+        });
+        afterEach(() => {
+            disableJSDOM();
+        });
+
+        const nextActionLabels = (host: HTMLElement): string[] => Array.from(
+            host.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-next-action'),
+        ).map(action => action.textContent ?? '');
+
+        it('keeps the row for a conversation without edits, with only Move to cloud (no Run app)', () => {
+            const moves: string[] = [];
+            const host = renderStickyComposerChangesPill({
+                onRunApp: () => undefined,
+                cloudMove: { disabled: false, title: 'Move this conversation', onMove: () => { moves.push('move'); } },
+            });
+            expect(host).to.not.equal(undefined);
+            document.body.append(host!);
+
+            expect(nextActionLabels(host!)).to.deep.equal(['Move to cloud']);
+            const chip = host!.querySelector<HTMLButtonElement>('.theia-mod-cloud-move')!;
+            expect(chip.querySelector('.codicon-cloud-upload')).to.not.equal(null);
+            expect(chip.title).to.equal('Move this conversation');
+            chip.click();
+            expect(moves).to.deep.equal(['move']);
+            // The row exists only for the move: the quick-actions strip keeps its own Run app.
+            expect(stickyComposerPillRowOwnsRunApp({ onRunApp: () => undefined, cloudMove: { disabled: false, title: '', onMove: () => undefined } }))
+                .to.equal(false);
+        });
+
+        it('sits after Run app once the agent edited files', () => {
+            const host = renderStickyComposerChangesPill({
+                diffStats: { added: 25, removed: 9 },
+                onReview: () => undefined,
+                onRunApp: () => undefined,
+                cloudMove: { disabled: false, title: 'Move', onMove: () => undefined },
+            });
+            document.body.append(host!);
+
+            expect(nextActionLabels(host!)).to.deep.equal(['Run app', 'Move to cloud']);
+        });
+
+        it('stays visible but disabled while a turn runs, and the patch path follows the change', () => {
+            const moves: string[] = [];
+            const waiting = { disabled: true, title: 'Wait for the current turn to finish', onMove: () => { moves.push('move'); } };
+            const host = renderStickyComposerChangesPill({ cloudMove: waiting });
+            document.body.append(host!);
+            const chip = (): HTMLButtonElement => host!.querySelector<HTMLButtonElement>('.theia-mod-cloud-move')!;
+            expect(chip().disabled).to.equal(true);
+            chip().click();
+            expect(moves).to.deep.equal([]);
+
+            const ready = { disabled: false, title: 'Move', onMove: () => { moves.push('move'); } };
+            expect(buildStickyComposerChangesPillFingerprint({ cloudMove: ready }))
+                .to.not.equal(buildStickyComposerChangesPillFingerprint({ cloudMove: waiting }));
+            expect(patchStickyComposerChangesPillHost(host!, { cloudMove: ready })).to.equal(true);
+            expect(chip().disabled).to.equal(false);
+            chip().click();
+            expect(moves).to.deep.equal(['move']);
+        });
+
+        it('drops the row once the conversation can no longer move (it moved or the handoff is off)', () => {
+            expect(renderStickyComposerChangesPill({ onRunApp: () => undefined })).to.equal(undefined);
+            const host = renderStickyComposerChangesPill({ cloudMove: { disabled: false, title: 'Move', onMove: () => undefined } });
+            document.body.append(host!);
+            // Losing the chip is structural: the caller re-renders (and then removes the empty row).
+            expect(patchStickyComposerChangesPillHost(host!, {})).to.equal(false);
+        });
+    });
+
     describe('single Run app owner (no stacked duplicate above the composer)', () => {
         const noop = (): void => undefined;
 
