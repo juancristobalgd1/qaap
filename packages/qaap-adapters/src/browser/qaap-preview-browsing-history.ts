@@ -126,6 +126,15 @@ export function recordPreviewBrowsingVisit(url: string, title?: string, scope?: 
     return next;
 }
 
+/** Removes the history entries of `url` in `scope` only; other scopes and other URLs stay. */
+export function removePreviewBrowsingHistoryEntry(url: string, scope?: string): void {
+    const normalizedScope = normalizeHistoryScope(scope);
+    const historyKey = canonicalPreviewHistoryKey(url);
+    writePreviewBrowsingHistory(readAllPreviewBrowsingHistory().filter(entry =>
+        entry.scope !== normalizedScope || canonicalPreviewHistoryKey(entry.url) !== historyKey,
+    ));
+}
+
 export function clearPreviewBrowsingHistory(scope?: string): void {
     const normalizedScope = normalizeHistoryScope(scope);
     if (normalizedScope === undefined) {

@@ -27,6 +27,11 @@ export namespace QaapAgentPreviewChromeStyle {
     export const HISTORY_WEB_SEARCH = 'qaap-agent-preview-history-web-search';
     export const HISTORY_WEB_SEARCH_ICON = 'qaap-agent-preview-history-web-search-icon';
     export const HISTORY_EMPTY = 'qaap-agent-preview-history-empty';
+    export const HISTORY_ROW = 'qaap-agent-preview-history-row';
+    export const HISTORY_ROW_MAIN = 'qaap-agent-preview-history-row-main';
+    export const HISTORY_ROW_REMOVE = 'qaap-agent-preview-history-row-remove';
+    export const HISTORY_NEW_PAGE = 'qaap-agent-preview-history-new-page';
+    export const HISTORY_PAGE_ICON = 'qaap-agent-preview-history-page-icon';
 
     export const OVERFLOW_MENU = 'qaap-agent-preview-overflow-menu';
     export const OVERFLOW_ITEM = 'qaap-agent-preview-overflow-item';

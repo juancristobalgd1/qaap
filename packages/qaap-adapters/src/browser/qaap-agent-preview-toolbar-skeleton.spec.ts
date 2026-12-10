@@ -120,7 +120,7 @@ describe('qaap-agent-preview-toolbar-skeleton', () => {
         expect(skeleton.buttons).to.deep.equal(real.buttons);
     });
 
-    it('orders the controls Back, Forward, URL field, version label, Maximize, Edit, overflow', () => {
+    it('orders the controls Back, Forward, URL field, version label, Edit, overflow', () => {
         const toolbar = mountSkeleton();
         const children = Array.from(toolbar.children);
         expect(children.map(child => child.tagName)).to.deep.equal(['BUTTON', 'BUTTON', 'DIV', 'SPAN', 'DIV', 'BUTTON']);
@@ -130,16 +130,21 @@ describe('qaap-agent-preview-toolbar-skeleton', () => {
         const workbench = children[4];
         expect(workbench.classList.contains('theia-mini-browser-workbench-controls')).to.equal(true);
         const workbenchButtons = Array.from(workbench.querySelectorAll('button'));
-        expect(workbenchButtons.map(button => button.classList.contains('qaap-preview-maximize-button') || button.classList.contains('qaap-preview-edit-button')))
-            .to.deep.equal([true, true]);
+        expect(workbenchButtons.map(button => button.classList.contains('qaap-preview-edit-button')))
+            .to.deep.equal([true]);
         expect(children[5].classList.contains('qaap-agent-preview-toolbar-overflow')).to.equal(true);
         expect(urlField.querySelector('.theia-mini-browser-open')).to.not.equal(null);
+    });
+
+    it('has no standalone Maximize button; it lives in the overflow menu', () => {
+        expect(mountSkeleton().querySelector('.qaap-preview-maximize-button')).to.equal(null);
+        expect(mountRealToolbar().querySelector('.qaap-preview-maximize-button')).to.equal(null);
     });
 
     it('disables every control and the URL input, and keeps the loading state', () => {
         const toolbar = mountSkeleton();
         const buttons = Array.from(toolbar.querySelectorAll('button'));
-        expect(buttons.length).to.equal(6);
+        expect(buttons.length).to.equal(5);
         for (const button of buttons) {
             expect(button.disabled, button.className).to.equal(true);
         }
@@ -153,15 +158,12 @@ describe('qaap-agent-preview-toolbar-skeleton', () => {
         expect(toolbar.classList.contains('theia-mobile-execution-surface-sidebar-toolbar')).to.equal(true);
     });
 
-    it('uses the real icons: arrows for navigation, lucide maximize, edit, kebab overflow', () => {
+    it('uses the real icons: arrows for navigation, edit, kebab overflow', () => {
         const toolbar = mountSkeleton();
         const codiconOf = (button: Element): string | undefined => Array.from(button.classList).find(name => name.startsWith('codicon-'));
         const [back, forward] = Array.from(toolbar.querySelectorAll('button'));
         expect(codiconOf(back)).to.equal('codicon-arrow-left');
         expect(codiconOf(forward)).to.equal('codicon-arrow-right');
-        const maximize = toolbar.querySelector<HTMLButtonElement>('.qaap-preview-maximize-button');
-        expect(maximize?.getAttribute('aria-pressed')).to.equal('false');
-        expect(maximize?.querySelector('svg')).to.not.equal(null);
         expect(toolbar.querySelector('.qaap-agent-preview-toolbar-overflow')?.classList.contains('codicon-kebab-vertical')).to.equal(true);
         expect(toolbar.querySelector('.codicon-screen-full')).to.equal(null);
     });

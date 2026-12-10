@@ -275,6 +275,87 @@ body.qaap-mod-history-resizing * {
   font-size: 13px;
 }
 
+/* Menu row: main button + optional remove x as siblings (no nested buttons). */
+.qaap-agent-preview-history-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: 8px;
+}
+
+.qaap-agent-preview-history-row:hover {
+  background: var(--theia-list-hoverBackground);
+}
+
+.qaap-agent-preview-history-row .qaap-agent-preview-history-row-main {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.qaap-agent-preview-history-row .qaap-agent-preview-history-row-main:hover {
+  background: transparent;
+}
+
+.qaap-agent-preview-history-row-main.theia-mod-active {
+  background: var(--theia-list-activeSelectionBackground);
+  color: var(--theia-list-activeSelectionForeground);
+}
+
+.qaap-agent-preview-history-row-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  margin-right: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.qaap-agent-preview-history-row-remove:hover,
+.qaap-agent-preview-history-row-remove:focus-visible {
+  background: var(--theia-toolbar-hoverBackground);
+  color: var(--theia-foreground);
+  opacity: 1;
+}
+
+.qaap-agent-preview-history-row:hover .qaap-agent-preview-history-row-remove,
+.qaap-agent-preview-history-row:focus-within .qaap-agent-preview-history-row-remove {
+  opacity: 1;
+}
+
+/* Touch has no hover: the x is always visible there. */
+@media (hover: none) {
+  .qaap-agent-preview-history-row-remove {
+    opacity: 1;
+  }
+}
+
+.qaap-agent-preview-history-page-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: var(--theia-descriptionForeground);
+  font-size: 14px;
+}
+
+.qaap-agent-preview-history-new-page .qaap-agent-preview-history-page-icon {
+  color: var(--theia-foreground);
+}
+
 .theia-mini-browser-toolbar .theia-mini-browser-workbench-button,
 .qaap-agent-preview-embedded-toolbar .theia-mini-browser-workbench-button {
   position: relative;
@@ -830,10 +911,12 @@ body.qaap-mod-inspector-resizing.qaap-mod-inspector-resizing-vertical * {
   }
 }
 
-/* Full-bleed preview: hide Work Hub chrome and expand the preview surface. */
-body.qaap-mod-preview-maximized .theia-mini-browser-toolbar > :not(.theia-mini-browser-workbench-controls),
-body.qaap-mod-preview-maximized .theia-mini-browser-toolbar-read-only > :not(.theia-mini-browser-workbench-controls),
-body.qaap-mod-preview-maximized .qaap-agent-preview-embedded-toolbar > :not(.theia-mini-browser-workbench-controls),
+/* Full-bleed preview: hide Work Hub chrome and expand the preview surface.
+   The ⋮ overflow button stays visible in every toolbar flavour: it holds Restore. The embedded
+   toolbar also carries .theia-mini-browser-toolbar, so the shared selectors need the exemption too. */
+body.qaap-mod-preview-maximized .theia-mini-browser-toolbar > :not(.theia-mini-browser-workbench-controls):not(.qaap-agent-preview-toolbar-overflow),
+body.qaap-mod-preview-maximized .theia-mini-browser-toolbar-read-only > :not(.theia-mini-browser-workbench-controls):not(.qaap-agent-preview-toolbar-overflow),
+body.qaap-mod-preview-maximized .qaap-agent-preview-embedded-toolbar > :not(.theia-mini-browser-workbench-controls):not(.qaap-agent-preview-toolbar-overflow),
 body.qaap-mod-preview-maximized .theia-mini-browser-workbench-controls > :not(.qaap-preview-maximize-button),
 body.qaap-mod-preview-maximized .theia-mobile-execution-surface-sidebar-header-divider,
 body.qaap-mod-preview-maximized .theia-mobile-execution-surface-sidebar-close {

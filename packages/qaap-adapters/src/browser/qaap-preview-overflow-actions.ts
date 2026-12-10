@@ -186,10 +186,18 @@ export async function runPreviewOverflowAction(
     }
 }
 
+/** Maximize / restore toggle shown as the first overflow item when the host provides one. */
+export interface QaapPreviewOverflowMaximizeOption {
+    isMaximized(): boolean;
+    toggle(): void;
+}
+
 export interface MountPreviewOverflowMenuOptions {
     readonly anchor: HTMLElement;
     readonly getContext: () => QaapPreviewOverflowActionContext;
     readonly onClose: () => void;
+    /** Hosts without a maximizable preview omit this and keep the menu unchanged. */
+    readonly maximize?: QaapPreviewOverflowMaximizeOption;
 }
 
 /** Portal overflow menu to `document.body` with per-item click handlers (mobile-safe). */
@@ -197,6 +205,10 @@ export function mountPreviewOverflowMenu(options: MountPreviewOverflowMenuOption
     const menu = document.createElement('div');
     menu.className = 'qaap-agent-preview-overflow-menu';
     menu.setAttribute('role', 'menu');
+
+    if (options.maximize) {
+        menu.append(createPreviewMaximizeMenuRow(options.maximize, options.onClose));
+    }
 
     const items = buildPreviewOverflowMenuItems();
     for (const item of items) {
@@ -252,6 +264,30 @@ export function mountPreviewOverflowMenu(options: MountPreviewOverflowMenuOption
     requestAnimationFrame(() => document.addEventListener('click', closeOnOutside, true));
 
     return { menu, dispose };
+}
+
+/** Label is read when the menu renders, so it always reflects the current maximize state. */
+function createPreviewMaximizeMenuRow(maximize: QaapPreviewOverflowMaximizeOption, onClose: () => void): HTMLButtonElement {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'qaap-agent-preview-overflow-item';
+    row.setAttribute('role', 'menuitem');
+    row.textContent = maximize.isMaximized()
+        ? nls.localize('qaap/preview/restore', 'Restore')
+        : nls.localize('qaap/preview/maximize', 'Maximize');
+    const onActivate = (e: Event): void => {
+        e.preventDefault();
+        e.stopPropagation();
+        maximize.toggle();
+        onClose();
+    };
+    row.addEventListener('click', onActivate);
+    row.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            onActivate(e);
+        }
+    });
+    return row;
 }
 
 function createPreviewOverflowMenuRow(item: QaapPreviewOverflowMenuItem): HTMLButtonElement {

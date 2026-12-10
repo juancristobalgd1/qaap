@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import type { QaapAgentPreviewChromePage } from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome-pages';
 import { useSuiteAnimationFrameStub, useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import {
     QAAP_BROWSER_TAB_HIDDEN_CLASS,
@@ -98,16 +99,17 @@ function createSurfaceHost(): HTMLElement {
     return surface;
 }
 
-function stripLabels(surface: HTMLElement): string[] {
-    return Array.from(surface.querySelectorAll('.theia-mobile-transcript-browser-tab-label')).map(label => label.textContent ?? '');
+/** The pages the URL field menu lists for `scopeId`: the project preview first, then the extra tabs. */
+function pagesOf(tabs: QaapTranscriptBrowserTabs, scopeId: string, primaryLabel = 'todo-app'): QaapAgentPreviewChromePage[] {
+    return [...tabs.pagesProvider(scopeId, { label: () => primaryLabel, url: () => undefined }).listPages()];
+}
+
+function pageLabels(tabs: QaapTranscriptBrowserTabs, scopeId: string, primaryLabel?: string): string[] {
+    return pagesOf(tabs, scopeId, primaryLabel).map(page => page.label);
 }
 
 function primaryPanel(surface: HTMLElement): HTMLElement {
     return surface.querySelector<HTMLElement>(':scope > .theia-mod-primary-browser-tab')!;
-}
-
-function addButton(surface: HTMLElement): HTMLButtonElement {
-    return surface.querySelector<HTMLButtonElement>('.theia-mobile-transcript-browser-tab-add')!;
 }
 
 describe('QaapTranscriptBrowserTabs', () => {
@@ -125,7 +127,7 @@ describe('QaapTranscriptBrowserTabs', () => {
         document.body.replaceChildren();
     });
 
-    it('gives the Browser surface a strip and a primary panel that adopts what was already mounted', () => {
+    it('gives the Browser surface a primary panel that adopts what was already mounted, and no strip', () => {
         const tabs = new QaapTranscriptBrowserTabs({ storage: () => storage });
         const surface = createSurfaceHost();
         const existing = document.createElement('div');
@@ -133,26 +135,25 @@ describe('QaapTranscriptBrowserTabs', () => {
 
         const primary = tabs.ensureLayout(surface);
 
-        expect(surface.firstElementChild?.classList.contains('theia-mobile-transcript-browser-tabs')).to.equal(true);
+        expect(primary.classList.contains('theia-mod-primary-browser-tab')).to.equal(true);
         expect(primary.parentElement).to.equal(surface);
         expect(existing.parentElement).to.equal(primary);
         expect(tabs.ensureLayout(surface)).to.equal(primary);
-        expect(surface.children).to.have.length(2);
+        expect(surface.children).to.have.length(1);
+        expect(surface.querySelector('.theia-mobile-transcript-browser-tabs')).to.equal(null);
         expect(QaapTranscriptBrowserTabs.surfaceHostOf(primary)).to.equal(surface);
         expect(QaapTranscriptBrowserTabs.surfaceHostOf(surface)).to.equal(undefined);
-        // Nothing attached yet: the strip stays out of the way.
-        expect(surface.querySelector<HTMLElement>('.theia-mobile-transcript-browser-tabs')!.hidden).to.equal(true);
     });
 
-    it('shows the project preview tab and "+" once a conversation is attached', () => {
+    it('lists the project preview page first and offers a new tab once a conversation is attached', () => {
         const tabs = new QaapTranscriptBrowserTabs({ storage: () => storage });
-        const surface = createSurfaceHost();
-        tabs.attach('conv-1', surface, createBinding([]));
+        tabs.attach('conv-1', createSurfaceHost(), createBinding([]));
+        const provider = tabs.pagesProvider('conv-1', { label: () => 'todo-app', url: () => 'http://localhost:3000/' });
 
-        expect(stripLabels(surface)).to.deep.equal(['todo-app']);
-        expect(surface.querySelector('.theia-mobile-transcript-browser-tab.theia-mod-primary .theia-mobile-transcript-browser-tab-close')).to.equal(null);
-        expect(addButton(surface).disabled).to.equal(false);
-        expect(addButton(surface).getAttribute('aria-label')).to.equal('New browser tab');
+        const pages = provider.listPages();
+        expect(pages).to.have.length(1);
+        expect(pages[0]).to.include({ id: QAAP_PRIMARY_BROWSER_TAB_ID, label: 'todo-app', url: 'http://localhost:3000/', primary: true, active: true });
+        expect(provider.canAddPage()).to.equal(true);
     });
 
     it('adds, switches and closes extra tabs without destroying the frames it hides', async () => {
@@ -161,13 +162,14 @@ describe('QaapTranscriptBrowserTabs', () => {
         const tabs = new QaapTranscriptBrowserTabs({ storage: () => storage });
         const surface = createSurfaceHost();
         tabs.attach('conv-1', surface, binding);
+        const provider = tabs.pagesProvider('conv-1', { label: () => 'todo-app', url: () => undefined });
 
-        addButton(surface).click();
+        provider.addPage();
         const first = tabs.tabs('conv-1')[0];
         expect(tabs.activeTabId('conv-1')).to.equal(first.id);
         expect(primaryPanel(surface).classList.contains(QAAP_BROWSER_TAB_HIDDEN_CLASS)).to.equal(true);
         expect(first.panel.classList.contains(QAAP_BROWSER_TAB_HIDDEN_CLASS)).to.equal(false);
-        expect(stripLabels(surface)).to.deep.equal(['todo-app', 'New tab']);
+        expect(pageLabels(tabs, 'conv-1')).to.deep.equal(['todo-app', 'New tab']);
 
         const second = tabs.addTab('conv-1', 'https://example.com/docs')!;
         expect(chromes[1].navigations).to.deep.equal(['https://example.com/docs']);
@@ -182,40 +184,37 @@ describe('QaapTranscriptBrowserTabs', () => {
 
         tabs.activate('conv-1', second.id);
         expect(binding.activations.at(-1)).to.equal(chromes[1]);
-        // Closing the active tab activates its neighbour; the closed chrome goes once observers ran.
-        surface.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-browser-tab-close')[1].click();
+        // Closing the active tab from the menu activates its neighbour; the closed chrome goes once observers ran.
+        provider.closePage(second.id);
         expect(tabs.tabs('conv-1').map(tab => tab.id)).to.deep.equal([first.id]);
         expect(tabs.activeTabId('conv-1')).to.equal(first.id);
         await Promise.resolve();
         expect(chromes[1].disposed).to.equal(true);
         expect(second.panel.isConnected).to.equal(false);
 
-        tabs.closeTab('conv-1', first.id);
+        provider.closePage(first.id);
         expect(tabs.activeTabId('conv-1')).to.equal(QAAP_PRIMARY_BROWSER_TAB_ID);
         expect(primaryPanel(surface).classList.contains(QAAP_BROWSER_TAB_HIDDEN_CLASS)).to.equal(false);
-        // The project preview tab cannot be closed.
-        tabs.closeTab('conv-1', QAAP_PRIMARY_BROWSER_TAB_ID);
-        expect(stripLabels(surface)).to.deep.equal(['todo-app']);
+        // The project preview page cannot be closed from the menu either.
+        provider.closePage(QAAP_PRIMARY_BROWSER_TAB_ID);
+        expect(pageLabels(tabs, 'conv-1')).to.deep.equal(['todo-app']);
     });
 
-    it('leaves Enter/Space on a tab\'s close button to the button instead of activating the tab', () => {
-        const binding = createBinding([]);
+    it('marks the active page and lets the menu switch to any open page', () => {
         const tabs = new QaapTranscriptBrowserTabs({ storage: () => storage });
-        const surface = createSurfaceHost();
-        tabs.attach('conv-1', surface, binding);
-        const first = tabs.addTab('conv-1')!;
-        tabs.addTab('conv-1');
-        tabs.activate('conv-1', QAAP_PRIMARY_BROWSER_TAB_ID);
-        const close = surface.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-browser-tab-close')[0];
-        const view = surface.ownerDocument.defaultView!;
-        const onClose = new view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
-        close.dispatchEvent(onClose);
-        expect(onClose.defaultPrevented).to.equal(false);
-        expect(tabs.activeTabId('conv-1')).to.equal(QAAP_PRIMARY_BROWSER_TAB_ID);
-        // The same key on the tab itself still activates it.
-        const tabEl = close.closest<HTMLElement>('.theia-mobile-transcript-browser-tab')!;
-        tabEl.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-        expect(tabs.activeTabId('conv-1')).to.equal(first.id);
+        tabs.attach('conv-1', createSurfaceHost(), createBinding([]));
+        const first = tabs.addTab('conv-1', 'https://a.example/')!;
+        const second = tabs.addTab('conv-1', 'https://b.example/')!;
+        const provider = tabs.pagesProvider('conv-1', { label: () => 'todo-app', url: () => undefined });
+
+        expect(pagesOf(tabs, 'conv-1').map(page => [page.id, page.active])).to.deep.equal([
+            [QAAP_PRIMARY_BROWSER_TAB_ID, false],
+            [first.id, false],
+            [second.id, true],
+        ]);
+        provider.activatePage(first.id);
+        expect(pagesOf(tabs, 'conv-1').filter(page => page.active).map(page => page.id)).to.deep.equal([first.id]);
+        expect(pagesOf(tabs, 'conv-1').map(page => page.label)).to.deep.equal(['todo-app', 'a.example', 'b.example']);
     });
 
     it(`caps extra tabs at ${QAAP_BROWSER_TABS_MAX_EXTRA} and disables "+" at the cap`, () => {
@@ -226,12 +225,13 @@ describe('QaapTranscriptBrowserTabs', () => {
             expect(tabs.addTab('conv-1')).to.not.equal(undefined);
         }
 
+        const provider = tabs.pagesProvider('conv-1', { label: () => 'todo-app', url: () => undefined });
         expect(tabs.addTab('conv-1')).to.equal(undefined);
         expect(tabs.tabs('conv-1')).to.have.length(QAAP_BROWSER_TABS_MAX_EXTRA);
-        expect(addButton(surface).disabled).to.equal(true);
+        expect(provider.canAddPage()).to.equal(false);
 
-        tabs.closeTab('conv-1', tabs.tabs('conv-1')[0].id);
-        expect(addButton(surface).disabled).to.equal(false);
+        provider.closePage(tabs.tabs('conv-1')[0].id);
+        expect(provider.canAddPage()).to.equal(true);
     });
 
     it('labels a tab with the page title, else the URL host, else "New tab", following navigation', () => {
@@ -246,13 +246,13 @@ describe('QaapTranscriptBrowserTabs', () => {
         tabs.attach('conv-1', surface, createBinding(chromes));
         const tab = tabs.addTab('conv-1')!;
         void tabs.navigateTab('conv-1', tab.id, 'https://example.com/');
-        expect(stripLabels(surface)).to.deep.equal(['todo-app', 'example.com']);
+        expect(pageLabels(tabs, 'conv-1')).to.deep.equal(['todo-app', 'example.com']);
 
-        // The page loaded and its title became readable.
+        // The page loaded and its title became readable; the menu reads it on its next render.
         chromes[0].title = 'Example Domain';
         chromes[0].url = 'https://example.com/about';
         chromes[0].request.onPageChange();
-        expect(stripLabels(surface)).to.deep.equal(['todo-app', 'Example Domain']);
+        expect(pageLabels(tabs, 'conv-1')).to.deep.equal(['todo-app', 'Example Domain']);
         expect(tab.lastUrl).to.equal('https://example.com/about');
     });
 
@@ -277,7 +277,7 @@ describe('QaapTranscriptBrowserTabs', () => {
         reloaded.attach('conv-1', nextSurface, createBinding(chromes));
 
         expect(reloaded.tabs('conv-1').map(tab => tab.lastUrl)).to.deep.equal(['https://a.example/', 'https://b.example/', '']);
-        expect(stripLabels(nextSurface)).to.deep.equal(['todo-app', 'a.example', 'b.example', 'New tab']);
+        expect(pageLabels(reloaded, 'conv-1')).to.deep.equal(['todo-app', 'a.example', 'b.example', 'New tab']);
         expect(reloaded.activeTabId('conv-1')).to.equal(reloaded.tabs('conv-1')[0].id);
         // Only the tab on screen loads now; the others load when first shown.
         expect(chromes.map(chrome => chrome.navigations)).to.deep.equal([['https://a.example/'], [], []]);
@@ -316,7 +316,7 @@ describe('QaapTranscriptBrowserTabs', () => {
         expect(surface.contains(tabA.panel)).to.equal(false);
         expect(tabA.panel.isConnected).to.equal(true);
         expect(frameA.isConnected).to.equal(true);
-        expect(stripLabels(surface)).to.deep.equal(['app-b']);
+        expect(pageLabels(tabs, 'conv-b', 'app-b')).to.deep.equal(['app-b']);
         expect(primaryPanel(surface).classList.contains(QAAP_BROWSER_TAB_HIDDEN_CLASS)).to.equal(false);
 
         tabs.attach('conv-a', surface, createBinding(chromes, 'app-a'));

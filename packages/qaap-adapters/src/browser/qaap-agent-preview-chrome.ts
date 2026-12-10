@@ -37,10 +37,15 @@ import {
     previewHistoryEntryLabel,
     readPreviewBrowsingHistory,
     recordPreviewBrowsingVisit,
+    removePreviewBrowsingHistoryEntry,
     type QaapPreviewHistoryEntry,
 } from './qaap-preview-browsing-history';
+import type {
+    QaapAgentPreviewChromePage,
+    QaapAgentPreviewChromePagesProvider,
+} from './qaap-agent-preview-chrome-pages';
 import { createPreviewEditButton } from './qaap-preview-edit-menu';
-import { createPreviewMaximizeControl } from './qaap-preview-maximize';
+import { QaapPreviewMaximizeController } from './qaap-preview-maximize';
 import { QaapPreviewFrameHistory } from './qaap-preview-frame-history';
 import {
     getQaapNativeBrowserBridge,
@@ -51,6 +56,7 @@ import { QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX } from '../common/qaap-native-browse
 import {
     mountPreviewOverflowMenu,
     previewNotify,
+    QaapPreviewOverflowMaximizeOption,
 } from './qaap-preview-overflow-actions';
 
 export interface QaapAgentPreviewChromeHost {
@@ -76,6 +82,8 @@ export interface QaapAgentPreviewChromeOptions {
     readonly historyScope?: string;
     /** Extra toast feedback (e.g. mobile snackbar). */
     readonly notify?: (message: string, kind?: 'info' | 'warn') => void;
+    /** Adds Maximize / Restore as the first overflow item when the host can maximize its preview. */
+    readonly maximize?: QaapPreviewOverflowMaximizeOption;
 }
 
 let previewHistoryListId = 0;
@@ -95,6 +103,8 @@ export class QaapAgentPreviewChromeController implements Disposable {
     protected overflowMenu: HTMLElement | undefined;
     protected overflowMenuDispose: (() => void) | undefined;
     protected historyPanel: HTMLElement | undefined;
+    /** Open pages of the preview scope (browser tabs), listed above the history in the URL menu. */
+    protected pagesProvider: QaapAgentPreviewChromePagesProvider | undefined;
 
     constructor(
         protected readonly host: QaapAgentPreviewChromeHost,
@@ -138,6 +148,15 @@ export class QaapAgentPreviewChromeController implements Disposable {
         input.setAttribute('aria-expanded', String(this.historyOpen));
         if (list?.id) {
             input.setAttribute('aria-controls', list.id);
+        }
+    }
+
+    /** Supplies the open pages listed in the URL menu; `undefined` hides the pages section and "New tab". */
+    setPagesProvider(provider: QaapAgentPreviewChromePagesProvider | undefined): void {
+        this.pagesProvider = provider;
+        this.historyRenderSignature = undefined;
+        if (this.historyOpen) {
+            this.renderHistoryList();
         }
     }
 
@@ -301,7 +320,8 @@ export class QaapAgentPreviewChromeController implements Disposable {
         const anchorRect = anchor.getBoundingClientRect();
         const containerRect = container.getBoundingClientRect();
         const maxWidth = Math.max(0, containerRect.width - 16);
-        const width = Math.min(maxWidth, anchorRect.width);
+        // Roomy menu: at least 320px and up to 480px, never wider than the container allows.
+        const width = Math.min(maxWidth, Math.max(anchorRect.width, 320, Math.min(480, maxWidth)));
         const left = Math.max(8, Math.min(
             anchorRect.left - containerRect.left,
             containerRect.width - width - 8,
@@ -331,6 +351,11 @@ export class QaapAgentPreviewChromeController implements Disposable {
         }
         this.historyRoot.hidden = !this.historyOpen;
         const query = this.historyPopoverQuery.trim().toLowerCase();
+        const provider = this.pagesProvider;
+        const pages = (provider?.listPages() ?? []).filter(page => !query
+            || page.label.toLowerCase().includes(query)
+            || (page.url ?? '').toLowerCase().includes(query));
+        const canAddPage = provider?.canAddPage() ?? false;
         const entries = readPreviewBrowsingHistory(this.options.historyScope).filter(entry => {
             if (!query) {
                 return true;
@@ -339,13 +364,21 @@ export class QaapAgentPreviewChromeController implements Disposable {
             return label.includes(query) || entry.url.toLowerCase().includes(query);
         });
         const sections = groupPreviewBrowsingHistory(entries);
-        const signature = `${query}\n${sections.map(section => `${section.labelKey}:${section.entries.map(entry => `${entry.url}|${entry.title}`).join(',')}`).join('\n')}`;
+        // Pages carry live titles and URLs, so they belong in the signature or an update would be skipped.
+        const pagesSignature = provider ? JSON.stringify([pages, canAddPage]) : '';
+        const signature = `${query}\n${pagesSignature}\n${sections.map(section => `${section.labelKey}:${section.entries.map(entry => `${entry.url}|${entry.title}`).join(',')}`).join('\n')}`;
         if (signature === this.historyRenderSignature && this.historyList.firstChild) {
             return;
         }
         this.historyRenderSignature = signature;
         const rows = document.createDocumentFragment();
-        if (!sections.length) {
+        if (provider && !query) {
+            rows.append(this.createNewPageItem(canAddPage));
+        }
+        if (provider && pages.length) {
+            rows.append(this.createOpenPagesSection(pages));
+        }
+        if (!sections.length && !pages.length) {
             const empty = document.createElement('div');
             empty.className = Style.HISTORY_EMPTY;
             empty.textContent = nls.localize('qaap/preview/historyEmpty', 'No pages visited yet.');
@@ -375,10 +408,97 @@ export class QaapAgentPreviewChromeController implements Disposable {
         this.historyList.replaceChildren(rows);
     }
 
-    protected createHistoryItem(entry: QaapPreviewHistoryEntry): HTMLElement {
+    protected createNewPageItem(canAddPage: boolean): HTMLElement {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = Style.HISTORY_ITEM;
+        btn.className = `${Style.HISTORY_ITEM} ${Style.HISTORY_NEW_PAGE}`;
+        btn.setAttribute('role', 'option');
+        btn.disabled = !canAddPage;
+        const label = nls.localize('qaap/preview/newTab', 'New tab');
+        btn.setAttribute('aria-label', label);
+        const icon = document.createElement('span');
+        icon.className = `${Style.HISTORY_PAGE_ICON} codicon codicon-add`;
+        icon.setAttribute('aria-hidden', 'true');
+        const text = document.createElement('span');
+        text.className = Style.HISTORY_ITEM_LABEL;
+        text.textContent = label;
+        btn.append(icon, text);
+        btn.addEventListener('click', () => {
+            this.pagesProvider?.addPage();
+            this.toggleHistory(false);
+        });
+        return btn;
+    }
+
+    protected createOpenPagesSection(pages: readonly QaapAgentPreviewChromePage[]): HTMLElement {
+        const sectionEl = document.createElement('section');
+        sectionEl.className = Style.HISTORY_SECTION;
+        const title = document.createElement('div');
+        title.className = Style.HISTORY_SECTION_TITLE;
+        title.textContent = nls.localize('qaap/preview/openTabs', 'Open tabs');
+        sectionEl.append(title);
+        for (const page of pages) {
+            sectionEl.append(this.createPageItem(page));
+        }
+        return sectionEl;
+    }
+
+    protected createPageItem(page: QaapAgentPreviewChromePage): HTMLElement {
+        const row = document.createElement('div');
+        row.className = Style.HISTORY_ROW;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `${Style.HISTORY_ITEM} ${Style.HISTORY_ROW_MAIN}`;
+        btn.classList.toggle('theia-mod-active', page.active);
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(page.active));
+        btn.setAttribute('aria-label', page.label);
+        const favicon = page.primary ? undefined : faviconUrlForPreview(page.url ?? '');
+        if (page.primary) {
+            const icon = document.createElement('span');
+            icon.className = `${Style.HISTORY_PAGE_ICON} codicon codicon-play-circle`;
+            icon.setAttribute('aria-hidden', 'true');
+            btn.append(icon);
+        } else if (favicon) {
+            const icon = document.createElement('img');
+            icon.className = Style.HISTORY_ITEM_ICON;
+            icon.alt = '';
+            icon.loading = 'lazy';
+            icon.src = favicon;
+            btn.append(icon);
+        } else {
+            const icon = document.createElement('span');
+            icon.className = `${Style.HISTORY_PAGE_ICON} codicon codicon-globe`;
+            icon.setAttribute('aria-hidden', 'true');
+            btn.append(icon);
+        }
+        const label = document.createElement('span');
+        label.className = Style.HISTORY_ITEM_LABEL;
+        label.textContent = page.label;
+        btn.append(label);
+        btn.addEventListener('click', () => {
+            this.pagesProvider?.activatePage(page.id);
+            this.toggleHistory(false);
+        });
+        row.append(btn);
+        if (!page.primary) {
+            row.append(this.createRowRemoveButton(
+                nls.localize('qaap/preview/closeTab', 'Close tab: {0}', page.label),
+                () => {
+                    this.pagesProvider?.closePage(page.id);
+                    this.refreshHistoryAfterRemove();
+                },
+            ));
+        }
+        return row;
+    }
+
+    protected createHistoryItem(entry: QaapPreviewHistoryEntry): HTMLElement {
+        const row = document.createElement('div');
+        row.className = Style.HISTORY_ROW;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `${Style.HISTORY_ITEM} ${Style.HISTORY_ROW_MAIN}`;
         btn.setAttribute('role', 'option');
         btn.setAttribute('aria-label', previewHistoryEntryLabel(entry));
         const icon = document.createElement('img');
@@ -399,7 +519,41 @@ export class QaapAgentPreviewChromeController implements Disposable {
             void this.host.navigate(entry.url);
             this.toggleHistory(false);
         });
-        return btn;
+        row.append(btn, this.createRowRemoveButton(
+            nls.localize('qaap/preview/removeFromHistory', 'Remove from history: {0}', previewHistoryEntryLabel(entry)),
+            () => {
+                // Remove by the entry's own scope: the list shows the entry under that scope.
+                removePreviewBrowsingHistoryEntry(entry.url, entry.scope);
+                this.refreshHistoryAfterRemove();
+            },
+        ));
+        return row;
+    }
+
+    /**
+     * Small x beside a menu row. It is a sibling of the row button (no nested buttons), keeps the
+     * press from moving focus, and re-renders the list in place so the menu stays open.
+     */
+    protected createRowRemoveButton(label: string, onRemove: () => void): HTMLButtonElement {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `${Style.HISTORY_ROW_REMOVE} codicon codicon-close`;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        const keepFocus = (event: Event): void => event.preventDefault();
+        button.addEventListener('pointerdown', keepFocus);
+        button.addEventListener('mousedown', keepFocus);
+        button.addEventListener('click', (event: MouseEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onRemove();
+        });
+        return button;
+    }
+
+    protected refreshHistoryAfterRemove(): void {
+        this.historyRenderSignature = undefined;
+        this.renderHistoryList();
     }
 
     protected createWebSearchItem(query: string): HTMLElement {
@@ -434,6 +588,7 @@ export class QaapAgentPreviewChromeController implements Disposable {
             anchor,
             getContext: () => this.createOverflowActionContext(),
             onClose: () => this.closeOverflowMenu(),
+            maximize: this.options.maximize,
         });
         this.overflowMenu = mounted.menu;
         this.overflowMenuDispose = mounted.dispose;
@@ -552,6 +707,8 @@ export interface EmbeddedAgentPreviewChrome extends Disposable {
     ensureNativeViewReady?(url?: string): Promise<string | undefined>;
     /** Shows or clears a compact live agent-control indicator pill in the preview toolbar. */
     setAgentActivity?(label: string | undefined): void;
+    /** Lists the host's open pages in the URL field menu; `undefined` removes them. */
+    setPagesProvider?(provider: QaapAgentPreviewChromePagesProvider | undefined): void;
 }
 
 let nativeBrowserViewCounter = 0;
@@ -674,11 +831,11 @@ export function mountEmbeddedAgentPreviewChrome(
         onSelectAnnotate: annotateHandler,
         toDispose: disposables,
     });
-    const maximizeControl = createPreviewMaximizeControl({
-        getPreviewRoot: () => root,
-        toDispose: disposables,
-    });
-    workbench.append(maximizeControl.button, editBtn);
+    // Maximize lives in the overflow menu (first item) to save toolbar width; the controller keeps
+    // the scope classes and is handed to the overflow menu below.
+    const maximizeController = new QaapPreviewMaximizeController(() => root);
+    disposables.push(maximizeController);
+    workbench.append(editBtn);
 
     // Parent workbench under chrome before mounting annotate toolbar — otherwise
     // ensureAnnotateToolbar cannot resolve `.qaap-agent-preview-embedded-toolbar`.
@@ -1005,6 +1162,7 @@ export function mountEmbeddedAgentPreviewChrome(
         messageService: options.messageService,
         notify: options.notify,
         embedded: true,
+        maximize: maximizeController,
     });
     previewController = controller;
     controller.attachToolbarControls(toolbar, urlField);
@@ -1156,6 +1314,7 @@ export function mountEmbeddedAgentPreviewChrome(
             renderQaapPreviewVersionLabel(versionLabel, version);
         },
         getCurrentUrl: () => currentUrl,
+        setPagesProvider: provider => controller.setPagesProvider(provider),
         getPageTitle: () => adapter.getPageTitle(),
         hasUnsavedUrlDraft: () => urlDraftDirty || document.activeElement === urlInput,
         isFrameFocused: () => nativeFocused || document.activeElement === frame,

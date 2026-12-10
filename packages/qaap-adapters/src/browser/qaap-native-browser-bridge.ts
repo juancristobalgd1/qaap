@@ -80,7 +80,10 @@ const OVERLAY_SELECTORS = [
     '.lm-Menu',
     '.monaco-menu-container',
     '.quick-input-widget',
-    '.theia-dialog-shell',
+    // Theia's AbstractDialog: `<div id="theia-dialog-shell" class="lm-Widget dialogOverlay">` over the
+    // whole window, without role="dialog" (`theia-dialog-shell` is its id, not a class).
+    '#theia-dialog-shell:not(.hidden)',
+    '.lm-Widget.dialogOverlay:not(.hidden)',
 ].join(', ');
 
 export interface SimpleRect {

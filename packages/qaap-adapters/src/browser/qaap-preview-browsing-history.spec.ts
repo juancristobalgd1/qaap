@@ -12,6 +12,7 @@ import {
     QAAP_PREVIEW_HISTORY_WIDTH_MIN_PX,
     readPreviewBrowsingHistory,
     recordPreviewBrowsingVisit,
+    removePreviewBrowsingHistoryEntry,
     type QaapPreviewHistoryEntry,
 } from './qaap-preview-browsing-history';
 
@@ -88,5 +89,16 @@ describe('qaap-preview-browsing-history', () => {
         clearPreviewBrowsingHistory('project-a');
         expect(readPreviewBrowsingHistory('project-a')).to.have.length(0);
         expect(readPreviewBrowsingHistory('project-b')).to.have.length(1);
+    });
+
+    it('removes one history entry of one scope and keeps the same URL in other scopes', () => {
+        recordPreviewBrowsingVisit('http://localhost:3000/shared', 'Shared A', 'project-a');
+        recordPreviewBrowsingVisit('http://localhost:3000/shared', 'Shared B', 'project-b');
+        recordPreviewBrowsingVisit('http://localhost:3000/other', 'Other A', 'project-a');
+
+        removePreviewBrowsingHistoryEntry('http://localhost:3000/shared', 'project-a');
+
+        expect(readPreviewBrowsingHistory('project-a').map(entry => entry.title)).to.deep.equal(['Other A']);
+        expect(readPreviewBrowsingHistory('project-b').map(entry => entry.title)).to.deep.equal(['Shared B']);
     });
 });
