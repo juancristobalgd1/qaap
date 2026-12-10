@@ -12,6 +12,7 @@ import { mountEmbeddedAgentPreviewChrome, type EmbeddedAgentPreviewChrome } from
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import type { QaapAgentPreviewChromePagesProvider } from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome-pages';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 import { resolveTranscriptTypedPreviewUrlExtracted } from './mobile-projects-transcript-surfaces-ui-tool-pills';
 import {
@@ -45,7 +46,30 @@ export function attachTranscriptBrowserTabsExtracted(ctx: MobileProjectsTranscri
             ctx.host.previewSurfaceRegistry?.getSurfaceForFrame(frame)?.activate();
         },
     });
+    bindTranscriptBrowserPagesExtracted(ctx, project, scopeId, ctx.host.transcriptEmbeddedPreview);
     return scopeId;
+}
+
+/**
+ * Gives a preview chrome of the conversation's Browser surface the open pages (project preview first,
+ * then the extra tabs) for its URL field menu. Pages are read on every menu render, so titles and URLs
+ * stay current.
+ */
+export function transcriptBrowserPagesProviderExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext,
+    project: MobileProjectEntry,
+    scopeId: string,): QaapAgentPreviewChromePagesProvider {
+    return ctx.browserTabs.pagesProvider(scopeId, {
+        label: () => resolvePrimaryBrowserTabLabel(ctx, project),
+        url: () => ctx.host.transcriptEmbeddedPreview?.getCurrentUrl(),
+    });
+}
+
+/** Binds the pages provider of `scopeId` to one preview chrome (a no-op without a chrome). */
+export function bindTranscriptBrowserPagesExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext,
+    project: MobileProjectEntry,
+    scopeId: string,
+    chrome: { setPagesProvider?(provider: QaapAgentPreviewChromePagesProvider | undefined): void } | undefined,): void {
+    chrome?.setPagesProvider?.(transcriptBrowserPagesProviderExtracted(ctx, project, scopeId));
 }
 
 /** Brings the project preview tab to the front (the user or an agent asked for the preview). */
@@ -94,6 +118,7 @@ export function createTranscriptBrowserTabChromeExtracted(ctx: MobileProjectsTra
         getAnnotationScope: () => ctx.resolvePreviewAnnotationScope(project, chrome.getCurrentUrl() || 'about:blank', chrome.frame),
         composerSession: ctx.host.resolveAnnotationComposerSession(),
     });
+    bindTranscriptBrowserPagesExtracted(ctx, project, request.scopeId, chrome);
     const input = chrome.root.querySelector<HTMLInputElement>('.theia-mini-browser-url-field input');
     if (input) {
         input.value = '';

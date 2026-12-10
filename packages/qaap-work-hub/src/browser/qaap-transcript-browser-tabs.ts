@@ -5,6 +5,10 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import type { Disposable } from '@theia/core/lib/common/disposable';
+import type {
+    QaapAgentPreviewChromePage,
+    QaapAgentPreviewChromePagesProvider,
+} from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome-pages';
 
 /** Hides an inactive browser tab panel (the primary preview slot or an extra tab) without destroying its frame. */
 export const QAAP_BROWSER_TAB_HIDDEN_CLASS = 'theia-mod-browser-tab-hidden';
@@ -15,10 +19,6 @@ export const QAAP_BROWSER_TABS_MAX_EXTRA = 8;
 /** Id of the first tab: the project preview (`transcriptEmbeddedPreview`), which cannot be closed. */
 export const QAAP_PRIMARY_BROWSER_TAB_ID = 'primary';
 
-const STRIP_CLASS = 'theia-mobile-transcript-browser-tabs';
-const LIST_CLASS = 'theia-mobile-transcript-browser-tab-list';
-const TAB_CLASS = 'theia-mobile-transcript-browser-tab';
-const ADD_CLASS = 'theia-mobile-transcript-browser-tab-add';
 /** Class of every browser tab panel in the Browser surface (primary included). */
 export const QAAP_BROWSER_TAB_PANEL_CLASS = 'theia-mobile-transcript-browser-tab-panel';
 const PANEL_CLASS = QAAP_BROWSER_TAB_PANEL_CLASS;
@@ -33,6 +33,8 @@ export interface QaapTranscriptBrowserTabChrome extends Disposable {
     getCurrentUrl(): string;
     getPageTitle?(): string | undefined;
     navigate(url: string): void | Promise<void>;
+    /** Gives the chrome's URL menu the open pages of the conversation (switch, close, new tab). */
+    setPagesProvider?(provider: QaapAgentPreviewChromePagesProvider | undefined): void;
 }
 
 export interface QaapTranscriptBrowserTabChromeRequest {
@@ -86,8 +88,9 @@ export interface QaapTranscriptBrowserTabsOptions {
 /**
  * Extra browser tabs of the Work Hub Browser surface, keyed by conversation preview scope id.
  *
- * The surface host gets a fixed layout: a tab strip, the primary panel (the slot the project
- * preview mounts into, unchanged lifecycle) and one panel per extra tab. Switching tabs only toggles
+ * The surface host gets a fixed layout: the primary panel (the slot the project preview mounts
+ * into, unchanged lifecycle) and one panel per extra tab. Tabs are switched from the URL field
+ * menu of the preview (see the pages provider), not from a strip. Switching tabs only toggles
  * {@link QAAP_BROWSER_TAB_HIDDEN_CLASS}; a frame is never destroyed by a switch. When the
  * conversation's preview is suspended the extra panels are parked offscreen and come back on the
  * next {@link attach}.
@@ -125,38 +128,29 @@ export class QaapTranscriptBrowserTabs {
     }
 
     /**
-     * Gives the surface host its tab layout (strip + primary panel) and returns the primary panel,
+     * Gives the surface host its tab layout (the primary panel) and returns the primary panel,
      * the host the project preview mounts into. Idempotent; content mounted straight into the
      * surface before the layout existed is adopted by the primary panel.
      */
     ensureLayout(surfaceHost: HTMLElement): HTMLElement {
-        let strip = directChildWithClass(surfaceHost, STRIP_CLASS);
-        let primary = directChildWithClass(surfaceHost, PRIMARY_PANEL_CLASS);
-        if (strip && primary) {
-            return primary;
+        const existing = directChildWithClass(surfaceHost, PRIMARY_PANEL_CLASS);
+        if (existing) {
+            return existing;
         }
-        const doc = surfaceHost.ownerDocument;
-        if (!primary) {
-            primary = doc.createElement('div');
-            primary.className = `${PANEL_CLASS} ${PRIMARY_PANEL_CLASS}`;
-            primary.setAttribute('role', 'tabpanel');
-            const stray = Array.from(surfaceHost.childNodes).filter(node => !(node instanceof HTMLElement)
-                || (!node.classList.contains(STRIP_CLASS) && !node.classList.contains(PANEL_CLASS)));
-            surfaceHost.insertBefore(primary, strip?.nextSibling ?? surfaceHost.firstChild);
-            for (const node of stray) {
-                moveKeepingState(primary, node);
-            }
-        }
-        if (!strip) {
-            strip = this.createStrip(doc);
-            surfaceHost.insertBefore(strip, surfaceHost.firstChild);
+        const primary = surfaceHost.ownerDocument.createElement('div');
+        primary.className = `${PANEL_CLASS} ${PRIMARY_PANEL_CLASS}`;
+        primary.setAttribute('role', 'tabpanel');
+        const stray = Array.from(surfaceHost.childNodes).filter(node => !(node instanceof HTMLElement && node.classList.contains(PANEL_CLASS)));
+        surfaceHost.insertBefore(primary, surfaceHost.firstChild);
+        for (const node of stray) {
+            moveKeepingState(primary, node);
         }
         return primary;
     }
 
     /**
      * Shows `scopeId`'s tabs in `surfaceHost`: parks whatever another conversation left there,
-     * restores this conversation's tabs from sessionStorage the first time, renders the strip.
+     * restores this conversation's tabs from sessionStorage the first time, and shows the active tab.
      */
     attach(scopeId: string, surfaceHost: HTMLElement, binding: QaapTranscriptBrowserTabsBinding): void {
         this.ensureLayout(surfaceHost);
@@ -179,7 +173,6 @@ export class QaapTranscriptBrowserTabs {
             }
         }
         this.applyVisibility(scope);
-        this.renderStrip();
     }
 
     /** Parks the attached conversation's extra tabs offscreen (kept alive) and shows the primary panel. */
@@ -193,7 +186,6 @@ export class QaapTranscriptBrowserTabs {
             this.parkPanel(tab.panel);
         }
         directChildWithClass(attached.surfaceHost, PRIMARY_PANEL_CLASS)?.classList.remove(QAAP_BROWSER_TAB_HIDDEN_CLASS);
-        this.renderStrip(attached.surfaceHost);
     }
 
     /** Opens a new extra tab (empty unless `url` is given) and activates it; `undefined` at the cap. */
@@ -227,9 +219,7 @@ export class QaapTranscriptBrowserTabs {
         closed.panel.classList.add(QAAP_BROWSER_TAB_HIDDEN_CLASS);
         if (this.isAttached(scopeId)) {
             this.applyVisibility(scope);
-            this.renderStrip();
         }
-        // After the strip re-render: its mutation must reach the drawer's observer before disposal.
         this.retireTabs([closed]);
         this.notifyActivation(scope);
     }
@@ -245,7 +235,6 @@ export class QaapTranscriptBrowserTabs {
         this.persist(scope);
         if (this.isAttached(scopeId)) {
             this.applyVisibility(scope);
-            this.renderStrip();
         }
         if (changed) {
             this.notifyActivation(scope);
@@ -288,9 +277,6 @@ export class QaapTranscriptBrowserTabs {
         tab.lastUrl = url;
         tab.title = undefined;
         this.persist(scope);
-        if (this.isAttached(scopeId)) {
-            this.renderStrip();
-        }
         return tab.chrome.navigate(url);
     }
 
@@ -306,7 +292,6 @@ export class QaapTranscriptBrowserTabs {
                 const surfaceHost = this.attached.surfaceHost;
                 this.attached = undefined;
                 directChildWithClass(surfaceHost, PRIMARY_PANEL_CLASS)?.classList.remove(QAAP_BROWSER_TAB_HIDDEN_CLASS);
-                this.renderStrip(surfaceHost);
             }
             this.retireTabs(scope.tabs);
         }
@@ -330,15 +315,60 @@ export class QaapTranscriptBrowserTabs {
             const surfaceHost = this.attached.surfaceHost;
             this.attached = undefined;
             directChildWithClass(surfaceHost, PRIMARY_PANEL_CLASS)?.classList.remove(QAAP_BROWSER_TAB_HIDDEN_CLASS);
-            this.renderStrip(surfaceHost);
         }
         this.park?.remove();
         this.park = undefined;
     }
 
+    /**
+     * The URL field menu's view of a conversation's tabs: the project preview page first, then the
+     * extra tabs, with the active one marked. Read on every call, so titles and URLs stay current.
+     */
+    pagesProvider(scopeId: string, primary: { readonly label: () => string; readonly url: () => string | undefined }): QaapAgentPreviewChromePagesProvider {
+        return {
+            listPages: (): readonly QaapAgentPreviewChromePage[] => {
+                const activeId = this.activeTabId(scopeId);
+                const primaryPage: QaapAgentPreviewChromePage = {
+                    id: QAAP_PRIMARY_BROWSER_TAB_ID,
+                    label: primary.label(),
+                    url: primary.url(),
+                    active: activeId === QAAP_PRIMARY_BROWSER_TAB_ID,
+                    primary: true,
+                };
+                const extras = this.tabs(scopeId).map((tab): QaapAgentPreviewChromePage => ({
+                    id: tab.id,
+                    label: this.tabLabel(tab),
+                    url: tab.lastUrl || undefined,
+                    active: activeId === tab.id,
+                    primary: false,
+                }));
+                return [primaryPage, ...extras];
+            },
+            activatePage: id => this.activate(scopeId, id),
+            closePage: id => this.closeTab(scopeId, id),
+            canAddPage: () => this.tabs(scopeId).length < QAAP_BROWSER_TABS_MAX_EXTRA,
+            addPage: () => {
+                const tab = this.addTab(scopeId);
+                if (tab) {
+                    this.focusUrlField(tab);
+                }
+            },
+        };
+    }
+
     /** Label shown for an extra tab. */
     tabLabel(tab: Pick<QaapTranscriptBrowserTab, 'title' | 'lastUrl'>): string {
         return QaapTranscriptBrowserTabLabel.resolve(tab.title, tab.lastUrl);
+    }
+
+    /** Focuses a tab's address bar once a drawer had the chance to move its toolbar. */
+    focusUrlField(tab: QaapTranscriptBrowserTab): void {
+        const input = tab.panel.querySelector<HTMLInputElement>(URL_INPUT_SELECTOR);
+        const win = tab.panel.ownerDocument.defaultView;
+        if (!input || !win) {
+            return;
+        }
+        win.requestAnimationFrame(() => input.focus());
     }
 
     protected isAttached(scopeId: string): boolean {
@@ -448,9 +478,6 @@ export class QaapTranscriptBrowserTabs {
         }
         tab.title = title?.trim() || undefined;
         this.persist(scope);
-        if (this.isAttached(scopeId)) {
-            this.renderStrip();
-        }
     }
 
     protected placePanel(scope: QaapTranscriptBrowserTabsScope, tab: QaapTranscriptBrowserTab): void {
@@ -511,120 +538,6 @@ export class QaapTranscriptBrowserTabs {
     protected notifyActivation(scope: QaapTranscriptBrowserTabsScope): void {
         const active = scope.tabs.find(tab => tab.id === scope.activeTabId);
         scope.binding.onDidActivateTab?.(active?.chrome);
-    }
-
-    protected createStrip(doc: Document): HTMLElement {
-        const strip = doc.createElement('div');
-        strip.className = STRIP_CLASS;
-        strip.hidden = true;
-        const list = doc.createElement('div');
-        list.className = LIST_CLASS;
-        list.setAttribute('role', 'tablist');
-        list.setAttribute('aria-label', nls.localize('qaap/mobileProjects/browserTabs', 'Browser tabs'));
-        const add = doc.createElement('button');
-        add.type = 'button';
-        add.className = `${ADD_CLASS} codicon codicon-add`;
-        add.title = nls.localize('qaap/mobileProjects/browserTabNew', 'New browser tab');
-        add.setAttribute('aria-label', add.title);
-        add.addEventListener('click', () => {
-            const scopeId = this.attached?.scopeId;
-            const tab = scopeId !== undefined ? this.addTab(scopeId) : undefined;
-            if (tab) {
-                this.focusUrlField(tab);
-            }
-        });
-        // `+` sits right after the last tab, like a browser's new-tab button.
-        strip.append(list, add);
-        return strip;
-    }
-
-    /** Focuses the new tab's address bar once a drawer had the chance to move its toolbar. */
-    protected focusUrlField(tab: QaapTranscriptBrowserTab): void {
-        const input = tab.panel.querySelector<HTMLInputElement>(URL_INPUT_SELECTOR);
-        const win = tab.panel.ownerDocument.defaultView;
-        if (!input || !win) {
-            return;
-        }
-        win.requestAnimationFrame(() => input.focus());
-    }
-
-    /** Renders the strip of `surfaceHost` (default: the attached one); hidden while no conversation is attached. */
-    protected renderStrip(surfaceHost: HTMLElement | undefined = this.attached?.surfaceHost): void {
-        const strip = surfaceHost && directChildWithClass(surfaceHost, STRIP_CLASS);
-        const list = strip?.querySelector<HTMLElement>(`.${LIST_CLASS}`);
-        const add = strip?.querySelector<HTMLButtonElement>(`.${ADD_CLASS}`);
-        if (!strip || !list || !add) {
-            return;
-        }
-        const scope = this.attached?.surfaceHost === surfaceHost ? this.scopes.get(this.attached.scopeId) : undefined;
-        if (!scope) {
-            strip.hidden = true;
-            list.replaceChildren();
-            delete strip.dataset.signature;
-            return;
-        }
-        const entries = [
-            { id: QAAP_PRIMARY_BROWSER_TAB_ID, label: scope.binding.primaryLabel || QaapTranscriptBrowserTabLabel.previewLabel() },
-            ...scope.tabs.map(tab => ({ id: tab.id, label: this.tabLabel(tab) })),
-        ];
-        // Re-rendering on every conversation refresh would drop hover / keyboard focus on the tabs.
-        const signature = JSON.stringify([scope.scopeId, scope.activeTabId, entries]);
-        strip.hidden = false;
-        add.disabled = scope.tabs.length >= QAAP_BROWSER_TABS_MAX_EXTRA;
-        if (strip.dataset.signature === signature) {
-            return;
-        }
-        strip.dataset.signature = signature;
-        const doc = strip.ownerDocument;
-        list.replaceChildren(...entries.map(entry => this.createTabElement(doc, scope.scopeId, entry.id, entry.label,
-            entry.id === scope.activeTabId)));
-    }
-
-    protected createTabElement(doc: Document, scopeId: string, tabId: string, label: string, active: boolean): HTMLElement {
-        const primary = tabId === QAAP_PRIMARY_BROWSER_TAB_ID;
-        // Close stays a sibling-level control inside a div tab: a button nested in a button is invalid
-        // HTML and misbehaves in Safari/WebKit (same structure as the terminal tabs).
-        const tab = doc.createElement('div');
-        tab.className = TAB_CLASS;
-        tab.classList.toggle('theia-mod-active', active);
-        tab.classList.toggle('theia-mod-primary', primary);
-        tab.dataset.browserTabId = tabId;
-        tab.setAttribute('role', 'tab');
-        tab.setAttribute('aria-selected', String(active));
-        tab.tabIndex = 0;
-        tab.title = label;
-        const activate = (): void => this.activate(scopeId, tabId);
-        tab.addEventListener('click', activate);
-        tab.addEventListener('keydown', event => {
-            // Only keys on the tab itself: Enter/Space on the close button must reach its own click.
-            if (event.target !== tab) {
-                return;
-            }
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                activate();
-            }
-        });
-        const icon = doc.createElement('span');
-        icon.className = `${TAB_CLASS}-icon codicon ${primary ? 'codicon-play-circle' : 'codicon-globe'}`;
-        icon.setAttribute('aria-hidden', 'true');
-        const text = doc.createElement('span');
-        text.className = `${TAB_CLASS}-label`;
-        text.textContent = label;
-        tab.append(icon, text);
-        if (!primary) {
-            const close = doc.createElement('button');
-            close.type = 'button';
-            close.className = `${TAB_CLASS}-close codicon codicon-close`;
-            close.title = nls.localize('qaap/mobileProjects/browserTabClose', 'Close tab');
-            close.setAttribute('aria-label', close.title);
-            close.addEventListener('click', event => {
-                event.stopPropagation();
-                this.closeTab(scopeId, tabId);
-            });
-            tab.append(close);
-        }
-        return tab;
     }
 }
 

@@ -1,4 +1,4 @@
-import { attachTranscriptBrowserTabsExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
+import { attachTranscriptBrowserTabsExtracted, bindTranscriptBrowserPagesExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 import { stripQaapPreviewCacheBustParam } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-transcript';
 import { resolveTranscriptTypedPreviewUrlExtracted } from './mobile-projects-transcript-surfaces-ui-tool-pills';
@@ -284,6 +284,7 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
         let chrome = ctx.embeddedPreviewByConversationScopeId.get(conversationScopeId);
         if (chrome) {
             ctx.host.transcriptEmbeddedPreview = chrome;
+            bindTranscriptBrowserPagesExtracted(ctx, project, ctx.previewScopeId(summary), chrome);
             ctx.clearTranscriptEmptyPreviewChrome();
             const root = chrome.root;
             // Compare against the URL we last mounted, not the frame's current page: in-app
@@ -348,6 +349,7 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
         });
         ctx.embeddedPreviewByConversationScopeId.set(conversationScopeId, chrome);
         ctx.host.transcriptEmbeddedPreview = chrome;
+        bindTranscriptBrowserPagesExtracted(ctx, project, ctx.previewScopeId(summary), chrome);
         if (turnStamp) {
             previewLoadedTurnStamp.set(chrome, turnStamp);
         }

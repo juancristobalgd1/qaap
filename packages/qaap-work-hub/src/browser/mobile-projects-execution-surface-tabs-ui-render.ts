@@ -450,8 +450,18 @@ function observeExecutionSurfaceSidebarToolbarExtracted(sidebar: MobileProjectsE
     if (!activeHost) {
         return;
     }
-    const observer = new MutationObserver(() => promoteExecutionSurfaceSidebarToolbarExtracted(sidebar));
-    observer.observe(activeHost, { childList: true, subtree: true });
+    // Browser tabs switch by toggling their panel's class (there is no strip to re-render any more),
+    // so a class change on a tab panel must re-promote the active tab's toolbar too. Other class
+    // changes (loading bar, menu state, the promotion itself) are ignored, or they would loop.
+    const observer = new MutationObserver(records => {
+        if (records.some(record => record.type === 'childList'
+            || (record.target instanceof HTMLElement
+                && record.target.parentElement === activeHost
+                && record.target.classList.contains(QAAP_BROWSER_TAB_PANEL_CLASS)))) {
+            promoteExecutionSurfaceSidebarToolbarExtracted(sidebar);
+        }
+    });
+    observer.observe(activeHost, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     sidebar.toolbarObserver = observer;
 }
 
