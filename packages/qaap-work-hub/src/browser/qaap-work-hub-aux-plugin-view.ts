@@ -103,7 +103,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
             const name = app.plugin.name;
             if (state && app.plugin.bundled && app.plugin.id === `${name}@${QAAP_OFFICE_MARKETPLACE}`
                 && app.id === QAAP_OFFICE_VIEWER_ID && isQaapOfficeAppName(name)) {
-                state.bridge = this.connectOfficeFrame(frame, content, QAAP_OFFICE_FORMATS[name], name === 'spreadsheets');
+                state.bridge = this.connectOfficeFrame(frame, content, QAAP_OFFICE_FORMATS[name]);
             }
         } catch {
             if (this.frames.get(app.key)?.content !== content) {
@@ -119,7 +119,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         }
     }
 
-    protected connectOfficeFrame(frame: HTMLIFrameElement, content: HTMLElement, extension: string, sharesSelection: boolean): Disposable {
+    protected connectOfficeFrame(frame: HTMLIFrameElement, content: HTMLElement, extension: string): Disposable {
         const handles = new Map<number, FileSystemFileHandle>();
         const topWindow = window as Window & {
             showOpenFilePicker?(options: { types: { accept: Record<string, string[]> }[] }): Promise<FileSystemFileHandle[]>;
@@ -178,7 +178,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                 }
                 return;
             }
-            if (!sharesSelection || submitting || !isQaapOfficeContextRequest(event.data)) {
+            if (submitting || !isQaapOfficeContextRequest(event.data)) {
                 return;
             }
             const request = event.data;

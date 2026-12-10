@@ -3,8 +3,10 @@
 
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type PDFPageProxy, type RenderTask, TextLayer } from 'pdfjs-dist';
 import type { TextContent } from 'pdfjs-dist/types/src/display/api';
+import { bindOfficePageSelection } from './office-selection';
+import { createPdfControls, stepPdfZoom } from './pdf-controls';
 import { findTextOffsets, highlightText } from './office-text-search';
-import { addOutlineEntry, MAX_FIND_RESULTS, OfficeFit, OfficeMatch, officeButton, officeLabels, pageScale, startOfficeViewer } from './viewer';
+import { addOutlineEntry, markOfficeFit, MAX_FIND_RESULTS, OfficeFit, OfficeMatch, officeButton, officeLabels, pageScale, startOfficeViewer } from './viewer';
 
 declare const QAAP_PDF_WORKER: string;
 declare const QAAP_PDF_CMAPS: Readonly<Record<string, string>>;
@@ -140,27 +142,67 @@ startOfficeViewer({
         navigation.append(navigationTabs, thumbnails, outline);
         showNavigation(true);
 
-        let mode: OfficeFit = 'width';
+        let mode: OfficeFit | number = 'width';
         let disposed = false;
         let current: PdfPageView | undefined;
         let matchPage: PdfPageView | undefined;
         const firstSize = first.getViewport({ scale: PDF_ACTUAL_SCALE });
         const pages: PdfPageView[] = [];
         const byElement = new Map<Element, PdfPageView>();
+        const scaleFor = (page: PdfPageView): number =>
+            typeof mode === 'number' ? mode : pageScale(scroller, page.width, page.height, mode);
+        const footer = createPdfControls(
+            pdf.numPages,
+            number => {
+                const page = pages[number - 1];
+                if (page) {
+                    goTo(page);
+                }
+            },
+            direction => applyZoom(stepPdfZoom(scaleFor(current ?? pages[0]), direction)),
+            () => applyZoom('width'),
+        );
+        const footerHeight = (): number => footer.element.offsetHeight + 20;
+        const resizeTail = (): void => {
+            const last = pages[pages.length - 1];
+            if (last) {
+                // A short final page can still be brought to the top by the page controls.
+                documentView.style.paddingBottom = `${Math.max(footerHeight(), scroller.clientHeight - last.element.offsetHeight)}px`;
+            }
+        };
 
         const resizePage = (page: PdfPageView): void => {
             if (!scroller.clientWidth || !scroller.clientHeight) {
                 return;
             }
-            const scale = pageScale(scroller, page.width, page.height, mode);
+            const scale = scaleFor(page);
             page.element.style.width = `${page.width * scale}px`;
             page.element.style.height = `${page.height * scale}px`;
             page.element.style.setProperty('--total-scale-factor', String(PDF_ACTUAL_SCALE * scale
                 * (page.element.dataset.userUnit ? Number(page.element.dataset.userUnit) : 1)));
         };
+        const refreshZoom = (): void => {
+            if (current && scroller.clientWidth) {
+                footer.setZoom(scaleFor(current), mode === 'width');
+            }
+        };
         const resizeAll = (): void => {
             for (const page of pages) {
                 resizePage(page);
+            }
+            resizeTail();
+            refreshZoom();
+        };
+        const applyZoom = (next: OfficeFit | number): void => {
+            const page = current;
+            const relativeTop = page && page.element.offsetHeight
+                ? Math.max(0, (scroller.scrollTop - page.element.offsetTop) / page.element.offsetHeight)
+                : 0;
+            mode = next;
+            markOfficeFit(typeof mode === 'number' ? undefined : mode);
+            resizeAll();
+            if (page) {
+                scroller.scrollTop = page.element.offsetTop + relativeTop * page.element.offsetHeight;
             }
         };
         const setCurrent = (page: PdfPageView): void => {
@@ -168,6 +210,8 @@ startOfficeViewer({
                 current?.thumbnail.removeAttribute('aria-current');
                 current = page;
                 page.thumbnail.setAttribute('aria-current', 'page');
+                footer.setPage(page.number);
+                refreshZoom();
             }
         };
         const onScroll = (): void => {
@@ -185,7 +229,7 @@ startOfficeViewer({
             setCurrent(pages[low]);
         };
         const goTo = (page: PdfPageView): void => {
-            page.element.scrollIntoView({ block: 'start', inline: 'nearest' });
+            scroller.scrollTop = page.element.offsetTop;
             setCurrent(page);
         };
         const updateDimensions = (view: PdfPageView, page: PDFPageProxy): void => {
@@ -194,6 +238,12 @@ startOfficeViewer({
             view.height = size.height;
             view.element.dataset.userUnit = String(page.userUnit);
             resizePage(view);
+            if (view.number === pdf.numPages) {
+                resizeTail();
+            }
+            if (view === current) {
+                refreshZoom();
+            }
         };
         const dropCanvas = (page: PdfPageView): void => {
             page.generation++;
@@ -300,6 +350,7 @@ startOfficeViewer({
             const element = document.createElement('section');
             element.className = 'office-pdf-page';
             element.setAttribute('aria-label', `${labels.page ?? ''} ${number}`);
+            element.tabIndex = 0;
             const thumbnail = officeButton('', () => goTo(view));
             thumbnail.setAttribute('aria-label', `${labels.page ?? ''} ${number}`);
             const canvas = document.createElement('canvas');
@@ -364,19 +415,26 @@ startOfficeViewer({
             }
         }).catch(() => undefined);
 
+        const disposeSelection = bindOfficePageSelection(viewport, documentView, labels.page ?? '', target => {
+            const page = target.closest<HTMLElement>('.office-pdf-page');
+            const view = page ? byElement.get(page) : undefined;
+            return view && {
+                element: view.element,
+                number: view.number,
+                text: async () => {
+                    const source = await pdf.getPage(view.number);
+                    return pdfText(await source.getTextContent()).text.trim();
+                },
+            };
+        });
         const clearMatch = (): void => {
             highlightText(undefined);
             matchPage = undefined;
         };
         return {
             navigation,
-            setFit(next) {
-                mode = next;
-                resizeAll();
-                if (current) {
-                    goTo(current);
-                }
-            },
+            floatingControls: footer.element,
+            setFit: applyZoom,
             async find(query, signal) {
                 const results: OfficeMatch[] = [];
                 for (const view of pages) {
@@ -404,6 +462,7 @@ startOfficeViewer({
             clearMatch,
             dispose: () => {
                 disposed = true;
+                disposeSelection();
                 resize.disconnect();
                 viewportObserver.disconnect();
                 thumbnailObserver.disconnect();

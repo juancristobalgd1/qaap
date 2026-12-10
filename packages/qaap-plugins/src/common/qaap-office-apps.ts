@@ -26,6 +26,7 @@ export interface QaapOfficeContextRequest {
     readonly file: string;
     readonly selection: string;
     readonly text: string;
+    readonly excerpt?: boolean;
     readonly question?: string;
 }
 
@@ -38,6 +39,7 @@ export function isQaapOfficeContextRequest(data: unknown): data is QaapOfficeCon
         && typeof value.file === 'string' && value.file.length > 0 && value.file.length <= 512
         && typeof value.selection === 'string' && value.selection.length > 0 && value.selection.length <= 256
         && typeof value.text === 'string' && value.text.length <= 12000
+        && (value.excerpt === undefined || typeof value.excerpt === 'boolean')
         && (value.question === undefined || (typeof value.question === 'string' && value.question.trim().length > 0 && value.question.length <= 2000));
 }
 

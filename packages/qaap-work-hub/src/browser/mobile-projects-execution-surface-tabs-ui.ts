@@ -8,6 +8,7 @@ import type { QaapWorkHubSideChatTranscriptRenderer } from './qaap-work-hub-aux-
 import type { MobileProjectsTranscriptMessagesHost } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-ui';
 import type { WorkHubTranscriptBridge } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { hash } from '@theia/core/lib/common/hash';
 import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import {
     conversationToSummary,
@@ -502,11 +503,11 @@ export class MobileProjectsExecutionSurfaceTabsUi {
     }
 
     protected useOfficeSelection(request: QaapOfficeContextRequest): boolean | Promise<boolean> {
-        const { file, selection, text, question } = request;
+        const { file, selection, text, excerpt, question } = request;
         const context = {
             chipTitle: `${file} · ${selection}`,
             contextBody: `${file} · ${selection}\n${text}`,
-            dedupeKey: `office:${JSON.stringify([file, selection])}`,
+            dedupeKey: `office:${JSON.stringify(excerpt ? [file, selection, hash(text)] : [file, selection])}`,
         };
         return question
             ? this.host.sendExternalComposerContext?.({ ...context, prompt: question.trim() }) ?? false

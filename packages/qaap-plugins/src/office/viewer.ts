@@ -16,6 +16,7 @@ export interface OfficeDocument {
     dispose(): void;
     setFit?(mode: OfficeFit): void;
     readonly navigation?: HTMLElement;
+    readonly floatingControls?: HTMLElement;
     find?(query: string, signal: AbortSignal): OfficeMatch[] | Promise<OfficeMatch[]>;
     clearMatch?(): void;
 }
@@ -52,6 +53,12 @@ export function pageScale(viewport: HTMLElement, width: number, height: number, 
     const fitWidth = Math.max(1, viewport.clientWidth - 24) / width;
     const fitHeight = Math.max(1, viewport.clientHeight - 24) / height;
     return mode === 'actual' ? 1 : Math.min(3, fitWidth, mode === 'page' ? fitHeight : Infinity);
+}
+
+export function markOfficeFit(mode?: OfficeFit): void {
+    for (const button of element('office-fit').querySelectorAll<HTMLButtonElement>('button[data-fit]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.fit === mode));
+    }
 }
 
 function installFind(): (view?: OfficeDocument) => void {
@@ -185,6 +192,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
     const fitButtons = [...fit.querySelectorAll<HTMLButtonElement>('button[data-fit]')];
     const controls = element('office-controls');
     const content = element('office-content');
+    const floatingControls = element('office-floating-controls');
     const status = element('office-status');
     const error = element('office-error');
     const setSearchView = installFind();
@@ -234,6 +242,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             content.replaceChildren(candidate);
             content.scrollTo(0, 0);
             controls.replaceChildren(candidateControls);
+            floatingControls.replaceChildren(...(view.floatingControls ? [view.floatingControls] : []));
             candidate.classList.remove('office-loading');
             currentFile = file;
             filename.textContent = filename.title = file.name;
@@ -243,6 +252,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             navigation.replaceChildren(...(view.navigation ? [view.navigation] : []));
             setNavigation(false);
             fit.hidden = !view.setFit;
+            markOfficeFit(fitMode);
             view.setFit?.(fitMode);
 
             const openedHandle = handles.get(file);
@@ -329,9 +339,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
     for (const button of fitButtons) {
         button.addEventListener('click', () => {
             fitMode = button.dataset.fit as OfficeFit;
-            for (const option of fitButtons) {
-                option.setAttribute('aria-pressed', String(option === button));
-            }
+            markOfficeFit(fitMode);
             menu.open = false;
             view?.setFit?.(fitMode);
         });

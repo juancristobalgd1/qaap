@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import { renderAsync } from 'docx-preview';
+import { bindOfficePageSelection } from './office-selection';
 import { findTextOffsets, highlightText, textRange } from './office-text-search';
 import { addOutlineEntry, MAX_FIND_RESULTS, OfficeFit, OfficeMatch, officeLabels, pageScale, startOfficeViewer } from './viewer';
 
@@ -50,7 +51,19 @@ startOfficeViewer({
             navigation.append(empty);
         }
 
-        const page = documentView.querySelector<HTMLElement>('section.docx');
+        const pages = [...documentView.querySelectorAll<HTMLElement>('section.docx')];
+        const pageNumbers = new Map(pages.map((section, index) => [section, index + 1]));
+        const pageLabel = officeLabels().page ?? '';
+        pages.forEach((section, index) => {
+            section.setAttribute('aria-label', `${pageLabel} ${index + 1}`);
+            section.tabIndex = 0;
+        });
+        const disposeSelection = bindOfficePageSelection(viewport, documentView, pageLabel, target => {
+            const section = target.closest<HTMLElement>('section.docx');
+            const number = section ? pageNumbers.get(section) : undefined;
+            return section && number ? { element: section, number, text: () => section.innerText } : undefined;
+        });
+        const page = pages[0];
         const scroller = viewport.parentElement!;
         let mode: OfficeFit = 'width';
         const resize = (): void => {
@@ -88,6 +101,7 @@ startOfficeViewer({
             },
             clearMatch: () => highlightText(undefined),
             dispose: () => {
+                disposeSelection();
                 observer.disconnect();
                 documentView.replaceChildren();
             },

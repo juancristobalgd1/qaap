@@ -116,7 +116,7 @@ startOfficeViewer({
         const scroller = document.createElement('div');
         scroller.className = 'office-sheet-scroll';
         viewport.append(scroller);
-        const actions = createOfficeSelection(viewport, scroller);
+        const actions = createOfficeSelection(viewport, scroller, true);
 
         let sheet = sheets[0];
         let rowPage = 0;

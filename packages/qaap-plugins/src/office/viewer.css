@@ -566,3 +566,117 @@ summary:hover {
     padding: 8px;
     color: #242424;
 }
+
+#office-content-host {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+#office-floating-controls {
+    position: absolute;
+    z-index: 4;
+    inset: auto 0 0;
+    display: grid;
+    justify-items: center;
+    padding: 8px;
+    pointer-events: none;
+}
+
+.office-pdf-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 4px;
+    border: 1px solid var(--office-line);
+    border-radius: 10px;
+    background: var(--office-surface);
+    box-shadow: 0 4px 14px #0004;
+    font-variant-numeric: tabular-nums;
+    pointer-events: auto;
+}
+
+.office-pdf-controls button {
+    min-width: 28px;
+    padding: 4px 6px;
+    border-color: transparent;
+}
+
+.office-pdf-controls button:disabled {
+    opacity: 0.45;
+}
+
+.office-pdf-controls input {
+    width: calc(var(--office-page-digits) * 1ch + 12px);
+    padding: 4px;
+    text-align: center;
+    box-sizing: content-box;
+}
+
+.office-pdf-controls input[aria-invalid="true"] {
+    border-color: #e6745a;
+}
+
+.office-pdf-page-total {
+    color: var(--office-muted);
+    white-space: nowrap;
+}
+
+.office-pdf-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding-inline-start: 4px;
+    border-inline-start: 1px solid var(--office-line);
+}
+
+.office-pdf-zoom button[aria-pressed] {
+    min-width: 42px;
+}
+
+.office-page-selected {
+    outline: 2px solid var(--office-accent);
+    outline-offset: -2px;
+}
+
+.office-selection[data-side="above"]::after,
+.office-selection[data-side="below"]::after {
+    content: "";
+    position: absolute;
+    left: var(--office-selection-arrow);
+    width: 9px;
+    height: 9px;
+    background: inherit;
+    border: solid var(--office-line);
+    border-width: 0 1px 1px 0;
+    pointer-events: none;
+}
+
+.office-selection[data-side="above"]::after {
+    bottom: -6px;
+    transform: translateX(-50%) rotate(45deg);
+}
+
+.office-selection[data-side="below"]::after {
+    top: -6px;
+    transform: translateX(-50%) rotate(225deg);
+}
+
+.office-selection-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 1em;
+    height: 1em;
+    margin-inline-end: 5px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 0.85em;
+    line-height: 1;
+    vertical-align: 0.06em;
+}

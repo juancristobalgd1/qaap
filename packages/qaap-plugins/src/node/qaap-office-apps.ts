@@ -147,9 +147,20 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
             data-next="${html(label.next)}"
             data-sheets="${html(nls.localize('qaap/office/chooseSheet', 'Worksheet'))}"
             data-page="${html(nls.localize('qaap/office/page', 'Page'))}"
+            data-page-number="${html(nls.localize('qaap/office/pageNumber', 'Page number'))}"
+            data-page-total="${html(nls.localize('qaap/office/pageTotal', 'of {0}', '{0}'))}"
+            data-previous-page="${html(nls.localize('qaap/office/previousPage', 'Previous page'))}"
+            data-next-page="${html(nls.localize('qaap/office/nextPage', 'Next page'))}"
+            data-pdf-controls="${html(nls.localize('qaap/office/pdfControls', 'PDF page and zoom controls'))}"
+            data-zoom-out="${html(nls.localize('qaap/office/zoomOut', 'Zoom out'))}"
+            data-zoom-in="${html(nls.localize('qaap/office/zoomIn', 'Zoom in'))}"
+            data-fit="${html(nls.localize('qaap/office/fit', 'Fit'))}"
+            data-fit-width="${html(nls.localize('qaap/office/fitWidth', 'Fit width'))}"
+            data-slide="${html(nls.localize('qaap/office/slide', 'Slide'))}"
             data-pages="${html(nls.localize('qaap/office/pages', 'Pages'))}"
             data-outline="${html(nls.localize('qaap/office/outline', 'Outline'))}"
             data-no-outline="${html(nls.localize('qaap/office/noOutline', 'This file has no outline.'))}"
+            data-add-to-chat="${html(nls.localize('qaap/office/addToChat', 'Add to chat'))}"
             data-add="${html(nls.localize('qaap/office/add', 'Add'))}"
             data-ask="${html(nls.localize('qaap/office/ask', 'Ask'))}"
             data-question="${html(nls.localize('qaap/office/askSelection', 'Ask about this selection'))}"
@@ -194,7 +205,10 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
 </section>
 <div id="office-layout" hidden>
     <aside id="office-navigation" hidden></aside>
-    <main id="office-content"></main>
+    <div id="office-content-host">
+        <main id="office-content"></main>
+        <div id="office-floating-controls"></div>
+    </div>
 </div>
 <script>${app.bundle.replace(/<\/script/gi, '<\\/script')}</script>`;
 }
