@@ -1,0 +1,512 @@
+/*
+ * Plugin marketplace dialog. Colors come from the VS Code theme variables (--theia-*), spacing and type from the
+ * product tokens (--q-*). The narrow breakpoint is the product's 767px (MOBILE_NARROW_VIEWPORT_MEDIA_QUERY).
+ */
+
+.qaap-plugins-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    background: color-mix(in srgb, var(--theia-editor-background, #1e1e1e) 60%, transparent);
+}
+
+.qaap-plugins-dialog {
+    display: flex;
+    flex-direction: column;
+    width: min(1100px, calc(100vw - 64px));
+    height: min(820px, calc(100vh - 64px));
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid var(--theia-widget-border, var(--theia-panel-border, #454545));
+    background: var(--theia-editor-background, #1e1e1e);
+    color: var(--theia-foreground, #cccccc);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+    font-family: var(--q-font-sans, inherit);
+    font-size: var(--q-text-body, 14px);
+}
+
+.qaap-plugins-header {
+    display: flex;
+    align-items: center;
+    gap: var(--q-space-4, 8px);
+    padding: var(--q-space-8, 16px) var(--q-space-10, 20px) var(--q-space-6, 12px);
+    flex-wrap: wrap;
+}
+
+.qaap-plugins-title {
+    margin: 0 auto 0 0;
+    font-size: var(--q-text-title, 22px);
+    font-weight: 600;
+    line-height: var(--q-leading-tight, 1.12);
+}
+
+.qaap-plugins-add {
+    position: relative;
+}
+
+.qaap-plugins-add-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 2;
+    min-width: 240px;
+    padding: var(--q-space-3, 6px);
+    border-radius: 10px;
+    border: 1px solid var(--theia-widget-border, #454545);
+    background: var(--theia-menu-background, var(--theia-editor-background, #252526));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.qaap-plugins-add-menu-item,
+.qaap-plugins-kebab-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+}
+
+.qaap-plugins-button {
+    padding: var(--q-space-3, 6px) var(--q-space-6, 12px);
+    border-radius: 8px;
+    border: 1px solid var(--theia-button-border, var(--theia-widget-border, #454545));
+    background: var(--theia-button-secondaryBackground, transparent);
+    color: var(--theia-button-secondaryForeground, var(--theia-foreground, #cccccc));
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.qaap-plugins-button:hover:not(:disabled) {
+    background: var(--theia-list-hoverBackground, rgba(255, 255, 255, 0.06));
+}
+
+.qaap-plugins-button:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.qaap-plugins-primary {
+    background: var(--theia-button-background, #0e639c);
+    color: var(--theia-button-foreground, #ffffff);
+    border-color: transparent;
+}
+
+.qaap-plugins-primary:hover:not(:disabled) {
+    background: var(--theia-button-hoverBackground, #1177bb);
+}
+
+.qaap-plugins-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--theia-foreground, #cccccc);
+    cursor: pointer;
+}
+
+.qaap-plugins-icon-button:hover:not(:disabled) {
+    background: var(--theia-toolbar-hoverBackground, rgba(255, 255, 255, 0.08));
+}
+
+.qaap-plugins-icon-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.qaap-plugins-spinning .codicon {
+    animation: qaap-plugins-spin 1s linear infinite;
+}
+
+.qaap-plugins-spinner {
+    margin-left: var(--q-space-3, 6px);
+}
+
+@keyframes qaap-plugins-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.qaap-plugins-add-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--q-space-4, 8px);
+    align-items: center;
+    padding: 0 var(--q-space-10, 20px) var(--q-space-6, 12px);
+}
+
+.qaap-plugins-add-source {
+    flex: 2 1 240px;
+}
+
+.qaap-plugins-add-ref {
+    flex: 1 1 160px;
+}
+
+.qaap-plugins-add-source,
+.qaap-plugins-add-ref,
+.qaap-plugins-search-input {
+    min-width: 0;
+    padding: var(--q-space-3, 6px) var(--q-space-5, 10px);
+    border-radius: 8px;
+    border: 1px solid var(--theia-input-border, #454545);
+    background: var(--theia-input-background, #313131);
+    color: var(--theia-input-foreground, #cccccc);
+    font: inherit;
+}
+
+.qaap-plugins-add-error {
+    flex: 1 1 100%;
+    color: var(--theia-errorForeground, #f48771);
+}
+
+.qaap-plugins-add-error[hidden] {
+    display: none;
+}
+
+.qaap-plugins-tabs {
+    display: flex;
+    gap: var(--q-space-3, 6px);
+    padding: 0 var(--q-space-10, 20px);
+}
+
+.qaap-plugins-tab {
+    padding: var(--q-space-3, 6px) var(--q-space-7, 14px);
+    border-radius: 999px;
+    border: 1px solid var(--theia-widget-border, #454545);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.qaap-plugins-tab-selected {
+    background: var(--theia-list-activeSelectionBackground, #094771);
+    color: var(--theia-list-activeSelectionForeground, #ffffff);
+    border-color: transparent;
+}
+
+.qaap-plugins-search {
+    padding: var(--q-space-6, 12px) var(--q-space-10, 20px);
+}
+
+.qaap-plugins-search-input {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.qaap-plugins-search-input[hidden],
+.qaap-plugins-tabs[hidden] {
+    display: none;
+}
+
+/* The scrolling list: the only scroll container of the dialog. */
+.qaap-plugins-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding: 0 var(--q-space-10, 20px) var(--q-space-10, 20px);
+}
+
+.qaap-plugins-section {
+    margin-top: var(--q-space-10, 20px);
+}
+
+.qaap-plugins-section-title {
+    margin: 0 0 var(--q-space-4, 8px);
+    font-size: var(--q-text-strong, 15px);
+    font-weight: 600;
+}
+
+.qaap-plugins-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--q-space-4, 8px);
+}
+
+.qaap-plugins-row {
+    display: flex;
+    align-items: center;
+    gap: var(--q-space-6, 12px);
+    min-width: 0;
+    padding: var(--q-space-6, 12px);
+    border-radius: 12px;
+    border: 1px solid var(--theia-widget-border, #3c3c3c);
+    background: var(--theia-sideBar-background, #252526);
+    cursor: pointer;
+}
+
+.qaap-plugins-row:hover {
+    background: var(--theia-list-hoverBackground, rgba(255, 255, 255, 0.05));
+}
+
+.qaap-plugins-row-skeleton {
+    height: 64px;
+    cursor: default;
+}
+
+.qaap-plugins-row-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.qaap-plugins-row-name {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.qaap-plugins-row-description {
+    color: var(--theia-descriptionForeground, #9d9d9d);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.qaap-plugins-row-action {
+    display: flex;
+    align-items: center;
+    gap: var(--q-space-3, 6px);
+    flex: 0 0 auto;
+}
+
+.qaap-plugins-icon {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    object-fit: cover;
+}
+
+.qaap-plugins-monogram {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--theia-button-background, #0e639c);
+    color: var(--theia-button-foreground, #ffffff);
+    font-weight: 600;
+}
+
+.qaap-plugins-toggle {
+    position: relative;
+    width: 34px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: var(--theia-input-background, #505050);
+    cursor: pointer;
+}
+
+.qaap-plugins-toggle::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--theia-foreground, #cccccc);
+    transition: transform 0.15s ease;
+}
+
+.qaap-plugins-toggle-on {
+    background: var(--theia-button-background, #0e639c);
+}
+
+.qaap-plugins-toggle-on::after {
+    transform: translateX(14px);
+}
+
+.qaap-plugins-toggle:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.qaap-plugins-kebab {
+    position: relative;
+}
+
+.qaap-plugins-kebab-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 3;
+    min-width: 160px;
+    padding: var(--q-space-3, 6px);
+    border-radius: 10px;
+    border: 1px solid var(--theia-widget-border, #454545);
+    background: var(--theia-menu-background, #252526);
+}
+
+.qaap-plugins-kebab-menu[hidden] {
+    display: none;
+}
+
+.qaap-plugins-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--q-space-4, 8px);
+    margin-top: var(--q-space-10, 20px);
+    padding: var(--q-space-10, 20px);
+    border-radius: 14px;
+    border: 1px dashed var(--theia-widget-border, #454545);
+    color: var(--theia-descriptionForeground, #9d9d9d);
+}
+
+.qaap-plugins-empty h3 {
+    margin: 0;
+    color: var(--theia-foreground, #cccccc);
+    font-size: var(--q-text-strong, 15px);
+}
+
+.qaap-plugins-empty p {
+    margin: 0;
+}
+
+.qaap-plugins-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--q-space-4, 8px);
+    margin-top: var(--q-space-10, 20px);
+}
+
+.qaap-plugins-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--q-space-3, 6px);
+    padding: var(--q-space-2, 4px) var(--q-space-4, 8px) var(--q-space-2, 4px) var(--q-space-6, 12px);
+    border-radius: 999px;
+    border: 1px solid var(--theia-widget-border, #454545);
+}
+
+.qaap-plugins-chip-error {
+    color: var(--theia-errorForeground, #f48771);
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.qaap-plugins-show-more {
+    margin-top: var(--q-space-4, 8px);
+}
+
+.qaap-plugins-manage {
+    margin-top: var(--q-space-10, 20px);
+}
+
+.qaap-plugins-details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-6, 12px);
+    margin-top: var(--q-space-10, 20px);
+}
+
+.qaap-plugins-back {
+    align-self: flex-start;
+}
+
+.qaap-plugins-details-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--q-space-6, 12px);
+}
+
+.qaap-plugins-details-heading h3 {
+    margin: 0;
+    font-size: var(--q-text-lg, 18px);
+}
+
+.qaap-plugins-details-meta {
+    color: var(--theia-descriptionForeground, #9d9d9d);
+}
+
+.qaap-plugins-facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: var(--q-space-3, 6px) var(--q-space-8, 16px);
+    margin: 0;
+}
+
+.qaap-plugins-facts dt {
+    color: var(--theia-descriptionForeground, #9d9d9d);
+}
+
+.qaap-plugins-facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.qaap-plugins-components h4,
+.qaap-plugins-unsupported h4 {
+    margin: 0 0 var(--q-space-2, 4px);
+    font-size: var(--q-text-body, 14px);
+}
+
+.qaap-plugins-components ul,
+.qaap-plugins-unsupported ul {
+    margin: 0;
+    padding-left: var(--q-space-8, 16px);
+}
+
+.qaap-plugins-unsupported {
+    padding: var(--q-space-6, 12px);
+    border-radius: 12px;
+    border: 1px dashed var(--theia-widget-border, #454545);
+}
+
+.qaap-plugins-unsupported p {
+    margin: 0 0 var(--q-space-3, 6px);
+    color: var(--theia-descriptionForeground, #9d9d9d);
+}
+
+.qaap-plugins-details-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--q-space-4, 8px);
+}
+
+@media (max-width: 767px) {
+    .qaap-plugins-overlay {
+        padding: 0;
+    }
+
+    .qaap-plugins-dialog {
+        width: 100vw;
+        height: 100vh;
+        border-radius: 0;
+        border: 0;
+    }
+
+    .qaap-plugins-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .qaap-plugins-header {
+        padding: var(--q-space-6, 12px) var(--q-space-8, 16px);
+    }
+
+    .qaap-plugins-tabs,
+    .qaap-plugins-search,
+    .qaap-plugins-body {
+        padding-left: var(--q-space-8, 16px);
+        padding-right: var(--q-space-8, 16px);
+    }
+}

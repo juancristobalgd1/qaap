@@ -53,6 +53,10 @@ export interface QaapWorkHubAuxPanelHost {
     resolvePullRequestWatchAction?(pr: QaapGithubPullRequestSummary): QaapWorkHubAuxPullRequestWatchAction | undefined;
     /** The side chat's Work Hub hooks. Without them the "Side chat" view has no parent and stays disabled. */
     readonly sideChat?: QaapWorkHubAuxSideChatHost;
+    /** `true` while the plugin marketplace is available; the launcher shows its "Plugins" tile only then. */
+    pluginsEnabled?(): boolean;
+    /** Opens the plugin marketplace dialog. */
+    openPlugins?(): void;
 }
 
 /** Marks the chat-header buttons that open and close the panel. */
@@ -775,11 +779,42 @@ export class QaapWorkHubAuxPanel {
             row.append(icon, text);
             list.append(row);
         }
+        if (this.host.pluginsEnabled?.()) {
+            list.append(this.createPluginsLauncherRow());
+        }
         const children: HTMLElement[] = [title, list];
         if (!surfacesEnabled) {
             children.push(this.createHint());
         }
         this.launcher.replaceChildren(...children);
+    }
+
+    /** The "Plugins" tile: opens the marketplace dialog instead of a view of the panel. */
+    protected createPluginsLauncherRow(): HTMLElement {
+        const label = nls.localize('qaap/workHubAuxPanel/pluginsName', 'Plugins');
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'qaap-work-hub-aux-panel-launcher-item';
+        row.dataset.kind = 'plugins';
+        row.setAttribute('aria-label', `${nls.localizeByDefault('Open')} ${label}`);
+        row.addEventListener('click', () => this.host.openPlugins?.());
+        const icon = document.createElement('span');
+        icon.className = 'qaap-work-hub-aux-panel-launcher-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        const glyph = document.createElement('span');
+        glyph.className = 'codicon codicon-extensions';
+        icon.append(glyph);
+        const text = document.createElement('div');
+        text.className = 'qaap-work-hub-aux-panel-launcher-text';
+        const name = document.createElement('span');
+        name.className = 'qaap-work-hub-aux-panel-launcher-name';
+        name.textContent = label;
+        const description = document.createElement('span');
+        description.className = 'qaap-work-hub-aux-panel-launcher-description';
+        description.textContent = nls.localize('qaap/workHubAuxPanel/pluginsDescription', 'Browse and manage plugins');
+        text.append(name, description);
+        row.append(icon, text);
+        return row;
     }
 
     protected renderEmptyState(kind: QaapWorkHubAuxPanelSurfaceKind): void {

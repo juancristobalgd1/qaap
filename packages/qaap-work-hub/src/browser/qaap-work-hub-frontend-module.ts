@@ -81,6 +81,7 @@ import {
 import { QaapAgUiFrontendToolService } from '@theia/qaap-shared-core/lib/browser/qaap-ag-ui-frontend-tool-service';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { QaapUserMcpMigrationContribution } from './qaap-user-mcp-migration-contribution';
+import { QaapPluginsMarketplaceEntryContribution } from './qaap-plugins-marketplace-entry-contribution';
 import { CommandContribution } from '@theia/core/lib/common/command';
 import { KeybindingContext, KeybindingContribution, KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import { QuickCommandService } from '@theia/core/lib/browser/quick-input/quick-command-service';
@@ -297,6 +298,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // One-time import of the old `ai-features.mcp.mcpServers` entries into the user MCP gateway's registry.
     bind(QaapUserMcpMigrationContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapUserMcpMigrationContribution);
+    // The plugin marketplace entry the composer and the views launcher check (enabled only with the plugin API).
+    bind(QaapPluginsMarketplaceEntryContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapPluginsMarketplaceEntryContribution);
     bind(QaapAgentCliUpdateTracker).toSelf().inSingletonScope();
     bind(QaapAgentCliUpdateStatusChip).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapAgentCliUpdateStatusChip);

@@ -53,6 +53,7 @@ import {
     executeStickyComposerSlashAction,
     openComposerMcpConfigurationSheet,
 } from '../common/qaap-sticky-composer-slash-actions';
+import { getQaapPluginsMarketplaceEntry } from '../common/qaap-plugins-marketplace-entry';
 import type { StickyComposerSlashActionId } from '../common/qaap-sticky-composer-slash-menu';
 import {
     installMcpMarketplacePlugin,
@@ -208,6 +209,10 @@ export class MobileProjectsStickyComposerRenderUi {
     }
 
     handleStickyComposerSlashAction(actionId: StickyComposerSlashActionId, prompt: string): Promise<void> {
+        if (actionId === 'open-plugins') {
+            getQaapPluginsMarketplaceEntry()?.open('browse');
+            return Promise.resolve();
+        }
         return executeStickyComposerSlashAction(actionId, prompt, {
             forkConversation: async () => {
                 const project = this.host.transcriptOpenProject

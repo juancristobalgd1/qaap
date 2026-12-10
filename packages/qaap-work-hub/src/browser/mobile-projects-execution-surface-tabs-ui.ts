@@ -41,6 +41,7 @@ import { openAgentLoginDialogInBackground } from './qaap-agent-login-background'
 import { fetchAgentModelsForAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import type { QaapLiveFeedFrame } from '@theia/qaap-shared-core/lib/common/qaap-live-feed-cursor';
 import type { QaapWorkHubAuxSideChatHost, QaapWorkHubSideChatComposerSelection, QaapWorkHubSideChatModelOption, QaapWorkHubSideChatParent } from './qaap-work-hub-aux-side-chat-view';
+import { getQaapPluginsMarketplaceEntry, isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 import type { QaapWorkHubAuxPanelSurfaceKind } from './qaap-work-hub-aux-panel-model';
 import { resolveQaapWorkHubPullRequestTarget, type QaapWorkHubPullRequestRef, type QaapWorkHubPullRequestTarget } from './qaap-work-hub-aux-pull-request-model';
 
@@ -462,6 +463,8 @@ export class MobileProjectsExecutionSurfaceTabsUi {
                 openExternal: url => resolveWorkHubAuxPanelOwner()?.openWorkHubAuxPanelExternal(url),
                 resolvePullRequestWatchAction: pr => resolveWorkHubAuxPanelOwner()?.resolveWorkHubAuxPanelPullRequestWatchAction(pr),
                 sideChat: workHubAuxSideChatHost,
+                pluginsEnabled: () => isQaapPluginsMarketplaceEnabled(),
+                openPlugins: () => getQaapPluginsMarketplaceEntry()?.open('browse'),
             });
         }
         return workHubAuxPanel;

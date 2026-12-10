@@ -22,6 +22,7 @@
   },
   "theiaExtensions": [
     {
+      "frontend": "lib/browser/qaap-plugins-frontend-module",
       "backend": "lib/node/qaap-plugin-backend-module"
     }
   ],

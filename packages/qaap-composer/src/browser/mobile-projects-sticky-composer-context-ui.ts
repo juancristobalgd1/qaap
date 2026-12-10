@@ -13,6 +13,7 @@ import {
     type StickyComposerTokenOption,
 } from '../common/qaap-sticky-composer-mention';
 import { buildStickyComposerSlashSections, type StickyComposerSlashSection } from '../common/qaap-sticky-composer-slash-menu';
+import { isQaapPluginsMarketplaceEnabled } from '../common/qaap-plugins-marketplace-entry';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { applyComposerContextEntryPreview, resolveStickyComposerContextEntry, type StickyComposerContextChipView } from './qaap-sticky-composer-context-ui';
@@ -328,6 +329,7 @@ export class MobileProjectsStickyComposerContextUi {
             skills: this.host.getComposerSkills?.() ?? [],
             canFork,
             canManagePlugins: !!this.host.openAiConfigurationSheet,
+            pluginsMarketplace: isQaapPluginsMarketplaceEnabled(),
         });
     }
     protected insertComposerSkillInDraft(

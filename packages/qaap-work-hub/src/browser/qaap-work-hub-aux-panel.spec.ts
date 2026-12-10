@@ -79,6 +79,9 @@ describe('qaap-work-hub-aux-panel', () => {
         /** The side chat's Work Hub hooks; a parent is open when set. */
         sideChat?: QaapWorkHubAuxSideChatHost;
         sideChatView?: QaapWorkHubAuxSideChatView;
+        /** Whether the plugin marketplace is available (the launcher shows its "Plugins" tile). */
+        pluginsEnabled?: boolean;
+        openPlugins?: () => void;
     } = {}): {
         panel: QaapWorkHubAuxPanel;
         shown: QaapWorkHubAuxPanelSurfaceKind[];
@@ -91,6 +94,8 @@ describe('qaap-work-hub-aux-panel', () => {
             canShowSurfaces: () => options.canShow ?? true,
             resolvePullRequestTarget: () => options.pullRequest,
             openExternal: () => undefined,
+            pluginsEnabled: () => options.pluginsEnabled === true,
+            openPlugins: () => options.openPlugins?.(),
             showSurface: kind => {
                 shown.push(kind);
                 docked = document.createElement('section');
@@ -154,6 +159,22 @@ describe('qaap-work-hub-aux-panel', () => {
         panel.toggle();
         expect(panel.isOpen).to.equal(false);
         expect(panel.dockSurface('preview', document.createElement('section'))).to.equal(false);
+    });
+
+    it('shows the Plugins tile only while the marketplace is enabled, and opens the marketplace from it', () => {
+        const opened: string[] = [];
+        const { panel } = createHarness({ pluginsEnabled: false, openPlugins: () => opened.push('plugins') });
+        panel.toggle();
+        expect(panel.element.querySelector('[data-kind="plugins"]')).to.be.null;
+
+        const enabled = createHarness({ pluginsEnabled: true, openPlugins: () => opened.push('plugins') });
+        enabled.panel.toggle();
+        const tile = enabled.panel.element.querySelector<HTMLButtonElement>('button.qaap-work-hub-aux-panel-launcher-item[data-kind="plugins"]')!;
+        expect(tile.querySelector('.qaap-work-hub-aux-panel-launcher-name')?.textContent).to.equal('Plugins');
+        expect(tile.querySelector('.qaap-work-hub-aux-panel-launcher-description')?.textContent).to.equal('Browse and manage plugins');
+        tile.click();
+        expect(opened).to.deep.equal(['plugins']);
+        expect(enabled.shown).to.be.empty;
     });
 
     it('opens a view from the launcher and docks its surface in the panel', () => {

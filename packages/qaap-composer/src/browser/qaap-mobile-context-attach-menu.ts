@@ -41,6 +41,7 @@ import { resolveComposerProjectFileAttachment } from '../common/qaap-mobile-comp
 import { QAAP_EDITOR_CONTEXT_VARIABLE_NAME } from '../common/qaap-composer-editor-context-bridge-core';
 import { wireStickyComposerPopoverPosition } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import { getComposerImprovePromptAction } from './qaap-composer-improve-prompt-action';
+import { getQaapPluginsMarketplaceEntry, isQaapPluginsMarketplaceEnabled } from '../common/qaap-plugins-marketplace-entry';
 
 const QUERY_CONTEXT = { type: 'context-variable-picker' };
 
@@ -336,6 +337,18 @@ function showContextAttachMenu(
                     ),
                     submenu: true,
                     onSelect: () => renderSkillsView(),
+                }));
+            }
+
+            if (isQaapPluginsMarketplaceEnabled()) {
+                menuBody.append(createAttachMenuItem({
+                    iconClasses: 'codicon codicon-extensions',
+                    label: nls.localize('qaap/mobileProjects/stickyComposerAttachPlugins', 'Plugins'),
+                    hint: nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsHint', 'Browse and manage plugins'),
+                    onSelect: () => {
+                        finish(undefined);
+                        getQaapPluginsMarketplaceEntry()?.open('browse');
+                    },
                 }));
             }
 
