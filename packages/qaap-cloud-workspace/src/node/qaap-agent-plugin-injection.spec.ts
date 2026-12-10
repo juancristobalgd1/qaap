@@ -85,6 +85,26 @@ describe('QaapAgentPluginInjection', () => {
         removeQaapStagedPluginTree(root);
     });
 
+    /** A plugin whose skills and commands sit where its manifest declares them, with no default `skills/` or `commands/`. */
+    function makeCustomPathPlugin(name: string, skillDirs: Array<{ path: string; name: string }>, commandFiles: Array<{ path: string; name: string }>): QaapEnabledPlugin {
+        const pluginPath = path.join(root, 'cache', name);
+        for (const skill of skillDirs) {
+            write(path.join(pluginPath, skill.path, 'SKILL.md'), `---\nname: ${skill.name}\ndescription: Skill ${skill.name}\n---\n# ${skill.name}\n`);
+        }
+        for (const command of commandFiles) {
+            write(path.join(pluginPath, command.path), `# ${command.name}`);
+        }
+        return {
+            id: `${name}@mkt`,
+            name,
+            marketplace: 'mkt',
+            version: '1.0.0',
+            path: pluginPath,
+            skills: skillDirs.map(skill => ({ name: skill.name, description: `Skill ${skill.name}`, directory: path.join(pluginPath, skill.path) })),
+            commands: commandFiles.map(command => ({ name: command.name, file: path.join(pluginPath, command.path) })),
+        };
+    }
+
     it('stages only the manifest, skills and commands, read-only, and removes them when the turn ends', async () => {
         const plugin = makePlugin(root, 'demo');
         const turn = await injectionWith([plugin], probeWith('')).prepareTurn({
@@ -254,6 +274,71 @@ describe('QaapAgentPluginInjection', () => {
 
         releaseQaapAgentPluginStages('live');
         expect(fs.existsSync(live!.plugins[0].dir)).to.equal(false);
+    });
+
+    it('stages a skill from a custom skills path given as a string, under its skill name, read-only', async () => {
+        const plugin = makeCustomPathPlugin('custom', [{ path: 'my-skills/greet-dir', name: 'greet' }], []);
+        const turn = await injectionWith([plugin], probeWith('')).prepareTurn({
+            taskId: 'custom-1', ownerLogin: 'alice', harnessId: 'codex', baseDir, quote,
+        });
+        const staged = turn!.plugins[0];
+        expect(fs.readdirSync(path.join(staged.dir, 'skills'))).to.deep.equal(['greet']);
+        expect(fs.readFileSync(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'), 'utf8'))
+            .to.equal(fs.readFileSync(path.join(plugin.path, 'my-skills', 'greet-dir', 'SKILL.md'), 'utf8'));
+        expect(fileMode(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'))).to.equal(0o444);
+        expect(staged.skills[0].file).to.equal(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'));
+        expect(fs.existsSync(path.join(staged.dir, 'commands'))).to.equal(false);
+        expect(turn!.preamble).to.contain(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'));
+        releaseQaapAgentPluginStages('custom-1');
+    });
+
+    it('stages every skill from an array of custom skills paths', async () => {
+        const plugin = makeCustomPathPlugin('multi', [
+            { path: 'alpha/alpha-skill', name: 'alpha-skill' },
+            { path: 'beta/beta-skill', name: 'beta-skill' },
+        ], []);
+        const turn = await injectionWith([plugin], probeWith('')).prepareTurn({
+            taskId: 'custom-2', ownerLogin: 'alice', harnessId: 'codex', baseDir, quote,
+        });
+        const staged = turn!.plugins[0];
+        expect(fs.readdirSync(path.join(staged.dir, 'skills')).sort()).to.deep.equal(['alpha-skill', 'beta-skill']);
+        expect(staged.skills.map(skill => skill.name)).to.deep.equal(['alpha-skill', 'beta-skill']);
+        releaseQaapAgentPluginStages('custom-2');
+    });
+
+    it('stages a command from a custom commands path, and only the commands the plugin lists', async () => {
+        const plugin = makeCustomPathPlugin('cmds', [], [{ path: 'cli-commands/deploy.md', name: 'deploy' }]);
+        write(path.join(plugin.path, 'cli-commands', 'notes.txt'), 'not a command');
+        const turn = await injectionWith([plugin], probeWith('')).prepareTurn({
+            taskId: 'custom-3', ownerLogin: 'alice', harnessId: 'codex', baseDir, quote,
+        });
+        const staged = turn!.plugins[0];
+        expect(fs.readdirSync(path.join(staged.dir, 'commands'))).to.deep.equal(['deploy.md']);
+        expect(fs.readFileSync(path.join(staged.dir, 'commands', 'deploy.md'), 'utf8')).to.equal('# deploy');
+        expect(fileMode(path.join(staged.dir, 'commands', 'deploy.md'))).to.equal(0o444);
+        expect(fileMode(path.join(staged.dir, 'commands'))).to.equal(0o555);
+        expect(staged.commands).to.deep.equal([{ name: 'deploy', file: path.join(staged.dir, 'commands', 'deploy.md') }]);
+        expect(turn!.preamble).to.contain('Command /cmds:deploy');
+        releaseQaapAgentPluginStages('custom-3');
+    });
+
+    it('matches the canonical harness ids for native flags and sends every other harness to the preamble', async () => {
+        const permissive = probeWith('--plugin-dir --skill --prompt-template');
+        const plugin = makePlugin(root, 'demo');
+        const native: Array<[string, string]> = [['claude', '--plugin-dir'], ['copilot', '--plugin-dir'], ['pi', '--skill'], ['PI', '--skill']];
+        for (const [harnessId, flag] of native) {
+            const taskId = `ids-${harnessId}`;
+            const turn = await injectionWith([plugin], permissive).prepareTurn({ taskId, ownerLogin: 'alice', harnessId, bin: binary, baseDir, quote });
+            expect(turn!.argv, harnessId).to.contain(flag);
+            releaseQaapAgentPluginStages(taskId);
+        }
+        for (const harnessId of ['codex', 'opencode', 'cursor', 'gemini', 'grok', 'antigravity', 'pi-agent']) {
+            const taskId = `ids-${harnessId}`;
+            const turn = await injectionWith([plugin], permissive).prepareTurn({ taskId, ownerLogin: 'alice', harnessId, bin: binary, baseDir, quote });
+            expect(turn!.argv, harnessId).to.equal('');
+            expect(turn!.preamble, harnessId).to.contain('Skill greet');
+            releaseQaapAgentPluginStages(taskId);
+        }
     });
 
     it('appends the native flags to the command with a single leading space', () => {

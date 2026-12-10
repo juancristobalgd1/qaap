@@ -47,6 +47,16 @@ export interface QaapPluginMarketplaceRecord {
     readonly error?: string;
 }
 
+/** What an installed plugin keeps of its manifest: the license and description, and the directories its components sit in. */
+export interface QaapInstalledPluginManifest {
+    readonly license?: string;
+    readonly description?: string;
+    /** Skill directories as the manifest declares them (relative to the plugin root); absent on rows stored before this. */
+    readonly skillPaths?: string[];
+    /** Command directories as the manifest declares them (relative to the plugin root); absent on rows stored before this. */
+    readonly commandPaths?: string[];
+}
+
 export interface QaapInstalledPluginRecord {
     readonly owner: string;
     readonly id: string;
@@ -58,7 +68,7 @@ export interface QaapInstalledPluginRecord {
     readonly path: string;
     readonly enabled: boolean;
     readonly installedAt: number;
-    readonly manifest: { license?: string; description?: string };
+    readonly manifest: QaapInstalledPluginManifest;
     readonly components: { skills: string[]; commands: string[] };
     readonly unsupported: string[];
 }
@@ -208,7 +218,7 @@ export class QaapPluginStore {
             path: row.path,
             enabled: row.enabled === 1,
             installedAt: row.installed_at,
-            manifest: JSON.parse(row.manifest_json) as { license?: string; description?: string },
+            manifest: JSON.parse(row.manifest_json) as QaapInstalledPluginManifest,
             components: JSON.parse(row.components_json) as { skills: string[]; commands: string[] },
             unsupported: JSON.parse(row.unsupported_json) as string[],
         };

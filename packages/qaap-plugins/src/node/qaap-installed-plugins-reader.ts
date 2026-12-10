@@ -7,17 +7,19 @@ import { parseSkillFile } from '@theia/ai-core/lib/common/skill';
 import { injectable, inject } from '@theia/core/shared/inversify';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isValidQaapPluginName, normalizeQaapPluginRelativePath } from '../common/qaap-plugin-manifest';
+import { QaapPluginComponents } from './qaap-plugin-components';
 import { QaapPluginStore } from './qaap-plugin-store';
 import { isQaapPluginsEnabled } from './qaap-plugin-storage';
 
-/** A skill of an enabled plugin: its directory is `<plugin path>/skills/<name>`, the file its `SKILL.md`. */
+/** A skill of an enabled plugin: `directory` is the skill's own directory (holding its SKILL.md), wherever the manifest put it. */
 export interface QaapEnabledPluginSkill {
     readonly name: string;
     readonly description: string;
     readonly directory: string;
 }
 
-/** A command of an enabled plugin: a top-level Markdown file in its `commands/` directory. */
+/** A command of an enabled plugin: a Markdown file in one of the command directories its manifest declares. */
 export interface QaapEnabledPluginCommand {
     readonly name: string;
     readonly file: string;
@@ -30,16 +32,17 @@ export interface QaapEnabledPlugin {
     readonly marketplace: string;
     readonly version: string;
     readonly description?: string;
-    /** Root of the installed copy: holds `skills/` and `commands/` only (hooks, MCP and the rest were never copied). */
+    /** Root of the installed copy: holds the declared skill and command directories only (hooks, MCP and the rest were never copied). */
     readonly path: string;
     readonly skills: QaapEnabledPluginSkill[];
     readonly commands: QaapEnabledPluginCommand[];
 }
 
 /**
- * Lists the plugins an owner has enabled, with the skills and commands that are really on disk. Plugins add no
- * MCP server, hook or agent here, so the result is all a harness turn needs. Returns nothing while `QAAP_PLUGINS`
- * is off, and skips (never fails on) a copy that is missing or whose skill has no readable `SKILL.md`.
+ * Lists the plugins an owner has enabled, with the skills and commands that are really on disk, found where the
+ * manifest declares them. Plugins add no MCP server, hook or agent here, so the result is all a harness turn needs.
+ * Returns nothing while `QAAP_PLUGINS` is off, and skips (never fails on) a copy that is missing or whose skill has
+ * no readable `SKILL.md`.
  */
 @injectable()
 export class QaapInstalledPluginsReader {
@@ -56,12 +59,6 @@ export class QaapInstalledPluginsReader {
             if (!record.enabled || !fs.existsSync(record.path)) {
                 continue;
             }
-            const skills = record.components.skills
-                .map(name => this.readSkill(record.path, name))
-                .filter((skill): skill is QaapEnabledPluginSkill => skill !== undefined);
-            const commands = record.components.commands
-                .map(name => ({ name, file: path.join(record.path, 'commands', `${name}.md`) }))
-                .filter(command => fs.existsSync(command.file));
             plugins.push({
                 id: record.id,
                 name: record.name,
@@ -69,19 +66,52 @@ export class QaapInstalledPluginsReader {
                 version: record.version,
                 ...(record.manifest.description ? { description: record.manifest.description } : {}),
                 path: record.path,
-                skills,
-                commands,
+                skills: this.collectSkills(record.path, this.declaredPaths(record.manifest.skillPaths, 'skills')),
+                commands: this.collectCommands(record.path, this.declaredPaths(record.manifest.commandPaths, 'commands')),
             });
         }
         return plugins;
     }
 
-    protected readSkill(pluginPath: string, name: string): QaapEnabledPluginSkill | undefined {
-        const directory = path.join(pluginPath, 'skills', name);
+    /** The directories the installer validated; a row stored before they were kept falls back to the default folder. */
+    protected declaredPaths(stored: string[] | undefined, fallback: string): string[] {
+        const paths = stored ?? [fallback];
+        return paths
+            .map(value => normalizeQaapPluginRelativePath(value))
+            .filter((value): value is string => value !== undefined);
+    }
+
+    protected collectSkills(root: string, skillPaths: readonly string[]): QaapEnabledPluginSkill[] {
+        const skills: QaapEnabledPluginSkill[] = [];
+        for (const skillPath of skillPaths) {
+            for (const directory of QaapPluginComponents.skillDirectories(root, skillPath)) {
+                const skill = this.readSkill(directory);
+                if (skill && !skills.some(existing => existing.name === skill.name)) {
+                    skills.push(skill);
+                }
+            }
+        }
+        return skills;
+    }
+
+    protected collectCommands(root: string, commandPaths: readonly string[]): QaapEnabledPluginCommand[] {
+        const commands: QaapEnabledPluginCommand[] = [];
+        for (const commandPath of commandPaths) {
+            for (const command of QaapPluginComponents.commandFiles(root, commandPath)) {
+                if (!commands.some(existing => existing.name === command.name)) {
+                    commands.push(command);
+                }
+            }
+        }
+        return commands;
+    }
+
+    protected readSkill(directory: string): QaapEnabledPluginSkill | undefined {
         try {
             const parsed = parseSkillFile(fs.readFileSync(path.join(directory, 'SKILL.md'), 'utf8'));
+            const name = parsed.metadata?.name;
             const description = parsed.metadata?.description?.trim();
-            if (!description) {
+            if (!name || !description || !isValidQaapPluginName(name)) {
                 return undefined;
             }
             return { name, description, directory };

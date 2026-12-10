@@ -4,7 +4,13 @@
 // *****************************************************************************
 
 import { injectable, inject, optional } from '@theia/core/shared/inversify';
-import { QaapEnabledPlugin, QaapInstalledPluginsReader } from '@theia/qaap-plugins/lib/node/qaap-installed-plugins-reader';
+import { resolveQaapHarnessBaseId } from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
+import {
+    QaapEnabledPlugin,
+    QaapEnabledPluginCommand,
+    QaapEnabledPluginSkill,
+    QaapInstalledPluginsReader,
+} from '@theia/qaap-plugins/lib/node/qaap-installed-plugins-reader';
 import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -51,7 +57,7 @@ export interface QaapAgentPluginTurn {
 export interface QaapAgentPluginTurnInput {
     readonly taskId: string;
     readonly ownerLogin: string;
-    /** The harness the turn runs (its agent id); native flags are only used for a harness with a detected binary. */
+    /** The harness the turn runs (its agent id, or a harness key that resolves to one); native flags need a detected binary. */
     readonly harnessId?: string;
     /** The detected binary of the harness. Undefined for a custom command: those always get the preamble. */
     readonly bin?: string;
@@ -213,7 +219,7 @@ export class QaapAgentPluginInjection {
         return { plugins: staged, argv: native.argv, preamble };
     }
 
-    /** Copies each plugin's `skills/` and `commands/` (read-only) below a fresh directory of the turn, and tracks it for release. */
+    /** Copies each enabled skill directory and command file (read-only, under the names they are staged by) below a fresh directory of the turn, and tracks it for release. */
     protected stage(taskId: string, plugins: readonly QaapEnabledPlugin[], baseDir: string | undefined): QaapStagedPlugin[] {
         const root = path.join(baseDir ?? os.tmpdir(), `${QAAP_AGENT_PLUGIN_STAGE_PREFIX}${randomBytes(16).toString('hex')}`);
         fs.mkdirSync(root, { mode: 0o700 });
@@ -232,16 +238,16 @@ export class QaapAgentPluginInjection {
             fs.writeFileSync(manifestFile, JSON.stringify({ name: plugin.name, version: plugin.version, description: plugin.description ?? '' }), 'utf8');
             fs.chmodSync(manifestFile, 0o444);
             fs.chmodSync(manifestDir, 0o555);
-            const skillsDir = copyReadOnlyDirectory(path.join(plugin.path, 'skills'), path.join(dir, 'skills'));
-            const commandsDir = copyReadOnlyDirectory(path.join(plugin.path, 'commands'), path.join(dir, 'commands'));
+            const skills = stageSkills(plugin.skills, path.join(dir, 'skills'));
+            const commands = stageCommands(plugin.commands, path.join(dir, 'commands'));
             fs.chmodSync(dir, 0o555);
             staged.push({
                 name: plugin.name,
                 dir,
-                ...(skillsDir ? { skillsDir } : {}),
-                ...(commandsDir ? { commandsDir } : {}),
-                skills: plugin.skills.map(skill => ({ name: skill.name, description: skill.description, file: path.join(dir, 'skills', skill.name, 'SKILL.md') })),
-                commands: plugin.commands.map(command => ({ name: command.name, file: path.join(dir, 'commands', `${command.name}.md`) })),
+                ...(skills.skillsDir ? { skillsDir: skills.skillsDir } : {}),
+                ...(commands.commandsDir ? { commandsDir: commands.commandsDir } : {}),
+                skills: skills.skills,
+                commands: commands.commands,
             });
         }
         fs.chmodSync(root, 0o555);
@@ -254,14 +260,15 @@ export class QaapAgentPluginInjection {
             return none;
         }
         const { quote } = input;
-        if (input.harnessId === 'claude' || input.harnessId === 'copilot') {
-            const flag = input.harnessId === 'claude' ? QaapAgentPluginFlags.CLAUDE_PLUGIN_DIR : QaapAgentPluginFlags.COPILOT_PLUGIN_DIR;
+        const harness = resolveQaapHarnessBaseId(input.harnessId);
+        if (harness === 'claude' || harness === 'copilot') {
+            const flag = harness === 'claude' ? QaapAgentPluginFlags.CLAUDE_PLUGIN_DIR : QaapAgentPluginFlags.COPILOT_PLUGIN_DIR;
             if (!await this.probe.supports(input.bin, flag)) {
                 return none;
             }
             return { argv: staged.map(plugin => ` ${flag} ${quote(plugin.dir)}`).join(''), skills: true, commands: true };
         }
-        if (input.harnessId === 'pi') {
+        if (harness === 'pi') {
             const skills = await this.probe.supports(input.bin, QaapAgentPluginFlags.PI_SKILL);
             const commands = await this.probe.supports(input.bin, QaapAgentPluginFlags.PI_PROMPT_TEMPLATE);
             const argv = [
@@ -297,6 +304,58 @@ function copyTree(source: string, target: string): void {
         }
     }
     fs.chmodSync(target, 0o555);
+}
+
+/**
+ * Copies each skill directory read-only as `skills/<name>/`. A name already staged, or a directory that cannot be
+ * copied (absent, or a link), is left out, so the staged list is exactly what is on disk.
+ */
+function stageSkills(skills: readonly QaapEnabledPluginSkill[], skillsDir: string): { skillsDir?: string; skills: QaapStagedPluginSkill[] } {
+    const staged: QaapStagedPluginSkill[] = [];
+    for (const skill of skills) {
+        if (staged.some(existing => existing.name === skill.name)) {
+            continue;
+        }
+        fs.mkdirSync(skillsDir, { recursive: true, mode: 0o755 });
+        const target = path.join(skillsDir, skill.name);
+        if (copyReadOnlyDirectory(skill.directory, target) === undefined) {
+            continue;
+        }
+        staged.push({ name: skill.name, description: skill.description, file: path.join(target, 'SKILL.md') });
+    }
+    if (staged.length === 0) {
+        return { skills: staged };
+    }
+    fs.chmodSync(skillsDir, 0o555);
+    return { skillsDir, skills: staged };
+}
+
+/** Copies each command file read-only as `commands/<name>.md`; only regular files are copied, never a link's target. */
+function stageCommands(commands: readonly QaapEnabledPluginCommand[], commandsDir: string): { commandsDir?: string; commands: QaapStagedPluginCommand[] } {
+    const staged: QaapStagedPluginCommand[] = [];
+    for (const command of commands) {
+        if (staged.some(existing => existing.name === command.name) || !isRegularFile(command.file)) {
+            continue;
+        }
+        fs.mkdirSync(commandsDir, { recursive: true, mode: 0o755 });
+        const target = path.join(commandsDir, `${command.name}.md`);
+        fs.copyFileSync(command.file, target);
+        fs.chmodSync(target, 0o444);
+        staged.push({ name: command.name, file: target });
+    }
+    if (staged.length === 0) {
+        return { commands: staged };
+    }
+    fs.chmodSync(commandsDir, 0o555);
+    return { commandsDir, commands: staged };
+}
+
+function isRegularFile(target: string): boolean {
+    try {
+        return fs.lstatSync(target).isFile();
+    } catch {
+        return false;
+    }
 }
 
 /** Appends a turn's native flags to a harness command. Returns the command unchanged when there are none. */

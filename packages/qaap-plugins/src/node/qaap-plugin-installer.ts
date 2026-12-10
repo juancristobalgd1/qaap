@@ -18,6 +18,7 @@ import {
 } from '../common/qaap-plugin-manifest';
 import { QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
+import { QaapPluginComponents } from './qaap-plugin-components';
 import { QAAP_PLUGIN_MAX_DOWNLOAD_BYTES, QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
 import { QaapInstalledPluginRecord, QaapPluginCatalogRecord, QaapPluginMarketplaceRecord, QaapPluginStore } from './qaap-plugin-store';
@@ -35,7 +36,6 @@ const MAX_FILES = 2000;
 const MAX_UNPACKED_BYTES = 20 * 1024 * 1024;
 /** Whole-archive bound for entries outside the plugin (they are read but never written). */
 const MAX_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024;
-const COMMAND_NAME_PATTERN = /^[a-z0-9][a-z0-9-_.]{0,63}$/;
 
 /** What {@link QaapPluginInstaller} needs of the owner's state to decide an install. */
 interface InstallTarget {
@@ -170,7 +170,12 @@ export class QaapPluginInstaller {
                 path: destination,
                 enabled: true,
                 installedAt: Date.now(),
-                manifest: { license: manifest.license ?? target.entry.license, description: manifest.description ?? target.entry.description },
+                manifest: {
+                    license: manifest.license ?? target.entry.license,
+                    description: manifest.description ?? target.entry.description,
+                    skillPaths: manifest.skillPaths,
+                    commandPaths: manifest.commandPaths,
+                },
                 components,
                 unsupported: [...new Set([...manifest.unsupportedComponents, ...removed])],
             };
@@ -230,9 +235,9 @@ export class QaapPluginInstaller {
             }
             throw new QaapPluginError('invalid-archive', 'The plugin archive could not be read safely.');
         }
-        const top = fs.readdirSync(scratch).filter(entry => isDirectory(path.join(scratch, entry)));
+        const top = fs.readdirSync(scratch).filter(entry => QaapPluginComponents.isDirectory(path.join(scratch, entry)));
         const root = top.length === 1 ? path.join(scratch, top[0], ...prefix) : undefined;
-        if (!root || !isDirectory(root)) {
+        if (!root || !QaapPluginComponents.isDirectory(root)) {
             throw new QaapPluginError('invalid-manifest', 'The plugin directory does not exist in the repository at this commit.');
         }
         return root;
@@ -267,7 +272,7 @@ export class QaapPluginInstaller {
     protected collectComponents(root: string, manifest: QaapParsedPluginManifest): { skills: string[]; commands: string[] } {
         const skills: string[] = [];
         for (const skillPath of manifest.skillPaths) {
-            for (const directory of this.skillDirectories(root, skillPath)) {
+            for (const directory of QaapPluginComponents.skillDirectories(root, skillPath)) {
                 const name = this.readSkillName(directory);
                 if (name !== undefined && !skills.includes(name)) {
                     skills.push(name);
@@ -276,32 +281,9 @@ export class QaapPluginInstaller {
         }
         const commands: string[] = [];
         for (const commandPath of manifest.commandPaths) {
-            const directory = path.join(root, commandPath);
-            if (!isDirectory(directory)) {
-                continue;
-            }
-            for (const file of fs.readdirSync(directory)) {
-                const name = file.endsWith('.md') ? file.slice(0, -3) : undefined;
-                if (name !== undefined && COMMAND_NAME_PATTERN.test(name) && fs.statSync(path.join(directory, file)).isFile()) {
-                    commands.push(name);
-                }
-            }
+            commands.push(...QaapPluginComponents.commandFiles(root, commandPath).map(command => command.name));
         }
         return { skills, commands: [...new Set(commands)] };
-    }
-
-    /** A skill is the directory itself when it holds SKILL.md, otherwise each immediate subdirectory that does. */
-    protected skillDirectories(root: string, skillPath: string): string[] {
-        const directory = path.join(root, skillPath);
-        if (!isDirectory(directory)) {
-            return [];
-        }
-        if (fs.existsSync(path.join(directory, 'SKILL.md'))) {
-            return [directory];
-        }
-        return fs.readdirSync(directory)
-            .map(entry => path.join(directory, entry))
-            .filter(entry => isDirectory(entry) && fs.existsSync(path.join(entry, 'SKILL.md')));
     }
 
     /** The skill's name when its SKILL.md is valid for its directory; otherwise the install fails with the reason. */
@@ -384,12 +366,4 @@ export function parsePluginId(id: string): { name: string; marketplace: string }
 
 function startsWithSegments(segments: string[], prefix: string[]): boolean {
     return prefix.every((segment, index) => segments[index] === segment);
-}
-
-function isDirectory(target: string): boolean {
-    try {
-        return fs.statSync(target).isDirectory();
-    } catch {
-        return false;
-    }
 }

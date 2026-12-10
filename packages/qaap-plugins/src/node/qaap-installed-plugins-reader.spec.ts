@@ -22,9 +22,12 @@ import {
 
 const SHA_1 = '1111111111111111111111111111111111111111';
 
-async function marketplaceRepository(extra: TarFixtureEntry[] = []): Promise<{ sha: string; files: Record<string, string>; archive: Buffer }> {
+async function marketplaceRepository(
+    extra: TarFixtureEntry[] = [],
+    overrides: Record<string, string> = {},
+): Promise<{ sha: string; files: Record<string, string>; archive: Buffer }> {
     const top = `o-mkt-${SHA_1.slice(0, 7)}/`;
-    const files: Record<string, string> = {
+    const defaults: Record<string, string> = {
         '.claude-plugin/marketplace.json': JSON.stringify({
             name: 'mkt',
             owner: { name: 'Owner' },
@@ -35,6 +38,7 @@ async function marketplaceRepository(extra: TarFixtureEntry[] = []): Promise<{ s
         'plugins/demo/skills/greet/SKILL.md': skillFile('greet', 'Greets people'),
         'plugins/demo/commands/hello.md': '# hello',
     };
+    const files: Record<string, string> = { ...defaults, ...overrides };
     const entries: TarFixtureEntry[] = [
         ...Object.entries(files).map(([name, content]) => ({ name: top + name, content })),
         ...extra.map(entry => ({ ...entry, name: top + entry.name })),
@@ -89,6 +93,47 @@ describe('QaapInstalledPluginsReader', () => {
         await catalog.addMarketplace(owner, 'o/mkt', undefined);
         await installer.install(owner, 'demo@mkt');
     }
+
+    /** Installs the demo plugin with some of its files replaced, e.g. a manifest that declares other directories. */
+    async function installWithFiles(overrides: Record<string, string>): Promise<void> {
+        github.repositories.set('o/mkt', await marketplaceRepository([], overrides));
+        await catalog.addMarketplace('alice', 'o/mkt', undefined);
+        await installer.install('alice', 'demo@mkt');
+    }
+
+    it('lists the skills of a custom skills path given as a string', async () => {
+        await installWithFiles({
+            'plugins/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0', skills: './my-skills' }),
+            'plugins/demo/my-skills/greet/SKILL.md': skillFile('greet', 'Greets people from my-skills'),
+        });
+        const [plugin] = reader.listEnabled('alice');
+        expect(plugin.skills).to.deep.equal([{
+            name: 'greet',
+            description: 'Greets people from my-skills',
+            directory: path.join(plugin.path, 'my-skills', 'greet'),
+        }]);
+    });
+
+    it('lists the skills of every path in an array of custom skills paths, in declaration order', async () => {
+        await installWithFiles({
+            'plugins/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0', skills: ['./alpha', './beta'] }),
+            'plugins/demo/alpha/alpha-skill/SKILL.md': skillFile('alpha-skill', 'Alpha'),
+            'plugins/demo/beta/beta-skill/SKILL.md': skillFile('beta-skill', 'Beta'),
+        });
+        const [plugin] = reader.listEnabled('alice');
+        expect(plugin.skills.map(skill => skill.name)).to.deep.equal(['alpha-skill', 'beta-skill']);
+        expect(plugin.skills[1].directory).to.equal(path.join(plugin.path, 'beta', 'beta-skill'));
+    });
+
+    it('lists the commands of a custom commands path and not the default folder', async () => {
+        await installWithFiles({
+            'plugins/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0', commands: './cli-commands' }),
+            'plugins/demo/cli-commands/deploy.md': '# deploy',
+        });
+        const [plugin] = reader.listEnabled('alice');
+        expect(plugin.commands).to.deep.equal([{ name: 'deploy', file: path.join(plugin.path, 'cli-commands', 'deploy.md') }]);
+        expect(fs.existsSync(plugin.commands[0].file)).to.equal(true);
+    });
 
     it('lists an enabled plugin with its skill descriptions and commands', async () => {
         await installDemo('alice');
