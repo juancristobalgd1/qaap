@@ -6,6 +6,7 @@ import { type QaapAgentConversationDTO, type QaapAgentMessageSegmentDTO } from '
 import { extractTranscriptDiffCard } from '../common/qaap-agent-transcript-segments';
 import { formatTranscriptStreamElapsed, formatTranscriptStreamOutputTokens, isAwaitingFirstTranscriptAgentOutput, resolveLastUserPromptChars, resolveTranscriptTraceDisplayPhase, resolveTranscriptTurnElapsedMs, resolveTranscriptTurnStartMs, resolveTranscriptTurnStreamChars, shouldShowTranscriptStreamingActivity, shouldTranscriptStreamLabelShimmer } from '../common/qaap-transcript-stream-status';
 import { resolveTranscriptStreamingAgentSegments } from '../common/qaap-transcript-semantic-progress';
+import { isTranscriptSendPostPending } from './mobile-projects-transcript-send-post-pending';
 import { turnElapsedAnchor } from '@theia/qaap-shared-core/lib/common/qaap-turn-elapsed-anchor';
 import {
     resolveTranscriptEffectiveStatus,
@@ -325,6 +326,7 @@ export function resolveTranscriptStreamingActivityExtracted(ctx: MobileProjectsT
             segments,
             verifying: conv.turnPhase?.kind === 'verifying',
             awaitingUserDecision: isTurnUserDecisionPending(),
+            postPending: isTranscriptSendPostPending(conv.id),
         }).slowFirstOutput;
         return resolveTranscriptStreamingActivityFromSegments(segments, {
             stalled: options?.stalled,

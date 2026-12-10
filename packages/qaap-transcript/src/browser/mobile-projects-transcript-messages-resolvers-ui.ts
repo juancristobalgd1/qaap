@@ -83,14 +83,11 @@ export class MobileProjectsTranscriptMessagesResolversUi {
             if (this.transcriptToolCallDidNotChangeFile(segment)) {
                 continue;
             }
-            const path = this.extractTranscriptToolPath(segment.args);
-            if (!path) {
-                continue;
-            }
-            byPath.set(path, kind === 'created' ? 'created' : byPath.get(path) ?? 'edited');
-            const fullPath = this.extractTranscriptToolRawPath(segment.args);
-            if (fullPath) {
-                fullPaths.set(path, fullPath);
+            for (const file of this.extractTranscriptToolFileChanges(segment.args)) {
+                const path = this.compactTranscriptPath(file.path);
+                const created = kind === 'created' || file.kind === 'add';
+                byPath.set(path, created ? 'created' : byPath.get(path) ?? 'edited');
+                fullPaths.set(path, file.path);
             }
         }
         return [...byPath.entries()].map(([path, kind]) => {
@@ -185,6 +182,37 @@ export class MobileProjectsTranscriptMessagesResolversUi {
             return 'edited';
         }
         return undefined;
+    }
+
+    /**
+     * The files one edit call changed: its single `path` (every harness's Edit / Write), or each entry of `changes`
+     * (a Codex patch that touched several files; `kind` is `add` | `delete` | `update`).
+     */
+    extractTranscriptToolFileChanges(argsJson: string): Array<{ readonly path: string; readonly kind?: string }> {
+        try {
+            const args = JSON.parse(argsJson) as { changes?: unknown };
+            if (Array.isArray(args.changes)) {
+                return args.changes
+                    .filter((change): change is { path: string; kind?: unknown } =>
+                        !!change && typeof change === 'object' && typeof (change as { path?: unknown }).path === 'string'
+                        && !!(change as { path: string }).path.trim())
+                    .map(change => ({ path: change.path, kind: typeof change.kind === 'string' ? change.kind : undefined }));
+            }
+        } catch {
+            // Not JSON: the single-path extraction below handles XML-ish args.
+        }
+        const path = this.extractTranscriptToolRawPath(argsJson);
+        if (!path) {
+            return [];
+        }
+        let kind: string | undefined;
+        try {
+            const parsed = JSON.parse(argsJson) as { kind?: unknown };
+            kind = typeof parsed.kind === 'string' ? parsed.kind : undefined;
+        } catch {
+            kind = undefined;
+        }
+        return [{ path, kind }];
     }
 
     extractTranscriptToolPath(argsJson: string): string | undefined {

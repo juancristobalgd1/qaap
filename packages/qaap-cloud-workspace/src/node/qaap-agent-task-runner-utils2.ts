@@ -8,6 +8,15 @@
 
 import { createHash } from 'crypto';
 import { spawnSync, SpawnSyncReturns } from 'child_process';
+import {
+    TURN_GIT_BRANCH_ARGS,
+    TURN_GIT_FINGERPRINT_DIFF_ARGS,
+    TURN_GIT_FINGERPRINT_HEAD_ARGS,
+    TURN_GIT_FINGERPRINT_UNTRACKED_ARGS,
+    TURN_GIT_LOG_ARGS,
+    TURN_GIT_STATUS_ARGS,
+    TURN_GIT_WORKTREE_STATUS_ARGS,
+} from './qaap-agent-turn-context-prefetch';
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import * as os from 'os';
@@ -219,7 +228,7 @@ export function readGitStatusSnapshot(cwd: string, gitRead: QaapGitReadSync = lo
     if (!fs.existsSync(path.join(cwd, '.git'))) {
         return undefined;
     }
-    const run = (args: string[]): string | undefined => {
+    const run = (args: readonly string[]): string | undefined => {
         try {
             const out = gitRead(cwd, args);
             return out.status === 0 && out.stdout.trim() ? out.stdout.trim() : undefined;
@@ -228,11 +237,11 @@ export function readGitStatusSnapshot(cwd: string, gitRead: QaapGitReadSync = lo
         }
     };
     const sections: string[] = [];
-    const branch = run(['rev-parse', '--abbrev-ref', 'HEAD']);
+    const branch = run(TURN_GIT_BRANCH_ARGS);
     if (branch) {
         sections.push(`Branch: ${branch}`);
     }
-    const status = run(['status', '--porcelain']);
+    const status = run(TURN_GIT_STATUS_ARGS);
     if (status) {
         const lines = status.split('\n');
         const shown = lines.slice(0, 20);
@@ -241,7 +250,7 @@ export function readGitStatusSnapshot(cwd: string, gitRead: QaapGitReadSync = lo
     } else {
         sections.push('Working tree: clean');
     }
-    const log = run(['log', '--oneline', '-5']);
+    const log = run(TURN_GIT_LOG_ARGS);
     if (log) {
         sections.push(`Recent commits:\n${log}`);
     }
@@ -260,7 +269,7 @@ export function captureWorktreeStatus(cwd: string, gitRead: QaapGitReadSync = lo
     if (!fs.existsSync(path.join(cwd, '.git'))) {
         return undefined;
     }
-    const result = gitRead(cwd, ['status', '--porcelain', '--untracked-files=all'], WORKTREE_FINGERPRINT_MAX_BUFFER);
+    const result = gitRead(cwd, TURN_GIT_WORKTREE_STATUS_ARGS, WORKTREE_FINGERPRINT_MAX_BUFFER);
     if (result.status !== 0 || result.error || typeof result.stdout !== 'string') {
         return undefined;
     }
@@ -288,9 +297,9 @@ export function captureWorktreeFingerprint(cwd: string, gitRead: QaapGitReadSync
             ? result.stdout
             : undefined;
     };
-    const head = runGit(['rev-parse', '--verify', 'HEAD']);
-    const diff = runGit(['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--']);
-    const untracked = runGit(['ls-files', '--others', '--exclude-standard', '-z']);
+    const head = runGit(TURN_GIT_FINGERPRINT_HEAD_ARGS);
+    const diff = runGit(TURN_GIT_FINGERPRINT_DIFF_ARGS);
+    const untracked = runGit(TURN_GIT_FINGERPRINT_UNTRACKED_ARGS);
     if (head === undefined || diff === undefined || untracked === undefined) {
         return undefined;
     }

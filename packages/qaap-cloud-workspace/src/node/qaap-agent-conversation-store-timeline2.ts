@@ -13,9 +13,9 @@ import { DEFAULT_QAAP_CONTEXT_WINDOW, totalTokensFromContextUsage } from '@theia
 
 import { areAllSubtasksSettled, buildTeamSynthesisUserMessage, collectSubtasksForLeader, countFailedSubtasks, formatSubtaskMailboxMessage } from '../common/qaap-team-mailbox';
 
-import type { QaapAgentTask, QaapAgentTaskEvent } from '../common/qaap-agent-task';
+import { resolveTaskAgentModel, type QaapAgentTask, type QaapAgentTaskEvent } from '../common/qaap-agent-task';
 
-import { QaapConversationStreamMetricsCollector } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
+import { logQaapTurnTiming, QaapConversationStreamMetricsCollector } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 
 import { preferTraceFirstAgentMessageStorage } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
 
@@ -154,6 +154,15 @@ export function onTaskChangedExtracted(ctx: QaapAgentConversationStoreContext, e
             }
             ctx.taskToConversation.delete(task.id);
             clearConversationTurnPhase(ctx, ref.conversationId);
+            logQaapTurnTiming({
+                conversationId: ref.conversationId,
+                agentId: task.agentId,
+                modelId: resolveTaskAgentModel(task)?.modelId,
+                sentAt: task.createdAt,
+                spawnAt: task.latencyMarks?.spawn_start,
+                firstOutputAt: task.latencyMarks?.first_stdout_chunk,
+                endedAt: task.finishedAt ?? Date.now(),
+            });
             // The graph settle is DEFERRED until the outcome flow finishes: a retriable failure
             // must become the run's `retry:model` edge (which steals the claim below), never a
             // premature terminal report racing the decision.

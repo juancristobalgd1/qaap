@@ -837,6 +837,35 @@ describe('qaap-execution-event-timeline', () => {
             expect(el.querySelector('.theia-mobile-diff-summary-files')).to.equal(null);
         });
 
+        it('is the same card as the files list, with the totals beside the title and a Review link', () => {
+            const reviews: string[] = [];
+            const el = createMobileLineDiffSummaryElement(25, 9, () => { reviews.push('review'); });
+            expect(el.classList.contains('theia-mod-files')).to.equal(true);
+            expect(el.classList.contains('theia-mod-lines')).to.equal(true);
+            // No separate leading icon: the card's header is title, totals, Review.
+            expect(el.querySelector('.theia-mobile-diff-summary-icon')).to.equal(null);
+            const header = el.querySelector('.theia-mobile-diff-summary-header')!;
+            expect(Array.from(header.children).map(child => child.className)).to.deep.equal([
+                'theia-mobile-diff-summary-title',
+                'theia-mobile-diff-summary-header-stats',
+                'theia-mobile-diff-summary-review',
+            ]);
+            expect(header.querySelector('.theia-mobile-diff-summary-header-stats')?.textContent).to.equal('+25−9');
+            header.querySelector<HTMLButtonElement>('.theia-mobile-diff-summary-review')!.click();
+            expect(reviews).to.deep.equal(['review']);
+        });
+
+        it('puts a turn\'s own totals in the files card header instead of a second line', () => {
+            const el = createMobileDiffSummaryElement(2, 0, 2, 0, [{ name: 'a.ts', path: 'a.ts' }, { name: 'b.ts', path: 'b.ts' }],
+                () => undefined, { headerStats: { added: 25, removed: 9 } });
+            expect(el.classList.contains('theia-mod-header-stats')).to.equal(true);
+            expect(el.querySelector('.theia-mobile-diff-summary-title')?.textContent).to.equal('2 Files Changed');
+            expect(el.querySelector('.theia-mobile-diff-summary-header-stats')?.textContent).to.equal('+25−9');
+            expect(el.querySelectorAll('.theia-mobile-diff-summary-file')).to.have.length(2);
+            expect(createMobileDiffSummaryElement(1, 0, 1, 0, [{ name: 'a.ts', path: 'a.ts' }]).querySelector('.theia-mobile-diff-summary-header-stats'))
+                .to.equal(null);
+        });
+
     });
 
     // ─── Process Accordion ───────────────────────────────────────────────────

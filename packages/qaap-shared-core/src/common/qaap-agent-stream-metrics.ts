@@ -230,6 +230,45 @@ export function logQaapStreamMetrics(snapshot: QaapConversationStreamMetricsSnap
     }
 }
 
+/**
+ * Always-on, one-line timing of one agent run, written by the backend when the run settles. Unlike
+ * the opt-in stream metrics above, it needs no flag. It carries ids and durations only, never prompt
+ * or transcript content. Times are epoch milliseconds; a span whose endpoint is missing reads `na`.
+ */
+export interface QaapTurnTimingLogInput {
+    readonly conversationId: string;
+    readonly agentId: string | undefined;
+    readonly modelId: string | undefined;
+    /** When the user's message created the run on the backend. */
+    readonly sentAt: number;
+    /** When the agent CLI process was spawned. */
+    readonly spawnAt: number | undefined;
+    /** When the first byte of CLI output arrived. */
+    readonly firstOutputAt: number | undefined;
+    /** When the run settled. */
+    readonly endedAt: number;
+}
+
+export function formatQaapTurnTimingLog(input: QaapTurnTimingLogInput): string {
+    const span = (from: number | undefined, to: number | undefined): string =>
+        from !== undefined && to !== undefined && to >= from ? `${to - from}ms` : 'na';
+    return [
+        '[qaap-turn-timing]',
+        `conv=${input.conversationId}`,
+        `agent=${input.agentId ?? 'na'}`,
+        `model=${input.modelId ?? 'na'}`,
+        `send_to_spawn=${span(input.sentAt, input.spawnAt)}`,
+        `spawn_to_first_output=${span(input.spawnAt, input.firstOutputAt)}`,
+        `total=${span(input.sentAt, input.endedAt)}`,
+    ].join(' ');
+}
+
+export function logQaapTurnTiming(input: QaapTurnTimingLogInput): void {
+    if (typeof console !== 'undefined' && typeof console.info === 'function') {
+        console.info(formatQaapTurnTimingLog(input));
+    }
+}
+
 export function countCompressedWireFields(payload: unknown): number {
     if (!payload || typeof payload !== 'object') {
         return 0;

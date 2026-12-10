@@ -251,43 +251,6 @@ describe('MobileProjectsHubHeaderUi', () => {
             expect(host.headerNewChatBtn.getAttribute('aria-hidden')).to.equal('false');
         });
 
-        it('offers a 1-click Move to cloud / Bring back for the open conversation only when handoff is available', async () => {
-            const { resolveQaapCloudHandoffUiState } = await import('@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model');
-            const p = project('mockup', 'Mockup');
-            const summary = { id: 'c1', title: 'Add tests', status: 'idle', cwd: '/repo', messageCount: 2 } as NonNullable<MobileProjectsHubHeaderHost['transcriptOpenSummary']>;
-            let available = false;
-            let lease: { state: 'local' | 'cloud'; epoch: number } | undefined;
-            const host = createRenderableHost({ agentsHubInlineActive: true, transcriptOpenProject: p, transcriptOpenSummary: summary });
-            const btn = document.createElement('button');
-            host.headerCloudHandoffBtn = btn;
-            host.cloudHandoff = {
-                isAvailable: () => available,
-                stateOf: (conversation: { handoff?: { state: 'local' | 'cloud' } }) => resolveQaapCloudHandoffUiState(conversation.handoff, undefined),
-            } as unknown as MobileProjectsHubHeaderHost['cloudHandoff'];
-            host.resolveCloudHandoffHeaderConversation = () => ({ summary, handoff: lease });
-            const ui = new MobileProjectsHubHeaderUi(host);
-
-            ui.renderHeader();
-            expect(btn.hidden).to.equal(true, 'hidden while the handoff flag is off');
-
-            available = true;
-            ui.renderHeader();
-            expect(btn.hidden).to.equal(false);
-            expect(btn.disabled).to.equal(false);
-            expect(btn.textContent).to.equal('Move to cloud');
-            expect(btn.querySelector('.codicon-cloud-upload')).to.not.equal(null);
-
-            lease = { state: 'cloud', epoch: 1 };
-            ui.renderHeader();
-            expect(btn.textContent).to.equal('Bring back');
-            expect(btn.classList.contains('qaap-mod-in-cloud')).to.equal(true);
-            expect(btn.querySelector('.codicon-cloud-download')).to.not.equal(null);
-
-            host.resolveCloudHandoffHeaderConversation = () => undefined;
-            ui.renderHeader();
-            expect(btn.hidden).to.equal(true, 'hidden without an open conversation');
-        });
-
         it('shows a folder crumb and conversation title when a session is open', () => {
             const p = project('mockup', 'Mockup');
             const summary = {

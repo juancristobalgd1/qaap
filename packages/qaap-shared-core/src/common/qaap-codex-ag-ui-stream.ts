@@ -4,6 +4,8 @@
 // *****************************************************************************
 
 import type { QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
+import { buildQaapCodexFileChangeToolArgs, type QaapCodexFileUpdateChange } from './qaap-codex-file-change';
+import { readCodexTopLevelErrorText } from './qaap-codex-stream';
 import { normalizeQaiqToolName } from './qaap-qaiq-stream';
 import type { QaapCliAgUiStreamEmitter } from './qaap-cli-ag-ui-stream';
 
@@ -22,6 +24,8 @@ interface CodexStreamItem {
     readonly stderr?: string;
     readonly parent_id?: string;
     readonly parent_tool_use_id?: string;
+    /** `file_change`: the files the patch touched. */
+    readonly changes?: readonly QaapCodexFileUpdateChange[];
 }
 
 interface CodexStreamEvent {
@@ -74,6 +78,12 @@ export class QaapCodexAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         const events: QaapAgUiEvent[] = [];
         if (envelope.msg?.type === 'text' && envelope.msg.content?.trim()) {
             events.push(...this.appendText(envelope.msg.content));
+            return events;
+        }
+        const topLevelError = readCodexTopLevelErrorText(envelope);
+        if (topLevelError) {
+            events.push(...this.endLiveStreams());
+            events.push({ type: 'RUN_ERROR', message: topLevelError });
             return events;
         }
         if (envelope.error?.message?.trim()) {
@@ -270,6 +280,12 @@ function classifyCodexToolName(itemType: string, item: CodexStreamItem): string 
 }
 
 function buildCodexToolArgs(itemType: string, item: CodexStreamItem): string {
+    if (itemType === 'file_change' || itemType === 'apply_patch') {
+        const fileArgs = buildQaapCodexFileChangeToolArgs(itemType, item.changes);
+        if (fileArgs) {
+            return fileArgs;
+        }
+    }
     if (item.command?.trim()) {
         return JSON.stringify({ command: item.command.trim() });
     }

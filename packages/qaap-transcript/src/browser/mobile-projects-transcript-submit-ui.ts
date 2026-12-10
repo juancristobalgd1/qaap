@@ -49,6 +49,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { MobileProjectsTranscriptMessagesUi } from './mobile-projects-transcript-messages-ui';
 import type { MobileProjectsTranscriptLiveUi } from './mobile-projects-transcript-live-ui';
 import type { MobileProjectsTranscriptHeaderUi } from './mobile-projects-transcript-header-ui';
+import { beginTranscriptSendPost, endTranscriptSendPost } from './mobile-projects-transcript-send-post-pending';
 
 const OPTIMISTIC_CONTEXT_COMPACTION_THRESHOLD_RATIO = 0.35;
 const OPTIMISTIC_CONTEXT_COMPACTION_ABSOLUTE_TOKENS = 25_000;
@@ -291,6 +292,9 @@ export class MobileProjectsTranscriptSubmitUi {
         if (!allowConcurrent) {
             this.submitInFlightByConversationId.add(summary.id);
         }
+        // Until the POST is answered, `streaming` is only our optimistic state: the stream-health
+        // rule for a live stream must not treat it as the backend's turn (see stream-health).
+        beginTranscriptSendPost(summary.id);
         // Fire-and-forget: a user starting a task is the natural consent moment to ask whether
         // they want a notification when it settles — browsers require a user gesture for this.
         void this.turnSettleNotifier.maybeRequestPermission();
@@ -309,6 +313,7 @@ export class MobileProjectsTranscriptSubmitUi {
             }
             throw error;
         } finally {
+            endTranscriptSendPost(summary.id);
             if (!allowConcurrent) {
                 this.submitInFlightByConversationId.delete(summary.id);
             }

@@ -79,4 +79,39 @@ describe('QaapCodexStreamAccumulator', () => {
             },
         ]);
     });
+
+    it('keeps the files a file_change patched, so the chat can list them', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push([
+            '{"type":"item.completed","item":{"id":"item_20","type":"file_change","status":"completed","changes":[{"path":"/repo/index.html","kind":"update"}]}}',
+            '{"type":"item.completed","item":{"id":"item_21","type":"file_change","status":"completed","changes":[{"path":"/repo/a.ts","kind":"add"},{"path":"/repo/b.ts","kind":"update"}]}}',
+            '{"type":"item.completed","item":{"id":"item_22","type":"file_change","status":"completed"}}',
+        ].join('\n') + '\n');
+        const args = acc.getSegments().map(segment => segment.type === 'tool' ? { name: segment.name, args: JSON.parse(segment.args) } : undefined);
+        expect(args).to.deep.equal([
+            { name: 'Edit', args: { type: 'file_change', path: '/repo/index.html', kind: 'update' } },
+            { name: 'Edit', args: { type: 'file_change', changes: [{ path: '/repo/a.ts', kind: 'add' }, { path: '/repo/b.ts', kind: 'update' }] } },
+            { name: 'Edit', args: { type: 'file_change' } },
+        ]);
+    });
+});
+
+describe('QaapCodexStreamAccumulator top-level failures', () => {
+    it('shows a top-level error event as an error in the chat', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"error","message":"Something broke"}\n');
+        expect(acc.getSegments()).to.deep.equal([{ type: 'text', content: '\n\n**Error:** Something broke' }]);
+    });
+
+    it('shows a turn.failed event with its error message', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}\n');
+        expect(acc.getSegments()).to.deep.equal([{ type: 'text', content: '\n\n**Error:** unexpected status 401 Unauthorized' }]);
+    });
+
+    it('does not show a reconnect notice as an error', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"error","message":"Reconnecting... 1/5"}\n');
+        expect(acc.getSegments()).to.deep.equal([]);
+    });
 });

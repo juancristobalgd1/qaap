@@ -68,14 +68,26 @@ export const QAAP_MAX_BATCH_SIZE = (() => {
 })();
 
 /**
+ * Default coalescing window. Long enough to merge a double-send or two follow-ups typed in quick
+ * succession into one turn, short enough that a queued message does not sit idle for seconds
+ * before the agent starts. Nothing in the specs needs more: they read the constant itself, and the
+ * drain re-checks the conversation status before dispatching, so a short window cannot start a
+ * turn over one that is still running.
+ */
+export const QAAP_COALESCE_WINDOW_DEFAULT_MS = 300;
+
+/** Parses `QAAP_COALESCE_WINDOW_MS`: non-negative integers are honoured, anything else falls back to the default. */
+export function parseQaapCoalesceWindowMs(raw: string | undefined): number {
+    const parsed = Number.parseInt(raw?.trim() ?? '', 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : QAAP_COALESCE_WINDOW_DEFAULT_MS;
+}
+
+/**
  * Coalescing window in milliseconds: after an agent finishes its turn, wait this long before
  * draining the pending queue, in case more messages arrive. Override with
  * `QAAP_COALESCE_WINDOW_MS`.
  */
-export const QAAP_COALESCE_WINDOW_MS = (() => {
-    const parsed = Number.parseInt(process.env.QAAP_COALESCE_WINDOW_MS?.trim() ?? '', 10);
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : 2000;
-})();
+export const QAAP_COALESCE_WINDOW_MS = parseQaapCoalesceWindowMs(process.env.QAAP_COALESCE_WINDOW_MS);
 
 // ─── Watchdog ────────────────────────────────────────────────────────────────
 

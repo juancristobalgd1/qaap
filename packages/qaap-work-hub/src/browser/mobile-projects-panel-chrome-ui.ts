@@ -35,7 +35,6 @@ export interface MobileProjectsPanelChromeHost {
     headerConversationsBtn: HTMLButtonElement;
     headerNewChatBtn: HTMLButtonElement;
     headerOverflowMenuBtn: HTMLButtonElement;
-    headerCloudHandoffBtn?: HTMLButtonElement;
     titleEl: HTMLHeadingElement;
     titleAttentionEl: HTMLSpanElement;
     headerExecutionCluster: HTMLElement;
@@ -68,7 +67,6 @@ export interface MobileProjectsPanelChromeHost {
     onHeaderConversationsClick(anchor: HTMLButtonElement): void;
     onHeaderNewChatClick(): Promise<void>;
     onHeaderOverflowMenuClick(event: MouseEvent): void;
-    onHeaderCloudHandoffClick?(): void;
     workHubSearchUi: import('./mobile-projects-work-hub-search-ui').MobileProjectsWorkHubSearchUi;
     onNewClick(): Promise<void>;
     onTitleTap(): void;
@@ -349,17 +347,6 @@ export class MobileProjectsPanelChromeUi {
             this.host.workHubSearchUi.openWorkHubSearchQuickPick();
         });
 
-        this.host.headerCloudHandoffBtn = document.createElement('button');
-        this.host.headerCloudHandoffBtn.type = 'button';
-        this.host.headerCloudHandoffBtn.className = 'theia-workbench-nav-btn qaap-work-hub-header-cloud-handoff-btn';
-        this.host.headerCloudHandoffBtn.hidden = true;
-        this.host.headerCloudHandoffBtn.setAttribute('aria-hidden', 'true');
-        this.host.headerCloudHandoffBtn.addEventListener('click', event => {
-            event.preventDefault();
-            event.stopPropagation();
-            this.host.onHeaderCloudHandoffClick?.();
-        });
-
         // The "+" menu sits before the surface picker (Chat ▾), matching the IDE chat header.
         this.host.headerExecutionCluster.append(
             this.host.headerOverflowMenuBtn,
@@ -367,7 +354,6 @@ export class MobileProjectsPanelChromeUi {
             this.host.headerPreviewRunHost,
             this.host.headerViewModeSwitchHost,
             this.host.headerFilesMoreHost,
-            this.host.headerCloudHandoffBtn,
         );
         actions.append(
             this.host.headerIdeViewPickerHost,

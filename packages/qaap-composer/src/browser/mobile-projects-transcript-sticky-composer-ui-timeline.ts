@@ -15,6 +15,7 @@ import { syncTaskPullRequestConsentBanner } from './qaap-task-pr-consent-banner'
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner } from './qaap-cloud-handoff-banner';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
+    canOfferQaapMoveToCloud,
     isQaapCloudHandoffComposerReadOnly,
     resolveQaapCloudWebHandoffUiState,
     type QaapCloudHandoffUiState,
@@ -33,7 +34,14 @@ import type { QaapQueuedMessageAction } from '@theia/qaap-transcript/lib/browser
 import {
     type QaapGitCommitWorkflowAction,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
-import { buildStickyComposerChangesPillFingerprint, patchStickyComposerChangesPillHost, renderStickyComposerChangesPill, syncStickyComposerRunAppOwner, type StickyComposerActivityStackOptions } from './qaap-sticky-composer-activity-stack';
+import {
+    buildStickyComposerChangesPillFingerprint,
+    patchStickyComposerChangesPillHost,
+    renderStickyComposerChangesPill,
+    syncStickyComposerRunAppOwner,
+    type StickyComposerActivityStackOptions,
+    type StickyComposerCloudMoveAction,
+} from './qaap-sticky-composer-activity-stack';
 import {
     parkWorkingControlFromAncestor,
     transferWorkingControlToHost,
@@ -255,6 +263,33 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
     // Web/mobile side on qaaq.dev: "Back on your computer" when the desktop took the lease back. The desktop app
     // with the handoff flag off renders nothing (a returned conversation is local there).
     return service?.isCloudSide() ? resolveQaapCloudWebHandoffUiState(handoff) : undefined;
+}
+
+/**
+ * The composer row's "Move to cloud" chip: only on the desktop app, for a conversation that lives here (not returned,
+ * not moving). A running turn keeps it visible but disabled. Agents Chat sessions (`theia-chat`) never move.
+ */
+export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    agentWorking: boolean,): StickyComposerCloudMoveAction | undefined {
+    const service = ctx.host.cloudHandoff;
+    const mounted = ctx.host.transcriptComposerSummary;
+    if (!service?.isAvailable() || !mounted || mounted.source === 'theia-chat') {
+        return undefined;
+    }
+    const state = resolveTranscriptCloudHandoffStateExtracted(ctx);
+    if (!state || state.phase !== 'local' || state.inFlight || state.returnedToDesktop) {
+        return undefined;
+    }
+    const disabled = !canOfferQaapMoveToCloud(state, agentWorking ? 'streaming' : undefined);
+    return {
+        disabled,
+        title: disabled
+            ? nls.localize('qaap/handoff/menu/moveWaitTitle', 'Wait for the current turn to finish, then move the conversation.')
+            : nls.localize('qaap/handoff/header/moveToCloudTitle', 'Move this conversation to Qaaq cloud to continue on your phone.'),
+        onMove: () => {
+            void service.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd });
+        },
+    };
 }
 
 /** True while the composer must not send (the conversation lives on the other side or is moving). */

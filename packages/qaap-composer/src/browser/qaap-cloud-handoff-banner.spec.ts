@@ -20,7 +20,11 @@ import {
     QAAP_CLOUD_HANDOFF_READONLY_CLASS,
     syncQaapCloudHandoffBanner,
 } from './qaap-cloud-handoff-banner';
-import { isTranscriptComposerHandoffReadOnlyExtracted, syncTranscriptCloudHandoffExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import {
+    isTranscriptComposerHandoffReadOnlyExtracted,
+    resolveTranscriptComposerCloudMoveExtracted,
+    syncTranscriptCloudHandoffExtracted,
+} from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 
 disableImportJSDOM();
@@ -244,6 +248,28 @@ describe('cloud handoff banner and read-only composer', () => {
             const { ctx, parent } = context(fakeService(true), 'cloud', idle);
             syncTranscriptCloudHandoffExtracted(ctx);
             expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
+        });
+
+        it('offers the composer "Move to cloud" chip only for a local conversation on the desktop, for the source project', () => {
+            const calls: string[] = [];
+            const move = resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true, calls), 'local').ctx, false);
+            expect(move?.disabled).to.equal(false);
+            move!.onMove();
+            expect(calls).to.deep.equal(['move:c1:/repo']);
+            // A running turn keeps it, disabled, with the reason as its tooltip.
+            const waiting = resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true), 'local').ctx, true);
+            expect(waiting?.disabled).to.equal(true);
+            expect(waiting?.title).to.contain('Wait for the current turn');
+            // In the cloud, moving or returning the banner owns the actions; off the desktop / flag off nothing shows.
+            expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true), 'cloud').ctx, false)).to.equal(undefined);
+            expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true, [], 'moving'), 'local').ctx, false)).to.equal(undefined);
+            expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(false), 'local').ctx, false)).to.equal(undefined);
+            expect(resolveTranscriptComposerCloudMoveExtracted(context(undefined, 'local').ctx, false)).to.equal(undefined);
+            // Never for the new-task composer or an Agents Chat session.
+            const idle = buildAgentsHubIdleConversationSummary('/repo');
+            expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true), 'local', idle).ctx, false)).to.equal(undefined);
+            const chat = { ...summary, source: 'theia-chat' } as QaapAgentConversationSummaryDTO;
+            expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true), 'local', chat).ctx, false)).to.equal(undefined);
         });
     });
 });

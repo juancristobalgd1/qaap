@@ -223,7 +223,29 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
         const changedFiles = ctx.enrichChangedFilesWithComposerGitStats(
             ctx.resolversUi.resolveTranscriptChangedFiles(mutableSegments),
         );
+        const openReview = (): void => {
+            const project = ctx.host.transcriptComposerProject;
+            const convSummary = ctx.host.transcriptComposerSummary;
+            if (project && convSummary) {
+                ctx.host.executionSurfaceTabsUi.selectTranscriptTab('review', project, convSummary);
+            }
+        };
         if (changedFiles.length > 0) {
+            // The per-file rows carry task-measured counts. The turn's own totals go beside the card's title (never a
+            // second card) when they differ from the rows' sum (later turns of a task) or the rows have no counts yet.
+            const fileStats = changedFiles.reduce(
+                (acc, f) => ({
+                    added: acc.added + (f.added ?? 0),
+                    removed: acc.removed + (f.removed ?? 0),
+                    hasLineCounts: acc.hasLineCounts || f.added !== undefined || f.removed !== undefined,
+                }),
+                { added: 0, removed: 0, hasLineCounts: false },
+            );
+            const turnDiffersFromFiles = !fileStats.hasLineCounts
+                || (turnStats !== undefined && (turnStats.added !== fileStats.added || turnStats.removed !== fileStats.removed));
+            const headerStats = turnStats && (turnStats.added > 0 || turnStats.removed > 0) && turnDiffersFromFiles
+                ? turnStats
+                : undefined;
             const diffSummary = createMobileDiffSummaryElement(
                 changedFiles.length,
                 changedFiles.filter(f => f.kind === 'created').length,
@@ -237,14 +259,9 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                     added: f.added,
                     removed: f.removed,
                 })),
-                () => {
-                    const project = ctx.host.transcriptComposerProject;
-                    const convSummary = ctx.host.transcriptComposerSummary;
-                    if (project && convSummary) {
-                        ctx.host.executionSurfaceTabsUi.selectTranscriptTab('review', project, convSummary);
-                    }
-                },
+                openReview,
                 {
+                    headerStats,
                     // Expand a file to Keep / Reject each hunk right here, against the conversation's repository.
                     hunkReview: turn?.conv?.cwd
                         ? { scope: turn.conv.cwd, services: createMobileDiffHunkReviewHttpServices(turn.conv.cwd) }
@@ -260,22 +277,6 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                 },
             );
             appendTurnResultFooter(ctx, diffSummary, turn);
-            // The per-file list carries task-measured counts; only show a separate "Changes this turn" line
-            // when the turn has exact per-turn totals that differ from the file list sum (multi-turn tasks)
-            // or when the file list itself has no line counts yet.
-            const fileStats = changedFiles.reduce(
-                (acc, f) => ({
-                    added: acc.added + (f.added ?? 0),
-                    removed: acc.removed + (f.removed ?? 0),
-                    hasLineCounts: acc.hasLineCounts || f.added !== undefined || f.removed !== undefined,
-                }),
-                { added: 0, removed: 0, hasLineCounts: false },
-            );
-            const turnDiffersFromFiles = !fileStats.hasLineCounts
-                || (turnStats !== undefined && (turnStats.added !== fileStats.added || turnStats.removed !== fileStats.removed));
-            if (turnStats && (turnStats.added > 0 || turnStats.removed > 0) && turnDiffersFromFiles) {
-                segmentsBody.append(createMobileLineDiffSummaryElement(turnStats.added, turnStats.removed));
-            }
             // Last child = below process accordion + closing narrative summary.
             segmentsBody.append(diffSummary);
         } else {
@@ -285,7 +286,7 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
             // claiming a misleading file count.
             const diffStats = ctx.resolversUi.resolveTranscriptDiffStats(mutableSegments) ?? turnStats;
             if (diffStats && (diffStats.added > 0 || diffStats.removed > 0)) {
-                const diffSummary = createMobileLineDiffSummaryElement(diffStats.added, diffStats.removed);
+                const diffSummary = createMobileLineDiffSummaryElement(diffStats.added, diffStats.removed, openReview);
                 appendTurnResultFooter(ctx, diffSummary, turn);
                 segmentsBody.append(diffSummary);
             }

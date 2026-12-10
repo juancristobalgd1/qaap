@@ -2,6 +2,7 @@ import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
 import { lazyPreferenceReader } from './qaap-agent-task-runner-utils2';
+import { TURN_PREFETCH_WAIT_MS } from './qaap-agent-turn-context-prefetch';
 import { createAgySignInWaitWatcher } from './qaap-agy-sign-in-wait-watcher';
 import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 import {
@@ -60,6 +61,7 @@ import {
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { formatQaapUserMcpDetachedHintNote } from './user-mcp/qaap-user-mcp-detached-hint-note';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
+import { createAgentFatalStreamErrorWatcher, type QaapAgentFatalStreamError } from './qaap-agent-fatal-stream-error';
 import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
 import { createOpencodeSessionErrorWatcher } from './qaap-opencode-fatal-error';
@@ -620,6 +622,27 @@ export function failTaskStartExtracted(ctx: QaapAgentTaskRunnerContext, taskId: 
 }
 
 /** Races a pre-spawn step against the start timeout; the timer is cleared when the step settles. */
+/**
+ * Waits at most {@link TURN_PREFETCH_WAIT_MS} for the turn-context prefetch. It never throws: a slow or failed
+ * prefetch only means the synchronous readers do their own reads, as they did before.
+ */
+async function prefetchTurnContextBounded(ctx: QaapAgentTaskRunnerContext, cwd: string, userQuery: string | undefined): Promise<void> {
+    if (!ctx.prefetchTurnContext) {
+        return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<void>(resolve => {
+        timer = setTimeout(resolve, TURN_PREFETCH_WAIT_MS);
+    });
+    try {
+        await Promise.race([ctx.prefetchTurnContext(cwd, userQuery).catch(() => undefined), expired]);
+    } finally {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+        }
+    }
+}
+
 function withStartStepTimeout<T>(ctx: QaapAgentTaskRunnerContext, step: Promise<T>): Promise<T> {
         const timeoutMs = ctx.taskStartStepTimeoutMs ?? QAAP_TASK_START_STEP_TIMEOUT_MS;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -646,6 +669,18 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
         if (ctx.tasks.get(task.id)?.state !== 'running') {
             return;
         }
+        // Parallel, bounded prefetch of the git and search reads the baseline and the agent command make, so
+        // those synchronous readers find their results ready. It runs before the baseline (which is one of
+        // them) and before buildAgentCommand; on timeout or failure the readers fall back to their own reads.
+        progress.stage = 'turn-context-prefetch';
+        await prefetchTurnContextBounded(ctx, task.cwd, request.userQuery);
+        // A Stop can land while the prefetch is pending (up to its bound). cancel() has already settled the
+        // task, so end here exactly as the spawn gate does: keep the state, write nothing, spawn nothing. The
+        // markedTask snapshot is taken only after this check, so the write-back below cannot restore 'running'.
+        if (ctx.tasks.get(task.id)?.state !== 'running') {
+            ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+            return;
+        }
         const markedTask = ctx.tasks.get(task.id) ?? task;
         progress.stage = 'worktree-baseline';
         const baseline = ctx.captureWorktreeBaseline(task.cwd);
@@ -665,6 +700,12 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             // SessionStart / UserPromptSubmit hooks (doc/qaap-agent-hooks.md): may block or extend the prompt.
             progress.stage = 'pre-turn-hooks';
             const hookedPrompt = await applyPreTurnAgentHooks(ctx, task, prompt, request.agent);
+            // A Stop during the hooks settled the task: end as the spawn gate does, keep its state, and never write
+            // the pre-hook snapshot back over it.
+            if (ctx.tasks.get(task.id)?.state !== 'running') {
+                ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+                return;
+            }
             if (hookedPrompt === undefined) {
                 return;
             }
@@ -672,7 +713,8 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             // Classified on the hooked, mention-stripped prompt so it matches what buildAgentCommand sees.
             progress.stage = 'prompt-classification';
             if (isConversationalTurn(ctx.stripLeadingAgentMention(prompt), request.userQuery)) {
-                task = { ...task, conversationalTurn: true };
+                // Re-read the stored task: `task` is the snapshot taken before the hooks ran.
+                task = { ...(ctx.tasks.get(task.id) ?? task), conversationalTurn: true };
                 ctx.tasks.set(task.id, task);
             }
             // A Pro model needs a confirmed sign-in: give a pending probe its budget before the guard decides.
@@ -680,6 +722,11 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             const signInAgentId = ctx.normalizeAgentId(request.agent);
             if (signInAgentId) {
                 await ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin);
+            }
+            // A Stop during the sign-in probe wait must not reach buildAgentCommand or spawnProcess.
+            if (ctx.tasks.get(task.id)?.state !== 'running') {
+                ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+                return;
             }
             progress.stage = 'agent-command';
             try {
@@ -1383,6 +1430,21 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 },
             })
             : undefined;
+        // Every harness but OpenCode (which keeps its watchers below): a sign-in, quota or model error that the CLI prints
+        // while it keeps running ends the turn at once, instead of after the CLI's own exit or the idle timeout.
+        const agentFatalStreamErrorWatchers = requestedAdapter.spawnQuirks.watchesFatalStderr
+            ? undefined
+            : { stdout: createAgentFatalStreamErrorWatcher('stdout'), stderr: createAgentFatalStreamErrorWatcher('stderr') };
+        let agentFatalStreamErrorStopped = false;
+        const stopOnAgentFatalStreamError = (error: QaapAgentFatalStreamError): void => {
+            if (agentFatalStreamErrorStopped || ctx.tasks.get(task.id)?.state !== 'running') {
+                return;
+            }
+            agentFatalStreamErrorStopped = true;
+            logStream.write(`\n[qaap] The agent reported: ${error.message}\n`);
+            clearIdleTimer();
+            ctx.killAgentProcessTree(child);
+        };
         child.stdout?.on('data', chunk => {
             const chunkText = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
             opencodeSilentStartWatch?.pushStdout(chunkText);
@@ -1425,6 +1487,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ctx.fireOutput(task.id, chunk);
             piProviderErrorWatcher?.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
             opencodeStdoutErrorWatcher?.push(chunkText);
+            const fatalStdoutError = agentFatalStreamErrorWatchers?.stdout.push(chunkText);
+            if (fatalStdoutError) {
+                stopOnAgentFatalStreamError(fatalStdoutError);
+            }
             if (ctx.qaiqStdioTasks.has(task.id)) {
                 scanStdioApprovalChunk(chunk);
             }
@@ -1447,6 +1513,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 logStream.write(`\n[qaap] OpenCode reported: ${fatalError}\n`);
                 clearIdleTimer();
                 ctx.killAgentProcessTree(child);
+            }
+            const fatalStderrError = agentFatalStreamErrorWatchers?.stderr.push(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+            if (fatalStderrError) {
+                stopOnAgentFatalStreamError(fatalStderrError);
             }
         });
         // The gate plugin reports in at startup (`/arm`). The inline `ask` baseline keeps every gated tool

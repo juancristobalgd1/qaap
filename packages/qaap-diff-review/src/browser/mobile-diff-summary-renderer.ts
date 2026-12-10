@@ -76,6 +76,43 @@ export interface MobileDiffSummaryOptions {
     readonly onOpenFile?: (path: string) => void;
     /** Per-hunk Keep / Reject under each file row (expand chevron). `scope` keys remembered state (the repo root). */
     readonly hunkReview?: { readonly scope: string; readonly services: MobileDiffHunkReviewServices };
+    /**
+     * The turn's own line totals, shown beside the title when the file rows do not add up to them (rows without
+     * counts yet, or task-measured counts on a later turn). Never a second card or line.
+     */
+    readonly headerStats?: { readonly added: number; readonly removed: number };
+}
+
+/** "+N −M" beside a diff card's title; nothing when both are zero. */
+function createMobileDiffSummaryHeaderStats(added: number, removed: number): HTMLElement | undefined {
+    if (added <= 0 && removed <= 0) {
+        return undefined;
+    }
+    const stats = document.createElement('span');
+    stats.className = 'theia-mobile-diff-summary-header-stats';
+    if (added > 0) {
+        const stat = document.createElement('span');
+        stat.className = 'theia-mobile-diff-summary-stat theia-mod-added';
+        stat.textContent = `+${added}`;
+        stats.append(stat);
+    }
+    if (removed > 0) {
+        const stat = document.createElement('span');
+        stat.className = 'theia-mobile-diff-summary-stat theia-mod-deleted';
+        stat.textContent = `−${removed}`;
+        stats.append(stat);
+    }
+    return stats;
+}
+
+/** The card's "Review" link (opens the whole list in Changes). */
+function createMobileDiffSummaryReviewButton(onReview: () => void): HTMLButtonElement {
+    const review = document.createElement('button');
+    review.type = 'button';
+    review.className = 'theia-mobile-diff-summary-review';
+    review.textContent = nls.localize('qaap/mobileProjects/transcriptChangedFilesReview', 'Review');
+    review.addEventListener('click', onReview);
+    return review;
 }
 
 export function createMobileDiffSummaryElement(
@@ -99,14 +136,16 @@ export function createMobileDiffSummaryElement(
         ? nls.localize('qaap/mobileProjects/transcriptDiffSummaryOneFile', '1 File Changed')
         : nls.localize('qaap/mobileProjects/transcriptDiffSummaryFiles', '{0} Files Changed', String(fileCount));
     header.append(title);
+    const headerStats = options.headerStats
+        ? createMobileDiffSummaryHeaderStats(options.headerStats.added, options.headerStats.removed)
+        : undefined;
+    if (headerStats) {
+        summary.classList.add('theia-mod-header-stats');
+        header.append(headerStats);
+    }
 
     if (onReview) {
-        const review = document.createElement('button');
-        review.type = 'button';
-        review.className = 'theia-mobile-diff-summary-review';
-        review.textContent = nls.localize('qaap/mobileProjects/transcriptChangedFilesReview', 'Review');
-        review.addEventListener('click', onReview);
-        header.append(review);
+        header.append(createMobileDiffSummaryReviewButton(onReview));
     }
 
     summary.append(header);
@@ -249,48 +288,33 @@ export function createMobileDiffSummaryElement(
 }
 
 /**
- * Creates a line-level diff summary for the case where we have aggregate
- * added/removed line counts but no per-file change set (e.g. when the change
- * set is inferred from diff stats embedded in tool output rather than from
- * Write/Edit tool invocations).
- *
- * Unlike {@link createMobileDiffSummaryElement}, this does NOT claim a file
- * count — it renders only the "+N / -N" line stats with a generic "Changes"
- * title, avoiding the misleading "1 file changed" label that would otherwise
- * result from passing line counts into the file-count API.
+ * The same card as {@link createMobileDiffSummaryElement} when a turn's line totals are known but not its files (a
+ * harness that reported no paths): "Changes this turn  +N −M" with the Review link, and no file count, since claiming
+ * "1 file changed" from line counts would be wrong.
  */
 export function createMobileLineDiffSummaryElement(
     linesAdded: number,
     linesRemoved: number,
+    onReview?: () => void,
 ): HTMLElement {
     const summary = document.createElement('div');
-    summary.className = 'theia-mobile-diff-summary';
+    summary.className = 'theia-mobile-diff-summary theia-mod-files theia-mod-lines theia-mod-header-stats';
 
     const header = document.createElement('div');
     header.className = 'theia-mobile-diff-summary-header';
-
-    const icon = document.createElement('span');
-    icon.className = 'codicon codicon-diff theia-mobile-diff-summary-icon';
-    icon.setAttribute('aria-hidden', 'true');
 
     const title = document.createElement('span');
     title.className = 'theia-mobile-diff-summary-title';
     // Only ever built from one turn's own stats: the label says so, so it is never read as the task total.
     title.textContent = nls.localize('qaap/mobileProjects/turnDiffSummary', 'Changes this turn');
+    header.append(title);
 
-    header.append(icon, title);
-
-    if (linesAdded > 0) {
-        const stat = document.createElement('span');
-        stat.className = 'theia-mobile-diff-summary-stat theia-mod-added';
-        stat.textContent = `+${linesAdded}`;
-        header.append(stat);
+    const stats = createMobileDiffSummaryHeaderStats(linesAdded, linesRemoved);
+    if (stats) {
+        header.append(stats);
     }
-    if (linesRemoved > 0) {
-        const stat = document.createElement('span');
-        stat.className = 'theia-mobile-diff-summary-stat theia-mod-deleted';
-        stat.textContent = `−${linesRemoved}`;
-        header.append(stat);
+    if (onReview) {
+        header.append(createMobileDiffSummaryReviewButton(onReview));
     }
 
     summary.append(header);

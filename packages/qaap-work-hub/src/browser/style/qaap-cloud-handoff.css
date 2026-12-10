@@ -278,29 +278,14 @@
   width: 100%;
 }
 
-/* 1-click Move to cloud / Bring back button in the Work Hub conversation header. Hidden (web, flag off, no open
-   conversation) it must take no room: the nav-button class sets display: flex, which beats the [hidden] attribute and
-   left an invisible 36px slot that pushed the view switch away from the edge. */
-.qaap-work-hub-header-cloud-handoff-btn[hidden] {
-  display: none !important;
-}
-
-.qaap-work-hub-header-cloud-handoff-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--q-space-2, 4px);
-  width: auto !important;
-  padding: 0 var(--q-space-4, 8px) !important;
-  border-radius: var(--q-radius-chip, 8px);
-  font-size: var(--q-text-meta, 12px);
-  white-space: nowrap;
-}
-
-.qaap-work-hub-header-cloud-handoff-btn.qaap-mod-in-cloud {
-  color: var(--theia-textLink-foreground);
-}
-
-.qaap-work-hub-header-cloud-handoff-btn:disabled {
+/* "Move to cloud" chip in the composer action row (beside Changes / Commit / Run app). It used to sit in the conversation
+   header, where it pushed the right-panel toggle away. A running turn keeps it visible but unclickable. */
+.theia-mobile-sticky-composer-next-action.theia-mod-cloud-move:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.theia-mobile-sticky-composer-next-action.theia-mod-cloud-move:disabled:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
+  border-color: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
 }

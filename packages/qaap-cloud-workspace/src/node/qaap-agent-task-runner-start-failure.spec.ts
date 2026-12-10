@@ -100,6 +100,62 @@ describe('spawnProcessWhenReadyExtracted (start failures before the first mark)'
         expect(harness.spawnProcess.called).to.equal(false);
     });
 
+    it('a Stop that lands during a slow context prefetch ends the turn as cancelled, and the agent never spawns', async () => {
+        let releasePrefetch: () => void = () => undefined;
+        const slowPrefetch = new Promise<void>(resolve => { releasePrefetch = resolve; });
+        const discarded: string[] = [];
+        const harness = createStartHarness(cwd, {
+            prefetchTurnContext: () => slowPrefetch,
+            discardTurnContextPrefetch: (dir: string) => { discarded.push(dir); },
+        });
+        const running = spawnProcessWhenReadyExtracted(harness.ctx, harness.task, harness.request);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        // Stop: cancel() settles the task while the prefetch is still pending.
+        harness.tasks.set(TASK_ID, { ...harness.task, state: 'cancelled' });
+        releasePrefetch();
+        await running;
+
+        expect(harness.tasks.get(TASK_ID)?.state).to.equal('cancelled');
+        expect(harness.marks).to.not.include('build_agent_command_start');
+        expect(harness.spawnProcess.called).to.equal(false);
+        expect(discarded).to.deep.equal([cwd]);
+        expect(fs.existsSync(harness.logPath) ? fs.readFileSync(harness.logPath, 'utf8') : '').to.not.include('Failed');
+    });
+
+    it('a Stop that lands while pre-turn hooks run ends the task as cancelled, never spawns it, and never restores running', async () => {
+        let releaseHooks: (outcome: { readonly additionalContext?: string }) => void = () => undefined;
+        const slowHooks = new Promise<{ readonly additionalContext?: string }>(resolve => { releaseHooks = resolve; });
+        const harness = createStartHarness(cwd, {
+            agentHooks: { runPreTurn: () => slowHooks },
+        });
+        const running = spawnProcessWhenReadyExtracted(harness.ctx, harness.task, harness.request);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        harness.tasks.set(TASK_ID, { ...harness.task, state: 'cancelled' });
+        releaseHooks({});
+        await running;
+
+        expect(harness.tasks.get(TASK_ID)?.state).to.equal('cancelled');
+        expect(harness.spawnProcess.called).to.equal(false);
+        expect(harness.marks).to.not.include('build_agent_command_start');
+    });
+
+    it('a Stop that lands while the sign-in probe is awaited never reaches the agent spawn', async () => {
+        let releaseSettle: () => void = () => undefined;
+        const slowSettle = new Promise<void>(resolve => { releaseSettle = resolve; });
+        const harness = createStartHarness(cwd, {
+            awaitAgentSessionSettled: () => slowSettle,
+        });
+        const running = spawnProcessWhenReadyExtracted(harness.ctx, harness.task, harness.request);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        harness.tasks.set(TASK_ID, { ...harness.task, state: 'cancelled' });
+        releaseSettle();
+        await running;
+
+        expect(harness.tasks.get(TASK_ID)?.state).to.equal('cancelled');
+        expect(harness.spawnProcess.called).to.equal(false);
+        expect(harness.marks).to.not.include('build_agent_command_start');
+    });
+
     it('a preference service that never becomes ready fails the task with the timed-out message', async () => {
         const harness = createStartHarness(cwd, {
             preferenceService: { ready: new Promise<void>(() => undefined) },

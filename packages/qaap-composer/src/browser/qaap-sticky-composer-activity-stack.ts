@@ -112,6 +112,19 @@ export interface StickyComposerActivityStackOptions {
     /** Hide only the primary Approve & Commit button while keeping the existing options menu. */
     hideApproveCommit?: boolean;
     commitBusy?: boolean;
+    /**
+     * Desktop: "Move to cloud" for this conversation (it lives here and the handoff is available). Disabled while a
+     * turn runs. Once it moves, the handoff banner above the transcript owns Bring back / Try again.
+     */
+    cloudMove?: StickyComposerCloudMoveAction;
+}
+
+/** The composer's "Move to cloud" chip. */
+export interface StickyComposerCloudMoveAction {
+    readonly disabled: boolean;
+    /** Tooltip and accessible name: what the move does, or why it has to wait. */
+    readonly title: string;
+    readonly onMove: () => void;
 }
 
 interface StickyComposerCommitMenuOption {
@@ -149,9 +162,10 @@ function stickyComposerHasChangesToReview(options: StickyComposerActivityStackOp
 }
 
 /**
- * True when the activity row should render at all.
+ * True when the activity row has post-edit work to show (see {@link stickyComposerHasActivityRow} for the
+ * cloud move, which keeps the row on its own).
  *
- * The row is shown when one of the following is true:
+ * It holds when one of the following is true:
  * - There are unresolved changes to review (`stickyComposerHasChangesToReview`).
  * - There is something to commit (`hasCommittableChanges`) — e.g. staged files after Accept.
  * - The agent edited files (`hasFileActivity`) AND the project has a live preview or run action,
@@ -163,7 +177,7 @@ function stickyComposerHasChangesToReview(options: StickyComposerActivityStackOp
  * the git snapshot to become non-empty, which then satisfies `stickyComposerHasChangesToReview`
  * and naturally shows the row again.
  */
-function stickyComposerHasActivityRow(options: StickyComposerActivityStackOptions): boolean {
+function stickyComposerHasWorkRow(options: StickyComposerActivityStackOptions): boolean {
     return stickyComposerHasChangesToReview(options)
         || !!options.hasCommittableChanges
         // A preview/run action belongs to the post-edit state. A stale preview URL must not
@@ -171,6 +185,16 @@ function stickyComposerHasActivityRow(options: StickyComposerActivityStackOption
         || !!((options.hasFileActivity || options.previewInConversation) && !!options.onOpenPreview)
         || !!(options.hasFileActivity && !!options.onRunApp)
         || !!(options.previewRequested && !!options.onRunApp);
+}
+
+/** The row also carries "Move to cloud", so it renders for any open conversation that can move. */
+function stickyComposerHasActivityRow(options: StickyComposerActivityStackOptions): boolean {
+    return stickyComposerHasWorkRow(options) || !!options.cloudMove;
+}
+
+/** Run app / Starting preview… / View Preview belong to the post-edit row, never to a row kept only for the cloud move. */
+function stickyComposerShowsRunPreview(options: StickyComposerActivityStackOptions): boolean {
+    return stickyComposerHasWorkRow(options) && (!!options.onRunApp || !!options.onOpenPreview);
 }
 
 /**
@@ -183,7 +207,7 @@ export const STICKY_COMPOSER_RUN_APP_IN_PILL_ROW_CLASS = 'theia-mod-run-app-in-p
 
 /** True when the changes pill row renders and carries the run/preview next action. */
 export function stickyComposerPillRowOwnsRunApp(options: StickyComposerActivityStackOptions): boolean {
-    return stickyComposerHasActivityRow(options) && (!!options.onRunApp || !!options.onOpenPreview);
+    return stickyComposerShowsRunPreview(options);
 }
 
 /** Marks the composer host with {@link STICKY_COMPOSER_RUN_APP_IN_PILL_ROW_CLASS} from the activity options. */
@@ -217,6 +241,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.onKeepAll ? 1 : 0,
         options.onUndoAll ? 1 : 0,
         options.changedFilesBulkBusy ? 1 : 0,
+        options.cloudMove ? (options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
     ].join('|');
 }
 
@@ -240,7 +265,7 @@ export function patchStickyComposerChangesPillHost(
         : ((stats?.added ?? 0) > 0 || (stats?.removed ?? 0) > 0 ? 1 : 0));
     const hasCommitAction = !!options.onCommitAction && !!options.hasCommittableChanges;
     const showApproveCommit = hasCommitAction && !options.hideApproveCommit;
-    const hasNextActions = !!options.onRunApp || !!options.onOpenPreview;
+    const hasNextActions = stickyComposerShowsRunPreview(options) || !!options.cloudMove;
     const hasChangesMenu = buildChangesMenuItems(options).length > 0;
     const existingCommitGroup = row.querySelector(':scope > .theia-mobile-sticky-composer-commit-group');
     if (!!existingCommitGroup !== hasCommitAction) {
@@ -524,7 +549,7 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
 }
 
 function renderChangesNextActions(options: StickyComposerActivityStackOptions): HTMLElement | undefined {
-    if (!options.onRunApp && !options.onOpenPreview) {
+    if (!stickyComposerShowsRunPreview(options) && !options.cloudMove) {
         return undefined;
     }
     const group = document.createElement('div');
@@ -535,6 +560,16 @@ function renderChangesNextActions(options: StickyComposerActivityStackOptions): 
 
 function patchChangesNextActions(group: HTMLElement, options: StickyComposerActivityStackOptions): void {
     group.replaceChildren();
+    appendRunPreviewNextAction(group, options);
+    if (options.cloudMove) {
+        group.append(createCloudMoveNextActionButton(options.cloudMove));
+    }
+}
+
+function appendRunPreviewNextAction(group: HTMLElement, options: StickyComposerActivityStackOptions): void {
+    if (!stickyComposerShowsRunPreview(options)) {
+        return;
+    }
     // The two are alternatives, not a sequence: with a live preview URL the app
     // is already up, so the next step is opening it; without one it first has
     // to be started. Never show both.
@@ -568,6 +603,18 @@ function patchChangesNextActions(group: HTMLElement, options: StickyComposerActi
             onClick: options.onRunApp,
         }));
     }
+}
+
+function createCloudMoveNextActionButton(action: StickyComposerCloudMoveAction): HTMLButtonElement {
+    const btn = createChangesNextActionButton({
+        className: 'theia-mod-cloud-move',
+        label: nls.localize('qaap/handoff/header/moveToCloud', 'Move to cloud'),
+        hint: action.title,
+        iconClass: 'codicon-cloud-upload',
+        onClick: action.onMove,
+    });
+    btn.disabled = action.disabled;
+    return btn;
 }
 
 function createChangesNextActionButton(options: {

@@ -584,6 +584,8 @@ export class MobileProjectsTranscriptStickyComposerUi {
     /** Re-syncs the handoff banner and the composer's read-only state (a transfer started, ended or the lease changed). */
     syncTranscriptCloudHandoff(): void {
         syncTranscriptCloudHandoffExtracted(this);
+        // The composer row's "Move to cloud" chip follows the same state (shown, disabled, or gone once it moves).
+        this.refreshComposerActivityStack();
     }
 
     refreshTranscriptComposerActivityIfNeeded(conv: QaapAgentConversationDTO): void {
