@@ -29,19 +29,21 @@ const AUTH_PATTERNS: readonly RegExp[] = [
     /\bmissing bearer\b/i,
     /\binvalid_api_key\b|\binvalid api key\b|\bincorrect api key\b/i,
     /\bnot logged in\b/i,
-    /\bplease run\b.*\blogin\b|\/login\b/i,
+    /\bplease run\b.*\blogin\b/i,
+    /\brun\s+`?\/login\b/i,
     /\bauthentication (?:failed|required)\b/i,
-    /\btoken (?:has )?expired\b|\brefresh token (?:expired|invalid)\b/i,
+    /\b(?:access|auth|oauth|session|refresh|id)[ _-]?token (?:has )?expired\b/i,
+    /\brefresh token (?:expired|invalid)\b/i,
 ];
 const QUOTA_PATTERNS: readonly RegExp[] = [
     /\binsufficient_quota\b|\bexceeded your current quota\b/i,
     /\bcredit balance is too low\b|\binsufficient credits\b/i,
-    /\busage limit\b/i,
+    /\b(?:hit|reached|exceeded)\s+(?:your|the)\s+(?:\w+\s+)?usage limit\b/i,
 ];
-const MODEL_PATTERNS: readonly RegExp[] = [
-    /\bmodel_not_found\b/i,
-    /\bmodel\b.*\b(?:does not exist|not found|is not supported)\b/i,
-];
+const MODEL_NOT_FOUND_CODE = /\bmodel_not_found\b/i;
+/** A model phrase counts only when the same line says it is an error or a status, so a tool's "model card not found" does not. */
+const MODEL_MISSING_PHRASE = /\bmodel\b.{0,200}?\b(?:does not exist|not found|is not supported)\b/i;
+const MODEL_ERROR_CONTEXT = /\b(?:error|status)\b|^error/i;
 /** A top-level JSON event whose type is a failure: `codex exec --json` prints `error` and `turn.failed`. */
 const FAILURE_EVENT_TYPE = /"type"\s*:\s*"(?:error|turn\.failed)"/;
 
@@ -57,7 +59,8 @@ function classifyFatalText(text: string): QaapAgentFatalStreamErrorKind | undefi
     if (matchesAny(text, QUOTA_PATTERNS)) {
         return 'quota';
     }
-    if (matchesAny(text, MODEL_PATTERNS)) {
+    if (MODEL_NOT_FOUND_CODE.test(text)
+        || (MODEL_MISSING_PHRASE.test(text) && MODEL_ERROR_CONTEXT.test(text))) {
         return 'model_unavailable';
     }
     return undefined;

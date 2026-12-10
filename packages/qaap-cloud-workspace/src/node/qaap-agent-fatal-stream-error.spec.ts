@@ -30,12 +30,23 @@ describe('detectAgentFatalStreamError', () => {
 
         it('reads a missing model as a model failure', () => {
             expect(detectAgentFatalStreamError('model_not_found', 'stderr')?.kind).to.equal('model_unavailable');
-            expect(detectAgentFatalStreamError('The model gpt-x does not exist', 'stderr')?.kind).to.equal('model_unavailable');
+            expect(detectAgentFatalStreamError('Error: the model gpt-x does not exist', 'stderr')?.kind).to.equal('model_unavailable');
         });
 
         it('ignores a transient rate limit that the CLI retries itself', () => {
             expect(detectAgentFatalStreamError('Rate limited, retrying in 2s', 'stderr')).to.be.undefined;
             expect(detectAgentFatalStreamError('429 Too Many Requests, retrying', 'stderr')).to.be.undefined;
+        });
+
+        it('ignores a plain log or docs line that names a token, a model or a login route', () => {
+            expect(detectAgentFatalStreamError('GET /login 200 12ms', 'stderr')).to.be.undefined;
+            expect(detectAgentFatalStreamError('npm WARN token expired? see docs', 'stderr')).to.be.undefined;
+            expect(detectAgentFatalStreamError('README: model not found section', 'stderr')).to.be.undefined;
+            expect(detectAgentFatalStreamError('The model card was not found in docs/', 'stderr')).to.be.undefined;
+        });
+
+        it('reads a weekly usage limit as a quota failure', () => {
+            expect(detectAgentFatalStreamError('You have reached your weekly usage limit', 'stderr')?.kind).to.equal('quota');
         });
 
         it('ignores an ordinary progress line', () => {
@@ -93,7 +104,7 @@ describe('createAgentFatalStreamErrorWatcher', () => {
 
     it('reads a stdout event split across chunks', () => {
         const watcher = createAgentFatalStreamErrorWatcher('stdout');
-        const line = '{"type":"turn.failed","error":{"message":"usage limit reached"}}';
+        const line = '{"type":"turn.failed","error":{"message":"You\x27ve hit your usage limit"}}';
         expect(watcher.push(line.slice(0, 20))).to.be.undefined;
         expect(watcher.push(`${line.slice(20)}\n`)?.kind).to.equal('quota');
     });
