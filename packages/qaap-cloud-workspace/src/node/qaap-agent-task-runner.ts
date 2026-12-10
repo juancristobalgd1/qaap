@@ -5,6 +5,7 @@
 import { withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapPluginsEnabled } from '@theia/qaap-plugins/lib/node/qaap-plugin-storage';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
@@ -77,7 +78,8 @@ import { QAAP_USER_MCP_AGENT_TOOLS_ENV } from '@theia/qaap-shared-core/lib/commo
 import { QaapUserMcpAgentService, resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-service';
 import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
 import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
-import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapDelegationMcpConfigFile, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
+import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapAgentPluginStages, releaseQaapDelegationMcpConfigFile, resolveQaapDelegationPlacement, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
+import { QaapAgentPluginInjection, type QaapAgentPluginTurn } from './qaap-agent-plugin-injection';
 import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 
@@ -289,6 +291,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** Values of the Settings → Harness environment variables; read at spawn on the desktop app only. */
     @inject(QaapHarnessEnvSecretStore) @optional()
     public readonly harnessEnvSecrets: QaapHarnessEnvSecretStore | undefined;
+
+    /** Enabled plugins of the owner, staged per turn (absent: no plugins module, nothing is injected). */
+    @inject(QaapAgentPluginInjection) @optional()
+    protected readonly pluginInjection: QaapAgentPluginInjection | undefined;
 
     @inject(QaapBillingStore) @optional()
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -2737,6 +2743,29 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * tools switched off (then nothing could be switched on). `undefined` when there is none; never throws.
      * @internal Used by the extracted qaap-agent-task-runner-* modules.
      */
+    /**
+     * The turn's plugin injection: the owner's enabled plugins staged read-only below the turn's delegation
+     * directory (visible at the same path inside a task sandbox), with native flags or a preamble per harness.
+     * Placement failures run the turn without plugins, like delegation.
+     */
+    async prepareAgentPluginsForTurn(task: Pick<QaapAgentTask, 'id' | 'cwd' | 'ownerLogin'>, agentId: string | undefined, quote: (value: string) => string): Promise<QaapAgentPluginTurn | undefined> {
+        const ownerLogin = task.ownerLogin;
+        // Flag off: nothing is placed, so a sandbox's delegation directory is not even created (zero change).
+        if (!this.pluginInjection || !ownerLogin || !isQaapPluginsEnabled()) {
+            return undefined;
+        }
+        const identity = this.resolveAgentSpawnIdentity(task.cwd);
+        const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+        let baseDir: string | undefined;
+        try {
+            baseDir = resolveQaapDelegationPlacement(task.id, this.agentSandboxFor(task.cwd), owner).baseDir;
+        } catch {
+            return undefined;
+        }
+        const detected = agentId ? this.detectedAgents.get(agentId) : undefined;
+        return this.pluginInjection.prepareTurn({ taskId: task.id, ownerLogin, harnessId: agentId, bin: detected?.bin, baseDir, owner, quote });
+    }
+
     userMcpDetachedHintForTask(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'delegationRole' | 'startedByPerson' | 'interactiveQuestions'>): string | undefined {
         try {
             const owner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
@@ -3110,6 +3139,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         this.toolGateTokens?.revoke(id);
         this.userMcpAgent?.release(id);
         releaseQaapDelegationMcpConfigFile(id);
+        releaseQaapAgentPluginStages(id);
         this.toolGateAsks?.cancelTask(id);
         this.releaseTenantOperation(id);
         this.taskSandbox?.release(id);

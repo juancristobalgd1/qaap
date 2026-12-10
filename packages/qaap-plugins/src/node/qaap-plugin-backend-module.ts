@@ -10,6 +10,7 @@ import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginEndpoint } from './qaap-plugin-endpoint';
 import { QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
+import { QaapInstalledPluginsReader } from './qaap-installed-plugins-reader';
 import { QaapPluginInstaller } from './qaap-plugin-installer';
 import { QaapPluginStore } from './qaap-plugin-store';
 
@@ -19,6 +20,7 @@ export default new ContainerModule(bind => {
     bind(QaapPluginGithubTokenResolver).toSelf().inSingletonScope();
     bind(QaapPluginCatalogService).toSelf().inSingletonScope();
     bind(QaapPluginInstaller).toSelf().inSingletonScope();
+    bind(QaapInstalledPluginsReader).toSelf().inSingletonScope();
     bind(QaapPluginEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapPluginEndpoint);
 });
