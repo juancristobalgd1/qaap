@@ -15,12 +15,11 @@ import {
 export const TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS = 120_000;
 
 /**
- * Mid-turn budget (after the first output) while the conversation stream is still delivering events,
- * server heartbeats included (every 25 s). A slow model can go quiet for minutes between outputs and
- * then finish normally: with a healthy stream the 60 s / 120 s budgets showed "The agent didn't respond
- * in time" on a turn that was alive (QA round 3, Dec 9 2026, OpenCode big-pickle at 3m43s). The
- * backend still stops a turn after 20 minutes without output; the 20 s stall status stays as the
- * "slow" signal. A stale stream keeps the short budgets.
+ * Budget for a live stream while the send POST that started the turn is still unanswered. Once the
+ * backend answers and reports the turn `streaming` over a live stream, the turn never times out on
+ * the client (see {@link resolveTranscriptStreamHealth}): a slow model can go quiet for minutes
+ * (QA round 3, Dec 9 2026, OpenCode big-pickle at 3m43s) and the backend stops a truly stuck turn
+ * itself, reporting `failed` with its real error. The 20 s stall status stays as the "slow" signal.
  */
 export const TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS = 300_000;
 
@@ -97,6 +96,12 @@ export interface TranscriptStreamHealthInput {
      * starts). The agent is not silent, so the watchdog stays quiet like for `verifying`.
      */
     readonly awaitingUserDecision?: boolean;
+    /**
+     * The send POST that started this turn has not been answered yet, so `streaming` is only the
+     * optimistic state of the client. Until it is answered the connected-stream exemption does not
+     * apply and the budgets below decide, as before.
+     */
+    readonly postPending?: boolean;
 }
 
 export interface TranscriptStreamHealth {
@@ -137,7 +142,7 @@ export function resolveTranscriptStreamHealth(
     const sseStale = input.lastTransportEventAtMs !== undefined
         && now - input.lastTransportEventAtMs >= TRANSCRIPT_SSE_STALE_MS;
     const awaitingFirstOutput = input.segments.length === 0;
-    // A known-live stream (an event within TRANSCRIPT_SSE_STALE_MS) earns the longer mid-turn budget.
+    // A known-live stream (an event or heartbeat within TRANSCRIPT_SSE_STALE_MS) earns the longer budget.
     const streamConnected = input.lastTransportEventAtMs !== undefined && !sseStale;
     // A live stream also covers a slow first token: QA round 4 (Dec 9 2026) saw the 90 s card on a
     // big-pickle turn that then streamed all of its answer. The 45 s slow-start hint stays the signal.
@@ -146,7 +151,11 @@ export function resolveTranscriptStreamHealth(
         : awaitingFirstOutput
             ? TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS
             : hasActiveTool ? TRANSCRIPT_STREAM_ACTIVE_TOOL_TIMEOUT_MS : TRANSCRIPT_STREAM_TIMEOUT_MS;
-    const timedOut = idleMs >= timeoutBudget;
+    // Rule: while the backend reports the turn streaming and the stream is live, a quiet turn is slow,
+    // not failed. No "didn't respond in time", no timeout card, no automatic resend. The timeout only
+    // applies when the stream is stale or unknown, or while our own send POST is still unanswered.
+    const liveStreamOwnsTurn = streamConnected && !input.postPending;
+    const timedOut = !liveStreamOwnsTurn && idleMs >= timeoutBudget;
     let timeoutCause: TranscriptStreamTimeoutCause | undefined;
     if (timedOut) {
         if (sseStale) {

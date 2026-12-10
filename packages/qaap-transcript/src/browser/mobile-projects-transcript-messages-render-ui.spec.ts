@@ -230,9 +230,10 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
             host.transcriptLastTransportEventAt = seeded.at;
             renderUi.renderTranscriptMessages(chatHost, streaming);
         };
-        // No agent output yet on a live stream → the connected budget (5 min) applies, not the 60s one.
+        // No agent output yet and the stream is stale (no heartbeat for 46 s): the failure card shows.
+        // A live stream never shows it, see the next test.
         host.transcriptLastStreamProgressAt = Date.now() - 301_000;
-        host.transcriptLastTransportEventAt = Date.now();
+        host.transcriptLastTransportEventAt = Date.now() - 46_000;
 
         const streaming = streamingIdleConv();
         host.transcriptLastConv = streaming;
@@ -255,6 +256,29 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         expect(retried).to.equal(1);
         const refreshedRow = messageHost.querySelector<HTMLElement>(`[${TRANSCRIPT_ACTIVITY_ROW_ATTR}]`);
         expect(refreshedRow?.classList.contains('theia-mod-stream-timed-out')).to.equal(false);
+        expect(messageHost.querySelector('.theia-mobile-agent-stream-timeout-banner')).to.equal(null);
+    });
+
+    it('shows a slow notice, never the failure card, while a live stream has no agent output for minutes', () => {
+        const { renderUi, host } = createRenderUi();
+        const chatHost = document.createElement('div');
+        chatHost.className = 'theia-mobile-agent-transcript-real-chat';
+        document.body.append(chatHost);
+
+        // 5 min without output, but the heartbeat is fresh: the backend still says streaming.
+        host.transcriptLastStreamProgressAt = Date.now() - 301_000;
+        host.transcriptLastTransportEventAt = Date.now();
+
+        const streaming = streamingIdleConv();
+        host.transcriptLastConv = streaming;
+        renderUi.renderTranscriptMessages(chatHost, streaming);
+
+        const messageHost = renderUi.resolveTranscriptMessageHost(chatHost);
+        const activityRow = messageHost.querySelector<HTMLElement>(`[${TRANSCRIPT_ACTIVITY_ROW_ATTR}]`);
+        expect(activityRow).to.not.equal(null);
+        expect(activityRow?.classList.contains('theia-mod-stream-timed-out')).to.equal(false);
+        expect(activityRow?.querySelector('.theia-mobile-agent-stream-label')?.textContent)
+            .to.not.equal('The agent didn’t respond in time');
         expect(messageHost.querySelector('.theia-mobile-agent-stream-timeout-banner')).to.equal(null);
     });
 

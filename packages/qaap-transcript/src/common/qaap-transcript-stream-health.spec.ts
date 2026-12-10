@@ -15,6 +15,9 @@ import {
     TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS,
 } from './qaap-transcript-stream-health';
 import { TRANSCRIPT_STREAM_STALL_MS, TRANSCRIPT_STREAM_TIMEOUT_MS } from './qaap-transcript-stream-status';
+import { resolveTranscriptStreamingActivityFromSegments } from './qaap-transcript-streaming-activity';
+import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { resolveTranscriptEffectiveStatus } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 
 describe('qaap-transcript-stream-health', () => {
 
@@ -88,6 +91,7 @@ describe('qaap-transcript-stream-health', () => {
         });
         expect(quiet.timedOut).to.equal(false);
         expect(quiet.stalled).to.equal(true);
+        // A live stream the backend still reports as streaming is slow, never failed: no timeout card.
         const silent = resolveTranscriptStreamHealth({
             streaming: true,
             lastProgressAtMs: 0,
@@ -95,8 +99,19 @@ describe('qaap-transcript-stream-health', () => {
             segments,
             now: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS + 1_000,
         });
-        expect(silent.timedOut).to.equal(true);
-        expect(silent.timeoutCause).to.equal('semantic_idle');
+        expect(silent.timedOut).to.equal(false);
+        expect(silent.stalled).to.equal(true);
+        // While our own send POST is still unanswered, the connected budget still applies.
+        const unanswered = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS,
+            segments,
+            now: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS + 1_000,
+            postPending: true,
+        });
+        expect(unanswered.timedOut).to.equal(true);
+        expect(unanswered.timeoutCause).to.equal('semantic_idle');
     });
 
     it('gives a cold first run the longer first-output budget before timing out', () => {
@@ -127,17 +142,32 @@ describe('qaap-transcript-stream-health', () => {
             idleMs: pastRetry.idleMs,
             timedOut: pastRetry.timedOut,
         })).to.equal(false);
+        // Live stream, backend says streaming: no timeout card and no automatic resend, however long.
         const silent = resolveTranscriptStreamHealth({
             ...base,
             lastTransportEventAtMs: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS,
             now: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS + 1_000,
         });
-        expect(silent.timedOut).to.equal(true);
+        expect(silent.timedOut).to.equal(false);
         expect(shouldAutoRetryTranscriptFirstOutput({
             streaming: true,
             awaitingFirstOutput: silent.awaitingFirstOutput,
             idleMs: silent.idleMs,
             timedOut: silent.timedOut,
+        })).to.equal(false);
+        // Our POST is unanswered: the old budget and the automatic first-output retry still apply.
+        const unanswered = resolveTranscriptStreamHealth({
+            ...base,
+            lastTransportEventAtMs: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS,
+            now: TRANSCRIPT_STREAM_CONNECTED_IDLE_TIMEOUT_MS + 1_000,
+            postPending: true,
+        });
+        expect(unanswered.timedOut).to.equal(true);
+        expect(shouldAutoRetryTranscriptFirstOutput({
+            streaming: true,
+            awaitingFirstOutput: unanswered.awaitingFirstOutput,
+            idleMs: unanswered.idleMs,
+            timedOut: unanswered.timedOut,
         })).to.equal(true);
     });
 
@@ -297,5 +327,102 @@ describe('qaap-transcript-stream-health slow first output (fake clock)', () => {
             });
             expect(afterBudget.timedOut).to.equal(true);
         });
+    });
+});
+
+describe('qaap-transcript-stream-health live stream rule (client never fails a live turn)', () => {
+    const FOUR_MINUTES_MS = 240_000;
+
+    // (a) SSE alive + backend streaming + no output for 4 minutes: slow, not failed.
+    it('(a) a live stream with no output for 4 minutes shows the slow notice, no failure card, no automatic resend', () => {
+        const health = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: FOUR_MINUTES_MS - 10_000, // heartbeat every 25 s, last one 10 s ago
+            segments: [],
+            now: FOUR_MINUTES_MS,
+        });
+        expect(health.sseStale).to.equal(false);
+        expect(health.timedOut).to.equal(false);
+        expect(health.timeoutCause).to.equal(undefined);
+        expect(health.awaitingFirstOutput).to.equal(true);
+        expect(health.slowFirstOutput).to.equal(true);
+        expect(health.stalled).to.equal(true);
+        expect(shouldAutoRetryTranscriptFirstOutput({
+            streaming: true,
+            awaitingFirstOutput: health.awaitingFirstOutput,
+            idleMs: health.idleMs,
+            timedOut: health.timedOut,
+        })).to.equal(false);
+        const slowAgentReply = resolveTranscriptStreamingActivityFromSegments([], {
+            stalled: health.stalled,
+            timedOut: health.timedOut,
+            slowFirstOutput: health.slowFirstOutput,
+        });
+        expect(slowAgentReply.kind).to.equal('slow-start');
+    });
+
+    it('(a) a live stream with a quiet mid-turn agent for 4 minutes is stalled, never timed out', () => {
+        const health = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: FOUR_MINUTES_MS - 10_000,
+            segments: [{ type: 'thinking', content: 'plan' }],
+            now: FOUR_MINUTES_MS,
+        });
+        expect(health.timedOut).to.equal(false);
+        expect(health.stalled).to.equal(true);
+    });
+
+    // (b) SSE stale + no output: the failure or timeout still shows, as before.
+    it('(b) a stale stream with no output still times out at the first-output budget', () => {
+        const base = { streaming: true, lastProgressAtMs: 0, segments: [] };
+        // Last transport event 46 s before the check point: the stream is stale.
+        const beforeBudget = resolveTranscriptStreamHealth({
+            ...base,
+            lastTransportEventAtMs: 44_000,
+            now: TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS - 1,
+        });
+        expect(beforeBudget.sseStale).to.equal(true);
+        expect(beforeBudget.timedOut).to.equal(false);
+        const atBudget = resolveTranscriptStreamHealth({
+            ...base,
+            lastTransportEventAtMs: 44_000,
+            now: TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS,
+        });
+        expect(atBudget.sseStale).to.equal(true);
+        expect(atBudget.timedOut).to.equal(true);
+        expect(atBudget.timeoutCause).to.equal('sse_disconnected');
+    });
+
+    it('(b) a stale stream with a mid-turn agent times out at the semantic budget', () => {
+        const health = resolveTranscriptStreamHealth({
+            streaming: true,
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: 0,
+            segments: [{ type: 'thinking', content: 'plan' }],
+            now: TRANSCRIPT_STREAM_TIMEOUT_MS,
+        });
+        expect(health.sseStale).to.equal(true);
+        expect(health.timedOut).to.equal(true);
+        expect(health.timeoutCause).to.equal('sse_disconnected');
+    });
+
+    // (c) backend reports failed: the error is immediate, no threshold involved.
+    it('(c) a turn the backend reports failed is not streaming, so no timeout waits and the error shows at once', () => {
+        const failedConv = { id: 'conv-1', status: 'failed', messages: [] } as unknown as QaapAgentConversationDTO;
+        const effective = resolveTranscriptEffectiveStatus(failedConv);
+        expect(effective).to.equal('failed');
+        // Even with a live stream and an idle clock far past every budget, nothing waits.
+        const health = resolveTranscriptStreamHealth({
+            streaming: effective === 'streaming',
+            lastProgressAtMs: 0,
+            lastTransportEventAtMs: FOUR_MINUTES_MS * 3,
+            segments: [],
+            now: FOUR_MINUTES_MS * 3,
+        });
+        expect(health.timedOut).to.equal(false);
+        expect(health.stalled).to.equal(false);
+        expect(health.slowFirstOutput).to.equal(false);
     });
 });
