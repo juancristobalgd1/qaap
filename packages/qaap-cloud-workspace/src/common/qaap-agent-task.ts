@@ -291,6 +291,7 @@ export namespace QaapAgentTaskKind {
 export type QaapAgentTaskDelegationRole = 'parent' | 'child';
 
 export interface QaapCreateAgentTaskRequest {
+    readonly pluginIds?: readonly string[];
     /** Reused by a client retry so a slow POST cannot start the same task twice. */
     readonly clientRequestId?: string;
     /** True when the task runs in its own git worktree. Omitted or false means the shared working tree of `cwd`. */

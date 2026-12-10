@@ -155,6 +155,7 @@ export interface PostUserMessageInternalOptions {
     readonly queueOnly?: boolean;
     /** The authenticated user sent this turn and can answer agent questions mid-turn. */
     readonly interactiveQuestions?: boolean;
+    readonly pluginIds?: readonly string[];
     /** Durable visual repair identity; all three fields are written before its task id is sealed. */
     readonly visualRepair?: {
         readonly rootUserMessageId: string;

@@ -52,6 +52,7 @@ describe('QaapPluginEndpoint', () => {
         listInstalled(owner: string): unknown[] { calls.push(`installed:${owner}`); return []; },
     };
     const fakeInstaller = {
+        async details(owner: string, id: string): Promise<unknown> { calls.push(`details:${owner}:${id}`); maybeFail(); return { skills: [] }; },
         async install(owner: string, id: string): Promise<{ id: string; sha: string }> { calls.push(`install:${owner}:${id}`); maybeFail(); return { id, sha: 'x' }; },
         async update(owner: string, id: string): Promise<{ id: string; sha: string }> { calls.push(`update:${owner}:${id}`); return { id, sha: 'x' }; },
         async setEnabled(owner: string, id: string, enabled: boolean): Promise<{ id: string; enabled: boolean }> { calls.push(`plugin-enable:${owner}:${id}:${enabled}`); return { id, enabled }; },
@@ -105,6 +106,15 @@ describe('QaapPluginEndpoint', () => {
     it('requires a signed-in owner and refuses API tokens', async () => {
         expect((await call('GET', '/marketplaces')).body.error).to.equal('unauthorized');
         expect((await call('GET', '/marketplaces', { headers: { 'x-test-session': 'token' } })).status).to.equal(403);
+    });
+
+    it('serves details only to the session owner under the plugin flag', async () => {
+        const url = '/catalog/demo%40mkt/details';
+        expect((await call('GET', url)).status).to.equal(401);
+        expect((await call('GET', url, { headers: json })).body).to.deep.equal({ skills: [] });
+        delete process.env[FLAG];
+        expect((await call('GET', url, { headers: json })).status).to.equal(404);
+        expect(calls).to.deep.equal(['details:alice:demo@mkt']);
     });
 
     it('lists marketplaces, the catalog and installed plugins for the session owner only', async () => {

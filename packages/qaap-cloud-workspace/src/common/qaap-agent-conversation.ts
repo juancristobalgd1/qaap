@@ -78,6 +78,7 @@ export const QAAP_DEFAULT_DELIVERY_MODE: QaapMessageDeliveryMode = 'queue';
  * single agent turn.
  */
 export interface QaapPendingUserMessage {
+    readonly pluginIds?: readonly string[];
     readonly id: string;
     readonly content: string;
     readonly createdAt: number;
@@ -119,6 +120,7 @@ export type QaapAgentMessageSegment =
     };
 
 export interface QaapAgentMessage {
+    readonly pluginIds?: readonly string[];
     readonly id: string;
     readonly role: QaapAgentMessageRole;
     readonly content: string;
@@ -633,6 +635,7 @@ export interface QaapAgentConversationAllResponse {
 }
 
 export interface QaapCreateAgentConversationRequest {
+    readonly pluginIds?: readonly string[];
     readonly cwd: string;
     readonly agent?: string;
     readonly title?: string;
@@ -698,6 +701,7 @@ export interface QaapCreateAgentConversationRequest {
 }
 
 export interface QaapPostAgentMessageRequest {
+    readonly pluginIds?: readonly string[];
     readonly content: string;
     /** ID of the optimistic user row that this request confirms. */
     readonly clientMessageId?: string;

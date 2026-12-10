@@ -301,7 +301,7 @@ export class MobileProjectsStickyComposerContextUi {
         );
     }
     formatComposerContextEntry(entry: StickyComposerContextEntry): StickyComposerContextChipView {
-        const fromProvider = this.host.formatContextChip?.(entry.request);
+        const fromProvider = entry.plugin ? undefined : this.host.formatContextChip?.(entry.request);
         if (!fromProvider) {
             return resolveStickyComposerContextEntry(entry);
         }

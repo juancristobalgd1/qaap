@@ -125,6 +125,7 @@ export function buildTaskCreateRequest(
         ...ownWorkingTree,
         // Clean latest user message (mention-stripped) for opt-in relevance retrieval.
         ...(lastUser?.content ? { userQuery: deps.stripLeadingAgentMention(lastUser.content) } : {}),
+        ...(lastUser?.pluginIds?.length ? { pluginIds: lastUser.pluginIds } : {}),
         ...(requestConv.autoApprove === false && !isExplicitAutoApprovePolicy(requestConv.approvalPolicyId)
             ? { autoApprove: false }
             : {}),

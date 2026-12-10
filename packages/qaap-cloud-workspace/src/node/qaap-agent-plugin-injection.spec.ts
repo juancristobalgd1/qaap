@@ -133,6 +133,17 @@ describe('QaapAgentPluginInjection', () => {
         expect(fs.existsSync(stageRoot)).to.equal(false);
     });
 
+    it('prioritizes an explicitly selected enabled plugin and ignores unknown selections', async () => {
+        const plugins = [makePlugin(root, 'first'), makePlugin(root, 'selected')];
+        const turn = await injectionWith(plugins, probeWith('--plugin-dir')).prepareTurn({
+            taskId: 'selection', ownerLogin: 'alice', harnessId: 'claude', bin: binary, baseDir, quote,
+            pluginIds: ['selected@mkt', 'missing@mkt'],
+        });
+        expect(turn?.plugins.map(plugin => plugin.id)).to.deep.equal(['selected@mkt', 'first@mkt']);
+        expect(turn?.preamble).to.include('The user selected the plugin selected. Prefer its skills: greet.');
+        expect(turn?.preamble).not.to.include('missing');
+    });
+
     it('writes nothing and returns nothing when the owner has no enabled plugins', async () => {
         const turn = await injectionWith([], probeWith('--plugin-dir')).prepareTurn({
             taskId: 'task-2', ownerLogin: 'alice', harnessId: 'claude', bin: binary, baseDir, quote,

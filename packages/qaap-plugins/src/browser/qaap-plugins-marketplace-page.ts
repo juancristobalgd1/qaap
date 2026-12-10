@@ -13,9 +13,12 @@ import type {
     QaapInstalledPluginDTO,
     QaapPluginCatalogEntryDTO,
     QaapPluginCatalogTab,
+    QaapPluginComponentDetails,
+    QaapPluginDetailsDTO,
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
 import { QaapPluginDisplayName } from '../common/qaap-plugin-display-name';
+import { createQaapPluginIcon } from './qaap-plugin-icon';
 import { QaapPluginsClient } from './qaap-plugins-client';
 import { fireQaapPluginsInstalledChanged } from './qaap-plugins-installed-changed';
 import { getQaapPluginsPageHosts, type QaapPluginsPageHost } from './qaap-plugins-page-host';
@@ -24,7 +27,6 @@ import {
     filterCatalogEntries,
     githubCommitUrl,
     groupCatalogEntriesBySection,
-    monogramLetter,
     shortSha,
 } from './qaap-plugins-catalog-view';
 
@@ -53,6 +55,8 @@ interface QaapPluginsPageState {
     addMenuOpen: boolean;
     /** Plugin id (`name@marketplace`) whose details are shown, or `undefined` for the list. */
     detailId?: string;
+    details?: QaapPluginDetailsDTO;
+    detailsError?: string;
 }
 
 /**
@@ -81,6 +85,8 @@ export class QaapPluginsMarketplacePage {
     protected header: HTMLElement | undefined;
     protected searchTimer: ReturnType<typeof setTimeout> | undefined;
     protected scrollTop = 0;
+    protected listScrollTop = 0;
+    protected detailsRequest = 0;
     protected readonly visibilityEmitter = new Emitter<boolean>();
     /** Fires with the new visibility when the page shows or hides. */
     readonly onDidChangeVisibility: Event<boolean> = this.visibilityEmitter.event;
@@ -123,7 +129,8 @@ export class QaapPluginsMarketplacePage {
             return;
         }
         this.state = QaapPluginsMarketplacePage.initialState(view);
-        this.state.detailId = pluginId;
+        this.scrollTop = 0;
+        this.listScrollTop = 0;
         this.build();
         const page = this.page!;
         this.mountedHost = undefined;
@@ -141,6 +148,9 @@ export class QaapPluginsMarketplacePage {
         }
         this.render();
         void this.reload();
+        if (pluginId) {
+            this.openDetails(pluginId);
+        }
         this.mountedHost?.onDidChangeVisibility(true);
         this.visibilityEmitter.fire(true);
     }
@@ -155,6 +165,7 @@ export class QaapPluginsMarketplacePage {
             this.searchTimer = undefined;
         }
         this.page.remove();
+        this.detailsRequest++;
         this.page = undefined;
         const host = this.mountedHost;
         this.mountedHost = undefined;
@@ -172,6 +183,8 @@ export class QaapPluginsMarketplacePage {
     setView(view: QaapPluginsPageView): void {
         this.state.view = view;
         this.state.detailId = undefined;
+        this.detailsRequest++;
+        this.scrollTop = 0;
         this.render();
     }
 
@@ -190,8 +203,9 @@ export class QaapPluginsMarketplacePage {
 
     /** Reloads marketplaces, catalog and installed plugins. Errors show in the body, never reject. */
     protected async reload(): Promise<void> {
-        this.state.loading = true;
-        this.state.loadError = undefined;
+        const state = this.state;
+        state.loading = true;
+        state.loadError = undefined;
         this.render();
         try {
             const [marketplaces, entries, installed] = await Promise.all([
@@ -199,14 +213,16 @@ export class QaapPluginsMarketplacePage {
                 this.client.catalog(),
                 this.client.listInstalled(),
             ]);
-            this.state.marketplaces = marketplaces;
-            this.state.entries = entries;
-            this.state.installed = installed;
+            state.marketplaces = marketplaces;
+            state.entries = entries;
+            state.installed = installed;
         } catch (error) {
-            this.state.loadError = QaapUserFacingErrors.toMessage(error, nls.localize('qaap/plugins/loadFailed', 'The plugins could not be loaded.'));
+            state.loadError = QaapUserFacingErrors.toMessage(error, nls.localize('qaap/plugins/loadFailed', 'The plugins could not be loaded.'));
         } finally {
-            this.state.loading = false;
-            this.render();
+            state.loading = false;
+            if (state === this.state) {
+                this.render();
+            }
         }
     }
 
@@ -236,16 +252,22 @@ export class QaapPluginsMarketplacePage {
 
     /** Runs a plugin action with the entry busy, then reloads. Failures show as a message with the server text. */
     protected async runPluginAction(pluginId: string, action: () => Promise<unknown>): Promise<void> {
-        this.state.busy.add(pluginId);
+        const state = this.state;
+        state.busy.add(pluginId);
         this.render();
         try {
             await action();
         } catch (error) {
             void this.messages.error(QaapUserFacingErrors.toMessage(error, nls.localize('qaap/plugins/actionFailed', 'The plugin action failed.')));
         } finally {
-            this.state.busy.delete(pluginId);
+            state.busy.delete(pluginId);
             fireQaapPluginsInstalledChanged();
-            await this.reload();
+            if (state === this.state && this.page) {
+                await this.reload();
+                if (state.detailId === pluginId) {
+                    void this.loadDetails(pluginId);
+                }
+            }
         }
     }
 
@@ -339,6 +361,14 @@ export class QaapPluginsMarketplacePage {
         if (!this.header) {
             return;
         }
+        this.header.hidden = this.state.detailId !== undefined;
+        if (this.toolbar) {
+            this.toolbar.hidden = this.header.hidden || this.state.view === 'manage';
+        }
+        this.page?.querySelector('.qaap-plugins-add-form')?.remove();
+        if (this.header.hidden) {
+            return;
+        }
         const refresh = this.iconButton(
             'codicon-refresh',
             nls.localize('qaap/plugins/refresh', 'Refresh'),
@@ -384,7 +414,6 @@ export class QaapPluginsMarketplacePage {
 
         this.header.replaceChildren(this.headerTitle!, refresh, addWrap, primary);
 
-        this.page?.querySelector('.qaap-plugins-add-form')?.remove();
         if (this.state.adding) {
             this.header.after(this.renderAddForm());
         }
@@ -669,21 +698,7 @@ export class QaapPluginsMarketplacePage {
     }
 
     protected renderIcon(entry: { readonly name: string; readonly iconUrl?: string }): HTMLElement {
-        const monogram = document.createElement('span');
-        monogram.className = 'qaap-plugins-icon qaap-plugins-monogram';
-        monogram.textContent = monogramLetter(QaapPluginDisplayName.humanize(entry.name));
-        monogram.classList.add(`qaap-plugins-monogram-${QaapPluginDisplayName.monogramTone(entry.name)}`);
-        monogram.setAttribute('aria-hidden', 'true');
-        if (!entry.iconUrl || !/^https:\/\//i.test(entry.iconUrl)) {
-            return monogram;
-        }
-        const image = document.createElement('img');
-        image.className = 'qaap-plugins-icon';
-        image.loading = 'lazy';
-        image.alt = '';
-        image.src = entry.iconUrl;
-        image.addEventListener('error', () => image.replaceWith(monogram));
-        return image;
+        return createQaapPluginIcon(entry.iconUrl, 'qaap-plugins-icon');
     }
 
     protected renderEntryText(entry: QaapPluginCatalogEntryDTO): HTMLElement {
@@ -755,13 +770,15 @@ export class QaapPluginsMarketplacePage {
         return toggle;
     }
 
-    protected renderKebab(pluginId: string, installed: boolean): HTMLElement {
+    protected renderKebab(pluginId: string, installed: boolean, detail?: {
+        enabled?: boolean; canInstall: boolean; repositoryUrl?: string;
+    }): HTMLElement {
         const wrap = document.createElement('div');
         wrap.className = 'qaap-plugins-kebab';
         const button = this.iconButton('codicon-kebab-vertical', nls.localize('qaap/plugins/moreActions', 'More actions'), () => {
             menu.hidden = !menu.hidden;
             button.setAttribute('aria-expanded', String(!menu.hidden));
-        }, false);
+        }, this.state.busy.has(pluginId));
         button.setAttribute('aria-haspopup', 'menu');
         button.setAttribute('aria-expanded', 'false');
         button.addEventListener('click', event => event.stopPropagation());
@@ -772,17 +789,37 @@ export class QaapPluginsMarketplacePage {
         const item = (label: string, action: () => void): HTMLButtonElement => {
             const button = this.textButton(label, () => {
                 menu.hidden = true;
+                wrap.querySelector('button')?.setAttribute('aria-expanded', 'false');
                 action();
             }, 'qaap-plugins-kebab-item');
             button.setAttribute('role', 'menuitem');
             return button;
         };
-        menu.append(item(nls.localize('qaap/plugins/details', 'Details'), () => this.openDetails(pluginId)));
+        if (!detail) {
+            menu.append(item(nls.localize('qaap/plugins/details', 'Details'), () => this.openDetails(pluginId)));
+        } else if (installed) {
+            const enabled = detail.enabled === true;
+            menu.append(item(enabled ? nls.localize('qaap/plugins/disable', 'Disable plugin') : nls.localize('qaap/plugins/enable', 'Enable plugin'),
+                () => { void this.runPluginAction(pluginId, () => this.client.setInstalledEnabled(pluginId, !enabled)); }));
+        } else if (detail.canInstall) {
+            menu.append(item(nls.localize('qaap/plugins/install', 'Install'), () => { void this.runPluginAction(pluginId, () => this.client.install(pluginId)); }));
+        }
         if (installed) {
             menu.append(item(nls.localize('qaap/plugins/update', 'Update'), () => {
                 void this.runPluginAction(pluginId, () => this.client.update(pluginId));
             }));
             menu.append(item(nls.localize('qaap/plugins/uninstall', 'Uninstall'), () => { void this.uninstall(pluginId); }));
+        }
+        if (detail) {
+            menu.append(item(nls.localize('qaap/plugins/copyId', 'Copy plugin ID'), () => {
+                void navigator.clipboard.writeText(pluginId).catch(() => this.messages.error(nls.localize('qaap/plugins/copyFailed', 'Could not copy the plugin ID.')));
+            }));
+            const repository = this.externalLink(detail.repositoryUrl, nls.localize('qaap/plugins/openRepository', 'Open repository'));
+            if (repository) {
+                repository.className = 'qaap-plugins-button qaap-plugins-kebab-item';
+                repository.setAttribute('role', 'menuitem');
+                menu.append(repository);
+            }
         }
         wrap.append(button, menu);
         return wrap;
@@ -819,7 +856,7 @@ export class QaapPluginsMarketplacePage {
                     this.openDetails(plugin.id);
                 }
             });
-            const icon = this.renderIcon({ name: plugin.name });
+            const icon = this.renderIcon(plugin);
             const text = this.renderEntryText({
                 id: plugin.id,
                 name: plugin.name,
@@ -839,157 +876,286 @@ export class QaapPluginsMarketplacePage {
     }
 
     protected openDetails(pluginId: string): void {
+        if (!this.state.detailId) {
+            this.listScrollTop = this.body?.scrollTop ?? this.scrollTop;
+        }
         this.state.detailId = pluginId;
         this.scrollTop = 0;
+        void this.loadDetails(pluginId);
+    }
+
+    protected closeDetails(): void {
+        const pluginId = this.state.detailId;
+        this.detailsRequest++;
+        this.state.detailId = undefined;
+        this.scrollTop = this.listScrollTop;
         this.render();
+        const row = Array.from(this.body?.querySelectorAll<HTMLElement>('[data-plugin-id]') ?? [])
+            .find(item => item.dataset.pluginId === pluginId);
+        row?.focus({ preventScroll: true });
+    }
+
+    protected async loadDetails(pluginId: string): Promise<void> {
+        const request = ++this.detailsRequest;
+        this.state.details = undefined;
+        this.state.detailsError = undefined;
+        this.render();
+        try {
+            const details = await this.client.details(pluginId);
+            if (request === this.detailsRequest) {
+                this.state.details = details;
+            }
+        } catch (error) {
+            if (request === this.detailsRequest) {
+                this.state.detailsError = QaapUserFacingErrors.toMessage(error,
+                    nls.localize('qaap/plugins/detailsFailed', 'The plugin details could not be loaded.'));
+            }
+        }
+        if (request === this.detailsRequest) {
+            this.renderBody();
+        }
+    }
+
+    protected async tryPlugin(pluginId: string, name: string, iconUrl: string | undefined): Promise<void> {
+        const state = this.state;
+        const host = this.mountedHost;
+        if (!host?.tryPlugin || state.busy.has(pluginId)) {
+            return;
+        }
+        state.busy.add(pluginId);
+        this.renderBody();
+        try {
+            let plugin = state.installed.find(item => item.id === pluginId);
+            if (!plugin) {
+                try {
+                    plugin = await this.client.install(pluginId);
+                } catch (error) {
+                    const installed = (await this.client.listInstalled()).find(item => item.id === pluginId);
+                    if (!installed) {
+                        throw error;
+                    }
+                    plugin = installed;
+                }
+            }
+            if (!plugin?.enabled) {
+                await this.client.setInstalledEnabled(pluginId, true);
+            }
+            if (this.page && state === this.state && state.detailId === pluginId) {
+                if (host.tryPlugin({ id: pluginId, name, iconUrl: plugin?.iconUrl ?? iconUrl })) {
+                    this.hide();
+                } else {
+                    throw new Error(nls.localize('qaap/plugins/tryNoComposer', 'Open a chat to try this plugin.'));
+                }
+            }
+        } catch (error) {
+            void this.messages.error(QaapUserFacingErrors.toMessage(error,
+                nls.localize('qaap/plugins/tryFailed', 'The plugin could not be added to the composer.')));
+        } finally {
+            state.busy.delete(pluginId);
+            fireQaapPluginsInstalledChanged();
+            if (this.page && state === this.state) {
+                await this.reload();
+            }
+        }
     }
 
     protected renderDetails(pluginId: string): HTMLElement {
         const entry = this.state.entries.find(item => item.id === pluginId);
         const installed = this.state.installed.find(item => item.id === pluginId);
-        const wrap = document.createElement('div');
+        const details = this.state.details;
+        const name = QaapPluginDisplayName.humanize(entry?.name ?? installed?.name ?? pluginId.split('@')[0]);
+        const marketplace = entry?.marketplace ?? installed?.marketplace ?? pluginId.split('@')[1];
+        const iconUrl = installed?.iconUrl ?? entry?.iconUrl;
+        const wrap = document.createElement('article');
         wrap.className = 'qaap-plugins-details';
+        wrap.setAttribute('aria-labelledby', 'qaap-plugins-detail-title');
 
-        const back = this.textButton(nls.localize('qaap/plugins/back', 'Back'), () => {
-            this.state.detailId = undefined;
-            this.render();
-        }, 'qaap-plugins-back');
+        const nav = document.createElement('nav');
+        nav.className = 'qaap-plugins-details-nav';
+        nav.setAttribute('aria-label', nls.localize('qaap/plugins/navigation', 'Plugin navigation'));
+        const crumb = this.textButton(nls.localize('qaap/plugins/title', 'Plugins'), () => this.closeDetails(), 'qaap-plugins-back');
+        const current = document.createElement('span');
+        current.setAttribute('aria-current', 'page');
+        current.textContent = name;
+        const divider = document.createElement('span');
+        divider.className = 'codicon codicon-chevron-right';
+        divider.setAttribute('aria-hidden', 'true');
+        const back = this.textButton(nls.localize('qaap/plugins/back', 'Back'), () => this.closeDetails(), 'qaap-plugins-back qaap-plugins-detail-back');
         back.setAttribute('aria-label', nls.localize('qaap/plugins/backToList', 'Back to the list'));
-        wrap.append(back);
+        nav.append(crumb, divider, current, back);
 
-        if (!entry && !installed) {
-            wrap.append(this.renderEmpty(nls.localize('qaap/plugins/detailsMissing', 'This plugin is no longer in the catalog.'), false));
-            return wrap;
-        }
-
-        const name = entry?.name ?? installed!.name;
-        const marketplace = entry?.marketplace ?? installed!.marketplace;
-        const source = this.state.marketplaces.find(item => item.name === marketplace)?.source ?? marketplace;
-        const version = entry?.version ?? installed?.version;
-        const sha = entry?.installed?.sha ?? installed?.sha;
-        const description = entry?.description ?? installed?.description ?? '';
-
-        const heading = document.createElement('div');
+        const heading = document.createElement('header');
         heading.className = 'qaap-plugins-details-heading';
-        heading.append(this.renderIcon({ name, iconUrl: entry?.iconUrl }));
-        const titleBox = document.createElement('div');
-        const title = document.createElement('h3');
-        title.textContent = QaapPluginDisplayName.humanize(name);
-        title.title = pluginId;
-        const from = document.createElement('div');
-        from.className = 'qaap-plugins-details-meta';
-        from.textContent = nls.localize('qaap/plugins/detailsFrom', 'From {0}', marketplace);
-        titleBox.append(title, from);
-        heading.append(titleBox);
-        wrap.append(heading);
+        const title = document.createElement('h2');
+        title.id = 'qaap-plugins-detail-title';
+        title.textContent = name;
+        heading.append(this.renderIcon({ name, iconUrl }), title);
 
-        const facts = document.createElement('dl');
-        facts.className = 'qaap-plugins-facts';
-        const addFact = (label: string, value: string | HTMLElement | undefined): void => {
-            if (value === undefined || value === '') {
-                return;
-            }
-            const dt = document.createElement('dt');
-            dt.textContent = label;
-            const dd = document.createElement('dd');
-            if (typeof value === 'string') {
-                dd.textContent = value;
-            } else {
-                dd.append(value);
-            }
-            facts.append(dt, dd);
-        };
-        addFact(nls.localize('qaap/plugins/factVersion', 'Version'), version);
-        const short = shortSha(sha);
-        const commit = githubCommitUrl(source, sha);
-        if (short) {
-            if (commit) {
-                const link = document.createElement('a');
-                link.href = commit;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.textContent = short;
-                addFact(nls.localize('qaap/plugins/factCommit', 'Commit'), link);
-            } else {
-                addFact(nls.localize('qaap/plugins/factCommit', 'Commit'), short);
-            }
+        const actions = document.createElement('div');
+        actions.className = 'qaap-plugins-details-actions';
+        const busy = this.state.busy.has(pluginId);
+        const canInstall = Boolean(entry?.installable);
+        const repo = details?.source?.repo;
+        const repositoryUrl = repo && /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}` : undefined;
+        if (entry || installed) {
+            actions.append(this.renderKebab(pluginId, Boolean(installed), {
+                enabled: installed?.enabled, canInstall, repositoryUrl,
+            }));
         }
-        addFact(nls.localize('qaap/plugins/factAuthor', 'Author'), entry?.author);
-        addFact(nls.localize('qaap/plugins/factLicense', 'License'), entry?.license ?? installed?.license);
-        if (entry?.homepage && /^https:\/\//i.test(entry.homepage)) {
-            const link = document.createElement('a');
-            link.href = entry.homepage;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = entry.homepage;
-            addFact(nls.localize('qaap/plugins/factHomepage', 'Homepage'), link);
+        if (this.mountedHost?.tryPlugin && (installed || canInstall)) {
+            const tryButton = this.textButton(nls.localize('qaap/plugins/tryNow', 'Try now'), () => {
+                void this.tryPlugin(pluginId, name, iconUrl);
+            }, 'qaap-plugins-primary qaap-plugins-try');
+            tryButton.disabled = busy;
+            const glyph = this.spinner();
+            if (!busy) {
+                glyph.className = 'codicon codicon-comment-discussion';
+            }
+            tryButton.prepend(glyph);
+            actions.append(tryButton);
         }
-        wrap.append(facts);
-
+        heading.append(actions);
+        const description = details?.manifest.description ?? installed?.description ?? entry?.description;
+        wrap.append(nav, heading);
         if (description) {
             const text = document.createElement('p');
             text.className = 'qaap-plugins-details-description';
             text.textContent = description;
             wrap.append(text);
         }
-
-        if (installed) {
-            wrap.append(this.renderComponentList(nls.localize('qaap/plugins/skills', 'Skills'), installed.components.skills));
-            wrap.append(this.renderComponentList(nls.localize('qaap/plugins/commands', 'Commands'), installed.components.commands.map(command => `/${command}`)));
-            if (installed.unsupportedComponents.length > 0) {
-                const note = document.createElement('div');
-                note.className = 'qaap-plugins-unsupported';
-                const heading2 = document.createElement('h4');
-                heading2.textContent = nls.localize('qaap/plugins/notSupported', 'Not supported yet');
-                const hint = document.createElement('p');
-                hint.textContent = nls.localize('qaap/plugins/notSupportedNote', 'MCP servers, hooks, agents and panels from plugins are coming soon.');
-                const list = document.createElement('ul');
-                for (const item of installed.unsupportedComponents) {
-                    const li = document.createElement('li');
-                    li.textContent = item;
-                    list.append(li);
-                }
-                note.append(heading2, hint, list);
-                wrap.append(note);
+        if (this.state.detailsError) {
+            const error = this.renderEmpty(this.state.detailsError, false);
+            error.setAttribute('role', 'alert');
+            error.append(this.textButton(nls.localize('qaap/plugins/retry', 'Try again'), () => { void this.loadDetails(pluginId); }));
+            wrap.append(error);
+        } else if (!details) {
+            wrap.append(this.renderSkeleton());
+        }
+        if (details) {
+            const mcpPending = nls.localize('qaap/plugins/mcpPending', 'Plugin MCP servers are not active yet.');
+            if (details.mcpServers.length > 0) {
+                wrap.append(this.renderComponentList(nls.localize('qaap/plugins/mcpServers', 'MCP servers'),
+                    details.mcpServers.map(server => ({ name: server })), 'codicon-server', mcpPending));
+            } else if (details.unsupportedComponents.some(component => component === '.mcp.json' || component === 'mcpServers')) {
+                wrap.append(this.renderComponentList(nls.localize('qaap/plugins/mcpServers', 'MCP servers'), [], 'codicon-server', mcpPending, false));
+            }
+            if (details.skills.length) {
+                wrap.append(this.renderComponentList(nls.localize('qaap/plugins/skills', 'Skills'), details.skills, 'codicon-sparkle'));
+            }
+            if (details.commands.length) {
+                const commands = details.commands.map(command => ({ ...command, name: `/${command.name}` }));
+                wrap.append(this.renderComponentList(nls.localize('qaap/plugins/commands', 'Commands'), commands, 'codicon-terminal'));
+            }
+            const unsupported = nls.localize('qaap/plugins/notSupported', 'Not supported yet');
+            if (details.agents || details.unsupportedComponents.includes('agents')) {
+                wrap.append(this.renderComponentList(nls.localize('qaap/plugins/agents', 'Agents'), [], 'codicon-robot',
+                    unsupported, details.agents || false));
+            }
+            if (details.hooks) {
+                wrap.append(this.renderComponentList(nls.localize('qaap/plugins/hooks', 'Hooks'), [], 'codicon-plug', unsupported, 1));
             }
         }
 
-        const actions = document.createElement('div');
-        actions.className = 'qaap-plugins-details-actions';
-        if (installed) {
-            actions.append(
-                this.renderToggle(pluginId, installed.enabled, this.state.busy.has(pluginId)),
-                this.textButton(nls.localize('qaap/plugins/update', 'Update'), () => { void this.runPluginAction(pluginId, () => this.client.update(pluginId)); }),
-                this.textButton(nls.localize('qaap/plugins/uninstall', 'Uninstall'), () => { void this.uninstall(pluginId); }),
-            );
-        } else if (entry?.installable) {
-            actions.append(this.textButton(nls.localize('qaap/plugins/install', 'Install'), () => {
-                void this.runPluginAction(pluginId, () => this.client.install(pluginId));
-            }, 'qaap-plugins-primary'));
-        }
-        wrap.append(actions);
+        const information = document.createElement('section');
+        information.className = 'qaap-plugins-detail-section';
+        const infoTitle = document.createElement('h3');
+        infoTitle.textContent = nls.localize('qaap/plugins/information', 'Information');
+        const version = details?.manifest.version ?? installed?.version ?? entry?.version;
+        const sha = details?.sha ?? installed?.sha ?? entry?.installed?.sha;
+        const website = details?.manifest.homepage ?? entry?.homepage;
+        information.append(infoTitle, this.renderFacts([
+            [nls.localize('qaap/plugins/developer', 'Developer'), details?.manifest.author ?? entry?.author],
+            [nls.localize('qaap/plugins/category', 'Category'), entry?.category],
+            [nls.localize('qaap/plugins/factVersion', 'Version'), version && version !== 'unversioned' ? version : shortSha(sha)],
+            [nls.localize('qaap/plugins/website', 'Website'), this.externalLink(website, website)],
+            [nls.localize('qaap/plugins/factLicense', 'License'), details?.license ?? installed?.license ?? entry?.license],
+            [nls.localize('qaap/plugins/marketplace', 'Marketplace'), marketplace],
+        ]));
+        wrap.append(information);
+
+        const advanced = document.createElement('details');
+        advanced.className = 'qaap-plugins-detail-section qaap-plugins-advanced';
+        const summary = document.createElement('summary');
+        summary.textContent = nls.localize('qaap/plugins/advanced', 'Advanced details');
+        const commitUrl = repo ? githubCommitUrl(repo, sha) : undefined;
+        advanced.append(summary, this.renderFacts([
+            [nls.localize('qaap/plugins/pluginId', 'Plugin ID'), pluginId],
+            [nls.localize('qaap/plugins/source', 'Source'), repo ? `${repo}${details?.source?.path ? `/${details.source.path}` : ''}` : undefined],
+            [nls.localize('qaap/plugins/factCommit', 'Commit'), this.externalLink(commitUrl, shortSha(sha)) ?? shortSha(sha)],
+            [nls.localize('qaap/plugins/installedDate', 'Installed'), installed ? new Date(installed.installedAt).toLocaleDateString() : undefined],
+            [nls.localize('qaap/plugins/staged', 'Components available to agents'), installed
+                ? [...installed.components.skills, ...installed.components.commands.map(command => `/${command}`)].join(', ') : undefined],
+        ]));
+        wrap.append(advanced);
         return wrap;
     }
 
-    protected renderComponentList(title: string, items: readonly string[]): HTMLElement {
-        const block = document.createElement('div');
-        block.className = 'qaap-plugins-components';
-        const heading = document.createElement('h4');
-        heading.textContent = title;
+    protected renderFacts(items: ReadonlyArray<readonly [string, string | HTMLElement | undefined]>): HTMLElement {
+        const facts = document.createElement('dl');
+        facts.className = 'qaap-plugins-facts';
+        for (const [label, value] of items) {
+            if (value) {
+                const dt = document.createElement('dt');
+                dt.textContent = label;
+                const dd = document.createElement('dd');
+                dd.append(value);
+                facts.append(dt, dd);
+            }
+        }
+        return facts;
+    }
+
+    protected externalLink(url: string | undefined, label: string | undefined): HTMLAnchorElement | undefined {
+        if (!url || !label || !/^https:\/\//i.test(url)) {
+            return undefined;
+        }
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = label;
+        const glyph = document.createElement('span');
+        glyph.className = 'codicon codicon-link-external';
+        glyph.setAttribute('aria-hidden', 'true');
+        link.append(' ', glyph);
+        return link;
+    }
+
+    protected renderComponentList(title: string, items: readonly QaapPluginComponentDetails[], icon: string, note?: string,
+        count: number | false = items.length): HTMLElement {
+        const block = document.createElement('section');
+        block.className = 'qaap-plugins-detail-section';
+        const heading = document.createElement('h3');
+        heading.textContent = count === false ? title : nls.localize('qaap/plugins/componentCount', '{0} ({1})', title, count);
         block.append(heading);
-        if (items.length === 0) {
-            const none = document.createElement('p');
-            none.textContent = nls.localize('qaap/plugins/componentsNone', 'None');
-            block.append(none);
-            return block;
+        if (note) {
+            const hint = document.createElement('p');
+            hint.className = 'qaap-plugins-details-meta';
+            hint.textContent = note;
+            block.append(hint);
         }
-        const list = document.createElement('ul');
-        for (const item of items) {
-            const li = document.createElement('li');
-            li.textContent = item;
-            list.append(li);
+        if (items.length) {
+            const list = document.createElement('ul');
+            list.className = 'qaap-plugins-component-list';
+            for (const item of items) {
+                const row = document.createElement('li');
+                const tile = document.createElement('span');
+                tile.className = `qaap-plugins-component-icon codicon ${icon}`;
+                tile.setAttribute('aria-hidden', 'true');
+                const copy = document.createElement('div');
+                const name = document.createElement('strong');
+                name.textContent = item.name;
+                copy.append(name);
+                if (item.description) {
+                    const description = document.createElement('p');
+                    description.textContent = item.description;
+                    copy.append(description);
+                }
+                row.append(tile, copy);
+                list.append(row);
+            }
+            block.append(list);
         }
-        block.append(list);
         return block;
     }
 

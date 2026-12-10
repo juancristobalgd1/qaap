@@ -113,6 +113,7 @@ export async function createProjectChatSessionExtracted(ctx: MobileProjectsPanel
         capabilityOverrides?: Record<string, boolean>;
         genericCapabilitySelections?: GenericCapabilitySelections;
         variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
+        pluginIds?: readonly string[];
         agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel;
         latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks'];
     },): Promise<import('@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts').QaapProjectChatSessionCreated> {
@@ -157,6 +158,7 @@ export async function submitTranscriptViaBackendConversationExtracted(ctx: Mobil
         capabilityOverrides?: Record<string, boolean>;
         genericCapabilitySelections?: GenericCapabilitySelections;
         variables?: AIVariableResolutionRequest[];
+        pluginIds?: readonly string[];
         widget?: AIChatInputWidget;
         agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel;
         imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[];

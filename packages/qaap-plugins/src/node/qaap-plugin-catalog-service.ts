@@ -29,6 +29,7 @@ import {
 import { QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
 import { QaapPluginMessages } from './qaap-plugin-messages';
+import { qaapPluginIconUrl } from './qaap-plugin-icons';
 import {
     QaapInstalledPluginRecord,
     QaapPluginCatalogRecord,
@@ -275,7 +276,7 @@ export class QaapPluginCatalogService {
             keywords: plugin.keywords.length ? plugin.keywords : undefined,
             license: plugin.license,
             homepage: plugin.homepage,
-            iconUrl: plugin.iconUrl,
+            iconUrl: qaapPluginIconUrl(plugin.name, marketplace, plugin.iconUrl),
             installable,
             reason: installable ? undefined : 'unsupported-source',
             installed: installed ? { version: installed.version, sha: installed.sha, enabled: installed.enabled, installedAt: installed.installedAt } : undefined,
@@ -283,6 +284,7 @@ export class QaapPluginCatalogService {
     }
 
     protected toInstalledDto(plugin: QaapInstalledPluginRecord): QaapInstalledPluginDTO {
+        const entry = this.store.getMarketplace(plugin.owner, plugin.marketplace)?.catalog.find(item => item.name === plugin.name);
         return {
             id: plugin.id,
             name: plugin.name,
@@ -293,6 +295,8 @@ export class QaapPluginCatalogService {
             installedAt: plugin.installedAt,
             license: plugin.manifest.license,
             description: plugin.manifest.description,
+            iconUrl: qaapPluginIconUrl(plugin.name, plugin.marketplace, entry?.iconUrl),
+            apps: plugin.manifest.apps?.map(({ id, title }) => ({ id, title })),
             components: { skills: plugin.components.skills, commands: plugin.components.commands },
             unsupportedComponents: plugin.unsupported,
         };

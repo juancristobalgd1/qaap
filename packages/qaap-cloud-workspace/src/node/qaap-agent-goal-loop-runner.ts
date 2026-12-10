@@ -36,6 +36,7 @@ import {
 import { isQaapAgentTaskFinished, type QaapAgentTask } from '../common/qaap-agent-task';
 import { billableAgentDurationMs } from '../common/qaap-billing-agent-runtime';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import type { QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
@@ -194,7 +195,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
         const lastTurn = this.latestUserMessage(conv);
         // Taken before posting so the anchor turn counts as started within the loop.
         const now = Date.now();
-        const posted = this.postLoopTurn(conv, prompt, 1, lastTurn);
+        const posted = this.postLoopTurn(conv, prompt, 1, lastTurn, readQaapPluginIds(request.pluginIds));
         const anchor = this.latestUserMessage(posted);
         let state = createGoalLoopState({ goal, budget, anchorUserMessageId: anchor?.id ?? '', now });
         if (posted.status !== 'streaming' || !anchor) {
@@ -377,7 +378,8 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
         this.commit(conversationId, next);
     }
 
-    protected postLoopTurn(conv: QaapAgentConversation, prompt: string, iteration: number, previousTurn: QaapAgentMessage | undefined): QaapAgentConversation {
+    protected postLoopTurn(conv: QaapAgentConversation, prompt: string, iteration: number, previousTurn: QaapAgentMessage | undefined,
+        pluginIds?: readonly string[]): QaapAgentConversation {
         try {
             return this.store.postUserMessage(
                 conv.id,
@@ -390,7 +392,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
                 conv.approvalPolicyId,
                 conv.toolApprovalRules,
                 undefined,
-                { goalLoopIteration: iteration },
+                { goalLoopIteration: iteration, ...(pluginIds ? { pluginIds } : {}) },
             );
         } catch (error) {
             console.warn('[qaap-agent-goal-loop] could not post the loop turn:', error);

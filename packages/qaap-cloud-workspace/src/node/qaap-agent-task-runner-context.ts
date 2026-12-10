@@ -414,7 +414,7 @@ export interface QaapAgentTaskRunnerContext {
     /** The note about the user's enabled MCP servers this turn does not get, for the turn's prompt; `undefined` when there is none. */
     userMcpDetachedHintForTask?(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'delegationRole' | 'startedByPerson' | 'interactiveQuestions'>): string | undefined;
     /** Stages the owner's enabled plugins for this turn (flag on, plugins enabled): native flags and/or a prompt preamble. */
-    prepareAgentPluginsForTurn?(task: Pick<QaapAgentTask, 'id' | 'cwd' | 'ownerLogin'>, agentId: string | undefined, quote: (value: string) => string): Promise<QaapAgentPluginTurn | undefined>;
+    prepareAgentPluginsForTurn?(task: Pick<QaapAgentTask, 'id' | 'cwd' | 'ownerLogin'>, agentId: string | undefined, quote: (value: string) => string, pluginIds?: readonly string[]): Promise<QaapAgentPluginTurn | undefined>;
     /** One-line notice that a turn with attached user MCP servers starts without the `user` toolset, with the reason. */
     noteUserMcpSkipped?(taskId: string, reason: string): void;
     /** Issues a parent turn's delegation credentials; what the spawn needs to wire the delegation MCP server, or undefined. */

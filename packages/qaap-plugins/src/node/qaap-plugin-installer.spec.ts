@@ -134,6 +134,43 @@ describe('QaapPluginInstaller', () => {
         expect(record.version).to.equal('unversioned');
     });
 
+    it('caches pinned catalog details without installing and keeps unsupported server configuration private', async () => {
+        const fixture = await standardRepository(SHA_1, '1.2.0');
+        fixture.files['plugins/demo/.mcp.json'] = JSON.stringify({ mcpServers: { drawing: { command: 'secret-command' } } });
+        await addMarketplace('alice', 'o/mkt', await repository('o/mkt', SHA_1, fixture.files));
+        const first = await installer.details('alice', 'demo@mkt');
+        expect(first.sha).to.equal(SHA_1);
+        expect(first.skills).to.deep.equal([{ name: 'greet', description: 'Greets people' }]);
+        expect(first.mcpServers).to.deep.equal(['drawing']);
+        expect(JSON.stringify(first)).not.to.include('secret-command');
+        expect(store.listInstalled('alice')).to.be.empty;
+        github.repositories.delete('o/mkt');
+        expect(JSON.parse(JSON.stringify(await installer.details('alice', 'demo@mkt')))).to.deep.equal(JSON.parse(JSON.stringify(first)));
+        await expectError(installer.details('bob', 'demo@mkt'), 'not-found');
+    });
+
+    it('only serves an explicitly declared standalone app from an enabled plugin owned by the caller', async () => {
+        const fixture = await standardRepository(SHA_1, '1.0.0');
+        fixture.files['plugins/demo/.claude-plugin/plugin.json'] = JSON.stringify({
+            name: 'demo',
+            ui: { surfaces: [
+                { id: 'editor', title: 'Editor', entry: './app.html' },
+                { id: 'missing', entry: './does-not-exist.html' },
+                { id: 'outside', entry: '../outside.html' },
+                { id: 'mcp', server: 'tools', resourceUri: 'ui://tools/editor.html' },
+            ] },
+        });
+        fixture.files['plugins/demo/app.html'] = '<button>Open file</button>';
+        await addMarketplace('alice', 'o/mkt', await repository('o/mkt', SHA_1, fixture.files));
+        await installer.install('alice', 'demo@mkt');
+        expect(catalog.listInstalled('alice')[0].apps).to.deep.equal([{ id: 'editor', title: 'Editor' }]);
+        expect(installer.readApp('alice', 'demo@mkt', 'editor')).to.equal('<button>Open file</button>');
+        expect(() => installer.readApp('bob', 'demo@mkt', 'editor')).to.throw(QaapPluginError);
+        expect(() => installer.readApp('alice', 'demo@mkt', 'mcp')).to.throw(QaapPluginError);
+        await installer.setEnabled('alice', 'demo@mkt', false);
+        expect(() => installer.readApp('alice', 'demo@mkt', 'editor')).to.throw(QaapPluginError);
+    });
+
     it('refuses to install twice and refuses sources it cannot run', async () => {
         await addMarketplace('alice', 'o/mkt', await standardRepository(SHA_1, '1.0.0'));
         await installer.install('alice', 'demo@mkt');

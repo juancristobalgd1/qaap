@@ -256,6 +256,7 @@ export class MobileProjectsBackgroundTaskUi {
             capabilityOverrides?: Record<string, boolean>;
             genericCapabilitySelections?: GenericCapabilitySelections;
             variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
+            pluginIds?: readonly string[];
             /** Omitted → the server's `'auto'`: a worktree only when another thread is active on the repository. */
             isolation?: QaapAgentConversationIsolation;
             /** The user chose "Continue here" on the dirty-workspace dialog: share the uncommitted tree. */
@@ -394,6 +395,7 @@ export class MobileProjectsBackgroundTaskUi {
             capabilityOverrides?: Record<string, boolean>;
             genericCapabilitySelections?: GenericCapabilitySelections;
             variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
+            pluginIds?: readonly string[];
             /** Omitted → the server's `'auto'`: a worktree only when another thread is active on the repository. */
             isolation?: QaapAgentConversationIsolation;
             /** The user chose "Continue here" on the dirty-workspace dialog: share the uncommitted tree. */
@@ -605,6 +607,7 @@ export class MobileProjectsBackgroundTaskUi {
             capabilityOverrides?: Record<string, boolean>;
             genericCapabilitySelections?: GenericCapabilitySelections;
             variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
+            pluginIds?: readonly string[];
             isolation?: QaapAgentConversationIsolation;
             acceptDirty?: boolean;
             agentModel?: QaapCreateAgentTaskQaiqModel;
@@ -655,7 +658,7 @@ export class MobileProjectsBackgroundTaskUi {
             title: draft,
             // "Until done": the goal loop posts the first turn itself (start requires an idle thread). In the cloud: the
             // move starts the first turn there (a move requires an idle thread too).
-            ...(options.untilDone || options.runInCloud ? {} : { message: outbound }),
+            ...(options.untilDone || options.runInCloud ? {} : { message: outbound, pluginIds: options.pluginIds }),
             interactionModeId: options.modeId,
             effort: options.effort,
             approvalPolicyId,
@@ -693,7 +696,7 @@ export class MobileProjectsBackgroundTaskUi {
             return { summary: movedSummary, outbound };
         }
         if (options.untilDone) {
-            const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound);
+            const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds);
             const startedSummary = conversationToSummary(started);
             this.host.conversations?.recordSnapshot(startedSummary);
             return { summary: startedSummary, outbound };
@@ -729,10 +732,11 @@ export class MobileProjectsBackgroundTaskUi {
         conversationId: string,
         draft: string,
         outbound: string,
+        pluginIds?: readonly string[],
     ): Promise<QaapAgentConversationDTO> {
         try {
             await this.boundedSubmitStage(
-                startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound }),
+                startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound, pluginIds }),
                 30_000,
                 'starting the goal loop',
             );

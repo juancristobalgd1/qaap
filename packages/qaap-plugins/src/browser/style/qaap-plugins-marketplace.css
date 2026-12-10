@@ -3,13 +3,19 @@
  * product tokens (--q-*). The narrow breakpoint is the product's 767px (MOBILE_NARROW_VIEWPORT_MEDIA_QUERY).
  */
 
+/* In the Work Hub's center column the page covers the chat, as Automations does: the host is positioned by the Work Hub
+   (theia-mod-has-work-hub-automations) and the page's own body scrolls. */
 .qaap-plugins-page {
+    position: absolute;
+    inset: 0;
+    z-index: 19;
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    box-sizing: border-box;
     background: var(--theia-editor-background, #1e1e1e);
     color: var(--theia-foreground, #cccccc);
     font-family: var(--q-font-sans, inherit);
@@ -23,16 +29,19 @@
     z-index: 1000;
 }
 
+/* Title and actions share one row; the actions wrap below the title when the center column is narrow. */
 .qaap-plugins-header {
     display: flex;
     align-items: center;
-    gap: var(--q-space-4, 8px);
+    gap: var(--q-space-4, 8px) var(--q-space-6, 12px);
     padding: var(--q-space-8, 16px) var(--q-space-10, 20px) var(--q-space-6, 12px);
     flex-wrap: wrap;
 }
 
 .qaap-plugins-title {
-    margin: 0 auto 0 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
     font-size: var(--q-text-title, 22px);
     font-weight: 600;
     line-height: var(--q-leading-tight, 1.12);
@@ -182,11 +191,13 @@
 }
 
 /* Tabs on the left, search on the right, one row on desktop (the stacked layout is in the 767px block below). */
+/* Tabs and search share one row when there is room; the search wraps to the full width below otherwise. */
 .qaap-plugins-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--q-space-6, 12px);
+    gap: var(--q-space-4, 8px) var(--q-space-6, 12px);
     padding: 0 var(--q-space-10, 20px) var(--q-space-6, 12px);
 }
 
@@ -217,9 +228,8 @@
 }
 
 .qaap-plugins-search {
-    flex: 0 1 40%;
-    width: 40%;
-    min-width: 200px;
+    flex: 1 1 240px;
+    min-width: 0;
     max-width: 460px;
 }
 
@@ -256,10 +266,12 @@
 }
 
 /* Rows are separated by spacing only: no card border or background. */
+/* Columns follow the container, not the viewport: two or more rows of 320px fit, otherwise one full-width column. */
 .qaap-plugins-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
     gap: var(--q-space-2, 4px) var(--q-space-8, 16px);
+    min-width: 0;
 }
 
 .qaap-plugins-row {
@@ -283,7 +295,7 @@
 
 .qaap-plugins-row-text {
     display: flex;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     flex-direction: column;
     min-width: 0;
 }
@@ -319,38 +331,13 @@
     object-fit: cover;
 }
 
-/* Fallback icon: the first letter on a theme chart color picked from the plugin name (see QaapPluginDisplayName.monogramTone). */
-.qaap-plugins-monogram {
+.qaap-plugins-icon.qaap-plugin-icon-fallback {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--theia-editor-background);
-    font-size: 18px;
-    font-weight: 600;
-}
-
-.qaap-plugins-monogram-blue {
-    background: var(--theia-charts-blue);
-}
-
-.qaap-plugins-monogram-green {
-    background: var(--theia-charts-green);
-}
-
-.qaap-plugins-monogram-orange {
-    background: var(--theia-charts-orange);
-}
-
-.qaap-plugins-monogram-purple {
-    background: var(--theia-charts-purple);
-}
-
-.qaap-plugins-monogram-red {
-    background: var(--theia-charts-red);
-}
-
-.qaap-plugins-monogram-yellow {
-    background: var(--theia-charts-yellow);
+    background: var(--theia-toolbar-hoverBackground);
+    color: var(--theia-descriptionForeground);
+    font-size: 20px;
 }
 
 .qaap-plugins-toggle {
@@ -463,71 +450,22 @@
     margin-top: var(--q-space-10, 20px);
 }
 
+.qaap-plugins-header[hidden] {
+    display: none;
+}
+
 .qaap-plugins-details {
     display: flex;
     flex-direction: column;
-    gap: var(--q-space-6, 12px);
-    margin-top: var(--q-space-10, 20px);
-}
-
-.qaap-plugins-back {
-    align-self: flex-start;
-}
-
-.qaap-plugins-details-heading {
-    display: flex;
-    align-items: center;
-    gap: var(--q-space-6, 12px);
-}
-
-.qaap-plugins-details-heading h3 {
-    margin: 0;
-    font-size: var(--q-text-lg, 18px);
-}
-
-.qaap-plugins-details-meta {
-    color: var(--theia-descriptionForeground, #9d9d9d);
-}
-
-.qaap-plugins-facts {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--q-space-3, 6px) var(--q-space-8, 16px);
-    margin: 0;
-}
-
-.qaap-plugins-facts dt {
-    color: var(--theia-descriptionForeground, #9d9d9d);
-}
-
-.qaap-plugins-facts dd {
-    margin: 0;
+    gap: var(--q-space-8, 16px);
+    max-width: 850px;
+    margin: 0 auto;
+    padding: var(--q-space-8, 16px) 0;
     overflow-wrap: anywhere;
 }
 
-.qaap-plugins-components h4,
-.qaap-plugins-unsupported h4 {
-    margin: 0 0 var(--q-space-2, 4px);
-    font-size: var(--q-text-body, 14px);
-}
-
-.qaap-plugins-components ul,
-.qaap-plugins-unsupported ul {
-    margin: 0;
-    padding-left: var(--q-space-8, 16px);
-}
-
-.qaap-plugins-unsupported {
-    padding: var(--q-space-6, 12px);
-    border-radius: 12px;
-    border: 1px dashed var(--theia-widget-border, #454545);
-}
-
-.qaap-plugins-unsupported p {
-    margin: 0 0 var(--q-space-3, 6px);
-    color: var(--theia-descriptionForeground, #9d9d9d);
-}
-
+.qaap-plugins-details-nav,
+.qaap-plugins-details-heading,
 .qaap-plugins-details-actions {
     display: flex;
     flex-wrap: wrap;
@@ -535,28 +473,122 @@
     gap: var(--q-space-4, 8px);
 }
 
-@media (max-width: 767px) {
-    .qaap-plugins-grid {
-        grid-template-columns: minmax(0, 1fr);
-    }
+.qaap-plugins-detail-back {
+    margin-inline-start: auto;
+}
 
+.qaap-plugins-details-heading {
+    gap: var(--q-space-8, 16px);
+}
+
+.qaap-plugins-details-heading .qaap-plugins-icon {
+    width: 88px;
+    height: 88px;
+    flex: none;
+    object-fit: contain;
+    font-size: 38px;
+}
+
+.qaap-plugins-details-heading h2 {
+    flex: 1 1 180px;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--q-text-title, 22px);
+}
+
+.qaap-plugins-details-actions {
+    margin-inline-start: auto;
+}
+
+.qaap-plugins-try {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--q-space-3, 6px);
+}
+
+.qaap-plugins-details-description,
+.qaap-plugins-details-meta {
+    margin: 0;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-plugins-detail-section {
+    padding-top: var(--q-space-6, 12px);
+    border-top: 1px solid var(--theia-widget-border);
+}
+
+.qaap-plugins-detail-section h3 {
+    margin: 0 0 var(--q-space-4, 8px);
+    font-size: var(--q-text-body, 14px);
+}
+
+.qaap-plugins-component-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-4, 8px);
+    list-style: none;
+    padding: 0;
+    margin: var(--q-space-4, 8px) 0 0;
+}
+
+.qaap-plugins-component-list li {
+    display: flex;
+    align-items: center;
+    gap: var(--q-space-6, 12px);
+}
+
+.qaap-plugins-component-list p {
+    margin: 2px 0 0;
+    white-space: normal;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-plugins-component-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border-radius: 8px;
+    background: var(--theia-toolbar-hoverBackground);
+}
+
+.qaap-plugins-facts {
+    display: grid;
+    grid-template-columns: minmax(0, min(40%, 180px)) minmax(0, 1fr);
+    gap: var(--q-space-3, 6px) var(--q-space-8, 16px);
+    margin: 0;
+}
+
+.qaap-plugins-facts dt {
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-plugins-facts dd {
+    margin: 0;
+}
+
+.qaap-plugins-advanced summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.qaap-plugins-advanced .qaap-plugins-facts {
+    margin-top: var(--q-space-4, 8px);
+}
+
+@media (max-width: 767px) {
     .qaap-plugins-header {
         padding: var(--q-space-6, 12px) var(--q-space-8, 16px);
     }
 
-    /* Stacked: tabs above a full-width search, one column of rows. */
     .qaap-plugins-toolbar {
-        flex-direction: column;
-        align-items: stretch;
         padding-left: var(--q-space-8, 16px);
         padding-right: var(--q-space-8, 16px);
     }
 
     .qaap-plugins-search {
-        flex: none;
-        width: 100%;
         max-width: none;
-        min-width: 0;
     }
 
     .qaap-plugins-body {

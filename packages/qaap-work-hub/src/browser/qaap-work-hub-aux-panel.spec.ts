@@ -170,33 +170,36 @@ describe('qaap-work-hub-aux-panel', () => {
     /** Lets the panel's asynchronous plugin refresh land before the assertions. */
     const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
 
-    function pluginDoc(id: string, enabled = true): QaapInstalledPluginDTO {
+    function pluginDoc(id: string, enabled = true, withApp = true): QaapInstalledPluginDTO {
         const name = id.split('@')[0];
         return {
             id, name, marketplace: 'official', version: '1.2.0', sha: 'abcdef1234567', enabled, installedAt: 1,
             description: `${name} helps`, components: { skills: ['doc-helper'], commands: ['commit'] }, unsupportedComponents: [],
+            apps: withApp ? [{ id: 'editor', title: name.charAt(0).toUpperCase() + name.slice(1) }] : undefined,
         };
     }
 
-    function pluginsHarness(installed: QaapInstalledPluginDTO[], insert = true): {
+    function pluginsHarness(installed: QaapInstalledPluginDTO[]): {
         host: QaapWorkHubAuxPluginsHost;
-        inserted: string[];
+        appRequests: string[];
         opened: string[];
         setInstalled(next: QaapInstalledPluginDTO[]): void;
     } {
         let list = installed;
         const changed = new Emitter<void>();
-        const inserted: string[] = [];
+        const appRequests: string[] = [];
         const opened: string[] = [];
         return {
             host: {
                 listInstalled: async () => list,
                 onDidChangeInstalled: changed.event,
-                setEnabled: async () => undefined,
-                insertComposerText: text => { inserted.push(text); return insert; },
+                readApp: async (pluginId, appId) => {
+                    appRequests.push(`${pluginId}/${appId}`);
+                    return '<main>App editor</main>';
+                },
                 openMarketplace: () => { opened.push('marketplace'); },
             },
-            inserted,
+            appRequests,
             opened,
             setInstalled: next => { list = next; changed.fire(); },
         };
@@ -222,7 +225,7 @@ describe('qaap-work-hub-aux-panel', () => {
     });
 
     it('lists the enabled plugins, and opens each in its own tab once', async () => {
-        const plugins = pluginsHarness([pluginDoc('alpha@official'), pluginDoc('beta@official'), pluginDoc('gamma@official', false)]);
+        const plugins = pluginsHarness([pluginDoc('alpha@official'), pluginDoc('beta@official'), pluginDoc('gamma@official', false), pluginDoc('skill-only@official', true, false)]);
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
@@ -233,44 +236,43 @@ describe('qaap-work-hub-aux-panel', () => {
 
         rows[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
         expect(tabKinds(panel)).to.deep.equal(['plugin']);
-        expect(panel.element.querySelector('.qaap-work-hub-aux-plugin h2')?.textContent).to.equal('Alpha');
+        await settle();
+        expect(panel.element.querySelector('.qaap-work-hub-aux-plugin-app:not([hidden]) iframe')?.getAttribute('title')).to.equal('Alpha');
 
         panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-add')!.click();
         pluginRows(panel)[1].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
         expect(tabKinds(panel)).to.deep.equal(['plugin', 'plugin']);
-        expect(panel.element.querySelector('.qaap-work-hub-aux-plugin h2')?.textContent).to.equal('Beta');
+        await settle();
+        expect(panel.element.querySelector('.qaap-work-hub-aux-plugin-app:not([hidden]) iframe')?.getAttribute('title')).to.equal('Beta');
 
         panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-add')!.click();
         pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
         expect(tabKinds(panel)).to.deep.equal(['plugin', 'plugin', 'launcher']);
-        expect(panel.element.querySelector('.qaap-work-hub-aux-plugin h2')?.textContent).to.equal('Alpha');
+        await settle();
+        expect(panel.element.querySelector('.qaap-work-hub-aux-plugin-app:not([hidden]) iframe')?.getAttribute('title')).to.equal('Alpha');
     });
 
-    it('says that no plugins are installed when the list is empty', async () => {
-        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: pluginsHarness([]).host });
+    it('says that no apps are installed when plugins only provide skills', async () => {
+        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: pluginsHarness([pluginDoc('skill-only@official', true, false)]).host });
         panel.toggle();
         await settle();
-        expect(panel.element.querySelector('.qaap-work-hub-aux-panel-plugins-empty')?.textContent).to.equal('No plugins installed.');
+        expect(panel.element.querySelector('.qaap-work-hub-aux-panel-plugins-empty')?.textContent).to.equal('No plugin apps installed.');
         expect(pluginRows(panel)).to.be.empty;
     });
 
-    it('puts Use and Run text into the composer through the host, and says so when there is no composer', async () => {
+    it('keeps the app sandboxed and disposes its frame when the tab closes', async () => {
         const plugins = pluginsHarness([pluginDoc('alpha@official')]);
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
         pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
-        panel.element.querySelector<HTMLButtonElement>('button[aria-label="Use doc-helper"]')!.click();
-        panel.element.querySelector<HTMLButtonElement>('button[aria-label="Run /commit"]')!.click();
-        expect(plugins.inserted).to.deep.equal(['Use the doc-helper skill: ', '/commit ']);
-
-        const noComposer = pluginsHarness([pluginDoc('alpha@official')], false);
-        const detached = createHarness({ pluginsEnabled: true, pluginsHost: noComposer.host });
-        detached.panel.toggle();
         await settle();
-        pluginRows(detached.panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
-        detached.panel.element.querySelector<HTMLButtonElement>('button[aria-label="Run /commit"]')!.click();
-        expect(detached.panel.element.querySelector('.qaap-work-hub-aux-plugin-notice')?.textContent).to.equal('Open a chat to use this.');
+        const iframe = panel.element.querySelector('iframe')!;
+        expect(iframe.getAttribute('sandbox')).to.equal('allow-scripts allow-downloads');
+        expect(iframe.srcdoc).to.include('<main>App editor</main>');
+        expect(plugins.appRequests).to.deep.equal(['alpha@official/editor']);
+        panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-tab-close')!.click();
+        expect(panel.element.querySelector('iframe')).to.equal(null);
     });
 
     it('closes a plugin tab when its plugin is uninstalled', async () => {

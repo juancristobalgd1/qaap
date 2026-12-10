@@ -68,6 +68,16 @@ describe('QaapPluginsMarketplacePage', () => {
             listMarketplaces: sinon.stub().callsFake(async () => marketplaces),
             catalog: sinon.stub().callsFake(async () => entries),
             listInstalled: sinon.stub().callsFake(async () => installed),
+            details: sinon.stub().callsFake(async (id: string) => ({
+                manifest: { name: id.split('@')[0] },
+                sha: 'abcdef1234',
+                skills: [{ name: 'doc', description: 'Reads documentation' }],
+                commands: [],
+                mcpServers: [],
+                agents: 0,
+                hooks: false,
+                unsupportedComponents: [],
+            })),
             refreshMarketplace: sinon.stub().callsFake(async (name: string) => marketplaces.find(item => item.name === name)),
             setMarketplaceEnabled: sinon.stub().callsFake(async (name: string, enabled: boolean) => {
                 marketplaces = marketplaces.map(item => item.name === name ? { ...item, enabled } : item);
@@ -235,8 +245,30 @@ describe('QaapPluginsMarketplacePage', () => {
             sha: 'abcdef1234', enabled: true, installedAt: 1, components: { skills: ['doc'], commands: [] }, unsupportedComponents: [],
         }];
         dialog.show('browse', 'doc-0@claude-plugins-official');
-        await waitFor(() => root().querySelector('.qaap-plugins-details') !== null);
-        expect(root().querySelector('.qaap-plugins-details h3')?.textContent).to.equal('Doc 0');
+        await waitFor(() => root().querySelector('.qaap-plugins-component-list') !== null);
+        expect(root().querySelector('.qaap-plugins-details h2')?.textContent).to.equal('Doc 0');
+        expect(root().textContent).to.include('Skills (1)').and.include('Reads documentation');
+        expect(root().querySelector<HTMLDetailsElement>('.qaap-plugins-advanced')?.open).to.equal(false);
+    });
+
+    it('installs an uninstalled plugin and returns its selection to the composer', async () => {
+        const mount = document.createElement('main');
+        document.body.append(mount);
+        const attach = sinon.stub().returns(true);
+        const release = addQaapPluginsPageHost({ resolveMount: () => mount, onDidChangeVisibility: () => undefined, tryPlugin: attach });
+        const id = 'doc-0@claude-plugins-official';
+        client.install.resolves({ id, enabled: true });
+        try {
+            dialog.show('browse', id);
+            await waitFor(() => button('Try now') !== undefined);
+            button('Try now')!.click();
+            await waitFor(() => !dialog.isVisible());
+            expect(client.install.calledOnceWithExactly(id)).to.equal(true);
+            expect(attach.firstCall.args[0]).to.deep.include({ id, name: 'Doc 0' });
+        } finally {
+            release();
+            mount.remove();
+        }
     });
 
     it('reports a failed install with the server message and leaves the row installable', async () => {

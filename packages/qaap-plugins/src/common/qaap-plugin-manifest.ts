@@ -35,6 +35,23 @@ export function isValidQaapPluginName(name: unknown): name is string {
     return typeof name === 'string' && NAME_PATTERN.test(name);
 }
 
+export function readQaapPluginIds(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) {
+        return undefined;
+    }
+    const ids = new Set<string>();
+    for (const id of value.slice(0, 20)) {
+        if (typeof id !== 'string' || id.length > 129) {
+            continue;
+        }
+        const parts = id.split('@');
+        if (parts.length === 2 && parts.every(isValidQaapPluginName)) {
+            ids.add(id);
+        }
+    }
+    return ids.size ? [...ids] : undefined;
+}
+
 /**
  * A path from an untrusted manifest, normalized to POSIX form without `./` prefixes and trailing slashes.
  * `''` is the plugin root. Refused: non-strings, backslashes, NUL, absolute paths, drive letters, `~`,

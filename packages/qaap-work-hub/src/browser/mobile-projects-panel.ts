@@ -76,6 +76,7 @@ import {
     type QaapAgentToolApprovalRules,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
 import {
+    attachComposerPlugin,
     type StickyComposerContextEntry,
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import {
@@ -117,6 +118,7 @@ import {
     type QaapWorkHubAutomationsProject,
 } from './qaap-work-hub-automations-page';
 import { QAAP_PLUGINS_OPEN_MARKETPLACE_COMMAND_ID } from '@theia/qaap-plugins/lib/common/qaap-plugins-marketplace-command';
+import type { QaapPluginComposerSelection } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
 import { addQaapPluginsPageHost, getQaapPluginsPageController, type QaapPluginsPageHost } from '@theia/qaap-plugins/lib/browser/qaap-plugins-page-host';
 import { QaapWorkHubIssuesPage, type QaapWorkHubIssuesProject } from './qaap-work-hub-issues-page';
 import type { QaapGithubIssueSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
@@ -354,6 +356,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             ? undefined
             : this.currentProjectsScrollHost(),
         onDidChangeVisibility: visible => { this.onPluginsPageVisibilityChanged(visible); },
+        tryPlugin: plugin => this.addPluginToComposer(plugin),
     };
     /** Registers {@link pluginsPageHost} for the panel's lifetime. */
     protected readonly pluginsPageHostRelease = addQaapPluginsPageHost(this.pluginsPageHost);
@@ -1989,8 +1992,35 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         getQaapPluginsPageController()?.hide();
     }
 
+    addPluginToComposer(plugin: QaapPluginComposerSelection): boolean {
+        if (!this.resolveExternalComposerProject()) {
+            return false;
+        }
+        this.closePluginsPage();
+        const transcript = this.resolveActiveComposerContextTarget() === 'transcript';
+        attachComposerPlugin(transcript ? this.transcriptOverlayHost.transcriptComposerContext : this.stickyComposerContext, plugin);
+        if (transcript) {
+            this.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+        } else {
+            this.stickyComposerRenderUi.renderStickyComposer();
+        }
+        this.focusComposerDraft();
+        return true;
+    }
+
+    protected focusComposerDraft(): boolean {
+        const transcript = this.transcriptOverlayHost.transcriptComposerHost;
+        return this.stickyComposerColumnUi.focusDraft(transcript?.isConnected ? transcript : this.stickyComposerHost);
+    }
+
     /** Marks the sidebar entry and the composer state while the plugin page is on screen in this panel. */
     protected onPluginsPageVisibilityChanged(visible: boolean): void {
+        if (visible) {
+            // The command can open the page from anywhere (composer, launcher): the other center pages step aside first.
+            QaapWorkHubAutomationsPage.hideAll();
+            this.closeIssuesPage();
+            this.closePullRequestDetail();
+        }
         this.currentProjectsScrollHost().classList.toggle(QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS, visible);
         this.node.closest('.theia-mobile-projects')?.classList.toggle(QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS, visible);
         MobileWorkHubSessionsSidebar.setPluginsActiveIn(this.node.ownerDocument, visible);
@@ -2032,7 +2062,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
-    public async submitBackgroundAgentTask(project: MobileProjectEntry, draft: string, options: { openConversation?: boolean; forceVps?: boolean; selectedAgentId?: string; modeId?: string; autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: import('@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules; capabilityOverrides?: Record<string, boolean>; genericCapabilitySelections?: GenericCapabilitySelections; variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>; worktree?: boolean; agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel; } = {},): Promise<QaapAgentConversationSummaryDTO | undefined> {
+    public async submitBackgroundAgentTask(project: MobileProjectEntry, draft: string, options: { openConversation?: boolean; forceVps?: boolean; selectedAgentId?: string; modeId?: string; autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: import('@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules; capabilityOverrides?: Record<string, boolean>; genericCapabilitySelections?: GenericCapabilitySelections; variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>; pluginIds?: readonly string[]; worktree?: boolean; agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel; } = {},): Promise<QaapAgentConversationSummaryDTO | undefined> {
         return submitBackgroundAgentTaskExtracted(this, project, draft, options);
     }
 
@@ -2086,7 +2116,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return resolveExternalComposerProjectExtracted(this);
     }
 
-    protected async createProjectChatSession(project: MobileProjectEntry, cwd: string, draft: string, options: { forceVps?: boolean; selectedAgentId?: string; modeId?: string; autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: import('@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules; capabilityOverrides?: Record<string, boolean>; genericCapabilitySelections?: GenericCapabilitySelections; variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>; agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel; latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks']; },): Promise<import('@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts').QaapProjectChatSessionCreated> {
+    protected async createProjectChatSession(project: MobileProjectEntry, cwd: string, draft: string, options: { forceVps?: boolean; selectedAgentId?: string; modeId?: string; autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: import('@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules; capabilityOverrides?: Record<string, boolean>; genericCapabilitySelections?: GenericCapabilitySelections; variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>; pluginIds?: readonly string[]; agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel; latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks']; },): Promise<import('@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts').QaapProjectChatSessionCreated> {
         return createProjectChatSessionExtracted(this, project, cwd, draft, options);
     }
 
@@ -2175,7 +2205,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
-    public async submitTranscriptViaBackendConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, content: string, options: { selectedAgentId?: string; modeId?: string; autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: import('@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules; capabilityOverrides?: Record<string, boolean>; genericCapabilitySelections?: GenericCapabilitySelections; variables?: AIVariableResolutionRequest[]; widget?: AIChatInputWidget; agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel; imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[]; parallel?: boolean; deliveryMode?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapMessageDeliveryMode; clientMessageId?: string; queueOnly?: boolean; } = {},): Promise<boolean> {
+    public async submitTranscriptViaBackendConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, content: string, options: { selectedAgentId?: string; modeId?: string; autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: import('@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules').QaapAgentToolApprovalRules; capabilityOverrides?: Record<string, boolean>; genericCapabilitySelections?: GenericCapabilitySelections; variables?: AIVariableResolutionRequest[]; pluginIds?: readonly string[]; widget?: AIChatInputWidget; agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel; imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[]; parallel?: boolean; deliveryMode?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapMessageDeliveryMode; clientMessageId?: string; queueOnly?: boolean; } = {},): Promise<boolean> {
         return submitTranscriptViaBackendConversationExtracted(this, project, summary, content, options);
     }
 

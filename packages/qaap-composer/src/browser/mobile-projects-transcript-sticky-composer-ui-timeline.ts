@@ -28,7 +28,7 @@ import {
     type TranscriptFollowUpEntry,
 } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-follow-up-queue';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
-import { createComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
+import { attachComposerPlugin, createComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { QaapPendingUserMessageDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { QaapQueuedMessageAction } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-render-ui-context';
 import {
@@ -578,6 +578,9 @@ export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyC
         .filter(request => !existingRequests.has(request))
         .map(request => createComposerContextEntry(request));
     ctx.host.transcriptComposerContext = [...restored, ...ctx.host.transcriptComposerContext];
+    for (const plugin of entry.plugins ?? []) {
+        attachComposerPlugin(ctx.host.transcriptComposerContext, plugin);
+    }
     ctx.host.transcriptFollowUpQueue.removeAt(summary.id, index);
     if (entry.serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {
         void ctx.host.transcriptMessagesUi.cancelQueuedMessage(summary.id, entry.serverPendingId);
@@ -635,6 +638,10 @@ export async function handleTranscriptQueuedMessageActionExtracted(ctx: MobilePr
         return;
     }
     ctx.host.transcriptComposerDraft = pending.content;
+    for (const id of pending.pluginIds ?? []) {
+        const name = id.split('@')[0].replace(/[-_]+/g, ' ');
+        attachComposerPlugin(ctx.host.transcriptComposerContext, { id, name });
+    }
     await messagesUi?.cancelQueuedMessage(conversationId, pending.id);
     ctx.remountTranscriptStickyComposer();
 }

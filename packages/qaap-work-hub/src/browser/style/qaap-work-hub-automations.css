@@ -28,6 +28,11 @@
 }
 
 /* Automations is not a chat: the composer steps aside while it is open (the tab bar stays, with its sidebar toggle). */
+/* While a center page (Automations or Plugins) is open, nothing of the chat stays in the column: welcome, chips, transcript. */
+.theia-mobile-projects-scroll.theia-mod-has-work-hub-automations > :not(.qaap-work-hub-automations):not(.qaap-plugins-page) {
+  display: none !important;
+}
+
 .theia-mobile-projects.theia-mod-work-hub-automations-active .theia-mobile-projects-sticky-composer,
 .theia-mobile-projects.theia-mod-work-hub-automations-active .theia-mobile-projects-fab {
   display: none !important;

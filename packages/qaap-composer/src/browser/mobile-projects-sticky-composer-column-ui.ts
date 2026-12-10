@@ -69,7 +69,19 @@ export function syncStickyComposerRunPermissions(
 }
 
 export class MobileProjectsStickyComposerColumnUi {
+    protected readonly draftInputs = new WeakMap<HTMLElement, HTMLTextAreaElement>();
+
     constructor(protected readonly host: MobileProjectsStickyComposerColumnHost) { }
+
+    focusDraft(host: HTMLElement): boolean {
+        const column = host.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
+        const input = column ? this.draftInputs.get(column) : undefined;
+        if (!input || input.disabled || !input.isConnected) {
+            return false;
+        }
+        input.focus();
+        return true;
+    }
 
     buildStickyComposerColumn(options: {
         project: MobileProjectEntry;
@@ -378,6 +390,7 @@ export class MobileProjectsStickyComposerColumnUi {
         });
         updateSend();
         options.onSendControlMounted?.(updateSend);
+        this.draftInputs.set(column, input);
 
         bindStickyComposerControlClick(improveBtn, ev => {
             ev.preventDefault();

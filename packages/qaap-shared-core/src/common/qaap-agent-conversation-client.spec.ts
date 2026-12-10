@@ -15,6 +15,7 @@ import {
     looksLikeSelfReportedAgentStopFailure,
     cancelConversation,
     preferQaapConversationSummary,
+    postConversationMessage,
     registerConversationLiveCancel,
     type QaapAgentConversationSummaryDTO,
 } from './qaap-agent-conversation-client';
@@ -265,6 +266,26 @@ describe('create requests surface the server error text', () => {
         expect(isMaxConcurrentRunsError(error)).to.equal(true);
         expect((error as QaapConversationMessageError).message).to.equal('This session already runs 3 agents.');
         expect((error as QaapConversationMessageError).details).to.equal(body);
+    });
+});
+
+describe('composer plugin selection', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+    });
+
+    it('sends the plugin IDs separately from the text on new tasks and follow-ups', async () => {
+        const bodies: unknown[] = [];
+        globalThis.fetch = async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            return Response.json({ id: 'conversation-1' });
+        };
+        const pluginIds = ['demo@mkt'];
+        await createConversation({ cwd: '/repo', message: 'Hello', pluginIds });
+        await postConversationMessage('conversation-1', 'Continue', { pluginIds });
+        expect(bodies[0]).to.deep.include({ message: 'Hello', pluginIds });
+        expect(bodies[1]).to.deep.include({ content: 'Continue', pluginIds });
     });
 });
 

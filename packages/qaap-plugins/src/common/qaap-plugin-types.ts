@@ -106,6 +106,43 @@ export interface QaapPluginComponentsDTO {
     readonly commands: string[];
 }
 
+export interface QaapPluginComponentDetails {
+    readonly name: string;
+    readonly description?: string;
+}
+
+export interface QaapPluginComposerSelection {
+    readonly id: string;
+    readonly name: string;
+    readonly iconUrl?: string;
+}
+
+export interface QaapPluginAppDTO {
+    readonly id: string;
+    readonly title: string;
+}
+
+/** Display metadata only. Configuration, commands and credentials are never sent here. */
+export interface QaapPluginDetailsDTO {
+    readonly manifest: {
+        readonly name: string;
+        readonly description?: string;
+        readonly version?: string;
+        readonly author?: string;
+        readonly homepage?: string;
+    };
+    readonly skills: QaapPluginComponentDetails[];
+    readonly commands: QaapPluginComponentDetails[];
+    readonly mcpServers: string[];
+    readonly agents: number;
+    readonly hooks: boolean;
+    readonly unsupportedComponents: string[];
+    readonly license?: string;
+    readonly sha: string;
+    readonly source?: { readonly repo: string; readonly path: string };
+    readonly installed?: QaapPluginInstalledStateDTO;
+}
+
 /** An installed plugin of the owner. */
 export interface QaapInstalledPluginDTO {
     readonly id: string;
@@ -117,6 +154,9 @@ export interface QaapInstalledPluginDTO {
     readonly installedAt: number;
     readonly license?: string;
     readonly description?: string;
+    readonly iconUrl?: string;
+    /** Standalone applications available to open in the Work Hub. */
+    readonly apps?: readonly QaapPluginAppDTO[];
     readonly components: QaapPluginComponentsDTO;
     /** Components present in the plugin that this build does not support yet (shown as "not yet supported"). */
     readonly unsupportedComponents: string[];

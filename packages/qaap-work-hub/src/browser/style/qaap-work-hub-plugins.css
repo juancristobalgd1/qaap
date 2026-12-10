@@ -104,150 +104,47 @@
     cursor: pointer;
 }
 
-/* The plugin's monogram, sized for a launcher row (40px) or a tab (16px). */
-.qaap-work-hub-aux-plugin-monogram {
-    width: 40px;
-    height: 40px;
-    flex: none;
-    border-radius: 10px;
-    font-size: 18px;
+.qaap-work-hub-aux-panel-plugin-row .qaap-plugins-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    font-size: 15px;
 }
 
-.qaap-work-hub-aux-plugin-monogram-small {
+.qaap-plugins-icon.qaap-work-hub-aux-plugin-icon-small {
     width: 16px;
     height: 16px;
     border-radius: 4px;
     font-size: 10px;
 }
 
-.qaap-work-hub-aux-panel-plugin-row .qaap-work-hub-aux-plugin-monogram {
-    width: 32px;
-    height: 32px;
-    font-size: 15px;
-}
-
-.qaap-work-hub-aux-plugin {
+.qaap-work-hub-aux-plugin,
+.qaap-work-hub-aux-plugin-app {
     display: flex;
-    flex-direction: column;
-    gap: var(--q-space-6, 12px);
-    min-height: 0;
-    padding: var(--q-space-8, 16px);
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-}
-
-.qaap-work-hub-aux-plugin-head {
-    display: flex;
-    align-items: center;
-    gap: var(--q-space-4, 8px);
-}
-
-.qaap-work-hub-aux-plugin-title {
     flex: 1;
-    min-width: 0;
-}
-
-.qaap-work-hub-aux-plugin-title h2 {
-    margin: 0;
-    overflow: hidden;
-    font-size: var(--q-text-title, 18px);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.qaap-work-hub-aux-plugin-meta,
-.qaap-work-hub-aux-plugin-message,
-.qaap-work-hub-aux-plugin-note,
-.qaap-work-hub-aux-plugin-none,
-.qaap-work-hub-aux-plugin-notice {
-    margin: 0;
-    color: var(--theia-descriptionForeground, #9d9d9d);
-    font-size: var(--q-text-small, 12px);
-}
-
-.qaap-work-hub-aux-plugin-toggle {
-    position: relative;
-    flex: none;
-    width: 34px;
-    height: 20px;
-    border: 0;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--theia-foreground) 22%, transparent);
-    cursor: pointer;
-}
-
-.qaap-work-hub-aux-plugin-toggle::after {
-    content: '';
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--theia-foreground, #cccccc);
-    transition: transform 120ms ease;
-}
-
-.qaap-work-hub-aux-plugin-toggle.theia-mod-on {
-    background: var(--theia-button-background, #0e639c);
-}
-
-.qaap-work-hub-aux-plugin-toggle.theia-mod-on::after {
-    transform: translateX(14px);
-}
-
-.qaap-work-hub-aux-plugin-description {
-    margin: 0;
-}
-
-.qaap-work-hub-aux-plugin-block h3 {
-    margin: 0 0 var(--q-space-2, 4px);
-    font-size: var(--q-text-small, 12px);
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-
-.qaap-work-hub-aux-plugin-list {
-    display: flex;
     flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.qaap-work-hub-aux-plugin-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--q-space-4, 8px);
-    padding: 6px 0;
-    border-bottom: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
-}
-
-.qaap-work-hub-aux-plugin-item-label {
+    min-height: 0;
     overflow: hidden;
-    font-family: var(--theia-code-font-family, monospace);
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
-.qaap-work-hub-aux-plugin-item-action {
-    flex: none;
-    padding: 2px 12px;
+.qaap-work-hub-aux-plugin[hidden],
+.qaap-work-hub-aux-plugin-app[hidden] {
+    display: none;
+}
+
+.qaap-work-hub-aux-plugin-app iframe {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
     border: 0;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
-    color: var(--theia-foreground, #cccccc);
-    font: inherit;
-    font-size: var(--q-text-small, 12px);
-    cursor: pointer;
-}
-
-.qaap-work-hub-aux-plugin-note {
-    font-style: italic;
 }
 
 .qaap-work-hub-aux-plugin-message {
-    padding: var(--q-space-8, 16px) 0;
+    margin: var(--q-space-8, 16px);
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-aux-plugin-app > .qaap-work-hub-aux-panel-plugin-open {
+    align-self: flex-start;
+    margin-inline-start: var(--q-space-8, 16px);
 }

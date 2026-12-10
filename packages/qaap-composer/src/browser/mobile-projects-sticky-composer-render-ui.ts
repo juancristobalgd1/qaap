@@ -23,7 +23,9 @@ import {
     reconcileAgentToolApprovalRules,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
 import {
+    attachComposerPlugin,
     composerContextRequests,
+    composerPluginIds,
     disposeComposerContextEntries,
     revokeComposerContextPreview,
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
@@ -497,7 +499,9 @@ export class MobileProjectsStickyComposerRenderUi {
                     : resolveExplicitAgentForSubmit(draft, {
                         pinnedChatAgentId: resolvedPinnedId,
                     }) ?? resolvedPinnedId;
-                const variables = composerContextRequests(this.host.stickyComposerContext);
+                const context = this.host.stickyComposerContext;
+                const variables = composerContextRequests(context);
+                const pluginIds = composerPluginIds(context);
                 const modeId = QAAP_COMPOSER_SUBMIT_MODE_ID;
                 const autoApprove = resolveComposerAutoApprove(
                     showApprovalPolicy,
@@ -511,6 +515,7 @@ export class MobileProjectsStickyComposerRenderUi {
                     selectedAgentId,
                     modeId,
                     variables: variables.length > 0 ? variables : undefined,
+                    pluginIds,
                     autoApprove,
                 };
                 const destination = this.host.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestination(project);
@@ -534,16 +539,18 @@ export class MobileProjectsStickyComposerRenderUi {
                     openModelPicker: () => { this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project); },
                     effort: resolveComposerEffortLevel(cwd, selectedAgentId, readStoredAgentModel(cwd, selectedAgentId)?.modelId),
                 });
-                void done.then(started => {
+                const restoreDraft = (): void => {
                     // Nothing was sent (not ready, model held, cancelled): give the prompt back unless the user typed anew.
-                    if (!started && !this.readStickyComposerDraft(project).trim()) {
-                        this.writeStickyComposerDraft(project, draft);
-                    }
-                }, () => {
                     if (!this.readStickyComposerDraft(project).trim()) {
                         this.writeStickyComposerDraft(project, draft);
                     }
-                }).finally(() => this.renderStickyComposer());
+                    for (const entry of context) {
+                        if (entry.plugin) {
+                            attachComposerPlugin(this.host.stickyComposerContext, entry.plugin);
+                        }
+                    }
+                };
+                void done.then(started => { if (!started) { restoreDraft(); } }, restoreDraft).finally(() => this.renderStickyComposer());
             },
             onSubmitBlocked: () => {
                 if (this.host.stickyComposerContextUi.hasPendingComposerAttachments()) {

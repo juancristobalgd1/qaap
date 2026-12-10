@@ -10,6 +10,7 @@ import {
     QaapInstalledPluginDTO,
     QaapPluginCatalogEntryDTO,
     QaapPluginCatalogTab,
+    QaapPluginDetailsDTO,
     QaapPluginMarketplaceAddRequest,
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
@@ -69,6 +70,14 @@ export class QaapPluginsClient {
 
     async listInstalled(): Promise<QaapInstalledPluginDTO[]> {
         return (await this.send<{ plugins: QaapInstalledPluginDTO[] }>('GET', `${QAAP_PLUGINS_API_PATH}/installed`)).plugins;
+    }
+
+    async readApp(id: string, surfaceId: string): Promise<string> {
+        return (await this.send<{ html: string }>('GET', `${this.installedPath(id)}/apps/${encodeURIComponent(surfaceId)}`)).html;
+    }
+
+    details(id: string): Promise<QaapPluginDetailsDTO> {
+        return this.send('GET', `${QAAP_PLUGINS_API_PATH}/catalog/${encodeURIComponent(id)}/details`);
     }
 
     async install(id: string): Promise<QaapInstalledPluginDTO | undefined> {

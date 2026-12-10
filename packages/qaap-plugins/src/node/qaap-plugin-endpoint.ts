@@ -22,6 +22,7 @@ import {
 } from '../common/qaap-plugin-types';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginInstaller } from './qaap-plugin-installer';
+import { findQaapPluginIcon } from './qaap-plugin-icons';
 import { QaapPluginMessages } from './qaap-plugin-messages';
 import { isQaapPluginsEnabled } from './qaap-plugin-storage';
 
@@ -74,7 +75,17 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
         app.post(`${base}/marketplaces/:name/refresh`, QaapAsyncRoute.wrap('qaap-plugins-marketplace-refresh', (req, res) => this.handleRefreshMarketplace(req, res)));
         app.put(`${base}/marketplaces/:name`, QaapAsyncRoute.wrap('qaap-plugins-marketplace-enable', (req, res) => this.handleSetMarketplaceEnabled(req, res)));
         app.get(`${base}/catalog`, QaapAsyncRoute.wrap('qaap-plugins-catalog', (req, res) => this.handleCatalog(req, res)));
+        app.get(`${base}/catalog/:id/details`, QaapAsyncRoute.wrap('qaap-plugins-details', (req, res) => this.handleDetails(req, res)));
+        app.get(`${base}/icons/:marketplace/:name.png`, (req, res) => {
+            const file = findQaapPluginIcon(String(req.params.name), String(req.params.marketplace));
+            if (file) {
+                res.set('X-Content-Type-Options', 'nosniff').sendFile(file, { maxAge: '1d' });
+            } else {
+                this.sendError(res, 'not-found');
+            }
+        });
         app.get(`${base}/installed`, QaapAsyncRoute.wrap('qaap-plugins-installed', (req, res) => this.handleListInstalled(req, res)));
+        app.get(`${base}/installed/:id/apps/:surfaceId`, QaapAsyncRoute.wrap('qaap-plugins-app', (req, res) => this.handleReadApp(req, res)));
         app.post(`${base}/install`, QaapAsyncRoute.wrap('qaap-plugins-install', (req, res) => this.handleInstall(req, res)));
         app.post(`${base}/installed/:id/update`, QaapAsyncRoute.wrap('qaap-plugins-update', (req, res) => this.handleUpdate(req, res)));
         app.put(`${base}/installed/:id`, QaapAsyncRoute.wrap('qaap-plugins-installed-enable', (req, res) => this.handleSetInstalledEnabled(req, res)));
@@ -159,6 +170,24 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
         const owner = this.requireOwner(req, res, false);
         if (owner) {
             await this.answer(res, async () => this.send(res, 200, { plugins: this.catalog.listInstalled(owner) }));
+        }
+    }
+
+    protected async handleDetails(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, false);
+        if (owner) {
+            await this.answer(res, async () => this.send(res, 200, await this.installer.details(owner, String(req.params.id))));
+        }
+    }
+
+    protected async handleReadApp(req: Request, res: Response): Promise<void> {
+        const owner = this.requireOwner(req, res, false);
+        if (owner) {
+            await this.answer(res, async () => {
+                const html = this.installer.readApp(owner, String(req.params.id), String(req.params.surfaceId));
+                res.set('X-Content-Type-Options', 'nosniff');
+                this.send(res, 200, { html });
+            });
         }
     }
 

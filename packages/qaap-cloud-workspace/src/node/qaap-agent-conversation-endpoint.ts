@@ -78,6 +78,7 @@ import {
     normalizeQaapVisualPreviewUrl,
     type QaapPreviewVisualValidationResult,
 } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
+import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
@@ -930,6 +931,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 agent: body.agent,
                 title: body.title,
                 message: body.message,
+                pluginIds: readQaapPluginIds(body.pluginIds),
                 // A person is sending this from the composer: the first turn may ask them questions.
                 interactiveQuestions: true,
                 agentModel: body.agentModel ?? body.qaiqModel,
@@ -1173,6 +1175,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 // A person sent this from the composer, so the turn may ask them questions mid-turn.
                 {
                     interactiveQuestions: true,
+                    pluginIds: readQaapPluginIds(body.pluginIds),
                     ...(clientMessageId ? { clientMessageId } : {}),
                     ...(queueOnly ? { queueOnly: true } : {}),
                 },

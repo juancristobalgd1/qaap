@@ -8,7 +8,10 @@ import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { ImageContextVariable, IMAGE_CONTEXT_VARIABLE } from '@theia/ai-chat/lib/common/image-context-variable';
 import {
+    attachComposerPlugin,
     buildPendingComposerContextArg,
+    composerContextRequests,
+    composerPluginIds,
     type StickyComposerContextEntry,
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import {
@@ -21,6 +24,31 @@ import {
 } from './qaap-sticky-composer-context-ui';
 
 describe('qaap-sticky-composer-context-ui', () => {
+
+    it('renders the selected plugin as one removable chip without including it in attachment resolution', () => {
+        const dispose = enableJSDOM();
+        try {
+            const items: StickyComposerContextEntry[] = [];
+            const plugin = { id: 'demo@mkt', name: 'Demo', iconUrl: '/qaap/api/plugins/icons/claude-plugins-official/demo.png' };
+            attachComposerPlugin(items, plugin);
+            attachComposerPlugin(items, plugin);
+            const strip = renderStickyComposerContextStrip({
+                items,
+                formatChip: item => resolveStickyComposerContextEntry(item),
+                onRemoveItem: index => { items.splice(index, 1); },
+                onClearAll: () => undefined,
+            });
+            expect(composerPluginIds(items)).to.deep.equal(['demo@mkt']);
+            expect(composerContextRequests(items)).to.deep.equal([]);
+            const chip = strip.querySelector('.theia-mod-kind-plugin')!;
+            expect(chip.textContent).to.equal('Demo');
+            expect(chip.querySelector('img')?.getAttribute('src')).to.equal(plugin.iconUrl);
+            chip.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-context-remove')!.click();
+            expect(composerPluginIds(items)).to.equal(undefined);
+        } finally {
+            dispose();
+        }
+    });
 
     it('resolveDocumentIconClasses maps common document types', () => {
         expect(resolveDocumentIconClasses('report.pdf')).to.equal('codicon codicon-file-pdf');

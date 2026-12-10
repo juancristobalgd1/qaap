@@ -81,6 +81,7 @@ export interface QaapAgentGoalLoopState {
 
 /** POST body for `/agent-conversations/:id/goal-loop/start`. */
 export interface QaapStartAgentGoalLoopRequest {
+    readonly pluginIds?: readonly string[];
     readonly goal: string;
     readonly budget?: Partial<QaapAgentGoalLoopBudget>;
     /** First prompt of the loop; defaults to {@link goal}. */

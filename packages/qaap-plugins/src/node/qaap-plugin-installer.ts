@@ -7,21 +7,23 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { parseFrontmatter } from '@theia/ai-core/lib/common/frontmatter';
 import { parseSkillFile, validateSkillDescription } from '@theia/ai-core/lib/common/skill';
 import { extractArchive, QaapArchiveEntry } from '@theia/qaap-archive/lib/node/safe-archive-extractor';
 import {
     isValidQaapPluginName,
+    normalizeQaapPluginRelativePath,
     parseQaapPluginManifest,
     QAAP_PLUGIN_MANIFEST_CANDIDATES,
     QaapParsedPluginManifest,
     QaapPluginSource,
 } from '../common/qaap-plugin-manifest';
-import { QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
+import { QaapPluginComponentDetails, QaapPluginDetailsDTO, QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginComponents } from './qaap-plugin-components';
 import { QAAP_PLUGIN_MAX_DOWNLOAD_BYTES, QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
-import { QaapInstalledPluginRecord, QaapPluginCatalogRecord, QaapPluginMarketplaceRecord, QaapPluginStore } from './qaap-plugin-store';
+import { QaapInstalledPluginManifest, QaapInstalledPluginRecord, QaapPluginCatalogRecord, QaapPluginMarketplaceRecord, QaapPluginStore } from './qaap-plugin-store';
 import {
     resolveQaapPluginCacheDirectory,
     resolveQaapPluginTempDirectory,
@@ -36,12 +38,17 @@ const MAX_FILES = 2000;
 const MAX_UNPACKED_BYTES = 20 * 1024 * 1024;
 /** Whole-archive bound for entries outside the plugin (they are read but never written). */
 const MAX_ARCHIVE_TOTAL_BYTES = 256 * 1024 * 1024;
+const MAX_DETAILS_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_CACHED_DETAILS = 50;
+const MAX_APP_BYTES = 5 * 1024 * 1024;
 
 /** What {@link QaapPluginInstaller} needs of the owner's state to decide an install. */
 interface InstallTarget {
     readonly marketplace: QaapPluginMarketplaceRecord;
     readonly entry: QaapPluginCatalogRecord;
 }
+
+type GithubPluginSource = Extract<QaapPluginSource, { kind: 'github' }>;
 
 /**
  * Installs, updates and removes plugins. A plugin is downloaded at a pinned commit, extracted only from its own
@@ -65,6 +72,103 @@ export class QaapPluginInstaller {
 
     /** Last operation queued per owner; each new operation waits for it. */
     protected readonly queues = new Map<string, Promise<unknown>>();
+
+    details(owner: string, id: string): Promise<QaapPluginDetailsDTO> {
+        return this.serialize(owner, async () => {
+            const { name, marketplace } = parsePluginId(id);
+            const entry = this.store.getMarketplace(owner, marketplace)?.catalog.find(plugin => plugin.name === name);
+            const installed = this.store.getInstalled(owner, id);
+            if (installed) {
+                const { version, sha, enabled, installedAt } = installed;
+                return {
+                    ...(installed.manifest.details ?? this.readInstalledDetails(installed, entry)),
+                    installed: { version, sha, enabled, installedAt },
+                };
+            }
+            const target = this.findTarget(owner, name, marketplace);
+            const source = target.entry.source as GithubPluginSource;
+            const token = this.tokens.resolve(owner);
+            const sha = await this.resolveSourceSha(source, token, false);
+            const cache = path.join(resolveQaapPluginUserRoot(owner), 'details');
+            this.pruneDetails(cache, MAX_CACHED_DETAILS);
+            const file = path.join(cache, marketplace, name, sha.slice(0, 12), 'details.json');
+            try {
+                const cached = JSON.parse(fs.readFileSync(file, 'utf8')) as QaapPluginDetailsDTO;
+                if (cached.sha === sha && cached.source?.repo === source.repo && cached.source.path === source.path) {
+                    return cached;
+                }
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) {
+                    throw error;
+                }
+            }
+            return this.withExtracted(owner, source, sha, token, (root, scratch) => {
+                const details = this.inspectPlugin(root, target.entry, source, sha);
+                this.pruneDetails(cache, MAX_CACHED_DETAILS - 1);
+                fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+                const temporaryFile = path.join(scratch, 'details.json');
+                fs.writeFileSync(temporaryFile, JSON.stringify(details), { mode: 0o600 });
+                fs.renameSync(temporaryFile, file);
+                return details;
+            });
+        });
+    }
+
+    readApp(owner: string, id: string, surfaceId: string): string {
+        const installed = this.requireInstalled(owner, id);
+        const app = installed.enabled ? installed.manifest.apps?.find(surface => surface.id === surfaceId) : undefined;
+        const root = resolveQaapPluginCacheDirectory(owner, installed.marketplace, installed.name, installed.sha);
+        const html = app && root === installed.path ? readMetadataFile(root, app.entry, MAX_APP_BYTES) : undefined;
+        if (html === undefined) {
+            throw new QaapPluginError('not-found', 'This plugin app is not available.');
+        }
+        return html;
+    }
+
+    /** Only explicit standalone HTML entries are launchable. MCP resources need a separate MCP Apps host. */
+    protected collectApps(root: string, rawUi: unknown): QaapInstalledPluginManifest['apps'] {
+        const surfaces = (rawUi as { surfaces?: unknown } | undefined)?.surfaces;
+        if (!Array.isArray(surfaces)) {
+            return undefined;
+        }
+        const apps: NonNullable<QaapInstalledPluginManifest['apps']>[number][] = [];
+        for (const surface of surfaces.slice(0, 20)) {
+            if (!surface || !isValidQaapPluginName(surface.id) || apps.some(app => app.id === surface.id)) {
+                continue;
+            }
+            const entry = normalizeQaapPluginRelativePath(surface.entry);
+            if (entry?.endsWith('.html') && !UNSUPPORTED_ROOT_ENTRIES.includes(entry.split('/')[0])
+                && readMetadataFile(root, entry, MAX_APP_BYTES)) {
+                const title = boundedDescription(typeof surface.title === 'string' ? surface.title : surface.title?.en);
+                apps.push({ id: surface.id, title: title?.slice(0, 100) ?? surface.id, entry });
+            }
+        }
+        return apps.length ? apps : undefined;
+    }
+
+    protected pruneDetails(cache: string, limit: number): void {
+        if (!fs.existsSync(cache)) {
+            return;
+        }
+        const files = fs.readdirSync(cache, { recursive: true, withFileTypes: true })
+            .filter(entry => entry.isFile() && entry.name === 'details.json')
+            .map(entry => path.join(entry.parentPath, entry.name))
+            .map(file => ({ file, time: fs.statSync(file).mtimeMs }))
+            .sort((a, b) => b.time - a.time);
+        const oldest = Date.now() - MAX_DETAILS_AGE_MS;
+        for (const [index, { file, time }] of files.entries()) {
+            if (index >= limit || time < oldest) {
+                fs.unlinkSync(file);
+                for (let directory = path.dirname(file); directory !== cache; directory = path.dirname(directory)) {
+                    try {
+                        fs.rmdirSync(directory);
+                    } catch {
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     /** Installs the catalog entry `id` (`<plugin>@<marketplace>`) at the commit its marketplace snapshot pins. */
     install(owner: string, id: string): Promise<QaapInstalledPluginRecord> {
@@ -150,18 +254,14 @@ export class QaapPluginInstaller {
      * the source names instead; a source without a ref keeps the snapshot's pinned SHA. Returns the record to store.
      */
     protected async materialize(owner: string, target: InstallTarget, followRef: boolean): Promise<QaapInstalledPluginRecord> {
-        const source = target.entry.source as Extract<QaapPluginSource, { kind: 'github' }>;
+        const source = target.entry.source as GithubPluginSource;
         const token = this.tokens.resolve(owner);
-        const sha = followRef && source.ref
-            ? await this.github.resolveCommit(source.repo, source.ref, token)
-            : source.sha ?? await this.github.resolveCommit(source.repo, source.ref, token);
-        const archive = await this.github.downloadArchive(source.repo, sha, token);
-        const scratch = this.makeScratchDirectory(owner);
-        try {
-            const pluginRoot = await this.extract(archive, scratch, source.path);
-            const manifest = this.readManifest(pluginRoot, target.entry);
-            const components = this.collectComponents(pluginRoot, manifest);
-            const removed = this.removeUnsupportedEntries(pluginRoot);
+        const sha = await this.resolveSourceSha(source, token, followRef);
+        return this.withExtracted(owner, source, sha, token, pluginRoot => {
+            const { manifest, raw } = this.readManifest(pluginRoot, target.entry);
+            const details = this.inspectPlugin(pluginRoot, target.entry, source, sha, { manifest, raw });
+            const apps = this.collectApps(pluginRoot, raw.ui);
+            this.removeUnsupportedEntries(pluginRoot);
             const destination = resolveQaapPluginCacheDirectory(owner, target.marketplace.name, target.entry.name, sha);
             this.placeCopy(pluginRoot, destination);
             return {
@@ -179,10 +279,28 @@ export class QaapPluginInstaller {
                     description: manifest.description ?? target.entry.description,
                     skillPaths: manifest.skillPaths,
                     commandPaths: manifest.commandPaths,
+                    details,
+                    apps,
                 },
-                components,
-                unsupported: [...new Set([...manifest.unsupportedComponents, ...removed])],
+                components: {
+                    skills: details.skills.map(skill => skill.name),
+                    commands: details.commands.map(command => command.name),
+                },
+                unsupported: details.unsupportedComponents,
             };
+        });
+    }
+
+    protected async resolveSourceSha(source: GithubPluginSource, token: string | undefined, followRef: boolean): Promise<string> {
+        return (followRef && source.ref ? undefined : source.sha) ?? this.github.resolveCommit(source.repo, source.ref, token);
+    }
+
+    protected async withExtracted<T>(owner: string, source: GithubPluginSource, sha: string, token: string | undefined,
+        use: (root: string, scratch: string) => T): Promise<T> {
+        const archive = await this.github.downloadArchive(source.repo, sha, token);
+        const scratch = this.makeScratchDirectory(owner);
+        try {
+            return use(await this.extract(archive, scratch, source.path), scratch);
         } finally {
             fs.rmSync(scratch, { recursive: true, force: true });
         }
@@ -248,12 +366,12 @@ export class QaapPluginInstaller {
     }
 
     /** The manifest of the plugin root, or the marketplace entry itself for `strict: false` entries. */
-    protected readManifest(root: string, entry: QaapPluginCatalogRecord): QaapParsedPluginManifest {
-        const candidate = QAAP_PLUGIN_MANIFEST_CANDIDATES.map(relative => path.join(root, relative)).find(file => fs.existsSync(file));
+    protected readManifest(root: string, entry: QaapPluginCatalogRecord): { manifest: QaapParsedPluginManifest; raw: Record<string, unknown> } {
+        const candidate = QAAP_PLUGIN_MANIFEST_CANDIDATES.map(relative => readMetadataFile(root, relative)).find(value => value !== undefined);
         let json: unknown;
-        if (candidate) {
+        if (candidate !== undefined) {
             try {
-                json = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+                json = JSON.parse(candidate);
             } catch {
                 throw new QaapPluginError('invalid-manifest', 'The plugin manifest is not valid JSON.');
             }
@@ -269,31 +387,38 @@ export class QaapPluginInstaller {
         if (parsed.value.name !== entry.name) {
             throw new QaapPluginError('name-mismatch', 'The plugin manifest declares another name than the marketplace.');
         }
-        return parsed.value;
+        return { manifest: parsed.value, raw: json as Record<string, unknown> };
     }
 
     /** Skills (directories with a valid SKILL.md) and commands (top-level .md files) of the plugin. */
-    protected collectComponents(root: string, manifest: QaapParsedPluginManifest): { skills: string[]; commands: string[] } {
-        const skills: string[] = [];
-        for (const skillPath of manifest.skillPaths) {
+    protected collectComponents(root: string, skillPaths: readonly string[], commandPaths: readonly string[]):
+        Pick<QaapPluginDetailsDTO, 'skills' | 'commands'> {
+        const skills = new Map<string, QaapPluginComponentDetails>();
+        for (const skillPath of skillPaths) {
             for (const directory of QaapPluginComponents.skillDirectories(root, skillPath)) {
-                const name = this.readSkillName(directory);
-                if (name !== undefined && !skills.includes(name)) {
-                    skills.push(name);
+                const skill = this.readSkill(root, directory);
+                if (!skills.has(skill.name)) {
+                    skills.set(skill.name, skill);
                 }
             }
         }
-        const commands: string[] = [];
-        for (const commandPath of manifest.commandPaths) {
-            commands.push(...QaapPluginComponents.commandFiles(root, commandPath).map(command => command.name));
+        const commands = new Map<string, QaapPluginComponentDetails>();
+        for (const commandPath of commandPaths) {
+            for (const { name, file } of QaapPluginComponents.commandFiles(root, commandPath)) {
+                if (!commands.has(name)) {
+                    const content = readMetadataFile(root, path.relative(root, file));
+                    const { metadata } = parseFrontmatter<{ description?: unknown }>(content ?? '');
+                    commands.set(name, { name, description: boundedDescription(metadata?.description) });
+                }
+            }
         }
-        return { skills, commands: [...new Set(commands)] };
+        return { skills: [...skills.values()], commands: [...commands.values()] };
     }
 
     /** The skill's name when its SKILL.md is valid for its directory; otherwise the install fails with the reason. */
-    protected readSkillName(directory: string): string | undefined {
-        const content = fs.readFileSync(path.join(directory, 'SKILL.md'), 'utf8');
-        const { metadata } = parseSkillFile(content);
+    protected readSkill(root: string, directory: string): QaapPluginComponentDetails {
+        const content = readMetadataFile(root, path.relative(root, path.join(directory, 'SKILL.md')));
+        const { metadata } = parseSkillFile(content ?? '');
         if (!metadata) {
             throw new QaapPluginError('invalid-manifest', `The SKILL.md in ${path.basename(directory)} has no valid frontmatter.`);
         }
@@ -301,20 +426,86 @@ export class QaapPluginInstaller {
         if (errors.length > 0 || !isValidQaapPluginName(metadata.name)) {
             throw new QaapPluginError('invalid-manifest', `The skill ${path.basename(directory)} is not valid.`);
         }
-        return metadata.name;
+        return { name: metadata.name, description: boundedDescription(metadata.description) };
     }
 
-    /** Components of the manifest that are present on disk but not supported; their entries are removed from the copy. */
-    protected removeUnsupportedEntries(root: string): string[] {
-        const found: string[] = [];
-        for (const entry of UNSUPPORTED_ROOT_ENTRIES) {
-            const target = path.join(root, entry);
-            if (fs.existsSync(target)) {
-                found.push(entry);
-                fs.rmSync(target, { recursive: true, force: true });
+    protected inspectPlugin(root: string, entry: QaapPluginCatalogRecord, source: GithubPluginSource, sha: string,
+        { manifest, raw } = this.readManifest(root, entry)): QaapPluginDetailsDTO {
+        const servers = new Set<string>();
+        const mcpFiles = Array.isArray(raw.mcpServers) ? raw.mcpServers : [raw.mcpServers];
+        addMcpServerNames(servers, raw.mcpServers);
+        for (const value of ['.mcp.json', ...mcpFiles]) {
+            if (typeof value !== 'string') {
+                addMcpServerNames(servers, value);
+                continue;
+            }
+            const content = readMetadataFile(root, value);
+            if (content) {
+                try {
+                    addMcpServerNames(servers, JSON.parse(content));
+                } catch {
+                    // Invalid optional configuration can still be described as unsupported below.
+                }
             }
         }
-        return found;
+        const unsupported = new Set([...manifest.unsupportedComponents, ...UNSUPPORTED_ROOT_ENTRIES.filter(key => fs.existsSync(path.join(root, key)))]);
+        const declaredAgents = Array.isArray(raw.agents) ? raw.agents : [raw.agents];
+        const agents = new Set(QaapPluginComponents.commandFiles(root, 'agents').map(agent => path.relative(root, agent.file)));
+        for (const file of declaredAgents) {
+            if (typeof file === 'string' && readMetadataFile(root, file) !== undefined) {
+                agents.add(path.normalize(file));
+            }
+        }
+        return {
+            manifest: {
+                name: manifest.name,
+                description: manifest.description ?? entry.description,
+                version: manifest.version ?? entry.version,
+                author: manifest.author ?? entry.author,
+                homepage: manifest.homepage ?? entry.homepage,
+            },
+            ...this.collectComponents(root, manifest.skillPaths, manifest.commandPaths),
+            mcpServers: [...servers],
+            agents: agents.size,
+            hooks: unsupported.has('hooks'),
+            unsupportedComponents: [...unsupported],
+            license: manifest.license ?? entry.license,
+            sha,
+            source: { repo: source.repo, path: source.path },
+        };
+    }
+
+    protected readInstalledDetails(record: QaapInstalledPluginRecord, entry: QaapPluginCatalogRecord | undefined): QaapPluginDetailsDTO {
+        const { name, version, path: root, manifest, sha, unsupported } = record;
+        let components: Pick<QaapPluginDetailsDTO, 'skills' | 'commands'> = {
+            skills: record.components.skills.map(skill => ({ name: skill })),
+            commands: record.components.commands.map(command => ({ name: command })),
+        };
+        try {
+            const expected = resolveQaapPluginCacheDirectory(record.owner, record.marketplace, record.name, sha);
+            if (root === expected && fs.realpathSync(root) === root) {
+                components = this.collectComponents(root, manifest.skillPaths ?? ['skills'], manifest.commandPaths ?? ['commands']);
+            }
+        } catch {
+            // Metadata in older installations can be missing. Keep the component names from the installed record.
+        }
+        return {
+            manifest: { name, version, description: manifest.description ?? entry?.description, author: entry?.author, homepage: entry?.homepage },
+            ...components,
+            mcpServers: [],
+            agents: 0,
+            hooks: unsupported.includes('hooks'),
+            unsupportedComponents: unsupported,
+            license: manifest.license ?? entry?.license,
+            sha,
+            source: entry?.source.kind === 'github' ? { repo: entry.source.repo, path: entry.source.path } : undefined,
+        };
+    }
+
+    protected removeUnsupportedEntries(root: string): void {
+        for (const entry of UNSUPPORTED_ROOT_ENTRIES) {
+            fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+        }
     }
 
     /** Moves the validated plugin into the cache. An existing copy of the same commit is replaced atomically. */
@@ -361,6 +552,11 @@ export class QaapPluginInstaller {
         const run = previous.catch(() => undefined).then(operation);
         const settled = run.catch(() => undefined);
         this.queues.set(owner, settled);
+        void settled.then(() => {
+            if (this.queues.get(owner) === settled) {
+                this.queues.delete(owner);
+            }
+        });
         return run;
     }
 }
@@ -378,4 +574,39 @@ export function parsePluginId(id: string): { name: string; marketplace: string }
 
 function startsWithSegments(segments: string[], prefix: string[]): boolean {
     return prefix.every((segment, index) => segments[index] === segment);
+}
+
+function boundedDescription(value: unknown): string | undefined {
+    return typeof value === 'string' ? value.trim().slice(0, 1000) || undefined : undefined;
+}
+
+function readMetadataFile(root: string, relative: string, maxBytes = MAX_UNPACKED_BYTES): string | undefined {
+    const file = path.resolve(root, relative);
+    if (path.isAbsolute(relative) || !file.startsWith(`${root}${path.sep}`)) {
+        return undefined;
+    }
+    try {
+        const realRoot = fs.realpathSync(root);
+        const realFile = fs.realpathSync(file);
+        if (realFile !== path.join(realRoot, path.relative(root, file))) {
+            return undefined;
+        }
+        const stat = fs.statSync(realFile);
+        return stat.isFile() && stat.size <= maxBytes ? fs.readFileSync(realFile, 'utf8') : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function addMcpServerNames(result: Set<string>, value: unknown): void {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return;
+    }
+    const record = value as Record<string, unknown>;
+    const servers = record.mcpServers && typeof record.mcpServers === 'object' ? record.mcpServers : record;
+    for (const [key, config] of Object.entries(servers)) {
+        if (config && typeof config === 'object' && !Array.isArray(config) && /^[\w.-]{1,100}$/.test(key)) {
+            result.add(key);
+        }
+    }
 }

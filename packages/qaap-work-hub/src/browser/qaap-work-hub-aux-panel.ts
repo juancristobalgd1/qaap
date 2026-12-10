@@ -33,10 +33,10 @@ import { QAAP_WORK_HUB_NO_SIDE_CHAT_HOST, QaapWorkHubAuxSideChatView, type QaapW
 import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
 import type { QaapInstalledPluginDTO } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
 import {
-    createQaapWorkHubPluginMonogram,
+    createQaapWorkHubPluginIcon,
     QAAP_WORK_HUB_NO_AUX_PLUGINS,
     QaapWorkHubAuxPluginView,
-    qaapWorkHubPluginLabel,
+    type QaapWorkHubPluginApp,
     type QaapWorkHubAuxPluginsHost,
 } from './qaap-work-hub-aux-plugin-view';
 
@@ -201,12 +201,10 @@ export class QaapWorkHubAuxPanel {
     protected readonly pullRequestView: QaapWorkHubAuxPullRequestView;
     /** The panel's own "Side chat" view: a quick conversation beside the task. One at a time. */
     protected readonly sideChatView: QaapWorkHubAuxSideChatView;
-    /** The body of the plugin tabs: the plugin overview until plugins bring their own panel UIs. */
+    /** The mounted applications of the open plugin tabs. */
     protected readonly pluginView: QaapWorkHubAuxPluginView;
     protected readonly pluginsHost: QaapWorkHubAuxPluginsHost;
-    /** The installed plugins; a plugin tab whose plugin is missing from this list (or disabled) is dropped. */
-    protected installedPlugins: readonly QaapInstalledPluginDTO[] = [];
-    protected installedPluginsLoaded = false;
+    protected readonly pluginApps = new Map<string, QaapWorkHubPluginApp>();
     protected readonly menuButton: HTMLButtonElement;
     protected readonly menu: HTMLElement;
     protected readonly menuSearch: HTMLInputElement;
@@ -590,6 +588,7 @@ export class QaapWorkHubAuxPanel {
         if (next) {
             this.activateTab(next);
         } else {
+            this.render();
             this.hide();
         }
     }
@@ -678,9 +677,15 @@ export class QaapWorkHubAuxPanel {
         } else if (!this.dockedElement && active && isQaapWorkHubAuxPanelSurfaceKind(active.kind)) {
             this.renderEmptyState(active.kind);
         }
-        if (active?.kind === 'plugin') {
-            this.pluginView.renderPluginSurface(active.key ?? '', this.installedPlugins.find(plugin => plugin.id === active.key), this.installedPluginsLoaded);
+        const openApps = new Map<string, QaapWorkHubPluginApp>();
+        for (const tab of this.model.tabs) {
+            const app = tab.key && this.pluginApps.get(tab.key);
+            if (app) {
+                openApps.set(app.key, app);
+            }
         }
+        this.pluginView.reconcile(openApps);
+        this.pluginView.show(showPlugin && active.key ? openApps.get(active.key) : undefined);
         this.maximizeButton.title = this.model.maximized
             ? nls.localize('qaap/workHubAuxPanel/restore', 'Restore views panel')
             : nls.localize('qaap/workHubAuxPanel/maximize', 'Maximize views panel');
@@ -707,8 +712,9 @@ export class QaapWorkHubAuxPanel {
             select.setAttribute('aria-selected', String(tab.id === active?.id));
             const tabLabel = this.model.tabTitle(tab.id) ?? spec.label;
             select.title = tabLabel;
-            // A plugin tab shows the plugin's monogram; every other tab its codicon.
-            const icon = tab.key !== undefined ? createQaapWorkHubPluginMonogram(this.pluginName(tab.key), true) : document.createElement('span');
+            const icon = tab.key !== undefined
+                ? createQaapWorkHubPluginIcon(this.pluginApps.get(tab.key)?.plugin.iconUrl, true)
+                : document.createElement('span');
             if (tab.key === undefined) {
                 icon.className = `codicon ${spec.icon}`;
                 icon.setAttribute('aria-hidden', 'true');
@@ -818,8 +824,7 @@ export class QaapWorkHubAuxPanel {
     }
 
     /**
-     * The "Plugins" section under the views: the enabled plugins, each with its monogram, name, one-line description and
-     * an "Open" pill that opens the plugin in its own tab. "See all plugins" opens the central marketplace page.
+     * Opens applications in their own tabs. Skills and commands are available through the central marketplace.
      */
     protected createPluginsSection(): HTMLElement {
         const section = document.createElement('section');
@@ -828,7 +833,7 @@ export class QaapWorkHubAuxPanel {
         header.className = 'qaap-work-hub-aux-panel-plugins-header';
         const title = document.createElement('h2');
         title.className = 'qaap-work-hub-aux-panel-launcher-title';
-        title.textContent = nls.localize('qaap/workHubAuxPanel/pluginsSection', 'Plugins');
+        title.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppsSection', 'App plugins');
         const seeAll = document.createElement('button');
         seeAll.type = 'button';
         seeAll.className = 'qaap-work-hub-aux-panel-plugins-all';
@@ -842,18 +847,17 @@ export class QaapWorkHubAuxPanel {
         header.append(title, seeAll);
         section.append(header);
 
-        const enabled = this.installedPlugins.filter(plugin => plugin.enabled);
-        if (enabled.length === 0) {
+        if (this.pluginApps.size === 0) {
             const empty = document.createElement('p');
             empty.className = 'qaap-work-hub-aux-panel-plugins-empty';
-            empty.textContent = nls.localize('qaap/workHubAuxPanel/pluginsNone', 'No plugins installed.');
+            empty.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppsNone', 'No plugin apps installed.');
             section.append(empty);
             return section;
         }
         const list = document.createElement('div');
         list.className = 'qaap-work-hub-aux-panel-plugins-list';
-        for (const plugin of enabled) {
-            const label = qaapWorkHubPluginLabel(plugin, plugin.id);
+        for (const app of this.pluginApps.values()) {
+            const { plugin, title: label } = app;
             const row = document.createElement('div');
             row.className = 'qaap-work-hub-aux-panel-plugin-row';
             row.dataset.pluginId = plugin.id;
@@ -871,8 +875,8 @@ export class QaapWorkHubAuxPanel {
             open.className = 'qaap-work-hub-aux-panel-plugin-open';
             open.textContent = nls.localizeByDefault('Open');
             open.setAttribute('aria-label', `${nls.localizeByDefault('Open')} ${label}`);
-            open.addEventListener('click', () => this.activateTab(this.model.openView('plugin', plugin.id)));
-            row.append(createQaapWorkHubPluginMonogram(plugin.name), text, open);
+            open.addEventListener('click', () => this.activateTab(this.model.openView('plugin', app.key)));
+            row.append(createQaapWorkHubPluginIcon(plugin.iconUrl), text, open);
             list.append(row);
         }
         section.append(list);
@@ -888,22 +892,22 @@ export class QaapWorkHubAuxPanel {
             // The plugin API is off or unreachable: keep what is shown rather than dropping the plugin tabs.
             return;
         }
-        this.installedPlugins = plugins;
-        this.installedPluginsLoaded = true;
-        this.model.prune((_kind, key) => plugins.some(plugin => plugin.id === key && plugin.enabled));
+        this.pluginApps.clear();
+        for (const plugin of plugins.filter(item => item.enabled)) {
+            for (const app of plugin.apps ?? []) {
+                const key = `${plugin.id}/${app.id}`;
+                this.pluginApps.set(key, { ...app, key, plugin });
+            }
+        }
+        this.model.prune((_kind, key) => this.pluginApps.has(key));
         this.persist();
         this.render();
-    }
-
-    /** The name a plugin tab shows: its humanized plugin name, or the id until the list arrives. */
-    protected pluginName(pluginId: string): string {
-        return qaapWorkHubPluginLabel(this.installedPlugins.find(plugin => plugin.id === pluginId), pluginId);
     }
 
     /** The label and icon of a tab: a plugin tab carries its plugin's name, every other kind its own view spec. */
     protected specOf(kind: QaapWorkHubAuxPanelViewKind, key?: string): ViewSpec {
         return key !== undefined
-            ? { label: this.pluginName(key), description: '', icon: 'codicon-extensions' }
+            ? { label: this.pluginApps.get(key)?.title ?? key, description: '', icon: 'codicon-extensions' }
             : viewSpec(kind);
     }
 

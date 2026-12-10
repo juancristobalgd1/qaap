@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { QaapSqliteConnection, QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { QaapPluginCatalogTab } from '../common/qaap-plugin-types';
+import { QaapPluginAppDTO, QaapPluginCatalogTab, QaapPluginDetailsDTO } from '../common/qaap-plugin-types';
 import { QaapPluginSource } from '../common/qaap-plugin-manifest';
 import { resolveQaapPluginDatabasePath } from './qaap-plugin-storage';
 
@@ -55,6 +55,9 @@ export interface QaapInstalledPluginManifest {
     readonly skillPaths?: string[];
     /** Command directories as the manifest declares them (relative to the plugin root); absent on rows stored before this. */
     readonly commandPaths?: string[];
+    /** Metadata captured before removing unsupported files. Older installations may not have it. */
+    readonly details?: QaapPluginDetailsDTO;
+    readonly apps?: ReadonlyArray<QaapPluginAppDTO & { readonly entry: string }>;
 }
 
 export interface QaapInstalledPluginRecord {

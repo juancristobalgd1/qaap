@@ -270,6 +270,7 @@ export async function submitBackgroundAgentTaskExtracted(ctx: MobileProjectsPane
         capabilityOverrides?: Record<string, boolean>;
         genericCapabilitySelections?: GenericCapabilitySelections;
         variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
+        pluginIds?: readonly string[];
         isolation?: QaapAgentConversationIsolation;
         agentModel?: import('@theia/qaap-shared-core/lib/common/qaap-agent-task-client').QaapCreateAgentTaskQaiqModel;
     } = {},): Promise<QaapAgentConversationSummaryDTO | undefined> {
