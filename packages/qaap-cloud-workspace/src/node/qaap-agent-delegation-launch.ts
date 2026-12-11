@@ -716,6 +716,9 @@ export function removeQaapStagedPluginTree(dir: string): void {
             for (const entry of fs.readdirSync(dir)) {
                 removeQaapStagedPluginTree(path.join(dir, entry));
             }
+        } else if (!stat.isSymbolicLink()) {
+            // A read-only file cannot be unlinked on Windows: restore write permission first (never through a symlink).
+            fs.chmodSync(dir, 0o600);
         }
         fs.rmSync(dir, { recursive: true, force: true });
     } catch {
