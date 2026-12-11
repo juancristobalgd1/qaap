@@ -21,21 +21,8 @@
 .qaap-work-hub-aux-panel-plugins-header {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
     padding: 0 8px;
-}
-
-.qaap-work-hub-aux-panel-plugins-all {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 0;
-    border: 0;
-    background: none;
-    color: var(--theia-textLink-foreground, #3794ff);
-    font: inherit;
-    font-size: var(--q-text-small, 12px);
-    cursor: pointer;
 }
 
 .qaap-work-hub-aux-panel-plugins-empty {
