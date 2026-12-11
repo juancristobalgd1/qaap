@@ -35,6 +35,7 @@ export class QaapBackendReachabilityService {
     protected current: QaapBackendReachability = 'online';
     protected cycleTimer: unknown;
     protected cycleGeneration = 0;
+    protected consecutiveReadyProbes = 0;
     protected readonly onDidChangeEmitter = new Emitter<QaapBackendReachability>();
     readonly onDidChange: Event<QaapBackendReachability> = this.onDidChangeEmitter.event;
 
@@ -78,6 +79,7 @@ export class QaapBackendReachabilityService {
             return;
         }
         this.cycleGeneration++;
+        this.consecutiveReadyProbes = 0;
         this.clearTimer(this.cycleTimer);
         this.cycleTimer = undefined;
         this.setState('online');
@@ -96,8 +98,27 @@ export class QaapBackendReachabilityService {
         if (generation !== this.cycleGeneration) {
             return; // went back online (or restarted a cycle) while probing
         }
-        this.setState(result);
+        this.setState(this.applyReadyGrace(result));
+        // Always re-arm: only the real ONLINE connection event (handleConnectionStatus) ends the loop.
         this.scheduleCycle(QaapBackendReachabilityService.POLL_INTERVAL_MS);
+    }
+
+    /**
+     * A ready answer while the connection is still OFFLINE is not proof of recovery: with per-tenant
+     * backends the health endpoint is served by the control plane, which stays up while the tenant
+     * backend (the one the socket talks to) restarts. The first such answer is a brief socket
+     * reconnect and stays silent (no banner flash); one that repeats means the backend we need is down.
+     */
+    protected applyReadyGrace(result: QaapBackendReachability): QaapBackendReachability {
+        if (result !== 'online') {
+            this.consecutiveReadyProbes = 0;
+            return result;
+        }
+        this.consecutiveReadyProbes++;
+        if (this.current === 'restarting' || this.consecutiveReadyProbes >= 2) {
+            return 'restarting';
+        }
+        return this.current;
     }
 
     protected async classify(): Promise<QaapBackendReachability> {

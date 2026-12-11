@@ -154,6 +154,37 @@ describe('QaapApplicationConnectionStatusContribution', () => {
     });
 });
 
+describe('QaapApplicationConnectionStatusContribution with a control plane that keeps answering', () => {
+
+    useSuiteJSDOM();
+
+    it('shows the banner once the reachability service reports restarting after a repeated 200, and cleans up on ONLINE', () => {
+        const connection = new FakeConnectionStatusService();
+        const reachability = new FakeReachability();
+        const statusBar = new FakeStatusBar();
+        const banner = new FakeBanner();
+        new QaapApplicationConnectionStatusContribution(
+            connection as unknown as ConnectionStatusService,
+            statusBar as unknown as StatusBar,
+            {} as ILogger,
+            reachability as unknown as QaapBackendReachabilityService,
+            banner
+        );
+        connection.set(ConnectionStatus.OFFLINE);
+        // First 200: the service stays online (silent): no banner, no offline item.
+        expect(banner.shown).to.equal(0);
+        expect(statusBar.elements.size).to.equal(0);
+        // Second 200 while still offline: the service now reports restarting.
+        reachability.set('restarting');
+        expect(banner.shown).to.equal(1);
+        expect(statusBar.elements.has('qaap-backend-restarting')).to.equal(true);
+        connection.set(ConnectionStatus.ONLINE);
+        expect(banner.removed).to.equal(1);
+        expect(statusBar.elements.size).to.equal(0);
+        expect(document.body.classList.contains('qaap-mod-backend-restarting')).to.equal(false);
+    });
+});
+
 describe('QaapBackendRestartBanner', () => {
 
     useSuiteJSDOM();

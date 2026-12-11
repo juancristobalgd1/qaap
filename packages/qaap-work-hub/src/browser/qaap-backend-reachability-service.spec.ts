@@ -198,12 +198,47 @@ describe('QaapBackendReachabilityService', () => {
         expect(service.fetchCount).to.equal(0);
     });
 
-    it('stays online when the readiness probe answers 200 (the socket is just reconnecting)', async () => {
+    it('keeps the first 200 while offline silent (the socket is just reconnecting)', async () => {
         service.behaviour = { status: 200 };
         status.set(ConnectionStatus.OFFLINE);
         await clock.advance(1500);
         expect(service.state).to.equal('online');
         expect(changes).to.deep.equal([]);
+    });
+
+    it('never shows restarting when the connection returns after a single 200', async () => {
+        service.behaviour = { status: 200 };
+        status.set(ConnectionStatus.OFFLINE);
+        await clock.advance(1500);
+        status.set(ConnectionStatus.ONLINE);
+        await clock.advance(30000);
+        expect(service.state).to.equal('online');
+        expect(changes).to.deep.equal([]);
+    });
+
+    it('reports restarting when a 200 repeats while the connection is still offline (tenant backend down)', async () => {
+        service.behaviour = { status: 200 };
+        status.set(ConnectionStatus.OFFLINE);
+        await clock.advance(1500);
+        expect(service.state).to.equal('online');
+        await clock.advance(QaapBackendReachabilityService.POLL_INTERVAL_MS);
+        expect(service.state).to.equal('restarting');
+        // The loop keeps running and the state sticks until the real ONLINE event.
+        await clock.advance(QaapBackendReachabilityService.POLL_INTERVAL_MS * 3);
+        expect(service.state).to.equal('restarting');
+        expect(changes).to.deep.equal(['restarting']);
+        status.set(ConnectionStatus.ONLINE);
+        expect(service.state).to.equal('online');
+    });
+
+    it('stays restarting when a 200 follows a 5xx while still offline', async () => {
+        service.behaviour = { status: 503 };
+        status.set(ConnectionStatus.OFFLINE);
+        await clock.advance(1500);
+        service.behaviour = { status: 200 };
+        await clock.advance(QaapBackendReachabilityService.POLL_INTERVAL_MS);
+        expect(service.state).to.equal('restarting');
+        expect(changes).to.deep.equal(['restarting']);
     });
 
     it('keeps probing every 5 s while offline and follows the backend coming back', async () => {
