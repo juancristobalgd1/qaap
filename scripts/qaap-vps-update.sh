@@ -470,7 +470,7 @@ switch_sampler_loopback() {
 }
 
 switch_sampler_caddy() {
-    local out="$1" host="$QAAP_PUBLIC_HOST" end=$((SECONDS + 300)) non200=0 max_hold=0 result code hold
+    local out="$1" host="$2" end=$((SECONDS + 300)) non200=0 max_hold=0 result code hold
     while (( SECONDS < end )) && [[ -d "$SWITCH_METRICS_DIR" && ! -e "$SWITCH_METRICS_DIR/stop" ]]; do
         result="$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 90 \
             --resolve "$host:443:127.0.0.1" "https://$host/qaap/api/health?probe=ready" 2>/dev/null || true)"
@@ -484,14 +484,30 @@ switch_sampler_caddy() {
     echo "$non200 $max_hold" > "$out"
 }
 
+# Public host for the Caddy sampler: QAAP_PUBLIC_HOST from this shell, else the value in "$REPO_DIR/.env"
+# (the compose env file, which this script does not source). Only that one line is parsed, never sourced;
+# the last occurrence wins, and one pair of surrounding quotes and a trailing CR are stripped. Prints
+# nothing when neither source has it.
+switch_public_host() {
+    local host="${QAAP_PUBLIC_HOST:-}" env_file="$REPO_DIR/.env" line=''
+    if [[ -z "$host" && -r "$env_file" ]]; then
+        line="$(grep '^QAAP_PUBLIC_HOST=' "$env_file" | tail -n 1 | tr -d '\r' || true)"
+        host="${line#QAAP_PUBLIC_HOST=}"
+        host="$(printf '%s' "$host" | sed -E -e "s/^'(.*)'\$/\\1/" -e 's/^"(.*)"$/\1/')"
+    fi
+    printf '%s' "$host"
+}
+
 start_switch_samplers() {
     SWITCH_METRICS_PIDS=()
     command -v curl >/dev/null 2>&1 || return 0
     SWITCH_METRICS_DIR="$(mktemp -d -t qaap-switch-metrics.XXXXXXXX 2>/dev/null)" || { SWITCH_METRICS_DIR=''; return 0; }
     ( switch_sampler_loopback "$SWITCH_METRICS_DIR/loopback" >/dev/null 2>&1 ) &
     SWITCH_METRICS_PIDS+=("$!")
-    if [[ -n "${QAAP_PUBLIC_HOST:-}" ]]; then
-        ( switch_sampler_caddy "$SWITCH_METRICS_DIR/caddy" >/dev/null 2>&1 ) &
+    local public_host
+    public_host="$(switch_public_host)"
+    if [[ -n "$public_host" ]]; then
+        ( switch_sampler_caddy "$SWITCH_METRICS_DIR/caddy" "$public_host" >/dev/null 2>&1 ) &
         SWITCH_METRICS_PIDS+=("$!")
     fi
 }
