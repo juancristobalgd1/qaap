@@ -7,21 +7,65 @@ import { officeButton, officeLabels } from './viewer';
 type SelectionText = string | (() => string | Promise<string>);
 type SelectionAnchor = HTMLElement | Range;
 
-interface OfficeSelection {
+export interface OfficeSelection {
     show(anchor: SelectionAnchor, selection: string, context: SelectionText): void;
     hide(): void;
+    /** True when the target is part of the menu, so the document selection must not dismiss it. */
+    contains(target: EventTarget | null): boolean;
     dispose(): void;
 }
 
+type SelectionIcon = 'add' | 'ask' | 'copy' | 'check';
+
+const ICON_PATHS: Readonly<Record<SelectionIcon, string>> = {
+    add: '<rect x="2" y="2.5" width="12" height="9" rx="2.5"/><path d="M8 5v4M6 7h4"/><path d="M5.5 14.5l1.5-3"/>',
+    ask: '<circle cx="8" cy="8" r="6"/><path d="M6.1 6.3a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.7.6-.7 1.1"/><path d="M8 11.4h.01"/>',
+    copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6v-.1A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h.1"/>',
+    check: '<path d="M3 8.5l3.2 3.1L13 4.8"/>',
+};
+
+const COPIED_FEEDBACK_MS = 1200;
+const SELECTION_DEBOUNCE_MS = 120;
+
 let contextRequestId = 0;
 
-export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLElement, shortLabel = false): OfficeSelection {
+function selectionIcon(name: SelectionIcon): HTMLSpanElement {
+    const icon = document.createElement('span');
+    icon.className = 'office-selection-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" focusable="false" fill="none" stroke="currentColor"`
+        + ` stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name]}</svg>`;
+    return icon;
+}
+
+/** The async Clipboard API may be unavailable in the sandboxed frame, so the legacy command is the fallback. */
+async function copyText(text: string): Promise<boolean> {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch {
+        // Fall through to the legacy copy command, which still runs inside the click's user activation.
+    }
+    const field = document.createElement('textarea');
+    field.className = 'office-copy-field';
+    field.value = text;
+    field.setAttribute('readonly', '');
+    document.body.append(field);
+    field.select();
+    try {
+        return document.execCommand('copy');
+    } catch {
+        return false;
+    } finally {
+        field.remove();
+    }
+}
+
+export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLElement): OfficeSelection {
     const labels = officeLabels();
     const actions = document.createElement('div');
     actions.className = 'office-selection';
     actions.hidden = true;
-    const label = document.createElement('span');
-    label.className = 'office-selection-label';
     const question = document.createElement('textarea');
     question.maxLength = 2000;
     question.rows = 2;
@@ -31,8 +75,10 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
     status.setAttribute('role', 'status');
     let anchor: SelectionAnchor | undefined;
     let context: SelectionText = '';
+    let location = '';
     let pending: number | undefined;
     let timeout: ReturnType<typeof setTimeout>;
+    let copyTimer: ReturnType<typeof setTimeout> | undefined;
     let asking = false;
 
     const place = (): void => {
@@ -71,7 +117,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
     const mode = (ask: boolean): void => {
         asking = ask;
         question.hidden = send.hidden = cancel.hidden = !ask;
-        add.hidden = askButton.hidden = ask;
+        add.hidden = askButton.hidden = divider.hidden = copy.hidden = ask;
         status.hidden = true;
         if (ask) {
             question.focus();
@@ -90,7 +136,6 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         pending = id;
         add.disabled = send.disabled = cancel.disabled = true;
         timeout = setTimeout(() => complete(false), 30000);
-        const selection = label.textContent ?? '';
         try {
             const text = typeof context === 'string' ? context : await context();
             if (pending !== id) {
@@ -100,7 +145,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
                 type: QAAP_OFFICE_CONTEXT,
                 id,
                 file: file.slice(0, 512),
-                selection: selection.slice(0, 256),
+                selection: location.slice(0, 256),
                 text: text.slice(0, 12000),
                 excerpt: anchor instanceof Range || undefined,
                 question: value,
@@ -112,16 +157,39 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
             }
         }
     };
-    const add = officeButton((shortLabel ? labels.add : labels.addToChat) ?? '', () => { void submit(); });
+    const copyCurrent = async (): Promise<void> => {
+        if (typeof context !== 'string' || !context) {
+            return;
+        }
+        if (!await copyText(context)) {
+            return;
+        }
+        clearTimeout(copyTimer);
+        copy.replaceChildren(selectionIcon('check'));
+        copy.setAttribute('aria-label', labels.copied ?? '');
+        copy.title = labels.copied ?? '';
+        copyTimer = setTimeout(restoreCopy, COPIED_FEEDBACK_MS);
+    };
+    const restoreCopy = (): void => {
+        copy.replaceChildren(selectionIcon('copy'));
+        copy.setAttribute('aria-label', labels.copy ?? '');
+        copy.title = labels.copy ?? '';
+    };
+    const add = officeButton(labels.addToChat ?? '', () => { void submit(); });
+    add.className = 'office-selection-action';
     add.title = labels.addToChat ?? '';
+    add.prepend(selectionIcon('add'));
     const askButton = officeButton(labels.ask ?? '', () => mode(true));
-    for (const [button, glyph] of [[add, '+'], [askButton, '?']] as const) {
-        const icon = document.createElement('span');
-        icon.className = 'office-selection-icon';
-        icon.setAttribute('aria-hidden', 'true');
-        icon.textContent = glyph;
-        button.prepend(icon);
-    }
+    askButton.className = 'office-selection-action';
+    askButton.prepend(selectionIcon('ask'));
+    const divider = document.createElement('span');
+    divider.className = 'office-selection-divider';
+    divider.setAttribute('aria-hidden', 'true');
+    const copy = officeButton('', () => { void copyCurrent(); });
+    copy.className = 'office-selection-copy';
+    copy.setAttribute('aria-label', labels.copy ?? '');
+    copy.title = labels.copy ?? '';
+    copy.append(selectionIcon('copy'));
     const send = officeButton(labels.send ?? '', () => {
         const value = question.value.trim();
         if (value) {
@@ -132,7 +200,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         mode(false);
         askButton.focus();
     });
-    actions.append(label, add, askButton, question, send, cancel, status);
+    actions.append(add, askButton, divider, copy, question, send, cancel, status);
     viewport.append(actions);
 
     const complete = (ok: boolean): void => {
@@ -168,7 +236,13 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
     if (viewport !== scroller) {
         resize.observe(scroller);
     }
-    scroller.addEventListener('scroll', place, { passive: true });
+    // Scrolling starts a new reading position, so the menu waits for a new selection.
+    const onScroll = (): void => {
+        if (!asking && pending === undefined) {
+            hide();
+        }
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('message', receive);
 
     const hide = (): void => {
@@ -183,15 +257,17 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
             hide();
             anchor = next;
             context = text;
-            label.textContent = label.title = selection;
+            location = selection;
             question.value = '';
             mode(false);
         },
         hide,
+        contains: target => target instanceof Node && actions.contains(target),
         dispose() {
             hide();
+            clearTimeout(copyTimer);
             resize.disconnect();
-            scroller.removeEventListener('scroll', place);
+            scroller.removeEventListener('scroll', onScroll);
             window.removeEventListener('message', receive);
             actions.remove();
         },
@@ -204,7 +280,7 @@ interface OfficePageSelection {
     readonly text: SelectionText;
 }
 
-/** Report the selected text, or the page or slide when the user clicks its surface. */
+/** Offer Add to chat, Ask and Copy for the text the user selects inside a rendered page or slide. */
 export function bindOfficePageSelection(
     viewport: HTMLElement,
     surface: HTMLElement,
@@ -214,69 +290,55 @@ export function bindOfficePageSelection(
     const selection = createOfficeSelection(viewport, viewport.parentElement!);
     const events = new AbortController();
     const options = { signal: events.signal };
-    let selectedPage: HTMLElement | undefined;
-    const clear = (): void => {
-        selectedPage?.classList.remove('office-page-selected');
-        selectedPage = undefined;
-        selection.hide();
-    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pressing = false;
     const pageOf = (node: Node): OfficePageSelection | undefined => {
         const element = node instanceof Element ? node : node.parentElement;
         return element && surface.contains(element) ? resolvePage(element) : undefined;
     };
-    const pick = (target: EventTarget | null, wholePage: boolean): void => {
+    const check = (): void => {
+        timer = undefined;
+        // Pressing or typing in the menu collapses the document selection; that must not dismiss the menu.
+        if (pressing || selection.contains(document.activeElement)) {
+            return;
+        }
         const textSelection = document.getSelection();
-        if (textSelection?.rangeCount && !textSelection.isCollapsed) {
-            const range = textSelection.getRangeAt(0);
-            const first = pageOf(range.startContainer);
-            const last = pageOf(range.endContainer);
-            if (first && last && textSelection.toString().trim()) {
-                clear();
-                const location = first.number === last.number ? String(first.number) : `${first.number}–${last.number}`;
-                selection.show(range.cloneRange(), `${unit} ${location}`, textSelection.toString().trim());
-                return;
-            }
+        const range = textSelection?.rangeCount && !textSelection.isCollapsed ? textSelection.getRangeAt(0) : undefined;
+        const text = range ? textSelection!.toString().trim() : '';
+        const first = range && text ? pageOf(range.startContainer) : undefined;
+        const last = range && text ? pageOf(range.endContainer) : undefined;
+        if (!range || !first || !last) {
+            selection.hide();
+            return;
         }
-        if (wholePage) {
-            clear();
-            const page = target instanceof Node ? pageOf(target) : undefined;
-            if (page) {
-                selectedPage = page.element;
-                selectedPage.classList.add('office-page-selected');
-                selection.show(page.element, `${unit} ${page.number}`, page.text);
-            }
-        }
+        const location = first.number === last.number ? String(first.number) : `${first.number}–${last.number}`;
+        selection.show(range.cloneRange(), `${unit} ${location}`, text);
     };
-    surface.addEventListener('pointerup', event => {
-        if (event.button === 0) {
-            pick(event.target, true);
-        }
-    }, options);
-    surface.addEventListener('keyup', event => {
-        if ((event.shiftKey || event.key === 'Shift') && event.key !== 'Tab') {
-            pick(event.target, false);
-        }
-    }, options);
-    surface.addEventListener('keydown', event => {
-        if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement
-            && pageOf(event.target)?.element === event.target) {
-            event.preventDefault();
-            pick(event.target, true);
-        }
-    }, options);
+    const schedule = (): void => {
+        clearTimeout(timer);
+        timer = setTimeout(check, SELECTION_DEBOUNCE_MS);
+    };
+    document.addEventListener('selectionchange', schedule, options);
+    surface.addEventListener('pointerup', schedule, options);
+    surface.addEventListener('keyup', schedule, options);
     document.addEventListener('pointerdown', event => {
-        if (event.target instanceof Element && !surface.contains(event.target) && !event.target.closest('.office-selection')) {
-            clear();
+        pressing = selection.contains(event.target);
+        if (event.target instanceof Element && !surface.contains(event.target) && !selection.contains(event.target)) {
+            selection.hide();
         }
+    }, options);
+    document.addEventListener('pointerup', () => {
+        // The click that follows a press inside the menu must still see it as pressed.
+        setTimeout(() => { pressing = false; }, 0);
     }, options);
     document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
-            clear();
+            selection.hide();
         }
     }, options);
     return () => {
         events.abort();
-        clear();
+        clearTimeout(timer);
         selection.dispose();
     };
 }

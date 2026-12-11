@@ -168,7 +168,9 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
             data-cancel="${html(nls.localize('qaap/office/cancel', 'Cancel'))}"
             data-sent="${html(nls.localize('qaap/office/sent', 'Question sent.'))}"
             data-added="${html(nls.localize('qaap/office/added', 'Added to the conversation draft.'))}"
-            data-no-composer="${html(nls.localize('qaap/office/noComposer', 'Open a conversation or select a project to use this selection.'))}"></div>
+            data-no-composer="${html(nls.localize('qaap/office/noComposer', 'Open a conversation or select a project to use this selection.'))}"
+            data-copy="${html(nls.localize('qaap/office/copy', 'Copy'))}"
+            data-copied="${html(nls.localize('qaap/office/copied', 'Copied'))}"></div>
         <button id="office-find" type="button" aria-label="${html(label.find)}" title="${html(label.find)}" hidden><span class="office-magnifier" aria-hidden="true"></span></button>
         <details id="office-menu">
             <summary aria-label="${html(nls.localize('qaap/office/viewOptions', 'File options'))}">···</summary>

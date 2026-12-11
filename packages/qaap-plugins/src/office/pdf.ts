@@ -160,7 +160,8 @@ startOfficeViewer({
                 }
             },
             direction => applyZoom(stepPdfZoom(scaleFor(current ?? pages[0]), direction)),
-            () => applyZoom('width'),
+            // Fit toggles between fit-width and fit-page, as the bottom bar's Fit label promises.
+            () => applyZoom(mode === 'width' ? 'page' : 'width'),
         );
         const footerHeight = (): number => footer.element.offsetHeight + 20;
         const resizeTail = (): void => {
@@ -435,6 +436,13 @@ startOfficeViewer({
             navigation,
             floatingControls: footer.element,
             setFit: applyZoom,
+            pageBy(delta) {
+                const index = Math.min(pages.length - 1, Math.max(0, (current?.number ?? 1) - 1 + delta));
+                goTo(pages[index]);
+            },
+            zoomBy(direction) {
+                applyZoom(stepPdfZoom(scaleFor(current ?? pages[0]), direction));
+            },
             async find(query, signal) {
                 const results: OfficeMatch[] = [];
                 for (const view of pages) {

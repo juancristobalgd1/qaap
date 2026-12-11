@@ -13,15 +13,17 @@ export function stepPdfZoom(scale: number, direction: -1 | 1): number {
         : ZOOM_STEPS.findLast(step => step < scale - 0.001) ?? MIN_PDF_ZOOM;
 }
 
+/** The floating page bar. Presentations pass `withZoom` as false because slides always fit their frame. */
 export function createPdfControls(
     count: number,
     goTo: (page: number) => void,
     stepZoom: (direction: -1 | 1) => void,
     fitWidth: () => void,
+    withZoom = true,
 ): { element: HTMLElement; setPage(page: number): void; setZoom(scale: number, fit: boolean): void } {
     const labels = officeLabels();
     const element = document.createElement('div');
-    element.className = 'office-pdf-controls';
+    element.className = 'office-pdf-controls office-floating-bar';
     element.setAttribute('role', 'group');
     element.setAttribute('aria-label', labels.pdfControls ?? '');
     let current = 1;
@@ -49,7 +51,10 @@ export function createPdfControls(
     const zoomGroup = document.createElement('span');
     zoomGroup.className = 'office-pdf-zoom';
     zoomGroup.append(zoomOut, fit, zoomIn);
-    element.append(previous, pageNumber, total, next, zoomGroup);
+    element.append(previous, pageNumber, total, next);
+    if (withZoom) {
+        element.append(zoomGroup);
+    }
     const restoreNumber = (): void => {
         pageNumber.value = String(current);
         pageNumber.removeAttribute('aria-invalid');

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import { renderAsync } from 'docx-preview';
+import { createPdfControls, stepPdfZoom } from './pdf-controls';
 import { bindOfficePageSelection } from './office-selection';
 import { findTextOffsets, highlightText, textRange } from './office-text-search';
 import { addOutlineEntry, MAX_FIND_RESULTS, OfficeFit, OfficeMatch, officeLabels, pageScale, startOfficeViewer } from './viewer';
@@ -65,21 +66,70 @@ startOfficeViewer({
         });
         const page = pages[0];
         const scroller = viewport.parentElement!;
-        let mode: OfficeFit = 'width';
+        let mode: OfficeFit | number = 'width';
+        let current = 1;
+        const scaleOf = (): number => {
+            if (typeof mode === 'number') {
+                return mode;
+            }
+            const style = page ? getComputedStyle(page) : undefined;
+            const height = style ? parseFloat(style.minHeight) || page.offsetHeight : 0;
+            return pageScale(scroller, page?.offsetWidth ?? 1, height, mode);
+        };
         const resize = (): void => {
             if (page && scroller.clientWidth && scroller.clientHeight) {
-                const style = getComputedStyle(page);
-                const height = parseFloat(style.minHeight) || page.offsetHeight;
-                documentView.style.zoom = String(pageScale(scroller, page.offsetWidth, height, mode));
+                documentView.style.zoom = String(scaleOf());
+                footer?.setZoom(scaleOf(), mode === 'width' || mode === 'page');
             }
         };
+        const applyZoom = (next: OfficeFit | number): void => {
+            // Keep the reader at the same place in the document while the page size changes.
+            const ratio = documentView.offsetHeight ? scroller.scrollTop / documentView.offsetHeight : 0;
+            mode = next;
+            resize();
+            scroller.scrollTop = ratio * documentView.offsetHeight;
+        };
+        const goTo = (number: number): void => {
+            pages[number - 1]?.scrollIntoView({ block: 'start', inline: 'nearest' });
+            current = number;
+            footer?.setPage(number);
+        };
+        const onScroll = (): void => {
+            // The current page is the last one whose top has reached the top of the viewport.
+            const top = scroller.getBoundingClientRect().top + 18;
+            let index = 0;
+            for (let candidate = 0; candidate < pages.length; candidate++) {
+                if (pages[candidate].getBoundingClientRect().top <= top) {
+                    index = candidate;
+                }
+            }
+            if (pages.length && index + 1 !== current) {
+                current = index + 1;
+                footer?.setPage(current);
+            }
+        };
+        const footer = pages.length ? createPdfControls(
+            pages.length,
+            goTo,
+            direction => applyZoom(stepPdfZoom(scaleOf(), direction)),
+            () => applyZoom(mode === 'width' ? 'page' : 'width'),
+        ) : undefined;
+        footer?.setPage(1);
         const observer = new ResizeObserver(resize);
         observer.observe(scroller);
+        scroller.addEventListener('scroll', onScroll, { passive: true });
+        resize();
         return {
             navigation,
+            floatingControls: footer?.element,
             setFit(next) {
-                mode = next;
-                resize();
+                applyZoom(next);
+            },
+            pageBy(delta) {
+                goTo(Math.min(pages.length, Math.max(1, current + delta)));
+            },
+            zoomBy(direction) {
+                applyZoom(stepPdfZoom(scaleOf(), direction));
             },
             find(query) {
                 const results: OfficeMatch[] = [];
@@ -103,6 +153,7 @@ startOfficeViewer({
             dispose: () => {
                 disposeSelection();
                 observer.disconnect();
+                scroller.removeEventListener('scroll', onScroll);
                 documentView.replaceChildren();
             },
         };

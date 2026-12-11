@@ -180,7 +180,6 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                     reply({ ...response, status: 'fallback' });
                     return;
                 }
-                reply({ ...response, status: 'picking' });
                 try {
                     reply(await pick(request));
                 } catch {

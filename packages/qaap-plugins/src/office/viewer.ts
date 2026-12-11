@@ -19,7 +19,14 @@ export interface OfficeDocument {
     readonly floatingControls?: HTMLElement;
     find?(query: string, signal: AbortSignal): OfficeMatch[] | Promise<OfficeMatch[]>;
     clearMatch?(): void;
+    /** Moves by one page or slide; used by the floating bar and the PageUp / PageDown shortcuts. */
+    pageBy?(delta: number): void;
+    /** Zooms one step in or out; used by the floating bar and the Ctrl/Cmd +, - shortcuts. */
+    zoomBy?(direction: -1 | 1): void;
 }
+
+const FLOATING_HIDE_DELAY = 1500;
+const FLOATING_REVEAL_EDGE = 80;
 
 export interface OfficeViewer {
     open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement): Promise<OfficeDocument>;
@@ -203,8 +210,8 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
     let currentFile: File | undefined;
     let pickerRequest = 0;
     let pendingPicker: number | undefined;
-    let pickerTimer: ReturnType<typeof setTimeout> | undefined;
     let nativePicker = false;
+    let floatingTimer: ReturnType<typeof setTimeout> | undefined;
     const handles = new WeakMap<File, number>();
     let fitMode: OfficeFit = 'width';
 
@@ -309,39 +316,35 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         }
     };
 
+    // Opening the picker must run synchronously inside the click: any await before it loses the user activation.
     const selectFile = (): void => {
         try {
-            if (typeof input.showPicker === 'function') {
-                input.showPicker();
-            } else {
+            if (typeof input.click === 'function') {
+                input.value = '';
                 input.click();
+            } else {
+                input.showPicker?.();
             }
         } catch {
             error.textContent = error.dataset.picker ?? '';
         }
     };
-    const fallbackPicker = (): void => {
-        pendingPicker = undefined;
-        nativePicker = false;
-        selectFile();
-    };
     const openPicker = (reload: boolean): void => {
         files.open = menu.open = false;
-        if (active || pendingPicker !== undefined) {
+        if (active) {
             return;
         }
         error.textContent = '';
-        if (!nativePicker) {
+        // Only "Reload from disk" of a file that has a stored host handle uses the native handle round trip.
+        const handle = reload && nativePicker && currentFile ? handles.get(currentFile) : undefined;
+        if (handle === undefined || pendingPicker !== undefined) {
             selectFile();
             return;
         }
         const requestId = ++pickerRequest;
         pendingPicker = requestId;
-        const handle = reload && currentFile ? handles.get(currentFile) : undefined;
         const request: QaapOfficePickRequest = { type: QAAP_OFFICE_PICK, requestId, handle };
         window.parent.postMessage(request, '*');
-        // Wait only for the host to acknowledge. An open system dialog can wait for the user.
-        pickerTimer = setTimeout(fallbackPicker, 1000);
     };
     for (const id of ['office-pick', 'office-replace', 'office-reload']) {
         element(id).addEventListener('click', () => openPicker(id === 'office-reload'));
@@ -364,22 +367,40 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         if (pendingPicker === undefined || event.data.type !== QAAP_OFFICE_PICK_RESULT || event.data.requestId !== pendingPicker) {
             return;
         }
-        clearTimeout(pickerTimer);
-        const result = event.data as QaapOfficePickResult;
-        if (result.status === 'picking') {
-            return;
-        }
         pendingPicker = undefined;
+        const result = event.data as QaapOfficePickResult;
         if (result.status === 'opened' && result.file instanceof File) {
             handles.set(result.file, result.handle);
             void open(result.file);
-        } else if (result.status === 'fallback' || result.status === 'opened') {
-            fallbackPicker();
         }
+        // A fallback or a cancelled dialog needs no message: the user can choose Reload again.
     });
     input.addEventListener('change', () => {
         void open(input.files?.[0]);
         input.value = '';
+    });
+    // Zoom and page shortcuts act only on viewers that declare them; spreadsheets keep their own arrow keys.
+    document.addEventListener('keydown', event => {
+        if (!view || event.defaultPrevented || event.altKey) {
+            return;
+        }
+        const target = event.target;
+        if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) {
+            return;
+        }
+        const commandKey = event.metaKey || event.ctrlKey;
+        if (commandKey && (event.key === '+' || event.key === '=' || event.key === '-') && view.zoomBy) {
+            event.preventDefault();
+            view.zoomBy(event.key === '-' ? -1 : 1);
+        } else if (commandKey && event.key === '0' && view.setFit) {
+            event.preventDefault();
+            fitMode = 'width';
+            markOfficeFit(fitMode);
+            view.setFit(fitMode);
+        } else if (!commandKey && (event.key === 'PageDown' || event.key === 'PageUp') && view.pageBy) {
+            event.preventDefault();
+            view.pageBy(event.key === 'PageDown' ? 1 : -1);
+        }
     });
     for (const button of fitButtons) {
         button.addEventListener('click', () => {
@@ -418,8 +439,28 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             event.preventDefault();
         }
     }, { capture: true });
+    // The floating page bar fades in while the document scrolls or the pointer nears the bottom edge, and fades out after a pause.
+    const hideFloating = (): void => {
+        const bar = floatingControls.firstElementChild;
+        if (bar && (bar.matches(':hover') || bar.contains(document.activeElement))) {
+            floatingTimer = setTimeout(hideFloating, FLOATING_HIDE_DELAY);
+            return;
+        }
+        floatingControls.classList.remove('is-visible');
+    };
+    const revealFloating = (): void => {
+        floatingControls.classList.add('is-visible');
+        clearTimeout(floatingTimer);
+        floatingTimer = setTimeout(hideFloating, FLOATING_HIDE_DELAY);
+    };
+    content.addEventListener('scroll', revealFloating, { capture: true, passive: true });
+    document.addEventListener('mousemove', event => {
+        if (event.clientY >= document.documentElement.clientHeight - FLOATING_REVEAL_EDGE) {
+            revealFloating();
+        }
+    }, { passive: true });
     window.addEventListener('pagehide', () => {
-        clearTimeout(pickerTimer);
+        clearTimeout(floatingTimer);
         setSearchView(undefined);
         view?.dispose();
     }, { once: true });

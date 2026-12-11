@@ -57,7 +57,7 @@ export interface QaapOfficePickRequest {
 
 export type QaapOfficePickResult = { readonly type: typeof QAAP_OFFICE_PICK_RESULT; readonly requestId: number } & (
     { readonly status: 'opened'; readonly file: File; readonly handle: number }
-    | { readonly status: 'picking' | 'fallback' | 'cancelled' }
+    | { readonly status: 'fallback' | 'cancelled' }
 );
 
 export function isQaapOfficePickRequest(data: unknown): data is QaapOfficePickRequest {

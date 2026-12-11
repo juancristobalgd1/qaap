@@ -419,29 +419,56 @@ summary:hover {
     background: #ffce63;
 }
 
+/* The selection menu is a rounded pill: Add to chat, Ask, a divider and an icon-only Copy. */
 .office-selection {
     position: absolute;
     z-index: 3;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 2px;
     box-sizing: border-box;
     max-width: calc(100% - 12px);
-    padding: 6px;
+    padding: 4px;
     border: 1px solid var(--office-line);
-    border-radius: 8px;
+    border-radius: 14px;
     background: var(--office-surface);
-    box-shadow: 0 4px 14px #0004;
+    box-shadow: 0 6px 20px #0005;
+    font-size: 13px;
 }
 
-.office-selection-label {
-    padding-inline: 5px;
-    color: var(--office-muted);
-    min-width: 0;
+.office-selection .office-selection-action,
+.office-selection .office-selection-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: transparent;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+}
+
+.office-selection .office-selection-copy {
+    justify-content: center;
+    min-width: 32px;
+    padding: 0;
+}
+
+.office-selection-divider {
+    align-self: stretch;
+    width: 1px;
+    margin: 6px 4px;
+    background: var(--office-line);
+}
+
+.office-copy-field {
+    position: fixed;
+    top: 0;
+    left: -9999px;
+    opacity: 0;
 }
 
 .office-selection textarea {
@@ -586,6 +613,19 @@ summary:hover {
     pointer-events: none;
 }
 
+/* Hidden until the document scrolls or the pointer nears the bottom edge; visibility keeps hidden bars from taking clicks. */
+.office-floating-bar {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 180ms ease, visibility 180ms ease;
+}
+
+#office-floating-controls.is-visible > .office-floating-bar,
+.office-floating-bar:focus-within {
+    opacity: 1;
+    visibility: visible;
+}
+
 .office-pdf-controls {
     display: flex;
     align-items: center;
@@ -593,11 +633,11 @@ summary:hover {
     justify-content: center;
     gap: 4px;
     max-width: 100%;
-    padding: 4px;
+    padding: 4px 6px;
     border: 1px solid var(--office-line);
-    border-radius: 10px;
+    border-radius: 14px;
     background: var(--office-surface);
-    box-shadow: 0 4px 14px #0004;
+    box-shadow: 0 6px 20px #0005;
     font-variant-numeric: tabular-nums;
     pointer-events: auto;
 }
@@ -640,11 +680,6 @@ summary:hover {
     min-width: 42px;
 }
 
-.office-page-selected {
-    outline: 2px solid var(--office-accent);
-    outline-offset: -2px;
-}
-
 .office-selection[data-side="above"]::after,
 .office-selection[data-side="below"]::after {
     content: "";
@@ -669,14 +704,14 @@ summary:hover {
 }
 
 .office-selection-icon {
-    display: inline-grid;
-    place-items: center;
-    width: 1em;
-    height: 1em;
-    margin-inline-end: 5px;
-    border: 1px solid currentColor;
-    border-radius: 4px;
-    font-size: 0.85em;
-    line-height: 1;
-    vertical-align: 0.06em;
+    display: inline-flex;
+    flex: none;
+    width: 16px;
+    height: 16px;
+}
+
+.office-selection-icon svg {
+    display: block;
+    width: 16px;
+    height: 16px;
 }
