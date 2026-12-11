@@ -295,9 +295,15 @@ function showContextAttachMenu(
         menuBody.className = 'theia-mobile-projects-sticky-composer-attach-menu-body';
         menu.append(menuBody);
 
+        // Set once this very menu is gone (any path): late async callbacks of this menu must then do nothing.
+        let disposed = false;
         const finish = (selection: MobileContextAttachMenuSelection | undefined): void => {
-            dismissMobileContextAttachMenu();
+            if (disposed) {
+                return;
+            }
+            // Only this menu: the global "current menu" may be a newer one.
             resolve(selection);
+            dismiss();
         };
 
         let showingSkills = false;
@@ -589,18 +595,20 @@ function showContextAttachMenu(
                 renderPluginRows();
                 pluginsEntry.tryPlugin(plugin.id).then(() => {
                     pending.delete(plugin.id);
-                    if (showingPlugins) {
+                    if (!disposed) {
                         finish({ kind: 'plugin', plugin: { ...plugin, installed: true, enabled: true }, attach: true });
                     }
                 }, (error: unknown) => {
                     pending.delete(plugin.id);
+                    // The snackbar is global (as the marketplace's message), so the user still hears about a failed
+                    // install after the menu is gone; the menu's own DOM is only touched while it is alive.
                     MobileSnackbar.show(
                         error instanceof Error && error.message
                             ? error.message
                             : nls.localize('qaap/plugins/tryFailed', 'The plugin could not be added to the composer.'),
                         { kind: 'warning', duration: 3200 },
                     );
-                    if (showingPlugins) {
+                    if (!disposed && showingPlugins) {
                         renderPluginRows();
                     }
                 });
@@ -758,6 +766,9 @@ function showContextAttachMenu(
         let stopPositioning = (): void => undefined;
 
         const dismiss = (): void => {
+            disposed = true;
+            // A menu closed from outside (replaced, anchor toggled) settles its pick with nothing; a no-op if settled.
+            resolve(undefined);
             edgeFades?.dispose();
             edgeFades = undefined;
             document.removeEventListener('pointerdown', onPointerDown, true);

@@ -309,6 +309,43 @@ describe('qaap-mobile-context-attach-menu "Plugins" submenu', () => {
         expect(second.classList.contains('codicon-extensions')).to.equal(true);
     });
 
+    it('ignores an install that completes after its menu was dismissed and another opened', async () => {
+        let finishTry: () => void = () => undefined;
+        tryPlugin = id => new Promise<void>(resolve => { tried.push(id); finishTry = resolve; });
+        const { result } = await openSubmenu();
+        rows()[3].click();
+        dismissMobileContextAttachMenu();
+        expect(await result).to.deep.equal([]);
+
+        const second = openMenu();
+        expect(document.querySelectorAll('.theia-mobile-projects-sticky-composer-attach-menu')).to.have.length(1);
+        finishTry();
+        await flush();
+
+        expect(document.querySelectorAll('.theia-mobile-projects-sticky-composer-attach-menu')).to.have.length(1);
+        expect(mainItem('Plugins')).to.not.equal(undefined);
+        expect(calls).to.deep.equal([]);
+        dismissMobileContextAttachMenu();
+        await second;
+    });
+
+    it('ignores an install failure after dismissal: the new menu shows no error, the global snackbar still reports it', async () => {
+        let failTry: (error: Error) => void = () => undefined;
+        tryPlugin = () => new Promise<void>((_resolve, reject) => { failTry = reject; });
+        await openSubmenu();
+        rows()[3].click();
+        dismissMobileContextAttachMenu();
+
+        void openMenu();
+        failTry(new Error('Install failed: quota'));
+        await flush();
+
+        const menu = document.querySelector('.theia-mobile-projects-sticky-composer-attach-menu')!;
+        expect(menu.textContent).to.not.contain('Install failed');
+        expect(mainItem('Plugins')).to.not.equal(undefined);
+        expect(calls).to.deep.equal([]);
+    });
+
     it('lists an installed bundled plugin first and attaches it on click', async () => {
         listPlugins = async () => [
             { id: 'pdf@qaaq-office', name: 'Pdf', description: 'View PDFs', installed: true, enabled: true },
