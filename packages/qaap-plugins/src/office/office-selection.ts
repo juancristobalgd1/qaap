@@ -10,9 +10,19 @@ type SelectionAnchor = HTMLElement | Range;
 export interface OfficeSelection {
     show(anchor: SelectionAnchor, selection: string, context: SelectionText): void;
     hide(): void;
+    /** True while the menu is shown, so a viewer can decide whether to bring it back after a scroll. */
+    visible(): boolean;
     /** True when the target is part of the menu, so the document selection must not dismiss it. */
     contains(target: EventTarget | null): boolean;
     dispose(): void;
+}
+
+export interface OfficeSelectionOptions {
+    /**
+     * `page` (documents, slides, PDF) offers Add to chat, Ask and Copy. `grid` (spreadsheets) shows the sheet and
+     * range as a muted label, then Add and Ask; the grid copies with Cmd/Ctrl+C instead.
+     */
+    readonly variant?: 'page' | 'grid';
 }
 
 type SelectionIcon = 'add' | 'ask' | 'copy' | 'check';
@@ -33,13 +43,13 @@ function selectionIcon(name: SelectionIcon): HTMLSpanElement {
     const icon = document.createElement('span');
     icon.className = 'office-selection-icon';
     icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" focusable="false" fill="none" stroke="currentColor"`
-        + ` stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name]}</svg>`;
+    icon.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" focusable="false" fill="none" stroke="currentColor"'
+        + ' stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' + ICON_PATHS[name] + '</svg>';
     return icon;
 }
 
 /** The async Clipboard API may be unavailable in the sandboxed frame, so the legacy command is the fallback. */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
     try {
         await navigator.clipboard.writeText(text);
         return true;
@@ -61,8 +71,9 @@ async function copyText(text: string): Promise<boolean> {
     }
 }
 
-export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLElement): OfficeSelection {
+export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLElement, options: OfficeSelectionOptions = {}): OfficeSelection {
     const labels = officeLabels();
+    const grid = options.variant === 'grid';
     const actions = document.createElement('div');
     actions.className = 'office-selection';
     actions.hidden = true;
@@ -75,7 +86,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
     status.setAttribute('role', 'status');
     let anchor: SelectionAnchor | undefined;
     let context: SelectionText = '';
-    let location = '';
+    let label = '';
     let pending: number | undefined;
     let timeout: ReturnType<typeof setTimeout>;
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,6 +129,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         asking = ask;
         question.hidden = send.hidden = cancel.hidden = !ask;
         add.hidden = askButton.hidden = divider.hidden = copy.hidden = ask;
+        locationLabel.hidden = !grid || ask;
         status.hidden = true;
         if (ask) {
             question.focus();
@@ -145,7 +157,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
                 type: QAAP_OFFICE_CONTEXT,
                 id,
                 file: file.slice(0, 512),
-                selection: location.slice(0, 256),
+                selection: label.slice(0, 256),
                 text: text.slice(0, 12000),
                 excerpt: anchor instanceof Range || undefined,
                 question: value,
@@ -175,7 +187,7 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         copy.setAttribute('aria-label', labels.copy ?? '');
         copy.title = labels.copy ?? '';
     };
-    const add = officeButton(labels.addToChat ?? '', () => { void submit(); });
+    const add = officeButton(grid ? labels.add ?? '' : labels.addToChat ?? '', () => { void submit(); });
     add.className = 'office-selection-action';
     add.title = labels.addToChat ?? '';
     add.prepend(selectionIcon('add'));
@@ -190,6 +202,9 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
     copy.setAttribute('aria-label', labels.copy ?? '');
     copy.title = labels.copy ?? '';
     copy.append(selectionIcon('copy'));
+    const locationLabel = document.createElement('span');
+    locationLabel.className = 'office-selection-location';
+    locationLabel.hidden = !grid;
     const send = officeButton(labels.send ?? '', () => {
         const value = question.value.trim();
         if (value) {
@@ -200,7 +215,11 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         mode(false);
         askButton.focus();
     });
-    actions.append(add, askButton, divider, copy, question, send, cancel, status);
+    if (grid) {
+        actions.append(locationLabel, divider, add, askButton, question, send, cancel, status);
+    } else {
+        actions.append(add, askButton, divider, copy, question, send, cancel, status);
+    }
     viewport.append(actions);
 
     const complete = (ok: boolean): void => {
@@ -257,11 +276,13 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
             hide();
             anchor = next;
             context = text;
-            location = selection;
+            label = selection;
+            locationLabel.textContent = selection;
             question.value = '';
             mode(false);
         },
         hide,
+        visible: () => !actions.hidden,
         contains: target => target instanceof Node && actions.contains(target),
         dispose() {
             hide();

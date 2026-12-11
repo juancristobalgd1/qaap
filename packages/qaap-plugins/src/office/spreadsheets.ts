@@ -2,43 +2,84 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import { type Cell, ValueType, Workbook, type Worksheet } from 'exceljs';
-import { createOfficeSelection } from './office-selection';
-import { addOfficePager, MAX_FIND_RESULTS, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
+import {
+    cellAddress, clipBox, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
+    GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, parseRange, rangeBetween, rangeText,
+    SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, selectionLabel, visibleIndexes, columnLabel,
+} from './spreadsheet-grid';
+import { copyText, createOfficeSelection } from './office-selection';
+import { MAX_FIND_RESULTS, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
 
-const ROWS_PER_PAGE = 80;
-const COLUMNS_PER_PAGE = 26;
 const MAX_CONTEXT_CELLS = 400;
+const CELL_MIN_HEIGHT = 14;
+const DEFAULT_ROW_POINTS = 15;
+const DEFAULT_COLUMN_WIDTH = 8.43;
+const GROW_THRESHOLD_ROWS = 40;
+const GROW_THRESHOLD_COLUMNS = 8;
+const SCROLL_END_MS = 150;
 const pixelsPerPoint = 96 / 72;
 
-interface CellLocation {
-    readonly row: number;
-    readonly column: number;
+/** Everything the grid needs about one sheet, computed once: sizes as prefix sums, merges and frozen panes. */
+interface SheetLayout {
+    readonly rows: GridAxis;
+    readonly columns: GridAxis;
+    readonly merges: GridMerges;
+    readonly frozenRows: number;
+    readonly frozenColumns: number;
+    readonly usedRows: number;
+    readonly usedColumns: number;
+    readonly defaultRow: number;
+    readonly defaultColumn: number;
 }
 
-function heading(text: string, scope: 'row' | 'col'): HTMLTableCellElement {
-    const cell = document.createElement('th');
-    cell.scope = scope;
-    cell.textContent = text;
-    return cell;
+function columnPixels(width: number): number {
+    return Math.min(1000, Math.max(12, width * 7 + 5));
 }
 
-function columnLabel(index: number): string {
-    let label = '';
-    for (let value = index; value > 0; value = Math.floor((value - 1) / 26)) {
-        label = String.fromCharCode(65 + (value - 1) % 26) + label;
+function layoutOf(sheet: Worksheet): SheetLayout {
+    const usedRows = Math.min(SPREADSHEET_MAX_ROWS, sheet.rowCount);
+    const usedColumns = Math.min(SPREADSHEET_MAX_COLUMNS, Math.max(sheet.columnCount, sheet.columns?.length ?? 0));
+    const defaultRowPoints = sheet.properties.defaultRowHeight ?? DEFAULT_ROW_POINTS;
+    const defaultRow = Math.max(CELL_MIN_HEIGHT, defaultRowPoints * pixelsPerPoint);
+    const defaultColumnWidth = sheet.properties.defaultColWidth ?? DEFAULT_COLUMN_WIDTH;
+    const defaultColumn = columnPixels(defaultColumnWidth);
+    const rowSizes = new Float64Array(usedRows);
+    for (let row = 1; row <= usedRows; row++) {
+        const data = sheet.findRow(row);
+        rowSizes[row - 1] = data?.hidden ? 0 : Math.max(CELL_MIN_HEIGHT, (data?.height ?? defaultRowPoints) * pixelsPerPoint);
     }
-    return label;
-}
-
-function address({ row, column }: CellLocation): string {
-    return `${columnLabel(column)}${row}`;
+    const columnSizes = new Float64Array(usedColumns);
+    for (let column = 1; column <= usedColumns; column++) {
+        const properties = sheet.columns?.[column - 1];
+        columnSizes[column - 1] = properties?.hidden ? 0 : columnPixels(properties?.width ?? defaultColumnWidth);
+    }
+    // exceljs keeps merges in a private map; the public model getter would rebuild every row of the sheet.
+    const merged = (sheet as unknown as { _merges?: Record<string, { range: string }> })._merges ?? {};
+    const boxes = Object.values(merged)
+        .map(merge => parseRange(merge.range))
+        .filter((box): box is GridRange => box !== undefined);
+    // exceljs types the frozen split on a different view shape than the normal one; read both split counts through one type.
+    const frozen = sheet.views?.find(view => view.state === 'frozen') as { xSplit?: number; ySplit?: number } | undefined;
+    return {
+        rows: new GridAxis(rowSizes, defaultRow),
+        columns: new GridAxis(columnSizes, defaultColumn),
+        merges: new GridMerges(boxes),
+        frozenRows: Math.min(usedRows, Math.max(0, frozen?.ySplit ?? 0)),
+        frozenColumns: Math.min(usedColumns, Math.max(0, frozen?.xSplit ?? 0)),
+        usedRows,
+        usedColumns,
+        defaultRow,
+        defaultColumn,
+    };
 }
 
 function color(argb: string | undefined): string {
     return argb && /^(?:[\da-f]{2})?[\da-f]{6}$/i.test(argb) ? `#${argb.slice(-6)}` : '';
 }
 
-function styleCell(cell: HTMLTableCellElement, value: Cell): void {
+const ALIGN_ITEMS: Readonly<Record<string, string>> = { top: 'flex-start', middle: 'center', bottom: 'flex-end', distributed: 'center', justify: 'flex-start' };
+
+function styleCell(cell: HTMLElement, value: Cell): void {
     const { alignment, fill, font } = value;
     if (fill?.type === 'pattern' && fill.pattern === 'solid') {
         cell.style.backgroundColor = color(fill.fgColor?.argb);
@@ -65,7 +106,7 @@ function styleCell(cell: HTMLTableCellElement, value: Cell): void {
         cell.style.textAlign = 'end';
     }
     if (alignment?.vertical) {
-        cell.style.verticalAlign = alignment.vertical === 'middle' ? 'middle' : alignment.vertical;
+        cell.style.alignItems = ALIGN_ITEMS[alignment.vertical] ?? 'flex-end';
     }
     if (alignment?.wrapText) {
         cell.style.whiteSpace = 'pre-wrap';
@@ -90,9 +131,23 @@ function valueText(cell: Cell): string {
     return cell.text;
 }
 
-function sheetValue(sheet: Worksheet, row: number, column: number): string {
-    const cell = sheet.findRow(row)?.findCell(column);
-    return cell ? valueText(cell) : '';
+const keyOf = (row: number, column: number): string => `${row}:${column}`;
+
+/** The 1-based indexes of one axis: the frozen ones first, then the window, without repeats. */
+function indexList(frozen: number, window: GridIndexRange): number[] {
+    const list: number[] = [];
+    for (let index = 1; index <= frozen; index++) {
+        list.push(index);
+    }
+    for (let index = Math.max(window.first, frozen + 1); index <= window.last; index++) {
+        list.push(index);
+    }
+    return list;
+}
+
+function hasValue(sheet: Worksheet, cell: GridCell): boolean {
+    const value = sheet.findRow(cell.row)?.findCell(cell.column);
+    return !!value && value.type !== ValueType.Null && value.type !== ValueType.Merge;
 }
 
 startOfficeViewer({
@@ -109,204 +164,408 @@ startOfficeViewer({
             chooser.add(new Option(sheet.name, String(sheet.id)));
         }
         chooser.hidden = sheets.length === 1;
-        const sheetControls = document.createElement('div');
-        sheetControls.className = 'office-view-controls';
-        controls.append(chooser, sheetControls);
+        controls.append(chooser);
 
+        // The scroller is the only scrolling element; the spacer is sized to the extent so the scrollbars cover all of it.
         const scroller = document.createElement('div');
         scroller.className = 'office-sheet-scroll';
+        scroller.tabIndex = 0;
+        scroller.setAttribute('role', 'grid');
+        const body = document.createElement('div');
+        body.className = 'office-grid-body';
+        const selectionBox = document.createElement('div');
+        selectionBox.className = 'office-grid-selection';
+        selectionBox.hidden = true;
+        const corner = document.createElement('div');
+        corner.className = 'office-grid-corner';
+        body.append(selectionBox, corner);
+        scroller.append(body);
         viewport.append(scroller);
-        const actions = createOfficeSelection(viewport, scroller);
+        const actions = createOfficeSelection(viewport, scroller, { variant: 'grid' });
 
-        let sheet = sheets[0];
-        let rowPage = 0;
-        let colPage = 0;
-        let setRowPager: ((index: number) => void) | undefined;
-        let setColumnPager: ((index: number) => void) | undefined;
-        let table: HTMLTableElement;
-        let anchor: CellLocation | undefined;
-        let selected: CellLocation | undefined;
-        let highlighted: HTMLElement | undefined;
-
-        const locate = (location: CellLocation): HTMLTableCellElement | undefined =>
-            table.querySelector<HTMLTableCellElement>(`[data-address="${address(location)}"]`) ?? undefined;
-        const clearMatch = (): void => {
-            highlighted?.classList.remove('office-cell-match');
-            highlighted = undefined;
+        const layouts = new WeakMap<Worksheet, SheetLayout>();
+        const layoutFor = (target: Worksheet): SheetLayout => {
+            let cached = layouts.get(target);
+            if (!cached) {
+                cached = layoutOf(target);
+                layouts.set(target, cached);
+            }
+            return cached;
         };
-        const selection = (location: CellLocation, extend: boolean): void => {
-            const start = extend && anchor ? anchor : location;
-            selected = location;
-            anchor = start;
-            const first = { row: Math.min(start.row, location.row), column: Math.min(start.column, location.column) };
-            const last = { row: Math.max(start.row, location.row), column: Math.max(start.column, location.column) };
-            for (const cell of table.querySelectorAll<HTMLTableCellElement>('td')) {
-                const row = Number(cell.dataset.row);
-                const column = Number(cell.dataset.column);
-                const active = row >= first.row && row <= last.row && column >= first.column && column <= last.column;
-                if (active) {
-                    cell.setAttribute('aria-selected', 'true');
-                } else {
-                    cell.removeAttribute('aria-selected');
+        let sheet = sheets[0];
+        let layout = layoutFor(sheet);
+        let extentRows = 0;
+        let extentColumns = 0;
+        let anchor: GridCell | undefined;
+        let active: GridCell | undefined;
+        let dismissed = false;
+        let dragging = false;
+        let highlighted: HTMLElement | undefined;
+        let frame = 0;
+        let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+        const cells = new Map<string, HTMLElement>();
+        const headers = new Map<string, HTMLElement>();
+
+        const rowTop = (row: number): number => (row <= layout.frozenRows ? scroller.scrollTop : 0) + GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(row);
+        const columnLeft = (column: number): number => (column <= layout.frozenColumns ? scroller.scrollLeft : 0) + GRID_ROW_HEADER_WIDTH + layout.columns.offset(column);
+        const inSelection = (row: number, column: number): boolean => {
+            if (!anchor || !active) {
+                return false;
+            }
+            const range = rangeBetween(anchor, active);
+            return row >= range.top && row <= range.bottom && column >= range.left && column <= range.right;
+        };
+        const valueAt = (cell: GridCell): string => {
+            const value = sheet.findRow(cell.row)?.findCell(cell.column);
+            return value && value.type !== ValueType.Merge ? valueText(value) : '';
+        };
+
+        const updateSpacer = (): void => {
+            body.style.width = `${GRID_ROW_HEADER_WIDTH + layout.columns.offset(extentColumns + 1)}px`;
+            body.style.height = `${GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(extentRows + 1)}px`;
+        };
+        /** Grows the extent while the visible edge comes near it, so empty cells keep appearing like Excel's. */
+        const growToView = (): void => {
+            const bottom = layout.rows.at(Math.max(0, scroller.scrollTop - GRID_COLUMN_HEADER_HEIGHT) + scroller.clientHeight);
+            const right = layout.columns.at(Math.max(0, scroller.scrollLeft - GRID_ROW_HEADER_WIDTH) + scroller.clientWidth);
+            const beforeRows = extentRows;
+            const beforeColumns = extentColumns;
+            let nextRows = growExtent(extentRows, bottom, GROW_THRESHOLD_ROWS, GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS);
+            while (nextRows !== extentRows) {
+                extentRows = nextRows;
+                nextRows = growExtent(extentRows, bottom, GROW_THRESHOLD_ROWS, GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS);
+            }
+            let nextColumns = growExtent(extentColumns, right, GROW_THRESHOLD_COLUMNS, GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS);
+            while (nextColumns !== extentColumns) {
+                extentColumns = nextColumns;
+                nextColumns = growExtent(extentColumns, right, GROW_THRESHOLD_COLUMNS, GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS);
+            }
+            if (extentRows !== beforeRows || extentColumns !== beforeColumns) {
+                updateSpacer();
+            }
+        };
+
+        /** Creates, moves and removes the DOM for the current window. Called on every scroll frame and selection change. */
+        const renderWindow = (): void => {
+            growToView();
+            const rowWindow = visibleIndexes(layout.rows, extentRows, Math.max(0, scroller.scrollTop - GRID_COLUMN_HEADER_HEIGHT), scroller.clientHeight);
+            const columnWindow = visibleIndexes(layout.columns, extentColumns, Math.max(0, scroller.scrollLeft - GRID_ROW_HEADER_WIDTH), scroller.clientWidth);
+            const rowList = indexList(layout.frozenRows, rowWindow);
+            const columnList = indexList(layout.frozenColumns, columnWindow);
+
+            // Merged blocks that touch the window are drawn from their top-left cell, even when that cell is above the window.
+            const wanted = new Map<string, { cell: GridCell; box?: GridRange }>();
+            for (const row of rowList) {
+                for (const column of columnList) {
+                    const cell = { row, column };
+                    if (!layout.merges.isCovered(cell)) {
+                        wanted.set(keyOf(row, column), { cell, box: layout.merges.masterBox(cell) });
+                    }
                 }
-                cell.tabIndex = row === location.row && column === location.column ? 0 : -1;
             }
-            for (const header of table.querySelectorAll<HTMLElement>('th[data-index]')) {
+            for (const box of layout.merges.intersecting(rowWindow, columnWindow)) {
+                wanted.set(keyOf(box.top, box.left), { cell: { row: box.top, column: box.left }, box });
+            }
+            for (const [key, element] of cells) {
+                if (!wanted.has(key)) {
+                    element.remove();
+                    cells.delete(key);
+                }
+            }
+            for (const [key, { cell, box }] of wanted) {
+                if (cells.has(key) || layout.rows.size(cell.row) === 0 || layout.columns.size(cell.column) === 0) {
+                    continue;
+                }
+                const bottom = box ? clipBox(box, rowWindow, columnWindow).bottom : cell.row;
+                const right = box ? clipBox(box, rowWindow, columnWindow).right : cell.column;
+                const width = layout.columns.offset(right + 1) - layout.columns.offset(cell.column);
+                const height = layout.rows.offset(bottom + 1) - layout.rows.offset(cell.row);
+                if (width <= 0 || height <= 0) {
+                    continue;
+                }
+                const element = document.createElement('div');
+                const pinnedRow = cell.row <= layout.frozenRows;
+                const pinnedColumn = cell.column <= layout.frozenColumns;
+                element.className = ['office-grid-cell', pinnedRow || pinnedColumn ? 'office-grid-frozen' : '', pinnedRow && pinnedColumn ? 'office-grid-frozen-corner' : '']
+                    .filter(Boolean).join(' ');
+                element.setAttribute('role', 'gridcell');
+                element.dataset.row = String(cell.row);
+                element.dataset.column = String(cell.column);
+                element.dataset.address = cellAddress(cell);
+                const value = sheet.findRow(cell.row)?.findCell(cell.column);
+                const text = document.createElement('span');
+                if (value && value.type !== ValueType.Merge) {
+                    text.textContent = valueText(value);
+                    element.title = value.formula ? `=${value.formula}` : text.textContent;
+                    styleCell(element, value);
+                }
+                element.append(text);
+                element.style.width = `${width}px`;
+                element.style.height = `${height}px`;
+                element.style.left = `${columnLeft(cell.column)}px`;
+                element.style.top = `${rowTop(cell.row)}px`;
+                cells.set(key, element);
+                body.append(element);
+            }
+
+            // Row and column headers: row numbers stick to the left edge, column letters to the top edge.
+            const headerWanted = new Set<string>();
+            for (const row of rowList) {
+                headerWanted.add(`r${row}`);
+                if (!headers.has(`r${row}`)) {
+                    const header = document.createElement('div');
+                    header.className = row <= layout.frozenRows ? 'office-grid-row-header office-grid-frozen' : 'office-grid-row-header';
+                    header.dataset.index = String(row);
+                    header.textContent = String(row);
+                    header.style.width = `${GRID_ROW_HEADER_WIDTH}px`;
+                    header.style.height = `${layout.rows.size(row)}px`;
+                    headers.set(`r${row}`, header);
+                    body.append(header);
+                }
+            }
+            for (const column of columnList) {
+                headerWanted.add(`c${column}`);
+                if (!headers.has(`c${column}`)) {
+                    const header = document.createElement('div');
+                    header.className = column <= layout.frozenColumns ? 'office-grid-column-header office-grid-frozen' : 'office-grid-column-header';
+                    header.dataset.index = String(column);
+                    header.textContent = columnLabel(column);
+                    header.style.width = `${layout.columns.size(column)}px`;
+                    header.style.height = `${GRID_COLUMN_HEADER_HEIGHT}px`;
+                    headers.set(`c${column}`, header);
+                    body.append(header);
+                }
+            }
+            for (const [key, header] of headers) {
+                if (!headerWanted.has(key)) {
+                    header.remove();
+                    headers.delete(key);
+                }
+            }
+            const range = anchor && active ? rangeBetween(anchor, active) : undefined;
+            for (const [key, header] of headers) {
                 const index = Number(header.dataset.index);
-                const isRow = header.getAttribute('scope') === 'row';
-                header.dataset.current = String(isRow ? index >= first.row && index <= last.row : index >= first.column && index <= last.column);
+                if (key.startsWith('r')) {
+                    header.style.top = `${rowTop(index)}px`;
+                    header.style.left = `${scroller.scrollLeft}px`;
+                    header.toggleAttribute('data-current', !!range && index >= range.top && index <= range.bottom);
+                } else {
+                    header.style.left = `${columnLeft(index)}px`;
+                    header.style.top = `${scroller.scrollTop}px`;
+                    header.toggleAttribute('data-current', !!range && index >= range.left && index <= range.right);
+                }
             }
-            const cell = locate(location);
+            // Frozen cells are pinned by the scroll offset; everything else sits at its sheet position.
+            if (layout.frozenRows || layout.frozenColumns) {
+                for (const element of cells.values()) {
+                    if (element.classList.contains('office-grid-frozen')) {
+                        element.style.left = `${columnLeft(Number(element.dataset.column))}px`;
+                        element.style.top = `${rowTop(Number(element.dataset.row))}px`;
+                    }
+                }
+            }
+            for (const element of cells.values()) {
+                element.toggleAttribute('aria-selected', inSelection(Number(element.dataset.row), Number(element.dataset.column)));
+            }
+            if (range) {
+                selectionBox.hidden = false;
+                selectionBox.style.left = `${columnLeft(range.left)}px`;
+                selectionBox.style.top = `${rowTop(range.top)}px`;
+                selectionBox.style.width = `${layout.columns.offset(range.right + 1) - layout.columns.offset(range.left)}px`;
+                selectionBox.style.height = `${layout.rows.offset(range.bottom + 1) - layout.rows.offset(range.top)}px`;
+            } else {
+                selectionBox.hidden = true;
+            }
+            corner.style.left = `${scroller.scrollLeft}px`;
+            corner.style.top = `${scroller.scrollTop}px`;
+            corner.style.width = `${GRID_ROW_HEADER_WIDTH}px`;
+            corner.style.height = `${GRID_COLUMN_HEADER_HEIGHT}px`;
+        };
+        const showMenu = (): void => {
+            if (!anchor || !active || dismissed) {
+                actions.hide();
+                return;
+            }
+            const range = rangeBetween(anchor, active);
+            actions.show(selectionBox, selectionLabel(sheet.name, range), rangeText(range, valueAt, MAX_CONTEXT_CELLS));
+        };
+        const reveal = (cell: GridCell): void => {
+            extentRows = extentFor(extentRows, cell.row, GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS);
+            extentColumns = extentFor(extentColumns, cell.column, GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS);
+            updateSpacer();
+            if (cell.row > layout.frozenRows) {
+                const top = GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(cell.row);
+                const bottom = top + layout.rows.size(cell.row);
+                if (top < scroller.scrollTop + GRID_COLUMN_HEADER_HEIGHT) {
+                    scroller.scrollTop = top - GRID_COLUMN_HEADER_HEIGHT;
+                } else if (bottom > scroller.scrollTop + scroller.clientHeight) {
+                    scroller.scrollTop = bottom - scroller.clientHeight;
+                }
+            }
+            if (cell.column > layout.frozenColumns) {
+                const left = GRID_ROW_HEADER_WIDTH + layout.columns.offset(cell.column);
+                const right = left + layout.columns.size(cell.column);
+                if (left < scroller.scrollLeft + GRID_ROW_HEADER_WIDTH) {
+                    scroller.scrollLeft = left - GRID_ROW_HEADER_WIDTH;
+                } else if (right > scroller.scrollLeft + scroller.clientWidth) {
+                    scroller.scrollLeft = right - scroller.clientWidth;
+                }
+            }
+        };
+        const select = (cell: GridCell, extend: boolean, shouldReveal = false): void => {
+            anchor = extend && anchor ? anchor : cell;
+            active = cell;
+            dismissed = false;
+            if (shouldReveal) {
+                reveal(cell);
+            }
+            renderWindow();
+            showMenu();
+        };
+        /** Moves by whole cells, skipping hidden rows and columns; undefined past the sheet limits. */
+        const step = (cell: GridCell, rowDelta: number, columnDelta: number): GridCell | undefined => {
+            let row = cell.row + rowDelta;
+            let column = cell.column + columnDelta;
+            while (rowDelta && row >= 1 && row <= SPREADSHEET_MAX_ROWS && layout.rows.size(row) === 0) {
+                row += rowDelta;
+            }
+            while (columnDelta && column >= 1 && column <= SPREADSHEET_MAX_COLUMNS && layout.columns.size(column) === 0) {
+                column += columnDelta;
+            }
+            return row < 1 || row > SPREADSHEET_MAX_ROWS || column < 1 || column > SPREADSHEET_MAX_COLUMNS ? undefined : { row, column };
+        };
+        /** Ctrl/Cmd+arrow: like Excel, stop at the edge of the filled block, or at the next filled cell, or at the sheet limit. */
+        const edge = (cell: GridCell, rowDelta: number, columnDelta: number): GridCell => {
+            const next = step(cell, rowDelta, columnDelta);
+            if (!next) {
+                return cell;
+            }
+            if (hasValue(sheet, cell) && hasValue(sheet, next)) {
+                let current = next;
+                for (let following = step(current, rowDelta, columnDelta); following && hasValue(sheet, following); following = step(current, rowDelta, columnDelta)) {
+                    current = following;
+                }
+                return current;
+            }
+            let current = next;
+            while (!hasValue(sheet, current)) {
+                const following = step(current, rowDelta, columnDelta);
+                if (!following) {
+                    break;
+                }
+                current = following;
+            }
+            return current;
+        };
+        const cellAt = (target: EventTarget | null): GridCell | undefined => {
+            const element = target instanceof Element ? target.closest<HTMLElement>('.office-grid-cell') : null;
+            return element ? { row: Number(element.dataset.row), column: Number(element.dataset.column) } : undefined;
+        };
+        const copySelection = (): void => {
+            if (anchor && active) {
+                void copyText(rangeText(rangeBetween(anchor, active), valueAt, Number.MAX_SAFE_INTEGER));
+            }
+        };
+        const onScrollEnd = (): void => {
+            clearTimeout(scrollTimer);
+            // The menu hides when scrolling starts; it comes back once scrolling stops, if the selection is still in view.
+            scrollTimer = setTimeout(() => {
+                if (active && !actions.visible() && !dismissed) {
+                    showMenu();
+                }
+            }, SCROLL_END_MS);
+        };
+        const endDrag = (): void => {
+            dragging = false;
+        };
+
+        const showSheet = (): void => {
+            sheet = sheets[chooser.selectedIndex];
+            layout = layoutFor(sheet);
+            anchor = active = undefined;
+            dismissed = false;
+            highlighted = undefined;
+            actions.hide();
+            for (const element of [...cells.values(), ...headers.values()]) {
+                element.remove();
+            }
+            cells.clear();
+            headers.clear();
+            scroller.setAttribute('aria-label', sheet.name);
+            extentRows = initialExtent(layout.usedRows, Math.ceil(scroller.clientHeight / layout.defaultRow), GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS);
+            extentColumns = initialExtent(layout.usedColumns, Math.ceil(scroller.clientWidth / layout.defaultColumn), GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS);
+            updateSpacer();
+            scroller.scrollTo(0, 0);
+            renderWindow();
+        };
+
+        chooser.addEventListener('change', showSheet);
+        scroller.addEventListener('scroll', () => {
+            if (!frame) {
+                frame = requestAnimationFrame(() => {
+                    frame = 0;
+                    renderWindow();
+                });
+            }
+            onScrollEnd();
+        }, { passive: true });
+        scroller.addEventListener('pointerdown', event => {
+            if (event.button !== 0) {
+                return;
+            }
+            const cell = cellAt(event.target);
             if (!cell) {
                 actions.hide();
                 return;
             }
-            const lines: string[] = [];
-            let count = 0;
-            for (let row = first.row; row <= last.row && count < MAX_CONTEXT_CELLS; row++) {
-                const values: string[] = [];
-                for (let column = first.column; column <= last.column && count < MAX_CONTEXT_CELLS; column++) {
-                    values.push(sheetValue(sheet, row, column).slice(0, 512).replace(/[\r\n\t]/g, ' '));
-                    count++;
-                }
-                lines.push(values.join('\t'));
-            }
-            const label = first.row === last.row && first.column === last.column ? address(first) : `${address(first)}:${address(last)}`;
-            actions.show(cell, `${sheet.name} · ${label}`, lines.join('\n'));
-        };
-        const render = (): void => {
-            clearMatch();
-            actions.hide();
-            const firstRow = rowPage * ROWS_PER_PAGE + 1;
-            const firstCol = colPage * COLUMNS_PER_PAGE + 1;
-            const lastRow = Math.min(Math.max(ROWS_PER_PAGE, sheet.rowCount), firstRow + ROWS_PER_PAGE - 1);
-            const lastCol = Math.min(Math.max(COLUMNS_PER_PAGE, sheet.columnCount), firstCol + COLUMNS_PER_PAGE - 1);
-            table = document.createElement('table');
-            table.className = 'office-sheet';
-            table.setAttribute('aria-label', sheet.name);
-            table.setAttribute('role', 'grid');
-            const columns = document.createElement('colgroup');
-            const rowHeaders = document.createElement('col');
-            rowHeaders.style.width = '42px';
-            columns.append(rowHeaders);
-            let width = 42;
-            const top = table.createTHead().insertRow();
-            top.append(heading('', 'col'));
-            for (let column = firstCol; column <= lastCol; column++) {
-                const properties = sheet.columns?.[column - 1];
-                const col = document.createElement('col');
-                const size = properties?.hidden ? 0 : Math.min(1000, Math.max(12, (properties?.width ?? sheet.properties.defaultColWidth ?? 8.43) * 7 + 5));
-                col.style.width = `${size}px`;
-                if (properties?.hidden) {
-                    col.style.visibility = 'collapse';
-                }
-                width += size;
-                columns.append(col);
-                const header = heading(columnLabel(column), 'col');
-                header.dataset.index = String(column);
-                top.append(header);
-            }
-            table.prepend(columns);
-            table.style.width = `${width}px`;
-            const body = table.createTBody();
-            for (let row = firstRow; row <= lastRow; row++) {
-                const data = sheet.findRow(row);
-                const line = body.insertRow();
-                const height = data?.height ?? sheet.properties.defaultRowHeight ?? 15;
-                line.style.height = `${Math.max(14, height * pixelsPerPoint)}px`;
-                line.hidden = data?.hidden ?? false;
-                const header = heading(String(row), 'row');
-                header.dataset.index = String(row);
-                line.append(header);
-                for (let column = firstCol; column <= lastCol; column++) {
-                    const value = data?.findCell(column);
-                    const cell = line.insertCell();
-                    cell.dataset.row = String(row);
-                    cell.dataset.column = String(column);
-                    cell.dataset.address = address({ row, column });
-                    cell.tabIndex = row === firstRow && column === firstCol ? 0 : -1;
-                    if (value) {
-                        cell.textContent = value.type === ValueType.Merge ? '' : valueText(value);
-                        cell.title = value.formula ? `=${value.formula}` : cell.textContent;
-                        styleCell(cell, value);
-                    }
-                }
-            }
-            scroller.replaceChildren(table);
-            scroller.scrollTo(0, 0);
-        };
-        const showSheet = (): void => {
-            sheet = sheets[chooser.selectedIndex];
-            rowPage = colPage = 0;
-            anchor = selected = undefined;
-            sheetControls.replaceChildren();
-            setRowPager = sheet.rowCount > ROWS_PER_PAGE ? addOfficePager(sheetControls, Math.ceil(sheet.rowCount / ROWS_PER_PAGE), index => {
-                anchor = selected = undefined;
-                rowPage = index;
-                render();
-            }) : undefined;
-            setColumnPager = sheet.columnCount > COLUMNS_PER_PAGE ? addOfficePager(sheetControls, Math.ceil(sheet.columnCount / COLUMNS_PER_PAGE), index => {
-                anchor = selected = undefined;
-                colPage = index;
-                render();
-            }) : undefined;
-            render();
-        };
-        const showCell = (location: CellLocation): HTMLTableCellElement | undefined => {
-            const nextRow = Math.floor((location.row - 1) / ROWS_PER_PAGE);
-            const nextCol = Math.floor((location.column - 1) / COLUMNS_PER_PAGE);
-            if (nextRow !== rowPage || nextCol !== colPage) {
-                rowPage = nextRow;
-                colPage = nextCol;
-                setRowPager?.(rowPage);
-                setColumnPager?.(colPage);
-                render();
-            }
-            const cell = locate(location);
-            cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-            return cell;
-        };
-
-        chooser.addEventListener('change', showSheet);
-        scroller.addEventListener('click', event => {
-            const cell = event.target instanceof Element ? event.target.closest<HTMLTableCellElement>('td[data-address]') : undefined;
-            if (cell) {
-                selection({ row: Number(cell.dataset.row), column: Number(cell.dataset.column) }, event.shiftKey);
-                cell.focus({ preventScroll: true });
-            } else {
-                actions.hide();
+            dragging = true;
+            scroller.focus({ preventScroll: true });
+            select(cell, event.shiftKey);
+        });
+        scroller.addEventListener('pointermove', event => {
+            const cell = dragging ? cellAt(event.target) : undefined;
+            if (cell && (cell.row !== active?.row || cell.column !== active?.column)) {
+                select(cell, true);
             }
         });
+        window.addEventListener('pointerup', endDrag);
         scroller.addEventListener('keydown', event => {
-            const target = event.target;
-            if (!(target instanceof HTMLTableCellElement) || !target.dataset.address) {
-                return;
-            }
-            const current = selected ?? { row: Number(target.dataset.row), column: Number(target.dataset.column) };
-            const keys: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+            const current = active ?? { row: 1, column: 1 };
+            const page = Math.max(1, Math.floor((scroller.clientHeight - GRID_COLUMN_HEADER_HEIGHT) / layout.defaultRow));
+            const direct: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+            const modifier = event.metaKey || event.ctrlKey;
             if (event.key === 'Escape') {
+                dismissed = true;
                 actions.hide();
+            } else if ((event.key === 'c' || event.key === 'C') && modifier) {
+                event.preventDefault();
+                copySelection();
             } else if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
-                selection(current, event.shiftKey);
-            } else if (Object.hasOwn(keys, event.key)) {
+                select(current, event.shiftKey, true);
+            } else if (Object.hasOwn(direct, event.key)) {
                 event.preventDefault();
-                const [y, x] = keys[event.key];
-                let row = current.row + y;
-                let column = current.column + x;
-                while (y && sheet.findRow(row)?.hidden) {
-                    row += y;
-                }
-                while (x && sheet.columns?.[column - 1]?.hidden) {
-                    column += x;
-                }
-                if (row > 0 && row <= Math.max(sheet.rowCount, ROWS_PER_PAGE) && column > 0 && column <= Math.max(sheet.columnCount, COLUMNS_PER_PAGE)) {
-                    const next = { row, column };
-                    showCell(next)?.focus({ preventScroll: true });
-                    selection(next, event.shiftKey);
-                }
+                const [rowDelta, columnDelta] = direct[event.key];
+                const next = modifier ? edge(current, rowDelta, columnDelta) : step(current, rowDelta, columnDelta) ?? current;
+                select(next, event.shiftKey, true);
+            } else if (event.key === 'PageDown' || event.key === 'PageUp') {
+                event.preventDefault();
+                const delta = event.key === 'PageDown' ? page : -page;
+                const row = Math.min(SPREADSHEET_MAX_ROWS, Math.max(1, current.row + delta));
+                const next = step({ row, column: current.column }, 0, 0) ?? current;
+                select(next, event.shiftKey, true);
+            } else if (event.key === 'Home') {
+                event.preventDefault();
+                select(modifier ? { row: 1, column: 1 } : { row: current.row, column: 1 }, event.shiftKey, true);
+            } else if (event.key === 'End') {
+                event.preventDefault();
+                select(modifier
+                    ? { row: Math.max(1, sheet.rowCount), column: Math.max(1, layout.usedColumns) }
+                    : { row: current.row, column: Math.max(1, layout.usedColumns) }, event.shiftKey, true);
             }
         });
+        const resize = new ResizeObserver(() => renderWindow());
+        resize.observe(scroller);
         showSheet();
         return {
             find(query) {
@@ -325,9 +584,16 @@ startOfficeViewer({
                                         chooser.selectedIndex = sheetIndex;
                                         showSheet();
                                     }
-                                    clearMatch();
+                                    highlighted?.classList.remove('office-cell-match');
+                                    highlighted = undefined;
+                                    // A match selects its cell without opening the menu, so the find bar keeps focus.
+                                    const target = { row: row.number, column };
+                                    anchor = active = target;
+                                    dismissed = true;
                                     actions.hide();
-                                    highlighted = showCell({ row: row.number, column });
+                                    reveal(target);
+                                    renderWindow();
+                                    highlighted = cells.get(keyOf(target.row, target.column));
                                     highlighted?.classList.add('office-cell-match');
                                 });
                             }
@@ -336,8 +602,15 @@ startOfficeViewer({
                 });
                 return results;
             },
-            clearMatch,
+            clearMatch() {
+                highlighted?.classList.remove('office-cell-match');
+                highlighted = undefined;
+            },
             dispose: () => {
+                cancelAnimationFrame(frame);
+                clearTimeout(scrollTimer);
+                resize.disconnect();
+                window.removeEventListener('pointerup', endDrag);
                 actions.dispose();
                 viewport.replaceChildren();
             },

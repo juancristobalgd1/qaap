@@ -363,60 +363,99 @@ summary:hover {
     position: absolute;
     inset: 0;
     overflow: auto;
+    outline: none;
+    overscroll-behavior: contain;
 }
 
-.office-sheet {
-    border-spacing: 0;
-    table-layout: fixed;
-    font-variant-numeric: tabular-nums;
+/* The spacer is sized to the virtual extent, so the native scrollbars cover every row and column of the sheet. */
+.office-grid-body {
+    position: relative;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
 }
 
-.office-sheet th,
-.office-sheet td {
+.office-grid-cell,
+.office-grid-row-header,
+.office-grid-column-header,
+.office-grid-corner,
+.office-grid-selection {
+    position: absolute;
     box-sizing: border-box;
+    overflow: hidden;
+}
+
+.office-grid-cell {
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
     padding: 1px 5px;
     border-inline-end: 1px solid var(--office-line);
     border-bottom: 1px solid var(--office-line);
+    background: var(--office-bg);
+    color: var(--office-text);
     white-space: nowrap;
+}
+
+.office-grid-cell > span {
+    display: block;
+    width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: inherit;
 }
 
-.office-sheet th {
-    background: color-mix(in srgb, var(--office-text) 7%, var(--office-bg));
-    color: var(--office-muted);
-    font-weight: 550;
-}
-
-.office-sheet thead {
-    position: sticky;
-    top: 0;
+/* Frozen rows and columns stay pinned while the rest of the sheet scrolls under them; their intersection sits on top. */
+.office-grid-cell.office-grid-frozen {
     z-index: 2;
 }
 
-.office-sheet th[scope="row"] {
-    position: sticky;
-    inset-inline-start: 0;
-    z-index: 1;
+.office-grid-cell.office-grid-frozen-corner {
+    z-index: 3;
 }
 
-.office-sheet td {
-    height: 22px;
-    vertical-align: bottom;
+.office-grid-row-header,
+.office-grid-column-header,
+.office-grid-corner {
+    z-index: 4;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-inline-end: 1px solid var(--office-line);
+    border-bottom: 1px solid var(--office-line);
+    background: color-mix(in srgb, var(--office-text) 7%, var(--office-bg));
+    color: var(--office-muted);
+    font-weight: 550;
+    white-space: nowrap;
 }
 
-.office-sheet td:focus-visible,
-.office-sheet td[aria-selected="true"] {
-    outline: 2px solid var(--office-accent);
-    outline-offset: -2px;
+/* Pinned headers cover the scrolled headers they overlap; the corner covers both. */
+.office-grid-row-header.office-grid-frozen,
+.office-grid-column-header.office-grid-frozen {
+    z-index: 5;
 }
 
-.office-sheet [data-current="true"] {
+.office-grid-corner {
+    z-index: 6;
+}
+
+.office-grid-row-header[data-current="true"],
+.office-grid-column-header[data-current="true"] {
     background: color-mix(in srgb, var(--office-accent) 20%, var(--office-bg));
+    color: var(--office-accent);
 }
 
-.office-sheet td.office-cell-match {
+/* The blue outline of the selected cell or range; it does not take pointer events. */
+.office-grid-selection {
+    z-index: 3;
+    border: 2px solid var(--office-accent);
+    pointer-events: none;
+}
+
+.office-grid-cell[aria-selected="true"] {
+    background: color-mix(in srgb, var(--office-accent) 12%, var(--office-bg));
+}
+
+.office-grid-cell.office-cell-match {
     color: #1b1509;
     background: #ffce63;
 }
@@ -457,6 +496,17 @@ summary:hover {
     justify-content: center;
     min-width: 32px;
     padding: 0;
+}
+
+/* Sheet and range of a spreadsheet selection, such as "Sheet1 · B20", muted so the actions read first. */
+.office-selection-location {
+    align-self: center;
+    padding: 0 8px 0 6px;
+    color: var(--office-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 240px;
 }
 
 .office-selection-divider {
