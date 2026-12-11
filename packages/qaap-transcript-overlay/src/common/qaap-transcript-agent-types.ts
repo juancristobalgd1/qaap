@@ -133,6 +133,7 @@ export type QaapTranscriptTraceEventDTO =
 export interface QaapAgentMessageDTO {
     readonly runActive?: boolean;
     readonly runFinishedAt?: number;
+    readonly pluginIds?: readonly string[];
     readonly id: string;
     readonly role: 'user' | 'agent';
     readonly content: string;

@@ -110,6 +110,9 @@ export function fingerprintTurnProvenance(
 function appendTranscriptMessageFingerprintParts(parts: string[], message: QaapAgentMessageDTO): void {
     parts.push(`run:${message.runActive ?? false}:${message.runFinishedAt ?? ''}`);
     parts.push(message.id ?? '', hashTranscriptText(message.content), `p:${fingerprintTurnProvenance(message)}`);
+    if (message.pluginIds?.length) {
+        parts.push(`plugins:${[...new Set(message.pluginIds)].sort().join(',')}`);
+    }
     if (message.traceEvents?.length) {
         for (const event of message.traceEvents) {
             if (event.type === 'tool_call') {
