@@ -23,6 +23,7 @@ import { isQaapOfficeAppName, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } f
 import { officeAppInstalledRecord, renderOfficeApp } from './qaap-office-apps';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginComponents } from './qaap-plugin-components';
+import { archiveEntrySegments, isSamePath, isWithinDirectory } from './qaap-plugin-paths';
 import { copyLocalPlugin, digestLocalPlugin } from './qaap-plugin-local-source';
 import { QAAP_PLUGIN_MAX_DOWNLOAD_BYTES, QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
@@ -367,8 +368,9 @@ export class QaapPluginInstaller {
                     maxTotalBytes: MAX_ARCHIVE_TOTAL_BYTES,
                 },
                 filter: (entry: QaapArchiveEntry): boolean => {
-                    const segments = entry.path.split('/');
-                    if (entry.path.startsWith('/') || segments.some(segment => segment === '..')) {
+                    // The extractor hands over the path with the platform separator, not with '/'.
+                    const segments = archiveEntrySegments(entry.path);
+                    if (path.isAbsolute(entry.path) || segments.some(segment => segment === '..')) {
                         throw new QaapPluginError('invalid-archive', 'The plugin archive contains an unsafe path.');
                     }
                     const [, ...inner] = segments;
@@ -566,12 +568,12 @@ export class QaapPluginInstaller {
     protected removeCopy(owner: string, directory: string): void {
         const cache = path.join(resolveQaapPluginUserRoot(owner), 'cache');
         const target = path.resolve(directory);
-        if (!target.startsWith(cache + path.sep)) {
+        if (!isWithinDirectory(cache, target, { includeRoot: false })) {
             throw new QaapPluginError('invalid-input', 'Refusing to remove a directory outside the plugin cache.');
         }
         fs.rmSync(target, { recursive: true, force: true });
         // Drop the plugin and marketplace folders once empty, never the cache root itself.
-        for (let parent = path.dirname(target); parent.startsWith(cache + path.sep); parent = path.dirname(parent)) {
+        for (let parent = path.dirname(target); isWithinDirectory(cache, parent, { includeRoot: false }); parent = path.dirname(parent)) {
             try {
                 fs.rmdirSync(parent);
             } catch {
@@ -624,13 +626,13 @@ function boundedDescription(value: unknown): string | undefined {
 
 function readMetadataFile(root: string, relative: string, maxBytes = MAX_UNPACKED_BYTES): string | undefined {
     const file = path.resolve(root, relative);
-    if (path.isAbsolute(relative) || !file.startsWith(`${root}${path.sep}`)) {
+    if (path.isAbsolute(relative) || !isWithinDirectory(root, file, { includeRoot: false })) {
         return undefined;
     }
     try {
         const realRoot = fs.realpathSync(root);
         const realFile = fs.realpathSync(file);
-        if (realFile !== path.join(realRoot, path.relative(root, file))) {
+        if (!isSamePath(realFile, path.join(realRoot, path.relative(root, file)))) {
             return undefined;
         }
         const stat = fs.statSync(realFile);
