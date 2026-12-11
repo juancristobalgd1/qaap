@@ -126,6 +126,8 @@ services:
       # PR autofix (doc/qaap-pr-autofix.md): failed CI and reviews on a task pull request wake its agent, up
       # to a cap of attempts. Off by default; passed on to tenant backends (turning it off recreates them).
       QAAP_PR_AUTOFIX: ${QAAP_PR_AUTOFIX:-0}
+      # Plugin marketplaces (packages/qaap-plugins): 1 turns the plugin API on in the host and tenant backends. Off by default.
+      QAAP_PLUGINS: ${QAAP_PLUGINS:-0}
       # Qaap repair (doc/qaap-self-repair.md): failures on Qaap's side become issues in Qaap's own repository.
       # Control plane only (tenant backends just queue reports); unset QAAP_SELF_REPAIR_REPO keeps it off.
       QAAP_SELF_REPAIR_REPO: ${QAAP_SELF_REPAIR_REPO:-}

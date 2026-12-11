@@ -1344,6 +1344,20 @@ export class QaapDockerOrchestrator {
     }
 
     /**
+     * The plugin API flag (`QAAP_PLUGINS`) is read by the tenant backend that serves the plugin routes, so it travels with
+     * it; turning it off recreates the backends that still carry it. Only the flag is forwarded, never `QAAP_PLUGINS_DB_PATH`
+     * (tenants keep their database in their own persistent `~/.qaap`). Only `1` or `true` enable it, as in the backend parser.
+     */
+    protected tenantBackendPluginsEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+        return /^(1|true)$/i.test(env.QAAP_PLUGINS?.trim() ?? '') ? ['QAAP_PLUGINS=1'] : [];
+    }
+
+    /** Whether a tenant backend's environment still matches the plugin flag (turning it off must recreate it). */
+    protected tenantBackendPluginsEnvIsCurrent(containerEnv: ReadonlySet<string>, env: NodeJS.ProcessEnv = process.env): boolean {
+        return this.tenantBackendPluginsEnv(env).length > 0 || ![...containerEnv].some(entry => entry.startsWith('QAAP_PLUGINS='));
+    }
+
+    /**
      * A tenant backend created as container uid 0 (always the case when hosted) must drop every agent
      * to `QAAP_AGENT_UID`; the flag makes it refuse to spawn agents if it ever finds itself non-root
      * (stale or tampered container), instead of running them under its own uid. A local, non-rootless
@@ -1790,6 +1804,7 @@ export class QaapDockerOrchestrator {
                 ...this.tenantBackendHarnessAcpEnv(),
                 ...this.tenantBackendExternalTaskEnv(),
                 ...this.tenantBackendPrAutofixEnv(),
+                ...this.tenantBackendPluginsEnv(),
                 ...this.tenantBackendCloudHandoffEnv(),
                 ...this.tenantBackendLimitsEnv(),
                 ...this.tenantBackendSecretsEnv(),
@@ -2527,6 +2542,7 @@ export class QaapDockerOrchestrator {
             ...this.tenantBackendHarnessAcpEnv(),
             ...this.tenantBackendExternalTaskEnv(),
             ...this.tenantBackendPrAutofixEnv(),
+            ...this.tenantBackendPluginsEnv(),
             ...this.tenantBackendCloudHandoffEnv(),
             ...this.tenantBackendLimitsEnv(),
         ];
@@ -2553,6 +2569,7 @@ export class QaapDockerOrchestrator {
             // Same for GitHub issue tasks: a backend still running the opt-in and intake after the flag went off.
             && (this.tenantBackendExternalTaskEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_EXTERNAL_TASKS_')))
             && (this.tenantBackendPrAutofixEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_PR_AUTOFIX')))
+            && this.tenantBackendPluginsEnvIsCurrent(env)
             && (this.tenantBackendCloudHandoffEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_CLOUD_HANDOFF=')))
             && this.tenantContainerHasExpectedNetworks(inspect, networkMode, directEgressNetwork)
             && raw.Mounts?.length === expectedMounts.length

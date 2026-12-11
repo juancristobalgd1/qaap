@@ -447,6 +447,37 @@ describe('QaapDockerOrchestrator', () => {
         });
     });
 
+    describe('tenantBackendPluginsEnv', () => {
+
+        interface PluginsEnv {
+            tenantBackendPluginsEnv(env: NodeJS.ProcessEnv): string[];
+            tenantBackendPluginsEnvIsCurrent(containerEnv: ReadonlySet<string>, env: NodeJS.ProcessEnv): boolean;
+        }
+        const plugins = (): PluginsEnv => new QaapDockerOrchestrator() as unknown as PluginsEnv;
+
+        it('passes nothing while the plugin flag is unset or off', () => {
+            expect(plugins().tenantBackendPluginsEnv({})).to.deep.equal([]);
+            expect(plugins().tenantBackendPluginsEnv({ QAAP_PLUGINS: '0' })).to.deep.equal([]);
+        });
+
+        it('forwards only the flag, never the database path', () => {
+            expect(plugins().tenantBackendPluginsEnv({ QAAP_PLUGINS: 'true', QAAP_PLUGINS_DB_PATH: '/tmp/x.sqlite' }))
+                .to.deep.equal(['QAAP_PLUGINS=1']);
+        });
+
+        it('treats on and yes as off, like the backend flag parser', () => {
+            expect(plugins().tenantBackendPluginsEnv({ QAAP_PLUGINS: 'on' })).to.deep.equal([]);
+            expect(plugins().tenantBackendPluginsEnv({ QAAP_PLUGINS: 'yes' })).to.deep.equal([]);
+        });
+
+        it('detects a tenant backend that still carries the flag after it went off', () => {
+            const carrying = new Set(['PORT=3000', 'QAAP_PLUGINS=1']);
+            expect(plugins().tenantBackendPluginsEnvIsCurrent(carrying, { QAAP_PLUGINS: '1' })).to.equal(true);
+            expect(plugins().tenantBackendPluginsEnvIsCurrent(carrying, { QAAP_PLUGINS: '0' })).to.equal(false);
+            expect(plugins().tenantBackendPluginsEnvIsCurrent(new Set(['PORT=3000']), {})).to.equal(true);
+        });
+    });
+
     describe('tenantBackendHarnessAcpEnv', () => {
 
         interface HarnessAcpAccess {
