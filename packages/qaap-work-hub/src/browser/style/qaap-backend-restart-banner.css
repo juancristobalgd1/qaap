@@ -1,0 +1,62 @@
+/* "Updating Qaaq…" banner shown while the backend restarts. Never blocks input. */
+.qaap-backend-restart-banner {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10400;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--theia-notifications-background);
+  color: var(--theia-notifications-foreground);
+  box-shadow: 0 2px 8px var(--theia-widget-shadow);
+  pointer-events: none;
+  animation: qaap-backend-restart-banner-in 160ms ease-out;
+}
+
+.qaap-backend-restart-banner__spinner {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  border: 2px solid var(--theia-progressBar-background);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: qaap-backend-restart-banner-spin 900ms linear infinite;
+}
+
+.qaap-backend-restart-banner__title {
+  font-weight: 600;
+}
+
+.qaap-backend-restart-banner__detail {
+  font-size: 0.9em;
+  opacity: 0.85;
+}
+
+/* Narrow viewport (keep in sync with MOBILE_NARROW_VIEWPORT_MEDIA_QUERY, 767px): sit below the mobile top bar. */
+@media (max-width: 767px) {
+  .qaap-backend-restart-banner {
+    top: calc(env(safe-area-inset-top, 0px) + 56px + 8px);
+  }
+}
+
+@keyframes qaap-backend-restart-banner-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+@keyframes qaap-backend-restart-banner-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-backend-restart-banner,
+  .qaap-backend-restart-banner__spinner {
+    animation: none;
+  }
+}
