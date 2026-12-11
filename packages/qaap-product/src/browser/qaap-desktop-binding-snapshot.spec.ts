@@ -63,6 +63,7 @@ const DESKTOP_QAAP_MODULES: readonly string[] = [
     'qaap-ai-nvidia/lib/browser/nvidia-frontend-module',
     'qaap-ai-openrouter/lib/browser/openrouter-frontend-module',
     'qaap-mobile-shell/lib/browser/qaap-mobile-shell-frontend-module',
+    'qaap-plugins/lib/browser/qaap-plugins-frontend-module',
     'qaap-product-theme/lib/browser/qaap-product-theme-frontend-module',
     'qaap-product-theme/lib/browser/qaap-product-theme-ide-frontend-module',
     'qaap-shell/lib/browser/qaap-shell-frontend-module',
