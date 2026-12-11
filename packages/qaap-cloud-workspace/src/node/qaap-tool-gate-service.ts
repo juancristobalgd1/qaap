@@ -6,6 +6,7 @@
 import { isQaapDelegationToolAutoAllowed } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import {
     QAAP_AGENT_TERMINAL_READ_OPERATIONS,
     qaapAgentTerminalMcpOperation,
@@ -330,6 +331,11 @@ export class QaapToolGateService {
         // Preview tools of the task's own server never need approval (decision D1), read-only turns included: the
         // backend lets those only read the preview (D7) and answers process changes with a clear refusal.
         if (!forceAsk && isQaapAgentPreviewToolCall(req.rawToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // Office viewer tools of the task's own server: same rule as the preview tools. Read-only turns and children may
+        // only read the viewer; the endpoint refuses control operations for them.
+        if (!forceAsk && isQaapAgentOfficeToolCall(req.rawToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Integrated terminal tools of the task's own server: read-only turns may only list/read; writable turns may

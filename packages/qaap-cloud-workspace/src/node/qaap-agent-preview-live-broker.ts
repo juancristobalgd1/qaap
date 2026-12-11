@@ -14,11 +14,18 @@ import type {
     QaapAgentPreviewLiveResultPayload,
     QaapAgentPreviewLiveTerminalOpenEvent,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import type { QaapAgentOfficeLiveCommandEvent } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
 const MAX_CLIENTS_PER_OWNER = 16;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 18_000;
+
+/** Any command the broker relays to a client: the preview browser commands and the office viewer commands. */
+export type QaapAgentLiveCommandEvent = QaapAgentPreviewLiveCommandEvent | QaapAgentOfficeLiveCommandEvent;
+
+/** A command as the caller states it: the broker adds `requestId` and `timestamp` (distributes over the union). */
+type QaapAgentLiveCommandInput<T extends QaapAgentLiveCommandEvent> = T extends unknown ? Omit<T, 'requestId' | 'timestamp'> : never;
 
 interface LiveStreamClient {
     readonly id: string;
@@ -31,7 +38,9 @@ interface LiveStreamClient {
 interface PendingLiveCommand {
     readonly requestId: string;
     readonly ownerKey: string;
-    readonly payload: QaapAgentPreviewLiveCommandEvent;
+    readonly payload: QaapAgentLiveCommandEvent;
+    /** Whether a timeout tells the running client to stop (`cancel` frame). Office commands do; preview commands keep their behaviour. */
+    readonly cancelOnTimeout: boolean;
     /** Ordered remaining candidate clients to try sequentially (only ONE client executes a command at a time). */
     readonly queue: LiveStreamClient[];
     activeClient?: LiveStreamClient;
@@ -147,10 +156,37 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         return this.broadcast(canonicalQaapTenantLogin(ownerLogin), payload);
     }
 
+    /** Browser command of the user's integrated preview (`command` kind). */
     dispatchCommand(
         ownerLogin: string,
         command: Omit<QaapAgentPreviewLiveCommandEvent, 'kind' | 'requestId' | 'timestamp'>,
         timeoutMs: number = DEFAULT_COMMAND_TIMEOUT_MS,
+    ): Promise<QaapAgentPreviewLiveCommandOutcome | undefined> {
+        return this.dispatchLiveCommand(ownerLogin, { ...command, kind: 'command' }, timeoutMs, false);
+    }
+
+    /**
+     * Office viewer command (`office-command` kind). On timeout the running client gets a `cancel` frame, so it stops
+     * instead of finishing a command nobody waits for any more.
+     */
+    dispatchOfficeCommand(
+        ownerLogin: string,
+        command: Omit<QaapAgentOfficeLiveCommandEvent, 'kind' | 'requestId' | 'timestamp'>,
+        timeoutMs: number = DEFAULT_COMMAND_TIMEOUT_MS,
+    ): Promise<QaapAgentPreviewLiveCommandOutcome | undefined> {
+        return this.dispatchLiveCommand(ownerLogin, { ...command, kind: 'office-command' }, timeoutMs, true);
+    }
+
+    /**
+     * Sends one command to ONE connected client of `ownerLogin` (newest first; the next one only when the previous
+     * declines with `handled: false`) and resolves with its outcome, or `undefined` when nobody handles it or the
+     * timeout passes.
+     */
+    protected dispatchLiveCommand(
+        ownerLogin: string,
+        command: QaapAgentLiveCommandInput<QaapAgentLiveCommandEvent>,
+        timeoutMs: number,
+        cancelOnTimeout: boolean,
     ): Promise<QaapAgentPreviewLiveCommandOutcome | undefined> {
         const ownerKey = canonicalQaapTenantLogin(ownerLogin);
         const set = this.clientsByOwner.get(ownerKey);
@@ -164,19 +200,20 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             return Promise.resolve(undefined);
         }
         const requestId = crypto.randomUUID();
-        const payload: QaapAgentPreviewLiveCommandEvent = {
-            kind: 'command',
+        const payload = {
             requestId,
             ...command,
             timestamp: Date.now(),
-        };
+        } as QaapAgentLiveCommandEvent;
         return new Promise<QaapAgentPreviewLiveCommandOutcome | undefined>(resolve => {
             const entry: PendingLiveCommand = {
                 requestId,
                 ownerKey,
                 payload,
+                cancelOnTimeout,
                 queue: candidates,
                 timer: setTimeout(() => {
+                    this.cancelActive(entry);
                     this.settlePending(entry, undefined);
                 }, Math.max(1000, timeoutMs)),
                 resolve,
@@ -255,6 +292,20 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
             this.clientsByOwner.delete(ownerKey);
         }
         return delivered;
+    }
+
+    /** Tells the client that is running `entry` to stop, when the command asked for it. Best effort. */
+    protected cancelActive(entry: PendingLiveCommand): void {
+        const client = entry.activeClient;
+        if (!entry.cancelOnTimeout || !client || client.closed) {
+            return;
+        }
+        const cancel: QaapAgentPreviewLiveEvent = { kind: 'cancel', requestId: entry.requestId, timestamp: Date.now() };
+        try {
+            client.res.write(`event: preview-live\ndata: ${JSON.stringify(cancel)}\n\n`);
+        } catch {
+            this.closeClient(client);
+        }
     }
 
     protected settlePending(entry: PendingLiveCommand, outcome: QaapAgentPreviewLiveCommandOutcome | undefined): void {

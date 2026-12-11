@@ -38,6 +38,7 @@ import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { QaapToolGateEndpoint } from './qaap-tool-gate-endpoint';
 import { QaapAgentDelegationEndpoint } from './qaap-agent-delegation-endpoint';
 import { QaapAgentPreviewEndpoint } from './qaap-agent-preview-endpoint';
+import { QaapAgentOfficeEndpoint } from './qaap-agent-office-endpoint';
 import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
 import { QaapAgentGitEndpoint } from './qaap-agent-git-endpoint';
 import { QaapAgentBgEndpoint } from './qaap-agent-bg-endpoint';
@@ -539,6 +540,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapAgentPreviewService);
     bind(QaapAgentPreviewEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPreviewEndpoint);
+    // Agent office tools (Office viewers): routes answer 404 unless QAAP_PLUGINS and QAAP_AGENT_OFFICE_TOOLS allow them.
+    bind(QaapAgentOfficeEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentOfficeEndpoint);
     // Sealed agent git CLI (`qaaq-git push` / `qaaq-git pr create`): GitHub tokens stay on the backend.
     bind(QaapAgentGitEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentGitEndpoint);
