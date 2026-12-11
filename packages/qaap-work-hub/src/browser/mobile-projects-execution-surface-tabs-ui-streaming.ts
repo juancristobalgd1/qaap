@@ -25,7 +25,9 @@ import { executionSurfacePreviewDirectory } from './mobile-projects-execution-su
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
 import { QAAP_WORK_HUB_AUX_PANEL_TOGGLE_CLASS, type QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
 import { QAAP_WORK_HUB_RIGHT_PANEL_GLYPH_PATH } from './qaap-work-hub-right-panel-glyph';
-import { MOBILE_WORK_HUB_AUX_SHEET_TABS } from './mobile-work-hub-aux-sheet';
+import { MOBILE_WORK_HUB_AUX_SHEET_TABS, mobileAuxPluginTab } from './mobile-work-hub-aux-sheet';
+import { createQaapWorkHubPluginIcon, listQaapWorkHubPluginApps, type QaapWorkHubPluginApp } from './qaap-work-hub-aux-plugin-view';
+import { getQaapPluginsMarketplaceEntry, isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 
 export function applyExecutionSurfaceIconSelectDisplayExtracted(ctx: MobileProjectsExecutionSurfaceTabsUiContext, strip: HTMLElement, activeTab: TranscriptTab): void {
     const selectBtn = queryExecutionSurfaceViewSelect(strip);
@@ -451,7 +453,11 @@ function syncMobileAuxSheetMenuOptions(
     menu: HTMLElement,
     trigger: HTMLButtonElement,
 ): void {
-    for (const existing of Array.from(menu.querySelectorAll<HTMLElement>('.theia-mobile-transcript-tab-icon-select-option[data-aux-tab]'))) {
+    // A rebuilt menu always starts at the top level, with no plugin submenu open.
+    closeMobileAuxPluginsSubmenu(menu);
+    for (const existing of Array.from(menu.querySelectorAll<HTMLElement>(
+        '.theia-mobile-transcript-tab-icon-select-option[data-aux-tab], .theia-mobile-transcript-tab-icon-select-option[data-aux-plugins]',
+    ))) {
         existing.remove();
     }
     if (!matchesMobileNarrowViewport() || peekPreferDesktopIde() || ctx.resolveWorkHubAuxPanel()) {
@@ -488,6 +494,180 @@ function syncMobileAuxSheetMenuOptions(
         });
         menu.append(item);
     }
+    if (isQaapPluginsMarketplaceEnabled()) {
+        menu.append(createMobileAuxPluginsRow(ctx, menu, trigger));
+    }
+}
+
+/** The "Plugins ›" row. Tapping it slides the same menu into the plugin submenu. */
+function createMobileAuxPluginsRow(ctx: MobileProjectsExecutionSurfaceTabsUiContext, menu: HTMLElement, trigger: HTMLButtonElement): HTMLElement {
+    const label = nls.localize('qaap/workHubAuxPanel/launcherPlugins', 'Plugins');
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'theia-mobile-transcript-tab-icon-select-option theia-mobile-aux-plugins-row';
+    row.dataset.auxPlugins = 'true';
+    row.setAttribute('role', 'menuitem');
+    row.setAttribute('aria-haspopup', 'menu');
+    row.setAttribute('aria-expanded', 'false');
+    row.title = label;
+    row.setAttribute('aria-label', label);
+    appendExecutionSurfaceTabIcon(row, 'codicon-extensions', '');
+    const itemLabel = document.createElement('span');
+    itemLabel.className = 'theia-mobile-transcript-tab-icon-select-option-label';
+    itemLabel.textContent = label;
+    row.append(itemLabel, createMobileAuxCodicon('codicon-chevron-right', 'theia-mobile-aux-plugins-chevron'));
+    row.addEventListener('click', event => {
+        event.stopPropagation();
+        void openMobileAuxPluginsSubmenu(ctx, menu, trigger);
+    });
+    return row;
+}
+
+/**
+ * Lists the enabled plugin apps and shows them in the views menu: a back row, one row per app that opens its tab in
+ * the mobile sheet, and "See all plugins" for the central page. The main rows are hidden, not removed, so Back restores them.
+ */
+async function openMobileAuxPluginsSubmenu(
+    ctx: MobileProjectsExecutionSurfaceTabsUiContext,
+    menu: HTMLElement,
+    trigger: HTMLButtonElement,
+): Promise<void> {
+    const apps = await listQaapWorkHubPluginApps(ctx.resolveMobileAuxPluginsHost());
+    if (!menu.classList.contains('theia-mod-open')) {
+        return;
+    }
+    closeMobileAuxPluginsSubmenu(menu);
+    menu.querySelector('[data-aux-plugins]')?.setAttribute('aria-expanded', 'true');
+    for (const child of Array.from(menu.children)) {
+        if (child instanceof HTMLElement) {
+            child.hidden = true;
+        }
+    }
+    const pluginsLabel = nls.localize('qaap/workHubAuxPanel/launcherPlugins', 'Plugins');
+    const back = createMobileAuxPluginsSubmenuRow('back', pluginsLabel, createMobileAuxCodicon('codicon-chevron-left'));
+    back.addEventListener('click', event => {
+        event.stopPropagation();
+        closeMobileAuxPluginsSubmenu(menu);
+    });
+    const rows: HTMLElement[] = [back];
+    for (const app of apps) {
+        const item = createMobileAuxPluginsSubmenuRow('plugin', app.title, createQaapWorkHubPluginIcon(app.plugin.iconUrl, true));
+        item.dataset.pluginKey = app.key;
+        item.addEventListener('click', event => {
+            event.stopPropagation();
+            ctx.closeExecutionTabOverflowMenu();
+            // Taps do not focus buttons everywhere (iOS Safari): focus the views trigger so closing the sheet returns focus here.
+            trigger.focus({ preventScroll: true });
+            ctx.openMobileAuxSheet(mobileAuxPluginTab(app.key));
+        });
+        rows.push(item);
+    }
+    if (apps.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'theia-mobile-aux-plugins-submenu-status';
+        empty.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppsNone', 'No plugin apps installed.');
+        rows.push(empty);
+    }
+    const seeAllLabel = nls.localize('qaap/workHubAuxPanel/pluginsSeeAll', 'See all plugins');
+    const seeAll = createMobileAuxPluginsSubmenuRow('all', seeAllLabel);
+    seeAll.append(createMobileAuxCodicon('codicon-chevron-right', 'theia-mobile-aux-plugins-chevron'));
+    seeAll.addEventListener('click', event => {
+        event.stopPropagation();
+        ctx.closeExecutionTabOverflowMenu();
+        getQaapPluginsMarketplaceEntry()?.open('browse');
+    });
+    rows.push(seeAll);
+    menu.append(...rows);
+}
+
+/** Removes the plugin submenu and shows the top-level rows again. */
+function closeMobileAuxPluginsSubmenu(menu: HTMLElement): void {
+    for (const row of Array.from(menu.querySelectorAll<HTMLElement>('[data-plugin-submenu], .theia-mobile-aux-plugins-submenu-status'))) {
+        row.remove();
+    }
+    for (const child of Array.from(menu.children)) {
+        if (child instanceof HTMLElement) {
+            child.hidden = false;
+        }
+    }
+    menu.querySelector('[data-aux-plugins]')?.setAttribute('aria-expanded', 'false');
+}
+
+function createMobileAuxPluginsSubmenuRow(kind: 'back' | 'plugin' | 'all', label: string, icon?: HTMLElement): HTMLButtonElement {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'theia-mobile-transcript-tab-icon-select-option theia-mobile-aux-plugins-submenu-row';
+    item.dataset.pluginSubmenu = kind;
+    item.setAttribute('role', 'menuitem');
+    item.title = label;
+    item.setAttribute('aria-label', label);
+    if (icon) {
+        item.append(icon);
+    }
+    const itemLabel = document.createElement('span');
+    itemLabel.className = 'theia-mobile-transcript-tab-icon-select-option-label';
+    itemLabel.textContent = label;
+    item.append(itemLabel);
+    return item;
+}
+
+function createMobileAuxCodicon(codicon: string, extraClass = ''): HTMLElement {
+    const icon = document.createElement('span');
+    icon.className = `codicon ${codicon} ${extraClass}`.trim();
+    icon.setAttribute('aria-hidden', 'true');
+    return icon;
+}
+
+/**
+ * Shows the mobile sheet's plugin app as the current view on a view switcher trigger, and restores the trigger's
+ * own view when the sheet closes or switches to another tab (`plugin` is `undefined`).
+ */
+export function syncMobileAuxSheetTriggerExtracted(
+    ctx: MobileProjectsExecutionSurfaceTabsUiContext,
+    trigger: HTMLButtonElement,
+    plugin: QaapWorkHubPluginApp | undefined,
+): void {
+    const menuLabel = nls.localize('qaap/mobileProjects/tabOverflow', 'Change view');
+    const triggerLabel = trigger.querySelector<HTMLElement>('.theia-mobile-transcript-tab-icon-select-label');
+    const symbol = trigger.querySelector<HTMLElement>('.theia-mobile-transcript-tab-icon-select-symbol');
+    if (plugin) {
+        // `data-tab` keeps the underlying view, so closing the sheet can restore it.
+        trigger.dataset.auxPlugin = plugin.key;
+        const icon = document.createElement('span');
+        icon.className = 'theia-mobile-transcript-tab-icon-select-symbol';
+        icon.append(createQaapWorkHubPluginIcon(plugin.plugin.iconUrl, true));
+        if (symbol) {
+            symbol.replaceWith(icon);
+        } else {
+            trigger.prepend(icon);
+        }
+        if (triggerLabel) {
+            triggerLabel.textContent = plugin.title;
+        }
+        trigger.title = plugin.title;
+        trigger.setAttribute('aria-label', `${plugin.title}, ${menuLabel}`);
+        return;
+    }
+    if (!trigger.dataset.auxPlugin) {
+        return;
+    }
+    delete trigger.dataset.auxPlugin;
+    const tabId = trigger.dataset.tab;
+    const spec = ctx.executionSurfaceTabSpecs().find(entry => entry.id === tabId)
+        ?? (tabId === 'messages'
+            ? { id: 'messages' as TranscriptTab, label: nls.localize('qaap/mobileProjects/tabChat', 'Chat'), icon: QAAP_MESSAGE_CIRCLE_ICON_CLASS }
+            : undefined);
+    if (!spec) {
+        return;
+    }
+    if (symbol) {
+        symbol.replaceWith(createExecutionSurfaceIconElement(spec.icon, 'theia-mobile-transcript-tab-icon-select-symbol'));
+    }
+    if (triggerLabel) {
+        triggerLabel.textContent = spec.label;
+    }
+    trigger.title = spec.label;
+    trigger.setAttribute('aria-label', `${spec.label}, ${menuLabel}`);
 }
 
 export function resolveExecutionTabOverflowMenuPortalExtracted(ctx: MobileProjectsExecutionSurfaceTabsUiContext, anchor: HTMLElement): HTMLElement {

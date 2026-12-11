@@ -16,14 +16,42 @@ import { MOBILE_NARROW_VIEWPORT_MEDIA_QUERY } from '@theia/core/lib/browser/shel
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { MobileProjectsExecutionSurfaceTabsUi, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
-import { MobileWorkHubAuxSheet } from './mobile-work-hub-aux-sheet';
+import { MobileWorkHubAuxSheet, mobileAuxPluginTab } from './mobile-work-hub-aux-sheet';
 import { QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY } from './mobile-work-hub-sessions-sidebar';
 import type { QaapWorkHubPullRequestTarget } from './qaap-work-hub-aux-pull-request-model';
+import type { QaapWorkHubAuxPluginsHost } from './qaap-work-hub-aux-plugin-view';
+import type { QaapInstalledPluginDTO } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
+import { setQaapPluginsMarketplaceEntry } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
+import { QaapWorkHubPluginsBridge } from './qaap-work-hub-plugins-bridge';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
 
 const BRANCH_TARGET: QaapWorkHubPullRequestTarget = { owner: 'acme', repo: 'app', branch: 'feat/x', scope: 'branch' };
+
+/** One enabled plugin with two apps, `acme@market/app` and `acme@market/other`. */
+function pluginsHostStub(): QaapWorkHubAuxPluginsHost {
+    const plugin = {
+        id: 'acme@market',
+        name: 'acme-tools',
+        enabled: true,
+        sha: 'sha-1',
+        apps: [{ id: 'app', title: 'App One' }, { id: 'other', title: 'Other App' }],
+    } as unknown as QaapInstalledPluginDTO;
+    return {
+        listInstalled: async () => [plugin],
+        onDidChangeInstalled: () => Disposable.NULL,
+        readApp: async () => '<p>app</p>',
+        openMarketplace: () => undefined,
+    };
+}
+
+/** Lets the async plugin listing and the app load settle. */
+async function flushPluginLoads(): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+        await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    }
+}
 
 describe('mobile-work-hub-aux-sheet', () => {
     useSuiteJSDOM();
@@ -321,5 +349,137 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
         expect(ui.resolveWorkHubAuxPanel()).to.not.equal(undefined);
         const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
         expect(strip.querySelector('[data-aux-tab]')).to.equal(null);
+    });
+
+    describe('plugins in the views menu', () => {
+        // The menu and the sheet share the module-level plugins bridge, so its client is stubbed on the prototype.
+        const bridgeProto = QaapWorkHubPluginsBridge.prototype;
+        let originalListInstalled: typeof bridgeProto.listInstalled;
+        let originalReadApp: typeof bridgeProto.readApp;
+
+        beforeEach(() => {
+            originalListInstalled = bridgeProto.listInstalled;
+            originalReadApp = bridgeProto.readApp;
+            const stub = pluginsHostStub();
+            bridgeProto.listInstalled = stub.listInstalled;
+            bridgeProto.readApp = stub.readApp;
+        });
+
+        afterEach(() => {
+            bridgeProto.listInstalled = originalListInstalled;
+            bridgeProto.readApp = originalReadApp;
+            setQaapPluginsMarketplaceEntry(undefined);
+        });
+
+        it('adds a Plugins row only while the plugin marketplace is available', () => {
+            mockViewport(true);
+            const ui = createUi();
+            const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
+            document.body.append(strip);
+            setQaapPluginsMarketplaceEntry(undefined);
+            expect(openViewsMenu(strip).menu.querySelector('[data-aux-plugins]')).to.equal(null);
+            ui.closeExecutionTabOverflowMenu();
+
+            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: () => undefined });
+            const row = openViewsMenu(strip).menu.querySelector<HTMLElement>('[data-aux-plugins]')!;
+            expect(row.getAttribute('aria-haspopup')).to.equal('menu');
+            expect(row.getAttribute('aria-expanded')).to.equal('false');
+        });
+
+        it('switches the menu to the plugin submenu, opens a plugin in the sheet, and goes back or to the marketplace', async () => {
+            mockViewport(true);
+            const marketplaceViews: Array<string | undefined> = [];
+            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: view => { marketplaceViews.push(view); } });
+            const ui = createUi();
+            const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
+            ui.host.root.append(strip);
+            const { trigger, menu } = openViewsMenu(strip);
+
+            menu.querySelector<HTMLElement>('[data-aux-plugins]')!.click();
+            await flushPluginLoads();
+            expect(menu.querySelector('[data-aux-plugins]')!.getAttribute('aria-expanded')).to.equal('true');
+            expect(menu.querySelector<HTMLElement>('[data-aux-tab="side-chat"]')!.hidden).to.equal(true);
+            const labels = Array.from(menu.querySelectorAll('[data-plugin-submenu] .theia-mobile-transcript-tab-icon-select-option-label'))
+                .map(label => label.textContent);
+            expect(labels).to.deep.equal(['Plugins', 'App One', 'Other App', 'See all plugins']);
+
+            menu.querySelector<HTMLElement>('[data-plugin-submenu="back"]')!.click();
+            expect(menu.querySelector('[data-plugin-submenu]')).to.equal(null);
+            expect(menu.querySelector<HTMLElement>('[data-aux-tab="side-chat"]')!.hidden).to.equal(false);
+            expect(menu.querySelector('[data-aux-plugins]')!.getAttribute('aria-expanded')).to.equal('false');
+
+            // Back leaves the menu open at the top level, so the same menu is used again.
+            menu.querySelector<HTMLElement>('[data-aux-plugins]')!.click();
+            await flushPluginLoads();
+            menu.querySelector<HTMLElement>('[data-plugin-key="acme@market/other"]')!.click();
+            await flushPluginLoads();
+            const sheet = ui.resolveMobileAuxSheet()!;
+            expect(sheet.isOpen).to.equal(true);
+            expect(sheet.activePlugin?.key).to.equal('acme@market/other');
+            // The view switcher names the plugin while its sheet is open, and its own view again once the sheet closes.
+            expect(trigger.getAttribute('aria-label')).to.equal('Other App, Change view');
+            sheet.close();
+            expect(trigger.getAttribute('aria-label')).to.equal('Chat, Change view');
+
+            const seeAll = openViewsMenu(strip);
+            seeAll.menu.querySelector<HTMLElement>('[data-aux-plugins]')!.click();
+            await flushPluginLoads();
+            seeAll.menu.querySelector<HTMLElement>('[data-plugin-submenu="all"]')!.click();
+            expect(marketplaceViews).to.deep.equal(['browse']);
+        });
+    });
+});
+
+describe('mobile-work-hub-aux-sheet plugin tabs', () => {
+    useSuiteJSDOM();
+
+    let sheet: MobileWorkHubAuxSheet;
+
+    beforeEach(() => {
+        sheet = new MobileWorkHubAuxSheet({
+            host: {
+                resolvePullRequestTarget: () => BRANCH_TARGET,
+                openExternal: () => undefined,
+                plugins: pluginsHostStub(),
+            },
+        });
+    });
+
+    afterEach(() => {
+        sheet.dispose();
+        document.body.replaceChildren();
+        document.body.className = '';
+    });
+
+    it('mounts one plugin app at a time under its name, and disposes it when the drawer closes', async () => {
+        sheet.open(mobileAuxPluginTab('acme@market/app'));
+        await flushPluginLoads();
+        expect(sheet.activeTab).to.equal('plugin:acme@market/app');
+        expect(sheet.activePlugin?.key).to.equal('acme@market/app');
+        expect(sheet.node.querySelector('.theia-mobile-execution-surface-sidebar-title')!.textContent).to.equal('App One');
+        expect(sheet.node.querySelectorAll('.qaap-work-hub-aux-plugin iframe').length).to.equal(1);
+        expect(sheet.sideChatView.element.hidden).to.equal(true);
+
+        sheet.open(mobileAuxPluginTab('acme@market/other'));
+        await flushPluginLoads();
+        expect(sheet.node.querySelectorAll('.qaap-work-hub-aux-plugin iframe').length).to.equal(1);
+        expect(sheet.node.querySelector('.theia-mobile-execution-surface-sidebar-title')!.textContent).to.equal('Other App');
+
+        sheet.open('side-chat');
+        expect(sheet.node.querySelectorAll('iframe').length).to.equal(0);
+        expect(sheet.activePlugin).to.equal(undefined);
+
+        sheet.open(mobileAuxPluginTab('acme@market/app'));
+        await flushPluginLoads();
+        sheet.close();
+        expect(sheet.node.querySelectorAll('iframe').length).to.equal(0);
+        expect(sheet.activePlugin).to.equal(undefined);
+    });
+
+    it('falls back to Side chat when the plugin app is no longer installed', async () => {
+        sheet.open(mobileAuxPluginTab('acme@market/missing'));
+        await flushPluginLoads();
+        expect(sheet.activeTab).to.equal('side-chat');
+        expect(sheet.activePlugin).to.equal(undefined);
     });
 });

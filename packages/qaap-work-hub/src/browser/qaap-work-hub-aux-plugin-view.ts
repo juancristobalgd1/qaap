@@ -39,6 +39,22 @@ export function createQaapWorkHubPluginIcon(iconUrl: string | undefined, small =
 }
 
 /**
+ * The enabled plugin apps, keyed `<pluginId>/<appId>` like the desktop panel's plugin tabs. A failed listing reads as
+ * no apps, so the mobile views menu shows no plugin rows instead of failing.
+ */
+export async function listQaapWorkHubPluginApps(plugins: QaapWorkHubAuxPluginsHost): Promise<QaapWorkHubPluginApp[]> {
+    let installed: readonly QaapInstalledPluginDTO[];
+    try {
+        installed = await plugins.listInstalled();
+    } catch {
+        return [];
+    }
+    return installed
+        .filter(plugin => plugin.enabled)
+        .flatMap(plugin => (plugin.apps ?? []).map(app => ({ ...app, key: `${plugin.id}/${app.id}`, plugin })));
+}
+
+/**
  * Each app owns its own sandboxed frame for the life of its tab. Switching tabs hides the
  * frame so the app keeps its in-memory state. Closing a tab or updating its plugin disposes it.
  */
