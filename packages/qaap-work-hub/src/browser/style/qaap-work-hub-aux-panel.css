@@ -344,6 +344,21 @@ body.qaap-mod-work-hub-aux-panel-maximized .qaap-work-hub-aux-panel-resize-handl
   font-weight: 600;
 }
 
+/* Title left, "Views | Plugins" right on one row; on narrow panels the switch wraps below the title. */
+.qaap-work-hub-aux-panel-launcher-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  margin: 0 8px 12px;
+}
+
+.qaap-work-hub-aux-panel-launcher-head > .qaap-work-hub-aux-panel-launcher-title {
+  margin: 0;
+  line-height: 24px;
+}
+
 .qaap-work-hub-aux-panel-launcher-list {
   display: flex;
   flex-direction: column;
@@ -353,36 +368,36 @@ body.qaap-mod-work-hub-aux-panel-maximized .qaap-work-hub-aux-panel-resize-handl
 /* "Views | Plugins": a track with a thumb that slides under the selected segment. */
 .qaap-work-hub-aux-panel-launcher-segments {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin: 0 8px 12px;
-  padding: 3px;
-  border-radius: 9px;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 8px;
   background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
 }
 
+/* The thumb's left and width are set from the selected segment (see layoutLauncherThumb); this is the first-paint fallback. */
 .qaap-work-hub-aux-panel-launcher-segment-thumb {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc((100% - 6px) / 2);
-  border-radius: 7px;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 2);
+  border-radius: 6px;
   background: var(--theia-editor-background, var(--theia-sideBar-background));
   box-shadow: 0 1px 2px color-mix(in srgb, var(--theia-widget-shadow, #000) 30%, transparent);
-  transform: translateX(0);
-  transition: transform 180ms ease;
-}
-
-.qaap-work-hub-aux-panel-launcher-segments[data-segment='plugins'] > .qaap-work-hub-aux-panel-launcher-segment-thumb {
-  transform: translateX(100%);
+  transition: left 180ms ease, width 180ms ease;
 }
 
 .qaap-work-hub-aux-panel-launcher-segment {
   position: relative;
   z-index: 1;
-  height: 26px;
+  height: 20px;
   padding: 0 10px;
+  white-space: nowrap;
   border: 0;
   border-radius: 7px;
   background: transparent;

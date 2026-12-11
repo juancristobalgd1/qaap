@@ -370,6 +370,7 @@ export class QaapWorkHubAuxPanel {
         this.installResize();
         this.installLayoutListener();
         this.installTabsScrollEdges();
+        this.installLauncherThumbLayout();
     }
 
     static defaultStorage(): QaapWorkHubAuxPanelStorage | undefined {
@@ -819,20 +820,24 @@ export class QaapWorkHubAuxPanel {
         const title = document.createElement('h2');
         title.className = 'qaap-work-hub-aux-panel-launcher-title';
         title.textContent = viewSpec('launcher').label;
-        const children: HTMLElement[] = [title];
+        const children: HTMLElement[] = [];
         this.launcherControl = undefined;
         this.launcherBody = undefined;
         if (this.host.pluginsEnabled?.()) {
-            // With plugins the views and the plugin apps share one body, switched by the segmented control.
+            // With plugins the views and the plugin apps share one body, switched by the segmented control,
+            // which sits on the same row as the title (title left, switch right; wraps below on narrow panels).
             this.launcherControl = this.createLauncherSegmentControl();
+            const head = document.createElement('div');
+            head.className = 'qaap-work-hub-aux-panel-launcher-head';
+            head.append(title, this.launcherControl);
             this.launcherBody = document.createElement('div');
             this.launcherBody.className = 'qaap-work-hub-aux-panel-launcher-body';
             this.launcherBody.id = `${this.launcherId}-panel`;
             this.launcherBody.setAttribute('role', 'tabpanel');
-            children.push(this.launcherControl, this.launcherBody);
+            children.push(head, this.launcherBody);
             this.paintLauncherSegment();
         } else {
-            children.push(this.createViewsList());
+            children.push(title, this.createViewsList());
         }
         if (!this.host.canShowSurfaces()) {
             children.push(this.createHint());
@@ -972,6 +977,32 @@ export class QaapWorkHubAuxPanel {
         }
         body.setAttribute('aria-labelledby', `${this.launcherId}-tab-${segment}`);
         body.replaceChildren(segment === 'views' ? this.createViewsList() : this.createPluginsSection());
+        this.layoutLauncherThumb();
+    }
+
+    /**
+     * Places the thumb under the selected segment: the segments are sized to their labels, so the thumb takes
+     * the selected segment's offset and width. Skipped while the control has no layout (the panel is closed).
+     */
+    protected layoutLauncherThumb(): void {
+        const control = this.launcherControl;
+        const thumb = control?.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-launcher-segment-thumb');
+        const tab = control?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        if (!thumb || !tab || tab.offsetWidth === 0) {
+            return;
+        }
+        thumb.style.left = `${tab.offsetLeft}px`;
+        thumb.style.width = `${tab.offsetWidth}px`;
+    }
+
+    /** Re-places the thumb when the launcher gains a layout (the panel opens) or its width changes. */
+    protected installLauncherThumbLayout(): void {
+        if (typeof ResizeObserver !== 'function') {
+            return;
+        }
+        const observer = new ResizeObserver(() => this.layoutLauncherThumb());
+        observer.observe(this.launcher);
+        this.toDispose.push(Disposable.create(() => observer.disconnect()));
     }
 
     /**
