@@ -78,6 +78,7 @@ import {
     normalizeQaapVisualPreviewUrl,
     type QaapPreviewVisualValidationResult,
 } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
+import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
@@ -921,6 +922,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             );
             // A side chat's background goes on its first message, never on the conversation: the conversation
             // preamble is prepended to every turn, and the side chat's later turns must not carry it again.
+            const pluginIds = readQaapPluginIds(body.pluginIds);
             const sideChat = this.resolveSideChatFields(ctx, body);
             const sideChatPreamble = sideChat.origin ? parseSideChatContextPreamble(body.contextPreamble) : undefined;
             const conv = this.store.create({
@@ -930,6 +932,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 agent: body.agent,
                 title: body.title,
                 message: body.message,
+                ...(pluginIds ? { pluginIds } : {}),
                 // A person is sending this from the composer: the first turn may ask them questions.
                 interactiveQuestions: true,
                 agentModel: body.agentModel ?? body.qaiqModel,
@@ -1129,6 +1132,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     protected async handlePostMessage(req: Request, res: Response): Promise<void> {
         const body = (req.body ?? {}) as Partial<QaapPostAgentMessageRequest>;
         const content = typeof body.content === 'string' ? body.content.trim() : '';
+        const pluginIds = readQaapPluginIds(body.pluginIds);
         if (!content) {
             res.status(400).json({ error: '"content" must be a non-empty string.' });
             return;
@@ -1173,6 +1177,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 // A person sent this from the composer, so the turn may ask them questions mid-turn.
                 {
                     interactiveQuestions: true,
+                    ...(pluginIds ? { pluginIds } : {}),
                     ...(clientMessageId ? { clientMessageId } : {}),
                     ...(queueOnly ? { queueOnly: true } : {}),
                 },

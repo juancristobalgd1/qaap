@@ -47,6 +47,14 @@ export function resolveStickyComposerContextEntry(
     entry: StickyComposerContextEntry,
     labelProvider?: LabelProvider,
 ): StickyComposerContextChipView {
+    if (entry.plugin) {
+        return {
+            title: entry.plugin.name,
+            iconClasses: 'codicon codicon-extensions',
+            kind: 'plugin',
+            attachmentKind: 'context',
+        };
+    }
     const request = entry.request;
     if (ImageContextVariable.isImageContextRequest(request)) {
         const view = resolveImageContextChip(request, labelProvider, entry);
@@ -504,6 +512,20 @@ function renderContextChipRow(
         const icon = document.createElement('span');
         icon.className = `theia-mobile-projects-sticky-composer-context-chip-icon ${view.iconClasses}`;
         icon.setAttribute('aria-hidden', 'true');
+        const pluginIcon = entry.item.plugin?.iconUrl;
+        if (pluginIcon && (pluginIcon.startsWith('/qaap/api/plugins/icons/') || /^https:\/\//i.test(pluginIcon))) {
+            const image = document.createElement('img');
+            image.className = 'theia-mobile-projects-sticky-composer-context-chip-icon';
+            image.alt = '';
+            image.width = 16;
+            image.height = 16;
+            image.referrerPolicy = 'no-referrer';
+            image.src = pluginIcon;
+            image.addEventListener('error', () => image.replaceWith(icon), { once: true });
+            chip.append(image);
+        } else {
+            chip.append(icon);
+        }
 
         const body = document.createElement('div');
         body.className = 'theia-mobile-projects-sticky-composer-context-chip-body';
@@ -520,7 +542,7 @@ function renderContextChipRow(
             body.append(subtitle);
         }
 
-        chip.append(icon, body, createContextRemoveButton(() => onRemoveItem(entry.index)));
+        chip.append(body, createContextRemoveButton(() => onRemoveItem(entry.index)));
         chips.append(chip);
     }
 

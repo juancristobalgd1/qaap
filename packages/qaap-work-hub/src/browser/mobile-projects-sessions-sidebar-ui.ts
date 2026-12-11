@@ -26,6 +26,7 @@ export interface MobileProjectsSessionsSidebarHost {
     openBillingSheet?: () => Promise<void>;
     /** Automations (scheduled tasks) in the center column; the sidebar entry is shown when the host has it. */
     openAutomationsPage?(): void;
+    openPluginsPage?(): void;
     closeAutomationsPage?(): void;
     /** GitHub Issues in the center column. */
     openIssuesPage?(): void;

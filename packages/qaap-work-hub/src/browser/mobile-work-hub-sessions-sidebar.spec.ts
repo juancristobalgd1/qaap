@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { Emitter } from '@theia/core/lib/common/event';
+import { setQaapPluginsMarketplaceEntry } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import {
     MobileWorkHubSessionsSidebar,
@@ -155,6 +156,45 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         expect(entry.classList.contains('theia-mod-active')).to.equal(false);
         expect(entry.hasAttribute('aria-current')).to.equal(false);
         sidebar.node.remove();
+    });
+
+    it('lists Plugins under Automations only while the plugin API is on, and opens its page', () => {
+        let enabled = false;
+        setQaapPluginsMarketplaceEntry({ isEnabled: () => enabled, open: () => undefined });
+        try {
+            let opened = 0;
+            const sidebar = new MobileWorkHubSessionsSidebar({
+                renderSessionList: () => undefined,
+                onNewChat: () => undefined,
+                onClose: () => undefined,
+                onAutomations: () => undefined,
+                onPlugins: () => { opened++; },
+            });
+            document.body.append(sidebar.node);
+            const labels = Array.from(sidebar.node.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-nav-item')).map(item => item.textContent);
+            expect(labels).to.deep.equal(['New task', 'Automations', 'Plugins']);
+            const entry = sidebar.node.querySelector<HTMLButtonElement>('.theia-mod-plugins')!;
+            expect(entry.hidden).to.equal(true);
+            expect(entry.querySelector('.codicon-extensions')).to.not.equal(null);
+
+            enabled = true;
+            MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, true);
+            expect(entry.hidden).to.equal(false);
+            entry.click();
+            expect(opened).to.equal(1);
+
+            MobileWorkHubSessionsSidebar.setPluginsActiveIn(document, true);
+            expect(entry.classList.contains('theia-mod-active')).to.equal(true);
+            expect(entry.getAttribute('aria-current')).to.equal('page');
+            MobileWorkHubSessionsSidebar.setPluginsActiveIn(document, false);
+            expect(entry.hasAttribute('aria-current')).to.equal(false);
+
+            MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, false);
+            expect(entry.hidden).to.equal(true);
+            sidebar.node.remove();
+        } finally {
+            setQaapPluginsMarketplaceEntry(undefined);
+        }
     });
 
     it('places the Issues and Pull requests icon buttons in the footer immediately left of Usage and toggles footer Back to app while Issues is active', () => {

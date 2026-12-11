@@ -31,6 +31,15 @@ import { QaapWorkHubAuxPullRequestView, type QaapWorkHubAuxPullRequestWatchActio
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QAAP_WORK_HUB_NO_SIDE_CHAT_HOST, QaapWorkHubAuxSideChatView, type QaapWorkHubAuxSideChatHost } from './qaap-work-hub-aux-side-chat-view';
 import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
+import type { QaapOfficeContextRequest } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
+import type { QaapInstalledPluginDTO } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
+import {
+    createQaapWorkHubPluginIcon,
+    QAAP_WORK_HUB_NO_AUX_PLUGINS,
+    QaapWorkHubAuxPluginView,
+    type QaapWorkHubPluginApp,
+    type QaapWorkHubAuxPluginsHost,
+} from './qaap-work-hub-aux-plugin-view';
 
 /** The execution surface (live widget host) a panel view is backed by: one per view. */
 export type QaapWorkHubAuxPanelSurface = QaapWorkHubAuxPanelSurfaceKind;
@@ -53,6 +62,13 @@ export interface QaapWorkHubAuxPanelHost {
     resolvePullRequestWatchAction?(pr: QaapGithubPullRequestSummary): QaapWorkHubAuxPullRequestWatchAction | undefined;
     /** The side chat's Work Hub hooks. Without them the "Side chat" view has no parent and stays disabled. */
     readonly sideChat?: QaapWorkHubAuxSideChatHost;
+    /** `true` while the plugin marketplace is available; the launcher shows its "Plugins" tile only then. */
+    pluginsEnabled?(): boolean;
+    /** Opens the central plugin marketplace page. */
+    openPlugins?(): void;
+    /** The installed plugins, their enable switch, the chat composer and the marketplace. Without it there is no Plugins section. */
+    plugins?: QaapWorkHubAuxPluginsHost;
+    useOfficeSelection?(request: QaapOfficeContextRequest): boolean | Promise<boolean>;
 }
 
 /** Marks the chat-header buttons that open and close the panel. */
@@ -168,6 +184,15 @@ function formatClosedAgo(closedAt: number, now: number): string {
         : nls.localize('qaap/workHubAuxPanel/daysAgo', '{0}d', Math.floor(hours / 24));
 }
 
+/** The two panes of the "New tab" launcher: the views, and the plugin apps ("Plugins ›"). */
+export type QaapWorkHubAuxLauncherSegment = 'views' | 'plugins';
+
+/** The launcher panes a session can remember. */
+const QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS: readonly QaapWorkHubAuxLauncherSegment[] = ['views', 'plugins'];
+
+/** The session key of the last launcher segment the user chose. */
+export const QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY = 'qaap.workHub.auxLauncher.segment';
+
 /**
  * Desktop Work Hub right panel: a third column beside the sessions sidebar and
  * the chat, with its own tab bar, a "New tab" launcher, a searchable tab menu,
@@ -187,6 +212,14 @@ export class QaapWorkHubAuxPanel {
     protected readonly pullRequestView: QaapWorkHubAuxPullRequestView;
     /** The panel's own "Side chat" view: a quick conversation beside the task. One at a time. */
     protected readonly sideChatView: QaapWorkHubAuxSideChatView;
+    /** The mounted applications of the open plugin tabs. */
+    protected readonly pluginView: QaapWorkHubAuxPluginView;
+    protected readonly pluginsHost: QaapWorkHubAuxPluginsHost;
+    protected readonly pluginApps = new Map<string, QaapWorkHubPluginApp>();
+    /** The pane the launcher shows; the last one chosen in this session (Views by default). */
+    protected launcherSegment: QaapWorkHubAuxLauncherSegment = QaapWorkHubAuxPanel.readLauncherSegment();
+    /** The track that holds the views and plugins panes; rendered only while the plugin feature is on. */
+    protected launcherTrack: HTMLElement | undefined;
     protected readonly menuButton: HTMLButtonElement;
     protected readonly menu: HTMLElement;
     protected readonly menuSearch: HTMLInputElement;
@@ -280,6 +313,9 @@ export class QaapWorkHubAuxPanel {
         closeToggle.addEventListener('click', () => this.hide());
         bar.append(this.menuButton, this.tabStrip, addButton, spacer, this.maximizeButton, closeToggle);
 
+        this.pluginsHost = host.plugins ?? QAAP_WORK_HUB_NO_AUX_PLUGINS;
+        this.pluginView = new QaapWorkHubAuxPluginView(this.pluginsHost, host.useOfficeSelection);
+        this.toDispose.push(this.pluginView);
         const body = document.createElement('div');
         body.className = 'qaap-work-hub-aux-panel-body';
         this.launcher = document.createElement('div');
@@ -288,7 +324,9 @@ export class QaapWorkHubAuxPanel {
         this.surfaceSlot.className = 'qaap-work-hub-aux-panel-surface';
         this.emptyState = document.createElement('div');
         this.emptyState.className = 'qaap-work-hub-aux-panel-empty';
-        body.append(this.launcher, this.surfaceSlot, this.emptyState, this.pullRequestView.element, this.sideChatView.element);
+        body.append(this.launcher, this.surfaceSlot, this.emptyState, this.pullRequestView.element, this.sideChatView.element, this.pluginView.element);
+        this.toDispose.push(this.pluginsHost.onDidChangeInstalled(() => { void this.refreshPlugins(); }));
+        void this.refreshPlugins();
         this.toDispose.push(this.pullRequestView);
         this.toDispose.push(this.sideChatView);
 
@@ -336,6 +374,24 @@ export class QaapWorkHubAuxPanel {
         }
     }
 
+    /** The launcher segment remembered for this session; Views when none (or storage is unavailable). */
+    static readLauncherSegment(): QaapWorkHubAuxLauncherSegment {
+        try {
+            const stored = QaapWorkHubAuxPanel.defaultStorage()?.getItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY);
+            return QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS.find(segment => segment === stored) ?? 'views';
+        } catch {
+            return 'views';
+        }
+    }
+
+    static writeLauncherSegment(segment: QaapWorkHubAuxLauncherSegment): void {
+        try {
+            QaapWorkHubAuxPanel.defaultStorage()?.setItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY, segment);
+        } catch {
+            /* private browsing / quota: the choice then lasts until the panel is rebuilt */
+        }
+    }
+
     get isOpen(): boolean {
         return this.model.open && !this.element.hidden;
     }
@@ -356,6 +412,23 @@ export class QaapWorkHubAuxPanel {
         this.reveal();
         this.restoredTabId = undefined;
         this.activateTab(this.model.ensureTab());
+    }
+
+    async openPluginApp(pluginId: string, appId: string): Promise<boolean> {
+        if (!isQaapWorkHubAuxPanelLayout()) {
+            return false;
+        }
+        const key = `${pluginId}/${appId}`;
+        if (!this.pluginApps.has(key)) {
+            await this.refreshPlugins();
+        }
+        if (!isQaapWorkHubAuxPanelLayout() || !this.pluginApps.has(key)) {
+            return false;
+        }
+        this.reveal();
+        this.restoredTabId = undefined;
+        this.activateTab(this.model.openView('plugin', key));
+        return true;
     }
 
     /** Opens the "Pull request" tab on exactly `ref` (a mention in the transcript), not the open branch's pull request. */
@@ -566,6 +639,7 @@ export class QaapWorkHubAuxPanel {
         if (next) {
             this.activateTab(next);
         } else {
+            this.render();
             this.hide();
         }
     }
@@ -625,11 +699,13 @@ export class QaapWorkHubAuxPanel {
         const showLauncher = !active || active.kind === 'launcher';
         const showPullRequest = active?.kind === 'pull-request';
         const showSideChat = active?.kind === 'side-chat';
+        const showPlugin = active?.kind === 'plugin';
         this.launcher.hidden = !showLauncher;
         this.pullRequestView.element.hidden = !showPullRequest;
         this.sideChatView.element.hidden = !showSideChat;
-        this.surfaceSlot.hidden = showLauncher || showPullRequest || showSideChat || !this.dockedElement;
-        this.emptyState.hidden = showLauncher || showPullRequest || showSideChat || !!this.dockedElement;
+        this.pluginView.element.hidden = !showPlugin;
+        this.surfaceSlot.hidden = showLauncher || showPullRequest || showSideChat || showPlugin || !this.dockedElement;
+        this.emptyState.hidden = showLauncher || showPullRequest || showSideChat || showPlugin || !!this.dockedElement;
         if (showSideChat && this.isOpen) {
             this.sideChatView.show();
         } else {
@@ -652,6 +728,15 @@ export class QaapWorkHubAuxPanel {
         } else if (!this.dockedElement && active && isQaapWorkHubAuxPanelSurfaceKind(active.kind)) {
             this.renderEmptyState(active.kind);
         }
+        const openApps = new Map<string, QaapWorkHubPluginApp>();
+        for (const tab of this.model.tabs) {
+            const app = tab.key && this.pluginApps.get(tab.key);
+            if (app) {
+                openApps.set(app.key, app);
+            }
+        }
+        this.pluginView.reconcile(openApps);
+        this.pluginView.show(showPlugin && active.key ? openApps.get(active.key) : undefined);
         this.maximizeButton.title = this.model.maximized
             ? nls.localize('qaap/workHubAuxPanel/restore', 'Restore views panel')
             : nls.localize('qaap/workHubAuxPanel/maximize', 'Maximize views panel');
@@ -666,7 +751,7 @@ export class QaapWorkHubAuxPanel {
         const active = this.model.activeTab;
         const closeLabel = nls.localize('qaap/workHubAuxPanel/closeTab', 'Close tab');
         this.tabStrip.replaceChildren(...this.model.tabs.map(tab => {
-            const spec = viewSpec(tab.kind);
+            const spec = this.specOf(tab.kind, tab.key);
             const item = document.createElement('div');
             item.className = 'qaap-work-hub-aux-panel-tab';
             item.dataset.kind = tab.kind;
@@ -678,9 +763,7 @@ export class QaapWorkHubAuxPanel {
             select.setAttribute('aria-selected', String(tab.id === active?.id));
             const tabLabel = this.model.tabTitle(tab.id) ?? spec.label;
             select.title = tabLabel;
-            const icon = document.createElement('span');
-            icon.className = `codicon ${spec.icon}`;
-            icon.setAttribute('aria-hidden', 'true');
+            const icon = this.createTabIcon(tab.kind, tab.key);
             const label = document.createElement('span');
             label.className = 'qaap-work-hub-aux-panel-tab-label';
             label.textContent = tabLabel;
@@ -727,9 +810,85 @@ export class QaapWorkHubAuxPanel {
     }
 
     protected renderLauncher(): void {
+        const children: HTMLElement[] = [];
+        this.launcherTrack = undefined;
+        if (this.host.pluginsEnabled?.()) {
+            // The views and the plugin apps are two panes of one track; "Plugins ›" slides the track to the plugins pane.
+            const views = document.createElement('div');
+            views.className = 'qaap-work-hub-aux-panel-launcher-pane qaap-work-hub-aux-panel-launcher-views';
+            views.append(this.createLauncherHead(), this.createViewsList());
+            const track = document.createElement('div');
+            track.className = 'qaap-work-hub-aux-panel-launcher-track';
+            track.append(views, this.createPluginsSection());
+            const slider = document.createElement('div');
+            slider.className = 'qaap-work-hub-aux-panel-launcher-slider';
+            slider.append(track);
+            this.launcherTrack = track;
+            this.paintLauncherPane();
+            children.push(slider);
+        } else {
+            children.push(this.createLauncherHead(), this.createViewsList());
+        }
+        if (!this.host.canShowSurfaces()) {
+            children.push(this.createHint());
+        }
+        this.launcher.replaceChildren(...children);
+    }
+
+    /** The launcher header: the "Views" title and, while the plugin feature is on, the "Plugins ›" link to its pane. */
+    protected createLauncherHead(): HTMLElement {
+        const head = document.createElement('div');
+        head.className = 'qaap-work-hub-aux-panel-launcher-head';
         const title = document.createElement('h2');
         title.className = 'qaap-work-hub-aux-panel-launcher-title';
-        title.textContent = viewSpec('launcher').label;
+        title.textContent = nls.localize('qaap/mobileProjects/viewsTitle', 'Views');
+        head.append(title);
+        if (this.host.pluginsEnabled?.()) {
+            const pluginsLabel = nls.localize('qaap/workHubAuxPanel/launcherPlugins', 'Plugins');
+            const plugins = document.createElement('button');
+            plugins.type = 'button';
+            plugins.className = 'qaap-work-hub-aux-panel-launcher-link qaap-work-hub-aux-panel-launcher-plugins-link';
+            plugins.setAttribute('aria-label', pluginsLabel);
+            plugins.append(document.createTextNode(pluginsLabel));
+            const chevron = document.createElement('span');
+            chevron.setAttribute('aria-hidden', 'true');
+            chevron.textContent = '›';
+            plugins.append(chevron);
+            plugins.addEventListener('click', () => this.showLauncherPane('plugins'));
+            head.append(plugins);
+        }
+        return head;
+    }
+
+    /** Slides the launcher to the chosen pane, moves focus to the first item of that pane and remembers the choice. */
+    protected showLauncherPane(segment: QaapWorkHubAuxLauncherSegment): void {
+        this.launcherSegment = segment;
+        QaapWorkHubAuxPanel.writeLauncherSegment(segment);
+        this.paintLauncherPane();
+        const first = segment === 'plugins'
+            ? this.launcherTrack?.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-launcher-back')
+            : this.launcherTrack?.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-launcher-item:not(:disabled)');
+        first?.focus({ preventScroll: true });
+    }
+
+    /** Slides the track to the chosen pane; the hidden pane leaves the tab order and the accessibility tree. */
+    protected paintLauncherPane(): void {
+        const track = this.launcherTrack;
+        if (!track) {
+            return;
+        }
+        const plugins = this.launcherSegment === 'plugins';
+        track.classList.toggle('qaap-work-hub-aux-panel-launcher-track-plugins', plugins);
+        const views = track.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-launcher-views');
+        const pluginsPane = track.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-plugins');
+        views?.toggleAttribute('inert', plugins);
+        views?.setAttribute('aria-hidden', String(plugins));
+        pluginsPane?.toggleAttribute('inert', !plugins);
+        pluginsPane?.setAttribute('aria-hidden', String(!plugins));
+    }
+
+    /** The built-in view tiles: a surface, the pull request, the side chat, each opening its own tab. */
+    protected createViewsList(): HTMLElement {
         const list = document.createElement('div');
         list.className = 'qaap-work-hub-aux-panel-launcher-list';
         const surfacesEnabled = this.host.canShowSurfaces();
@@ -775,11 +934,110 @@ export class QaapWorkHubAuxPanel {
             row.append(icon, text);
             list.append(row);
         }
-        const children: HTMLElement[] = [title, list];
-        if (!surfacesEnabled) {
-            children.push(this.createHint());
+        return list;
+    }
+
+    /**
+     * The plugin apps of the "Plugins" segment. Each row is the button that opens the app in its own tab.
+     */
+    protected createPluginsSection(): HTMLElement {
+        const section = document.createElement('section');
+        section.className = 'qaap-work-hub-aux-panel-plugins qaap-work-hub-aux-panel-launcher-pane';
+        section.setAttribute('aria-label', nls.localize('qaap/workHubAuxPanel/launcherPlugins', 'Plugins'));
+        const header = document.createElement('div');
+        header.className = 'qaap-work-hub-aux-panel-plugins-header';
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'qaap-work-hub-aux-panel-launcher-link qaap-work-hub-aux-panel-launcher-back';
+        back.setAttribute('aria-label', nls.localize('qaap/mobileProjects/viewsBackLabel', 'Back to views'));
+        const backChevron = document.createElement('span');
+        backChevron.setAttribute('aria-hidden', 'true');
+        backChevron.textContent = '‹';
+        back.append(backChevron, document.createTextNode(nls.localize('qaap/mobileProjects/viewsBack', 'Views')));
+        back.addEventListener('click', () => this.showLauncherPane('views'));
+        const seeAll = document.createElement('button');
+        seeAll.type = 'button';
+        seeAll.className = 'qaap-work-hub-aux-panel-launcher-link qaap-work-hub-aux-panel-plugins-all';
+        seeAll.setAttribute('aria-label', nls.localize('qaap/workHubAuxPanel/pluginsSeeAll', 'See all plugins'));
+        seeAll.textContent = nls.localize('qaap/mobileProjects/pluginsSeeAllShort', 'See all');
+        seeAll.addEventListener('click', () => this.pluginsHost.openMarketplace());
+        header.append(back, seeAll);
+        section.append(header);
+
+        if (this.pluginApps.size === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'qaap-work-hub-aux-panel-plugins-empty';
+            empty.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppsNone', 'No plugin apps installed.');
+            section.append(empty);
+            return section;
         }
-        this.launcher.replaceChildren(...children);
+        const list = document.createElement('div');
+        list.className = 'qaap-work-hub-aux-panel-plugins-list';
+        for (const app of this.pluginApps.values()) {
+            const { plugin, title: label } = app;
+            // The whole row is the button; Enter and Space open the app through the native click.
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'qaap-work-hub-aux-panel-plugin-row';
+            row.dataset.pluginId = plugin.id;
+            row.setAttribute('aria-label', `${nls.localizeByDefault('Open')} ${label}`);
+            const text = document.createElement('span');
+            text.className = 'qaap-work-hub-aux-panel-plugin-text';
+            const name = document.createElement('span');
+            name.className = 'qaap-work-hub-aux-panel-plugin-name';
+            name.textContent = label;
+            const description = document.createElement('span');
+            description.className = 'qaap-work-hub-aux-panel-plugin-description';
+            description.textContent = plugin.description ?? '';
+            text.append(name, description);
+            row.addEventListener('click', () => { void this.openPluginApp(plugin.id, app.id); });
+            row.append(createQaapWorkHubPluginIcon(plugin.iconUrl), text);
+            list.append(row);
+        }
+        section.append(list);
+        return section;
+    }
+
+    /** Reloads the installed plugins, drops the plugin tabs of plugins that are gone or off, and repaints. */
+    protected async refreshPlugins(): Promise<void> {
+        let plugins: readonly QaapInstalledPluginDTO[];
+        try {
+            plugins = await this.pluginsHost.listInstalled();
+        } catch {
+            // The plugin API is off or unreachable: keep what is shown rather than dropping the plugin tabs.
+            return;
+        }
+        this.pluginApps.clear();
+        for (const plugin of plugins.filter(item => item.enabled)) {
+            for (const app of plugin.apps ?? []) {
+                const key = `${plugin.id}/${app.id}`;
+                this.pluginApps.set(key, { ...app, key, plugin });
+            }
+        }
+        this.model.prune((_kind, key) => this.pluginApps.has(key));
+        this.persist();
+        this.render();
+    }
+
+    /** The label and icon of a tab: a plugin tab carries its plugin's name, every other kind its own view spec. */
+    protected specOf(kind: QaapWorkHubAuxPanelViewKind, key?: string): ViewSpec {
+        return key !== undefined
+            ? { label: this.pluginApps.get(key)?.title ?? key, description: '', icon: 'codicon-extensions' }
+            : viewSpec(kind);
+    }
+
+    /**
+     * The icon of a tab in the tab strip and the tabs menu: a plugin tab shows its plugin's icon, falling back to the
+     * `codicon-extensions` glyph when the plugin has none or it fails to load; every other kind shows its codicon.
+     */
+    protected createTabIcon(kind: QaapWorkHubAuxPanelViewKind, key?: string): HTMLElement {
+        if (key !== undefined) {
+            return createQaapWorkHubPluginIcon(this.pluginApps.get(key)?.plugin.iconUrl, true);
+        }
+        const icon = document.createElement('span');
+        icon.className = `codicon ${this.specOf(kind).icon}`;
+        icon.setAttribute('aria-hidden', 'true');
+        return icon;
     }
 
     protected renderEmptyState(kind: QaapWorkHubAuxPanelSurfaceKind): void {
@@ -844,7 +1102,7 @@ export class QaapWorkHubAuxPanel {
     }
 
     protected renderMenuList(): void {
-        const { open, recentlyClosed } = this.model.search(this.menuSearch.value, kind => viewSpec(kind).label);
+        const { open, recentlyClosed } = this.model.search(this.menuSearch.value, (kind, key) => this.specOf(kind, key).label);
         const active = this.model.activeTab;
         const now = Date.now();
         const sections: HTMLElement[] = [];
@@ -854,16 +1112,14 @@ export class QaapWorkHubAuxPanel {
             element.textContent = text;
             return element;
         };
-        const row = (kind: QaapWorkHubAuxPanelViewKind, meta: string | undefined, onClick: () => void, current: boolean): HTMLElement => {
-            const spec = viewSpec(kind);
+        const row = (kind: QaapWorkHubAuxPanelViewKind, meta: string | undefined, onClick: () => void, current: boolean, key?: string): HTMLElement => {
+            const spec = this.specOf(kind, key);
             const item = document.createElement('button');
             item.type = 'button';
             item.className = 'qaap-work-hub-aux-panel-menu-item';
             item.setAttribute('role', 'menuitem');
             item.classList.toggle('theia-mod-active', current);
-            const icon = document.createElement('span');
-            icon.className = `codicon ${spec.icon}`;
-            icon.setAttribute('aria-hidden', 'true');
+            const icon = this.createTabIcon(kind, key);
             const label = document.createElement('span');
             label.className = 'qaap-work-hub-aux-panel-menu-item-label';
             label.textContent = spec.label;
@@ -880,18 +1136,18 @@ export class QaapWorkHubAuxPanel {
         if (open.length) {
             sections.push(heading(nls.localize('qaap/workHubAuxPanel/openTabs', 'Open tabs')));
             for (const tab of open) {
-                sections.push(row(tab.kind, undefined, () => this.activateTab(tab), tab.id === active?.id));
+                sections.push(row(tab.kind, undefined, () => this.activateTab(tab), tab.id === active?.id, tab.key));
             }
         }
         if (recentlyClosed.length) {
             sections.push(heading(nls.localize('qaap/workHubAuxPanel/recentlyClosed', 'Recently closed tabs')));
             for (const entry of recentlyClosed) {
                 sections.push(row(entry.kind, formatClosedAgo(entry.closedAt, now), () => {
-                    const tab = this.model.reopenClosed(entry.kind);
+                    const tab = this.model.reopenClosed(entry.kind, entry.key);
                     if (tab) {
                         this.activateTab(tab);
                     }
-                }, false));
+                }, false, entry.key));
             }
         }
         if (!sections.length) {

@@ -91,6 +91,9 @@
       "path": "../qaap-persistence"
     },
     {
+      "path": "../qaap-plugins"
+    },
+    {
       "path": "../qaap-product-theme"
     },
     {

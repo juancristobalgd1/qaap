@@ -1,0 +1,1004 @@
+/* Qaaq's local office viewer, rendered in the same isolated frame as other plugin apps. */
+:root {
+    color-scheme: light dark;
+    --office-bg: Canvas;
+    --office-text: CanvasText;
+    font: 14px/1.5 system-ui, sans-serif;
+    color: var(--office-text);
+    background: var(--office-bg);
+    --office-line: color-mix(in srgb, var(--office-text) 18%, transparent);
+    --office-muted: color-mix(in srgb, var(--office-text) 67%, var(--office-bg));
+    --office-surface: color-mix(in srgb, var(--office-text) 7%, var(--office-bg));
+    --office-accent: light-dark(#087c66, #59cfad);
+}
+
+:root[data-office-scheme="light"] {
+    color-scheme: light;
+    --office-bg: #fdfbf8;
+    --office-text: #181715;
+}
+
+:root[data-office-scheme="dark"] {
+    color-scheme: dark;
+    --office-bg: #161513;
+    --office-text: #f4f1e8;
+}
+
+body {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    height: 100dvh;
+    overflow: hidden;
+}
+
+button,
+summary,
+select,
+input {
+    color: inherit;
+    font: inherit;
+}
+
+button,
+select,
+input:not([type="file"]) {
+    border: 1px solid var(--office-line);
+    border-radius: 6px;
+    background: var(--office-surface);
+    padding: 5px 9px;
+}
+
+button:enabled,
+summary {
+    cursor: pointer;
+}
+
+button:enabled:hover,
+summary:hover {
+    background: color-mix(in srgb, var(--office-text) 12%, var(--office-bg));
+}
+
+:focus-visible {
+    outline: 2px solid var(--office-accent);
+    outline-offset: -2px;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+/* Positioned so the z-index applies: header menus (filename dropdown, ⋯ menu) paint above the slides drawer and slides. */
+#office-toolbar {
+    position: relative;
+    z-index: 6;
+    border-bottom: 1px solid var(--office-line);
+    background: var(--office-bg);
+}
+
+#office-toolbar-main,
+#office-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 8px;
+}
+
+#office-toolbar-main > button,
+#office-search > button {
+    flex: none;
+    min-width: 30px;
+}
+
+#office-search > input {
+    flex: 1;
+    min-width: 0;
+}
+
+#office-search-count {
+    font-size: 11px;
+    color: var(--office-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+#office-files {
+    flex: 1;
+    min-width: 0;
+}
+
+#office-menu {
+    margin-inline-start: auto;
+}
+
+#office-toolbar summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    list-style: none;
+}
+
+#office-toolbar summary::-webkit-details-marker {
+    display: none;
+}
+
+#office-filename,
+#office-recent button {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ZCode-style header: one 48px row, filename dropdown on the left, plain stroke icons on the right. */
+#office-toolbar-main {
+    box-sizing: border-box;
+    height: 48px;
+    padding: 0 12px;
+    gap: 4px;
+}
+
+#office-toolbar .office-icon {
+    display: block;
+    flex: none;
+    pointer-events: none;
+}
+
+#office-toolbar-main .office-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--office-muted);
+}
+
+#office-toolbar-main .office-icon-button:hover {
+    background: color-mix(in srgb, var(--office-text) 12%, var(--office-bg));
+    color: var(--office-text);
+}
+
+#office-files > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    vertical-align: middle;
+}
+
+#office-filename {
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 20px;
+}
+
+.office-chevron {
+    flex: none;
+    color: var(--office-muted);
+}
+
+.office-popup {
+    position: absolute;
+    top: calc(100% - 1px);
+    inset-inline-start: 8px;
+    width: min(320px, calc(100% - 16px));
+    max-height: min(50dvh, 360px);
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 5px;
+    border: 1px solid var(--office-line);
+    border-radius: 8px;
+    background: var(--office-surface);
+    box-shadow: 0 8px 24px #0005;
+}
+
+#office-menu .office-popup {
+    inset-inline-start: auto;
+    inset-inline-end: 8px;
+    width: min(224px, calc(100% - 16px));
+}
+
+.office-popup p,
+.office-navigation-panel p {
+    margin: 5px 8px;
+    color: var(--office-muted);
+    font-size: 12px;
+}
+
+.office-popup button,
+.office-outline-entry {
+    display: block;
+    width: 100%;
+    border-color: transparent;
+    background: transparent;
+    text-align: start;
+}
+
+.office-popup :is(button[aria-current], button[aria-pressed="true"]),
+.office-pdf-navigation button[aria-current] {
+    color: var(--office-accent);
+    background: color-mix(in srgb, var(--office-accent) 12%, transparent);
+}
+
+.office-popup :is(kbd, small) {
+    float: inline-end;
+    margin-inline-start: 6px;
+    color: var(--office-muted);
+}
+
+#office-fit,
+#office-recent {
+    border-bottom: 1px solid var(--office-line);
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+}
+
+.office-view-controls,
+.office-pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+}
+
+.office-view-controls select {
+    max-width: min(28vw, 150px);
+    text-overflow: ellipsis;
+}
+
+.office-pager span {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+#office-drop {
+    flex: 1;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 18px;
+    overflow: auto;
+    text-align: center;
+}
+
+#office-drop h1 {
+    margin: 0;
+    font-size: clamp(18px, 5vw, 23px);
+    font-weight: 680;
+    line-height: 1.2;
+}
+
+#office-drop p,
+#office-drop small {
+    margin: 0;
+    color: var(--office-muted);
+}
+
+#office-pick {
+    margin-top: 6px;
+    border-color: color-mix(in srgb, var(--office-accent) 45%, transparent);
+    padding: 8px 16px;
+    font-weight: 650;
+}
+
+.office-folder {
+    position: relative;
+    display: inline-block;
+    margin-inline-end: 8px;
+    width: 14px;
+    height: 9px;
+    border: 1.5px solid currentColor;
+    border-radius: 2px;
+}
+
+.office-folder::before {
+    content: "";
+    position: absolute;
+    top: -4px;
+    inset-inline-start: -1.5px;
+    width: 6px;
+    height: 3px;
+    border: 1.5px solid currentColor;
+    border-bottom: 0;
+    border-radius: 2px 3px 0 0;
+}
+
+#office-error:not(:empty),
+#office-status {
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--office-line);
+}
+
+#office-error {
+    color: color-mix(in srgb, #cc3b3b 80%, var(--office-text));
+}
+
+#office-layout {
+    display: flex;
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+#office-navigation {
+    width: clamp(126px, 34%, 238px);
+    flex: none;
+    overflow: auto;
+    padding: 6px;
+    box-sizing: border-box;
+    background: var(--office-surface);
+    border-inline-end: 1px solid var(--office-line);
+}
+
+.office-outline-entry {
+    padding-inline-start: calc(8px + 10px * var(--office-depth, 0));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#office-content {
+    flex: 1;
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+}
+
+.office-viewport {
+    min-width: 0;
+    min-height: 100%;
+    position: relative;
+}
+
+.office-viewport.office-loading {
+    position: absolute;
+    inset: 0;
+    min-height: 0;
+    overflow: hidden;
+    visibility: hidden;
+}
+
+.office-document {
+    min-width: max-content;
+    color: #242424;
+    color-scheme: light;
+}
+
+.office-document > .docx-wrapper {
+    background: var(--office-surface);
+    padding: 12px;
+}
+
+::highlight(office-find) {
+    color: #1b1509;
+    background: #ffce63;
+}
+
+.office-sheet-scroll {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+    outline: none;
+    overscroll-behavior: contain;
+}
+
+/* The sheet is sized to the virtual extent, so the native scrollbars cover every row and column of the sheet. */
+.office-grid-body {
+    position: relative;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Body cells, headers and the selection outline are absolutely placed at fixed sheet offsets: scrolling never moves them. */
+.office-grid-cell,
+.office-grid-row-header,
+.office-grid-column-header,
+.office-grid-selection {
+    position: absolute;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.office-grid-cell {
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    padding: 1px 5px;
+    border-inline-end: 1px solid var(--office-line);
+    border-bottom: 1px solid var(--office-line);
+    background: var(--office-bg);
+    color: var(--office-text);
+    white-space: nowrap;
+}
+
+.office-grid-cell > span {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: inherit;
+}
+
+/*
+ * Pinned bands. Each is sticky against the scroller, so the browser keeps it in place; no script moves them. Headers
+ * paint above the frozen panes, the frozen panes above the body, and the corner above everything.
+ */
+.office-grid-column-band,
+.office-grid-row-band,
+.office-grid-frozen-rows,
+.office-grid-frozen-columns,
+.office-grid-column-pinned,
+.office-grid-row-pinned,
+.office-grid-frozen-corner,
+.office-grid-corner {
+    box-sizing: border-box;
+    background: var(--office-bg);
+}
+
+.office-grid-column-band {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+}
+
+.office-grid-row-band {
+    position: sticky;
+    left: 0;
+    float: left;
+    z-index: 40;
+}
+
+.office-grid-row-pinned {
+    position: sticky;
+    z-index: 45;
+}
+
+.office-grid-column-pinned {
+    position: sticky;
+    float: left;
+    z-index: 50;
+}
+
+.office-grid-corner {
+    position: sticky;
+    left: 0;
+    float: left;
+    z-index: 60;
+}
+
+/* Frozen rows: a block pinned under the column band; its cells are offset from its own top edge. */
+.office-grid-frozen-rows {
+    position: sticky;
+    z-index: 30;
+}
+
+.office-grid-frozen-corner {
+    position: sticky;
+    float: left;
+    z-index: 35;
+}
+
+/* Frozen columns: a float beside the row band, pinned to the right of it; it starts under the frozen rows. */
+.office-grid-frozen-columns {
+    position: sticky;
+    float: left;
+    z-index: 30;
+}
+
+.office-grid-column-header,
+.office-grid-row-header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-inline-end: 1px solid var(--office-line);
+    border-bottom: 1px solid var(--office-line);
+    background: color-mix(in srgb, var(--office-text) 7%, var(--office-bg));
+    color: var(--office-muted);
+    font-weight: 550;
+    white-space: nowrap;
+}
+
+.office-grid-column-header[data-current="true"],
+.office-grid-row-header[data-current="true"] {
+    background: color-mix(in srgb, var(--office-accent) 20%, var(--office-bg));
+    color: var(--office-accent);
+}
+
+/* The blue outline of the selected cell or range; it does not take pointer events. */
+.office-grid-selection {
+    z-index: 3;
+    border: 2px solid var(--office-accent);
+    pointer-events: none;
+}
+
+.office-grid-cell[aria-selected="true"] {
+    background: color-mix(in srgb, var(--office-accent) 12%, var(--office-bg));
+}
+
+.office-grid-cell.office-cell-match {
+    color: #1b1509;
+    background: #ffce63;
+}
+
+/* Spreadsheet menu: above the sticky header bands and corner (z-index up to 60), so it is never painted under them. */
+.office-selection.office-selection-grid {
+    z-index: 70;
+}
+
+/* The selection menu is a rounded pill: Add to chat, Ask, a divider and an icon-only Copy. */
+.office-selection {
+    position: absolute;
+    z-index: 3;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    padding: 4px;
+    border: 1px solid var(--office-line);
+    border-radius: 14px;
+    background: var(--office-surface);
+    box-shadow: 0 6px 20px #0005;
+    font-size: 13px;
+}
+
+.office-selection .office-selection-action,
+.office-selection .office-selection-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    box-sizing: border-box;
+    padding: 0 10px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: transparent;
+    white-space: nowrap;
+}
+
+.office-selection .office-selection-copy {
+    justify-content: center;
+    min-width: 32px;
+    padding: 0;
+}
+
+/* Sheet and range of a spreadsheet selection, such as "Sheet1 · B20", muted so the actions read first. */
+.office-selection-location {
+    align-self: center;
+    padding: 0 8px 0 6px;
+    color: var(--office-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 240px;
+}
+
+.office-selection-divider {
+    align-self: stretch;
+    width: 1px;
+    margin: 6px 4px;
+    background: var(--office-line);
+}
+
+.office-copy-field {
+    position: fixed;
+    top: 0;
+    left: -9999px;
+    opacity: 0;
+}
+
+.office-selection textarea {
+    flex-basis: 100%;
+    box-sizing: border-box;
+    color: inherit;
+    font: inherit;
+    background: var(--office-bg);
+    border: 1px solid var(--office-line);
+    border-radius: 4px;
+    padding: 5px;
+    resize: vertical;
+}
+
+.office-selection [role="status"] {
+    flex-basis: 100%;
+    color: var(--office-muted);
+    font-size: 11px;
+}
+
+.office-pdf-pages {
+    display: grid;
+    justify-items: safe center;
+    gap: 12px;
+    padding: 12px;
+    min-width: max-content;
+    background: var(--office-surface);
+}
+
+.office-pdf-page {
+    position: relative;
+    background: white;
+    color-scheme: light;
+    box-shadow: 0 0 0 1px var(--office-line);
+}
+
+.office-pdf-page canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.office-pdf-navigation {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.office-pdf-navigation > div:first-child {
+    display: flex;
+    gap: 4px;
+}
+
+.office-pdf-thumbnails {
+    display: grid;
+    gap: 6px;
+}
+
+.office-pdf-thumbnails button {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+}
+
+.office-pdf-thumbnails canvas {
+    max-width: 100%;
+    height: auto;
+    background: white;
+}
+
+/* PDF.js positions this selectable text over its canvas. */
+.office-pdf-text {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    line-height: 1;
+    text-size-adjust: none;
+    transform-origin: 0 0;
+    forced-color-adjust: none;
+    --scale-round-x: 1px;
+    --scale-round-y: 1px;
+}
+
+.office-pdf-text :is(span, br) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0 0;
+}
+
+.office-pdf-text[data-main-rotation="90"] {
+    transform: rotate(90deg) translateY(-100%);
+}
+
+.office-pdf-text[data-main-rotation="180"] {
+    transform: rotate(180deg) translate(-100%, -100%);
+}
+
+.office-pdf-text[data-main-rotation="270"] {
+    transform: rotate(270deg) translateX(-100%);
+}
+
+.office-pdf-text .markedContent {
+    display: contents;
+}
+
+.office-pdf-text ::selection {
+    background: #759ffe80;
+}
+
+.office-pdf-text ::highlight(office-find) {
+    color: transparent;
+    background: #ffbb37ac;
+}
+
+.office-pdf-navigation button[aria-pressed="true"] {
+    border-color: var(--office-accent);
+}
+
+.office-pdf-page p {
+    padding: 8px;
+    color: #242424;
+}
+
+#office-content-host {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+#office-floating-controls {
+    position: absolute;
+    z-index: 4;
+    inset: auto 0 0;
+    display: grid;
+    justify-items: center;
+    padding: 8px;
+    pointer-events: none;
+}
+
+/* Hidden until the document scrolls or the pointer nears the bottom edge; visibility keeps hidden bars from taking clicks. */
+.office-floating-bar {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 180ms ease, visibility 180ms ease;
+}
+
+#office-floating-controls.is-visible > .office-floating-bar,
+.office-floating-bar:focus-within {
+    opacity: 1;
+    visibility: visible;
+}
+
+.office-pdf-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 4px 6px;
+    border: 1px solid var(--office-line);
+    border-radius: 14px;
+    background: var(--office-surface);
+    box-shadow: 0 6px 20px #0005;
+    font-variant-numeric: tabular-nums;
+    pointer-events: auto;
+}
+
+.office-pdf-controls button {
+    min-width: 28px;
+    padding: 4px 6px;
+    border-color: transparent;
+}
+
+.office-pdf-controls button:disabled {
+    opacity: 0.45;
+}
+
+.office-pdf-controls input {
+    width: calc(var(--office-page-digits) * 1ch + 12px);
+    padding: 4px;
+    text-align: center;
+    box-sizing: content-box;
+}
+
+.office-pdf-controls input[aria-invalid="true"] {
+    border-color: #e6745a;
+}
+
+.office-pdf-page-total {
+    color: var(--office-muted);
+    white-space: nowrap;
+}
+
+.office-pdf-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding-inline-start: 4px;
+    border-inline-start: 1px solid var(--office-line);
+}
+
+.office-pdf-zoom button[aria-pressed] {
+    min-width: 42px;
+}
+
+.office-selection[data-side="above"]::after,
+.office-selection[data-side="below"]::after {
+    content: "";
+    position: absolute;
+    left: var(--office-selection-arrow);
+    width: 9px;
+    height: 9px;
+    background: inherit;
+    border: solid var(--office-line);
+    border-width: 0 1px 1px 0;
+    pointer-events: none;
+}
+
+.office-selection[data-side="above"]::after {
+    bottom: -6px;
+    transform: translateX(-50%) rotate(45deg);
+}
+
+.office-selection[data-side="below"]::after {
+    top: -6px;
+    transform: translateX(-50%) rotate(225deg);
+}
+
+.office-selection-icon {
+    display: inline-flex;
+    flex: none;
+    width: 16px;
+    height: 16px;
+}
+
+.office-selection-icon svg {
+    display: block;
+    width: 16px;
+    height: 16px;
+}
+
+/* Presentations: slide frames sit on the dark viewer background, each scaled from the slide's own size. */
+.office-presentation {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
+    padding: 24px 16px 96px;
+}
+
+.office-slide-frame {
+    position: relative;
+    flex: none;
+    height: auto;
+    aspect-ratio: var(--office-slide-ratio, 16 / 9);
+    overflow: hidden;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--office-text) 16%, transparent), 0 4px 16px #0004;
+}
+
+.office-slide-frame:focus-visible {
+    outline: 2px solid var(--office-accent);
+    outline-offset: 3px;
+}
+
+.office-slide-host {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: 0 0;
+}
+
+.office-slide-failed {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff3f3;
+}
+
+#office-layout:has(.office-slide-navigation) #office-navigation {
+    width: 190px;
+}
+
+@media (max-width: 479px) {
+    #office-layout:has(.office-slide-navigation) #office-navigation {
+        position: absolute;
+        inset: 0 auto 0 0;
+        z-index: 5;
+        width: min(190px, 80%);
+        box-shadow: 0 0 24px #0006;
+    }
+}
+
+.office-slide-tabs {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 8px;
+    padding: 3px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--office-text) 8%, transparent);
+}
+
+.office-slide-tabs button {
+    flex: 1;
+    border-color: transparent;
+    background: transparent;
+    padding: 4px 6px;
+}
+
+.office-slide-tabs button[aria-selected="true"] {
+    background: var(--office-bg);
+    box-shadow: 0 1px 2px #0003;
+}
+
+.office-slide-thumbnails {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+}
+
+.office-slide-thumbnail {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 4px;
+    border-color: transparent;
+    background: transparent;
+}
+
+.office-slide-thumb {
+    position: relative;
+    display: block;
+    width: 136px;
+    aspect-ratio: var(--office-slide-ratio, 16 / 9);
+    overflow: hidden;
+    border-radius: 3px;
+    background: #fff;
+}
+
+.office-slide-thumbnail[aria-current="true"] .office-slide-thumb {
+    box-shadow: 0 0 0 2px var(--office-accent);
+}
+
+.office-slide-thumbnail[aria-current="true"] .office-slide-number {
+    color: var(--office-accent);
+}
+
+.office-slide-number,
+.office-slide-outline-number {
+    color: var(--office-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.office-slide-outline {
+    display: grid;
+    gap: 2px;
+}
+
+.office-slide-outline-entry {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    border-color: transparent;
+    background: transparent;
+    text-align: start;
+}
+
+.office-slide-outline-entry[aria-current="true"] {
+    background: color-mix(in srgb, var(--office-text) 12%, transparent);
+}
+
+.office-slide-outline-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.office-slide-outline-number {
+    flex: none;
+}
+
+#office-recent button[aria-current="true"]::after {
+    content: "✓";
+    float: inline-end;
+    margin-inline-start: 6px;
+    color: var(--office-accent);
+}

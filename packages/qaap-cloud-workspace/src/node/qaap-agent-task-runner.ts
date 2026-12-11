@@ -2748,7 +2748,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * directory (visible at the same path inside a task sandbox), with native flags or a preamble per harness.
      * Placement failures run the turn without plugins, like delegation.
      */
-    async prepareAgentPluginsForTurn(task: Pick<QaapAgentTask, 'id' | 'cwd' | 'ownerLogin'>, agentId: string | undefined, quote: (value: string) => string): Promise<QaapAgentPluginTurn | undefined> {
+    async prepareAgentPluginsForTurn(task: Pick<QaapAgentTask, 'id' | 'cwd' | 'ownerLogin'>, agentId: string | undefined, quote: (value: string) => string, pluginIds?: readonly string[]): Promise<QaapAgentPluginTurn | undefined> {
         const ownerLogin = task.ownerLogin;
         // Flag off: nothing is placed, so a sandbox's delegation directory is not even created (zero change).
         if (!this.pluginInjection || !ownerLogin || !isQaapPluginsEnabled()) {
@@ -2763,7 +2763,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return undefined;
         }
         const detected = agentId ? this.detectedAgents.get(agentId) : undefined;
-        return this.pluginInjection.prepareTurn({ taskId: task.id, ownerLogin, harnessId: agentId, bin: detected?.bin, baseDir, owner, quote });
+        return this.pluginInjection.prepareTurn({ taskId: task.id, ownerLogin, harnessId: agentId, bin: detected?.bin, baseDir, owner, quote, pluginIds });
     }
 
     userMcpDetachedHintForTask(task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'delegationRole' | 'startedByPerson' | 'interactiveQuestions'>): string | undefined {

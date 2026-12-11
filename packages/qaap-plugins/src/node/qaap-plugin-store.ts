@@ -4,17 +4,17 @@
 // *****************************************************************************
 
 import { QaapSqliteConnection, QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { QaapPluginCatalogTab } from '../common/qaap-plugin-types';
+import { QaapPluginAppDTO, QaapPluginCatalogTab, QaapPluginDetailsDTO } from '../common/qaap-plugin-types';
 import { QaapPluginSource } from '../common/qaap-plugin-manifest';
 import { resolveQaapPluginDatabasePath } from './qaap-plugin-storage';
 
 /**
  * Where a marketplace lives. `ref` is what the owner asked for; `sha` is the commit its catalog was last read at.
  */
-export interface QaapPluginMarketplaceSource {
-    readonly repo: string;
-    readonly ref?: string;
-}
+/** Where a marketplace is read from: a GitHub repository (optionally at a ref) or a directory on the local backend's disk. */
+export type QaapPluginMarketplaceSource =
+    | { readonly repo: string; readonly ref?: string; readonly directory?: undefined }
+    | { readonly directory: string; readonly repo?: undefined; readonly ref?: undefined };
 
 /** One catalog entry as read from a marketplace, with its source resolved to a pinnable GitHub location or `unsupported`. */
 export interface QaapPluginCatalogRecord {
@@ -55,6 +55,9 @@ export interface QaapInstalledPluginManifest {
     readonly skillPaths?: string[];
     /** Command directories as the manifest declares them (relative to the plugin root); absent on rows stored before this. */
     readonly commandPaths?: string[];
+    /** Metadata captured before removing unsupported files. Older installations may not have it. */
+    readonly details?: QaapPluginDetailsDTO;
+    readonly apps?: ReadonlyArray<QaapPluginAppDTO & { readonly entry: string }>;
 }
 
 export interface QaapInstalledPluginRecord {

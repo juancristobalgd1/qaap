@@ -346,11 +346,12 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
             request.approvalPolicyId,
             request.toolApprovalRules,
             request.latencyMarks,
-            (request.messageContextPreamble || request.delegation || request.interactiveQuestions)
+            (request.messageContextPreamble || request.delegation || request.interactiveQuestions || request.pluginIds?.length)
                 ? {
                     ...(request.messageContextPreamble ? { contextPreamble: request.messageContextPreamble } : {}),
                     ...(request.delegation ? { noMentionRouting: true } : {}),
                     ...(request.interactiveQuestions ? { interactiveQuestions: true } : {}),
+                    ...(request.pluginIds?.length ? { pluginIds: request.pluginIds } : {}),
                 }
                 : undefined,
         );
@@ -388,6 +389,7 @@ export function enqueuePendingMessageExtracted(
         id: userMessage.id,
         content: userMessage.content,
         createdAt: userMessage.createdAt,
+        ...(userMessage.pluginIds?.length ? { pluginIds: userMessage.pluginIds } : {}),
         ...(turnAgentId ? { turnAgentId } : {}),
         ...(sealedTurnModel ? { turnAgentModel: sealedTurnModel } : {}),
         ...(clientMessageId ? { clientMessageId } : {}),
@@ -488,7 +490,7 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
             undefined,
             undefined,
             undefined,
-            msg.clientMessageId ? { clientMessageId: msg.clientMessageId } : undefined,
+            { clientMessageId: msg.clientMessageId, pluginIds: msg.pluginIds },
         );
     } else {
         // Multiple messages: batch into a single turn to save tokens.
@@ -509,6 +511,7 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
             {
                 clientMessageId: first.clientMessageId,
                 batchedFromMessageIds: batchedIds,
+                pluginIds: [...new Set(batch.flatMap(message => message.pluginIds ?? []))],
             },
         );
     }
@@ -613,7 +616,7 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
     const mergedContent = batch.length === 1
         ? batch[0].content
         : batch.map((message: QaapPendingUserMessage) => message.content).join('\n\n---\n\n');
-    if (!ctx.taskRunner.injectStdioUserMessage(taskId, mergedContent)) {
+    if (batch.some(message => message.pluginIds?.length) || !ctx.taskRunner.injectStdioUserMessage(taskId, mergedContent)) {
         return;
     }
     const existingTimer = ctx.drainTimers?.get(conversationId);
@@ -690,7 +693,7 @@ export function dispatchQueuedMessageExtracted(ctx: QaapAgentConversationStoreCo
         undefined,
         undefined,
         // Only the user dispatches a queued message explicitly, so they are there to answer questions.
-        { interactiveQuestions: true, ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}) },
+        { interactiveQuestions: true, pluginIds: pending.pluginIds, ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}) },
         deliveryMode,
     );
 }
@@ -743,6 +746,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                 content,
                 createdAt: Date.now(),
                 ...(internal.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
+                ...(internal.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
             },
             turnAgentId,
             sealedTurnModel,
@@ -788,6 +792,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                             content,
                             createdAt: Date.now(),
                             ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
+                    ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                         },
                         ctx.resolveTurnAgent(conv!, content, agentOverride),
                         ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride), agentModelOverride, conv!.ownerLogin),
@@ -805,6 +810,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                             content,
                             createdAt: Date.now(),
                             ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
+                    ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                         },
                         ctx.resolveTurnAgent(conv, content, agentOverride),
                         ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride), agentModelOverride, conv.ownerLogin),
@@ -825,6 +831,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                         content,
                         createdAt: Date.now(),
                         ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
+                    ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                     },
                     turnAgentId,
                     sealedTurnModel,
@@ -871,6 +878,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         createdAt: Date.now(),
         ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
         ...(internal?.contextPreamble ? { contextPreamble: internal.contextPreamble } : {}),
+        ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
         turnAgentId,
         ...(sealedTurnModel ? { turnAgentModel: sealedTurnModel } : {}),
         ...(internal?.autoContinueRootMessageId
@@ -1102,6 +1110,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
         {
             retryAttempt: nextRetryAttempt(failedMessage),
             ...(failedMessage.contextPreamble ? { contextPreamble: failedMessage.contextPreamble } : {}),
+            ...(failedMessage.pluginIds?.length ? { pluginIds: failedMessage.pluginIds } : {}),
         },
     );
 }

@@ -344,10 +344,78 @@ body.qaap-mod-work-hub-aux-panel-maximized .qaap-work-hub-aux-panel-resize-handl
   font-weight: 600;
 }
 
+/* Title left, "Plugins ›" link right on one row; the plugins pane has "‹ Views" left and "See all" right. */
+.qaap-work-hub-aux-panel-launcher-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 8px 12px;
+}
+
+.qaap-work-hub-aux-panel-launcher-head > .qaap-work-hub-aux-panel-launcher-title {
+  margin: 0;
+  min-width: 0;
+  line-height: 24px;
+}
+
 .qaap-work-hub-aux-panel-launcher-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* Text links: "Plugins ›" in the views pane, "‹ Views" and "See all" in the plugins pane (as in the mobile view menu). */
+.qaap-work-hub-aux-panel-launcher-link {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--theia-textLink-foreground, #3794ff);
+  font: inherit;
+  font-size: var(--q-text-small, 12px);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.qaap-work-hub-aux-panel-launcher-link:hover {
+  text-decoration: underline;
+}
+
+.qaap-work-hub-aux-panel-launcher-link:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+/* The views and plugins panes sit side by side on a track two panes wide; "Plugins ›" slides it by one pane. */
+.qaap-work-hub-aux-panel-launcher-slider {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.qaap-work-hub-aux-panel-launcher-track {
+  display: flex;
+  width: 200%;
+  transition: transform 200ms ease;
+}
+
+.qaap-work-hub-aux-panel-launcher-track.qaap-work-hub-aux-panel-launcher-track-plugins {
+  transform: translateX(-50%);
+}
+
+.qaap-work-hub-aux-panel-launcher-pane {
+  flex: 0 0 50%;
+  box-sizing: border-box;
+  width: 50%;
+  min-width: 0;
+}
+
+.qaap-work-hub-aux-panel-launcher-views {
+  display: flex;
+  flex-direction: column;
 }
 
 .qaap-work-hub-aux-panel-launcher-item {
@@ -682,7 +750,12 @@ body:not(.theia-mobile-mod-desktop-ide) > .qaap-work-hub-aux-panel:not([hidden])
 
   .qaap-work-hub-aux-panel-tab,
   .qaap-work-hub-aux-panel-launcher-item,
+  .qaap-work-hub-aux-panel-plugin-row,
   .qaap-work-hub-aux-panel-action {
+    transition: none;
+  }
+
+  .qaap-work-hub-aux-panel-launcher-track {
     transition: none;
   }
 }

@@ -33,6 +33,7 @@
     "@theia/qaap-element-inspector": "1.73.0",
     "@theia/qaap-mobile-shell": "1.73.0",
     "@theia/qaap-persistence": "1.73.0",
+    "@theia/qaap-plugins": "1.73.0",
     "@theia/qaap-product-theme": "1.73.0",
     "@theia/qaap-remote": "1.73.0",
     "@theia/qaap-shared-core": "1.73.0",

@@ -60,6 +60,7 @@ export async function startPeerRunOrQueueExtracted(ctx: MobileProjectsTranscript
                 approvalPolicyId: entry.approvalPolicyId,
                 agentModel: ctx.host.transcriptComposerAgentModel,
                 variables: entry.variables,
+                pluginIds: entry.plugins?.map(plugin => plugin.id),
                 imagePreviews: entry.imagePreviews,
             });
             if (!submitted) {
@@ -93,6 +94,7 @@ export async function startPeerRunOrQueueExtracted(ctx: MobileProjectsTranscript
             approvalPolicyId: entry.approvalPolicyId,
             agentModel: ctx.host.transcriptComposerAgentModel,
             variables: entry.variables,
+            pluginIds: entry.plugins?.map(plugin => plugin.id),
             imagePreviews: entry.imagePreviews,
             deliveryMode,
             clientMessageId: entry.clientMessageId,
@@ -167,6 +169,7 @@ export async function mirrorFollowUpToServerQueueExtracted(
             approvalPolicyId: entry.approvalPolicyId,
             agentModel: ctx.host.transcriptComposerAgentModel,
             variables: entry.variables,
+            pluginIds: entry.plugins?.map(plugin => plugin.id),
             imagePreviews: entry.imagePreviews,
             deliveryMode: 'queue',
             clientMessageId: entry.clientMessageId,
@@ -217,6 +220,7 @@ export async function submitQueuedFollowUpEntryExtracted(ctx: MobileProjectsTran
             approvalPolicyId: entry.approvalPolicyId,
             agentModel: ctx.host.transcriptComposerAgentModel,
             variables: entry.variables,
+            pluginIds: entry.plugins?.map(plugin => plugin.id),
             imagePreviews: entry.imagePreviews,
             ...(options.parallel ? { parallel: true } : {}),
             ...(options.deliveryMode ? { deliveryMode: options.deliveryMode } : {}),

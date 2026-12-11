@@ -743,7 +743,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 const detachedHintNote = formatQaapUserMcpDetachedHintNote(ctx.userMcpDetachedHintForTask?.(task));
                 // The owner's enabled plugins (flag on): read-only copies, native flags or a preamble per harness. Staged before the
                 // command is built so the preamble rides in the prompt; the native flags are appended to the command below.
-                const pluginTurn = await ctx.prepareAgentPluginsForTurn?.(task, ctx.normalizeAgentId(request.agent), quoteShellArg);
+                const pluginTurn = await ctx.prepareAgentPluginsForTurn?.(task, ctx.normalizeAgentId(request.agent), quoteShellArg, request.pluginIds);
                 const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote, pluginTurn?.preamble].filter(Boolean).join('\n\n');
                 const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
                     prompt,

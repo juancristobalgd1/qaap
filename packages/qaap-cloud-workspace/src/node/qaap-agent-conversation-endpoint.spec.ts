@@ -390,6 +390,52 @@ describe('QaapAgentConversationEndpoint message correlation', () => {
         expect(internal).to.deep.equal({ interactiveQuestions: true, clientMessageId: 'pending-user-123' });
     });
 
+    describe('plugin ids on a message', () => {
+        const sendWith = async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+            let internal: Record<string, unknown> = {};
+            const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
+            Object.assign(endpoint, {
+                store: {
+                    taskRunner: { defaultAgentFresh: async () => 'opencode', defaultAgent: () => 'opencode' },
+                    get: () => undefined,
+                    getActiveTaskIdsForConversation: () => [],
+                    postUserMessage: (...args: unknown[]) => {
+                        internal = args[9] as Record<string, unknown>;
+                        return { id: 'conv-1', messages: [] };
+                    },
+                },
+                auth: fakeAuth(),
+            });
+            const response = fakeRes();
+            await (endpoint as unknown as { handlePostMessage(req: unknown, res: unknown): Promise<void> }).handlePostMessage({
+                params: { id: 'conv-1' },
+                body: { content: 'hola', ...body },
+            }, response);
+            expect(response.statusCode).to.equal(202);
+            return internal;
+        };
+
+        it('omits the pluginIds property when the request has none', async () => {
+            const internal = await sendWith({});
+            expect('pluginIds' in internal).to.equal(false);
+        });
+
+        it('omits the pluginIds property when every entry is junk', async () => {
+            const internal = await sendWith({ pluginIds: [42, '', 'no-marketplace', 'a@b@c', '../evil@market'] });
+            expect('pluginIds' in internal).to.equal(false);
+        });
+
+        it('forwards a valid list, trimmed and deduplicated', async () => {
+            const internal = await sendWith({ pluginIds: ['demo@market', '  other-plugin@market  ', 'demo@market'] });
+            expect(internal.pluginIds).to.deep.equal(['demo@market', 'other-plugin@market']);
+        });
+
+        it('drops junk entries and keeps the valid ones', async () => {
+            const internal = await sendWith({ pluginIds: [null, 'demo@market', 'Bad_Upper@market', 7, 'other@market'] });
+            expect(internal.pluginIds).to.deep.equal(['demo@market', 'other@market']);
+        });
+    });
+
     it('warms the billing account of the authenticated sender, falling back to the conversation owner', async () => {
         const warmed: string[] = [];
         const post = async (ctx: FakeAuthContext): Promise<FakeRes> => {

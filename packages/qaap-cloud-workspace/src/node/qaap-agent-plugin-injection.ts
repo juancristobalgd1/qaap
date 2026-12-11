@@ -37,6 +37,7 @@ export interface QaapStagedPluginCommand {
 
 /** One enabled plugin, staged read-only for one turn: `dir` holds `.claude-plugin/plugin.json`, `skills/`, `commands/` only. */
 export interface QaapStagedPlugin {
+    readonly id: string;
     readonly name: string;
     readonly dir: string;
     readonly skillsDir?: string;
@@ -57,6 +58,7 @@ export interface QaapAgentPluginTurn {
 export interface QaapAgentPluginTurnInput {
     readonly taskId: string;
     readonly ownerLogin: string;
+    readonly pluginIds?: readonly string[];
     /** The harness the turn runs (its agent id, or a harness key that resolves to one); native flags need a detected binary. */
     readonly harnessId?: string;
     /** The detected binary of the harness. Undefined for a custom command: those always get the preamble. */
@@ -197,7 +199,9 @@ export class QaapAgentPluginInjection {
 
     async prepareTurn(input: QaapAgentPluginTurnInput): Promise<QaapAgentPluginTurn | undefined> {
         releaseQaapAgentPluginStages(input.taskId);
-        const plugins = this.reader?.listEnabled(input.ownerLogin) ?? [];
+        const enabled = this.reader?.listEnabled(input.ownerLogin) ?? [];
+        const selected = new Set(input.pluginIds);
+        const plugins = selected.size ? [...enabled.filter(plugin => selected.has(plugin.id)), ...enabled.filter(plugin => !selected.has(plugin.id))] : enabled;
         if (plugins.length === 0) {
             return undefined;
         }
@@ -212,7 +216,13 @@ export class QaapAgentPluginInjection {
         const native = await this.nativeFlags(input, staged);
         const skills = native.skills ? [] : staged.flatMap(plugin => plugin.skills.map(skill => ({ plugin: plugin.name, skill })));
         const commands = native.commands ? [] : staged.flatMap(plugin => plugin.commands.map(command => ({ plugin: plugin.name, command })));
-        const preamble = QaapAgentPluginPreamble.build(skills, commands);
+        const selection = staged.filter(plugin => selected.has(plugin.id)).map(plugin => {
+            const names = plugin.skills.slice(0, 20).map(skill => skill.name).join(', ');
+            return names
+                ? `The user selected the plugin ${plugin.name}. Prefer its skills: ${names}. Read each SKILL.md before using it.`
+                : `The user selected the plugin ${plugin.name}. Prefer its commands when relevant.`;
+        });
+        const preamble = [...selection, QaapAgentPluginPreamble.build(skills, commands)].filter(Boolean).join('\n') || undefined;
         if (!native.argv && !preamble) {
             return undefined;
         }
@@ -242,6 +252,7 @@ export class QaapAgentPluginInjection {
             const commands = stageCommands(plugin.commands, path.join(dir, 'commands'));
             fs.chmodSync(dir, 0o555);
             staged.push({
+                id: plugin.id,
                 name: plugin.name,
                 dir,
                 ...(skills.skillsDir ? { skillsDir: skills.skillsDir } : {}),

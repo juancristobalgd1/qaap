@@ -438,6 +438,7 @@ export interface QaapAgentGoalLoopStateDTO {
 }
 
 export interface QaapStartGoalLoopBody {
+    readonly pluginIds?: readonly string[];
     readonly goal: string;
     readonly budget?: Partial<QaapAgentGoalLoopBudgetDTO>;
     /** First prompt of the loop; the backend posts it (defaults to {@link goal}). */
@@ -456,6 +457,7 @@ export function isGoalLoopPhaseActive(phase: QaapAgentGoalLoopPhaseDTO | undefin
 
 /** A user message waiting in the queue (delivery mode 'queue'), not yet in the transcript. */
 export interface QaapPendingUserMessageDTO {
+    readonly pluginIds?: readonly string[];
     readonly id: string;
     readonly content: string;
     readonly createdAt: number;
@@ -753,6 +755,7 @@ export interface QaapAgentConversationGroupDTO {
 export type QaapAgentConversationIsolation = 'auto' | 'worktree' | 'none';
 
 export interface QaapCreateConversationBody {
+    readonly pluginIds?: readonly string[];
     readonly cwd: string;
     /** `'side-chat'` marks a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
     readonly origin?: 'side-chat';
@@ -1181,6 +1184,7 @@ function waitForCreateRetryDelay(delayMs: number, signal: AbortSignal | undefine
 }
 
 export interface QaapPostConversationMessageOptions {
+    readonly pluginIds?: readonly string[];
     readonly agent?: string;
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     readonly autoApprove?: boolean;
@@ -1220,6 +1224,7 @@ export async function postConversationMessage(
             agentModel,
             qaiqModel: agentModel,
             clientMessageId: options.clientMessageId,
+            pluginIds: options.pluginIds,
             ...(options.queueOnly ? { queueOnly: true } : {}),
             interactionModeId: options.interactionModeId,
             ...(options.effort ? { effort: options.effort } : {}),

@@ -8,6 +8,7 @@ import type { QaapWorkHubSideChatTranscriptRenderer } from './qaap-work-hub-aux-
 import type { MobileProjectsTranscriptMessagesHost } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-ui';
 import type { WorkHubTranscriptBridge } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { hash } from '@theia/core/lib/common/hash';
 import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import {
     conversationToSummary,
@@ -32,15 +33,19 @@ import type { MobileProjectsProjectDetailUi } from './mobile-projects-project-de
 import type { MobileProjectsTranscriptHeaderUi } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-header-ui';
 import type { MobileProjectsTranscriptSurfacesUi } from './mobile-projects-transcript-surfaces-ui';
 import { activateExecutionSurfaceTabExtracted, appendExecutionSurfaceTabStripToTitleRowExtracted, centerExecutionSurfaceActiveControlExtracted, closeExecutionSurfaceSidebarExtracted, directChildWithClassExtracted, dismissExecutionSurfaceSidebarExtracted, mountExecutionSurfaceTabContentExtracted, mountTranscriptExecutionHeaderExtracted, navigateExecutionSurfaceBackExtracted, openExecutionSurfaceSidebarExtracted, openExecutionSurfaceSidebarWhenReadyExtracted, cancelExecutionSurfaceSidebarOpenRetryExtracted, type ExecutionSurfaceSidebarOpenRetry, rebuildExecutionSurfaceTabStripsExtracted, refreshExecutionSurfaceTabStripStateExtracted, replaceExecutionSurfaceTabStripExtracted, resolveExecutionSurfaceProjectExtracted, resolveExecutionSurfaceTabStripHostExtracted, restoreActiveExecutionSurfaceExtracted, scheduleExecutionSurfaceFrameExtracted, showOnlyExecutionSurfaceTabExtracted, syncConnectedTranscriptSurfaceHostsExtracted, syncExecutionSurfaceChromeExtracted, syncExecutionSurfaceChromeInHostExtracted, syncHeaderExecutionTabStripExtracted, syncProjectDetailTabStripExtracted, syncSurfaceHostsFromContainerExtracted } from './mobile-projects-execution-surface-tabs-ui-render';
-import { applyExecutionSurfaceIconSelectDisplayExtracted, buildExecutionViewTabStripExtracted, buildTranscriptTabStripExtracted, createExecutionSurfaceIconSelectExtracted, createTerminalAgentTuiSelectExtracted, executionSurfaceTabSpecsExtracted, executionTabOverflowMenuMinTopExtracted, openExecutionTabOverflowMenuExtracted, resolveExecutionTabOverflowMenuPortalExtracted, resolveTerminalAgentTuiActiveAgentIdExtracted, syncTerminalAgentTuiTriggerExtracted, syncTerminalAgentTuiTriggersInStripExtracted } from './mobile-projects-execution-surface-tabs-ui-streaming';
+import { applyExecutionSurfaceIconSelectDisplayExtracted, buildExecutionViewTabStripExtracted, buildTranscriptTabStripExtracted, createExecutionSurfaceIconSelectExtracted, createTerminalAgentTuiSelectExtracted, executionSurfaceTabSpecsExtracted, executionTabOverflowMenuMinTopExtracted, openExecutionTabOverflowMenuExtracted, resolveExecutionTabOverflowMenuPortalExtracted, resolveTerminalAgentTuiActiveAgentIdExtracted, syncMobileAuxSheetTriggerExtracted, syncTerminalAgentTuiTriggerExtracted, syncTerminalAgentTuiTriggersInStripExtracted } from './mobile-projects-execution-surface-tabs-ui-streaming';
 import { closeExecutionTabOverflowMenuExtracted, mountTranscriptSurfaceTabExtracted, positionExecutionTabOverflowMenuExtracted } from './mobile-projects-execution-surface-tabs-ui-timeline';
 import { recordUserPreviewSurfaceChoiceExtracted } from './mobile-projects-execution-surface-tabs-ui-streaming';
 import { isQaapWorkHubAuxPanelLayout, QaapWorkHubAuxPanel } from './qaap-work-hub-aux-panel';
+import type { QaapOfficeContextRequest } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
+import { QaapWorkHubPluginsBridge } from './qaap-work-hub-plugins-bridge';
+import type { QaapWorkHubAuxPluginsHost } from './qaap-work-hub-aux-plugin-view';
 import { MobileWorkHubAuxSheet, type MobileWorkHubAuxSheetTab } from './mobile-work-hub-aux-sheet';
 import { openAgentLoginDialogInBackground } from './qaap-agent-login-background';
 import { fetchAgentModelsForAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import type { QaapLiveFeedFrame } from '@theia/qaap-shared-core/lib/common/qaap-live-feed-cursor';
 import type { QaapWorkHubAuxSideChatHost, QaapWorkHubSideChatComposerSelection, QaapWorkHubSideChatModelOption, QaapWorkHubSideChatParent } from './qaap-work-hub-aux-side-chat-view';
+import { getQaapPluginsMarketplaceEntry, isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 import type { QaapWorkHubAuxPanelSurfaceKind } from './qaap-work-hub-aux-panel-model';
 import { resolveQaapWorkHubPullRequestTarget, type QaapWorkHubPullRequestRef, type QaapWorkHubPullRequestTarget } from './qaap-work-hub-aux-pull-request-model';
 
@@ -54,6 +59,8 @@ type TranscriptTab = ExecutionSurfaceTabId;
 const workHubAuxPanelUis = new Set<MobileProjectsExecutionSurfaceTabsUi>();
 let workHubAuxPanel: QaapWorkHubAuxPanel | undefined;
 let workHubAuxPanelOwner: MobileProjectsExecutionSurfaceTabsUi | undefined;
+/** The right panel's plugin host: the installed plugins, their switch, the composer and the marketplace page. */
+const workHubAuxPluginsBridge = new QaapWorkHubPluginsBridge();
 /** The narrow-viewport twin of the right panel: one bottom sheet per page, shared like the panel. */
 let mobileAuxSheet: MobileWorkHubAuxSheet | undefined;
 
@@ -150,6 +157,8 @@ export interface MobileProjectsExecutionSurfaceTabsHost {
     transcriptStickyComposerUi: import('@theia/qaap-composer/lib/browser/mobile-projects-transcript-sticky-composer-ui').MobileProjectsTranscriptStickyComposerUi;
     stickyComposerSheetsUi?: import('@theia/qaap-composer/lib/browser/mobile-projects-sticky-composer-sheets-ui').MobileProjectsStickyComposerSheetsUi;
     root: HTMLElement;
+    attachExternalComposerContext?(args: { chipTitle: string; contextBody: string; dedupeKey: string }): boolean;
+    sendExternalComposerContext?(args: { chipTitle: string; contextBody: string; dedupeKey: string; prompt?: string }): Promise<boolean>;
     scroll: HTMLElement;
     executionTabOverflowMenu: HTMLElement | undefined;
     executionTabOverflowAnchor: HTMLButtonElement | undefined;
@@ -462,6 +471,10 @@ export class MobileProjectsExecutionSurfaceTabsUi {
                 openExternal: url => resolveWorkHubAuxPanelOwner()?.openWorkHubAuxPanelExternal(url),
                 resolvePullRequestWatchAction: pr => resolveWorkHubAuxPanelOwner()?.resolveWorkHubAuxPanelPullRequestWatchAction(pr),
                 sideChat: workHubAuxSideChatHost,
+                pluginsEnabled: () => isQaapPluginsMarketplaceEnabled(),
+                openPlugins: () => getQaapPluginsMarketplaceEntry()?.open('browse'),
+                plugins: workHubAuxPluginsBridge,
+                useOfficeSelection: request => resolveWorkHubAuxPanelOwner()?.useOfficeSelection(request) ?? false,
             });
         }
         return workHubAuxPanel;
@@ -488,6 +501,18 @@ export class MobileProjectsExecutionSurfaceTabsUi {
             workHubAuxPanelOwner = this;
         }
         return panel;
+    }
+
+    protected useOfficeSelection(request: QaapOfficeContextRequest): boolean | Promise<boolean> {
+        const { file, selection, text, excerpt, question } = request;
+        const context = {
+            chipTitle: `${file} · ${selection}`,
+            contextBody: `${file} · ${selection}\n${text}`,
+            dedupeKey: `office:${JSON.stringify(excerpt ? [file, selection, hash(text)] : [file, selection])}`,
+        };
+        return question
+            ? this.host.sendExternalComposerContext?.({ ...context, prompt: question.trim() }) ?? false
+            : this.host.attachExternalComposerContext?.(context) ?? false;
     }
 
     /** `true` when this UI's Work Hub root is laid out (not a hidden twin). */
@@ -581,10 +606,30 @@ export class MobileProjectsExecutionSurfaceTabsUi {
                     resolvePullRequestProjectName: () => resolveWorkHubAuxPanelOwner()?.resolveWorkHubAuxPanelPullRequestProject()?.name,
                     openExternal: url => resolveWorkHubAuxPanelOwner()?.openWorkHubAuxPanelExternal(url),
                     sideChat: workHubAuxSideChatHost,
+                    plugins: workHubAuxPluginsBridge,
+                    useOfficeSelection: request => resolveWorkHubAuxPanelOwner()?.useOfficeSelection(request) ?? false,
                 },
+            });
+            mobileAuxSheet.onDidChangeState(() => {
+                for (const ui of workHubAuxPanelUis) {
+                    ui.syncMobileAuxSheetTriggers();
+                }
             });
         }
         return mobileAuxSheet;
+    }
+
+    /** The plugin apps and the plugin host the mobile sheet's plugin tabs run on. */
+    resolveMobileAuxPluginsHost(): QaapWorkHubAuxPluginsHost {
+        return workHubAuxPluginsBridge;
+    }
+
+    /** Shows the sheet's open plugin app as the current view on this UI's view switcher, or restores the switcher's own view. */
+    syncMobileAuxSheetTriggers(): void {
+        const plugin = mobileAuxSheet?.activePlugin;
+        for (const trigger of Array.from(this.host.root.querySelectorAll<HTMLButtonElement>('.theia-mobile-transcript-tab-icon-select[data-tab]'))) {
+            syncMobileAuxSheetTriggerExtracted(this, trigger, plugin);
+        }
     }
 
     /**

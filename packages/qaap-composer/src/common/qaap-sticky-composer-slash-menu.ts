@@ -8,7 +8,7 @@ import { bindStickyComposerControlClick } from './qaap-sticky-composer-control-c
 
 export const SLASH_MENU_SECTION_VISIBLE_LIMIT = 3;
 
-export type StickyComposerSlashActionId = 'fork' | 'new' | 'add-plugin' | 'remove-plugin';
+export type StickyComposerSlashActionId = 'fork' | 'new' | 'add-plugin' | 'remove-plugin' | 'open-plugins';
 
 export type StickyComposerSlashEntryKind = 'skill' | 'action' | 'tool';
 
@@ -31,6 +31,11 @@ export function buildStickyComposerSlashSections(input: {
     readonly skills: readonly { readonly name: string; readonly description?: string }[];
     readonly canFork?: boolean;
     readonly canManagePlugins?: boolean;
+    /**
+     * `true` while the plugin marketplace is available: the static "add-plugin" catalog gives way to one "plugins"
+     * entry that opens the marketplace dialog. "remove-plugin" (MCP servers) stays.
+     */
+    readonly pluginsMarketplace?: boolean;
 }): StickyComposerSlashSection[] {
     const sections: StickyComposerSlashSection[] = [];
 
@@ -74,23 +79,30 @@ export function buildStickyComposerSlashSections(input: {
     }
 
     if (input.canManagePlugins !== false) {
+        const toolEntries: StickyComposerSlashEntry[] = input.pluginsMarketplace
+            ? [{
+                id: 'tool:open-plugins',
+                kind: 'tool',
+                label: 'plugins',
+                actionId: 'open-plugins',
+                description: nls.localize('qaap/mobileProjects/slashActionPluginsDescription', 'Browse and manage plugins'),
+            }]
+            : [{
+                id: 'tool:add-plugin',
+                kind: 'tool',
+                label: 'add-plugin',
+                actionId: 'add-plugin',
+            }];
+        toolEntries.push({
+            id: 'tool:remove-plugin',
+            kind: 'tool',
+            label: 'remove-plugin',
+            actionId: 'remove-plugin',
+        });
         sections.push({
             id: 'tools',
             title: nls.localize('qaap/mobileProjects/slashMenuTools', 'Tools'),
-            entries: [
-                {
-                    id: 'tool:add-plugin',
-                    kind: 'tool',
-                    label: 'add-plugin',
-                    actionId: 'add-plugin',
-                },
-                {
-                    id: 'tool:remove-plugin',
-                    kind: 'tool',
-                    label: 'remove-plugin',
-                    actionId: 'remove-plugin',
-                },
-            ],
+            entries: toolEntries,
         });
     }
 
@@ -129,6 +141,9 @@ function slashEntryIconClass(entry: StickyComposerSlashEntry): string {
     }
     if (entry.actionId === 'add-plugin') {
         return 'codicon codicon-plug';
+    }
+    if (entry.actionId === 'open-plugins') {
+        return 'codicon codicon-extensions';
     }
     if (entry.actionId === 'remove-plugin') {
         return 'codicon codicon-trash';

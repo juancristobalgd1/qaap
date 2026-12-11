@@ -160,6 +160,7 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
                 void ctx.openSessionsSidebarPullRequests();
             },
             onAutomations: ctx.host.openAutomationsPage ? () => ctx.host.openAutomationsPage?.() : undefined,
+            onPlugins: ctx.host.openPluginsPage ? () => ctx.host.openPluginsPage?.() : undefined,
             onIssues: ctx.host.openIssuesPage ? () => ctx.host.openIssuesPage?.() : undefined,
             onIssuesBack: () => { ctx.host.closeIssuesPage?.(); },
             onPullRequestsBack: () => { ctx.closePullRequestDetail?.(); },

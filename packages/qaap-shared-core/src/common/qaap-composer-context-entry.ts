@@ -16,6 +16,7 @@ export interface StickyComposerContextEntry {
     localPreviewSrc?: string;
     pending?: boolean;
     displayName?: string;
+    plugin?: { readonly id: string; readonly name: string; readonly iconUrl?: string };
 }
 
 export function buildPendingComposerContextArg(id: string): string {
@@ -28,6 +29,20 @@ export function isPendingComposerContextArg(arg: string | undefined): boolean {
 
 export function createComposerContextEntry(request: AIVariableResolutionRequest): StickyComposerContextEntry {
     return { id: generateUuid(), request };
+}
+
+export function attachComposerPlugin(entries: StickyComposerContextEntry[], plugin: NonNullable<StickyComposerContextEntry['plugin']>): void {
+    if (!entries.some(entry => entry.plugin?.id === plugin.id)) {
+        entries.push({
+            ...createComposerContextEntry({ variable: { id: 'qaap.plugin', name: 'plugin', description: '' }, arg: plugin.id }),
+            plugin,
+        });
+    }
+}
+
+export function composerPluginIds(entries: readonly StickyComposerContextEntry[]): string[] | undefined {
+    const ids = [...new Set(entries.flatMap(entry => entry.plugin ? [entry.plugin.id] : []))];
+    return ids.length ? ids : undefined;
 }
 
 export function revokeComposerContextPreview(entry: StickyComposerContextEntry | undefined): void {
@@ -47,7 +62,7 @@ export function composerContextRequests(
     entries: readonly StickyComposerContextEntry[],
 ): AIVariableResolutionRequest[] {
     return entries
-        .filter(entry => !entry.pending && !isPendingComposerContextArg(entry.request.arg))
+        .filter(entry => !entry.plugin && !entry.pending && !isPendingComposerContextArg(entry.request.arg))
         .map(entry => entry.request);
 }
 

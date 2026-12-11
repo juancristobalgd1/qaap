@@ -35,6 +35,37 @@ export function isValidQaapPluginName(name: unknown): name is string {
     return typeof name === 'string' && NAME_PATTERN.test(name);
 }
 
+/** Most distinct plugin ids one request may carry; extra valid ids are dropped. */
+export const QAAP_MAX_PLUGIN_IDS_PER_REQUEST = 8;
+
+/**
+ * Plugin ids from a request body: trimmed, deduplicated, and kept only when shaped `name@marketplace`
+ * with valid names. Junk entries are dropped. Returns `undefined` when none remain, so callers omit the field.
+ */
+export function readQaapPluginIds(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) {
+        return undefined;
+    }
+    const ids = new Set<string>();
+    for (const entry of value.slice(0, 32)) {
+        if (ids.size >= QAAP_MAX_PLUGIN_IDS_PER_REQUEST) {
+            break;
+        }
+        if (typeof entry !== 'string') {
+            continue;
+        }
+        const id = entry.trim();
+        if (!id || id.length > 129) {
+            continue;
+        }
+        const parts = id.split('@');
+        if (parts.length === 2 && parts.every(isValidQaapPluginName)) {
+            ids.add(id);
+        }
+    }
+    return ids.size ? [...ids] : undefined;
+}
+
 /**
  * A path from an untrusted manifest, normalized to POSIX form without `./` prefixes and trailing slashes.
  * `''` is the plugin root. Refused: non-strings, backslashes, NUL, absolute paths, drive letters, `~`,
@@ -115,6 +146,11 @@ export interface QaapParsedMarketplacePlugin {
 export type QaapPluginSource =
     | { readonly kind: 'relative'; readonly path: string }
     | { readonly kind: 'github'; readonly repo: string; readonly ref?: string; readonly sha?: string; readonly path: string }
+    /**
+     * A directory on the local backend's disk. `root` is the marketplace directory (holding `.claude-plugin/`) and
+     * `path` the absolute plugin directory, which must stay inside `root`. Never produced on a hosted backend.
+     */
+    | { readonly kind: 'local'; readonly root: string; readonly path: string }
     | { readonly kind: 'unsupported'; readonly type: string };
 
 export interface QaapGithubRepositoryReference {

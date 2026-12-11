@@ -36,6 +36,7 @@ import { confirmPaidModelSend, resolveSendAgentModel, sendModelBelongsToAgent, w
 import { readStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import {
     composerContextRequests,
+    composerPluginIds,
     disposeComposerContextEntries,
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -62,6 +63,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         pinnedChatAgentId: options.resolvedPinnedId,
     }) ?? options.resolvedPinnedId;
     const requests = composerContextRequests(contextSnapshot);
+    const pluginIds = composerPluginIds(contextSnapshot);
     const variables = requests.length > 0 ? requests : undefined;
     let imagePreviews: QaapTranscriptUserImagePreview[] = [];
     try {
@@ -193,6 +195,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 summary.cwd,
             ),
             variables,
+            plugins: contextSnapshot.flatMap(item => item.plugin ? [item.plugin] : []),
             imagePreviews,
             deliveryMode,
         };
@@ -260,6 +263,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 selectedAgentId,
                 modeId,
                 variables,
+                pluginIds,
                 autoApprove,
                 isolation: !runInCloud && destination === 'worktree' ? 'worktree' : 'auto',
                 approvalPolicyId: reconcileAgentApprovalPolicyId(
@@ -305,6 +309,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 selectedAgentId: undefined,
                 modeId,
                 variables,
+                pluginIds,
                 autoApprove,
                 approvalPolicyId: reconcileAgentApprovalPolicyId(
                     ctx.host.transcriptComposerApprovalPolicyId,
@@ -322,6 +327,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 selectedAgentId,
                 modeId,
                 variables,
+                pluginIds,
                 autoApprove,
                 approvalPolicyId: reconcileAgentApprovalPolicyId(
                     ctx.host.transcriptComposerApprovalPolicyId,

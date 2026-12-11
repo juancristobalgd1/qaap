@@ -1,0 +1,134 @@
+/*
+ * Plugins in the Work Hub: the sidebar entry, the "Plugins" section of the views launcher, and the plugin tabs of the
+ * right panel. Colors come from the VS Code theme variables (--theia-*); spacing from the product tokens (--q-*).
+ */
+
+/* The sidebar entry follows the plugin API: hidden while it is off, and marked like Automations while its page shows. */
+.theia-mobile-work-hub-sessions-sidebar-nav-item[hidden] {
+    display: none;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-plugins.theia-mod-active {
+    background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+}
+
+.qaap-work-hub-aux-panel-plugins {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-4, 8px);
+}
+
+.qaap-work-hub-aux-panel-plugins-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+}
+
+.qaap-work-hub-aux-panel-plugins-empty {
+    margin: 0;
+    color: var(--theia-descriptionForeground, #9d9d9d);
+    font-size: var(--q-text-small, 12px);
+}
+
+.qaap-work-hub-aux-panel-plugins-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.qaap-work-hub-aux-panel-plugin-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    margin: 0;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease;
+}
+
+.qaap-work-hub-aux-panel-plugin-row:hover {
+    background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-work-hub-aux-panel-plugin-row:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.qaap-work-hub-aux-panel-plugin-text {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.qaap-work-hub-aux-panel-plugin-name,
+.qaap-work-hub-aux-panel-plugin-description {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.qaap-work-hub-aux-panel-plugin-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.qaap-work-hub-aux-panel-plugin-description {
+    color: var(--theia-descriptionForeground, #9d9d9d);
+    font-size: 12px;
+}
+
+.qaap-work-hub-aux-panel-plugin-row .qaap-plugins-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    font-size: 15px;
+}
+
+.qaap-plugins-icon.qaap-work-hub-aux-plugin-icon-small {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    font-size: 10px;
+}
+
+.qaap-work-hub-aux-plugin,
+.qaap-work-hub-aux-plugin-app {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.qaap-work-hub-aux-plugin[hidden],
+.qaap-work-hub-aux-plugin-app[hidden] {
+    display: none;
+}
+
+.qaap-work-hub-aux-plugin-app iframe {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    border: 0;
+}
+
+.qaap-work-hub-aux-plugin-message {
+    margin: var(--q-space-8, 16px);
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-work-hub-aux-plugin-app > .qaap-work-hub-aux-panel-launcher-open {
+    align-self: flex-start;
+    margin-inline-start: var(--q-space-8, 16px);
+}

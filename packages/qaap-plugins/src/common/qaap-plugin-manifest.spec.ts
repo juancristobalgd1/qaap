@@ -11,11 +11,29 @@ import {
     parseQaapMarketplace,
     parseQaapPluginManifest,
     parseQaapPluginSource,
+    readQaapPluginIds,
 } from './qaap-plugin-manifest';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 
 describe('qaap-plugin-manifest', () => {
+
+    describe('readQaapPluginIds', () => {
+        it('returns undefined when there is no array or no valid entry', () => {
+            expect(readQaapPluginIds(undefined)).to.equal(undefined);
+            expect(readQaapPluginIds('demo@market')).to.equal(undefined);
+            expect(readQaapPluginIds([42, '', '   ', 'no-marketplace', 'a@b@c', '../x@market'])).to.equal(undefined);
+        });
+
+        it('trims, deduplicates and keeps only name@marketplace shaped entries', () => {
+            expect(readQaapPluginIds([' demo@market ', 'demo@market', 'Bad@market', 'other@market'])).to.deep.equal(['demo@market', 'other@market']);
+        });
+
+        it('caps the list at eight distinct ids', () => {
+            const input = Array.from({ length: 12 }, (_, index) => `plugin-${index}@market`);
+            expect(readQaapPluginIds(input)).to.deep.equal(input.slice(0, 8));
+        });
+    });
 
     describe('normalizeQaapPluginRelativePath', () => {
         it('accepts plain names and ./ prefixed paths, and normalizes them', () => {

@@ -4,8 +4,18 @@
 // *****************************************************************************
 
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
+import { Emitter, Event } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
+import type { QaapOfficeContextRequest } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import { isWorkHubTheiaDialogOpen } from '../common/qaap-work-hub-dialog-utils';
+import {
+    createQaapWorkHubPluginIcon,
+    listQaapWorkHubPluginApps,
+    QAAP_WORK_HUB_NO_AUX_PLUGINS,
+    QaapWorkHubAuxPluginView,
+    type QaapWorkHubAuxPluginsHost,
+    type QaapWorkHubPluginApp,
+} from './qaap-work-hub-aux-plugin-view';
 import {
     createQaapWorkHubPinnedPullRequestTarget,
     type QaapWorkHubPullRequestRef,
@@ -15,8 +25,46 @@ import { QaapWorkHubAuxPullRequestView, type QaapWorkHubAuxPullRequestWatchActio
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QAAP_WORK_HUB_NO_SIDE_CHAT_HOST, QaapWorkHubAuxSideChatView, type QaapWorkHubAuxSideChatHost } from './qaap-work-hub-aux-side-chat-view';
 
-/** The views the mobile sheet offers: the same two the desktop right panel has. */
-export type MobileWorkHubAuxSheetTab = 'side-chat' | 'pull-request';
+/** A plugin app tab, keyed `plugin:<pluginId>/<appId>` like the desktop Work Hub's plugin tabs. */
+export type MobileWorkHubAuxPluginTab = `plugin:${string}`;
+
+/** The views the mobile sheet offers: the same two the desktop right panel has, plus one tab per plugin app. */
+export type MobileWorkHubAuxSheetTab = 'side-chat' | 'pull-request' | MobileWorkHubAuxPluginTab;
+
+const MOBILE_AUX_PLUGIN_TAB_PREFIX = 'plugin:';
+
+/** The sheet tab that shows the plugin app with `key` (`<pluginId>/<appId>`). */
+export function mobileAuxPluginTab(key: string): MobileWorkHubAuxPluginTab {
+    return `${MOBILE_AUX_PLUGIN_TAB_PREFIX}${key}`;
+}
+
+export function isMobileAuxPluginTab(tab: MobileWorkHubAuxSheetTab): tab is MobileWorkHubAuxPluginTab {
+    return tab.startsWith(MOBILE_AUX_PLUGIN_TAB_PREFIX);
+}
+
+/** The plugin app key of a plugin tab. */
+export function mobileAuxPluginKey(tab: MobileWorkHubAuxPluginTab): string {
+    return tab.slice(MOBILE_AUX_PLUGIN_TAB_PREFIX.length);
+}
+
+/**
+ * Opens a bundled plugin app from the marketplace: in the desktop right panel when it is laid out, otherwise as the
+ * mobile sheet's plugin tab (the same tab the views menu opens). `false` when neither can show the app.
+ */
+export async function openMarketplacePluginApp(
+    target: {
+        desktopPanel(): { openPluginApp(pluginId: string, appId: string): Promise<boolean> } | undefined;
+        openMobileSheet(tab: MobileWorkHubAuxSheetTab): boolean;
+    },
+    pluginId: string,
+    appId: string,
+): Promise<boolean> {
+    const panel = target.desktopPanel();
+    if (panel) {
+        return panel.openPluginApp(pluginId, appId);
+    }
+    return target.openMobileSheet(mobileAuxPluginTab(`${pluginId}/${appId}`));
+}
 
 /** What the sheet needs from the Work Hub: the same hooks the desktop panel gets. */
 export interface MobileWorkHubAuxSheetHost {
@@ -30,6 +78,10 @@ export interface MobileWorkHubAuxSheetHost {
     resolvePullRequestWatchAction?(pr: QaapGithubPullRequestSummary): QaapWorkHubAuxPullRequestWatchAction | undefined;
     /** The side chat's Work Hub hooks. */
     readonly sideChat?: QaapWorkHubAuxSideChatHost;
+    /** The installed plugin apps and the plugin host they run on. Without it the sheet has no plugin tabs. */
+    readonly plugins?: QaapWorkHubAuxPluginsHost;
+    /** Routes an office selection from a plugin app to the chat composer. */
+    readonly useOfficeSelection?: (request: QaapOfficeContextRequest) => boolean | Promise<boolean>;
 }
 
 export interface MobileWorkHubAuxSheetOptions {
@@ -65,6 +117,14 @@ export class MobileWorkHubAuxSheet implements Disposable {
     readonly node: HTMLElement;
     readonly pullRequestView: QaapWorkHubAuxPullRequestView;
     readonly sideChatView: QaapWorkHubAuxSideChatView;
+    /** The one plugin app mounted at a time: it is disposed when the drawer closes or switches to another view. */
+    readonly pluginView: QaapWorkHubAuxPluginView;
+    protected readonly onDidChangeStateEmitter = new Emitter<void>();
+    /** Fires when the drawer opens or closes, switches view, or mounts a plugin app. */
+    readonly onDidChangeState: Event<void> = this.onDidChangeStateEmitter.event;
+    protected activePluginApp: QaapWorkHubPluginApp | undefined;
+    /** Bumped whenever the plugin tab changes, so a slow plugin listing cannot mount over a newer choice. */
+    protected pluginRequest = 0;
 
     protected readonly backdrop: HTMLButtonElement;
     protected readonly sheet: HTMLElement;
@@ -110,8 +170,11 @@ export class MobileWorkHubAuxSheet implements Disposable {
                 this.close();
             },
         });
+        this.pluginView = new QaapWorkHubAuxPluginView(host.plugins ?? QAAP_WORK_HUB_NO_AUX_PLUGINS, host.useOfficeSelection);
         this.toDispose.push(this.pullRequestView);
         this.toDispose.push(this.sideChatView);
+        this.toDispose.push(this.pluginView);
+        this.toDispose.push(this.onDidChangeStateEmitter);
 
         const closeLabel = nls.localize('qaap/mobileProjects/closeExecutionSurface', 'Close view');
 
@@ -153,7 +216,7 @@ export class MobileWorkHubAuxSheet implements Disposable {
 
         const body = document.createElement('div');
         body.className = 'theia-mobile-execution-surface-sidebar-content theia-mobile-work-hub-aux-sheet-body';
-        body.append(this.sideChatView.element, this.pullRequestView.element);
+        body.append(this.sideChatView.element, this.pullRequestView.element, this.pluginView.element);
 
         this.sheet.append(header, body);
         this.node.append(this.backdrop, this.sheet);
@@ -165,6 +228,11 @@ export class MobileWorkHubAuxSheet implements Disposable {
 
     get activeTab(): MobileWorkHubAuxSheetTab {
         return this.active;
+    }
+
+    /** The plugin app the drawer shows, while a plugin tab is mounted. */
+    get activePlugin(): QaapWorkHubPluginApp | undefined {
+        return this.activePluginApp;
     }
 
     /**
@@ -208,6 +276,7 @@ export class MobileWorkHubAuxSheet implements Disposable {
             }
         }
         this.select(tab);
+        this.onDidChangeStateEmitter.fire();
         this.closeButton.focus({ preventScroll: true });
     }
 
@@ -222,6 +291,8 @@ export class MobileWorkHubAuxSheet implements Disposable {
         document.body.classList.remove('theia-mobile-mod-aux-sheet-open');
         this.sideChatView.hide();
         this.pullRequestView.stop();
+        this.releasePluginView();
+        this.onDidChangeStateEmitter.fire();
         this.backdrop.classList.remove('theia-mod-open');
         this.sheet.classList.remove('theia-mod-open');
         this.backdrop.classList.add('theia-mod-closing');
@@ -258,21 +329,77 @@ export class MobileWorkHubAuxSheet implements Disposable {
 
     protected select(tab: MobileWorkHubAuxSheetTab): void {
         this.active = tab;
-        const spec = MOBILE_WORK_HUB_AUX_SHEET_TABS.find(candidate => candidate.id === tab) ?? MOBILE_WORK_HUB_AUX_SHEET_TABS[0];
-        this.titleIcon.className = `theia-mobile-execution-surface-sidebar-icon codicon ${spec.icon}`;
-        this.title.textContent = spec.label();
         this.sheet.dataset.surface = tab;
         this.node.dataset.view = tab;
         const sideChat = tab === 'side-chat';
+        const pullRequest = tab === 'pull-request';
         this.sideChatView.element.hidden = !sideChat;
-        this.pullRequestView.element.hidden = sideChat;
+        this.pullRequestView.element.hidden = !pullRequest;
+        this.pluginView.element.hidden = true;
         if (sideChat) {
             this.pullRequestView.stop();
+            this.releasePluginView();
+            this.renderHeader(undefined, tab);
             this.sideChatView.show();
+        } else if (pullRequest) {
+            this.sideChatView.hide();
+            this.releasePluginView();
+            this.renderHeader(undefined, tab);
+            this.syncPullRequest();
         } else {
             this.sideChatView.hide();
-            this.syncPullRequest();
+            this.pullRequestView.stop();
+            this.showPluginView(mobileAuxPluginKey(tab));
         }
+    }
+
+    /** Sets the header to the view's icon and title, or to the plugin app's icon and name while it loads. */
+    protected renderHeader(app: QaapWorkHubPluginApp | undefined, tab: MobileWorkHubAuxSheetTab): void {
+        this.titleIcon.replaceChildren();
+        if (app) {
+            this.titleIcon.className = 'theia-mobile-execution-surface-sidebar-icon theia-mobile-work-hub-aux-sheet-plugin-icon';
+            this.titleIcon.append(createQaapWorkHubPluginIcon(app.plugin.iconUrl, true));
+            this.title.textContent = app.title;
+            return;
+        }
+        const spec = MOBILE_WORK_HUB_AUX_SHEET_TABS.find(candidate => candidate.id === tab);
+        this.titleIcon.className = `theia-mobile-execution-surface-sidebar-icon codicon ${spec?.icon ?? 'codicon-extensions'}`;
+        this.title.textContent = spec?.label() ?? nls.localize('qaap/workHubAuxPanel/pluginApp', 'Plugin app');
+    }
+
+    /**
+     * Mounts the plugin app `key` in the drawer. The listing is async, so a choice made meanwhile wins; an app
+     * that is no longer installed or enabled falls back to Side chat.
+     */
+    protected showPluginView(key: string): void {
+        const request = ++this.pluginRequest;
+        this.renderHeader(undefined, mobileAuxPluginTab(key));
+        void listQaapWorkHubPluginApps(this.options.host.plugins ?? QAAP_WORK_HUB_NO_AUX_PLUGINS).then(apps => {
+            if (request !== this.pluginRequest || !this.visible) {
+                return;
+            }
+            const app = apps.find(candidate => candidate.key === key);
+            if (!app) {
+                this.select('side-chat');
+                this.onDidChangeStateEmitter.fire();
+                return;
+            }
+            this.activePluginApp = app;
+            // At most one live plugin frame on mobile: every other app is disposed when this one mounts.
+            this.pluginView.reconcile(new Map([[key, app]]));
+            this.pluginView.element.hidden = false;
+            this.pluginView.show(app);
+            this.renderHeader(app, mobileAuxPluginTab(key));
+            this.onDidChangeStateEmitter.fire();
+        });
+    }
+
+    /** Disposes the mounted plugin app, so a closed or switched-away plugin keeps no frame in memory. */
+    protected releasePluginView(): void {
+        this.pluginRequest++;
+        this.activePluginApp = undefined;
+        this.pluginView.reconcile(new Map());
+        this.pluginView.element.hidden = true;
     }
 
     protected syncPullRequest(): void {

@@ -37,6 +37,8 @@ export type MobileProjectsExecutionSurfaceTabsUiContextMember =
     | 'mountExecutionSurfaceTabContent'
     | 'mountTranscriptSurfaceTab'
     | 'openMobileAuxSheet'
+    | 'resolveMobileAuxPluginsHost'
+    | 'syncMobileAuxSheetTriggers'
     | 'openExecutionSurfaceSidebar'
     | 'openExecutionTabOverflowMenu'
     | 'positionExecutionTabOverflowMenu'

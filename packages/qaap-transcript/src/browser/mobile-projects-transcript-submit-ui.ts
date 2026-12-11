@@ -85,6 +85,7 @@ export interface MobileProjectsTranscriptSubmitHost {
             autoApprove?: boolean;
             approvalPolicyId?: string;
             variables?: AIVariableResolutionRequest[];
+            pluginIds?: readonly string[];
             agentModel?: QaapCreateAgentTaskQaiqModel;
             latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks'];
             /** Create without a message, then start an "Until done" goal loop with the draft. */
@@ -253,6 +254,7 @@ export class MobileProjectsTranscriptSubmitUi {
             capabilityOverrides?: Record<string, boolean>;
             genericCapabilitySelections?: GenericCapabilitySelections;
             variables?: AIVariableResolutionRequest[];
+            pluginIds?: readonly string[];
             widget?: AIChatInputWidget;
             agentModel?: QaapCreateAgentTaskQaiqModel;
             imagePreviews?: readonly QaapTranscriptUserImagePreview[];
@@ -344,6 +346,7 @@ export class MobileProjectsTranscriptSubmitUi {
             capabilityOverrides?: Record<string, boolean>;
             genericCapabilitySelections?: GenericCapabilitySelections;
             variables?: AIVariableResolutionRequest[];
+            pluginIds?: readonly string[];
             widget?: AIChatInputWidget;
             agentModel?: QaapCreateAgentTaskQaiqModel;
             imagePreviews?: readonly QaapTranscriptUserImagePreview[];
@@ -389,6 +392,7 @@ export class MobileProjectsTranscriptSubmitUi {
                 autoApprove: options.autoApprove,
                 approvalPolicyId: options.approvalPolicyId,
                 variables: options.variables,
+                pluginIds: options.pluginIds,
                 agentModel: options.agentModel ?? this.resolveTranscriptSubmitAgentModel(pendingAgent, summary),
                 latencyMarks: this.host.conversations?.getSubmitLatencyMarks(summary.id),
                 ...(options.untilDone ? { untilDone: true } : {}),
@@ -509,11 +513,12 @@ export class MobileProjectsTranscriptSubmitUi {
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_start');
             const followUp = this.resolveFollowUpApproval(summary, options);
             const updated = options.untilDone
-                ? await this.startGoalLoopFromComposer(summary.id, base, content, outbound)
+                ? await this.startGoalLoopFromComposer(summary.id, base, content, outbound, options.pluginIds)
                 : await postConversationMessage(summary.id, outbound, {
                 agent,
                 agentModel,
                 clientMessageId: pendingUserMessage.id,
+                pluginIds: options.pluginIds,
                 queueOnly: options.queueOnly,
                 autoApprove: followUp.autoApprove,
                 interactionModeId: options.modeId,
@@ -573,6 +578,7 @@ export class MobileProjectsTranscriptSubmitUi {
         base: QaapAgentConversationDTO,
         draft: string,
         outbound: string,
+        pluginIds?: readonly string[],
     ): Promise<QaapAgentConversationDTO> {
         if (base.status === 'streaming') {
             throw new Error(nls.localize(
@@ -580,7 +586,7 @@ export class MobileProjectsTranscriptSubmitUi {
                 'Wait for the current turn to finish before starting a Goal.',
             ));
         }
-        await startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound });
+        await startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound, pluginIds });
         return getConversation(conversationId);
     }
 

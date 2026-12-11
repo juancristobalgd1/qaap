@@ -19,6 +19,7 @@ export interface TranscriptFollowUpEntry {
     readonly approvalPolicyId?: string;
     /** Resolved composer attachments must survive overflow into the follow-up queue. */
     readonly variables?: readonly AIVariableResolutionRequest[];
+    readonly plugins?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly iconUrl?: string }>;
     /** Optimistic transcript previews paired with {@link variables}. */
     readonly imagePreviews?: readonly TranscriptFollowUpImagePreview[];
     /** Delivery mode for this entry — set when posting parallel/interrupt (or queue) to the server. */
