@@ -5,11 +5,17 @@
 
 import { expect } from 'chai';
 import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
+import { QaapBackendLifecycle, type QaapBackendLifecycleState } from './qaap-backend-lifecycle';
 import { QaapHealthCheckContribution } from './qaap-health-check-contribution';
 
 describe('GET /qaap/api/health', () => {
 
-    function health(checks: QaapHealthCheckContribution[], query: Record<string, string> = {}, signedIn = false): { status: number; body: Record<string, unknown> } {
+    function health(
+        checks: QaapHealthCheckContribution[],
+        query: Record<string, string> = {},
+        signedIn = false,
+        lifecycleState?: QaapBackendLifecycleState
+    ): { status: number; body: Record<string, unknown>; headers: Record<string, string> } {
         const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
         Object.assign(endpoint, {
             auth: {
@@ -17,10 +23,14 @@ describe('GET /qaap/api/health', () => {
                 authenticate: () => (signedIn ? { kind: 'authenticated' } : { kind: 'unauthorized' }),
             },
             healthChecks: { getContributions: () => checks },
+            lifecycle: lifecycleState ? { state: lifecycleState } as QaapBackendLifecycle : undefined,
         });
-        const reply = { status: 200, body: {} as Record<string, unknown> };
-        interface FakeResponse { status(code: number): FakeResponse; json(body: Record<string, unknown>): void }
+        const reply = { status: 200, body: {} as Record<string, unknown>, headers: {} as Record<string, string> };
+        interface FakeResponse { status(code: number): FakeResponse; json(body: Record<string, unknown>): void; setHeader(name: string, value: string): void }
         const res: FakeResponse = {
+            setHeader(name: string, value: string): void {
+                reply.headers[name] = value;
+            },
             status(code: number): FakeResponse {
                 reply.status = code;
                 return res;
@@ -80,5 +90,43 @@ describe('GET /qaap/api/health', () => {
         expect(anonymous.body.backendIsolationReady).to.be.a('boolean');
         const signed = health([storage(true)], {}, true);
         expect(signed.body).to.have.property('backendIsolationMode');
+    });
+
+    describe('?probe=ready', () => {
+        it('answers 200 while serving, ignoring an unhealthy dependency', () => {
+            const reply = health([storage(false)], { probe: 'ready' }, false, 'serving');
+            expect(reply.status).to.equal(200);
+            expect(reply.body.ok).to.equal(true);
+            expect(reply.body.state).to.equal('serving');
+            expect(reply.body).to.have.property('build');
+            expect(reply.body.checks).to.equal(undefined);
+        });
+
+        for (const state of ['starting', 'stopping'] as const) {
+            it(`answers 503 with Retry-After while ${state}`, () => {
+                const reply = health([storage(true)], { probe: 'ready' }, false, state);
+                expect(reply.status).to.equal(503);
+                expect(reply.body.ok).to.equal(false);
+                expect(reply.body.state).to.equal(state);
+                expect(reply.headers['Retry-After']).to.equal('2');
+            });
+        }
+
+        it('answers 200 when no lifecycle is bound', () => {
+            const reply = health([storage(false)], { probe: 'ready' });
+            expect(reply.status).to.equal(200);
+            expect(reply.body.ok).to.equal(true);
+        });
+
+        it('leaves the default and liveness responses untouched while stopping', () => {
+            const def = health([storage(true)], {}, false, 'stopping');
+            expect(def.status).to.equal(200);
+            expect(def.body.checks).to.deep.equal({ agentStorage: { healthy: true, detail: { recovery: 'ready' } } });
+            expect(def.headers).to.deep.equal({});
+            const live = health([storage(false)], { probe: 'liveness' }, false, 'stopping');
+            expect(live.status).to.equal(200);
+            expect(live.body.checks).to.equal(undefined);
+            expect(live.headers).to.deep.equal({});
+        });
     });
 });

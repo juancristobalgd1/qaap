@@ -6,6 +6,7 @@
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { bindRootContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
+import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
 import { QaapClientErrorEndpoint } from './qaap-client-error-endpoint';
 import { QaapFrameCheckEndpoint } from './qaap-frame-check-endpoint';
 import { QaapApiRateLimitContribution } from './qaap-api-rate-limit';
@@ -40,6 +41,8 @@ import { QaapRepositoryRemovalContribution } from './qaap-repository-removal-con
 import { QaapStaticFilePreviewService } from './qaap-static-file-preview-service';
 
 export default new ContainerModule(bind => {
+    bind(QaapBackendLifecycle).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapBackendLifecycle);
     bind(QaapProductionBootGuardContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapProductionBootGuardContribution);
     bind(QaapGithubSessionStore).toSelf().inSingletonScope();

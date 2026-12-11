@@ -96,6 +96,7 @@ import { qaapProjectRemovalIdentity } from '../common/qaap-project-removal-ident
 import { QaapDevPreviewPortRegistry } from './qaap-dev-preview-port-registry';
 import { buildQaapLaunchHealthPayload, evaluateQaapProductionAuthReadiness } from './qaap-production-auth-readiness';
 import { QaapHealthCheckContribution, type QaapHealthCheckResult } from './qaap-health-check-contribution';
+import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
 import { QaapBetaAccessPolicy } from './qaap-beta-access-policy';
 import { qaapMobileEntryProbeFields } from './qaap-mobile-entry-flag';
 import { canSignalProcessGroup, isSelfOrUnsafeSignalTarget } from './qaap-dev-preview-port-listener';
@@ -236,6 +237,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
 
     @inject(ContributionProvider) @named(QaapHealthCheckContribution) @optional()
     protected readonly healthChecks: ContributionProvider<QaapHealthCheckContribution> | undefined;
+
+    @inject(QaapBackendLifecycle) @optional()
+    protected readonly lifecycle: QaapBackendLifecycle | undefined;
 
     @inject(QaapHostedWorktreeRegistry) @optional()
     protected readonly worktreeRegistry: QaapHostedWorktreeRegistry | undefined;
@@ -810,6 +814,18 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     }
 
     protected handleHealth(req: Request, res: Response): void {
+        // Readiness for the deploy/outage probes and the client's "Updating" banner: only the lifecycle
+        // state counts, never the dependency checks (those stay on the default response).
+        if (req.query?.probe === 'ready') {
+            const state = this.lifecycle?.state ?? 'serving';
+            if (state === 'serving') {
+                res.status(200).json({ ok: true, state, build: process.env.QAAP_BUILD_SHA });
+            } else {
+                res.setHeader('Retry-After', '2');
+                res.status(503).json({ ok: false, state, build: process.env.QAAP_BUILD_SHA });
+            }
+            return;
+        }
         const readiness = evaluateQaapProductionAuthReadiness();
         const payload = buildQaapLaunchHealthPayload(readiness, {
             skipAuth: this.auth.isSkipAuthEnabled(),
