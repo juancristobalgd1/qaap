@@ -4,7 +4,8 @@
 import { renderAsync } from 'docx-preview';
 import { createPdfControls, stepPdfZoom } from './pdf-controls';
 import { bindOfficePageSelection } from './office-selection';
-import { findTextOffsets, highlightText, textRange } from './office-text-search';
+import { officeAgentNumbers, officeAgentRect, readOfficeUnits } from './office-agent';
+import { findTextOffsets, highlightText, officeFindRect, textRange } from './office-text-search';
 import { addOutlineEntry, MAX_FIND_RESULTS, OfficeFit, OfficeMatch, officeLabels, pageScale, startOfficeViewer } from './viewer';
 
 interface WordStyle {
@@ -122,6 +123,34 @@ startOfficeViewer({
         return {
             navigation,
             floatingControls: footer?.element,
+            agent: {
+                location: () => (pages.length ? { page: current, label: `page ${current} of ${pages.length}` } : undefined),
+                counts: () => ({ pages: pages.length }),
+                read: async range => {
+                    if (range && range.kind !== 'pages') {
+                        throw new Error('A Word document is read by page: use "page 3" or "pages 2-4".');
+                    }
+                    const from = range?.kind === 'pages' ? range.from : current;
+                    const to = range?.kind === 'pages' ? range.to : from;
+                    return readOfficeUnits('Page', officeAgentNumbers(from, to, pages.length, 'page'), async number => pages[number - 1].innerText);
+                },
+                goto: async target => {
+                    if (target.page === undefined) {
+                        throw new Error('A Word document moves by page: use "page N".');
+                    }
+                    const section = pages[target.page - 1];
+                    if (!section) {
+                        throw new Error(`There is no page ${target.page} in this document (it has ${pages.length}).`);
+                    }
+                    goTo(target.page);
+                    return officeAgentRect(section);
+                },
+                viewRect: () => {
+                    const section = pages[current - 1];
+                    return section ? officeAgentRect(section) : undefined;
+                },
+                matchRect: () => officeFindRect(),
+            },
             setFit(next) {
                 applyZoom(next);
             },

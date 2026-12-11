@@ -11,6 +11,8 @@ import { copyText, createOfficeSelection } from './office-selection';
 import {
     clearGridHeaders, createGridPanes, GridHeaderPosition, GridPanes, gridCellPane, setGridFlag, sizeGridPanes, syncGridHeaders,
 } from './spreadsheet-panes';
+import { QAAP_AGENT_OFFICE_READ_MAX_CELLS, type QaapAgentOfficeGotoRequest } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import { officeAgentCellPosition, officeAgentCellReference, officeAgentRect, type OfficeAgentRead } from './office-agent';
 import { MAX_FIND_RESULTS, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
 
 const MAX_CONTEXT_CELLS = 400;
@@ -549,7 +551,86 @@ startOfficeViewer({
         const resize = new ResizeObserver(() => renderWindow());
         resize.observe(scroller);
         showSheet();
+        /** The value of one cell as the agent reads it: tabs and line breaks flattened, so the TSV keeps its shape. */
+        const cellValue = (worksheet: Worksheet, row: number, column: number): string => {
+            const cell = worksheet.findRow(row)?.findCell(column);
+            return cell && cell.type !== ValueType.Null && cell.type !== ValueType.Merge ? valueText(cell).replace(/[\t\r\n]+/g, ' ') : '';
+        };
+        const sheetNamed = (name: string): Worksheet | undefined => sheets.find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
         return {
+            agent: {
+                location: () => {
+                    const position = active ?? { row: 1, column: 1 };
+                    const reference = officeAgentCellReference(position.row, position.column);
+                    return { sheet: sheet.name, cell: reference, label: `${sheet.name}!${reference}` };
+                },
+                counts: () => ({ sheets: sheets.length }),
+                read: async (range): Promise<OfficeAgentRead> => {
+                    if (range && range.kind !== 'cells') {
+                        throw new Error('A spreadsheet is read by cells: use "Sheet1!A1:D20".');
+                    }
+                    const target = range?.kind === 'cells' && range.sheet ? sheetNamed(range.sheet) : sheet;
+                    if (!target) {
+                        throw new Error(`There is no sheet named ${range?.kind === 'cells' ? range.sheet : ''}.`);
+                    }
+                    const first = range?.kind === 'cells' ? officeAgentCellPosition(range.first) : { row: 1, column: 1 };
+                    const last = range?.kind === 'cells'
+                        ? officeAgentCellPosition(range.last)
+                        : { row: Math.max(1, target.rowCount), column: Math.max(1, target.columnCount) };
+                    const top = Math.min(first.row, last.row);
+                    const bottom = Math.max(first.row, last.row);
+                    const left = Math.min(first.column, last.column);
+                    const right = Math.max(first.column, last.column);
+                    const lines: string[] = [];
+                    let cells = 0;
+                    let truncated = false;
+                    for (let row = top; row <= bottom && !truncated; row++) {
+                        const values: string[] = [];
+                        for (let column = left; column <= right; column++) {
+                            if (cells >= QAAP_AGENT_OFFICE_READ_MAX_CELLS) {
+                                truncated = true;
+                                break;
+                            }
+                            cells++;
+                            values.push(cellValue(target, row, column));
+                        }
+                        if (values.length) {
+                            lines.push(values.join('\t'));
+                        }
+                    }
+                    return { tsv: lines.join('\n'), truncated };
+                },
+                goto: async (target: QaapAgentOfficeGotoRequest) => {
+                    if (target.page !== undefined || target.slide !== undefined) {
+                        throw new Error('A spreadsheet moves by sheet and cell: use "sheet" or "cell".');
+                    }
+                    if (target.sheet !== undefined) {
+                        const named = sheetNamed(target.sheet);
+                        const index = named ? sheets.indexOf(named) : -1;
+                        if (index < 0) {
+                            throw new Error(`There is no sheet named ${target.sheet}.`);
+                        }
+                        chooser.selectedIndex = index;
+                        showSheet();
+                    }
+                    if (target.cell === undefined) {
+                        return officeAgentRect(scroller);
+                    }
+                    const position = officeAgentCellPosition(target.cell);
+                    const cell = { row: position.row, column: position.column };
+                    anchor = cell;
+                    active = cell;
+                    // Like a find match: the cell is selected and the menu stays away, so the agent's cursor is the only motion.
+                    dismissed = true;
+                    actions.hide();
+                    reveal(cell);
+                    renderWindow();
+                    const element = cells.get(keyOf(position.row, position.column));
+                    return element ? officeAgentRect(element) : undefined;
+                },
+                viewRect: () => officeAgentRect(scroller),
+                matchRect: () => (highlighted ? officeAgentRect(highlighted) : undefined),
+            },
             find(query) {
                 const results: OfficeMatch[] = [];
                 sheets.forEach((candidate, sheetIndex) => {

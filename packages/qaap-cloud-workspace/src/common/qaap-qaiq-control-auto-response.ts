@@ -12,6 +12,7 @@ import type { QaapQaiqPendingControlRequest } from './qaap-qaiq-stdio-approvals'
 import { isQaapDelegationToolAutoAllowed } from './qaap-agent-delegation-protocol';
 import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentTerminalToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 
@@ -131,6 +132,7 @@ export function resolveQaiqControlRequestAutoDecision(
     }
     if (isQaapDelegationToolAutoAllowed(request.toolName, options.delegationServer, autoApprove)
         || isQaapAgentPreviewToolCall(request.toolName, options.delegationServer)
+        || isQaapAgentOfficeToolCall(request.toolName, options.delegationServer)
         || isQaapAgentTerminalToolCall(request.toolName, options.delegationServer)
         || isQaapAgentAutomationsToolCall(request.toolName, options.delegationServer)
         // The user's MCP tools: the gateway endpoint that runs the call asks the user itself (one decision, no second card).

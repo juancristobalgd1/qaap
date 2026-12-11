@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import {
-    QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT, type QaapOfficePickRequest, type QaapOfficePickResult,
+    QAAP_OFFICE_AGENT_READY, QAAP_OFFICE_AGENT_RESULT, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_DOCUMENT, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT,
+    type QaapOfficePickRequest, type QaapOfficePickResult, isQaapOfficeAgentCommand, type QaapOfficeAgentCommand,
+    type QaapOfficeDocumentNotice, type QaapOfficeDocumentSource,
 } from '../common/qaap-office-apps';
+import { type OfficeAgentAdapter, resetOfficeAgentFind, runOfficeAgentOp, setOfficeAgentAura } from './office-agent';
 
 const MAX_FILE_BYTES = 48 * 1024 * 1024;
 const MAX_RECENT_FILES = 8;
@@ -14,6 +17,8 @@ export type OfficeMatch = (signal: AbortSignal) => void | Promise<void>;
 
 export interface OfficeDocument {
     dispose(): void;
+    /** What the agent operations need from this format: location, pages/slides/sheets, reads and moves. */
+    readonly agent?: OfficeAgentAdapter;
     setFit?(mode: OfficeFit): void;
     readonly navigation?: HTMLElement;
     readonly floatingControls?: HTMLElement;
@@ -219,22 +224,25 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         navigation.hidden = !visible;
         navigationToggle.setAttribute('aria-expanded', String(visible));
     };
-    const open = async (file: File | undefined): Promise<void> => {
+    /** Opens `file` in the viewer; resolves true when it is now the open document. */
+    // Counts every document the viewer shows; the host drops any notice older than the one it holds.
+    let documentToken = 0;
+    const open = async (file: File | undefined, source: QaapOfficeDocumentSource = 'user'): Promise<boolean> => {
         if (!file) {
-            return;
+            return false;
         }
         if (active) {
             queuedFile = file;
-            return;
+            return false;
         }
         error.textContent = '';
         if (!file.name.toLowerCase().endsWith(input.accept)) {
             error.textContent = error.dataset.format ?? '';
-            return;
+            return false;
         }
         if (file.size > MAX_FILE_BYTES) {
             error.textContent = error.dataset.size ?? '';
-            return;
+            return false;
         }
         active = pick.disabled = true;
         status.hidden = false;
@@ -296,11 +304,17 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
                 }
                 return button;
             }));
+            resetOfficeAgentFind();
+            // Before the agent's result (same window, same order), so the host knows the new document first.
+            const notice: QaapOfficeDocumentNotice = { type: QAAP_OFFICE_DOCUMENT, name: file.name, source, token: ++documentToken };
+            window.parent.postMessage(notice, '*');
+            return true;
         } catch {
             candidate.remove();
             if (!queuedFile) {
                 error.textContent = error.dataset.open ?? '';
             }
+            return false;
         } finally {
             status.hidden = true;
             active = pick.disabled = false;
@@ -464,6 +478,38 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         setSearchView(undefined);
         view?.dispose();
     }, { once: true });
+    // Agent commands from the Work Hub host. Every command except `aura` gets exactly one result, matched by requestId.
+    const replyAgent = (requestId: number, outcome: { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: string }): void => {
+        window.parent.postMessage({ type: QAAP_OFFICE_AGENT_RESULT, requestId, ...outcome }, '*');
+    };
+    const runAgent = async (command: QaapOfficeAgentCommand): Promise<void> => {
+        if (command.op === 'aura') {
+            const holdMs = command.args?.holdMs;
+            setOfficeAgentAura(command.args?.active === true, typeof holdMs === 'number' ? holdMs : undefined);
+            return;
+        }
+        try {
+            if (command.op === 'load') {
+                if (active || !command.file) {
+                    throw new Error('The viewer is busy opening another file.');
+                }
+                if (!await open(command.file, 'agent') || !view) {
+                    throw new Error(error.dataset.open || 'The document could not be opened.');
+                }
+                replyAgent(command.requestId, { ok: true, result: await runOfficeAgentOp(view, 'state', {}, command.label) });
+                return;
+            }
+            replyAgent(command.requestId, { ok: true, result: await runOfficeAgentOp(view, command.op, command.args ?? {}, command.label) });
+        } catch (failure) {
+            replyAgent(command.requestId, { ok: false, error: failure instanceof Error ? failure.message : String(failure) });
+        }
+    };
+    window.addEventListener('message', (event: MessageEvent) => {
+        if (event.source === window.parent && isQaapOfficeAgentCommand(event.data)) {
+            void runAgent(event.data);
+        }
+    });
+    window.parent.postMessage({ type: QAAP_OFFICE_AGENT_READY }, '*');
 }
 
 export function addOfficePager(

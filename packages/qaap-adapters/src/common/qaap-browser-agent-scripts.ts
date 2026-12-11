@@ -90,7 +90,7 @@ export const QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
  * Lives inside an isolated Shadow DOM (`pointer-events: none; aria-hidden="true"`) so it never
  * interferes with app layout, CSS, hit-testing, or `document.body.innerText` snapshots.
  */
-const QAAP_AGENT_STAGE_HELPER = `
+export const QAAP_AGENT_STAGE_HELPER = `
 function ensureQaapAgentStage() {
     try {
         const hostId = '${QAAP_AGENT_LIVE_STAGE_ID}';

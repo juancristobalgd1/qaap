@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { QaapAgentOfficeLiveCommandEvent } from './qaap-agent-office-protocol';
+
 /**
  * Contract of the agent preview tools (doc/qaap-agent-preview-tools-design.md). An agent asks Qaap to run the
  * project's app through `preview_start` / `preview_status` / `preview_logs` / `preview_stop` / `preview_restart` /
@@ -124,8 +126,9 @@ export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOpe
  * tools of the user's own MCP servers (`u_<alias>__<tool>`, `qaap-user-mcp-protocol.ts`); its token scope is `mcp`.
  * `automations` exposes `qaaq_create_scheduled_task` and `qaaq_list_scheduled_tasks` for attended human chat turns.
  * `terminal` exposes `terminal_list`, `terminal_create`, `terminal_write`, `terminal_read`, `terminal_close`.
+ * `office` exposes `office_open`, `office_state`, `office_read`, `office_goto`, `office_find` (`qaap-agent-office-protocol.ts`).
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'terminal' | 'user' | 'automations';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'terminal' | 'user' | 'automations' | 'office';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 
@@ -890,10 +893,22 @@ export interface QaapAgentPreviewLiveTerminalOpenEvent {
     readonly timestamp: number;
 }
 
+/**
+ * Sent when the backend stopped waiting for a command (timeout): the client that runs it stops and sends no result.
+ * Same `preview-live` stream as every other kind; clients ignore kinds they do not know.
+ */
+export interface QaapAgentPreviewLiveCancelEvent {
+    readonly kind: 'cancel';
+    readonly requestId: string;
+    readonly timestamp: number;
+}
+
 export type QaapAgentPreviewLiveEvent =
     | QaapAgentPreviewLiveEnsureOpenEvent
     | QaapAgentPreviewLiveCommandEvent
-    | QaapAgentPreviewLiveTerminalOpenEvent;
+    | QaapAgentPreviewLiveTerminalOpenEvent
+    | QaapAgentOfficeLiveCommandEvent
+    | QaapAgentPreviewLiveCancelEvent;
 
 export interface QaapAgentPreviewLiveResultPayload {
     readonly requestId: string;

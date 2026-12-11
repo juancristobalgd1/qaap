@@ -18,6 +18,7 @@ import type { AddressInfo } from 'net';
 import * as protocol from '../common/qaap-agent-delegation-protocol';
 import * as automationsProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import * as officeProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import * as terminalProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import * as userProtocol from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { importQaapDelegateShim, startQaapDelegateShim, type QaapShimMessage } from './test/qaap-delegate-mcp-client';
@@ -79,6 +80,13 @@ describe('qaap-delegate-mcp drift guard', () => {
         expect({ ...(shim.TERMINAL_TOOLS as object) }).to.deep.equal({ ...terminalProtocol.QAAP_AGENT_TERMINAL_TOOLS });
         expect({ ...(shim.TERMINAL_ROUTES as object) }).to.deep.equal({ ...terminalProtocol.QAAP_AGENT_TERMINAL_ROUTES });
         expect(shim.TERMINAL_API_PATH).to.equal(terminalProtocol.QAAP_AGENT_TERMINAL_API_PATH);
+    });
+
+    it('duplicated office constants equal the office protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect({ ...(shim.OFFICE_TOOLS as object) }).to.deep.equal({ ...officeProtocol.QAAP_AGENT_OFFICE_TOOLS });
+        expect({ ...(shim.OFFICE_ROUTES as object) }).to.deep.equal({ ...officeProtocol.QAAP_AGENT_OFFICE_ROUTES });
+        expect(shim.OFFICE_API_PATH).to.equal(officeProtocol.QAAP_AGENT_OFFICE_API_PATH);
     });
 });
 
@@ -255,6 +263,51 @@ describe('qaap-delegate-mcp over stdio', function (): void {
             expect(JSON.parse(snapshot.result.content[0].text)).to.deep.equal({ url: 'http://x/', text: 'Hello' });
             expect(snapshot.result.content[1]).to.deep.equal({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' });
             expect((await shim.request('tools/call', { name: 'qaaq_delegate', arguments: { prompt: 'x' } })).error.code).to.equal(-32602);
+        } finally {
+            await shim.close();
+        }
+    });
+
+    it('lists exactly the office tools for the office toolset and forwards them to the office routes', async () => {
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'office' }));
+        try {
+            const listed = (await shim.request('tools/list')).result.tools as Array<{ name: string; inputSchema: { additionalProperties: boolean } }>;
+            expect(listed.map(tool => tool.name)).to.have.members(Object.keys(officeProtocol.QAAP_AGENT_OFFICE_TOOLS));
+            for (const tool of listed) {
+                expect(tool.inputSchema.additionalProperties, tool.name).to.equal(false);
+            }
+            for (const [op, route] of Object.entries(officeProtocol.QAAP_AGENT_OFFICE_ROUTES)) {
+                handler = respondJson(200, { app: 'pdf', truncated: false });
+                const tool = Object.keys(officeProtocol.QAAP_AGENT_OFFICE_TOOLS)
+                    .find(candidate => officeProtocol.QAAP_AGENT_OFFICE_TOOLS[candidate] === op)!;
+                const reply = await shim.request('tools/call', { name: tool, arguments: {} });
+                expect(reply.result.isError, tool).to.equal(undefined);
+                const request = received[received.length - 1];
+                expect(request.url).to.equal(`${officeProtocol.QAAP_AGENT_OFFICE_API_PATH}${route}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+            }
+            expect((await shim.request('tools/call', { name: 'preview_start', arguments: {} })).error.code).to.equal(-32602);
+            expect((await shim.request('tools/call', { name: 'office_open', arguments: { path: 'a.pdf', unknown: 1 } })).error).to.equal(undefined);
+        } finally {
+            await shim.close();
+        }
+    });
+
+    it('lists the office tools next to the preview tools when both toolsets are on, and refuses an office tool without the toolset', async () => {
+        const names = async (env: Record<string, string>): Promise<string[]> => {
+            const shim = startQaapDelegateShim(env);
+            try {
+                return ((await shim.request('tools/list')).result.tools as QaapShimMessage[]).map(tool => tool.name).sort();
+            } finally {
+                await shim.close();
+            }
+        };
+        const office = Object.keys(officeProtocol.QAAP_AGENT_OFFICE_TOOLS).sort();
+        const preview = Object.keys(previewProtocol.QAAP_AGENT_PREVIEW_TOOLS).sort();
+        expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'preview,office' })).to.deep.equal([...preview, ...office].sort());
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview' }));
+        try {
+            expect((await shim.request('tools/call', { name: 'office_state', arguments: {} })).error.code).to.equal(-32602);
         } finally {
             await shim.close();
         }

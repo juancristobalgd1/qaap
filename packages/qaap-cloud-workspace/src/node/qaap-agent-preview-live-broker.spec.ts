@@ -242,4 +242,60 @@ describe('QaapAgentPreviewLiveBroker', () => {
         expect(aliceEvents[0].title).to.equal('dev-shell');
         expect(extractLiveEvents(bob.res.chunks)).to.have.lengthOf(0);
     });
+
+    it('relays office commands with the office-command kind and settles on the owner\'s result', async () => {
+        const alice = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+
+        const promise = broker.dispatchOfficeCommand('alice', {
+            conversationId: 'conv-1',
+            operation: 'state',
+            request: {},
+            action: { kind: 'inspect', args: [] },
+        });
+
+        const events = extractLiveEvents(alice.res.chunks);
+        expect(events).to.have.lengthOf(1);
+        expect(events[0].kind).to.equal('office-command');
+        expect(events[0].operation).to.equal('state');
+        const requestId = String(events[0].requestId);
+        expect(broker.submitResult('alice', { requestId, handled: true, ok: true, result: { app: 'pdf' } })).to.equal(true);
+        expect(await promise).to.deep.equal({ ok: true, result: { app: 'pdf' } });
+    });
+
+    it('sends a cancel frame to the running client when an office command times out, and no cancel for preview commands', async function (): Promise<void> {
+        // Two 1 s timeouts (the broker's minimum) run back to back.
+        this.timeout(10_000);
+        const alice = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+
+        const office = broker.dispatchOfficeCommand('alice', { conversationId: 'conv-1', operation: 'read', request: {} }, 1000);
+        const requestId = String(extractLiveEvents(alice.res.chunks)[0].requestId);
+        expect(await office).to.equal(undefined);
+        const cancels = extractLiveEvents(alice.res.chunks).filter(event => event.kind === 'cancel');
+        expect(cancels).to.have.lengthOf(1);
+        expect(cancels[0].requestId).to.equal(requestId);
+
+        const preview = broker.dispatchCommand('alice', {
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'snapshot',
+            request: {},
+        }, 1000);
+        expect(await preview).to.equal(undefined);
+        expect(extractLiveEvents(alice.res.chunks).filter(event => event.kind === 'cancel')).to.have.lengthOf(1);
+    });
+
+    it('sends no cancel frame when the office command was handled before the timeout', async () => {
+        const alice = createFakeSseClient();
+        broker.attachStream('alice', alice.req as unknown as Request, alice.res as unknown as Response);
+
+        const promise = broker.dispatchOfficeCommand('alice', { conversationId: 'conv-1', operation: 'goto', request: { page: 2 } }, 1000);
+        const requestId = String(extractLiveEvents(alice.res.chunks)[0].requestId);
+        broker.submitResult('alice', { requestId, handled: true, ok: true, result: { location: { page: 2, label: 'page 2 of 9' } } });
+        expect(await promise).to.have.property('ok', true);
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        expect(extractLiveEvents(alice.res.chunks).filter(event => event.kind === 'cancel')).to.have.lengthOf(0);
+    });
 });

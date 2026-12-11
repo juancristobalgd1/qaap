@@ -27,8 +27,16 @@ export function textRange(nodes: readonly Text[], start: number, end: number): R
 }
 
 let fallbackMatch: Range | undefined;
+let currentMatch: Range | undefined;
+
+/** Viewport rectangle of the match highlighted last (the agent cursor glides there), or undefined when none is shown. */
+export function officeFindRect(): { readonly left: number; readonly top: number; readonly width: number; readonly height: number } | undefined {
+    const box = currentMatch?.getBoundingClientRect();
+    return box && box.width > 0 && box.height > 0 ? { left: box.left, top: box.top, width: box.width, height: box.height } : undefined;
+}
 
 export function highlightText(range: Range | undefined): void {
+    currentMatch = range;
     CSS.highlights?.delete('office-find');
     if (fallbackMatch) {
         const selection = document.getSelection();

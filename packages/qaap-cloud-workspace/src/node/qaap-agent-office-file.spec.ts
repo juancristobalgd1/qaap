@@ -1,0 +1,89 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { QAAP_AGENT_OFFICE_MAX_BYTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import { resolveQaapAgentOfficeFile } from './qaap-agent-office-file';
+
+describe('resolveQaapAgentOfficeFile', () => {
+    let root: string;
+    let outside: string;
+
+    beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-office-file-'));
+        outside = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-office-file-out-'));
+        fs.writeFileSync(path.join(root, 'report.pdf'), '%PDF-1.4');
+        fs.writeFileSync(path.join(root, 'plain.txt'), 'text');
+        fs.writeFileSync(path.join(outside, 'secret.pdf'), 'SECRET');
+        fs.mkdirSync(path.join(root, 'folder.pdf'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(root, { recursive: true, force: true });
+        fs.rmSync(outside, { recursive: true, force: true });
+    });
+
+    it('resolves a regular office file inside the root, with its size and viewer', () => {
+        const resolved = resolveQaapAgentOfficeFile(root, 'report.pdf');
+        expect(resolved).to.deep.include({ ok: true, size: 8, app: 'pdf' });
+        expect(fs.realpathSync(path.join(root, 'report.pdf'))).to.equal((resolved as { absolutePath: string }).absolutePath);
+    });
+
+    it('accepts a symlink that stays inside the root, and resolves it to its real location', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.symlinkSync(path.join(root, 'report.pdf'), path.join(root, 'alias.pdf'));
+        const resolved = resolveQaapAgentOfficeFile(root, 'alias.pdf');
+        expect(resolved.ok).to.equal(true);
+        expect((resolved as { absolutePath: string }).absolutePath).to.equal(fs.realpathSync(path.join(root, 'report.pdf')));
+    });
+
+    it('refuses a symlink that leaves the root, even when its name looks inside', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.symlinkSync(path.join(outside, 'secret.pdf'), path.join(root, 'link.pdf'));
+        const resolved = resolveQaapAgentOfficeFile(root, 'link.pdf');
+        expect(resolved).to.deep.include({ ok: false, refusal: 'forbidden' });
+    });
+
+    it('refuses a symlink whose real target has another office kind', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.symlinkSync(path.join(root, 'plain.txt'), path.join(root, 'fake.pdf'));
+        expect(resolveQaapAgentOfficeFile(root, 'fake.pdf')).to.deep.include({ ok: false, refusal: 'forbidden' });
+    });
+
+    it('refuses a directory named like an office file, and a missing file', () => {
+        expect(resolveQaapAgentOfficeFile(root, 'folder.pdf')).to.deep.include({ ok: false, refusal: 'not-found' });
+        expect(resolveQaapAgentOfficeFile(root, 'missing.pdf')).to.deep.include({ ok: false, refusal: 'not-found' });
+    });
+
+    it('refuses a file larger than the size cap, and the default cap is 48 MB', () => {
+        expect(resolveQaapAgentOfficeFile(root, 'report.pdf', 7)).to.deep.include({ ok: false, refusal: 'too-large' });
+        expect(resolveQaapAgentOfficeFile(root, 'report.pdf', 8).ok).to.equal(true);
+        expect(QAAP_AGENT_OFFICE_MAX_BYTES).to.equal(48 * 1024 * 1024);
+    });
+
+    it('refuses malformed paths before touching the disk', () => {
+        expect(resolveQaapAgentOfficeFile(root, '../report.pdf')).to.deep.include({ ok: false, refusal: 'invalid-request' });
+        expect(resolveQaapAgentOfficeFile(root, undefined)).to.deep.include({ ok: false, refusal: 'invalid-request' });
+        expect(resolveQaapAgentOfficeFile(root, 'plain.txt')).to.deep.include({ ok: false, refusal: 'invalid-request' });
+    });
+
+    it('answers not-found when the project folder itself is gone', () => {
+        expect(resolveQaapAgentOfficeFile(path.join(root, 'gone'), 'report.pdf')).to.deep.include({ ok: false, refusal: 'not-found' });
+    });
+
+    it('does not mistake a file whose name starts with two dots for an escape', () => {
+        fs.writeFileSync(path.join(root, '..notes.pdf'), '%PDF');
+        expect(resolveQaapAgentOfficeFile(root, '..notes.pdf').ok).to.equal(true);
+    });
+});
