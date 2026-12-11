@@ -107,6 +107,7 @@ import { QaapBillingQuota } from '@theia/qaap-adapters/lib/common/qaap-billing-q
 import { QaapAgentCliUpdateService } from './qaap-agent-cli-update-service';
 import { QaapHarnessSignOutService } from './qaap-harness-sign-out-service';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { QaapAgentPluginInjection, QaapHarnessFlagProbe } from './qaap-agent-plugin-injection';
 import { QaapAgentStorageHealthCheck } from './qaap-agent-storage-health-check';
 import { QaapConversationStorageHealthCheck } from './qaap-conversation-storage-health-check';
 import { QaapHealthCheckContribution } from '@theia/qaap-shared-core/lib/node/qaap-health-check-contribution';
@@ -443,6 +444,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapPreviewShareProxyContribution);
     bind(QaapHarnessEnvSecretStore).toSelf().inSingletonScope();
     bind(QaapAgentTaskRunner).toSelf().inSingletonScope();
+    bind(QaapHarnessFlagProbe).toSelf().inSingletonScope();
+    bind(QaapAgentPluginInjection).toSelf().inSingletonScope();
     bind(QaapAgentStorageHealthCheck).toSelf().inSingletonScope();
     bind(QaapHealthCheckContribution).toService(QaapAgentStorageHealthCheck);
     bind(QaapConversationStorageHealthCheck).toSelf().inSingletonScope();

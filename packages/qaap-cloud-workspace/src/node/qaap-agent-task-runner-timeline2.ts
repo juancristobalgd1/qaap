@@ -51,6 +51,7 @@ import {
     currentQaapDelegationMcpConfigOptions,
     buildQaapAgentMcpGuidance,
     qaapOpencodeToolsetsForGatePlugin,
+    releaseQaapAgentPluginStages,
     releaseQaapDelegationMcpConfigFile,
     resolveQaapDelegationPlacement,
     writeQaapDelegationMcpConfigFile,
@@ -58,6 +59,7 @@ import {
     type QaapDelegationPlacement,
     type QaapDelegationWiring,
 } from './qaap-agent-delegation-launch';
+import { appendQaapAgentPluginArgs } from './qaap-agent-plugin-injection';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { formatQaapUserMcpDetachedHintNote } from './user-mcp/qaap-user-mcp-detached-hint-note';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
@@ -739,7 +741,10 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 // carries (argv, prompt file, stdin or plain), whatever its toolsets. It stays out of the prompt text itself, so
                 // the conversational classification of the prompt is unchanged (a greeting keeps its no-context path).
                 const detachedHintNote = formatQaapUserMcpDetachedHintNote(ctx.userMcpDetachedHintForTask?.(task));
-                const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote].filter(Boolean).join('\n\n');
+                // The owner's enabled plugins (flag on): read-only copies, native flags or a preamble per harness. Staged before the
+                // command is built so the preamble rides in the prompt; the native flags are appended to the command below.
+                const pluginTurn = await ctx.prepareAgentPluginsForTurn?.(task, ctx.normalizeAgentId(request.agent), quoteShellArg);
+                const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote, pluginTurn?.preamble].filter(Boolean).join('\n\n');
                 const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
                     prompt,
                     request.agent,
@@ -769,7 +774,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 const commandTask = ctx.tasks.get(task.id) ?? task;
                 const next: QaapAgentTask = {
                     ...commandTask,
-                    command,
+                    command: appendQaapAgentPluginArgs(command, pluginTurn),
                     agentId,
                     ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
                     // Resolved here, not by the caller: only now is the concrete backend known (an
@@ -1144,6 +1149,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ctx.stdinPrompts.delete(task.id);
             removeAgentPromptTempDirHelper(ctx.promptTempDirs.get(task.id));
             releaseQaapDelegationMcpConfigFile(task.id);
+            releaseQaapAgentPluginStages(task.id);
             ctx.promptTempDirs.delete(task.id);
             // A step that failed after Stop settled the task (e.g. the sandbox start aborted) is a
             // skipped spawn too: finishing it as `failed` would overwrite `cancelled`.

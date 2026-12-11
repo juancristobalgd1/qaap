@@ -1,0 +1,326 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { ILogger } from '@theia/core/lib/common/logger';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
+import {
+    parseGithubRepositoryReference,
+    parseQaapMarketplace,
+    QAAP_MARKETPLACE_MANIFEST_PATH,
+    QaapParsedMarketplace,
+    QaapPluginSource,
+    normalizeQaapPluginRef,
+} from '../common/qaap-plugin-manifest';
+import {
+    QAAP_PLUGIN_BUILT_IN_MARKETPLACES,
+    QAAP_PLUGIN_CATALOG_MAX_AGE_MS,
+    QAAP_PLUGIN_ERROR_CODES,
+    QaapInstalledPluginDTO,
+    QaapPluginCatalogEntryDTO,
+    QaapPluginCatalogQuery,
+    QaapPluginCatalogTab,
+    QaapPluginError,
+    QaapPluginErrorCode,
+    QaapPluginMarketplaceDTO,
+    QAAP_PLUGIN_ID_SEPARATOR,
+} from '../common/qaap-plugin-types';
+import { QaapPluginGithubClient } from './qaap-plugin-github';
+import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
+import { QaapPluginMessages } from './qaap-plugin-messages';
+import {
+    QaapInstalledPluginRecord,
+    QaapPluginCatalogRecord,
+    QaapPluginMarketplaceRecord,
+    QaapPluginMarketplaceSource,
+    QaapPluginStore,
+} from './qaap-plugin-store';
+
+/** Marketplaces, catalogs and the catalog view. Every marketplace is read at one pinned commit. */
+@injectable()
+export class QaapPluginCatalogService {
+
+    @inject(ILogger) @named('qaap-plugins:catalog-service')
+    protected readonly logger: ILogger;
+
+    @inject(QaapPluginStore)
+    protected readonly store: QaapPluginStore;
+
+    @inject(QaapPluginGithubClient)
+    protected readonly github: QaapPluginGithubClient;
+
+    @inject(QaapPluginGithubTokenResolver)
+    protected readonly tokens: QaapPluginGithubTokenResolver;
+
+    /** The owner's marketplaces, built-ins first. Built-ins are created on first sight, never removed. */
+    listMarketplaces(owner: string): QaapPluginMarketplaceDTO[] {
+        return this.ensureBuiltIns(owner).map(record => this.toMarketplaceDto(record));
+    }
+
+    /**
+     * Adds a GitHub marketplace. The repository is read once at the requested ref; the marketplace is stored only
+     * when its catalog parses and its name is free and not reserved.
+     */
+    async addMarketplace(owner: string, source: string, ref: string | undefined): Promise<QaapPluginMarketplaceDTO> {
+        const reference = parseGithubRepositoryReference(source);
+        if (!reference) {
+            throw new QaapPluginError('unsupported-host', 'Enter owner/repo or a https://github.com/owner/repo address.');
+        }
+        const normalizedRef = ref === undefined || ref === '' ? undefined : normalizeQaapPluginRef(ref);
+        if (ref !== undefined && ref !== '' && normalizedRef === undefined) {
+            throw new QaapPluginError('invalid-input', 'The branch, tag or commit is not valid.');
+        }
+        this.ensureBuiltIns(owner);
+        const sourceRecord: QaapPluginMarketplaceSource = { repo: reference.repo, ref: normalizedRef };
+        const snapshot = await this.readMarketplace(owner, sourceRecord);
+        const name = snapshot.parsed.name;
+        if (this.isBuiltInName(name)) {
+            throw new QaapPluginError('reserved-name', 'That name belongs to a built-in marketplace.');
+        }
+        if (this.store.getMarketplace(owner, name)) {
+            throw new QaapPluginError('marketplace-exists', 'A marketplace with that name is already added.');
+        }
+        const record: QaapPluginMarketplaceRecord = {
+            owner,
+            name,
+            source: sourceRecord,
+            enabled: true,
+            builtIn: false,
+            tab: 'personal',
+            catalog: this.toCatalog(snapshot.parsed, sourceRecord.repo, snapshot.sha),
+            catalogSha: snapshot.sha,
+            refreshedAt: Date.now(),
+        };
+        this.store.putMarketplace(record);
+        return this.toMarketplaceDto(record);
+    }
+
+    /** Removes a user-added marketplace. Installed plugins stay installed; only the catalog goes. */
+    removeMarketplace(owner: string, name: string): void {
+        this.ensureBuiltIns(owner);
+        const record = this.store.getMarketplace(owner, name);
+        if (!record) {
+            throw new QaapPluginError('not-found', 'Unknown marketplace.');
+        }
+        if (record.builtIn) {
+            throw new QaapPluginError('reserved-name', 'A built-in marketplace can be disabled but not removed.');
+        }
+        this.store.deleteMarketplace(owner, name);
+    }
+
+    setMarketplaceEnabled(owner: string, name: string, enabled: boolean): QaapPluginMarketplaceDTO {
+        const record = this.requireMarketplace(owner, name);
+        const updated: QaapPluginMarketplaceRecord = { ...record, enabled };
+        this.store.putMarketplace(updated);
+        return this.toMarketplaceDto(updated);
+    }
+
+    /**
+     * Re-reads a marketplace at the current commit of its ref. On failure the previous catalog stays and the failure
+     * is recorded on the marketplace as a stable code (`error`), then the error is thrown to the caller. The diagnostic
+     * text goes to the log only.
+     */
+    async refreshMarketplace(owner: string, name: string): Promise<QaapPluginMarketplaceDTO> {
+        const record = this.requireMarketplace(owner, name);
+        try {
+            const snapshot = await this.readMarketplace(owner, record.source);
+            if (snapshot.parsed.name !== record.name) {
+                throw new QaapPluginError('name-mismatch', 'The marketplace now declares another name.');
+            }
+            const updated: QaapPluginMarketplaceRecord = {
+                ...record,
+                catalog: this.toCatalog(snapshot.parsed, record.source.repo, snapshot.sha),
+                catalogSha: snapshot.sha,
+                refreshedAt: Date.now(),
+                error: undefined,
+            };
+            this.store.putMarketplace(updated);
+            return this.toMarketplaceDto(updated);
+        } catch (error) {
+            const code: QaapPluginErrorCode = error instanceof QaapPluginError ? error.code : 'refresh-failed';
+            this.logger.error(`Refreshing marketplace ${name} failed (${code}): ${error instanceof Error ? error.message : String(error)}`);
+            this.store.putMarketplace({ ...record, error: code });
+            throw error;
+        }
+    }
+
+    /**
+     * The catalog of the owner's enabled marketplaces, optionally narrowed by tab and by a text query. Stale or
+     * never-read marketplaces are refreshed first; one failing marketplace is recorded on itself and does not
+     * hide the others.
+     */
+    async getCatalog(owner: string, query: QaapPluginCatalogQuery = {}): Promise<QaapPluginCatalogEntryDTO[]> {
+        this.ensureBuiltIns(owner);
+        const now = Date.now();
+        for (const record of this.store.listMarketplaces(owner)) {
+            if (!record.enabled || (record.refreshedAt !== undefined && now - record.refreshedAt < QAAP_PLUGIN_CATALOG_MAX_AGE_MS)) {
+                continue;
+            }
+            try {
+                await this.refreshMarketplace(owner, record.name);
+            } catch {
+                // Recorded on the marketplace by refreshMarketplace; the rest of the catalog still answers.
+            }
+        }
+        const installed = new Map(this.store.listInstalled(owner).map(plugin => [plugin.id, plugin]));
+        const needle = query.q?.trim().toLowerCase() ?? '';
+        const entries: QaapPluginCatalogEntryDTO[] = [];
+        for (const record of this.store.listMarketplaces(owner)) {
+            if (!record.enabled || (query.tab !== undefined && record.tab !== query.tab)) {
+                continue;
+            }
+            for (const plugin of record.catalog) {
+                const id = `${plugin.name}${QAAP_PLUGIN_ID_SEPARATOR}${record.name}`;
+                const entry = this.toEntryDto(plugin, record.name, installed.get(id));
+                if (!needle || matchesQuery(entry, needle)) {
+                    entries.push(entry);
+                }
+            }
+        }
+        return entries;
+    }
+
+    /** The owner's installed plugins. */
+    listInstalled(owner: string): QaapInstalledPluginDTO[] {
+        return this.store.listInstalled(owner).map(plugin => this.toInstalledDto(plugin));
+    }
+
+    /** Built-in marketplaces the owner does not have yet are added with their default enabled state. */
+    protected ensureBuiltIns(owner: string): QaapPluginMarketplaceRecord[] {
+        for (const builtIn of QAAP_PLUGIN_BUILT_IN_MARKETPLACES) {
+            if (!this.store.getMarketplace(owner, builtIn.name)) {
+                this.store.putMarketplace({
+                    owner,
+                    name: builtIn.name,
+                    source: { repo: builtIn.repo },
+                    enabled: builtIn.enabled,
+                    builtIn: true,
+                    tab: builtIn.tab,
+                    catalog: [],
+                });
+            }
+        }
+        return this.store.listMarketplaces(owner);
+    }
+
+    protected requireMarketplace(owner: string, name: string): QaapPluginMarketplaceRecord {
+        this.ensureBuiltIns(owner);
+        const record = this.store.getMarketplace(owner, name);
+        if (!record) {
+            throw new QaapPluginError('not-found', 'Unknown marketplace.');
+        }
+        return record;
+    }
+
+    /** Reads `.claude-plugin/marketplace.json` at the commit `source.ref` points to now. */
+    protected async readMarketplace(owner: string, source: QaapPluginMarketplaceSource): Promise<{ sha: string; parsed: QaapParsedMarketplace }> {
+        const token = this.tokens.resolve(owner);
+        const sha = await this.github.resolveCommit(source.repo, source.ref, token);
+        const text = await this.github.readFile(source.repo, sha, QAAP_MARKETPLACE_MANIFEST_PATH, token);
+        if (text === undefined) {
+            throw new QaapPluginError('invalid-manifest', 'The repository has no .claude-plugin/marketplace.json.');
+        }
+        let json: unknown;
+        try {
+            json = JSON.parse(text);
+        } catch {
+            throw new QaapPluginError('invalid-manifest', 'The marketplace is not valid JSON.');
+        }
+        const result = parseQaapMarketplace(json);
+        if (!result.value) {
+            throw new QaapPluginError('invalid-manifest', result.errors[0] ?? 'The marketplace is not valid.');
+        }
+        return { sha, parsed: result.value };
+    }
+
+    /**
+     * Catalog records of a parsed marketplace. A relative source becomes a GitHub source inside the marketplace
+     * repository at the marketplace's commit, so the plugin is pinned to the same snapshot as its catalog.
+     */
+    protected toCatalog(parsed: QaapParsedMarketplace, repo: string, sha: string): QaapPluginCatalogRecord[] {
+        return parsed.plugins.map(plugin => ({
+            name: plugin.name,
+            description: plugin.description,
+            version: plugin.version,
+            author: plugin.author,
+            category: plugin.category,
+            keywords: plugin.keywords,
+            license: plugin.license,
+            homepage: plugin.homepage,
+            iconUrl: plugin.iconUrl,
+            strict: plugin.strict,
+            source: this.resolveSource(plugin.source, repo, sha),
+            manifest: plugin.manifest,
+        }));
+    }
+
+    protected resolveSource(source: QaapPluginSource, repo: string, sha: string): QaapPluginSource {
+        if (source.kind === 'relative') {
+            return { kind: 'github', repo, sha, path: source.path };
+        }
+        return source;
+    }
+
+    protected toEntryDto(plugin: QaapPluginCatalogRecord, marketplace: string, installed: QaapInstalledPluginRecord | undefined): QaapPluginCatalogEntryDTO {
+        const installable = plugin.source.kind === 'github';
+        return {
+            id: `${plugin.name}${QAAP_PLUGIN_ID_SEPARATOR}${marketplace}`,
+            name: plugin.name,
+            marketplace,
+            description: plugin.description ?? '',
+            version: plugin.version,
+            author: plugin.author,
+            category: plugin.category,
+            keywords: plugin.keywords.length ? plugin.keywords : undefined,
+            license: plugin.license,
+            homepage: plugin.homepage,
+            iconUrl: plugin.iconUrl,
+            installable,
+            reason: installable ? undefined : 'unsupported-source',
+            installed: installed ? { version: installed.version, sha: installed.sha, enabled: installed.enabled, installedAt: installed.installedAt } : undefined,
+        };
+    }
+
+    protected toInstalledDto(plugin: QaapInstalledPluginRecord): QaapInstalledPluginDTO {
+        return {
+            id: plugin.id,
+            name: plugin.name,
+            marketplace: plugin.marketplace,
+            version: plugin.version,
+            sha: plugin.sha,
+            enabled: plugin.enabled,
+            installedAt: plugin.installedAt,
+            license: plugin.manifest.license,
+            description: plugin.manifest.description,
+            components: { skills: plugin.components.skills, commands: plugin.components.commands },
+            unsupportedComponents: plugin.unsupported,
+        };
+    }
+
+    protected toMarketplaceDto(record: QaapPluginMarketplaceRecord): QaapPluginMarketplaceDTO {
+        return {
+            name: record.name,
+            source: record.source.ref ? `${record.source.repo}@${record.source.ref}` : record.source.repo,
+            enabled: record.enabled,
+            builtIn: record.builtIn,
+            tab: record.tab as QaapPluginCatalogTab,
+            lastRefreshedAt: record.refreshedAt,
+            error: record.error === undefined ? undefined : QaapPluginMessages.of(storedRefreshErrorCode(record.error)),
+        };
+    }
+
+    protected isBuiltInName(name: string): boolean {
+        return QAAP_PLUGIN_BUILT_IN_MARKETPLACES.some(builtIn => builtIn.name === name);
+    }
+}
+
+/** The code a refresh stored. Rows written before codes were stored hold a message, which maps to `refresh-failed`. */
+function storedRefreshErrorCode(stored: string): QaapPluginErrorCode {
+    return (QAAP_PLUGIN_ERROR_CODES as ReadonlyArray<string>).includes(stored) ? stored as QaapPluginErrorCode : 'refresh-failed';
+}
+
+function matchesQuery(entry: QaapPluginCatalogEntryDTO, needle: string): boolean {
+    return [entry.name, entry.description, entry.category ?? '', ...(entry.keywords ?? [])]
+        .some(text => text.toLowerCase().includes(needle));
+}

@@ -506,7 +506,13 @@ export function currentQaapDelegationMcpConfigOptions(): QaapDelegationMcpConfig
 
 /** Prefix of the private per-task directories holding a Claude `--mcp-config` file. */
 export const QAAP_DELEGATION_CONFIG_DIR_PREFIX = 'delegation-';
-const QAAP_DELEGATION_CONFIG_DIR_BASENAME_PREFIX = `qaap-agent-prompt-${QAAP_DELEGATION_CONFIG_DIR_PREFIX}`;
+export const QAAP_DELEGATION_CONFIG_DIR_BASENAME_PREFIX = `qaap-agent-prompt-${QAAP_DELEGATION_CONFIG_DIR_PREFIX}`;
+/** Prefix of the per-turn read-only copies of enabled plugins (skills and commands) staged by the plugin injection. */
+export const QAAP_AGENT_PLUGIN_STAGE_PREFIX = `${QAAP_DELEGATION_CONFIG_DIR_BASENAME_PREFIX}plugins-`;
+/** Staged plugin copies per task. Kept apart from {@link configDirsByTask}: a turn releases delegation files mid-run, not these. */
+const pluginStageDirsByTask = new Map<string, string[]>();
+/** Staged plugin copies in use by a live turn: a sweep never removes them. */
+const activePluginStageDirs = new Set<string>();
 /** Directory below a sandbox's `sharedRoot` that holds the per-task delegation directories. */
 export const QAAP_DELEGATION_SANDBOX_DIRNAME = '.qaap-delegation';
 /** Node binary inside a sandbox: the toolchain's (first on PATH in broker mode) or the image's own. */
@@ -664,6 +670,47 @@ export function resetQaapDelegationSweepThrottle(): void {
     lastSweepByBase.clear();
 }
 
+/**
+ * Tracks a staged, read-only plugin copy of a turn so {@link releaseQaapAgentPluginStages} and the stale sweep
+ * can remove it. Only the backend creates these (never chowned to the agent), so the agent cannot rearrange them.
+ */
+export function registerQaapAgentPluginStage(taskId: string, dir: string): void {
+    pluginStageDirsByTask.set(taskId, [...(pluginStageDirsByTask.get(taskId) ?? []), dir]);
+    activePluginStageDirs.add(dir);
+}
+
+/** Removes the plugin copies a task staged (after its turn ends). Idempotent; never throws. */
+export function releaseQaapAgentPluginStages(taskId: string): void {
+    const dirs = pluginStageDirsByTask.get(taskId);
+    if (!dirs) {
+        return;
+    }
+    pluginStageDirsByTask.delete(taskId);
+    for (const dir of dirs) {
+        activePluginStageDirs.delete(dir);
+        removeQaapStagedPluginTree(dir);
+    }
+}
+
+/**
+ * Removes a staged plugin copy. Its directories are 0555 (read-only), so each is made writable first (the backend
+ * owns them). Every entry is `lstat`ed and never followed: a symlink is unlinked, not its target.
+ */
+export function removeQaapStagedPluginTree(dir: string): void {
+    try {
+        const stat = fs.lstatSync(dir);
+        if (stat.isDirectory()) {
+            fs.chmodSync(dir, 0o700);
+            for (const entry of fs.readdirSync(dir)) {
+                removeQaapStagedPluginTree(path.join(dir, entry));
+            }
+        }
+        fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+        // Gone meanwhile, or not removable by this process: the next sweep retries it.
+    }
+}
+
 /** Who may be removed by a sweep, and how much work one pass may do. */
 export interface QaapDelegationSweepOptions {
     /** The agent identity of the sandbox: its own entries are removed running as that uid, never as the backend. */
@@ -706,7 +753,20 @@ export function sweepStaleQaapDelegationMcpConfigs(
             break;
         }
         const dir = path.join(tmpDir, entry);
-        if ([...configDirsByTask.values()].some(dirs => dirs.includes(dir))) {
+        if ([...configDirsByTask.values()].some(dirs => dirs.includes(dir)) || activePluginStageDirs.has(dir)) {
+            continue;
+        }
+        if (entry.startsWith(QAAP_AGENT_PLUGIN_STAGE_PREFIX)) {
+            // A read-only plugin copy: removed only when this backend made it and it is old enough.
+            try {
+                const stat = fs.lstatSync(dir);
+                if (stat.isDirectory() && (minAgeMs <= 0 || Date.now() - stat.mtimeMs >= minAgeMs) && (backendUid === undefined || stat.uid === backendUid)) {
+                    removeQaapStagedPluginTree(dir);
+                    removed++;
+                }
+            } catch {
+                // Gone meanwhile: nothing to do.
+            }
             continue;
         }
         try {
