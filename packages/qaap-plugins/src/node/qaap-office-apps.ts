@@ -24,6 +24,21 @@ interface OfficeApp {
 
 const apps = new Map<QaapOfficeAppName, OfficeApp>();
 
+/*
+ * Header icons are Lucide icons (https://lucide.dev), inlined as SVG so the viewer needs no fonts or network.
+ * Lucide is licensed under the ISC License; portions derived from Feather are MIT (Copyright (c) 2013-2023 Cole Bemis).
+ */
+const ICON_PANEL_LEFT = '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>';
+const ICON_CHEVRON_DOWN = '<path d="m6 9 6 6 6-6"/>';
+const ICON_SEARCH = '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>';
+const ICON_ELLIPSIS = '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>';
+
+function icon(paths: string, size: number, className?: string): string {
+    const classes = className ? `office-icon ${className}` : 'office-icon';
+    const sizing = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"`;
+    return `<svg class="${classes}" ${sizing} stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
+}
+
 function labels(name: QaapOfficeAppName): { title: string; description: string } {
     switch (name) {
         case 'pdf': return {
@@ -132,10 +147,10 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
 <style>${style()}</style>
 <header id="office-toolbar" hidden>
     <div id="office-toolbar-main">
-        <button id="office-navigation-toggle" type="button" aria-controls="office-navigation" aria-expanded="false"
-            aria-label="${html(nls.localize('qaap/office/navigation', 'File navigation'))}" hidden><span aria-hidden="true">▤</span></button>
+        <button id="office-navigation-toggle" class="office-icon-button" type="button" aria-controls="office-navigation" aria-expanded="false"
+            aria-label="${html(nls.localize('qaap/office/navigation', 'File navigation'))}" hidden>${icon(ICON_PANEL_LEFT, 18)}</button>
         <details id="office-files">
-            <summary><span id="office-filename"></span><span aria-hidden="true">⌄</span></summary>
+            <summary class="office-filename-summary"><span id="office-filename"></span>${icon(ICON_CHEVRON_DOWN, 14, 'office-chevron')}</summary>
             <div class="office-popup">
                 <p>${html(nls.localize('qaap/office/recent', 'Recent files'))}</p>
                 <div id="office-recent"></div>
@@ -172,9 +187,9 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
             data-no-composer="${html(nls.localize('qaap/office/noComposer', 'Open a conversation or select a project to use this selection.'))}"
             data-copy="${html(nls.localize('qaap/office/copy', 'Copy'))}"
             data-copied="${html(nls.localize('qaap/office/copied', 'Copied'))}"></div>
-        <button id="office-find" type="button" aria-label="${html(label.find)}" title="${html(label.find)}" hidden><span class="office-magnifier" aria-hidden="true"></span></button>
+        <button id="office-find" class="office-icon-button" type="button" aria-label="${html(label.find)}" title="${html(label.find)}" hidden>${icon(ICON_SEARCH, 18)}</button>
         <details id="office-menu">
-            <summary aria-label="${html(nls.localize('qaap/office/viewOptions', 'File options'))}">···</summary>
+            <summary class="office-icon-button" aria-label="${html(nls.localize('qaap/office/viewOptions', 'File options'))}">${icon(ICON_ELLIPSIS, 18)}</summary>
             <div class="office-popup">
                 <div id="office-fit" hidden>
                     <button type="button" data-fit="width" aria-pressed="true">${html(nls.localize('qaap/office/fitWidth', 'Fit width'))}</button>

@@ -132,8 +132,61 @@ summary:hover {
     white-space: nowrap;
 }
 
+/* ZCode-style header: one 48px row, filename dropdown on the left, plain stroke icons on the right. */
+#office-toolbar-main {
+    box-sizing: border-box;
+    height: 48px;
+    padding: 0 12px;
+    gap: 4px;
+}
+
+#office-toolbar .office-icon {
+    display: block;
+    flex: none;
+    pointer-events: none;
+}
+
+#office-toolbar-main .office-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--office-muted);
+}
+
+#office-toolbar-main .office-icon-button:hover {
+    background: color-mix(in srgb, var(--office-text) 12%, var(--office-bg));
+    color: var(--office-text);
+}
+
+#office-files > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    vertical-align: middle;
+}
+
 #office-filename {
-    font-weight: 600;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 20px;
+}
+
+.office-chevron {
+    flex: none;
+    color: var(--office-muted);
 }
 
 .office-popup {
@@ -190,28 +243,6 @@ summary:hover {
     border-bottom: 1px solid var(--office-line);
     padding-bottom: 4px;
     margin-bottom: 4px;
-}
-
-.office-magnifier {
-    display: inline-block;
-    width: 9px;
-    height: 9px;
-    border: 1.5px solid currentColor;
-    border-radius: 50%;
-    position: relative;
-    margin-inline-end: 2px;
-}
-
-.office-magnifier::after {
-    content: "";
-    position: absolute;
-    width: 5px;
-    height: 1.5px;
-    background: currentColor;
-    inset-inline-start: 8px;
-    top: 9px;
-    transform: rotate(45deg);
-    transform-origin: left;
 }
 
 .office-view-controls,
