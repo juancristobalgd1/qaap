@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { QAAP_MARKETPLACE_MANIFEST_PATH } from '../common/qaap-plugin-manifest';
 import { QaapPluginError } from '../common/qaap-plugin-types';
+import { isWithinDirectory } from './qaap-plugin-paths';
 
 /** Largest marketplace.json read from disk. */
 export const QAAP_LOCAL_MARKETPLACE_MAX_BYTES = 2 * 1024 * 1024;
@@ -151,7 +152,7 @@ export function copyLocalPlugin(root: string, pluginDir: string, destination: st
 /** The real path of `candidate` when it is `root` or inside it; a plugin that points elsewhere is refused. */
 export function resolveInside(root: string, candidate: string): string {
     const real = fs.realpathSync(path.resolve(root, candidate));
-    if (real !== root && !real.startsWith(root + path.sep)) {
+    if (!isWithinDirectory(root, real)) {
         throw new QaapPluginError('invalid-input', 'The plugin directory is outside its marketplace.');
     }
     return real;
