@@ -665,9 +665,14 @@
     line-height: 1.45;
 }
 
+/* A single-line field: the global `flex: 2 1 240px` would give it a 240px height inside the column body. */
 .qaap-plugins-add-dialog .qaap-plugins-add-source {
     box-sizing: border-box;
+    flex: none;
     width: 100%;
+    height: 40px;
+    min-height: 40px;
+    line-height: normal;
     padding: var(--q-space-4, 8px) var(--q-space-6, 12px);
     border: 1px solid var(--theia-input-border, #454545);
     border-radius: 6px;

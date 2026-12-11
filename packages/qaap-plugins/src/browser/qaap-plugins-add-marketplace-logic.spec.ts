@@ -8,6 +8,7 @@ import {
     canSubmitAddMarketplace,
     checkAddMarketplaceSource,
     firstDroppedLine,
+    isUnsupportedMarketplaceHost,
 } from './qaap-plugins-add-marketplace-logic';
 
 describe('Add marketplace logic', () => {
@@ -22,6 +23,31 @@ describe('Add marketplace logic', () => {
 
         it('is disabled while a request is in flight', () => {
             expect(canSubmitAddMarketplace({ source: 'acme/tools', acknowledged: true, busy: true })).to.equal(false);
+        });
+
+        it('is disabled for unsupported git hosts even when acknowledged', () => {
+            const acknowledged = { acknowledged: true, busy: false };
+            expect(canSubmitAddMarketplace({ source: 'https://gitlab.com/acme/tools', ...acknowledged })).to.equal(false);
+            expect(canSubmitAddMarketplace({ source: 'https://bitbucket.org/acme/tools', ...acknowledged })).to.equal(false);
+            expect(canSubmitAddMarketplace({ source: 'git@github.com:acme/tools.git', ...acknowledged })).to.equal(false);
+        });
+
+        it('is enabled again once the source is a supported GitHub repository or an allowed local path', () => {
+            const acknowledged = { acknowledged: true, busy: false };
+            expect(canSubmitAddMarketplace({ source: 'https://gitlab.com/acme/tools', ...acknowledged })).to.equal(false);
+            expect(canSubmitAddMarketplace({ source: 'acme/tools', ...acknowledged })).to.equal(true);
+            expect(canSubmitAddMarketplace({ source: '/Users/me/plugins', ...acknowledged })).to.equal(true);
+        });
+    });
+
+    describe('isUnsupportedMarketplaceHost', () => {
+        it('is true only for git hosts other than GitHub', () => {
+            expect(isUnsupportedMarketplaceHost('https://gitlab.com/acme/tools')).to.equal(true);
+            expect(isUnsupportedMarketplaceHost('git@example.com:acme/tools.git')).to.equal(true);
+            expect(isUnsupportedMarketplaceHost('acme/tools')).to.equal(false);
+            expect(isUnsupportedMarketplaceHost('/Users/me/plugins')).to.equal(false);
+            expect(isUnsupportedMarketplaceHost('justaword')).to.equal(false);
+            expect(isUnsupportedMarketplaceHost('   ')).to.equal(false);
         });
     });
 

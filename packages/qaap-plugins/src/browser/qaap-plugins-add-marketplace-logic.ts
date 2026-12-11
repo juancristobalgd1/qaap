@@ -47,9 +47,18 @@ export function checkAddMarketplaceSource(value: string, localSources: boolean):
     return { ok: true, kind: result.kind };
 }
 
-/** "Add marketplace" is enabled only with a non-empty source, the risk box ticked, and no request in flight. */
+/**
+ * "Add marketplace" is enabled only with a non-empty source, the risk box ticked, no request in flight, and a source
+ * that is not an unsupported git host (GitLab, Bitbucket, `git@…`). Other refusals keep the button enabled and show
+ * their inline message.
+ */
 export function canSubmitAddMarketplace(draft: QaapAddMarketplaceDraft): boolean {
-    return !draft.busy && draft.acknowledged && draft.source.trim() !== '';
+    return !draft.busy && draft.acknowledged && draft.source.trim() !== '' && !isUnsupportedMarketplaceHost(draft.source);
+}
+
+/** True when the typed text names a git host other than GitHub; empty text is not an unsupported host. */
+export function isUnsupportedMarketplaceHost(value: string): boolean {
+    return value.trim() !== '' && classifyQaapMarketplaceSource(value) === 'unsupported-host';
 }
 
 /** The first line of dropped text or a dropped URI list, trimmed; `undefined` when there is none. */

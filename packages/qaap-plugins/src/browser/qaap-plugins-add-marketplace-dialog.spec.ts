@@ -105,13 +105,28 @@ describe('QaapPluginsAddMarketplaceDialog', () => {
         expect(submit().disabled).to.equal(false);
     });
 
-    it('explains an unsupported host inline and does not send the request', () => {
+    it('explains an unsupported host inline, disables Add and does not send the request', () => {
         dialog.open(options);
         type('https://gitlab.com/acme/tools');
         tick();
         expect(errorLine().textContent).to.equal('Only GitHub repositories are supported for now.');
+        expect(submit().disabled).to.equal(true);
         submit().click();
         expect(options.submit.called).to.equal(false);
+    });
+
+    it('disables Add for Bitbucket and git@ addresses, and enables it again for GitHub or a local path', () => {
+        dialog.open(options);
+        tick();
+        type('https://bitbucket.org/acme/tools');
+        expect(submit().disabled).to.equal(true);
+        type('git@github.com:acme/tools.git');
+        expect(submit().disabled).to.equal(true);
+        type('acme/tools');
+        expect(errorLine().hidden).to.equal(true);
+        expect(submit().disabled).to.equal(false);
+        type('/Users/me/plugins');
+        expect(submit().disabled).to.equal(false);
     });
 
     it('hides the desktop-only controls when local sources are not allowed', () => {
