@@ -4,11 +4,20 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import { QAAP_OFFICE_AGENT, QAAP_OFFICE_AGENT_READY, isQaapOfficeAgentResult, type QaapOfficeAgentResult } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
+import {
+    QAAP_OFFICE_AGENT,
+    QAAP_OFFICE_AGENT_READY,
+    type QaapOfficeAgentResult,
+    type QaapOfficeDocumentNotice,
+    isQaapOfficeAgentResult,
+    isQaapOfficeDocumentNotice,
+} from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import {
     QAAP_AGENT_OFFICE_FILE_PATH,
     QAAP_AGENT_OFFICE_MIME_TYPES,
+    type QaapAgentOfficeAction,
     type QaapAgentOfficeLiveCommandEvent,
+    type QaapAgentOfficeOpenedBy,
     type QaapAgentOfficeOperation,
     type QaapOfficeAppId,
     parseQaapOfficeResult,
@@ -38,6 +47,17 @@ export interface QaapWorkHubOfficeAgentHost {
     openApp(app: QaapOfficeAppId): Promise<boolean>;
 }
 
+/** The document a viewer frame shows, as the host knows it from the viewer's notices. */
+interface QaapWorkHubOfficeDocument {
+    /** The viewer's counter of the notice that set this document; a notice with a lower or equal token is late. */
+    readonly token: number;
+    /** Displayed file name. */
+    readonly name: string;
+    readonly openedBy: QaapAgentOfficeOpenedBy;
+    /** Workspace path, only for a document the agent opened. */
+    readonly path?: string;
+}
+
 const NOT_HANDLED: QaapWorkHubOfficeOutcome = { handled: false };
 const VIEWER_TIMEOUT_MESSAGE = 'The Office viewer did not answer in time.';
 
@@ -54,15 +74,53 @@ function isOfficeAppId(value: unknown): value is QaapOfficeAppId {
 }
 
 /**
+ * The agent's action in the user's language. Each kind has its own literal `nls.localize` call so the localization
+ * extractor finds every key. File names, ranges, queries, sheets and cells are arguments, shown as they are.
+ */
+export function localizeQaapOfficeAgentAction(action: QaapAgentOfficeAction): string {
+    const first = action.args[0] ?? '';
+    switch (action.kind) {
+        case 'open':
+            return nls.localize('qaap/office/agentAction/open', 'Opening {0}', first);
+        case 'read-range':
+            return nls.localize('qaap/office/agentAction/readRange', 'Reading {0}', first);
+        case 'read-view':
+            return nls.localize('qaap/office/agentAction/readView', 'Reading current view');
+        case 'goto-page':
+            return nls.localize('qaap/office/agentAction/gotoPage', 'Going to page {0}', first);
+        case 'goto-slide':
+            return nls.localize('qaap/office/agentAction/gotoSlide', 'Going to slide {0}', first);
+        case 'goto-target':
+            return nls.localize('qaap/office/agentAction/gotoTarget', 'Going to {0}', first);
+        case 'goto-location':
+            return nls.localize('qaap/office/agentAction/gotoLocation', 'Going to location');
+        case 'find':
+            return nls.localize('qaap/office/agentAction/find', 'Finding “{0}”', first);
+        case 'find-text':
+            return nls.localize('qaap/office/agentAction/findText', 'Finding text');
+        case 'open-document':
+            return nls.localize('qaap/office/agentAction/openDocument', 'Opening document');
+        case 'inspect':
+        default:
+            return nls.localize('qaap/office/agentAction/inspect', 'Inspecting document');
+    }
+}
+
+/**
  * The Work Hub side of the agent's Office tools. For each `office-command` it: opens the viewer tab (for `open`), waits
  * for the viewer, fetches the workspace file (`open` only) and sends one command to the viewer frame. It also draws the
  * agent's presence: the frame glow, the "Agent: ..." pill and the viewer's own glow, held for a short time after the
  * last command. Commands are serialized by the live client, so this class runs one at a time.
+ *
+ * It tracks which document each viewer shows from the viewer's document notices, so a document the user opened after
+ * the agent is reported by its own name and never with the agent's stale path.
  */
 export class QaapWorkHubOfficeAgentBridge {
 
     protected readonly readyFrames = new WeakSet<HTMLIFrameElement>();
-    protected readonly loadedPaths = new WeakMap<HTMLIFrameElement, string>();
+    protected readonly documents = new WeakMap<HTMLIFrameElement, QaapWorkHubOfficeDocument>();
+    /** Workspace path of the agent `load` in flight, per frame: the notice of that load takes it. */
+    protected readonly pendingLoadPaths = new WeakMap<HTMLIFrameElement, string>();
     protected readonly clearTimers = new Map<HTMLIFrameElement, number>();
     protected nextRequestId = 1;
     protected readonly onMessage = (event: MessageEvent): void => {
@@ -70,7 +128,14 @@ export class QaapWorkHubOfficeAgentBridge {
         if (data && typeof data === 'object' && data.type === QAAP_OFFICE_AGENT_READY) {
             const frame = this.frameOf(event.source);
             if (frame) {
+                // A viewer that starts (again) has no document yet: forget the one the previous viewer showed.
                 this.readyFrames.add(frame);
+                this.documents.delete(frame);
+            }
+        } else if (isQaapOfficeDocumentNotice(event.data)) {
+            const frame = this.frameOf(event.source);
+            if (frame) {
+                this.handleDocumentNotice(frame, event.data);
             }
         }
     };
@@ -97,7 +162,7 @@ export class QaapWorkHubOfficeAgentBridge {
     async run(event: QaapAgentOfficeLiveCommandEvent, signal: AbortSignal): Promise<QaapWorkHubOfficeOutcome | undefined> {
         const op: QaapAgentOfficeOperation = event.operation;
         const request = (event.request ?? {}) as Record<string, unknown>;
-        const label = event.actionLabel;
+        const label = event.action ? localizeQaapOfficeAgentAction(event.action) : undefined;
         let frame: HTMLIFrameElement | undefined;
         let app: QaapOfficeAppId | undefined;
         let path: string | undefined;
@@ -119,6 +184,7 @@ export class QaapWorkHubOfficeAgentBridge {
             if (!fetched.ok) {
                 return failed(fetched.error);
             }
+            this.pendingLoadPaths.set(frame, path);
             body = { file: fetched.file, label };
         } else {
             frame = this.visibleFrame(undefined);
@@ -126,7 +192,6 @@ export class QaapWorkHubOfficeAgentBridge {
                 return signal.aborted ? undefined : NOT_HANDLED;
             }
             app = this.appOf(frame);
-            path = this.loadedPaths.get(frame);
             body = { args: request, label };
         }
         this.beginActivity(frame, label);
@@ -140,15 +205,35 @@ export class QaapWorkHubOfficeAgentBridge {
         if (!answer.ok) {
             return failed(answer.error);
         }
-        if (op === 'open' && path) {
-            this.loadedPaths.set(frame, path);
+        if (op === 'open' && path && !this.documents.has(frame)) {
+            // The viewer always sends its notice before answering; this keeps the open answer right if it did not.
+            this.documents.set(frame, { token: 0, name: path.split('/').pop() ?? path, openedBy: 'agent', path });
         }
+        const document = this.documents.get(frame);
+        const identity = document ? {
+            file: document.path ?? document.name,
+            ...(document.path ? { workspacePath: document.path } : {}),
+            openedBy: document.openedBy,
+        } : {};
         const checked = parseQaapOfficeResult(op, {
             ...(answer.result && typeof answer.result === 'object' ? answer.result as Record<string, unknown> : {}),
             ...(app ? { app } : {}),
-            ...(path ? { file: path } : {}),
+            ...identity,
         });
         return checked.ok ? { handled: true, ok: true, result: checked.value } : failed(checked.error);
+    }
+
+    /**
+     * The viewer now shows another document. A notice that is not newer than the one held is late and is ignored, so it
+     * cannot overwrite a newer load.
+     */
+    protected handleDocumentNotice(frame: HTMLIFrameElement, notice: QaapOfficeDocumentNotice): void {
+        const held = this.documents.get(frame);
+        if (held && notice.token <= held.token) {
+            return;
+        }
+        const path = notice.source === 'agent' ? this.pendingLoadPaths.get(frame) : undefined;
+        this.documents.set(frame, { token: notice.token, name: notice.name, openedBy: notice.source, path });
     }
 
     /** The visible, loaded viewer frame of `app` (any app when undefined). */

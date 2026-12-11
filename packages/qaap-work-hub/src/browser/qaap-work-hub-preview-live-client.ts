@@ -888,8 +888,9 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         if (!fetchFn) {
             return;
         }
+        let response: Response;
         try {
-            await fetchFn(RESULT_URL, {
+            response = await fetchFn(RESULT_URL, {
                 method: 'POST',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json' },
@@ -897,6 +898,17 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             });
         } catch {
             // Network drop — backend command timeout will recover cleanly.
+            return;
         }
+        if (response.ok || payload.handled !== true || payload.ok === false) {
+            return;
+        }
+        // The endpoint refused a handled result (for example over its body limit). Say so, so the agent gets a failure
+        // now instead of a timeout. The failure itself is not a handled result, so this does not loop.
+        const error = response.status === 413
+            ? 'The result is too large to send to the agent; ask for a smaller range.'
+            : `The result could not be delivered to the agent (HTTP ${response.status}).`;
+        console.warn(`[qaap] live result for ${payload.requestId} refused: HTTP ${response.status}`);
+        await this.postResult({ requestId: payload.requestId, handled: true, ok: false, error });
     }
 }

@@ -5,16 +5,18 @@
 
 import { expect } from 'chai';
 import {
+    QAAP_AGENT_OFFICE_READ_MAX_TSV_CHARS,
     QAAP_AGENT_OFFICE_TOOLS,
-    describeQaapAgentOfficeAction,
     isQaapAgentOfficeToolCall,
     isQaapAgentOfficeToolsEnabled,
     parseQaapOfficeGotoRequest,
     parseQaapOfficeFindRequest,
     parseQaapOfficeOpenRequest,
     parseQaapOfficeReadRequest,
+    parseQaapOfficeResult,
     parseQaapOfficeStateRequest,
     parseQaapOfficeWorkspacePath,
+    qaapAgentOfficeAction,
     qaapAgentOfficeMcpOperation,
     qaapOfficeAppForPath,
 } from './qaap-agent-office-protocol';
@@ -126,19 +128,54 @@ describe('qaap-agent-office-protocol', () => {
     });
 
     describe('action labels', () => {
-        it('describes each operation for the viewer pill', () => {
-            expect(describeQaapAgentOfficeAction('open', { path: 'reports/report.pdf' })).to.equal('Opening report.pdf');
-            expect(describeQaapAgentOfficeAction('state')).to.equal('Inspecting document');
-            expect(describeQaapAgentOfficeAction('read', { range: 'page 3' })).to.equal('Reading page 3');
-            expect(describeQaapAgentOfficeAction('read')).to.equal('Reading current view');
-            expect(describeQaapAgentOfficeAction('goto', { sheet: 'Sheet1', cell: 'B20' })).to.equal('Going to Sheet1!B20');
-            expect(describeQaapAgentOfficeAction('goto', { page: 4 })).to.equal('Going to page 4');
-            expect(describeQaapAgentOfficeAction('find', { query: 'revenue' })).to.equal('Finding “revenue”');
+        it('describes each operation as a structured action (kind and args, no English text)', () => {
+            expect(qaapAgentOfficeAction('open', { path: 'reports/report.pdf' })).to.deep.equal({ kind: 'open', args: ['report.pdf'] });
+            expect(qaapAgentOfficeAction('state')).to.deep.equal({ kind: 'inspect', args: [] });
+            expect(qaapAgentOfficeAction('read', { range: 'page 3' })).to.deep.equal({ kind: 'read-range', args: ['page 3'] });
+            expect(qaapAgentOfficeAction('read')).to.deep.equal({ kind: 'read-view', args: [] });
+            expect(qaapAgentOfficeAction('goto', { sheet: 'Sheet1', cell: 'B20' })).to.deep.equal({ kind: 'goto-target', args: ['Sheet1!B20'] });
+            expect(qaapAgentOfficeAction('goto', { page: 4 })).to.deep.equal({ kind: 'goto-page', args: ['4'] });
+            expect(qaapAgentOfficeAction('goto', { slide: 2 })).to.deep.equal({ kind: 'goto-slide', args: ['2'] });
+            expect(qaapAgentOfficeAction('find', { query: 'revenue' })).to.deep.equal({ kind: 'find', args: ['revenue'] });
         });
 
         it('clips long file names and queries', () => {
-            expect(describeQaapAgentOfficeAction('open', { path: `${'n'.repeat(80)}.pdf` }).length).to.be.lessThan(50);
-            expect(describeQaapAgentOfficeAction('find', { query: 'q'.repeat(200) }).length).to.be.lessThan(50);
+            expect(qaapAgentOfficeAction('open', { path: `${'n'.repeat(80)}.pdf` }).args[0].length).to.be.lessThan(50);
+            expect(qaapAgentOfficeAction('find', { query: 'q'.repeat(200) }).args[0].length).to.be.lessThan(50);
+        });
+    });
+
+    describe('size-bounded results', () => {
+        const row = (cell: string): string => cell;
+
+        it('cuts a TSV of 100 cells of 30,000 characters at a row boundary, under the character budget, and says so', () => {
+            const cell = 'x'.repeat(30_000);
+            const tsv = Array.from({ length: 100 }, () => row(cell)).join('\n');
+            const parsed = parseQaapOfficeResult('read', { app: 'spreadsheets', tsv });
+            expect(parsed.ok).to.equal(true);
+            const value = (parsed as { ok: true; value: Record<string, unknown> }).value;
+            expect(value.truncated).to.equal(true);
+            const kept = String(value.tsv);
+            expect(kept.length).to.be.at.most(QAAP_AGENT_OFFICE_READ_MAX_TSV_CHARS);
+            // Whole rows only: every kept line is one complete cell.
+            expect(kept.split('\n').every(line => line === cell)).to.equal(true);
+            expect(kept.split('\n').length).to.equal(6);
+            expect(String(value.note)).to.contain('cut to fit');
+            expect(JSON.stringify(value).length).to.be.lessThan(2 * 1024 * 1024);
+        });
+
+        it('leaves a small TSV alone and does not set truncated', () => {
+            const parsed = parseQaapOfficeResult('read', { app: 'spreadsheets', tsv: 'a\tb\n1\t2' });
+            expect(parsed).to.deep.include({ ok: true });
+            expect((parsed as { value: Record<string, unknown> }).value).to.deep.include({ tsv: 'a\tb\n1\t2', truncated: false });
+        });
+
+        it('validates openedBy and workspacePath on an open or state result', () => {
+            expect(parseQaapOfficeResult('state', { app: 'pdf', file: 'b.pdf', openedBy: 'user' }))
+                .to.deep.include({ ok: true });
+            expect((parseQaapOfficeResult('state', { app: 'pdf', file: 'b.pdf', openedBy: 'user' }) as { value: Record<string, unknown> }).value)
+                .to.not.have.property('workspacePath');
+            expect(parseQaapOfficeResult('state', { app: 'pdf', file: 'b.pdf', openedBy: 'robot' }).ok).to.equal(false);
         });
     });
 });

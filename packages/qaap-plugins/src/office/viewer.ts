@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import {
-    QAAP_OFFICE_AGENT_READY, QAAP_OFFICE_AGENT_RESULT, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT,
+    QAAP_OFFICE_AGENT_READY, QAAP_OFFICE_AGENT_RESULT, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_DOCUMENT, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT,
     type QaapOfficePickRequest, type QaapOfficePickResult, isQaapOfficeAgentCommand, type QaapOfficeAgentCommand,
+    type QaapOfficeDocumentNotice, type QaapOfficeDocumentSource,
 } from '../common/qaap-office-apps';
 import { type OfficeAgentAdapter, resetOfficeAgentFind, runOfficeAgentOp, setOfficeAgentAura } from './office-agent';
 
@@ -224,7 +225,9 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         navigationToggle.setAttribute('aria-expanded', String(visible));
     };
     /** Opens `file` in the viewer; resolves true when it is now the open document. */
-    const open = async (file: File | undefined): Promise<boolean> => {
+    // Counts every document the viewer shows; the host drops any notice older than the one it holds.
+    let documentToken = 0;
+    const open = async (file: File | undefined, source: QaapOfficeDocumentSource = 'user'): Promise<boolean> => {
         if (!file) {
             return false;
         }
@@ -302,6 +305,9 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
                 return button;
             }));
             resetOfficeAgentFind();
+            // Before the agent's result (same window, same order), so the host knows the new document first.
+            const notice: QaapOfficeDocumentNotice = { type: QAAP_OFFICE_DOCUMENT, name: file.name, source, token: ++documentToken };
+            window.parent.postMessage(notice, '*');
             return true;
         } catch {
             candidate.remove();
@@ -487,7 +493,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
                 if (active || !command.file) {
                     throw new Error('The viewer is busy opening another file.');
                 }
-                if (!await open(command.file) || !view) {
+                if (!await open(command.file, 'agent') || !view) {
                     throw new Error(error.dataset.open || 'The document could not be opened.');
                 }
                 replyAgent(command.requestId, { ok: true, result: await runOfficeAgentOp(view, 'state', {}, command.label) });

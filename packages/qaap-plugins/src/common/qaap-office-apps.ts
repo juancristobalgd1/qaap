@@ -111,6 +111,33 @@ export function isQaapOfficeAgentCommand(data: unknown): data is QaapOfficeAgent
     return value.op !== 'load' || value.file instanceof File;
 }
 
+/**
+ * Viewer -> host: the viewer now shows a different document (agent load, or the user's picker, drop or Recent). `token`
+ * rises with every document the viewer shows, so the host keeps only the newest notice. `name` is the displayed file name.
+ */
+export const QAAP_OFFICE_DOCUMENT = 'qaap.office.document.v1';
+
+export type QaapOfficeDocumentSource = 'agent' | 'user';
+
+export interface QaapOfficeDocumentNotice {
+    readonly type: typeof QAAP_OFFICE_DOCUMENT;
+    readonly name: string;
+    readonly source: QaapOfficeDocumentSource;
+    readonly token: number;
+}
+
+/** Guards a document notice: a file name without control characters, a known source and a positive safe token. */
+export function isQaapOfficeDocumentNotice(data: unknown): data is QaapOfficeDocumentNotice {
+    if (!data || typeof data !== 'object') {
+        return false;
+    }
+    const value = data as Partial<QaapOfficeDocumentNotice>;
+    return value.type === QAAP_OFFICE_DOCUMENT && typeof value.name === 'string' && value.name.length > 0 && value.name.length <= 255
+        && ![...value.name].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+        && (value.source === 'agent' || value.source === 'user')
+        && Number.isSafeInteger(value.token) && (value.token as number) > 0;
+}
+
 /** The viewer's answer to one command: `result` is the viewer body (the host adds app and file); `error` is user-facing. */
 export type QaapOfficeAgentResult = { readonly type: typeof QAAP_OFFICE_AGENT_RESULT; readonly requestId: number } & (
     { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: string }

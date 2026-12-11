@@ -165,7 +165,7 @@ describe('QaapAgentOfficeEndpoint', () => {
             conversationId: 'conv-1',
             operation: 'open',
             request: { path: 'reports/review.pdf', app: 'pdf' },
-            actionLabel: 'Opening review.pdf',
+            action: { kind: 'open', args: ['review.pdf'] },
         });
         expect(dispatch.command).to.not.have.property('cwdKey');
         expect(JSON.stringify(dispatch.command)).to.not.include(root);
@@ -361,6 +361,8 @@ describe('QaapAgentOfficeEndpoint viewer results', () => {
         expect(long.status).to.equal(200);
         expect(String(long.json.text)).to.have.lengthOf(QAAP_AGENT_OFFICE_READ_MAX_CHARS);
         expect(long.json.truncated).to.equal(true);
-        expect(long.json.note).to.equal(QAAP_AGENT_OFFICE_RESULT_NOTES.read);
+        // A cut read says so in its note, after the fixed note.
+        expect(long.json.note).to.contain(QAAP_AGENT_OFFICE_RESULT_NOTES.read);
+        expect(long.json.note).to.contain('cut to fit');
     });
 });

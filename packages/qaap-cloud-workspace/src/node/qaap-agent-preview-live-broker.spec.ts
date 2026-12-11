@@ -251,7 +251,7 @@ describe('QaapAgentPreviewLiveBroker', () => {
             conversationId: 'conv-1',
             operation: 'state',
             request: {},
-            actionLabel: 'Inspecting document',
+            action: { kind: 'inspect', args: [] },
         });
 
         const events = extractLiveEvents(alice.res.chunks);

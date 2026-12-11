@@ -80,6 +80,10 @@ export const QAAP_AGENT_OFFICE_READ_OPERATIONS: ReadonlySet<QaapAgentOfficeOpera
 /** Reads: text cap of `office_read` (characters) and the spreadsheet cell cap (cells, as TSV). */
 export const QAAP_AGENT_OFFICE_READ_MAX_CHARS = 12_000;
 export const QAAP_AGENT_OFFICE_READ_MAX_CELLS = 2_000;
+/** Character budget of the spreadsheet TSV in one result: a result must stay well under the live-result body limit (2 MB). */
+export const QAAP_AGENT_OFFICE_READ_MAX_TSV_CHARS = 200_000;
+/** Appended to a result's note when a text, TSV or selection field was cut to fit. */
+export const QAAP_AGENT_OFFICE_TRUNCATED_NOTE = 'The output was cut to fit; ask for a smaller range (a page, a slide or a sheet range) to read the rest.';
 /** Selection text returned by `office_state` (characters). */
 export const QAAP_AGENT_OFFICE_SELECTION_MAX_CHARS = 2_000;
 /** Longest one office command waits for the viewer (ms); the same as the preview broker's command timeout. */
@@ -359,9 +363,18 @@ export interface QaapAgentOfficeLocation {
     readonly label: string;
 }
 
+/**
+ * Which document the viewer shows. `file` is the path the agent opened (`workspacePath` set, `openedBy: 'agent'`) or the
+ * displayed name of a document the user opened in the viewer (no `workspacePath`, `openedBy: 'user'`). A stale agent path
+ * never describes a document the user replaced.
+ */
+export type QaapAgentOfficeOpenedBy = 'agent' | 'user';
+
 export interface QaapAgentOfficeOpenResult {
     readonly app: QaapOfficeAppId;
     readonly file: string;
+    readonly workspacePath?: string;
+    readonly openedBy?: QaapAgentOfficeOpenedBy;
     readonly location?: QaapAgentOfficeLocation;
     readonly note: string;
 }
@@ -369,6 +382,8 @@ export interface QaapAgentOfficeOpenResult {
 export interface QaapAgentOfficeStateResult {
     readonly app: QaapOfficeAppId;
     readonly file: string;
+    readonly workspacePath?: string;
+    readonly openedBy?: QaapAgentOfficeOpenedBy;
     readonly location?: QaapAgentOfficeLocation;
     readonly pages?: number;
     readonly slides?: number;
@@ -381,6 +396,8 @@ export interface QaapAgentOfficeStateResult {
 export interface QaapAgentOfficeReadResult {
     readonly app: QaapOfficeAppId;
     readonly file: string;
+    readonly workspacePath?: string;
+    readonly openedBy?: QaapAgentOfficeOpenedBy;
     readonly location?: QaapAgentOfficeLocation;
     /** Visible text (PDF, DOCX, PPTX), capped at {@link QAAP_AGENT_OFFICE_READ_MAX_CHARS}. */
     readonly text?: string;
@@ -453,45 +470,62 @@ export interface QaapAgentOfficeLiveCommandEvent {
      * resolves the root from the conversation.
      */
     readonly request: QaapAgentOfficeRequest;
-    readonly actionLabel?: string;
+    /** The action, structured: the frontend localizes it (see `localizeQaapOfficeAgentAction`). Absent for old senders. */
+    readonly action?: QaapAgentOfficeAction;
     readonly timestamp: number;
 }
+
+/**
+ * What the agent is doing, as data. The frontend renders it with `nls.localize('qaap/office/agentAction/<kind>', …)`
+ * (one literal call per kind, in the Work Hub bridge), so the words can be translated. File names, ranges, queries,
+ * sheet names and cells are `args`: data, never translated.
+ */
+export interface QaapAgentOfficeAction {
+    readonly kind: QaapAgentOfficeActionKind;
+    /** Substituted in order into the localized text ({0}, {1}). Already clipped to fit the pill. */
+    readonly args: readonly string[];
+}
+
+/** Every action kind. Each has a `qaap/office/agentAction/<kind>` localization key in the Work Hub bridge. */
+export type QaapAgentOfficeActionKind =
+    | 'open' | 'open-document' | 'inspect' | 'read-range' | 'read-view'
+    | 'goto-page' | 'goto-slide' | 'goto-target' | 'goto-location' | 'find' | 'find-text';
 
 /** Truncates a label fragment (file name, query, cell) for the pill. */
 function clip(value: string, max: number): string {
     return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-/** Concise label of an agent office action for the viewer's pill ("Opening report.pdf", "Reading page 3"). */
-export function describeQaapAgentOfficeAction(operation: QaapAgentOfficeOperation, request?: unknown): string {
+/** Structured label of an agent office action ("open" with the file name, "goto-page" with the page). */
+export function qaapAgentOfficeAction(operation: QaapAgentOfficeOperation, request?: unknown): QaapAgentOfficeAction {
     const rec = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>;
     switch (operation) {
         case 'open': {
             const path = typeof rec.path === 'string' ? rec.path : '';
             const name = path.split('/').pop() ?? '';
-            return name ? `Opening ${clip(name, 40)}` : 'Opening document';
+            return name ? { kind: 'open', args: [clip(name, 40)] } : { kind: 'open-document', args: [] };
         }
         case 'state':
-            return 'Inspecting document';
+            return { kind: 'inspect', args: [] };
         case 'read': {
             const range = typeof rec.range === 'string' && rec.range.trim() ? rec.range.trim() : undefined;
-            return range ? `Reading ${clip(range, 40)}` : 'Reading current view';
+            return range ? { kind: 'read-range', args: [clip(range, 40)] } : { kind: 'read-view', args: [] };
         }
         case 'goto': {
-            if (typeof rec.page === 'number') { return `Going to page ${rec.page}`; }
-            if (typeof rec.slide === 'number') { return `Going to slide ${rec.slide}`; }
+            if (typeof rec.page === 'number') { return { kind: 'goto-page', args: [String(rec.page)] }; }
+            if (typeof rec.slide === 'number') { return { kind: 'goto-slide', args: [String(rec.slide)] }; }
             const sheet = typeof rec.sheet === 'string' ? rec.sheet : undefined;
             const cell = typeof rec.cell === 'string' ? rec.cell : undefined;
-            if (sheet && cell) { return `Going to ${clip(`${sheet}!${cell}`, 40)}`; }
-            if (sheet) { return `Going to ${clip(sheet, 40)}`; }
-            return cell ? `Going to ${cell}` : 'Going to location';
+            if (sheet && cell) { return { kind: 'goto-target', args: [clip(`${sheet}!${cell}`, 40)] }; }
+            if (sheet) { return { kind: 'goto-target', args: [clip(sheet, 40)] }; }
+            return cell ? { kind: 'goto-target', args: [cell] } : { kind: 'goto-location', args: [] };
         }
         case 'find': {
             const query = typeof rec.query === 'string' ? rec.query.trim() : '';
-            return query ? `Finding “${clip(query, 32)}”` : 'Finding text';
+            return query ? { kind: 'find', args: [clip(query, 32)] } : { kind: 'find-text', args: [] };
         }
         default:
-            return 'Inspecting document';
+            return { kind: 'inspect', args: [] };
     }
 }
 
@@ -565,17 +599,21 @@ export function capQaapAgentOfficeFields(result: unknown): unknown {
         return result;
     }
     const record = { ...(result as Record<string, unknown>) };
+    let cut = false;
     if (typeof record.text === 'string' && record.text.length > QAAP_AGENT_OFFICE_READ_MAX_CHARS) {
         record.text = record.text.slice(0, QAAP_AGENT_OFFICE_READ_MAX_CHARS);
-        record.truncated = true;
+        cut = true;
     }
     if (typeof record.tsv === 'string') {
+        // Whole rows only, within both the cell cap and the character budget (a long cell can exceed the byte limit of the result route).
         let cells = 0;
+        let chars = 0;
         const kept: string[] = [];
         for (const line of record.tsv.split('\n')) {
             cells += line.split('\t').length;
-            if (cells > QAAP_AGENT_OFFICE_READ_MAX_CELLS) {
-                record.truncated = true;
+            chars += line.length + 1;
+            if (cells > QAAP_AGENT_OFFICE_READ_MAX_CELLS || chars > QAAP_AGENT_OFFICE_READ_MAX_TSV_CHARS) {
+                cut = true;
                 break;
             }
             kept.push(line);
@@ -585,6 +623,12 @@ export function capQaapAgentOfficeFields(result: unknown): unknown {
     const selection = record.selection as { text?: unknown } | undefined;
     if (selection && typeof selection === 'object' && typeof selection.text === 'string' && selection.text.length > QAAP_AGENT_OFFICE_SELECTION_MAX_CHARS) {
         record.selection = { ...selection, text: selection.text.slice(0, QAAP_AGENT_OFFICE_SELECTION_MAX_CHARS) };
+    }
+    if (cut) {
+        record.truncated = true;
+        if (typeof record.note === 'string') {
+            record.note = `${record.note} ${QAAP_AGENT_OFFICE_TRUNCATED_NOTE}`;
+        }
     }
     return record;
 }
@@ -614,6 +658,18 @@ export function parseQaapOfficeResult(operation: QaapAgentOfficeOperation, value
         out.file = value.file;
     } else if (operation === 'open') {
         return { ok: false, error: 'file is required.' };
+    }
+    if (value.workspacePath !== undefined) {
+        if (typeof value.workspacePath !== 'string' || !value.workspacePath || value.workspacePath.length > MAX_PATH_LENGTH || hasControl(value.workspacePath)) {
+            return { ok: false, error: 'workspacePath must be a workspace path.' };
+        }
+        out.workspacePath = value.workspacePath;
+    }
+    if (value.openedBy !== undefined) {
+        if (value.openedBy !== 'agent' && value.openedBy !== 'user') {
+            return { ok: false, error: 'openedBy must be "agent" or "user".' };
+        }
+        out.openedBy = value.openedBy;
     }
     const location = parseResultLocation(value.location);
     if (!location.ok) {

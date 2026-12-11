@@ -25,7 +25,7 @@ import {
     type QaapAgentOfficeErrorCode,
     type QaapAgentOfficeOperation,
     type QaapAgentOfficeOpenRequest,
-    describeQaapAgentOfficeAction,
+    qaapAgentOfficeAction,
     isQaapAgentOfficeToolsEnabled,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
@@ -154,7 +154,7 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
             conversationId: caller.conversationId,
             operation,
             request: request as never,
-            actionLabel: describeQaapAgentOfficeAction(operation, request),
+            action: qaapAgentOfficeAction(operation, request),
         }, QAAP_AGENT_OFFICE_COMMAND_TIMEOUT_MS);
     }
 

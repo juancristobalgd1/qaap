@@ -13,6 +13,7 @@ import type { EmbeddedAgentPreviewChrome } from '@theia/qaap-adapters/lib/browse
 import type { QaapNativeBrowserBridge } from '@theia/qaap-adapters/lib/browser/qaap-native-browser-bridge';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { QaapAgentPreviewLiveResultPayload } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import {
     QaapWorkHubPreviewLiveClient,
     type QaapWorkHubPreviewLiveHost,
@@ -243,6 +244,39 @@ describe('QaapWorkHubPreviewLiveClient', () => {
 
         expect(opened).to.deep.equal([]);
         expect(posted).to.deep.equal([{ requestId: 'req-other', handled: false }]);
+        client.dispose();
+    });
+
+    it('reports a handled result that the endpoint refuses as a failure, instead of letting the command time out', async () => {
+        class ExposedLiveClient extends QaapWorkHubPreviewLiveClient {
+            send(payload: QaapAgentPreviewLiveResultPayload): Promise<void> {
+                return this.postResult(payload);
+            }
+        }
+        const host = {
+            isVisible: () => true,
+            getActiveTarget: () => undefined,
+            getActiveTab: () => 'messages',
+            openAndMountPreview: () => undefined,
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => undefined,
+        } as unknown as QaapWorkHubPreviewLiveHost;
+        const posted: Array<Record<string, unknown>> = [];
+        const statuses = [413, 200];
+        const client = new ExposedLiveClient(host, {
+            fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+                posted.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+                const status = statuses.shift() ?? 200;
+                return { ok: status < 300, status } as Response;
+            }) as typeof fetch,
+        });
+
+        await client.send({ requestId: 'req-big', handled: true, ok: true, result: { tsv: 'x' } });
+
+        expect(posted).to.have.lengthOf(2);
+        expect(posted[0]).to.deep.include({ requestId: 'req-big', handled: true, ok: true });
+        expect(posted[1]).to.deep.include({ requestId: 'req-big', handled: true, ok: false });
+        expect(String(posted[1].error)).to.contain('too large');
         client.dispose();
     });
 

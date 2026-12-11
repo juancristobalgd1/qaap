@@ -6,7 +6,7 @@
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
-import type { QaapOfficeAgentResult } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
+import type { QaapOfficeAgentResult, QaapOfficeDocumentNotice } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import type { QaapAgentOfficeLiveCommandEvent, QaapOfficeAppId } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { QaapWorkHubOfficeAgentBridge, type QaapWorkHubOfficeOutcome } from './qaap-work-hub-office-agent-bridge';
 
@@ -19,13 +19,15 @@ interface Asked {
 
 /**
  * The bridge with its DOM and viewer seams replaced: one fake frame, canned viewer answers, recorded commands. The
- * routing, the file fetch, the validation of the answer and the glow are the real code.
+ * routing, the file fetch, the validation of the answer, the document notices and the glow are the real code. Like the
+ * real viewer, a `load` first sends the agent's document notice, then answers.
  */
 class TestBridge extends QaapWorkHubOfficeAgentBridge {
     frame: HTMLIFrameElement | undefined;
     answer: QaapOfficeAgentResult | undefined;
     readonly opened: QaapOfficeAppId[];
     asked: Asked[] = [];
+    private tokens = 0;
 
     constructor(openable: boolean, fetchImpl: typeof fetch) {
         const log: QaapOfficeAppId[] = [];
@@ -43,7 +45,24 @@ class TestBridge extends QaapWorkHubOfficeAgentBridge {
 
     protected override async ask(frame: HTMLIFrameElement, op: string, body: Asked['body']): Promise<QaapOfficeAgentResult | undefined> {
         this.asked.push({ op, body });
+        if (op === 'load' && body.file) {
+            this.handleDocumentNotice(frame, { type: 'qaap.office.document.v1', name: body.file.name, source: 'agent', token: ++this.tokens });
+        }
         return this.answer;
+    }
+
+    /** The user switches documents in the viewer (picker, drop or Recent). */
+    userOpens(name: string, token: number): void {
+        if (this.frame) {
+            this.handleDocumentNotice(this.frame, { type: 'qaap.office.document.v1', name, source: 'user', token } as QaapOfficeDocumentNotice);
+        }
+    }
+
+    /** A notice as the viewer would send it, to be delivered out of order. */
+    notice(notice: QaapOfficeDocumentNotice): void {
+        if (this.frame) {
+            this.handleDocumentNotice(this.frame, notice);
+        }
     }
 
     endPresence(frame: HTMLIFrameElement): void {
@@ -58,7 +77,7 @@ function command(overrides: Partial<QaapAgentOfficeLiveCommandEvent>): QaapAgent
         conversationId: 'conv-1',
         operation: 'state',
         request: {},
-        actionLabel: 'Inspecting document',
+        action: { kind: 'inspect', args: [] },
         timestamp: 0,
         ...overrides,
     } as QaapAgentOfficeLiveCommandEvent;
@@ -75,6 +94,10 @@ function fakeFetch(ok: boolean, body: unknown = undefined): { readonly fetch: ty
         } as unknown as Response;
     }) as unknown as typeof fetch;
     return { fetch: fetchImpl, urls };
+}
+
+function okResult(result: Record<string, unknown>): QaapOfficeAgentResult {
+    return { type: 'qaap.office.agent.result.v1', requestId: 1, ok: true, result } as QaapOfficeAgentResult;
 }
 
 describe('QaapWorkHubOfficeAgentBridge', () => {
@@ -111,8 +134,8 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
         const fetched = fakeFetch(true);
         bridge = new TestBridge(true, fetched.fetch);
         bridge.frame = openFrame('pdf');
-        bridge.answer = { type: 'qaap.office.agent.result.v1', requestId: 1, ok: true, result: { location: { page: 1, label: 'page 1 of 2' }, pages: 2 } } as QaapOfficeAgentResult;
-        const outcome = await bridge.run(command({ operation: 'open', request: { path: 'reports/review.pdf', app: 'pdf' }, actionLabel: 'Opening review.pdf' }), new AbortController().signal);
+        bridge.answer = okResult({ location: { page: 1, label: 'page 1 of 2' }, pages: 2 });
+        const outcome = await bridge.run(command({ operation: 'open', request: { path: 'reports/review.pdf', app: 'pdf' }, action: { kind: 'open', args: ['review.pdf'] } }), new AbortController().signal);
 
         expect(bridge.opened).to.deep.equal(['pdf']);
         expect(fetched.urls[0]).to.equal('/qaap/api/agent-office/file?conversationId=conv-1&path=reports%2Freview.pdf');
@@ -121,9 +144,10 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
         expect(bridge.asked[0].body.file).to.be.instanceOf(File);
         expect(bridge.asked[0].body.file?.name).to.equal('review.pdf');
         expect(bridge.asked[0].body.file?.type).to.equal('application/pdf');
+        expect(bridge.asked[0].body.label).to.equal('Opening review.pdf');
         expect(outcome).to.deep.include({ handled: true, ok: true });
         const result = (outcome as QaapWorkHubOfficeOutcome & { result: Record<string, unknown> }).result;
-        expect(result).to.deep.include({ app: 'pdf', file: 'reports/review.pdf', location: { page: 1, label: 'page 1 of 2' } });
+        expect(result).to.deep.include({ app: 'pdf', file: 'reports/review.pdf', workspacePath: 'reports/review.pdf', openedBy: 'agent', location: { page: 1, label: 'page 1 of 2' } });
     });
 
     it('is not handled when the viewer tab cannot open, and when the file route refuses', async () => {
@@ -151,8 +175,8 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
     it('sends a goto to the open viewer and passes its answer through', async () => {
         bridge = new TestBridge(true, fakeFetch(true).fetch);
         bridge.frame = openFrame('documents');
-        bridge.answer = { type: 'qaap.office.agent.result.v1', requestId: 2, ok: true, result: { location: { page: 2, label: 'page 2 of 9' } } } as QaapOfficeAgentResult;
-        const outcome = await bridge.run(command({ operation: 'goto', request: { page: 2 }, actionLabel: 'Going to page 2' }), new AbortController().signal);
+        bridge.answer = okResult({ location: { page: 2, label: 'page 2 of 9' } });
+        const outcome = await bridge.run(command({ operation: 'goto', request: { page: 2 }, action: { kind: 'goto-page', args: ['2'] } }), new AbortController().signal);
         expect(bridge.asked[0]).to.deep.include({ op: 'goto' });
         expect(bridge.asked[0].body.args).to.deep.equal({ page: 2 });
         expect(bridge.asked[0].body.label).to.equal('Going to page 2');
@@ -171,7 +195,7 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
         expect(await bridge.run(command({ operation: 'read', request: {} }), new AbortController().signal))
             .to.deep.include({ handled: true, ok: false });
 
-        bridge.answer = { type: 'qaap.office.agent.result.v1', requestId: 4, ok: true, result: { current: 1 } } as QaapOfficeAgentResult;
+        bridge.answer = okResult({ current: 1 });
         expect(await bridge.run(command({ operation: 'find', request: { query: 'x' } }), new AbortController().signal))
             .to.deep.equal({ handled: true, ok: false, error: 'find needs a matches count.' });
     });
@@ -186,8 +210,8 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
     it('draws the frame glow and the Agent pill while it works, and clears them', async () => {
         bridge = new TestBridge(true, fakeFetch(true).fetch);
         bridge.frame = openFrame('pdf');
-        bridge.answer = { type: 'qaap.office.agent.result.v1', requestId: 5, ok: true, result: { location: { page: 1, label: 'page 1 of 2' } } } as QaapOfficeAgentResult;
-        await bridge.run(command({ operation: 'state', actionLabel: 'Inspecting document' }), new AbortController().signal);
+        bridge.answer = okResult({ location: { page: 1, label: 'page 1 of 2' } });
+        await bridge.run(command({ operation: 'state', action: { kind: 'inspect', args: [] } }), new AbortController().signal);
 
         const parent = bridge.frame.parentElement as HTMLElement;
         expect(parent.classList.contains('qaap-mod-agent-controlling')).to.equal(true);
@@ -197,5 +221,45 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
         bridge.endPresence(bridge.frame);
         expect(parent.classList.contains('qaap-mod-agent-controlling')).to.equal(false);
         expect(parent.querySelector('.qaap-office-agent-pill')).to.equal(null);
+    });
+
+    it('localizes the action in the pill and the cursor label, and keeps file names and queries as arguments', async () => {
+        bridge = new TestBridge(true, fakeFetch(true).fetch);
+        bridge.frame = openFrame('pdf');
+        bridge.answer = okResult({ matches: 3, current: 1 });
+        await bridge.run(command({ operation: 'find', request: { query: 'revenue' }, action: { kind: 'find', args: ['revenue'] } }), new AbortController().signal);
+
+        expect(bridge.asked[0].body.label).to.equal('Finding “revenue”');
+        const pill = (bridge.frame.parentElement as HTMLElement).querySelector<HTMLElement>('.qaap-office-agent-pill');
+        expect(pill?.textContent).to.contain('Finding “revenue”');
+    });
+
+    it('reports the document the user opened after the agent, never the agent path', async () => {
+        bridge = new TestBridge(true, fakeFetch(true).fetch);
+        bridge.frame = openFrame('pdf');
+        bridge.answer = okResult({ pages: 2 });
+        await bridge.run(command({ operation: 'open', request: { path: 'reports/a.pdf', app: 'pdf' } }), new AbortController().signal);
+
+        bridge.answer = okResult({ pages: 5 });
+        bridge.userOpens('b.pdf', 2);
+        const outcome = await bridge.run(command({ operation: 'state' }), new AbortController().signal);
+
+        const result = (outcome as QaapWorkHubOfficeOutcome & { result: Record<string, unknown> }).result;
+        expect(result).to.deep.include({ app: 'pdf', file: 'b.pdf', openedBy: 'user' });
+        expect(result).to.not.have.property('workspacePath');
+        expect(JSON.stringify(result)).to.not.contain('reports/a.pdf');
+    });
+
+    it('ignores a late notice that is not newer than the document held', async () => {
+        bridge = new TestBridge(true, fakeFetch(true).fetch);
+        bridge.frame = openFrame('pdf');
+        bridge.answer = okResult({ pages: 2 });
+        await bridge.run(command({ operation: 'open', request: { path: 'reports/a.pdf', app: 'pdf' } }), new AbortController().signal);
+        bridge.userOpens('b.pdf', 5);
+
+        bridge.notice({ type: 'qaap.office.document.v1', name: 'a.pdf', source: 'agent', token: 1 });
+        const outcome = await bridge.run(command({ operation: 'state' }), new AbortController().signal);
+
+        expect((outcome as QaapWorkHubOfficeOutcome & { result: Record<string, unknown> }).result).to.deep.include({ file: 'b.pdf', openedBy: 'user' });
     });
 });
