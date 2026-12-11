@@ -398,6 +398,9 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
             expect(pluginsHeader(menu).hidden).to.equal(false);
             expect(pluginsToggle(menu).getAttribute('aria-label')).to.equal('Plugins');
             expect(pluginsToggle(menu).getAttribute('aria-expanded')).to.equal('false');
+            // "Views" title on the left, "Plugins ›" on the right of the same header row.
+            expect(pluginsHeader(menu).firstElementChild!.textContent).to.equal('Views');
+            expect(pluginsHeader(menu).lastElementChild).to.equal(pluginsToggle(menu));
             // The header is the first thing in the views panel, so it sits above every view option.
             expect(menu.querySelector('.theia-mobile-aux-menu-views')!.firstElementChild).to.equal(pluginsHeader(menu));
             expect(menu.querySelector('[data-aux-plugins]')).to.equal(null);

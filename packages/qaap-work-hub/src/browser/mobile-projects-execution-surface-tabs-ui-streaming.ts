@@ -468,6 +468,9 @@ function createMobileAuxMenuPanels(ctx: MobileProjectsExecutionSurfaceTabsUiCont
     const header = document.createElement('div');
     header.className = 'theia-mobile-aux-menu-header';
     header.hidden = true;
+    const viewsTitle = document.createElement('span');
+    viewsTitle.className = 'theia-mobile-aux-menu-header-title';
+    viewsTitle.textContent = nls.localize('qaap/mobileProjects/viewsTitle', 'Views');
     const pluginsLabel = nls.localize('qaap/workHubAuxPanel/launcherPlugins', 'Plugins');
     const pluginsToggle = document.createElement('button');
     pluginsToggle.type = 'button';
@@ -485,7 +488,7 @@ function createMobileAuxMenuPanels(ctx: MobileProjectsExecutionSurfaceTabsUiCont
         setMobileAuxPluginsPanelOpen(menu, true);
         menu.querySelector<HTMLElement>('.theia-mobile-aux-menu-back')?.focus({ preventScroll: true });
     });
-    header.append(pluginsToggle);
+    header.append(viewsTitle, pluginsToggle);
     views.append(header);
 
     const plugins = document.createElement('div');

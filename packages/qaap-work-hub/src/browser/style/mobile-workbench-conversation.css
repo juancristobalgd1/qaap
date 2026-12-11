@@ -12373,8 +12373,21 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
 
 .theia-mobile-aux-menu-header {
     display: flex;
-    justify-content: flex-end;
+    align-items: center;
+    justify-content: space-between;
     padding: 0 2px 4px;
+}
+
+.theia-mobile-aux-menu-header-title {
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 32px;
+    padding: 4px 8px;
+    color: var(--theia-descriptionForeground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 13px;
+    font-weight: 600;
 }
 
 .theia-mobile-aux-menu-header[hidden] {
