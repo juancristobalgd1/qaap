@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { QAAP_AGENT_OFFICE_READ_MAX_CHARS } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapOfficeAgentCommand } from '../common/qaap-office-apps';
@@ -20,7 +21,7 @@ import {
 } from './office-agent';
 import type { OfficeDocument } from './viewer';
 
-enableJSDOM();
+disableImportJSDOM();
 
 const RECT: OfficeAgentRect = { left: 10, top: 20, width: 30, height: 40 };
 
@@ -55,6 +56,16 @@ function fakeDocument(withFind: boolean = true): { view: OfficeDocument; state: 
 }
 
 describe('office agent viewer operations', () => {
+    let disableSuiteJSDOM: (() => void) | undefined;
+
+    before(() => {
+        disableSuiteJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableSuiteJSDOM?.();
+        disableSuiteJSDOM = undefined;
+    });
 
     beforeEach(() => resetOfficeAgentFind());
 

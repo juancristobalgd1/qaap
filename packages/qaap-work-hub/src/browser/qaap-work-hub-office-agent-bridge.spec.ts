@@ -4,12 +4,13 @@
 // *****************************************************************************
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import type { QaapOfficeAgentResult } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import type { QaapAgentOfficeLiveCommandEvent, QaapOfficeAppId } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { QaapWorkHubOfficeAgentBridge, type QaapWorkHubOfficeOutcome } from './qaap-work-hub-office-agent-bridge';
 
-enableJSDOM();
+disableImportJSDOM();
 
 interface Asked {
     readonly op: string;
@@ -79,6 +80,16 @@ function fakeFetch(ok: boolean, body: unknown = undefined): { readonly fetch: ty
 describe('QaapWorkHubOfficeAgentBridge', () => {
     let bridge: TestBridge | undefined;
     let wrapper: HTMLDivElement | undefined;
+    let disableSuiteJSDOM: (() => void) | undefined;
+
+    before(() => {
+        disableSuiteJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableSuiteJSDOM?.();
+        disableSuiteJSDOM = undefined;
+    });
 
     afterEach(() => {
         bridge?.dispose();
