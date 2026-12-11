@@ -394,6 +394,50 @@ describe('qaap-work-hub-aux-panel', () => {
         expect(panel.model.recentlyClosed).to.have.length(0);
     });
 
+    it('shows the plugin icon in the tab strip and the tabs menu, falling back to the extensions glyph', async () => {
+        const withIcon = { ...pluginDoc('alpha@official'), iconUrl: 'https://example.com/alpha.png' };
+        const plugins = pluginsHarness([withIcon, pluginDoc('beta@official')]);
+        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
+        panel.toggle();
+        await settle();
+        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        pluginRows(panel)[1].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        await settle();
+
+        const tabIcons = (): Element[] => Array.from(panel.element.querySelectorAll('.qaap-work-hub-aux-panel-tab-select > :first-child'));
+        expect(tabIcons()[0].tagName).to.equal('IMG');
+        expect(tabIcons()[0].getAttribute('src')).to.equal('https://example.com/alpha.png');
+        expect(tabIcons()[1].classList.contains('codicon-extensions')).to.equal(true);
+
+        panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-menu-button')!.click();
+        const menu = panel.element.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-menu')!;
+        const menuIcons = (): Element[] => Array.from(menu.querySelectorAll('.qaap-work-hub-aux-panel-menu-item > :first-child'));
+        expect(menuIcons()[0].tagName).to.equal('IMG');
+        expect(menuIcons()[0].getAttribute('src')).to.equal('https://example.com/alpha.png');
+        expect(menuIcons()[1].classList.contains('codicon-extensions')).to.equal(true);
+
+        // A failed image load swaps in the glyph, in the menu as on the tab strip.
+        menuIcons()[0].dispatchEvent(new window.Event('error'));
+        expect(menu.querySelector('.qaap-work-hub-aux-panel-menu-item > img')).to.equal(null);
+        expect(menuIcons()[0].classList.contains('codicon-extensions')).to.equal(true);
+        expect(panel.element.querySelector('.qaap-work-hub-aux-panel-tab-select > img')).to.not.equal(null);
+    });
+
+    it('keeps the plugin icon for a closed plugin tab in the tabs menu', async () => {
+        const plugins = pluginsHarness([{ ...pluginDoc('alpha@official'), iconUrl: 'https://example.com/alpha.png' }]);
+        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
+        panel.toggle();
+        await settle();
+        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-tab-close')!.click();
+
+        panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-menu-button')!.click();
+        const menu = panel.element.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-menu')!;
+        const item = menu.querySelector('.qaap-work-hub-aux-panel-menu-item')!;
+        expect(item.querySelector('img')?.getAttribute('src')).to.equal('https://example.com/alpha.png');
+        expect(item.querySelector('.codicon-extensions')).to.equal(null);
+    });
+
     it('maximizes over the chat column and restores', () => {
         const { panel } = createHarness();
         panel.show();

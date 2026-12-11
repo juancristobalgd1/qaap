@@ -732,13 +732,7 @@ export class QaapWorkHubAuxPanel {
             select.setAttribute('aria-selected', String(tab.id === active?.id));
             const tabLabel = this.model.tabTitle(tab.id) ?? spec.label;
             select.title = tabLabel;
-            const icon = tab.key !== undefined
-                ? createQaapWorkHubPluginIcon(this.pluginApps.get(tab.key)?.plugin.iconUrl, true)
-                : document.createElement('span');
-            if (tab.key === undefined) {
-                icon.className = `codicon ${spec.icon}`;
-                icon.setAttribute('aria-hidden', 'true');
-            }
+            const icon = this.createTabIcon(tab.kind, tab.key);
             const label = document.createElement('span');
             label.className = 'qaap-work-hub-aux-panel-tab-label';
             label.textContent = tabLabel;
@@ -931,6 +925,20 @@ export class QaapWorkHubAuxPanel {
             : viewSpec(kind);
     }
 
+    /**
+     * The icon of a tab in the tab strip and the tabs menu: a plugin tab shows its plugin's icon, falling back to the
+     * `codicon-extensions` glyph when the plugin has none or it fails to load; every other kind shows its codicon.
+     */
+    protected createTabIcon(kind: QaapWorkHubAuxPanelViewKind, key?: string): HTMLElement {
+        if (key !== undefined) {
+            return createQaapWorkHubPluginIcon(this.pluginApps.get(key)?.plugin.iconUrl, true);
+        }
+        const icon = document.createElement('span');
+        icon.className = `codicon ${this.specOf(kind).icon}`;
+        icon.setAttribute('aria-hidden', 'true');
+        return icon;
+    }
+
     protected renderEmptyState(kind: QaapWorkHubAuxPanelSurfaceKind): void {
         const spec = viewSpec(kind);
         const icon = document.createElement('span');
@@ -1010,9 +1018,7 @@ export class QaapWorkHubAuxPanel {
             item.className = 'qaap-work-hub-aux-panel-menu-item';
             item.setAttribute('role', 'menuitem');
             item.classList.toggle('theia-mod-active', current);
-            const icon = document.createElement('span');
-            icon.className = `codicon ${spec.icon}`;
-            icon.setAttribute('aria-hidden', 'true');
+            const icon = this.createTabIcon(kind, key);
             const label = document.createElement('span');
             label.className = 'qaap-work-hub-aux-panel-menu-item-label';
             label.textContent = spec.label;
