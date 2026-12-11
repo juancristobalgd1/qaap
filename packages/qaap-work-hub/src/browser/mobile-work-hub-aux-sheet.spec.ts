@@ -371,60 +371,119 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
             setQaapPluginsMarketplaceEntry(undefined);
         });
 
-        it('adds a Plugins row only while the plugin marketplace is available', () => {
+        function pluginsHeader(menu: HTMLElement): HTMLElement {
+            return menu.querySelector<HTMLElement>('.theia-mobile-aux-menu-header')!;
+        }
+
+        function pluginsToggle(menu: HTMLElement): HTMLButtonElement {
+            return menu.querySelector<HTMLButtonElement>('.theia-mobile-aux-menu-plugins-toggle')!;
+        }
+
+        function pluginRowLabels(menu: HTMLElement): Array<string | null> {
+            return Array.from(menu.querySelectorAll('.theia-mobile-aux-plugin-row .theia-mobile-transcript-tab-icon-select-option-label'))
+                .map(label => label.textContent);
+        }
+
+        it('shows the Plugins header only while the plugin marketplace is available, above the view options', () => {
             mockViewport(true);
             const ui = createUi();
             const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
             document.body.append(strip);
             setQaapPluginsMarketplaceEntry(undefined);
-            expect(openViewsMenu(strip).menu.querySelector('[data-aux-plugins]')).to.equal(null);
+            expect(pluginsHeader(openViewsMenu(strip).menu).hidden).to.equal(true);
             ui.closeExecutionTabOverflowMenu();
 
             setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: () => undefined });
-            const row = openViewsMenu(strip).menu.querySelector<HTMLElement>('[data-aux-plugins]')!;
-            expect(row.getAttribute('aria-haspopup')).to.equal('menu');
-            expect(row.getAttribute('aria-expanded')).to.equal('false');
+            const { menu } = openViewsMenu(strip);
+            expect(pluginsHeader(menu).hidden).to.equal(false);
+            expect(pluginsToggle(menu).getAttribute('aria-label')).to.equal('Plugins');
+            expect(pluginsToggle(menu).getAttribute('aria-expanded')).to.equal('false');
+            // The header is the first thing in the views panel, so it sits above every view option.
+            expect(menu.querySelector('.theia-mobile-aux-menu-views')!.firstElementChild).to.equal(pluginsHeader(menu));
+            expect(menu.querySelector('[data-aux-plugins]')).to.equal(null);
         });
 
-        it('switches the menu to the plugin submenu, opens a plugin in the sheet, and goes back or to the marketplace', async () => {
+        it('switches the whole menu to the plugins panel and back, moving focus to the first item of each panel', async () => {
             mockViewport(true);
-            const marketplaceViews: Array<string | undefined> = [];
-            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: view => { marketplaceViews.push(view); } });
+            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: () => undefined });
+            const ui = createUi();
+            const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
+            ui.host.root.append(strip);
+            const { menu } = openViewsMenu(strip);
+            const track = menu.querySelector<HTMLElement>('.theia-mobile-aux-menu-track')!;
+            expect(track.classList.contains('theia-mod-plugins-panel')).to.equal(false);
+
+            pluginsToggle(menu).click();
+            expect(track.classList.contains('theia-mod-plugins-panel')).to.equal(true);
+            expect(pluginsToggle(menu).getAttribute('aria-expanded')).to.equal('true');
+            expect(menu.querySelector('.theia-mobile-aux-menu-views')!.hasAttribute('inert')).to.equal(true);
+            expect(menu.querySelector('.theia-mobile-aux-menu-plugins')!.hasAttribute('inert')).to.equal(false);
+            expect(document.activeElement).to.equal(menu.querySelector('.theia-mobile-aux-menu-back'));
+            await flushPluginLoads();
+            expect(pluginRowLabels(menu)).to.deep.equal(['App One', 'Other App']);
+
+            menu.querySelector<HTMLElement>('.theia-mobile-aux-menu-back')!.click();
+            expect(track.classList.contains('theia-mod-plugins-panel')).to.equal(false);
+            expect(pluginsToggle(menu).getAttribute('aria-expanded')).to.equal('false');
+            expect(document.activeElement).to.equal(pluginsToggle(menu));
+        });
+
+        it('opens a plugin full-screen in the sheet and closes the menu', async () => {
+            mockViewport(true);
+            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: () => undefined });
             const ui = createUi();
             const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
             ui.host.root.append(strip);
             const { trigger, menu } = openViewsMenu(strip);
-
-            menu.querySelector<HTMLElement>('[data-aux-plugins]')!.click();
+            pluginsToggle(menu).click();
             await flushPluginLoads();
-            expect(menu.querySelector('[data-aux-plugins]')!.getAttribute('aria-expanded')).to.equal('true');
-            expect(menu.querySelector<HTMLElement>('[data-aux-tab="side-chat"]')!.hidden).to.equal(true);
-            const labels = Array.from(menu.querySelectorAll('[data-plugin-submenu] .theia-mobile-transcript-tab-icon-select-option-label'))
-                .map(label => label.textContent);
-            expect(labels).to.deep.equal(['Plugins', 'App One', 'Other App', 'See all plugins']);
 
-            menu.querySelector<HTMLElement>('[data-plugin-submenu="back"]')!.click();
-            expect(menu.querySelector('[data-plugin-submenu]')).to.equal(null);
-            expect(menu.querySelector<HTMLElement>('[data-aux-tab="side-chat"]')!.hidden).to.equal(false);
-            expect(menu.querySelector('[data-aux-plugins]')!.getAttribute('aria-expanded')).to.equal('false');
-
-            // Back leaves the menu open at the top level, so the same menu is used again.
-            menu.querySelector<HTMLElement>('[data-aux-plugins]')!.click();
-            await flushPluginLoads();
             menu.querySelector<HTMLElement>('[data-plugin-key="acme@market/other"]')!.click();
             await flushPluginLoads();
             const sheet = ui.resolveMobileAuxSheet()!;
             expect(sheet.isOpen).to.equal(true);
             expect(sheet.activePlugin?.key).to.equal('acme@market/other');
+            expect(menu.classList.contains('theia-mod-open')).to.equal(false);
             // The view switcher names the plugin while its sheet is open, and its own view again once the sheet closes.
             expect(trigger.getAttribute('aria-label')).to.equal('Other App, Change view');
             sheet.close();
             expect(trigger.getAttribute('aria-label')).to.equal('Chat, Change view');
+        });
 
-            const seeAll = openViewsMenu(strip);
-            seeAll.menu.querySelector<HTMLElement>('[data-aux-plugins]')!.click();
+        it('renders the plugin rows only after the async listing resolves', async () => {
+            mockViewport(true);
+            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: () => undefined });
+            const plugins = await pluginsHostStub().listInstalled();
+            let resolveListing: (installed: readonly QaapInstalledPluginDTO[]) => void = () => undefined;
+            bridgeProto.listInstalled = () => new Promise<readonly QaapInstalledPluginDTO[]>(resolve => { resolveListing = resolve; });
+            const ui = createUi();
+            const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
+            ui.host.root.append(strip);
+            const { menu } = openViewsMenu(strip);
+            pluginsToggle(menu).click();
+            expect(pluginRowLabels(menu)).to.deep.equal([]);
+
+            resolveListing(plugins);
             await flushPluginLoads();
-            seeAll.menu.querySelector<HTMLElement>('[data-plugin-submenu="all"]')!.click();
+            expect(pluginRowLabels(menu)).to.deep.equal(['App One', 'Other App']);
+        });
+
+        it('shows the empty state with See all plugins when nothing is installed', async () => {
+            mockViewport(true);
+            bridgeProto.listInstalled = async () => [];
+            const marketplaceViews: Array<string | undefined> = [];
+            setQaapPluginsMarketplaceEntry({ isEnabled: () => true, open: view => { marketplaceViews.push(view); } });
+            const ui = createUi();
+            const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
+            ui.host.root.append(strip);
+            const { menu } = openViewsMenu(strip);
+            pluginsToggle(menu).click();
+            await flushPluginLoads();
+
+            expect(pluginRowLabels(menu)).to.deep.equal([]);
+            const empty = menu.querySelector<HTMLElement>('.theia-mobile-aux-plugins-empty')!;
+            expect(empty.textContent).to.contain('No plugins installed');
+            empty.querySelector<HTMLButtonElement>('button')!.click();
             expect(marketplaceViews).to.deep.equal(['browse']);
         });
     });

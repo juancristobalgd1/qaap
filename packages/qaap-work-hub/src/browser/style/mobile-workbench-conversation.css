@@ -12339,13 +12339,102 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
     height: 16px;
 }
 
-/* Mobile views menu: the "Plugins ›" row and its submenu. */
-.theia-mobile-aux-plugins-chevron {
-    margin-left: auto;
+/* Mobile views menu: the "Plugins ›" header slides the menu between the views and the plugins panel. */
+.theia-mobile-aux-menu-clip {
+    overflow: hidden;
+    min-width: 0;
 }
 
-.theia-mobile-aux-plugins-submenu-status {
-    padding: 8px 12px;
-    opacity: 0.7;
+.theia-mobile-aux-menu-track {
+    display: flex;
+    width: 200%;
+    transition: transform 200ms ease;
+}
+
+.theia-mobile-aux-menu-track.theia-mod-plugins-panel {
+    transform: translateX(-50%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .theia-mobile-aux-menu-track {
+        transition: none;
+    }
+}
+
+.theia-mobile-aux-menu-views,
+.theia-mobile-aux-menu-plugins {
+    display: flex;
+    flex: 0 0 50%;
+    flex-direction: column;
+    gap: 2px;
+    width: 50%;
+    min-width: 0;
+}
+
+.theia-mobile-aux-menu-header {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 2px 4px;
+}
+
+.theia-mobile-aux-menu-header[hidden] {
+    display: none !important;
+}
+
+.theia-mobile-aux-menu-plugins-toggle,
+.theia-mobile-aux-menu-back,
+.theia-mobile-aux-menu-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--theia-textLink-foreground, var(--theia-foreground));
+    font-family: var(--theia-ui-font-family, sans-serif);
     font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-aux-menu-plugins-toggle:focus-visible,
+.theia-mobile-aux-menu-back:focus-visible,
+.theia-mobile-aux-menu-link:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.theia-mobile-aux-menu-plugins-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 2px 4px;
+}
+
+.theia-mobile-aux-menu-plugins-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    max-height: min(60vh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.theia-mobile-aux-plugins-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 12px 10px;
+}
+
+.theia-mobile-aux-plugins-empty-text {
+    margin: 0;
+    font-size: 13px;
+    opacity: 0.7;
 }
