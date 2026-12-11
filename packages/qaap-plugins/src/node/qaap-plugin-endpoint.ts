@@ -78,9 +78,13 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
         app.get(`${base}/catalog`, QaapAsyncRoute.wrap('qaap-plugins-catalog', (req, res) => this.handleCatalog(req, res)));
         app.get(`${base}/catalog/:id/details`, QaapAsyncRoute.wrap('qaap-plugins-details', (req, res) => this.handleDetails(req, res)));
         app.get(`${base}/icons/:marketplace/:name.png`, (req, res) => {
+            // Session-gated like the other routes; `private` keeps shared caches from holding a signed-in user's icon.
+            if (this.requireOwner(req, res, false) === undefined) {
+                return;
+            }
             const file = findQaapPluginIcon(String(req.params.name), String(req.params.marketplace));
             if (file) {
-                res.set('X-Content-Type-Options', 'nosniff').sendFile(file, { maxAge: '1d' });
+                res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' }).sendFile(file, { maxAge: '1d' });
             } else {
                 this.sendError(res, 'not-found');
             }

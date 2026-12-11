@@ -109,6 +109,19 @@ describe('QaapPluginEndpoint', () => {
         expect((await call('GET', '/marketplaces', { headers: { 'x-test-session': 'token' } })).status).to.equal(403);
     });
 
+    it('serves plugin icons only to a signed-in session, with private caching', async () => {
+        const iconPath = `${base}/icons/claude-plugins-official/adobe-for-creativity.png`;
+        const anonymous = await fetch(iconPath);
+        expect(anonymous.status).to.equal(401);
+        expect(anonymous.headers.get('content-type')).to.not.match(/image\/png/);
+        const signedIn = await fetch(iconPath, { headers: { 'x-test-session': 'alice' } });
+        expect(signedIn.status).to.equal(200);
+        expect(signedIn.headers.get('content-type')).to.match(/^image\/png/);
+        expect(signedIn.headers.get('x-content-type-options')).to.equal('nosniff');
+        expect(signedIn.headers.get('cache-control')).to.equal('private, max-age=86400');
+        await signedIn.arrayBuffer();
+    });
+
     it('serves details only to the session owner under the plugin flag', async () => {
         const url = '/catalog/demo%40mkt/details';
         expect((await call('GET', url)).status).to.equal(401);
