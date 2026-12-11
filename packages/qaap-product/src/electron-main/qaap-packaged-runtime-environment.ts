@@ -29,6 +29,7 @@ export const QAAP_PACKAGED_PLUGINS_FOLDER = 'plugins';
  * - `QAAP_AGENT_PREVIEW_TOOLS=1`: enables the interactive integrated-browser preview MCP/CLI tools for all harnesses.
  * - `QAAP_CLOUD_HANDOFF=1`: desktop ↔ cloud handoff (link to qaaq.dev, move a conversation and bring it back,
  *   continue on the phone); `QAAP_CLOUD_HANDOFF=0` turns it off.
+ * - `QAAP_PLUGINS=1`: the plugin marketplace and pinned plugin installs, as on the web app; `QAAP_PLUGINS=0` turns it off.
  * - `THEIA_DEFAULT_PLUGINS=local-dir:<resources>/plugins`: the bundled extensions (the dev run passes
  *   `--plugins=local-dir:../../plugins`).
  * No secret is involved. Nothing is added to a development run.
@@ -50,6 +51,9 @@ export function resolveQaapPackagedRuntimeEnvironment(context: QaapPackagedRunti
     }
     if (context.env.QAAP_CLOUD_HANDOFF === undefined) {
         additions.QAAP_CLOUD_HANDOFF = '1';
+    }
+    if (context.env.QAAP_PLUGINS === undefined) {
+        additions.QAAP_PLUGINS = '1';
     }
     const pluginsDirectory = path.join(context.resourcesPath, QAAP_PACKAGED_PLUGINS_FOLDER);
     if (!context.env.THEIA_DEFAULT_PLUGINS && directoryExists(pluginsDirectory)) {

@@ -22,8 +22,19 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
             QAAP_SKIP_AUTH: '1',
             QAAP_AGENT_PREVIEW_TOOLS: '1',
             QAAP_CLOUD_HANDOFF: '1',
+            QAAP_PLUGINS: '1',
             THEIA_DEFAULT_PLUGINS: `local-dir:${pluginsDirectory}`
         });
+    });
+
+    it('turns the plugin marketplace on by default, and leaves an explicit QAAP_PLUGINS value alone', () => {
+        expect(resolveQaapPackagedRuntimeEnvironment({ isPackaged: true, resourcesPath, env: {}, directoryExists: () => false }).QAAP_PLUGINS).to.equal('1');
+        expect(resolveQaapPackagedRuntimeEnvironment({ isPackaged: true, resourcesPath, env: { QAAP_PLUGINS: '0' }, directoryExists: () => false })).to.not.have.property('QAAP_PLUGINS');
+        expect(resolveQaapPackagedRuntimeEnvironment({ isPackaged: true, resourcesPath, env: { QAAP_PLUGINS: '1' }, directoryExists: () => false })).to.not.have.property('QAAP_PLUGINS');
+    });
+
+    it('does not turn the plugin marketplace on for a development run', () => {
+        expect(resolveQaapPackagedRuntimeEnvironment({ isPackaged: false, resourcesPath, env: {}, directoryExists: () => true })).to.not.have.property('QAAP_PLUGINS');
     });
 
     it('does not point at a plugins folder that is not there', () => {
@@ -35,7 +46,7 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
         const additions = resolveQaapPackagedRuntimeEnvironment({
             isPackaged: true,
             resourcesPath,
-            env: { QAAP_DESKTOP: 'true', QAAP_SKIP_AUTH: '0', QAAP_AGENT_PREVIEW_TOOLS: '0', QAAP_CLOUD_HANDOFF: '0', THEIA_DEFAULT_PLUGINS: 'local-dir:/custom' },
+            env: { QAAP_DESKTOP: 'true', QAAP_SKIP_AUTH: '0', QAAP_AGENT_PREVIEW_TOOLS: '0', QAAP_CLOUD_HANDOFF: '0', QAAP_PLUGINS: '0', THEIA_DEFAULT_PLUGINS: 'local-dir:/custom' },
             directoryExists: () => true
         });
         expect(additions).to.deep.equal({});
@@ -48,5 +59,6 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
         expect(env.QAAP_SKIP_AUTH).to.equal('1');
         expect(env.QAAP_AGENT_PREVIEW_TOOLS).to.equal('1');
         expect(env.QAAP_CLOUD_HANDOFF).to.equal('1');
+        expect(env.QAAP_PLUGINS).to.equal('1');
     });
 });
