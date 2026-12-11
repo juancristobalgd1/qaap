@@ -596,3 +596,133 @@
         padding-right: var(--q-space-8, 16px);
     }
 }
+
+/* Add marketplace dialog: a modal over the plugins page, with the warning in the theme's warning colors. */
+.qaap-plugins-add-dialog-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--q-space-6, 12px);
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.qaap-plugins-add-dialog {
+    box-sizing: border-box;
+    width: min(460px, 100%);
+    max-height: 100%;
+    overflow: auto;
+    border: 1px solid var(--theia-widget-border, #454545);
+    border-radius: 10px;
+    background: var(--theia-editorWidget-background, var(--theia-editor-background, #252526));
+    color: var(--theia-foreground, #cccccc);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+}
+
+.qaap-plugins-add-dialog-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--q-space-8, 16px) var(--q-space-10, 20px) 0;
+}
+
+.qaap-plugins-add-dialog-title {
+    margin: 0;
+    font-size: 1.1em;
+    font-weight: 600;
+}
+
+.qaap-plugins-add-dialog-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-foreground, #cccccc);
+    cursor: pointer;
+}
+
+.qaap-plugins-add-dialog-close:hover {
+    background: var(--theia-toolbar-hoverBackground, rgba(255, 255, 255, 0.08));
+}
+
+.qaap-plugins-add-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-6, 12px);
+    padding: var(--q-space-6, 12px) var(--q-space-10, 20px) var(--q-space-10, 20px);
+}
+
+.qaap-plugins-add-warning {
+    padding: var(--q-space-6, 12px) var(--q-space-8, 16px);
+    border: 1px solid var(--theia-inputValidation-warningBorder, #b89500);
+    border-radius: 6px;
+    background: var(--theia-inputValidation-warningBackground, rgba(205, 170, 0, 0.12));
+    color: var(--theia-editorWarning-foreground, #cca700);
+    line-height: 1.45;
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-add-source {
+    box-sizing: border-box;
+    width: 100%;
+    padding: var(--q-space-4, 8px) var(--q-space-6, 12px);
+    border: 1px solid var(--theia-input-border, #454545);
+    border-radius: 6px;
+    background: var(--theia-input-background, #313131);
+    color: var(--theia-input-foreground, #cccccc);
+    font: inherit;
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-add-source[aria-invalid="true"] {
+    border-color: var(--theia-inputValidation-errorBorder, #be1100);
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-add-source:focus {
+    outline: 1px solid var(--theia-focusBorder, #007fd4);
+    outline-offset: -1px;
+}
+
+.qaap-plugins-add-drop-hint {
+    margin: 0;
+    color: var(--theia-descriptionForeground, #9d9d9d);
+    font-size: 0.92em;
+}
+
+.qaap-plugins-add-drop-hint[hidden] {
+    display: none;
+}
+
+.qaap-plugins-add-ack {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--q-space-4, 8px);
+    line-height: 1.4;
+    cursor: pointer;
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-add-error {
+    color: var(--theia-errorForeground, #f48771);
+    font-size: 0.92em;
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-add-error[hidden] {
+    display: none;
+}
+
+.qaap-plugins-add-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--q-space-4, 8px);
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-add-choose .codicon {
+    margin-right: var(--q-space-3, 6px);
+}
+
+.qaap-plugins-add-dialog .qaap-plugins-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}

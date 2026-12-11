@@ -8,6 +8,7 @@ import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-
 import {
     QAAP_PLUGINS_API_PATH,
     QaapInstalledPluginDTO,
+    QaapPluginCapabilitiesDTO,
     QaapPluginCatalogEntryDTO,
     QaapPluginCatalogTab,
     QaapPluginDetailsDTO,
@@ -44,6 +45,12 @@ export class QaapPluginsClient {
 
     async listMarketplaces(): Promise<QaapPluginMarketplaceDTO[]> {
         return (await this.send<{ marketplaces: QaapPluginMarketplaceDTO[] }>('GET', `${QAAP_PLUGINS_API_PATH}/marketplaces`)).marketplaces;
+    }
+
+    /** What this backend allows the owner to do (`localSources`: local directories). A failed probe means no. */
+    async marketplaceCapabilities(): Promise<QaapPluginCapabilitiesDTO> {
+        const response = await this.send<{ capabilities?: QaapPluginCapabilitiesDTO }>('GET', `${QAAP_PLUGINS_API_PATH}/marketplaces`);
+        return { localSources: response.capabilities?.localSources === true };
     }
 
     async addMarketplace(request: QaapPluginMarketplaceAddRequest): Promise<QaapPluginMarketplaceDTO> {

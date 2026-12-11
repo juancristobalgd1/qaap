@@ -3,23 +3,27 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as path from 'path';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
+import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
 import {
-    parseGithubRepositoryReference,
     parseQaapMarketplace,
     QAAP_MARKETPLACE_MANIFEST_PATH,
     QaapParsedMarketplace,
     QaapPluginSource,
     normalizeQaapPluginRef,
 } from '../common/qaap-plugin-manifest';
+import { classifyQaapMarketplaceSource } from '../common/qaap-marketplace-source';
 import {
     QAAP_PLUGIN_BUILT_IN_MARKETPLACES,
     QAAP_PLUGIN_CATALOG_MAX_AGE_MS,
     QAAP_PLUGIN_ERROR_CODES,
     QaapInstalledPluginDTO,
+    QaapPluginCapabilitiesDTO,
     QaapPluginCatalogEntryDTO,
     QaapPluginCatalogQuery,
     QaapPluginCatalogTab,
@@ -29,6 +33,11 @@ import {
     QAAP_PLUGIN_ID_SEPARATOR,
 } from '../common/qaap-plugin-types';
 import { QaapPluginGithubClient } from './qaap-plugin-github';
+import {
+    digestLocalMarketplaceText,
+    readLocalMarketplaceText,
+    resolveLocalMarketplaceRoot,
+} from './qaap-plugin-local-source';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
 import { QaapPluginMessages } from './qaap-plugin-messages';
 import { qaapPluginIconUrl } from './qaap-plugin-icons';
@@ -41,7 +50,19 @@ import {
     QaapPluginStore,
 } from './qaap-plugin-store';
 
-/** Marketplaces, catalogs and the catalog view. Every marketplace is read at one pinned commit. */
+/** Where a marketplace's catalog was read: a GitHub commit, or a directory on the local backend's disk. */
+type QaapCatalogOrigin =
+    | { readonly kind: 'github'; readonly repo: string; readonly sha: string }
+    | { readonly kind: 'directory'; readonly root: string };
+
+/** One read of a marketplace: the origin it came from, the pin of that read, and the parsed catalog. */
+interface QaapMarketplaceSnapshot {
+    readonly origin: QaapCatalogOrigin;
+    readonly sha: string;
+    readonly parsed: QaapParsedMarketplace;
+}
+
+/** Marketplaces, catalogs and the catalog view. A GitHub marketplace is read at one pinned commit. */
 @injectable()
 export class QaapPluginCatalogService {
 
@@ -63,20 +84,34 @@ export class QaapPluginCatalogService {
     }
 
     /**
-     * Adds a GitHub marketplace. The repository is read once at the requested ref; the marketplace is stored only
-     * when its catalog parses and its name is free and not reserved.
+     * Adds a marketplace: a GitHub repository (read once at the requested ref) or, on a local backend only, a
+     * directory on disk. The marketplace is stored only when its catalog parses and its name is free and not reserved.
      */
     async addMarketplace(owner: string, source: string, ref: string | undefined): Promise<QaapPluginMarketplaceDTO> {
-        const reference = parseGithubRepositoryReference(source);
-        if (!reference) {
-            throw new QaapPluginError('unsupported-host', 'Enter owner/repo or a https://github.com/owner/repo address.');
+        const classified = classifyQaapMarketplaceSource(source);
+        if (classified === 'unsupported-host') {
+            throw new QaapPluginError('unsupported-host', 'Only GitHub repositories are supported for now.');
+        }
+        if (typeof classified === 'string') {
+            throw new QaapPluginError('invalid-input', 'Enter owner/repo, a https://github.com/owner/repo address or an absolute path.');
         }
         const normalizedRef = ref === undefined || ref === '' ? undefined : normalizeQaapPluginRef(ref);
         if (ref !== undefined && ref !== '' && normalizedRef === undefined) {
             throw new QaapPluginError('invalid-input', 'The branch, tag or commit is not valid.');
         }
         this.ensureBuiltIns(owner);
-        const sourceRecord: QaapPluginMarketplaceSource = { repo: reference.repo, ref: normalizedRef };
+        let sourceRecord: QaapPluginMarketplaceSource;
+        if (classified.kind === 'directory') {
+            if (!this.localSourcesAllowed()) {
+                throw new QaapPluginError('local-sources-disabled', 'Local directories are not available on this backend.');
+            }
+            if (normalizedRef !== undefined) {
+                throw new QaapPluginError('invalid-input', 'A local directory has no branch, tag or commit.');
+            }
+            sourceRecord = { directory: resolveLocalMarketplaceRoot(classified.path) };
+        } else {
+            sourceRecord = { repo: classified.repo, ref: normalizedRef ?? classified.ref };
+        }
         const snapshot = await this.readMarketplace(owner, sourceRecord);
         const name = snapshot.parsed.name;
         if (this.isBuiltInName(name)) {
@@ -92,12 +127,22 @@ export class QaapPluginCatalogService {
             enabled: true,
             builtIn: false,
             tab: 'personal',
-            catalog: this.toCatalog(snapshot.parsed, sourceRecord.repo, snapshot.sha),
+            catalog: this.toCatalog(snapshot.parsed, snapshot.origin),
             catalogSha: snapshot.sha,
             refreshedAt: Date.now(),
         };
         this.store.putMarketplace(record);
         return this.toMarketplaceDto(record);
+    }
+
+    /** `true` when this backend may read marketplaces and plugins from the local disk: a single-user local backend only. */
+    localSourcesAllowed(): boolean {
+        return !isQaapHostedEnvironment() && !isQaapTenantBackendMode();
+    }
+
+    /** What the owner may do on this backend, for the Add marketplace dialog. */
+    capabilities(): QaapPluginCapabilitiesDTO {
+        return { localSources: this.localSourcesAllowed() };
     }
 
     /** Removes a user-added marketplace. Installed plugins stay installed; only the catalog goes. */
@@ -134,7 +179,7 @@ export class QaapPluginCatalogService {
             }
             const updated: QaapPluginMarketplaceRecord = {
                 ...record,
-                catalog: this.toCatalog(snapshot.parsed, record.source.repo, snapshot.sha),
+                catalog: this.toCatalog(snapshot.parsed, snapshot.origin),
                 catalogSha: snapshot.sha,
                 refreshedAt: Date.now(),
                 error: undefined,
@@ -243,14 +288,29 @@ export class QaapPluginCatalogService {
         return record;
     }
 
-    /** Reads `.claude-plugin/marketplace.json` at the commit `source.ref` points to now. */
-    protected async readMarketplace(owner: string, source: QaapPluginMarketplaceSource): Promise<{ sha: string; parsed: QaapParsedMarketplace }> {
+    /** Reads `.claude-plugin/marketplace.json`: at the commit `source.ref` points to now, or from the local directory. */
+    protected async readMarketplace(owner: string, source: QaapPluginMarketplaceSource): Promise<QaapMarketplaceSnapshot> {
+        if (source.directory !== undefined) {
+            if (!this.localSourcesAllowed()) {
+                throw new QaapPluginError('local-sources-disabled', 'Local directories are not available on this backend.');
+            }
+            const text = readLocalMarketplaceText(source.directory);
+            return {
+                origin: { kind: 'directory', root: source.directory },
+                sha: digestLocalMarketplaceText(text),
+                parsed: this.parseMarketplace(text),
+            };
+        }
         const token = this.tokens.resolve(owner);
         const sha = await this.github.resolveCommit(source.repo, source.ref, token);
         const text = await this.github.readFile(source.repo, sha, QAAP_MARKETPLACE_MANIFEST_PATH, token);
         if (text === undefined) {
             throw new QaapPluginError('invalid-manifest', 'The repository has no .claude-plugin/marketplace.json.');
         }
+        return { origin: { kind: 'github', repo: source.repo, sha }, sha, parsed: this.parseMarketplace(text) };
+    }
+
+    protected parseMarketplace(text: string): QaapParsedMarketplace {
         let json: unknown;
         try {
             json = JSON.parse(text);
@@ -261,14 +321,14 @@ export class QaapPluginCatalogService {
         if (!result.value) {
             throw new QaapPluginError('invalid-manifest', result.errors[0] ?? 'The marketplace is not valid.');
         }
-        return { sha, parsed: result.value };
+        return result.value;
     }
 
     /**
-     * Catalog records of a parsed marketplace. A relative source becomes a GitHub source inside the marketplace
-     * repository at the marketplace's commit, so the plugin is pinned to the same snapshot as its catalog.
+     * Catalog records of a parsed marketplace. A relative source becomes a pinned GitHub source inside the marketplace
+     * repository at the marketplace's commit, or a directory inside the marketplace's own directory.
      */
-    protected toCatalog(parsed: QaapParsedMarketplace, repo: string, sha: string): QaapPluginCatalogRecord[] {
+    protected toCatalog(parsed: QaapParsedMarketplace, origin: QaapCatalogOrigin): QaapPluginCatalogRecord[] {
         return parsed.plugins.map(plugin => ({
             name: plugin.name,
             description: plugin.description,
@@ -280,20 +340,22 @@ export class QaapPluginCatalogService {
             homepage: plugin.homepage,
             iconUrl: plugin.iconUrl,
             strict: plugin.strict,
-            source: this.resolveSource(plugin.source, repo, sha),
+            source: this.resolveSource(plugin.source, origin),
             manifest: plugin.manifest,
         }));
     }
 
-    protected resolveSource(source: QaapPluginSource, repo: string, sha: string): QaapPluginSource {
+    protected resolveSource(source: QaapPluginSource, origin: QaapCatalogOrigin): QaapPluginSource {
         if (source.kind === 'relative') {
-            return { kind: 'github', repo, sha, path: source.path };
+            return origin.kind === 'github'
+                ? { kind: 'github', repo: origin.repo, sha: origin.sha, path: source.path }
+                : { kind: 'local', root: origin.root, path: path.join(origin.root, ...source.path.split('/').filter(Boolean)) };
         }
         return source;
     }
 
     protected toEntryDto(plugin: QaapPluginCatalogRecord, marketplace: string, installed: QaapInstalledPluginRecord | undefined): QaapPluginCatalogEntryDTO {
-        const installable = plugin.source.kind === 'github';
+        const installable = plugin.source.kind === 'github' || plugin.source.kind === 'local';
         return {
             id: `${plugin.name}${QAAP_PLUGIN_ID_SEPARATOR}${marketplace}`,
             name: plugin.name,
@@ -333,9 +395,10 @@ export class QaapPluginCatalogService {
     }
 
     protected toMarketplaceDto(record: QaapPluginMarketplaceRecord): QaapPluginMarketplaceDTO {
+        const source = record.source;
         return {
             name: record.name,
-            source: record.source.ref ? `${record.source.repo}@${record.source.ref}` : record.source.repo,
+            source: source.directory !== undefined ? source.directory : source.ref ? `${source.repo}@${source.ref}` : source.repo,
             enabled: record.enabled,
             builtIn: record.builtIn,
             tab: record.tab as QaapPluginCatalogTab,

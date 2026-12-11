@@ -6,6 +6,8 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
+import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog/file-dialog-service';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
@@ -20,6 +22,7 @@ import type {
 import { QaapPluginDisplayName } from '../common/qaap-plugin-display-name';
 import { createQaapPluginIcon } from './qaap-plugin-icon';
 import { QaapPluginsClient } from './qaap-plugins-client';
+import { QaapPluginsAddMarketplaceDialog } from './qaap-plugins-add-marketplace-dialog';
 import { fireQaapPluginsInstalledChanged } from './qaap-plugins-installed-changed';
 import { getQaapPluginsPageHosts, type QaapPluginsPageHost } from './qaap-plugins-page-host';
 import {
@@ -49,10 +52,6 @@ interface QaapPluginsPageState {
     busy: Set<string>;
     expanded: Set<string>;
     refreshing: boolean;
-    adding: boolean;
-    addError?: string;
-    addBusy: boolean;
-    addMenuOpen: boolean;
     /** Plugin id (`name@marketplace`) whose details are shown, or `undefined` for the list. */
     detailId?: string;
     details?: QaapPluginDetailsDTO;
@@ -73,6 +72,15 @@ export class QaapPluginsMarketplacePage {
 
     @inject(MessageService)
     protected readonly messages: MessageService;
+
+    @inject(FileDialogService)
+    protected readonly fileDialogs: FileDialogService;
+
+    @inject(FileService)
+    protected readonly files: FileService;
+
+    /** The Add marketplace modal. It is its own overlay, so it survives re-renders of the page. */
+    protected readonly addDialog = new QaapPluginsAddMarketplaceDialog();
 
     /** The page element while it is on screen, and the host it is mounted in (`undefined` over the app). */
     protected page: HTMLElement | undefined;
@@ -105,9 +113,6 @@ export class QaapPluginsMarketplacePage {
             busy: new Set<string>(),
             expanded: new Set<string>(),
             refreshing: false,
-            adding: false,
-            addBusy: false,
-            addMenuOpen: false,
         };
     }
 
@@ -164,6 +169,7 @@ export class QaapPluginsMarketplacePage {
             clearTimeout(this.searchTimer);
             this.searchTimer = undefined;
         }
+        this.addDialog.close();
         this.page.remove();
         this.detailsRequest++;
         this.page = undefined;
@@ -271,27 +277,31 @@ export class QaapPluginsMarketplacePage {
         }
     }
 
-    protected async submitAddMarketplace(source: string, ref: string): Promise<void> {
-        const trimmed = source.trim();
-        if (!trimmed) {
-            this.state.addError = nls.localize('qaap/plugins/addSourceRequired', 'Enter owner/repo or a GitHub URL.');
-            this.render();
-            return;
-        }
-        this.state.addBusy = true;
-        this.state.addError = undefined;
-        this.render();
-        try {
-            await this.client.addMarketplace({ source: trimmed, ...(ref.trim() ? { ref: ref.trim() } : {}) });
-            this.state.adding = false;
-            this.state.addBusy = false;
-            this.state.tab = 'personal';
-            await this.reload();
-        } catch (error) {
-            this.state.addBusy = false;
-            this.state.addError = QaapUserFacingErrors.toMessage(error);
-            this.render();
-        }
+    /** Opens the Add marketplace dialog; the desktop-only controls depend on what this backend allows. */
+    protected async openAddDialog(): Promise<void> {
+        const localSources = await this.client.marketplaceCapabilities().then(capabilities => capabilities.localSources, () => false);
+        this.addDialog.open({
+            localSources,
+            chooseDirectory: () => this.chooseMarketplaceDirectory(),
+            submit: source => this.submitAddMarketplace(source),
+        });
+    }
+
+    /** Adds the typed source; the dialog shows a rejection under its input. Success switches to the personal tab. */
+    protected async submitAddMarketplace(source: string): Promise<void> {
+        await this.client.addMarketplace({ source });
+        this.state.tab = 'personal';
+        await this.reload();
+    }
+
+    /** The folder the owner picks for a local marketplace, as a path. */
+    protected async chooseMarketplaceDirectory(): Promise<string | undefined> {
+        const uri = await this.fileDialogs.showOpenDialog({
+            title: nls.localize('qaap/plugins/chooseMarketplaceDirectory', 'Choose a marketplace directory'),
+            canSelectFolders: true,
+            canSelectFiles: false,
+        });
+        return uri ? this.files.fsPath(uri) : undefined;
     }
 
     // ----- Rendering ------------------------------------------------------------------------------------------------
@@ -365,7 +375,6 @@ export class QaapPluginsMarketplacePage {
         if (this.toolbar) {
             this.toolbar.hidden = this.header.hidden || this.state.view === 'manage';
         }
-        this.page?.querySelector('.qaap-plugins-add-form')?.remove();
         if (this.header.hidden) {
             return;
         }
@@ -377,31 +386,8 @@ export class QaapPluginsMarketplacePage {
         );
         refresh.classList.toggle('qaap-plugins-spinning', this.state.refreshing);
 
-        const addWrap = document.createElement('div');
-        addWrap.className = 'qaap-plugins-add';
-        const addButton = this.textButton(nls.localize('qaap/plugins/addMenu', 'Add ▾'), () => {
-            this.state.addMenuOpen = !this.state.addMenuOpen;
-            this.render();
-        });
+        const addButton = this.textButton(nls.localize('qaap/plugins/add', 'Add'), () => { void this.openAddDialog(); });
         addButton.classList.add('qaap-plugins-add-button');
-        addButton.setAttribute('aria-haspopup', 'menu');
-        addButton.setAttribute('aria-expanded', String(this.state.addMenuOpen));
-        addWrap.append(addButton);
-        if (this.state.addMenuOpen) {
-            const menu = document.createElement('div');
-            menu.className = 'qaap-plugins-add-menu';
-            menu.setAttribute('role', 'menu');
-            const item = this.textButton(nls.localize('qaap/plugins/addFromGithub', 'Add marketplace from GitHub…'), () => {
-                this.state.addMenuOpen = false;
-                this.state.adding = true;
-                this.state.addError = undefined;
-                this.render();
-            });
-            item.className = 'qaap-plugins-add-menu-item';
-            item.setAttribute('role', 'menuitem');
-            menu.append(item);
-            addWrap.append(menu);
-        }
 
         const primary = this.textButton(
             this.state.view === 'manage'
@@ -412,11 +398,7 @@ export class QaapPluginsMarketplacePage {
         primary.classList.add('qaap-plugins-primary');
         primary.setAttribute('aria-pressed', String(this.state.view === 'manage'));
 
-        this.header.replaceChildren(this.headerTitle!, refresh, addWrap, primary);
-
-        if (this.state.adding) {
-            this.header.after(this.renderAddForm());
-        }
+        this.header.replaceChildren(this.headerTitle!, refresh, addButton, primary);
 
         if (this.searchInput) {
             this.searchInput.hidden = this.state.view === 'manage' || this.state.detailId !== undefined;
@@ -427,43 +409,6 @@ export class QaapPluginsMarketplacePage {
         if (this.toolbar) {
             this.toolbar.hidden = this.state.view === 'manage' || this.state.detailId !== undefined;
         }
-    }
-
-    protected renderAddForm(): HTMLElement {
-        const form = document.createElement('form');
-        form.className = 'qaap-plugins-add-form';
-        form.noValidate = true;
-        const source = document.createElement('input');
-        source.type = 'text';
-        source.className = 'qaap-plugins-add-source';
-        source.placeholder = nls.localize('qaap/plugins/addSourcePlaceholder', 'owner/repo or https://github.com/owner/repo');
-        source.setAttribute('aria-label', nls.localize('qaap/plugins/addSourceLabel', 'Marketplace repository'));
-        const ref = document.createElement('input');
-        ref.type = 'text';
-        ref.className = 'qaap-plugins-add-ref';
-        ref.placeholder = nls.localize('qaap/plugins/addRefPlaceholder', 'Branch, tag or commit (optional)');
-        ref.setAttribute('aria-label', nls.localize('qaap/plugins/addRefLabel', 'Ref (optional)'));
-        const submit = this.textButton(nls.localize('qaap/plugins/addSubmit', 'Add marketplace'), () => undefined);
-        submit.type = 'submit';
-        submit.classList.add('qaap-plugins-primary');
-        submit.disabled = this.state.addBusy;
-        const cancel = this.textButton(nls.localize('qaap/plugins/cancel', 'Cancel'), () => {
-            this.state.adding = false;
-            this.render();
-        });
-        cancel.type = 'button';
-        const error = document.createElement('div');
-        error.className = 'qaap-plugins-add-error';
-        error.setAttribute('role', 'alert');
-        error.textContent = this.state.addError ?? '';
-        error.hidden = !this.state.addError;
-        form.append(source, ref, submit, cancel, error);
-        form.addEventListener('submit', event => {
-            event.preventDefault();
-            void this.submitAddMarketplace(source.value, ref.value);
-        });
-        queueMicrotask(() => source.focus());
-        return form;
     }
 
     protected renderTabs(): void {
@@ -555,10 +500,7 @@ export class QaapPluginsMarketplacePage {
             }
             if (this.state.tab === 'personal' && this.state.query.trim() === '') {
                 nodes.push(this.renderEmpty(nls.localize('qaap/plugins/personalEmpty', 'Add a marketplace from GitHub to see its plugins here.'), false));
-                nodes[nodes.length - 1].append(this.textButton(nls.localize('qaap/plugins/add', 'Add'), () => {
-                    this.state.adding = true;
-                    this.render();
-                }));
+                nodes[nodes.length - 1].append(this.textButton(nls.localize('qaap/plugins/add', 'Add'), () => { void this.openAddDialog(); }));
             } else {
                 nodes.push(this.renderEmpty(nls.localize('qaap/plugins/noMatches', 'No plugins match your search.'), false));
             }

@@ -23,6 +23,7 @@ import { isQaapOfficeAppName, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } f
 import { officeAppInstalledRecord, renderOfficeApp } from './qaap-office-apps';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginComponents } from './qaap-plugin-components';
+import { copyLocalPlugin, digestLocalPlugin } from './qaap-plugin-local-source';
 import { QAAP_PLUGIN_MAX_DOWNLOAD_BYTES, QaapPluginGithubClient } from './qaap-plugin-github';
 import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
 import { QaapInstalledPluginManifest, QaapInstalledPluginRecord, QaapPluginCatalogRecord, QaapPluginMarketplaceRecord, QaapPluginStore } from './qaap-plugin-store';
@@ -50,7 +51,8 @@ interface InstallTarget {
     readonly entry: QaapPluginCatalogRecord;
 }
 
-type GithubPluginSource = Extract<QaapPluginSource, { kind: 'github' }>;
+/** A plugin that can be placed: downloaded from GitHub at a commit, or copied from a local marketplace directory. */
+type PluginSource = Extract<QaapPluginSource, { kind: 'github' | 'local' }>;
 
 /**
  * Installs, updates and removes plugins. A plugin is downloaded at a pinned commit, extracted only from its own
@@ -88,9 +90,13 @@ export class QaapPluginInstaller {
                 };
             }
             const target = this.findTarget(owner, name, marketplace);
-            const source = target.entry.source as GithubPluginSource;
+            const source = target.entry.source as PluginSource;
             const token = this.tokens.resolve(owner);
             const sha = await this.resolveSourceSha(source, token, false);
+            if (source.kind === 'local') {
+                // Local plugins are cheap to read and may change at any time: no details cache.
+                return this.withExtracted(owner, source, sha, token, root => this.inspectPlugin(root, target.entry, source, sha));
+            }
             const cache = path.join(resolveQaapPluginUserRoot(owner), 'details');
             this.pruneDetails(cache, MAX_CACHED_DETAILS);
             const file = path.join(cache, marketplace, name, sha.slice(0, 12), 'details.json');
@@ -264,7 +270,7 @@ export class QaapPluginInstaller {
         if (!entry) {
             throw new QaapPluginError('not-found', 'The marketplace no longer lists this plugin.');
         }
-        if (entry.source.kind !== 'github') {
+        if (entry.source.kind !== 'github' && entry.source.kind !== 'local') {
             throw new QaapPluginError('unsupported-source', 'This plugin comes from a source this build cannot install yet.');
         }
         return { marketplace, entry };
@@ -276,7 +282,7 @@ export class QaapPluginInstaller {
      * the source names instead; a source without a ref keeps the snapshot's pinned SHA. Returns the record to store.
      */
     protected async materialize(owner: string, target: InstallTarget, followRef: boolean): Promise<QaapInstalledPluginRecord> {
-        const source = target.entry.source as GithubPluginSource;
+        const source = target.entry.source as PluginSource;
         const token = this.tokens.resolve(owner);
         const sha = await this.resolveSourceSha(source, token, followRef);
         return this.withExtracted(owner, source, sha, token, pluginRoot => {
@@ -313,12 +319,26 @@ export class QaapPluginInstaller {
         });
     }
 
-    protected async resolveSourceSha(source: GithubPluginSource, token: string | undefined, followRef: boolean): Promise<string> {
+    /** The pin of a source: a GitHub commit, or the content digest of a local plugin (which has no commit). */
+    protected async resolveSourceSha(source: PluginSource, token: string | undefined, followRef: boolean): Promise<string> {
+        if (source.kind === 'local') {
+            return digestLocalPlugin(source.root, source.path);
+        }
         return (followRef && source.ref ? undefined : source.sha) ?? this.github.resolveCommit(source.repo, source.ref, token);
     }
 
-    protected async withExtracted<T>(owner: string, source: GithubPluginSource, sha: string, token: string | undefined,
+    protected async withExtracted<T>(owner: string, source: PluginSource, sha: string, token: string | undefined,
         use: (root: string, scratch: string) => T): Promise<T> {
+        if (source.kind === 'local') {
+            const scratch = this.makeScratchDirectory(owner);
+            try {
+                const root = path.join(scratch, 'plugin');
+                fs.mkdirSync(root, { mode: 0o700 });
+                return use(copyLocalPlugin(source.root, source.path, root), scratch);
+            } finally {
+                fs.rmSync(scratch, { recursive: true, force: true });
+            }
+        }
         const archive = await this.github.downloadArchive(source.repo, sha, token);
         const scratch = this.makeScratchDirectory(owner);
         try {
@@ -451,7 +471,7 @@ export class QaapPluginInstaller {
         return { name: metadata.name, description: boundedDescription(metadata.description) };
     }
 
-    protected inspectPlugin(root: string, entry: QaapPluginCatalogRecord, source: GithubPluginSource, sha: string,
+    protected inspectPlugin(root: string, entry: QaapPluginCatalogRecord, source: PluginSource, sha: string,
         { manifest, raw } = this.readManifest(root, entry)): QaapPluginDetailsDTO {
         const servers = new Set<string>();
         const mcpFiles = Array.isArray(raw.mcpServers) ? raw.mcpServers : [raw.mcpServers];
@@ -493,7 +513,7 @@ export class QaapPluginInstaller {
             unsupportedComponents: [...unsupported],
             license: manifest.license ?? entry.license,
             sha,
-            source: { repo: source.repo, path: source.path },
+            source: source.kind === 'github' ? { repo: source.repo, path: source.path } : undefined,
         };
     }
 

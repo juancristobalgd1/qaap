@@ -28,7 +28,9 @@ export namespace QaapPluginMessages {
             case 'reserved-name':
                 return nls.localize('theia/qaap-plugins/reservedName', 'That marketplace cannot be added or removed.');
             case 'unsupported-host':
-                return nls.localize('theia/qaap-plugins/unsupportedHost', 'Enter owner/repo or a https://github.com/owner/repo address.');
+                return nls.localize('theia/qaap-plugins/unsupportedHost', 'Only GitHub repositories are supported for now.');
+            case 'local-sources-disabled':
+                return nls.localize('theia/qaap-plugins/localSourcesDisabled', 'Local directories can only be added on the desktop app.');
             case 'unsupported-source':
                 return nls.localize('theia/qaap-plugins/unsupportedSource', 'This plugin comes from a source this build cannot install yet.');
             case 'invalid-manifest':

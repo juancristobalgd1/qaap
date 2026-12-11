@@ -50,6 +50,7 @@ describe('QaapPluginEndpoint', () => {
         setMarketplaceEnabled(owner: string, name: string, enabled: boolean): unknown { calls.push(`enable:${owner}:${name}:${enabled}`); return { name, enabled }; },
         async getCatalog(owner: string, query: { tab?: string; q?: string }): Promise<unknown[]> { calls.push(`catalog:${owner}:${query.tab ?? ''}:${query.q ?? ''}`); return []; },
         listInstalled(owner: string): unknown[] { calls.push(`installed:${owner}`); return []; },
+        capabilities(): unknown { return { localSources: false }; },
     };
     const fakeInstaller = {
         async details(owner: string, id: string): Promise<unknown> { calls.push(`details:${owner}:${id}`); maybeFail(); return { skills: [] }; },

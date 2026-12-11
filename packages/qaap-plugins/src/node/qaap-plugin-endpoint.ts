@@ -36,6 +36,7 @@ const STATUS_BY_CODE: Partial<Record<QaapPluginErrorCode, number>> = {
     'reserved-name': 409,
     'fetch-failed': 502,
     'limit-exceeded': 413,
+    'local-sources-disabled': 403,
 };
 
 /**
@@ -95,7 +96,10 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
     protected async handleListMarketplaces(req: Request, res: Response): Promise<void> {
         const owner = this.requireOwner(req, res, false);
         if (owner) {
-            await this.answer(res, async () => this.send(res, 200, { marketplaces: this.catalog.listMarketplaces(owner) }));
+            await this.answer(res, async () => this.send(res, 200, {
+                marketplaces: this.catalog.listMarketplaces(owner),
+                capabilities: this.catalog.capabilities(),
+            }));
         }
     }
 

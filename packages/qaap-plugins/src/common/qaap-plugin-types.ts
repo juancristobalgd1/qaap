@@ -44,6 +44,7 @@ export const QAAP_PLUGIN_ERROR_CODES = [
     'reserved-name',
     'unsupported-host',
     'unsupported-source',
+    'local-sources-disabled',
     'invalid-manifest',
     'name-mismatch',
     'fetch-failed',
@@ -59,6 +60,12 @@ export type QaapPluginErrorCode = typeof QAAP_PLUGIN_ERROR_CODES[number];
 export interface QaapPluginErrorBody {
     readonly error: QaapPluginErrorCode;
     readonly message: string;
+}
+
+/** What this backend lets the owner do, sent with the marketplace list. */
+export interface QaapPluginCapabilitiesDTO {
+    /** Local directory and marketplace.json sources. Only a single-user local backend (desktop or local dev) has them. */
+    readonly localSources: boolean;
 }
 
 /** A marketplace as the owner sees it. */
@@ -166,7 +173,10 @@ export interface QaapInstalledPluginDTO {
 
 /** Body of `POST /marketplaces`. */
 export interface QaapPluginMarketplaceAddRequest {
-    /** `owner/repo` or `https://github.com/owner/repo`. */
+    /**
+     * `owner/repo`, `https://github.com/owner/repo` (optionally `#ref` or `@ref`), or, on a local backend only, an
+     * absolute path to a directory holding `.claude-plugin/marketplace.json` (or to that file).
+     */
     readonly source: string;
     readonly ref?: string;
 }

@@ -132,6 +132,11 @@ export interface QaapParsedMarketplacePlugin {
 export type QaapPluginSource =
     | { readonly kind: 'relative'; readonly path: string }
     | { readonly kind: 'github'; readonly repo: string; readonly ref?: string; readonly sha?: string; readonly path: string }
+    /**
+     * A directory on the local backend's disk. `root` is the marketplace directory (holding `.claude-plugin/`) and
+     * `path` the absolute plugin directory, which must stay inside `root`. Never produced on a hosted backend.
+     */
+    | { readonly kind: 'local'; readonly root: string; readonly path: string }
     | { readonly kind: 'unsupported'; readonly type: string };
 
 export interface QaapGithubRepositoryReference {
