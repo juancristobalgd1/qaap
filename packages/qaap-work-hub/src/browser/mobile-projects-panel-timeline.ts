@@ -129,8 +129,8 @@ export async function createProjectChatSessionExtracted(ctx: MobileProjectsPanel
 export function seedTranscriptOptimisticSubmitExtracted(ctx: MobileProjectsPanelContext, summary: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapAgentConversationSummaryDTO,
     outbound: string,
     agentId?: string,
-    imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[],): void {
-    ctx.agentsHubInlineUi.seedTranscriptOptimisticSubmit(summary, outbound, agentId, imagePreviews);
+    imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[], pluginIds?: readonly string[],): void {
+    ctx.agentsHubInlineUi.seedTranscriptOptimisticSubmit(summary, outbound, agentId, imagePreviews, pluginIds);
 }
 
 export function shouldUseTheiaCoderExtracted(ctx: MobileProjectsPanelContext, content: string,
@@ -421,8 +421,8 @@ export function renderIdleSubmitOptimisticExtracted(ctx: MobileProjectsPanelCont
     draft: string,
     selectedAgentId: string,
     imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[],
-    contentOverride?: string,): void {
-    ctx.renderAgentsHubIdleSubmitOptimistic(chatHost, summary, draft, selectedAgentId, imagePreviews, contentOverride);
+    contentOverride?: string, pluginIds?: readonly string[],): void {
+    ctx.renderAgentsHubIdleSubmitOptimistic(chatHost, summary, draft, selectedAgentId, imagePreviews, contentOverride, pluginIds);
 }
 
 export function patchWorkHubConversationRowInPlaceExtracted(ctx: MobileProjectsPanelContext, conversationId: string): void {

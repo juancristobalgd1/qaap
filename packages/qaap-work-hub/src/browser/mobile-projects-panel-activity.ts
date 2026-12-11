@@ -27,8 +27,8 @@ export function renderAgentsHubIdleSubmitOptimisticExtracted(ctx: MobileProjects
     draft: string,
     agentId: string,
     imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[],
-    contentOverride?: string,): void {
-    ctx.agentsHubInlineUi.renderAgentsHubIdleSubmitOptimistic(chatHost, summary, draft, agentId, imagePreviews, contentOverride);
+    contentOverride?: string, pluginIds?: readonly string[],): void {
+    ctx.agentsHubInlineUi.renderAgentsHubIdleSubmitOptimistic(chatHost, summary, draft, agentId, imagePreviews, contentOverride, pluginIds);
 }
 
 export async function openAgentsHubInlineTranscriptExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,

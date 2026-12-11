@@ -2130,8 +2130,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return createProjectChatSessionExtracted(this, project, cwd, draft, options);
     }
 
-    seedTranscriptOptimisticSubmit(summary: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapAgentConversationSummaryDTO, outbound: string, agentId?: string, imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[],): void {
-        seedTranscriptOptimisticSubmitExtracted(this, summary, outbound, agentId, imagePreviews);
+    seedTranscriptOptimisticSubmit(summary: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapAgentConversationSummaryDTO, outbound: string, agentId?: string, imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[], pluginIds?: readonly string[],): void {
+        seedTranscriptOptimisticSubmitExtracted(this, summary, outbound, agentId, imagePreviews, pluginIds);
     }
 
     /** Roll back the pre-create idle optimistic paint after the server rejected the create. */
@@ -2671,8 +2671,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         }, hasOpenProject);
     }
 
-    renderIdleSubmitOptimistic(chatHost: HTMLElement, summary: QaapAgentConversationSummaryDTO, draft: string, selectedAgentId: string, imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[], contentOverride?: string,): void {
-        renderIdleSubmitOptimisticExtracted(this, chatHost, summary, draft, selectedAgentId, imagePreviews, contentOverride);
+    renderIdleSubmitOptimistic(chatHost: HTMLElement, summary: QaapAgentConversationSummaryDTO, draft: string, selectedAgentId: string, imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[], contentOverride?: string, pluginIds?: readonly string[],): void {
+        renderIdleSubmitOptimisticExtracted(this, chatHost, summary, draft, selectedAgentId, imagePreviews, contentOverride, pluginIds);
     }
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
@@ -2738,8 +2738,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
-    public renderAgentsHubIdleSubmitOptimistic(chatHost: HTMLElement, summary: QaapAgentConversationSummaryDTO, draft: string, agentId: string, imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[], contentOverride?: string,): void {
-        renderAgentsHubIdleSubmitOptimisticExtracted(this, chatHost, summary, draft, agentId, imagePreviews, contentOverride);
+    public renderAgentsHubIdleSubmitOptimistic(chatHost: HTMLElement, summary: QaapAgentConversationSummaryDTO, draft: string, agentId: string, imagePreviews?: readonly import('@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview').QaapTranscriptUserImagePreview[], contentOverride?: string, pluginIds?: readonly string[],): void {
+        renderAgentsHubIdleSubmitOptimisticExtracted(this, chatHost, summary, draft, agentId, imagePreviews, contentOverride, pluginIds);
     }
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */

@@ -8,6 +8,8 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser/fronten
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { QaapPluginsAvailability } from '@theia/qaap-plugins/lib/browser/qaap-plugins-availability';
 import { QaapPluginsClient } from '@theia/qaap-plugins/lib/browser/qaap-plugins-client';
+import { setQaapTranscriptPluginChipProvider } from '@theia/qaap-transcript/lib/browser/qaap-transcript-plugin-chips';
+import { onDidChangeQaapPluginsInstalled } from '@theia/qaap-plugins/lib/browser/qaap-plugins-installed-changed';
 import { createQaapPluginIcon } from '@theia/qaap-plugins/lib/browser/qaap-plugin-icon';
 import { fireQaapPluginsInstalledChanged } from '@theia/qaap-plugins/lib/browser/qaap-plugins-installed-changed';
 import { QaapPluginDisplayName } from '@theia/qaap-plugins/lib/common/qaap-plugin-display-name';
@@ -49,6 +51,7 @@ export class QaapPluginsMarketplaceEntryContribution implements FrontendApplicat
             tryPlugin: this.client ? id => this.tryPlugin(id) : undefined,
             createPluginIcon: createQaapPluginIcon,
         });
+        this.registerTranscriptChips();
         MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, this.isPluginsAvailable());
         this.availability?.onDidChange(available => {
             MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, available);
@@ -106,6 +109,28 @@ export class QaapPluginsMarketplaceEntryContribution implements FrontendApplicat
         } finally {
             fireQaapPluginsInstalledChanged();
         }
+    }
+
+    /** Lets the transcript show a plugin's name and icon on the user message that carried it. */
+    protected registerTranscriptChips(): void {
+        const client = this.client;
+        if (!client) {
+            return;
+        }
+        const known = new Map<string, { name: string; iconUrl?: string }>();
+        let loading: Promise<void> | undefined;
+        const load = (): Promise<void> => loading ??= client.listInstalled().then(installed => {
+            known.clear();
+            for (const plugin of installed) {
+                known.set(plugin.id, { name: QaapPluginDisplayName.humanize(plugin.name), iconUrl: plugin.iconUrl });
+            }
+        }, () => undefined);
+        onDidChangeQaapPluginsInstalled(() => { loading = undefined; });
+        setQaapTranscriptPluginChipProvider({
+            describe: id => known.get(id),
+            ready: () => load(),
+            createIcon: createQaapPluginIcon,
+        });
     }
 
     protected isPluginsAvailable(): boolean {

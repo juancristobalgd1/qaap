@@ -206,6 +206,14 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
         expect(conv.interactionModeId).to.equal('build');
     });
 
+    it('optimistic submit message carries the attached plugin ids, and none when there are none', () => {
+        const ui = new MobileProjectsAgentsHubInlineUi(createHost());
+        const withPlugins = ui.buildOptimisticSubmitConversation(openSummary(), 'hi', 'task', undefined, undefined, ['figma@official']);
+        const without = ui.buildOptimisticSubmitConversation(openSummary(), 'hi', 'task');
+        expect(withPlugins.messages.find(message => message.role === 'user')?.pluginIds).to.deep.equal(['figma@official']);
+        expect(without.messages.find(message => message.role === 'user')).to.not.have.property('pluginIds');
+    });
+
     it('skips full hub list rebuild when transcript overlay is open on any hub view', () => {
         const ui = new MobileProjectsAgentsHubInlineUi(createHost({
             hubView: 'review',

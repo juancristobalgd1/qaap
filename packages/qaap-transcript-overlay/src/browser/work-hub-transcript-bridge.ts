@@ -55,5 +55,7 @@ export interface WorkHubTranscriptBridge {
         draft: string,
         selectedAgentId: string,
         imagePreviews?: readonly QaapTranscriptUserImagePreview[],
+        contentOverride?: string,
+        pluginIds?: readonly string[],
     ): void;
 }

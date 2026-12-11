@@ -247,7 +247,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         try {
             const activeChatHost = runInCloud ? undefined : ctx.resolveComposerTranscriptChatHost(chatHost);
             if (activeChatHost) {
-                ctx.workHub.renderIdleSubmitOptimistic(activeChatHost, summary, draft, selectedAgentId, imagePreviews);
+                ctx.workHub.renderIdleSubmitOptimistic(activeChatHost, summary, draft, selectedAgentId, imagePreviews, undefined, pluginIds);
             }
         } catch (error) {
             // The optimistic row must not be allowed to block the real create request. This can

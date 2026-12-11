@@ -101,6 +101,7 @@ export interface MobileProjectsTranscriptSubmitHost {
         outbound: string,
         agentId?: string,
         imagePreviews?: readonly QaapTranscriptUserImagePreview[],
+        pluginIds?: readonly string[],
     ): void;
     expandComposerDraftForSubmit?: (draft: string) => Promise<string>;
     applyComposerAttachmentsToDraft?: (
@@ -383,6 +384,7 @@ export class MobileProjectsTranscriptSubmitUi {
                 role: 'user',
                 content: optimisticContent,
                 createdAt: Date.now(),
+                ...(options.pluginIds?.length ? { pluginIds: options.pluginIds } : {}),
             }, options.imagePreviews);
             const postStartAt = Date.now();
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_start', postStartAt);
@@ -404,7 +406,7 @@ export class MobileProjectsTranscriptSubmitUi {
             }
             this.host.conversations?.recordSubmitLatencyMark(created.id, 'post_message_start', postStartAt);
             this.host.conversations?.recordSubmitLatencyMark(created.id, 'post_message_end');
-            this.host.seedTranscriptOptimisticSubmit(created, outbound, pendingAgent, options.imagePreviews);
+            this.host.seedTranscriptOptimisticSubmit(created, outbound, pendingAgent, options.imagePreviews, options.pluginIds);
             this.host.transcriptOpenSummaryId = created.id;
             this.host.transcriptOpenSummary = created;
             this.host.transcriptComposerSummary = created;
@@ -444,6 +446,7 @@ export class MobileProjectsTranscriptSubmitUi {
             content: outbound,
             createdAt: Date.now(),
             ...(options.imagePreviews?.length ? { optimisticImagePreviews: options.imagePreviews } : {}),
+            ...(options.pluginIds?.length ? { pluginIds: options.pluginIds } : {}),
         };
         // Queue delivery: paint as transcript footer "Queued" rows (pendingUserMessages), not as
         // a live user bubble that would flash then vanish when the server parks the message.
@@ -537,7 +540,7 @@ export class MobileProjectsTranscriptSubmitUi {
             if (updated.id !== summary.id) {
                 // Isolated parallel: the backend spawned a new worktree conversation. Switch
                 // the open transcript to that thread instead of painting it onto the parent.
-                this.host.seedTranscriptOptimisticSubmit?.(nextSummary, outbound, options.selectedAgentId, options.imagePreviews);
+                this.host.seedTranscriptOptimisticSubmit?.(nextSummary, outbound, options.selectedAgentId, options.imagePreviews, options.pluginIds);
                 this.host.transcriptOpenSummaryId = updated.id;
                 this.host.transcriptOpenSummary = nextSummary;
                 this.host.transcriptComposerSummary = nextSummary;
