@@ -68,8 +68,10 @@ summary:hover {
     display: none !important;
 }
 
+/* Positioned so the z-index applies: header menus (filename dropdown, ⋯ menu) paint above the slides drawer and slides. */
 #office-toolbar {
-    z-index: 4;
+    position: relative;
+    z-index: 6;
     border-bottom: 1px solid var(--office-line);
     background: var(--office-bg);
 }
