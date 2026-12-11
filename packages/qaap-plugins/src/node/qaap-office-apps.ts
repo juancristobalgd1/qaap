@@ -195,6 +195,7 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
 <div id="office-status" role="status" hidden>${html(nls.localize('qaap/office/loading', 'Opening file…'))}</div>
 <div id="office-error" role="alert"
     data-format="${html(nls.localize('qaap/office/badFormat', 'Choose a {0} file.', extension))}"
+    data-picker="${html(nls.localize('qaap/office/pickerUnavailable', 'The file picker could not open. Select Open file to try again, or drop the file here.'))}"
     data-size="${html(nls.localize('qaap/office/tooLarge', 'This viewer supports files up to 48 MB.'))}"
     data-open="${html(nls.localize('qaap/office/openFailed', 'This file could not be opened. Check that it is readable and unprotected.'))}"></div>
 <section id="office-drop">

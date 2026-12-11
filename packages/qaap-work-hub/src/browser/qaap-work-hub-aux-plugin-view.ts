@@ -9,7 +9,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     isQaapOfficeAppName, isQaapOfficeContextRequest, isQaapOfficePickRequest, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_CONTEXT_RESULT,
     QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT, QAAP_OFFICE_VIEWER_ID,
-    type QaapOfficeContextRequest, type QaapOfficePickResult,
+    type QaapOfficeContextRequest, type QaapOfficePickRequest, type QaapOfficePickResult,
 } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import { createQaapPluginIcon } from '@theia/qaap-plugins/lib/browser/qaap-plugin-icon';
 import type { QaapInstalledPluginDTO, QaapPluginAppDTO } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
@@ -124,6 +124,8 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         const topWindow = window as Window & {
             showOpenFilePicker?(options: { types: { accept: Record<string, string[]> }[] }): Promise<FileSystemFileHandle[]>;
         };
+        // An embedded workbench may expose the API even though it cannot open the native dialog.
+        const supportsNativePicker = window === window.top && window.isSecureContext && typeof topWindow.showOpenFilePicker === 'function';
         const syncAppearance = (): void => {
             const scheme = document.body.dataset.theiaThemeMode;
             frame.contentWindow?.postMessage({ type: QAAP_OFFICE_APPEARANCE, scheme }, '*');
@@ -132,7 +134,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         const initializeFrame = (): void => {
             syncAppearance();
             appearance.observe(document.body, { attributes: true, attributeFilter: ['data-theia-theme-mode'] });
-            if (topWindow.showOpenFilePicker) {
+            if (supportsNativePicker) {
                 frame.contentWindow?.postMessage({ type: QAAP_OFFICE_PICK_AVAILABLE }, '*');
             }
         };
@@ -140,8 +142,8 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         let nextHandle = 0;
         let picking = false;
         let submitting = false;
-        const pick = async (id: number | undefined): Promise<QaapOfficePickResult> => {
-            const type = QAAP_OFFICE_PICK_RESULT;
+        const pick = async ({ requestId, handle: id }: QaapOfficePickRequest): Promise<QaapOfficePickResult> => {
+            const result = { type: QAAP_OFFICE_PICK_RESULT, requestId } as const;
             picking = true;
             try {
                 let handle = id === undefined ? undefined : handles.get(id);
@@ -149,7 +151,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                     [handle] = await topWindow.showOpenFilePicker?.({ types: [{ accept: { 'application/octet-stream': [extension] } }] }) ?? [];
                 }
                 if (!handle) {
-                    return { type, status: 'fallback' };
+                    return { ...result, status: 'fallback' };
                 }
                 const file = await handle.getFile();
                 const key = id !== undefined && handles.has(id) ? id : ++nextHandle;
@@ -157,28 +159,36 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                 if (handles.size > 12) {
                     handles.delete(handles.keys().next().value!);
                 }
-                return { type, status: 'opened', file, handle: key };
+                return { ...result, status: 'opened', file, handle: key };
             } catch (error) {
-                return { type, status: error instanceof DOMException && error.name === 'AbortError' ? 'cancelled' : 'fallback' };
+                return { ...result, status: error instanceof DOMException && error.name === 'AbortError' ? 'cancelled' : 'fallback' };
             } finally {
                 picking = false;
             }
         };
         const listener = async (event: MessageEvent): Promise<void> => {
             const source = frame.contentWindow;
-            if (!source || event.source !== source || event.origin !== 'null'
-                || !content.isConnected || content.hidden || this.element.hidden || !this.element.getClientRects().length) {
+            if (!source || event.source !== source || event.origin !== 'null' || !content.isConnected) {
                 return;
             }
+            const visible = !content.hidden && !this.element.hidden && this.element.getClientRects().length > 0;
             if (isQaapOfficePickRequest(event.data)) {
-                if (!picking && navigator.userActivation?.isActive) {
-                    source.postMessage(await pick(event.data.handle), '*');
-                } else {
-                    source.postMessage({ type: QAAP_OFFICE_PICK_RESULT, status: 'fallback' }, '*');
+                const request = event.data;
+                const reply = (result: QaapOfficePickResult): void => source.postMessage(result, '*');
+                const response = { type: QAAP_OFFICE_PICK_RESULT, requestId: request.requestId } as const;
+                if (!visible || !supportsNativePicker || picking || !navigator.userActivation?.isActive) {
+                    reply({ ...response, status: 'fallback' });
+                    return;
+                }
+                reply({ ...response, status: 'picking' });
+                try {
+                    reply(await pick(request));
+                } catch {
+                    reply({ ...response, status: 'fallback' });
                 }
                 return;
             }
-            if (submitting || !isQaapOfficeContextRequest(event.data)) {
+            if (!visible || submitting || !isQaapOfficeContextRequest(event.data)) {
                 return;
             }
             const request = event.data;

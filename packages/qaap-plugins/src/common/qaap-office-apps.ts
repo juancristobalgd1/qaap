@@ -45,18 +45,19 @@ export function isQaapOfficeContextRequest(data: unknown): data is QaapOfficeCon
 
 export const QAAP_OFFICE_APPEARANCE = 'qaap.office.appearance.v1';
 
-export const QAAP_OFFICE_PICK_AVAILABLE = 'qaap.office.pick.available.v1';
-export const QAAP_OFFICE_PICK = 'qaap.office.pick.v1';
-export const QAAP_OFFICE_PICK_RESULT = 'qaap.office.pick.result.v1';
+export const QAAP_OFFICE_PICK_AVAILABLE = 'qaap.office.pick.available.v2';
+export const QAAP_OFFICE_PICK = 'qaap.office.pick.v2';
+export const QAAP_OFFICE_PICK_RESULT = 'qaap.office.pick.result.v2';
 
 export interface QaapOfficePickRequest {
     readonly type: typeof QAAP_OFFICE_PICK;
+    readonly requestId: number;
     readonly handle?: number;
 }
 
-export type QaapOfficePickResult = { readonly type: typeof QAAP_OFFICE_PICK_RESULT } & (
+export type QaapOfficePickResult = { readonly type: typeof QAAP_OFFICE_PICK_RESULT; readonly requestId: number } & (
     { readonly status: 'opened'; readonly file: File; readonly handle: number }
-    | { readonly status: 'fallback' | 'cancelled' }
+    | { readonly status: 'picking' | 'fallback' | 'cancelled' }
 );
 
 export function isQaapOfficePickRequest(data: unknown): data is QaapOfficePickRequest {
@@ -64,5 +65,6 @@ export function isQaapOfficePickRequest(data: unknown): data is QaapOfficePickRe
         return false;
     }
     const value = data as Partial<QaapOfficePickRequest>;
-    return value.type === QAAP_OFFICE_PICK && (value.handle === undefined || Number.isSafeInteger(value.handle));
+    return value.type === QAAP_OFFICE_PICK && Number.isSafeInteger(value.requestId)
+        && (value.handle === undefined || Number.isSafeInteger(value.handle));
 }

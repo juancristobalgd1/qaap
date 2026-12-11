@@ -197,10 +197,13 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
     const error = element('office-error');
     const setSearchView = installFind();
     let active = false;
+    let queuedFile: File | undefined;
     let view: OfficeDocument | undefined;
     let recentFiles: File[] = [];
     let currentFile: File | undefined;
-    let picking = false;
+    let pickerRequest = 0;
+    let pendingPicker: number | undefined;
+    let pickerTimer: ReturnType<typeof setTimeout> | undefined;
     let nativePicker = false;
     const handles = new WeakMap<File, number>();
     let fitMode: OfficeFit = 'width';
@@ -210,7 +213,11 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         navigationToggle.setAttribute('aria-expanded', String(visible));
     };
     const open = async (file: File | undefined): Promise<void> => {
-        if (!file || active) {
+        if (!file) {
+            return;
+        }
+        if (active) {
+            queuedFile = file;
             return;
         }
         error.textContent = '';
@@ -224,7 +231,11 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         }
         active = pick.disabled = true;
         status.hidden = false;
-        // Leave the previous file visible if a replacement cannot be opened.
+        // Start the renderer in a measured viewport. Keep any already opened file visible during replacement.
+        if (!view) {
+            layout.hidden = false;
+            drop.hidden = true;
+        }
         const candidate = document.createElement('section');
         candidate.className = 'office-viewport office-loading';
         const candidateControls = document.createElement('div');
@@ -280,26 +291,57 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             }));
         } catch {
             candidate.remove();
-            error.textContent = error.dataset.open ?? '';
+            if (!queuedFile) {
+                error.textContent = error.dataset.open ?? '';
+            }
         } finally {
             status.hidden = true;
             active = pick.disabled = false;
+            const next = queuedFile;
+            queuedFile = undefined;
+            if (next) {
+                void open(next);
+            }
+            if (!view && !active) {
+                layout.hidden = true;
+                drop.hidden = false;
+            }
         }
     };
 
+    const selectFile = (): void => {
+        try {
+            if (typeof input.showPicker === 'function') {
+                input.showPicker();
+            } else {
+                input.click();
+            }
+        } catch {
+            error.textContent = error.dataset.picker ?? '';
+        }
+    };
+    const fallbackPicker = (): void => {
+        pendingPicker = undefined;
+        nativePicker = false;
+        selectFile();
+    };
     const openPicker = (reload: boolean): void => {
         files.open = menu.open = false;
-        if (active || picking) {
+        if (active || pendingPicker !== undefined) {
             return;
         }
+        error.textContent = '';
         if (!nativePicker) {
-            input.click();
+            selectFile();
             return;
         }
-        picking = true;
+        const requestId = ++pickerRequest;
+        pendingPicker = requestId;
         const handle = reload && currentFile ? handles.get(currentFile) : undefined;
-        const request: QaapOfficePickRequest = { type: QAAP_OFFICE_PICK, handle };
+        const request: QaapOfficePickRequest = { type: QAAP_OFFICE_PICK, requestId, handle };
         window.parent.postMessage(request, '*');
+        // Wait only for the host to acknowledge. An open system dialog can wait for the user.
+        pickerTimer = setTimeout(fallbackPicker, 1000);
     };
     for (const id of ['office-pick', 'office-replace', 'office-reload']) {
         element(id).addEventListener('click', () => openPicker(id === 'office-reload'));
@@ -319,17 +361,20 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             nativePicker = true;
             return;
         }
-        if (!picking || event.data.type !== QAAP_OFFICE_PICK_RESULT) {
+        if (pendingPicker === undefined || event.data.type !== QAAP_OFFICE_PICK_RESULT || event.data.requestId !== pendingPicker) {
             return;
         }
-        picking = false;
+        clearTimeout(pickerTimer);
         const result = event.data as QaapOfficePickResult;
+        if (result.status === 'picking') {
+            return;
+        }
+        pendingPicker = undefined;
         if (result.status === 'opened' && result.file instanceof File) {
             handles.set(result.file, result.handle);
             void open(result.file);
-        } else if (result.status === 'fallback') {
-            nativePicker = false;
-            input.click();
+        } else if (result.status === 'fallback' || result.status === 'opened') {
+            fallbackPicker();
         }
     });
     input.addEventListener('change', () => {
@@ -374,6 +419,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         }
     }, { capture: true });
     window.addEventListener('pagehide', () => {
+        clearTimeout(pickerTimer);
         setSearchView(undefined);
         view?.dispose();
     }, { once: true });
