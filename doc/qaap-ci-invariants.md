@@ -134,6 +134,28 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   the version tag next to it, and let the publish + verify jobs prove it before deploying.
 - **Guard:** `scripts/qaap-dockerfile-base-pin-check.test.sh` runs in the required `qaap-guards` job.
 
+### Deploys hold traffic instead of 502
+
+- **Rule:** the Theia `reverse_proxy` blocks (`deploy/caddy/Caddyfile`, `previews/duckdns.caddy`) set
+  `lb_try_duration 60s`, `lb_try_interval 250ms` and `stream_close_delay 5m`, so a backend restart holds
+  requests, Socket.IO handshakes and WebSocket upgrades instead of answering 502. Dial errors are retried for
+  every method; once a connection was established only GET is retried (no POST replay). Do **not** add active
+  health checks: with a single upstream one false "down" takes the whole site offline, and
+  `/qaap/api/health` without `probe=` answers 503 on any failing dependency.
+- **Rule:** `refresh_caddy` in `scripts/qaap-vps-update.sh` runs after `ensure_caddy_image` and **before**
+  every `drain_agent_turns`, and is hash-gated: unchanged config keeps the running Caddy, changed
+  `aliases/` or `previews/` includes reload it, a changed `Caddyfile` (single-file bind mount, inode case) or
+  a failed digest read force-recreates it. `caddy validate` always runs first, so a bad Caddyfile fails the
+  deploy while the old release still serves.
+- **Rule:** a Caddyfile change must work with the image still serving: the new file is validated by the
+  currently built Caddy image and applied before the Theia switch.
+- **Why:** the Dec 2026 deploy recreated Caddy (`refresh_caddy` ran after the switch) while the backend was
+  not yet listening, so a user click got a 502 (run 48856173665).
+- **Measure:** the deploy prints `[qaap-vps-update] switch metrics: QAAP_DEPLOY_OUTAGE_MS=... caddy_non200=...
+  caddy_max_hold_s=...` (background samplers, capped at 300 s, never fatal). Public probes in the deploy and
+  monitor workflows use `--max-time 70` because a held request can now take up to 60 s.
+- **Guard:** `scripts/qaap-vps-caddy-refresh.test.sh` and the "Caddy config validates" step run in `qaap-guards`.
+
 ### Tenant image seed of the rootless daemon (VPS)
 
 - **Rule:** when the deploy pins a GHCR digest (`--image name:tag@sha256:…`), the rootless tenant

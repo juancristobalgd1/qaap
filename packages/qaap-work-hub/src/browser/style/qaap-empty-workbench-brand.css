@@ -7,8 +7,9 @@
 /* Responsive empty workbench wallpaper (MOBILE_ONE_COLUMN_LAYOUT_MEDIA_QUERY). */
 
 html.theia-splash-branded {
-  --qaap-empty-brand-gap: clamp(16px, 4vmin, 28px);
-  --qaap-empty-brand-logo-size: clamp(72px, min(24vmin, 18vh), 128px);
+  --qaap-empty-brand-gap: clamp(12px, 3vmin, 22px);
+  /* cqmin = the empty-area box (container below), so the logo tracks the pane, e.g. when the bottom panel opens. */
+  --qaap-empty-brand-logo-size: clamp(40px, 12cqmin, 80px);
   --qaap-empty-brand-shortcuts-max: min(360px, calc(100% - 32px));
   --qaap-empty-brand-pad-inline: clamp(16px, 5vw, 28px);
 }
@@ -19,6 +20,8 @@ html.theia-splash-branded #theia-main-content-panel {
 
 html.theia-splash-branded .qaap-empty-workbench-brand {
   box-sizing: border-box;
+  /* Size container for the logo token (cqmin). */
+  container-type: size;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -44,7 +47,7 @@ html.theia-splash-branded .qaap-empty-workbench-brand {
 @media (max-width: 767px), (pointer: coarse) {
   html.theia-splash-branded {
     --qaap-empty-brand-gap: clamp(8px, 2.4vmin, 14px);
-    --qaap-empty-brand-logo-size: clamp(56px, min(28vmin, 18vh), 96px);
+    --qaap-empty-brand-logo-size: clamp(44px, 14cqmin, 72px);
     --qaap-empty-brand-pad-inline: clamp(12px, 4vw, 18px);
     --qaap-empty-brand-shortcuts-max: min(340px, calc(100% - 24px));
   }
@@ -96,8 +99,6 @@ html.theia-splash-branded .qaap-empty-workbench-brand .qaap-empty-workbench-bran
   flex: 0 0 auto;
   width: var(--qaap-empty-brand-logo-size);
   height: var(--qaap-empty-brand-logo-size);
-  max-width: 128px;
-  max-height: 128px;
   background-image: var(--theia-workbench-brand-logo-url);
   background-position: center;
   background-repeat: no-repeat;
@@ -187,8 +188,8 @@ html.theia-splash-branded .qaap-empty-workbench-brand-shortcuts .monaco-keybindi
   }
 
   html.theia-splash-branded {
-    --qaap-empty-brand-gap: clamp(8px, 2vmin, 16px);
-    --qaap-empty-brand-logo-size: clamp(64px, min(24vmin, 18vh), 112px);
+    --qaap-empty-brand-gap: clamp(8px, 2vmin, 14px);
+    --qaap-empty-brand-logo-size: clamp(36px, 10cqmin, 56px);
   }
 }
 

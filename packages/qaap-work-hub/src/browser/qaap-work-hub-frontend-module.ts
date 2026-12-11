@@ -50,6 +50,7 @@ import '@theia/qaap-transcript/src/browser/style/qaap-transcript-lobehub.css';
 import '@theia/qaap-agents-ui/src/browser/style/qaap-agent-setup-animations.css';
 import '@theia/ai-claude-code/src/browser/style/claude-code-tool-renderers.css';
 import '../../src/browser/style/qaap-composer-model-picker.css';
+import '../../src/browser/style/qaap-backend-restart-banner.css';
 // Last: menu/sheet entrances and control press feedback layer over every surface stylesheet above.
 import '../../src/browser/style/qaap-work-hub-header-tabs.css';
 import '../../src/browser/style/qaap-work-hub-motion.css';
@@ -158,6 +159,10 @@ import { QaapChatMicTranscribeContribution } from '@theia/qaap-composer/lib/brow
 import { QaapChatInputCodexLayoutContribution } from '@theia/qaap-composer/lib/browser/qaap-chat-input-codex-contribution';
 import { QaapChatInputProductContribution } from '@theia/qaap-composer/lib/browser/qaap-chat-input-product-contribution';
 import { MobileConnectionStatusContribution } from './mobile-connection-status-contribution';
+import { ApplicationConnectionStatusContribution } from '@theia/core/lib/browser/connection-status-service';
+import { QaapApplicationConnectionStatusContribution } from './qaap-application-connection-status-contribution';
+import { QaapBackendReachabilityService } from './qaap-backend-reachability-service';
+import { QaapBackendRestartBanner } from './qaap-backend-restart-banner';
 import { MobileChatSessionRestoreContribution } from './mobile-chat-session-restore-contribution';
 import { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
 import { QaapQaiqBashToolRenderer } from '@theia/qaap-transcript/lib/browser/qaap-qaiq-bash-tool-renderer';
@@ -374,6 +379,10 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(FrontendApplicationContribution).toService(QaapChatInputProductContribution);
     bind(QaapChatPreferencesContribution).toSelf().inSingletonScope();
     bind(PreferenceContribution).toService(QaapChatPreferencesContribution);
+    // A backend restart (deploy) shows "Updating…" instead of "Offline"; a real network loss keeps upstream behaviour.
+    bind(QaapBackendReachabilityService).toSelf().inSingletonScope();
+    bind(QaapBackendRestartBanner).toSelf().inSingletonScope();
+    rebind(ApplicationConnectionStatusContribution).to(QaapApplicationConnectionStatusContribution).inSingletonScope();
     bind(MobileConnectionStatusContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(MobileConnectionStatusContribution);
     bind(MobileChatSessionRestoreContribution).toSelf().inSingletonScope();

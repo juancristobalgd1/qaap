@@ -158,8 +158,21 @@ export class QaapEmptyWorkbenchBrandingContribution implements FrontendApplicati
         return shouldRenderQaapWatermark({
             mobileLayout: this.isMobileLayout(),
             mainAreaEmpty: this.isMainAreaEmpty(),
-            projectsPanelVisible: !!document.querySelector('.theia-mobile-projects.theia-mod-visible')
+            projectsPanelVisible: this.isProjectsPanelOnScreen()
         });
+    }
+
+    /**
+     * The Work Hub panel keeps `theia-mod-visible` while the IDE surface is active (it is then a 0x0 box),
+     * so the class alone would hide the watermark forever on desktop web; require a rendered box too.
+     */
+    protected isProjectsPanelOnScreen(): boolean {
+        const panel = document.querySelector('.theia-mobile-projects.theia-mod-visible');
+        if (!(panel instanceof HTMLElement)) {
+            return false;
+        }
+        const box = panel.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
     }
 
     protected isMainAreaEmpty(): boolean {

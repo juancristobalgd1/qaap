@@ -101,19 +101,79 @@ ensure_caddy_image() {
     docker compose build caddy
 }
 
+# sha256 listing "<hash>  <path>" of the files matching the (unexpanded) glob arguments, relative to
+# deploy/caddy, sorted: same format as the container-side listing in refresh_caddy.
+caddy_host_digest() {
+    local sum=sha256sum pattern file
+    command -v sha256sum >/dev/null 2>&1 || sum='shasum -a 256'
+    (
+        cd "$REPO_DIR/deploy/caddy" || exit 0
+        for pattern in "$@"; do
+            for file in $pattern; do
+                [[ -f "$file" ]] && $sum "$file"
+            done
+        done | LC_ALL=C sort
+    ) || true
+}
+
+CADDY_SITES_DIGEST_FILE=/config/qaap-sites.sha256
+
+# Remember which included-sites digest the running Caddy has loaded (best effort, never fatal).
+caddy_record_sites_digest() {
+    printf '%s\n' "$1" | docker compose exec -T caddy sh -c "cat > $CADDY_SITES_DIGEST_FILE" >/dev/null 2>&1 || true
+}
+
 refresh_caddy() {
     # Git replaces a checked-out bind-mounted file by inode. A running Caddy container can keep
     # the old inode, so `docker compose up -d` may leave the previous Caddyfile active even though
-    # the repository contains the new one. Validate the fresh bind mount first, then recreate only
-    # Caddy. `--no-deps` is deliberate: a config refresh must never rebuild the Theia image.
+    # the repository contains the new one. Validate the fresh bind mount first (this runs BEFORE the
+    # switch, so a bad Caddyfile fails the deploy while the old release still serves), then touch the
+    # running Caddy only when its live configuration differs from the repository: an unchanged Caddy
+    # keeps serving (and holding requests) through the Theia switch. `--no-deps` is deliberate: a
+    # config refresh must never rebuild the Theia image.
     if ! docker compose config --services | grep -Fxq caddy; then
         return 0
     fi
 
     echo "[qaap-vps-update] validating Caddy configuration"
     docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-    echo "[qaap-vps-update] recreating Caddy to refresh the bind-mounted configuration"
-    docker compose up -d --no-deps --force-recreate caddy
+
+    if [[ -z "$(docker compose ps -q --status running caddy 2>/dev/null | tr -d '\r')" ]]; then
+        echo "[qaap-vps-update] Caddy is not running; starting it"
+        docker compose up -d --no-deps caddy
+        caddy_record_sites_digest "$(caddy_host_digest 'aliases/*.caddy' 'previews/*.caddy')"
+        return 0
+    fi
+
+    # A failing `exec` yields an empty/different digest, which counts as "differs" (never skip a refresh).
+    local want live
+    want="$(caddy_host_digest Caddyfile)"
+    live="$(docker compose exec -T caddy sh -c 'cd /etc/caddy && sha256sum Caddyfile' 2>/dev/null | tr -d '\r' || true)"
+    if [[ -z "$want" || "$want" != "$live" ]]; then
+        echo "[qaap-vps-update] Caddyfile differs from the running one; recreating Caddy to refresh the bind mount"
+        docker compose up -d --no-deps --force-recreate caddy
+        caddy_record_sites_digest "$(caddy_host_digest 'aliases/*.caddy' 'previews/*.caddy')"
+        return 0
+    fi
+
+    # aliases/ and previews/ are directory mounts, so the container already sees new files and cannot
+    # tell what Caddy has LOADED. Compare against the digest recorded in the caddy_config volume after
+    # the last load; a missing record counts as "differs" (a reload of an identical config is harmless).
+    want="$(caddy_host_digest 'aliases/*.caddy' 'previews/*.caddy')"
+    live="$(docker compose exec -T caddy cat "$CADDY_SITES_DIGEST_FILE" 2>/dev/null | tr -d '\r' || true)"
+    if [[ "$want" != "$live" ]]; then
+        echo "[qaap-vps-update] Caddy included sites changed; reloading Caddy"
+        if docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile; then
+            caddy_record_sites_digest "$want"
+        else
+            echo "[qaap-vps-update] Caddy reload failed; recreating Caddy" >&2
+            docker compose up -d --no-deps --force-recreate caddy
+            caddy_record_sites_digest "$want"
+        fi
+        return 0
+    fi
+
+    echo "[qaap-vps-update] Caddy config unchanged; keeping it"
 }
 
 # Tenant image seeding of the rootless daemon (preload_tenant_image); sourced so it can be tested
@@ -374,7 +434,102 @@ undo_drain_on_failure() {
         drain_request POST drain '{"draining":false}' >/dev/null || true
     fi
 }
-trap 'undo_drain_on_failure; qaap_ghcr_logout' EXIT
+# Switch outage measurement (best effort, never fails or slows the deploy): two background samplers
+# watch the backend while `docker compose up -d` replaces it. One polls the loopback readiness probe
+# every 250 ms (the real backend outage); one polls through Caddy every second (what users see: with
+# held requests the codes stay 200 and only the hold time grows). Each caps itself at 300 s and is
+# stopped via a stop file by collect_switch_metrics, which prints one greppable summary line.
+SWITCH_METRICS_DIR=''
+SWITCH_METRICS_PIDS=()
+
+switch_now_ms() {
+    local now
+    now="$(date +%s%3N 2>/dev/null || true)"
+    [[ "$now" =~ ^[0-9]+$ ]] || now="$(date +%s)000"
+    printf '%s' "$now"
+}
+
+switch_sampler_loopback() {
+    local out="$1" url="http://127.0.0.1:${THEIA_PORT:-4873}/qaap/api/health?probe=ready"
+    local end=$((SECONDS + 300)) fail_ms='' ok_ms=''
+    while (( SECONDS < end )) && [[ -d "$SWITCH_METRICS_DIR" && ! -e "$SWITCH_METRICS_DIR/stop" ]]; do
+        if curl -fsS --max-time 1 "$url" >/dev/null 2>&1; then
+            if [[ -n "$fail_ms" ]]; then
+                ok_ms="$(switch_now_ms)"
+                break
+            fi
+        elif [[ -z "$fail_ms" ]]; then
+            fail_ms="$(switch_now_ms)"
+        fi
+        sleep 0.25
+    done
+    if [[ -n "$fail_ms" && -z "$ok_ms" ]]; then
+        ok_ms="$(switch_now_ms)" # never recovered while sampling: report a lower bound
+    fi
+    echo "${fail_ms:--} ${ok_ms:--}" > "$out"
+}
+
+switch_sampler_caddy() {
+    local out="$1" host="$QAAP_PUBLIC_HOST" end=$((SECONDS + 300)) non200=0 max_hold=0 result code hold
+    while (( SECONDS < end )) && [[ -d "$SWITCH_METRICS_DIR" && ! -e "$SWITCH_METRICS_DIR/stop" ]]; do
+        result="$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 90 \
+            --resolve "$host:443:127.0.0.1" "https://$host/qaap/api/health?probe=ready" 2>/dev/null || true)"
+        code="${result%% *}"
+        hold="${result#* }"
+        [[ "$hold" =~ ^[0-9]+([.][0-9]+)?$ ]] || hold=0
+        [[ "$code" == 200 ]] || non200=$((non200 + 1))
+        max_hold="$(awk -v a="$max_hold" -v b="$hold" 'BEGIN { print (b > a ? b : a) }')"
+        sleep 1
+    done
+    echo "$non200 $max_hold" > "$out"
+}
+
+start_switch_samplers() {
+    SWITCH_METRICS_PIDS=()
+    command -v curl >/dev/null 2>&1 || return 0
+    SWITCH_METRICS_DIR="$(mktemp -d -t qaap-switch-metrics.XXXXXXXX 2>/dev/null)" || { SWITCH_METRICS_DIR=''; return 0; }
+    ( switch_sampler_loopback "$SWITCH_METRICS_DIR/loopback" >/dev/null 2>&1 ) &
+    SWITCH_METRICS_PIDS+=("$!")
+    if [[ -n "${QAAP_PUBLIC_HOST:-}" ]]; then
+        ( switch_sampler_caddy "$SWITCH_METRICS_DIR/caddy" >/dev/null 2>&1 ) &
+        SWITCH_METRICS_PIDS+=("$!")
+    fi
+}
+
+collect_switch_metrics() {
+    [[ -n "$SWITCH_METRICS_DIR" ]] || return 0
+    : > "$SWITCH_METRICS_DIR/stop"
+    local pid fail_ms ok_ms non200 max_hold outage_ms=n/a caddy_non200=n/a caddy_hold=n/a
+    for pid in "${SWITCH_METRICS_PIDS[@]}"; do
+        wait "$pid" || true
+    done
+    if [[ -s "$SWITCH_METRICS_DIR/loopback" ]]; then
+        read -r fail_ms ok_ms < "$SWITCH_METRICS_DIR/loopback" || true
+        if [[ "$fail_ms" == - ]]; then
+            outage_ms=0
+        elif [[ "$fail_ms" =~ ^[0-9]+$ && "$ok_ms" =~ ^[0-9]+$ ]]; then
+            outage_ms=$((ok_ms - fail_ms))
+        fi
+    fi
+    if [[ -s "$SWITCH_METRICS_DIR/caddy" ]]; then
+        read -r non200 max_hold < "$SWITCH_METRICS_DIR/caddy" || true
+        caddy_non200="${non200:-n/a}"
+        caddy_hold="${max_hold:-n/a}"
+    fi
+    echo "[qaap-vps-update] switch metrics: QAAP_DEPLOY_OUTAGE_MS=$outage_ms caddy_non200=$caddy_non200 caddy_max_hold_s=$caddy_hold"
+    rm -rf "$SWITCH_METRICS_DIR" || true
+    SWITCH_METRICS_DIR=''
+    SWITCH_METRICS_PIDS=()
+}
+
+# Failed deploy: stop the samplers instead of letting them run out their 300 s cap.
+abort_switch_samplers() {
+    [[ -n "$SWITCH_METRICS_DIR" ]] || return 0
+    : > "$SWITCH_METRICS_DIR/stop" 2>/dev/null || true
+    rm -rf "$SWITCH_METRICS_DIR" 2>/dev/null || true
+}
+
+trap 'undo_drain_on_failure; abort_switch_samplers; qaap_ghcr_logout' EXIT
 
 drain_agent_turns() {
     if [[ -z "$(docker compose ps -q theia 2>/dev/null | tr -d '
@@ -471,6 +626,9 @@ fi
 # Fail before replacing the old container if runtime state is still in its writable layer.
 run_runtime_state_check
 ensure_caddy_image
+# Validate and refresh Caddy BEFORE the switch (and before any drain): a bad Caddyfile must fail the
+# deploy while the old release still serves, and an untouched Caddy holds requests during the switch.
+refresh_caddy
 
 # Pin this build to the exact upstream QAIQ commit so the image is reproducible and never frozen:
 # same SHA → the qaiq layer stays cached, an advanced SHA → a fresh clone. The Dockerfile clones
@@ -489,6 +647,7 @@ if [[ -n "$IMAGE_REF" ]]; then
     wait_tenant_image_prefetch
     preload_tenant_image_before_switch
     drain_agent_turns
+    start_switch_samplers || true
     docker compose up -d --no-build
     end_drain_after_switch
 else
@@ -512,6 +671,7 @@ else
     fi
     preload_tenant_image_before_switch
     drain_agent_turns
+    start_switch_samplers || true
     docker compose up -d
     end_drain_after_switch
 fi
@@ -522,7 +682,6 @@ preload_tenant_image
 if ! build_tenant_egress_proxy_image "" "$REPO_DIR/deploy/qaap-tenant-egress"; then
     echo '[qaap-vps-update] WARNING: tenant egress proxy image build failed; tenants that need a new proxy will fail to start until it is built' >&2
 fi
-refresh_caddy
 docker compose ps
 
 # Loopback :4873 only. Public HTTPS health is asserted by Actions against
@@ -530,6 +689,8 @@ docker compose ps
 echo "[qaap-vps-update] waiting for health..."
 for _ in $(seq 1 60); do
     if docker compose exec -T theia node -e "const p=process.env.PORT||4873;require('http').get('http://127.0.0.1:'+p+'/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))" 2>/dev/null; then
+        # The switch is over once the new backend answers: collect the outage samplers (they never fail the deploy).
+        collect_switch_metrics || true
         echo "[qaap-vps-update] verifying integrated terminal shell..."
         if ! docker compose exec -T theia node -e '
             const { constants, accessSync } = require("fs");

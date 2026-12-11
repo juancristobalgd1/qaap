@@ -51,7 +51,8 @@ jobs:
           for attempt in 1 2 3; do
             # Health answers with its own status: 2xx is healthy, any other answer (e.g. 503 with a JSON body)
             # is degraded and never masked. Only "no response at all" (000) falls back to the public auth config.
-            HEALTH_CODE="$(curl -sS --max-time 15 -o "$HEALTH_BODY_FILE" -w '%{http_code}' "$QAAP_VPS_PUBLIC_URL/qaap/api/health" 2>/dev/null || true)"
+            # --max-time 70: Caddy holds requests up to 60 s during a deploy restart instead of answering 502.
+            HEALTH_CODE="$(curl -sS --max-time 70 -o "$HEALTH_BODY_FILE" -w '%{http_code}' "$QAAP_VPS_PUBLIC_URL/qaap/api/health" 2>/dev/null || true)"
             HEALTH_CODE="${HEALTH_CODE:-000}"
             HEALTH="$(cat "$HEALTH_BODY_FILE" 2>/dev/null || true)"
             case "$HEALTH_CODE" in
@@ -65,7 +66,7 @@ jobs:
                 exit 0
                 ;;
               000)
-                CONFIG="$(curl -fsS --max-time 15 "$QAAP_VPS_PUBLIC_URL/qaap/api/auth/config" 2>/dev/null || true)"
+                CONFIG="$(curl -fsS --max-time 70 "$QAAP_VPS_PUBLIC_URL/qaap/api/auth/config" 2>/dev/null || true)"
                 BUILD="$(printf '%s' "$CONFIG" | jq -r '.build // empty' 2>/dev/null || true)"
                 if [ -n "$CONFIG" ]; then
                   echo "healthy via auth config (attempt $attempt, health gave no response) — build=${BUILD:-unknown}"
