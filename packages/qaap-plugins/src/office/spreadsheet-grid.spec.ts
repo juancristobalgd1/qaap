@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import {
-    cellAddress, clipBox, columnLabel, extentFor, GridAxis, GridMerges, GRID_GROW_ROWS, growExtent, initialExtent, parseCellAddress,
+    cellAddress, clipBox, columnLabel, extentFor, GridAxis, GridMerges, GRID_GROW_ROWS, growExtent, initialExtent, mergedFrame, parseCellAddress,
     parseRange, rangeBetween, rangeText, selectionLabel, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, visibleIndexes,
 } from './spreadsheet-grid';
 
@@ -149,6 +149,22 @@ describe('spreadsheet-grid', () => {
             const wide = { top: 1, left: 1, bottom: 100, right: 50 };
             expect(clipBox(wide, { first: 1, last: 20 }, { first: 1, last: 10 })).to.deep.equal({ top: 1, left: 1, bottom: 20, right: 10 });
             expect(clipBox(box, { first: 1, last: 20 }, { first: 1, last: 20 })).to.deep.equal(box);
+        });
+
+        it('sizes a block to the newly visible area when the window scrolls past its initial clip', () => {
+            const rowAxis = new GridAxis(Float64Array.from([]), 15);
+            const columnAxis = new GridAxis(Float64Array.from([]), 10);
+            const tall = { top: 1, left: 1, bottom: 100, right: 30 };
+            const initialRows = { first: 1, last: 20 };
+            const initialColumns = { first: 1, last: 5 };
+            expect(mergedFrame(tall, initialRows, initialColumns, rowAxis, columnAxis)).to.deep.equal({ width: 50, height: 300 });
+
+            // Scrolled down and right: the block must cover rows 60..90 and columns 20..25 of the merge, not stay at the first window.
+            const scrolledRows = { first: 60, last: 90 };
+            const scrolledColumns = { first: 20, last: 25 };
+            expect(mergedFrame(tall, scrolledRows, scrolledColumns, rowAxis, columnAxis)).to.deep.equal({ width: 250, height: 1350 });
+            // Past the block's end the size stops at the block's last row (100), not at the window.
+            expect(mergedFrame(tall, { first: 95, last: 130 }, { first: 1, last: 50 }, rowAxis, columnAxis)).to.deep.equal({ width: 300, height: 1500 });
         });
     });
 });

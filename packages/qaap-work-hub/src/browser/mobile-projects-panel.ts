@@ -95,6 +95,7 @@ import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/comm
 import { lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { MobileProjectsExecutionSurfaceTabsUi, resolveWorkHubAuxPanelForSettingsToggle, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
 import { QaapWorkHubPreviewLiveClient } from './qaap-work-hub-preview-live-client';
+import { openMarketplacePluginApp } from './mobile-work-hub-aux-sheet';
 import { clearQaapPreviewDismissedByUser, qaapProjectPreviewDirectory } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
 import { type MobileProjectsTranscriptOverlayHost } from './mobile-projects-transcript-overlay-host';
 import { TranscriptOverlayController } from './mobile-projects-transcript-overlay-controller';
@@ -357,7 +358,10 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             : this.currentProjectsScrollHost(),
         onDidChangeVisibility: visible => { this.onPluginsPageVisibilityChanged(visible); },
         tryPlugin: plugin => this.addPluginToComposer(plugin),
-        openPluginApp: async (pluginId, appId) => this.executionSurfaceTabsUi.claimWorkHubAuxPanel()?.openPluginApp(pluginId, appId) ?? false,
+        openPluginApp: (pluginId, appId) => openMarketplacePluginApp({
+            desktopPanel: () => this.executionSurfaceTabsUi.claimWorkHubAuxPanel(),
+            openMobileSheet: tab => this.executionSurfaceTabsUi.openMobileAuxSheet(tab),
+        }, pluginId, appId),
     };
     /** Registers {@link pluginsPageHost} for the panel's lifetime. */
     protected readonly pluginsPageHostRelease = addQaapPluginsPageHost(this.pluginsPageHost);

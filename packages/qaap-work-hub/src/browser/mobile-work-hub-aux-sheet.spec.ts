@@ -16,7 +16,7 @@ import { MOBILE_NARROW_VIEWPORT_MEDIA_QUERY } from '@theia/core/lib/browser/shel
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { MobileProjectsExecutionSurfaceTabsUi, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
-import { MobileWorkHubAuxSheet, mobileAuxPluginTab } from './mobile-work-hub-aux-sheet';
+import { MobileWorkHubAuxSheet, mobileAuxPluginTab, openMarketplacePluginApp, type MobileWorkHubAuxSheetTab } from './mobile-work-hub-aux-sheet';
 import { QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY } from './mobile-work-hub-sessions-sidebar';
 import type { QaapWorkHubPullRequestTarget } from './qaap-work-hub-aux-pull-request-model';
 import type { QaapWorkHubAuxPluginsHost } from './qaap-work-hub-aux-plugin-view';
@@ -543,5 +543,39 @@ describe('mobile-work-hub-aux-sheet plugin tabs', () => {
         await flushPluginLoads();
         expect(sheet.activeTab).to.equal('side-chat');
         expect(sheet.activePlugin).to.equal(undefined);
+    });
+});
+
+describe('openMarketplacePluginApp', () => {
+    it('opens the app in the desktop right panel when the panel is laid out', async () => {
+        const opened: string[] = [];
+        const mobileTabs: MobileWorkHubAuxSheetTab[] = [];
+        const result = await openMarketplacePluginApp({
+            desktopPanel: () => ({
+                openPluginApp: async (pluginId, appId) => { opened.push(`${pluginId}/${appId}`); return true; },
+            }),
+            openMobileSheet: tab => { mobileTabs.push(tab); return true; },
+        }, 'acme@market', 'app');
+        expect(result).to.equal(true);
+        expect(opened).to.deep.equal(['acme@market/app']);
+        expect(mobileTabs).to.deep.equal([]);
+    });
+
+    it('opens the app as the mobile sheet plugin tab when no desktop panel is laid out', async () => {
+        const mobileTabs: MobileWorkHubAuxSheetTab[] = [];
+        const result = await openMarketplacePluginApp({
+            desktopPanel: () => undefined,
+            openMobileSheet: tab => { mobileTabs.push(tab); return true; },
+        }, 'acme@market', 'app');
+        expect(result).to.equal(true);
+        expect(mobileTabs).to.deep.equal(['plugin:acme@market/app']);
+    });
+
+    it('reports failure when neither the desktop panel nor the mobile sheet can show the app', async () => {
+        const result = await openMarketplacePluginApp({
+            desktopPanel: () => undefined,
+            openMobileSheet: () => false,
+        }, 'acme@market', 'app');
+        expect(result).to.equal(false);
     });
 });

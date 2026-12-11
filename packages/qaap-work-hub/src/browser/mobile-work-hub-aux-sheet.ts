@@ -47,6 +47,25 @@ export function mobileAuxPluginKey(tab: MobileWorkHubAuxPluginTab): string {
     return tab.slice(MOBILE_AUX_PLUGIN_TAB_PREFIX.length);
 }
 
+/**
+ * Opens a bundled plugin app from the marketplace: in the desktop right panel when it is laid out, otherwise as the
+ * mobile sheet's plugin tab (the same tab the views menu opens). `false` when neither can show the app.
+ */
+export async function openMarketplacePluginApp(
+    target: {
+        desktopPanel(): { openPluginApp(pluginId: string, appId: string): Promise<boolean> } | undefined;
+        openMobileSheet(tab: MobileWorkHubAuxSheetTab): boolean;
+    },
+    pluginId: string,
+    appId: string,
+): Promise<boolean> {
+    const panel = target.desktopPanel();
+    if (panel) {
+        return panel.openPluginApp(pluginId, appId);
+    }
+    return target.openMobileSheet(mobileAuxPluginTab(`${pluginId}/${appId}`));
+}
+
 /** What the sheet needs from the Work Hub: the same hooks the desktop panel gets. */
 export interface MobileWorkHubAuxSheetHost {
     /** The pull request of the open conversation's branch, or `undefined` while no project is open. */

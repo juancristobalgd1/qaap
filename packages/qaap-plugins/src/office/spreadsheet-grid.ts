@@ -77,6 +77,18 @@ export function clipBox(box: GridRange, rows: GridIndexRange, columns: GridIndex
     };
 }
 
+/**
+ * The pixel size of a block (or a single cell, as a one-cell block) drawn for the current window: the block is cut at the
+ * last rendered row and column, so its size follows the window as it moves. Its top-left stays at the block's own corner.
+ */
+export function mergedFrame(box: GridRange, rows: GridIndexRange, columns: GridIndexRange, rowAxis: GridAxis, columnAxis: GridAxis): { width: number; height: number } {
+    const clipped = clipBox(box, rows, columns);
+    return {
+        width: columnAxis.offset(clipped.right + 1) - columnAxis.offset(box.left),
+        height: rowAxis.offset(clipped.bottom + 1) - rowAxis.offset(box.top),
+    };
+}
+
 /** The range between an anchor and an active cell, normalised so top-left comes first. */
 export function rangeBetween(anchor: GridCell, active: GridCell): GridRange {
     return {

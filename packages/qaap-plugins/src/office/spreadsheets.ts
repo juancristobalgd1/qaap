@@ -3,8 +3,8 @@
 
 import { type Cell, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
-    cellAddress, clipBox, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
-    GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, parseRange, rangeBetween, rangeText,
+    cellAddress, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
+    GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, mergedFrame, parseRange, rangeBetween, rangeText,
     SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, selectionLabel, visibleIndexes,
 } from './spreadsheet-grid';
 import { copyText, createOfficeSelection } from './office-selection';
@@ -292,13 +292,20 @@ startOfficeViewer({
                 }
             }
             for (const [key, { cell, box }] of wanted) {
-                if (cells.has(key) || layout.rows.size(cell.row) === 0 || layout.columns.size(cell.column) === 0) {
+                if (layout.rows.size(cell.row) === 0 || layout.columns.size(cell.column) === 0) {
                     continue;
                 }
-                const bottom = box ? clipBox(box, rowWindow, columnWindow).bottom : cell.row;
-                const right = box ? clipBox(box, rowWindow, columnWindow).right : cell.column;
-                const width = layout.columns.offset(right + 1) - layout.columns.offset(cell.column);
-                const height = layout.rows.offset(bottom + 1) - layout.rows.offset(cell.row);
+                const block = box ?? { top: cell.row, left: cell.column, bottom: cell.row, right: cell.column };
+                const { width, height } = mergedFrame(block, rowWindow, columnWindow, layout.rows, layout.columns);
+                const existing = cells.get(key);
+                if (existing) {
+                    // A merged master is one element cut at the window's edge, so it is resized when the window moves past that edge.
+                    if (box && width > 0 && height > 0) {
+                        existing.style.width = `${width}px`;
+                        existing.style.height = `${height}px`;
+                    }
+                    continue;
+                }
                 if (width <= 0 || height <= 0) {
                     continue;
                 }
