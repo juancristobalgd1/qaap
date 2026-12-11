@@ -184,6 +184,17 @@ function formatClosedAgo(closedAt: number, now: number): string {
         : nls.localize('qaap/workHubAuxPanel/daysAgo', '{0}d', Math.floor(hours / 24));
 }
 
+/** The two lists of the "New tab" launcher, switched by its segmented control. */
+export type QaapWorkHubAuxLauncherSegment = 'views' | 'plugins';
+
+/** The launcher segments in the order their tabs appear (and that the arrow keys step through). */
+const QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS: readonly QaapWorkHubAuxLauncherSegment[] = ['views', 'plugins'];
+
+/** The session key of the last launcher segment the user chose. */
+export const QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY = 'qaap.workHub.auxLauncher.segment';
+
+let launcherSequence = 0;
+
 /**
  * Desktop Work Hub right panel: a third column beside the sessions sidebar and
  * the chat, with its own tab bar, a "New tab" launcher, a searchable tab menu,
@@ -207,6 +218,14 @@ export class QaapWorkHubAuxPanel {
     protected readonly pluginView: QaapWorkHubAuxPluginView;
     protected readonly pluginsHost: QaapWorkHubAuxPluginsHost;
     protected readonly pluginApps = new Map<string, QaapWorkHubPluginApp>();
+    /** Prefixes the launcher's segment and tabpanel ids, unique per panel. */
+    protected readonly launcherId = `qaap-work-hub-aux-launcher-${++launcherSequence}`;
+    /** The segment the launcher shows; the last one chosen in this session (Views by default). */
+    protected launcherSegment: QaapWorkHubAuxLauncherSegment = QaapWorkHubAuxPanel.readLauncherSegment();
+    /** The "Views | Plugins" control, rendered only while the plugin feature is on. */
+    protected launcherControl: HTMLElement | undefined;
+    /** The tabpanel under the control: the list of the selected segment. */
+    protected launcherBody: HTMLElement | undefined;
     protected readonly menuButton: HTMLButtonElement;
     protected readonly menu: HTMLElement;
     protected readonly menuSearch: HTMLInputElement;
@@ -358,6 +377,24 @@ export class QaapWorkHubAuxPanel {
             return typeof window !== 'undefined' ? window.sessionStorage : undefined;
         } catch {
             return undefined;
+        }
+    }
+
+    /** The launcher segment remembered for this session; Views when none (or storage is unavailable). */
+    static readLauncherSegment(): QaapWorkHubAuxLauncherSegment {
+        try {
+            const stored = QaapWorkHubAuxPanel.defaultStorage()?.getItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY);
+            return QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS.find(segment => segment === stored) ?? 'views';
+        } catch {
+            return 'views';
+        }
+    }
+
+    static writeLauncherSegment(segment: QaapWorkHubAuxLauncherSegment): void {
+        try {
+            QaapWorkHubAuxPanel.defaultStorage()?.setItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY, segment);
+        } catch {
+            /* private browsing / quota: the choice then lasts until the panel is rebuilt */
         }
     }
 
@@ -782,6 +819,29 @@ export class QaapWorkHubAuxPanel {
         const title = document.createElement('h2');
         title.className = 'qaap-work-hub-aux-panel-launcher-title';
         title.textContent = viewSpec('launcher').label;
+        const children: HTMLElement[] = [title];
+        this.launcherControl = undefined;
+        this.launcherBody = undefined;
+        if (this.host.pluginsEnabled?.()) {
+            // With plugins the views and the plugin apps share one body, switched by the segmented control.
+            this.launcherControl = this.createLauncherSegmentControl();
+            this.launcherBody = document.createElement('div');
+            this.launcherBody.className = 'qaap-work-hub-aux-panel-launcher-body';
+            this.launcherBody.id = `${this.launcherId}-panel`;
+            this.launcherBody.setAttribute('role', 'tabpanel');
+            children.push(this.launcherControl, this.launcherBody);
+            this.paintLauncherSegment();
+        } else {
+            children.push(this.createViewsList());
+        }
+        if (!this.host.canShowSurfaces()) {
+            children.push(this.createHint());
+        }
+        this.launcher.replaceChildren(...children);
+    }
+
+    /** The built-in view tiles: a surface, the pull request, the side chat, each opening its own tab. */
+    protected createViewsList(): HTMLElement {
         const list = document.createElement('div');
         list.className = 'qaap-work-hub-aux-panel-launcher-list';
         const surfacesEnabled = this.host.canShowSurfaces();
@@ -827,27 +887,101 @@ export class QaapWorkHubAuxPanel {
             row.append(icon, text);
             list.append(row);
         }
-        const children: HTMLElement[] = [title, list];
-        if (this.host.pluginsEnabled?.()) {
-            children.push(this.createPluginsSection());
+        return list;
+    }
+
+    /** The "Views | Plugins" segmented control; its thumb slides between the two segments. */
+    protected createLauncherSegmentControl(): HTMLElement {
+        const control = document.createElement('div');
+        control.className = 'qaap-work-hub-aux-panel-launcher-segments';
+        control.setAttribute('role', 'tablist');
+        control.setAttribute('aria-label', nls.localize('qaap/workHubAuxPanel/launcherSegments', 'New tab sections'));
+        const thumb = document.createElement('span');
+        thumb.className = 'qaap-work-hub-aux-panel-launcher-segment-thumb';
+        thumb.setAttribute('aria-hidden', 'true');
+        control.append(thumb);
+        for (const segment of QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS) {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = 'qaap-work-hub-aux-panel-launcher-segment';
+            tab.id = `${this.launcherId}-tab-${segment}`;
+            tab.dataset.segment = segment;
+            tab.setAttribute('role', 'tab');
+            tab.setAttribute('aria-controls', `${this.launcherId}-panel`);
+            tab.textContent = segment === 'views'
+                ? nls.localize('qaap/workHubAuxPanel/launcherViews', 'Views')
+                : nls.localize('qaap/workHubAuxPanel/launcherPlugins', 'Plugins');
+            tab.addEventListener('click', () => this.selectLauncherSegment(segment));
+            tab.addEventListener('keydown', event => this.onLauncherSegmentKeydown(event, segment));
+            control.append(tab);
         }
-        if (!surfacesEnabled) {
-            children.push(this.createHint());
+        return control;
+    }
+
+    /** Arrow keys, Home and End move between the segments (and select the one reached), as in a WAI tablist. */
+    protected onLauncherSegmentKeydown(event: KeyboardEvent, segment: QaapWorkHubAuxLauncherSegment): void {
+        const count = QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS.length;
+        const index = QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS.indexOf(segment);
+        let next: number | undefined;
+        switch (event.key) {
+            case 'ArrowRight':
+                next = (index + 1) % count;
+                break;
+            case 'ArrowLeft':
+                next = (index - 1 + count) % count;
+                break;
+            case 'Home':
+                next = 0;
+                break;
+            case 'End':
+                next = count - 1;
+                break;
         }
-        this.launcher.replaceChildren(...children);
+        if (next === undefined) {
+            return;
+        }
+        event.preventDefault();
+        const target = QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENTS[next];
+        this.selectLauncherSegment(target);
+        this.launcherControl?.querySelector<HTMLElement>(`[data-segment="${target}"]`)?.focus();
+    }
+
+    /** Shows the chosen segment's list and remembers the choice for the session. */
+    protected selectLauncherSegment(segment: QaapWorkHubAuxLauncherSegment): void {
+        if (this.launcherSegment === segment) {
+            return;
+        }
+        this.launcherSegment = segment;
+        QaapWorkHubAuxPanel.writeLauncherSegment(segment);
+        this.paintLauncherSegment();
+    }
+
+    /** Applies the current segment to the control (selected state, roving tab stop) and fills the tabpanel with its list. */
+    protected paintLauncherSegment(): void {
+        const control = this.launcherControl;
+        const body = this.launcherBody;
+        if (!control || !body) {
+            return;
+        }
+        const segment = this.launcherSegment;
+        control.dataset.segment = segment;
+        for (const tab of control.querySelectorAll<HTMLElement>('[role="tab"]')) {
+            const selected = tab.dataset.segment === segment;
+            tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+            tab.tabIndex = selected ? 0 : -1;
+        }
+        body.setAttribute('aria-labelledby', `${this.launcherId}-tab-${segment}`);
+        body.replaceChildren(segment === 'views' ? this.createViewsList() : this.createPluginsSection());
     }
 
     /**
-     * Opens applications in their own tabs. Skills and commands are available through the central marketplace.
+     * The plugin apps of the "Plugins" segment. Each row is the button that opens the app in its own tab.
      */
     protected createPluginsSection(): HTMLElement {
         const section = document.createElement('section');
         section.className = 'qaap-work-hub-aux-panel-plugins';
         const header = document.createElement('div');
         header.className = 'qaap-work-hub-aux-panel-plugins-header';
-        const title = document.createElement('h2');
-        title.className = 'qaap-work-hub-aux-panel-launcher-title';
-        title.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppsSection', 'App plugins');
         const seeAll = document.createElement('button');
         seeAll.type = 'button';
         seeAll.className = 'qaap-work-hub-aux-panel-plugins-all';
@@ -858,7 +992,7 @@ export class QaapWorkHubAuxPanel {
         chevron.textContent = '›';
         seeAll.append(chevron);
         seeAll.addEventListener('click', () => this.pluginsHost.openMarketplace());
-        header.append(title, seeAll);
+        header.append(seeAll);
         section.append(header);
 
         if (this.pluginApps.size === 0) {
@@ -872,10 +1006,13 @@ export class QaapWorkHubAuxPanel {
         list.className = 'qaap-work-hub-aux-panel-plugins-list';
         for (const app of this.pluginApps.values()) {
             const { plugin, title: label } = app;
-            const row = document.createElement('div');
+            // The whole row is the button; Enter and Space open the app through the native click.
+            const row = document.createElement('button');
+            row.type = 'button';
             row.className = 'qaap-work-hub-aux-panel-plugin-row';
             row.dataset.pluginId = plugin.id;
-            const text = document.createElement('div');
+            row.setAttribute('aria-label', `${nls.localizeByDefault('Open')} ${label}`);
+            const text = document.createElement('span');
             text.className = 'qaap-work-hub-aux-panel-plugin-text';
             const name = document.createElement('span');
             name.className = 'qaap-work-hub-aux-panel-plugin-name';
@@ -884,13 +1021,8 @@ export class QaapWorkHubAuxPanel {
             description.className = 'qaap-work-hub-aux-panel-plugin-description';
             description.textContent = plugin.description ?? '';
             text.append(name, description);
-            const open = document.createElement('button');
-            open.type = 'button';
-            open.className = 'qaap-work-hub-aux-panel-plugin-open';
-            open.textContent = nls.localizeByDefault('Open');
-            open.setAttribute('aria-label', `${nls.localizeByDefault('Open')} ${label}`);
-            open.addEventListener('click', () => { void this.openPluginApp(plugin.id, app.id); });
-            row.append(createQaapWorkHubPluginIcon(plugin.iconUrl), text, open);
+            row.addEventListener('click', () => { void this.openPluginApp(plugin.id, app.id); });
+            row.append(createQaapWorkHubPluginIcon(plugin.iconUrl), text);
             list.append(row);
         }
         section.append(list);

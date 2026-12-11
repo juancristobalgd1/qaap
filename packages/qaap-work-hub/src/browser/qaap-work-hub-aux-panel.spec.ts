@@ -13,7 +13,7 @@ import { expect } from 'chai';
 import { clearPreferDesktopIde, markPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile-projects-open';
 import { QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY } from './mobile-work-hub-sessions-sidebar';
 import { QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY, type QaapWorkHubAuxPanelStorage, type QaapWorkHubAuxPanelSurfaceKind } from './qaap-work-hub-aux-panel-model';
-import { isQaapWorkHubAuxPanelLayout, QAAP_WORK_HUB_AUX_PANEL_TOGGLE_CLASS, QaapWorkHubAuxPanel, type QaapWorkHubAuxPanelHost } from './qaap-work-hub-aux-panel';
+import { isQaapWorkHubAuxPanelLayout, QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY, QAAP_WORK_HUB_AUX_PANEL_TOGGLE_CLASS, QaapWorkHubAuxPanel, type QaapWorkHubAuxPanelHost } from './qaap-work-hub-aux-panel';
 import type { QaapWorkHubPullRequestTarget } from './qaap-work-hub-aux-pull-request-model';
 import { QaapWorkHubAuxPullRequestView } from './qaap-work-hub-aux-pull-request-view';
 import { QaapWorkHubAuxSideChatView, type QaapWorkHubAuxSideChatHost } from './qaap-work-hub-aux-side-chat-view';
@@ -52,6 +52,7 @@ describe('qaap-work-hub-aux-panel', () => {
         })) as unknown as typeof window.matchMedia;
         document.body.className = '';
         document.body.innerHTML = '';
+        window.sessionStorage.removeItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY);
     });
 
     afterEach(() => {
@@ -205,23 +206,125 @@ describe('qaap-work-hub-aux-panel', () => {
         };
     }
 
+    /** Chooses a launcher segment through its tab, as the user does. */
+    function selectSegment(panel: QaapWorkHubAuxPanel, segment: 'views' | 'plugins'): void {
+        panel.element.querySelector<HTMLButtonElement>(`.qaap-work-hub-aux-panel-launcher-segment[data-segment="${segment}"]`)!.click();
+    }
+
     const pluginRows = (panel: QaapWorkHubAuxPanel): HTMLElement[] =>
         Array.from(panel.element.querySelectorAll<HTMLElement>('.qaap-work-hub-aux-panel-plugin-row'));
 
-    it('shows the Plugins section only while the marketplace is enabled, and See all plugins opens the page', async () => {
+    it('shows the Plugins segment only while the marketplace is enabled, and See all plugins opens the page', async () => {
         const plugins = pluginsHarness([pluginDoc('alpha@official')]);
         const hidden = createHarness({ pluginsEnabled: false, pluginsHost: plugins.host });
         hidden.panel.toggle();
         await settle();
+        expect(hidden.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-segments')).to.be.null;
         expect(hidden.panel.element.querySelector('.qaap-work-hub-aux-panel-plugins')).to.be.null;
 
         const shown = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         shown.panel.toggle();
         await settle();
+        selectSegment(shown.panel, 'plugins');
         const seeAll = shown.panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugins-all')!;
         expect(seeAll.textContent).to.contain('See all plugins');
         seeAll.click();
         expect(plugins.opened).to.deep.equal(['marketplace']);
+    });
+
+    it('switches between the Views and Plugins segments, showing only the selected list', async () => {
+        const plugins = pluginsHarness([pluginDoc('alpha@official')]);
+        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
+        panel.toggle();
+        await settle();
+        const tabs = Array.from(panel.element.querySelectorAll<HTMLButtonElement>('.qaap-work-hub-aux-panel-launcher-segment'));
+        expect(tabs.map(tab => tab.textContent)).to.deep.equal(['Views', 'Plugins']);
+        const views = tabs[0];
+        const plugin = tabs[1];
+        const body = panel.element.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-launcher-body')!;
+        expect(views.getAttribute('aria-selected')).to.equal('true');
+        expect(plugin.getAttribute('aria-selected')).to.equal('false');
+        expect(views.tabIndex).to.equal(0);
+        expect(plugin.tabIndex).to.equal(-1);
+        expect(body.getAttribute('aria-labelledby')).to.equal(views.id);
+        expect(body.querySelector('.qaap-work-hub-aux-panel-launcher-item[data-kind="changes"]')).to.not.equal(null);
+        expect(body.querySelector('.qaap-work-hub-aux-panel-plugins')).to.be.null;
+
+        plugin.click();
+        expect(plugin.getAttribute('aria-selected')).to.equal('true');
+        expect(views.getAttribute('aria-selected')).to.equal('false');
+        expect(body.getAttribute('aria-labelledby')).to.equal(plugin.id);
+        expect(body.querySelector('.qaap-work-hub-aux-panel-launcher-item')).to.equal(null);
+        expect(body.querySelector('.qaap-work-hub-aux-panel-plugins')).to.not.equal(null);
+        expect(pluginRows(panel).map(row => row.dataset.pluginId)).to.deep.equal(['alpha@official']);
+        expect(panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-segments')!.getAttribute('data-segment')).to.equal('plugins');
+    });
+
+    it('moves between the segments with the arrow keys and Home/End, wrapping at the ends', async () => {
+        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: pluginsHarness([pluginDoc('alpha@official')]).host });
+        panel.toggle();
+        await settle();
+        const tablist = panel.element.querySelector<HTMLElement>('.qaap-work-hub-aux-panel-launcher-segments')!;
+        const key = (name: string): void => {
+            tablist.querySelector<HTMLElement>('[aria-selected="true"]')!.dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true }));
+        };
+        const selected = (): string | null => tablist.querySelector('[aria-selected="true"]')?.textContent ?? null;
+
+        key('ArrowRight');
+        expect(selected()).to.equal('Plugins');
+        expect(document.activeElement?.textContent).to.equal('Plugins');
+        key('ArrowRight');
+        expect(selected()).to.equal('Views');
+        key('ArrowLeft');
+        expect(selected()).to.equal('Plugins');
+        key('Home');
+        expect(selected()).to.equal('Views');
+        key('End');
+        expect(selected()).to.equal('Plugins');
+    });
+
+    it('remembers the last segment for the session and opens on it again', async () => {
+        const plugins = pluginsHarness([pluginDoc('alpha@official')]);
+        const first = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
+        first.panel.toggle();
+        await settle();
+        selectSegment(first.panel, 'plugins');
+        expect(window.sessionStorage.getItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY)).to.equal('plugins');
+
+        const second = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
+        second.panel.toggle();
+        await settle();
+        expect(second.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-segment[aria-selected="true"]')?.textContent).to.equal('Plugins');
+        expect(pluginRows(second.panel)).to.have.length(1);
+    });
+
+    it('defaults to Views when the stored segment is unknown, and hides the control when plugins are unavailable', async () => {
+        window.sessionStorage.setItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY, 'bogus');
+        const unknown = createHarness({ pluginsEnabled: true, pluginsHost: pluginsHarness([pluginDoc('alpha@official')]).host });
+        unknown.panel.toggle();
+        await settle();
+        expect(unknown.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-segment[aria-selected="true"]')?.textContent).to.equal('Views');
+
+        window.sessionStorage.setItem(QAAP_WORK_HUB_AUX_LAUNCHER_SEGMENT_STORAGE_KEY, 'plugins');
+        const off = createHarness({ pluginsEnabled: false, pluginsHost: pluginsHarness([pluginDoc('alpha@official')]).host });
+        off.panel.toggle();
+        await settle();
+        expect(off.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-segments')).to.be.null;
+        expect(off.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-body')).to.be.null;
+        expect(off.panel.element.querySelectorAll('button.qaap-work-hub-aux-panel-launcher-item')).to.have.length(6);
+    });
+
+    it('renders each plugin as one button with no Open pill, labelled "Open <name>"', async () => {
+        const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: pluginsHarness([pluginDoc('alpha@official')]).host });
+        panel.toggle();
+        await settle();
+        selectSegment(panel, 'plugins');
+        expect(panel.element.querySelector('.qaap-work-hub-aux-panel-plugin-open')).to.be.null;
+        const [row] = pluginRows(panel);
+        expect(row.tagName).to.equal('BUTTON');
+        expect(row.getAttribute('aria-label')).to.equal('Open Alpha');
+        expect(row.querySelector('.qaap-work-hub-aux-panel-plugin-name')?.textContent).to.equal('Alpha');
+        expect(row.querySelector('.qaap-work-hub-aux-panel-plugin-description')?.textContent).to.equal('alpha helps');
     });
 
     it('lists the enabled plugins, and opens each in its own tab once', async () => {
@@ -229,24 +332,25 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
+        selectSegment(panel, 'plugins');
         const rows = pluginRows(panel);
         expect(rows.map(row => row.dataset.pluginId)).to.deep.equal(['alpha@official', 'beta@official']);
         expect(rows[0].querySelector('.qaap-work-hub-aux-panel-plugin-name')?.textContent).to.equal('Alpha');
         expect(rows[0].querySelector('.qaap-work-hub-aux-panel-plugin-description')?.textContent).to.equal('alpha helps');
 
-        rows[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        rows[0].click();
         expect(tabKinds(panel)).to.deep.equal(['plugin']);
         await settle();
         expect(panel.element.querySelector('.qaap-work-hub-aux-plugin-app:not([hidden]) iframe')?.getAttribute('title')).to.equal('Alpha');
 
         panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-add')!.click();
-        pluginRows(panel)[1].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        pluginRows(panel)[1].click();
         expect(tabKinds(panel)).to.deep.equal(['plugin', 'plugin']);
         await settle();
         expect(panel.element.querySelector('.qaap-work-hub-aux-plugin-app:not([hidden]) iframe')?.getAttribute('title')).to.equal('Beta');
 
         panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-add')!.click();
-        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        pluginRows(panel)[0].click();
         expect(tabKinds(panel)).to.deep.equal(['plugin', 'plugin', 'launcher']);
         await settle();
         expect(panel.element.querySelector('.qaap-work-hub-aux-plugin-app:not([hidden]) iframe')?.getAttribute('title')).to.equal('Alpha');
@@ -256,6 +360,8 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: pluginsHarness([pluginDoc('skill-only@official', true, false)]).host });
         panel.toggle();
         await settle();
+        selectSegment(panel, 'plugins');
+        selectSegment(panel, 'plugins');
         expect(panel.element.querySelector('.qaap-work-hub-aux-panel-plugins-empty')?.textContent).to.equal('No plugin apps installed.');
         expect(pluginRows(panel)).to.be.empty;
     });
@@ -265,7 +371,8 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
-        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        selectSegment(panel, 'plugins');
+        pluginRows(panel)[0].click();
         await settle();
         const iframe = panel.element.querySelector('iframe')!;
         expect(iframe.getAttribute('sandbox')).to.equal('allow-scripts allow-downloads');
@@ -280,7 +387,8 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
-        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        selectSegment(panel, 'plugins');
+        pluginRows(panel)[0].click();
         expect(tabKinds(panel)).to.deep.equal(['plugin']);
         plugins.setInstalled([]);
         await settle();
@@ -400,8 +508,9 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
-        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
-        pluginRows(panel)[1].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        selectSegment(panel, 'plugins');
+        pluginRows(panel)[0].click();
+        pluginRows(panel)[1].click();
         await settle();
 
         const tabIcons = (): Element[] => Array.from(panel.element.querySelectorAll('.qaap-work-hub-aux-panel-tab-select > :first-child'));
@@ -428,7 +537,8 @@ describe('qaap-work-hub-aux-panel', () => {
         const { panel } = createHarness({ pluginsEnabled: true, pluginsHost: plugins.host });
         panel.toggle();
         await settle();
-        pluginRows(panel)[0].querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-plugin-open')!.click();
+        selectSegment(panel, 'plugins');
+        pluginRows(panel)[0].click();
         panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-tab-close')!.click();
 
         panel.element.querySelector<HTMLButtonElement>('.qaap-work-hub-aux-panel-menu-button')!.click();

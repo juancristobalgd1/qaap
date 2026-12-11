@@ -16,20 +16,13 @@
     display: flex;
     flex-direction: column;
     gap: var(--q-space-4, 8px);
-    margin-top: var(--q-space-8, 16px);
-    padding-top: var(--q-space-8, 16px);
-    border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border, #454545));
 }
 
 .qaap-work-hub-aux-panel-plugins-header {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--q-space-4, 8px);
-}
-
-.qaap-work-hub-aux-panel-plugins-header .qaap-work-hub-aux-panel-launcher-title {
-    margin: 0;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 8px;
 }
 
 .qaap-work-hub-aux-panel-plugins-all {
@@ -60,20 +53,35 @@
 .qaap-work-hub-aux-panel-plugin-row {
     display: flex;
     align-items: center;
-    gap: var(--q-space-6, 12px);
-    padding: var(--q-space-4, 8px) var(--q-space-2, 4px);
-    border-radius: 8px;
+    gap: 10px;
+    width: 100%;
+    margin: 0;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease;
 }
 
 .qaap-work-hub-aux-panel-plugin-row:hover {
-    background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+    background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-work-hub-aux-panel-plugin-row:focus-visible {
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
 }
 
 .qaap-work-hub-aux-panel-plugin-text {
     display: flex;
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 auto;
     flex-direction: column;
+    gap: 1px;
+    min-width: 0;
 }
 
 .qaap-work-hub-aux-panel-plugin-name,
@@ -84,24 +92,13 @@
 }
 
 .qaap-work-hub-aux-panel-plugin-name {
+    font-size: 13px;
     font-weight: 600;
 }
 
 .qaap-work-hub-aux-panel-plugin-description {
     color: var(--theia-descriptionForeground, #9d9d9d);
-    font-size: var(--q-text-small, 12px);
-}
-
-.qaap-work-hub-aux-panel-plugin-open {
-    flex: none;
-    padding: 4px 14px;
-    border: 0;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
-    color: var(--theia-foreground, #cccccc);
-    font: inherit;
-    font-size: var(--q-text-small, 12px);
-    cursor: pointer;
+    font-size: 12px;
 }
 
 .qaap-work-hub-aux-panel-plugin-row .qaap-plugins-icon {
@@ -144,7 +141,7 @@
     color: var(--theia-descriptionForeground);
 }
 
-.qaap-work-hub-aux-plugin-app > .qaap-work-hub-aux-panel-plugin-open {
+.qaap-work-hub-aux-plugin-app > .qaap-work-hub-aux-panel-launcher-open {
     align-self: flex-start;
     margin-inline-start: var(--q-space-8, 16px);
 }

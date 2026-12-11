@@ -112,7 +112,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
             status.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppFailed', 'The app could not be opened.');
             const retry = document.createElement('button');
             retry.type = 'button';
-            retry.className = 'qaap-work-hub-aux-panel-plugin-open';
+            retry.className = 'qaap-work-hub-aux-panel-launcher-open';
             retry.textContent = nls.localize('qaap/workHubAuxPanel/pluginAppRetry', 'Try again');
             retry.addEventListener('click', () => { void this.loadApp(app, content); }, { once: true });
             content.append(retry);

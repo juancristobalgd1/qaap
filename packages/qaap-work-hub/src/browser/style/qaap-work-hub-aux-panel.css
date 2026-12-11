@@ -350,6 +350,58 @@ body.qaap-mod-work-hub-aux-panel-maximized .qaap-work-hub-aux-panel-resize-handl
   gap: 2px;
 }
 
+/* "Views | Plugins": a track with a thumb that slides under the selected segment. */
+.qaap-work-hub-aux-panel-launcher-segments {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 8px 12px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.qaap-work-hub-aux-panel-launcher-segment-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / 2);
+  border-radius: 7px;
+  background: var(--theia-editor-background, var(--theia-sideBar-background));
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--theia-widget-shadow, #000) 30%, transparent);
+  transform: translateX(0);
+  transition: transform 180ms ease;
+}
+
+.qaap-work-hub-aux-panel-launcher-segments[data-segment='plugins'] > .qaap-work-hub-aux-panel-launcher-segment-thumb {
+  transform: translateX(100%);
+}
+
+.qaap-work-hub-aux-panel-launcher-segment {
+  position: relative;
+  z-index: 1;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.qaap-work-hub-aux-panel-launcher-segment[aria-selected='true'] {
+  color: var(--theia-foreground);
+}
+
+.qaap-work-hub-aux-panel-launcher-segment:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
 .qaap-work-hub-aux-panel-launcher-item {
   display: flex;
   align-items: center;
@@ -682,7 +734,12 @@ body:not(.theia-mobile-mod-desktop-ide) > .qaap-work-hub-aux-panel:not([hidden])
 
   .qaap-work-hub-aux-panel-tab,
   .qaap-work-hub-aux-panel-launcher-item,
+  .qaap-work-hub-aux-panel-plugin-row,
   .qaap-work-hub-aux-panel-action {
+    transition: none;
+  }
+
+  .qaap-work-hub-aux-panel-launcher-segment-thumb {
     transition: none;
   }
 }
