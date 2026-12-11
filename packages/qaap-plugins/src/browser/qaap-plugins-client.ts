@@ -95,6 +95,30 @@ export class QaapPluginsClient {
         return this.send<QaapInstalledPluginDTO | undefined>('POST', `${this.installedPath(id)}/update`, {});
     }
 
+    /**
+     * What "Try plugin" does before the plugin goes to a composer: installs it when `known` (its installed state) is
+     * missing, tolerating a plugin that turns out to be installed already, then turns it on. The marketplace page and the
+     * composer's Plugins menu both use it.
+     */
+    async installAndEnable(id: string, known?: QaapInstalledPluginDTO): Promise<QaapInstalledPluginDTO | undefined> {
+        let plugin = known;
+        if (!plugin) {
+            try {
+                plugin = await this.install(id);
+            } catch (error) {
+                const installed = (await this.listInstalled()).find(item => item.id === id);
+                if (!installed) {
+                    throw error;
+                }
+                plugin = installed;
+            }
+        }
+        if (!plugin?.enabled) {
+            await this.setInstalledEnabled(id, true);
+        }
+        return plugin;
+    }
+
     async setInstalledEnabled(id: string, enabled: boolean): Promise<QaapInstalledPluginDTO | undefined> {
         return this.send<QaapInstalledPluginDTO | undefined>('PUT', this.installedPath(id), { enabled });
     }

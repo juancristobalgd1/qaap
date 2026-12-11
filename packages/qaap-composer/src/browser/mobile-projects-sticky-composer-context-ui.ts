@@ -18,7 +18,10 @@ import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { applyComposerContextEntryPreview, resolveStickyComposerContextEntry, type StickyComposerContextChipView } from './qaap-sticky-composer-context-ui';
 import {
+    attachComposerPlugin,
+    composerPluginIds,
     createComposerContextEntry,
+    detachComposerPlugin,
     hasPendingComposerContextEntries,
     revokeComposerContextPreview,
     type StickyComposerContextEntry,
@@ -179,6 +182,15 @@ export class MobileProjectsStickyComposerContextUi {
                     () => { this.host.stickyComposerRenderUi.renderStickyComposer(); },
                 );
             },
+            attachedPluginIds: () => new Set(composerPluginIds(this.host.stickyComposerContext)),
+            setComposerPlugin: (plugin, attached) => {
+                if (attached) {
+                    attachComposerPlugin(this.host.stickyComposerContext, plugin);
+                } else {
+                    detachComposerPlugin(this.host.stickyComposerContext, plugin.id);
+                }
+                this.host.stickyComposerRenderUi.renderStickyComposer();
+            },
             appendOptimistic: entry => {
                 this.host.stickyComposerContext.push(entry);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
@@ -219,6 +231,15 @@ export class MobileProjectsStickyComposerContextUi {
                     value => { this.host.transcriptComposerDraft = value; },
                     () => { this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer(); },
                 );
+            },
+            attachedPluginIds: () => new Set(composerPluginIds(this.host.transcriptComposerContext)),
+            setComposerPlugin: (plugin, attached) => {
+                if (attached) {
+                    attachComposerPlugin(this.host.transcriptComposerContext, plugin);
+                } else {
+                    detachComposerPlugin(this.host.transcriptComposerContext, plugin.id);
+                }
+                this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
             appendOptimistic: entry => {
                 this.host.transcriptComposerContext.push(entry);

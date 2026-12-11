@@ -10,11 +10,35 @@
  */
 export const QAAP_PLUGINS_MARKETPLACE_COMMAND_ID = 'qaap.plugins.openMarketplace';
 
+/** A marketplace plugin as the composer's "+" menu lists it; display data only. */
+export interface QaapComposerPlugin {
+    /** `<pluginName>@<marketplaceName>`: what a message forwards as a plugin id. */
+    readonly id: string;
+    readonly name: string;
+    readonly description?: string;
+    readonly iconUrl?: string;
+    readonly installed: boolean;
+    /** Only meaningful when `installed`. An installed, enabled plugin attaches at once; any other needs `tryPlugin` first. */
+    readonly enabled: boolean;
+}
+
 export interface QaapPluginsMarketplaceEntry {
     /** `true` while the backend serves the plugin API (the flag is on). Synchronous. */
     isEnabled(): boolean;
     /** Opens the marketplace dialog on the browse or the manage view. */
     open(view?: 'browse' | 'manage'): void;
+    /**
+     * The marketplace catalog merged with the installed plugins (installed first), for the "+" menu's Plugins submenu.
+     * Without it the menu's Plugins item opens the marketplace directly. Rejects when the plugin API is unreachable.
+     */
+    listPlugins?(): Promise<readonly QaapComposerPlugin[]>;
+    /**
+     * The marketplace's "Try plugin" step: installs and/or enables the plugin. Rejects with a user-facing message;
+     * the caller then attaches the plugin to its message.
+     */
+    tryPlugin?(id: string): Promise<void>;
+    /** The plugin icon element the marketplace uses (generic glyph when `iconUrl` is missing or fails to load). */
+    createPluginIcon?(iconUrl: string | undefined, className: string): HTMLElement;
 }
 
 let registered: QaapPluginsMarketplaceEntry | undefined;

@@ -887,21 +887,7 @@ export class QaapPluginsMarketplacePage {
         state.busy.add(pluginId);
         this.renderBody();
         try {
-            let plugin = state.installed.find(item => item.id === pluginId);
-            if (!plugin) {
-                try {
-                    plugin = await this.client.install(pluginId);
-                } catch (error) {
-                    const installed = (await this.client.listInstalled()).find(item => item.id === pluginId);
-                    if (!installed) {
-                        throw error;
-                    }
-                    plugin = installed;
-                }
-            }
-            if (!plugin?.enabled) {
-                await this.client.setInstalledEnabled(pluginId, true);
-            }
+            const plugin = await this.client.installAndEnable(pluginId, state.installed.find(item => item.id === pluginId));
             if (this.page && state === this.state && state.detailId === pluginId) {
                 if (host.tryPlugin({ id: pluginId, name, iconUrl: plugin?.iconUrl ?? iconUrl })) {
                     this.hide();

@@ -40,6 +40,14 @@ export function attachComposerPlugin(entries: StickyComposerContextEntry[], plug
     }
 }
 
+export function detachComposerPlugin(entries: StickyComposerContextEntry[], pluginId: string): void {
+    for (let index = entries.length - 1; index >= 0; index--) {
+        if (entries[index].plugin?.id === pluginId) {
+            entries.splice(index, 1);
+        }
+    }
+}
+
 export function composerPluginIds(entries: readonly StickyComposerContextEntry[]): string[] | undefined {
     const ids = [...new Set(entries.flatMap(entry => entry.plugin ? [entry.plugin.id] : []))];
     return ids.length ? ids : undefined;

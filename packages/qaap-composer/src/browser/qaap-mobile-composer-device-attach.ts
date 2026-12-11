@@ -46,6 +46,10 @@ export interface MobileComposerAttachHandlers {
     removeOptimistic(id: string, error?: unknown): void;
     /** Inserts `/skill-name` into the sticky composer draft (Cursor-style skill slash). */
     insertComposerSkill?: (skillName: string) => void;
+    /** Ids (`name@marketplace`) of the plugins already attached to this composer's next message. */
+    attachedPluginIds?: () => ReadonlySet<string>;
+    /** Attaches a plugin to (or removes it from) this composer's next message; the chip row shows it. */
+    setComposerPlugin?: (plugin: { readonly id: string; readonly name: string; readonly iconUrl?: string }, attached: boolean) => void;
     /**
      * Directory to upload device files into when no Theia workspace root is open — the mobile chat
      * surface runs against the project cwd without opening it as a workspace, so `tryGetRoots()` is

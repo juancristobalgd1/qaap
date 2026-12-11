@@ -6063,6 +6063,22 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   margin-top: 2px;
 }
 
+/* A plugin's own icon (image or the generic glyph fallback) at the size of the other menu icons. */
+.theia-mobile-projects-sticky-composer-attach-menu-item > .theia-mobile-projects-sticky-composer-attach-menu-plugin-icon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 3px;
+  object-fit: contain;
+  opacity: 1;
+}
+
+.theia-mobile-projects-sticky-composer-attach-menu-item.theia-mod-pending {
+  opacity: 0.7;
+  cursor: progress;
+}
+
 .theia-mobile-projects-sticky-composer-attach-menu-item.theia-mod-compact .theia-mobile-projects-sticky-composer-attach-menu-item-label {
   font-weight: 600;
   white-space: nowrap;
