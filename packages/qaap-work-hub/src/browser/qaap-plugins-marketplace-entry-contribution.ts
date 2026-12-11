@@ -5,7 +5,7 @@
 
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { QaapPluginsAvailability } from '@theia/qaap-plugins/lib/browser/qaap-plugins-availability';
 import {
     QAAP_PLUGINS_MARKETPLACE_COMMAND_ID,
@@ -24,8 +24,9 @@ export class QaapPluginsMarketplaceEntryContribution implements FrontendApplicat
     @inject(CommandRegistry)
     protected readonly commands: CommandRegistry;
 
-    @inject(QaapPluginsAvailability)
-    protected readonly availability: QaapPluginsAvailability;
+    /** Undefined when `@theia/qaap-plugins` is not in the entry (for example the mobile entry): plugins count as unavailable. */
+    @inject(QaapPluginsAvailability) @optional()
+    protected readonly availability: QaapPluginsAvailability | undefined;
 
     onStart(): void {
         setQaapPluginsMarketplaceEntry({
@@ -34,9 +35,13 @@ export class QaapPluginsMarketplaceEntryContribution implements FrontendApplicat
                 void this.commands.executeCommand(QAAP_PLUGINS_MARKETPLACE_COMMAND_ID, { view: view ?? 'browse' });
             },
         });
-        MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, this.availability.isAvailable());
-        this.availability.onDidChange(available => {
+        MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, this.isPluginsAvailable());
+        this.availability?.onDidChange(available => {
             MobileWorkHubSessionsSidebar.setPluginsAvailableIn(document, available);
         });
+    }
+
+    protected isPluginsAvailable(): boolean {
+        return this.availability?.isAvailable() ?? false;
     }
 }
