@@ -122,12 +122,12 @@ describe('QaapAgentPluginInjection', () => {
         expect(fs.existsSync(staged.skills[0].file)).to.equal(true);
         expect(fs.existsSync(path.join(staged.dir, 'commands', 'hello.md'))).to.equal(true);
 
-        expect(fileMode(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'))).to.equal(0o444);
-        expect(fileMode(path.join(staged.dir, 'commands', 'hello.md'))).to.equal(0o444);
-        expect(fileMode(path.join(staged.dir, '.claude-plugin', 'plugin.json'))).to.equal(0o444);
-        expect(fileMode(path.join(staged.dir, 'skills', 'greet'))).to.equal(0o555);
-        expect(fileMode(path.join(staged.dir, 'skills'))).to.equal(0o555);
-        expect(fileMode(staged.dir)).to.equal(0o555);
+        expectReadOnly(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'), 0o444);
+        expectReadOnly(path.join(staged.dir, 'commands', 'hello.md'), 0o444);
+        expectReadOnly(path.join(staged.dir, '.claude-plugin', 'plugin.json'), 0o444);
+        expectReadOnly(path.join(staged.dir, 'skills', 'greet'), 0o555);
+        expectReadOnly(path.join(staged.dir, 'skills'), 0o555);
+        expectReadOnly(staged.dir, 0o555);
 
         releaseQaapAgentPluginStages('task-1');
         expect(fs.existsSync(stageRoot)).to.equal(false);
@@ -296,7 +296,7 @@ describe('QaapAgentPluginInjection', () => {
         expect(fs.readdirSync(path.join(staged.dir, 'skills'))).to.deep.equal(['greet']);
         expect(fs.readFileSync(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'), 'utf8'))
             .to.equal(fs.readFileSync(path.join(plugin.path, 'my-skills', 'greet-dir', 'SKILL.md'), 'utf8'));
-        expect(fileMode(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'))).to.equal(0o444);
+        expectReadOnly(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'), 0o444);
         expect(staged.skills[0].file).to.equal(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'));
         expect(fs.existsSync(path.join(staged.dir, 'commands'))).to.equal(false);
         expect(turn!.preamble).to.contain(path.join(staged.dir, 'skills', 'greet', 'SKILL.md'));
@@ -326,8 +326,8 @@ describe('QaapAgentPluginInjection', () => {
         const staged = turn!.plugins[0];
         expect(fs.readdirSync(path.join(staged.dir, 'commands'))).to.deep.equal(['deploy.md']);
         expect(fs.readFileSync(path.join(staged.dir, 'commands', 'deploy.md'), 'utf8')).to.equal('# deploy');
-        expect(fileMode(path.join(staged.dir, 'commands', 'deploy.md'))).to.equal(0o444);
-        expect(fileMode(path.join(staged.dir, 'commands'))).to.equal(0o555);
+        expectReadOnly(path.join(staged.dir, 'commands', 'deploy.md'), 0o444);
+        expectReadOnly(path.join(staged.dir, 'commands'), 0o555);
         expect(staged.commands).to.deep.equal([{ name: 'deploy', file: path.join(staged.dir, 'commands', 'deploy.md') }]);
         expect(turn!.preamble).to.contain('Command /cmds:deploy');
         releaseQaapAgentPluginStages('custom-3');
@@ -352,6 +352,24 @@ describe('QaapAgentPluginInjection', () => {
         }
     });
 
+    it('removes a staged tree whose files and directories are read-only, symlinks included', () => {
+        const tree = path.join(root, 'readonly-tree');
+        const outside = path.join(root, 'outside.txt');
+        write(outside, 'keep me');
+        write(path.join(tree, 'nested', 'file.md'), '# file');
+        // Creating a symlink needs a privilege Windows runners often lack: the symlink case runs on POSIX only.
+        if (process.platform !== 'win32') {
+            fs.symlinkSync(outside, path.join(tree, 'nested', 'link.md'));
+        }
+        fs.chmodSync(path.join(tree, 'nested', 'file.md'), 0o444);
+        fs.chmodSync(path.join(tree, 'nested'), 0o555);
+        fs.chmodSync(tree, 0o555);
+
+        removeQaapStagedPluginTree(tree);
+        expect(fs.existsSync(tree)).to.equal(false);
+        expect(fs.readFileSync(outside, 'utf8')).to.equal('keep me');
+    });
+
     it('appends the native flags to the command with a single leading space', () => {
         expect(appendQaapAgentPluginArgs('claude -p  ', { plugins: [], argv: ' --plugin-dir \'/x\'' })).to.equal("claude -p --plugin-dir '/x'");
     });
@@ -359,4 +377,16 @@ describe('QaapAgentPluginInjection', () => {
 
 function fileMode(file: string): number {
     return fs.statSync(file).mode & 0o777;
+}
+
+/**
+ * Asserts a staged entry is read-only. POSIX: the exact mode. Windows has no exec bit and reports 0o444 for read-only
+ * directories, so there only the absence of a write bit is checked.
+ */
+function expectReadOnly(file: string, posixMode: number): void {
+    if (process.platform === 'win32') {
+        expect(fileMode(file) & 0o222, file).to.equal(0);
+    } else {
+        expect(fileMode(file), file).to.equal(posixMode);
+    }
 }

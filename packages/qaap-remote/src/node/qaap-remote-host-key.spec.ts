@@ -51,6 +51,8 @@ describe('QaapRemoteHostKeyPolicy', () => {
         });
 
         it('is the same as `ssh-keygen -lf` for ed25519, ECDSA and RSA keys', function (): void {
+            // Three ssh-keygen spawns plus key generation: Windows CI runners need more than the 2 s default.
+            this.timeout(20000);
             if (!sshKeygenAvailable()) {
                 this.skip();
             }
@@ -66,6 +68,7 @@ describe('QaapRemoteHostKeyPolicy', () => {
         });
 
         it('is the same as `ssh-keygen -lf` for a known_hosts-style key line', function (): void {
+            this.timeout(20000);
             if (!sshKeygenAvailable()) {
                 this.skip();
             }
