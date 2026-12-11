@@ -159,6 +159,7 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
             data-slide="${html(nls.localize('qaap/office/slide', 'Slide'))}"
             data-pages="${html(nls.localize('qaap/office/pages', 'Pages'))}"
             data-outline="${html(nls.localize('qaap/office/outline', 'Outline'))}"
+            data-slides="${html(nls.localize('qaap/office/slides', 'Slides'))}"
             data-no-outline="${html(nls.localize('qaap/office/noOutline', 'This file has no outline.'))}"
             data-add-to-chat="${html(nls.localize('qaap/office/addToChat', 'Add to chat'))}"
             data-add="${html(nls.localize('qaap/office/add', 'Add'))}"

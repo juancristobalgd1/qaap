@@ -25,6 +25,35 @@ const [cmaps, fonts] = await Promise.all([
     base64Files(path.join(pdfjs, 'standard_fonts'), ['.pfb', '.ttf']),
 ]);
 
+// The rewrite is defined once in src/office/renderer-tooltip-patch.ts; the compiled copy in lib/ is what this script loads.
+const { RENDERER_TOOLTIP_MARKER, RENDERER_TOOLTIP_PATTERN, rendererTooltipReplacement } = createRequire(import.meta.url)(
+    path.join(packageRoot, 'lib/office/renderer-tooltip-patch.js'),
+);
+
+/**
+ * Escapes the series name in the ECharts bubble tooltip of the renderer source. The match count must be exactly one
+ * wherever the tooltip template appears, so a renderer upgrade cannot skip the fix silently.
+ */
+const rendererTooltipPatch = {
+    name: 'pptx-renderer-tooltip-patch',
+    setup(buildContext) {
+        buildContext.onLoad({ filter: /[\\/]@aiden0z[\\/]pptx-renderer[\\/]dist[\\/].*\.js$/ }, async args => {
+            const source = await readFile(args.path, 'utf8');
+            const matches = [...source.matchAll(RENDERER_TOOLTIP_PATTERN)].length;
+            if (matches !== 1 && source.includes(RENDERER_TOOLTIP_MARKER)) {
+                throw new Error(`The renderer tooltip patch matches ${matches} times in ${args.path}; update src/office/renderer-tooltip-patch.ts.`);
+            }
+            if (matches !== 1) {
+                return undefined;
+            }
+            return {
+                contents: source.replace(RENDERER_TOOLTIP_PATTERN, (_match, variable) => rendererTooltipReplacement(variable)),
+                loader: 'js',
+            };
+        });
+    },
+};
+
 await build({
     absWorkingDir: packageRoot,
     entryPoints: {
@@ -46,6 +75,7 @@ await build({
     target: 'chrome120',
     minify: true,
     legalComments: 'inline',
+    plugins: [rendererTooltipPatch],
 });
 
 const notices = path.join(outdir, 'licenses');

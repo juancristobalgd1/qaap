@@ -715,3 +715,157 @@ summary:hover {
     width: 16px;
     height: 16px;
 }
+
+/* Presentations: slide frames sit on the dark viewer background, each scaled from the slide's own size. */
+.office-presentation {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
+    padding: 24px 16px 96px;
+}
+
+.office-slide-frame {
+    position: relative;
+    flex: none;
+    height: auto;
+    aspect-ratio: var(--office-slide-ratio, 16 / 9);
+    overflow: hidden;
+    border-radius: 6px;
+    background: #fff;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--office-text) 16%, transparent), 0 4px 16px #0004;
+}
+
+.office-slide-frame:focus-visible {
+    outline: 2px solid var(--office-accent);
+    outline-offset: 3px;
+}
+
+.office-slide-host {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: 0 0;
+}
+
+.office-slide-failed {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff3f3;
+}
+
+#office-layout:has(.office-slide-navigation) #office-navigation {
+    width: 190px;
+}
+
+@media (max-width: 479px) {
+    #office-layout:has(.office-slide-navigation) #office-navigation {
+        position: absolute;
+        inset: 0 auto 0 0;
+        z-index: 5;
+        width: min(190px, 80%);
+        box-shadow: 0 0 24px #0006;
+    }
+}
+
+.office-slide-tabs {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 8px;
+    padding: 3px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--office-text) 8%, transparent);
+}
+
+.office-slide-tabs button {
+    flex: 1;
+    border-color: transparent;
+    background: transparent;
+    padding: 4px 6px;
+}
+
+.office-slide-tabs button[aria-selected="true"] {
+    background: var(--office-bg);
+    box-shadow: 0 1px 2px #0003;
+}
+
+.office-slide-thumbnails {
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+}
+
+.office-slide-thumbnail {
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 4px;
+    border-color: transparent;
+    background: transparent;
+}
+
+.office-slide-thumb {
+    position: relative;
+    display: block;
+    width: 136px;
+    aspect-ratio: var(--office-slide-ratio, 16 / 9);
+    overflow: hidden;
+    border-radius: 3px;
+    background: #fff;
+}
+
+.office-slide-thumbnail[aria-current="true"] .office-slide-thumb {
+    box-shadow: 0 0 0 2px var(--office-accent);
+}
+
+.office-slide-thumbnail[aria-current="true"] .office-slide-number {
+    color: var(--office-accent);
+}
+
+.office-slide-number,
+.office-slide-outline-number {
+    color: var(--office-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.office-slide-outline {
+    display: grid;
+    gap: 2px;
+}
+
+.office-slide-outline-entry {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    border-color: transparent;
+    background: transparent;
+    text-align: start;
+}
+
+.office-slide-outline-entry[aria-current="true"] {
+    background: color-mix(in srgb, var(--office-text) 12%, transparent);
+}
+
+.office-slide-outline-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.office-slide-outline-number {
+    flex: none;
+}
+
+#office-recent button[aria-current="true"]::after {
+    content: "✓";
+    float: inline-end;
+    margin-inline-start: 6px;
+    color: var(--office-accent);
+}
