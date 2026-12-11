@@ -101,6 +101,17 @@ jobs:
       # Fails if the one-command VPS rollback stops pinning the retained release by digest and commit.
       - name: VPS rollback regression
         run: bash scripts/qaap-vps-rollback.test.sh
+      # Fails if the Caddy refresh stops being hash-gated, or runs after the drain/switch instead of before.
+      - name: Caddy refresh regression
+        run: bash scripts/qaap-vps-caddy-refresh.test.sh
+      # The shipped Caddy config must validate, and the theia proxy must keep holding requests during restarts.
+      - name: Caddy config validates and holds requests
+        run: |
+          docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" -e QAAP_PUBLIC_HOST=example.com caddy:2 \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          for f in deploy/caddy/Caddyfile deploy/caddy/previews/duckdns.caddy; do
+            grep -q 'lb_try_duration' "$f" || { echo "::error::$f lost lb_try_duration (Caddy must hold requests during deploys)"; exit 1; }
+          done
       - name: Required mobile E2E workflow regression
         run: node --test scripts/qaap-mobile-required-ci.test.js
       # The post-deploy agent smoke against a fake API: verdicts, timeout + cancel, dry run.

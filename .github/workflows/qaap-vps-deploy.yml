@@ -489,7 +489,8 @@ jobs:
             exit 1
           fi
           for attempt in $(seq 1 24); do
-            if curl -fsS -o /dev/null "$QAAP_VPS_PUBLIC_URL"; then
+            # --max-time 70: Caddy holds requests up to 60 s during a restart instead of answering 502.
+            if curl -fsS --max-time 70 -o /dev/null "$QAAP_VPS_PUBLIC_URL"; then
               echo "OK: $QAAP_VPS_PUBLIC_URL"
               chmod +x ./scripts/qaap-verify-launch-readiness.sh ./scripts/qaap-verify-auth-api-gate.sh
               QAAP_BASE_URL="$QAAP_VPS_PUBLIC_URL" QAAP_ENV_FILE=/nonexistent.env \
@@ -520,7 +521,7 @@ jobs:
             echo "::error::QAAP_VPS_PUBLIC_URL is required to verify the release."
             exit 1
           fi
-          DEPLOYED="$(curl -fsS "$QAAP_VPS_PUBLIC_URL/qaap/api/auth/config" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build") or "")')"
+          DEPLOYED="$(curl -fsS --max-time 70 "$QAAP_VPS_PUBLIC_URL/qaap/api/auth/config" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build") or "")')"
           if [[ ! "$DEPLOYED" =~ ^[0-9a-f]{12}$ ]]; then
             echo "::error::Backend must report the 12-character release SHA."
             exit 1

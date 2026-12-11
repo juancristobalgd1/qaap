@@ -24,6 +24,13 @@
 	# Close idle keep-alive sockets before Node's 65s keepAliveTimeout so Caddy never writes a
 	# POST onto a socket Node just closed (which causes TCP RST -> HTTP 502).
 	reverse_proxy theia:{$THEIA_PORT:4873} {
+		# Restarts (deploy/OOM): hold requests, Socket.IO handshakes and WS upgrades instead of 502.
+		# Dial errors (container gone -> Docker DNS NXDOMAIN; listener closed -> ECONNREFUSED) are retried
+		# for every method; once a connection was established only GET is retried (Caddy default): no POST replay.
+		lb_try_duration 60s
+		lb_try_interval 250ms
+		# `caddy reload` (the staging workflow reloads prod Caddy) closes every WebSocket immediately by default.
+		stream_close_delay 5m
 		transport http {
 			keepalive 30s
 		}
