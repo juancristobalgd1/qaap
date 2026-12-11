@@ -5,9 +5,12 @@ import { type Cell, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
     cellAddress, clipBox, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
     GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, parseRange, rangeBetween, rangeText,
-    SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, selectionLabel, visibleIndexes, columnLabel,
+    SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, selectionLabel, visibleIndexes,
 } from './spreadsheet-grid';
 import { copyText, createOfficeSelection } from './office-selection';
+import {
+    clearGridHeaders, createGridPanes, GridHeaderPosition, GridPanes, gridCellPane, setGridFlag, sizeGridPanes, syncGridHeaders,
+} from './spreadsheet-panes';
 import { MAX_FIND_RESULTS, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
 
 const MAX_CONTEXT_CELLS = 400;
@@ -166,19 +169,19 @@ startOfficeViewer({
         chooser.hidden = sheets.length === 1;
         controls.append(chooser);
 
-        // The scroller is the only scrolling element; the spacer is sized to the extent so the scrollbars cover all of it.
+        // The scroller is the only scrolling element; the sheet is sized to the extent so the scrollbars cover all of it.
         const scroller = document.createElement('div');
         scroller.className = 'office-sheet-scroll';
         scroller.tabIndex = 0;
         scroller.setAttribute('role', 'grid');
         const body = document.createElement('div');
         body.className = 'office-grid-body';
+        // The pinned bands are sticky, so headers and frozen panes never move from script while the sheet scrolls.
+        const panes: GridPanes = createGridPanes(body);
         const selectionBox = document.createElement('div');
         selectionBox.className = 'office-grid-selection';
         selectionBox.hidden = true;
-        const corner = document.createElement('div');
-        corner.className = 'office-grid-corner';
-        body.append(selectionBox, corner);
+        body.append(selectionBox);
         scroller.append(body);
         viewport.append(scroller);
         const actions = createOfficeSelection(viewport, scroller, { variant: 'grid' });
@@ -204,8 +207,20 @@ startOfficeViewer({
         let frame = 0;
         let scrollTimer: ReturnType<typeof setTimeout> | undefined;
         const cells = new Map<string, HTMLElement>();
-        const headers = new Map<string, HTMLElement>();
 
+        /** Where a body cell sits inside its pane. Each pane's origin is its flow position, so the offsets are local to it. */
+        const localPosition = (cell: GridCell): { left: number; top: number } => {
+            const pinnedRow = cell.row <= layout.frozenRows;
+            const pinnedColumn = cell.column <= layout.frozenColumns;
+            const left = pinnedColumn ? layout.columns.offset(cell.column) : GRID_ROW_HEADER_WIDTH + layout.columns.offset(cell.column);
+            if (pinnedRow) {
+                return { left, top: layout.rows.offset(cell.row) };
+            }
+            // Frozen columns start under the frozen rows, so their origin is lower by the frozen height.
+            const frozenHeight = layout.rows.offset(layout.frozenRows + 1);
+            return { left, top: pinnedColumn ? layout.rows.offset(cell.row) - frozenHeight : GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(cell.row) };
+        };
+        /** Selection outline only: it stays in sheet coordinates and follows the scroll for frozen rows and columns. */
         const rowTop = (row: number): number => (row <= layout.frozenRows ? scroller.scrollTop : 0) + GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(row);
         const columnLeft = (column: number): number => (column <= layout.frozenColumns ? scroller.scrollLeft : 0) + GRID_ROW_HEADER_WIDTH + layout.columns.offset(column);
         const inSelection = (row: number, column: number): boolean => {
@@ -221,8 +236,12 @@ startOfficeViewer({
         };
 
         const updateSpacer = (): void => {
-            body.style.width = `${GRID_ROW_HEADER_WIDTH + layout.columns.offset(extentColumns + 1)}px`;
-            body.style.height = `${GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(extentRows + 1)}px`;
+            sizeGridPanes(panes, {
+                width: GRID_ROW_HEADER_WIDTH + layout.columns.offset(extentColumns + 1),
+                height: GRID_COLUMN_HEADER_HEIGHT + layout.rows.offset(extentRows + 1),
+                frozenWidth: layout.columns.offset(layout.frozenColumns + 1),
+                frozenHeight: layout.rows.offset(layout.frozenRows + 1),
+            });
         };
         /** Grows the extent while the visible edge comes near it, so empty cells keep appearing like Excel's. */
         const growToView = (): void => {
@@ -284,10 +303,7 @@ startOfficeViewer({
                     continue;
                 }
                 const element = document.createElement('div');
-                const pinnedRow = cell.row <= layout.frozenRows;
-                const pinnedColumn = cell.column <= layout.frozenColumns;
-                element.className = ['office-grid-cell', pinnedRow || pinnedColumn ? 'office-grid-frozen' : '', pinnedRow && pinnedColumn ? 'office-grid-frozen-corner' : '']
-                    .filter(Boolean).join(' ');
+                element.className = 'office-grid-cell';
                 element.setAttribute('role', 'gridcell');
                 element.dataset.row = String(cell.row);
                 element.dataset.column = String(cell.column);
@@ -300,72 +316,35 @@ startOfficeViewer({
                     styleCell(element, value);
                 }
                 element.append(text);
+                const position = localPosition(cell);
                 element.style.width = `${width}px`;
                 element.style.height = `${height}px`;
-                element.style.left = `${columnLeft(cell.column)}px`;
-                element.style.top = `${rowTop(cell.row)}px`;
+                element.style.left = `${position.left}px`;
+                element.style.top = `${position.top}px`;
                 cells.set(key, element);
-                body.append(element);
+                gridCellPane(panes, cell.row <= layout.frozenRows, cell.column <= layout.frozenColumns).append(element);
             }
 
-            // Row and column headers: row numbers stick to the left edge, column letters to the top edge.
-            const headerWanted = new Set<string>();
-            for (const row of rowList) {
-                headerWanted.add(`r${row}`);
-                if (!headers.has(`r${row}`)) {
-                    const header = document.createElement('div');
-                    header.className = row <= layout.frozenRows ? 'office-grid-row-header office-grid-frozen' : 'office-grid-row-header';
-                    header.dataset.index = String(row);
-                    header.textContent = String(row);
-                    header.style.width = `${GRID_ROW_HEADER_WIDTH}px`;
-                    header.style.height = `${layout.rows.size(row)}px`;
-                    headers.set(`r${row}`, header);
-                    body.append(header);
-                }
-            }
-            for (const column of columnList) {
-                headerWanted.add(`c${column}`);
-                if (!headers.has(`c${column}`)) {
-                    const header = document.createElement('div');
-                    header.className = column <= layout.frozenColumns ? 'office-grid-column-header office-grid-frozen' : 'office-grid-column-header';
-                    header.dataset.index = String(column);
-                    header.textContent = columnLabel(column);
-                    header.style.width = `${layout.columns.size(column)}px`;
-                    header.style.height = `${GRID_COLUMN_HEADER_HEIGHT}px`;
-                    headers.set(`c${column}`, header);
-                    body.append(header);
-                }
-            }
-            for (const [key, header] of headers) {
-                if (!headerWanted.has(key)) {
-                    header.remove();
-                    headers.delete(key);
-                }
-            }
+            // Headers live in the bands and are placed once, at their offsets; a scroll only adds or removes the window's cells.
             const range = anchor && active ? rangeBetween(anchor, active) : undefined;
-            for (const [key, header] of headers) {
-                const index = Number(header.dataset.index);
-                if (key.startsWith('r')) {
-                    header.style.top = `${rowTop(index)}px`;
-                    header.style.left = `${scroller.scrollLeft}px`;
-                    header.toggleAttribute('data-current', !!range && index >= range.top && index <= range.bottom);
-                } else {
-                    header.style.left = `${columnLeft(index)}px`;
-                    header.style.top = `${scroller.scrollTop}px`;
-                    header.toggleAttribute('data-current', !!range && index >= range.left && index <= range.right);
-                }
-            }
-            // Frozen cells are pinned by the scroll offset; everything else sits at its sheet position.
-            if (layout.frozenRows || layout.frozenColumns) {
-                for (const element of cells.values()) {
-                    if (element.classList.contains('office-grid-frozen')) {
-                        element.style.left = `${columnLeft(Number(element.dataset.column))}px`;
-                        element.style.top = `${rowTop(Number(element.dataset.row))}px`;
-                    }
-                }
-            }
+            const rowPositions = (indexes: number[]): GridHeaderPosition[] => indexes.map(index => ({
+                index, offset: layout.rows.offset(index), size: layout.rows.size(index),
+            }));
+            const columnPositions = (indexes: number[], pinned: boolean): GridHeaderPosition[] => indexes.map(index => ({
+                index,
+                offset: pinned ? layout.columns.offset(index) : GRID_ROW_HEADER_WIDTH + layout.columns.offset(index),
+                size: layout.columns.size(index),
+            }));
+            const rowsPinned = rowList.filter(row => row <= layout.frozenRows);
+            const rowsScrolled = rowList.filter(row => row > layout.frozenRows);
+            const columnsPinned = columnList.filter(column => column <= layout.frozenColumns);
+            const columnsScrolled = columnList.filter(column => column > layout.frozenColumns);
+            syncGridHeaders(panes.frozenRowHeaders, 'row', rowPositions(rowsPinned), index => !!range && index >= range.top && index <= range.bottom);
+            syncGridHeaders(panes.rowBand, 'row', rowPositions(rowsScrolled), index => !!range && index >= range.top && index <= range.bottom);
+            syncGridHeaders(panes.frozenColumnHeaders, 'column', columnPositions(columnsPinned, true), index => !!range && index >= range.left && index <= range.right);
+            syncGridHeaders(panes.columnBand, 'column', columnPositions(columnsScrolled, false), index => !!range && index >= range.left && index <= range.right);
             for (const element of cells.values()) {
-                element.toggleAttribute('aria-selected', inSelection(Number(element.dataset.row), Number(element.dataset.column)));
+                setGridFlag(element, 'aria-selected', inSelection(Number(element.dataset.row), Number(element.dataset.column)));
             }
             if (range) {
                 selectionBox.hidden = false;
@@ -376,10 +355,6 @@ startOfficeViewer({
             } else {
                 selectionBox.hidden = true;
             }
-            corner.style.left = `${scroller.scrollLeft}px`;
-            corner.style.top = `${scroller.scrollTop}px`;
-            corner.style.width = `${GRID_ROW_HEADER_WIDTH}px`;
-            corner.style.height = `${GRID_COLUMN_HEADER_HEIGHT}px`;
         };
         const showMenu = (): void => {
             if (!anchor || !active || dismissed) {
@@ -486,11 +461,11 @@ startOfficeViewer({
             dismissed = false;
             highlighted = undefined;
             actions.hide();
-            for (const element of [...cells.values(), ...headers.values()]) {
+            for (const element of cells.values()) {
                 element.remove();
             }
             cells.clear();
-            headers.clear();
+            clearGridHeaders(panes);
             scroller.setAttribute('aria-label', sheet.name);
             extentRows = initialExtent(layout.usedRows, Math.ceil(scroller.clientHeight / layout.defaultRow), GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS);
             extentColumns = initialExtent(layout.usedColumns, Math.ceil(scroller.clientWidth / layout.defaultColumn), GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS);

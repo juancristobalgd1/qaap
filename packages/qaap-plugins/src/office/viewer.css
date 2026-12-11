@@ -367,17 +367,17 @@ summary:hover {
     overscroll-behavior: contain;
 }
 
-/* The spacer is sized to the virtual extent, so the native scrollbars cover every row and column of the sheet. */
+/* The sheet is sized to the virtual extent, so the native scrollbars cover every row and column of the sheet. */
 .office-grid-body {
     position: relative;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
 }
 
+/* Body cells, headers and the selection outline are absolutely placed at fixed sheet offsets: scrolling never moves them. */
 .office-grid-cell,
 .office-grid-row-header,
 .office-grid-column-header,
-.office-grid-corner,
 .office-grid-selection {
     position: absolute;
     box-sizing: border-box;
@@ -404,19 +404,74 @@ summary:hover {
     white-space: inherit;
 }
 
-/* Frozen rows and columns stay pinned while the rest of the sheet scrolls under them; their intersection sits on top. */
-.office-grid-cell.office-grid-frozen {
-    z-index: 2;
-}
-
-.office-grid-cell.office-grid-frozen-corner {
-    z-index: 3;
-}
-
-.office-grid-row-header,
-.office-grid-column-header,
+/*
+ * Pinned bands. Each is sticky against the scroller, so the browser keeps it in place; no script moves them. Headers
+ * paint above the frozen panes, the frozen panes above the body, and the corner above everything.
+ */
+.office-grid-column-band,
+.office-grid-row-band,
+.office-grid-frozen-rows,
+.office-grid-frozen-columns,
+.office-grid-column-pinned,
+.office-grid-row-pinned,
+.office-grid-frozen-corner,
 .office-grid-corner {
-    z-index: 4;
+    box-sizing: border-box;
+    background: var(--office-bg);
+}
+
+.office-grid-column-band {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+}
+
+.office-grid-row-band {
+    position: sticky;
+    left: 0;
+    float: left;
+    z-index: 40;
+}
+
+.office-grid-row-pinned {
+    position: sticky;
+    z-index: 45;
+}
+
+.office-grid-column-pinned {
+    position: sticky;
+    float: left;
+    z-index: 50;
+}
+
+.office-grid-corner {
+    position: sticky;
+    left: 0;
+    float: left;
+    z-index: 60;
+}
+
+/* Frozen rows: a block pinned under the column band; its cells are offset from its own top edge. */
+.office-grid-frozen-rows {
+    position: sticky;
+    z-index: 30;
+}
+
+.office-grid-frozen-corner {
+    position: sticky;
+    float: left;
+    z-index: 35;
+}
+
+/* Frozen columns: a float beside the row band, pinned to the right of it; it starts under the frozen rows. */
+.office-grid-frozen-columns {
+    position: sticky;
+    float: left;
+    z-index: 30;
+}
+
+.office-grid-column-header,
+.office-grid-row-header {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -428,18 +483,8 @@ summary:hover {
     white-space: nowrap;
 }
 
-/* Pinned headers cover the scrolled headers they overlap; the corner covers both. */
-.office-grid-row-header.office-grid-frozen,
-.office-grid-column-header.office-grid-frozen {
-    z-index: 5;
-}
-
-.office-grid-corner {
-    z-index: 6;
-}
-
-.office-grid-row-header[data-current="true"],
-.office-grid-column-header[data-current="true"] {
+.office-grid-column-header[data-current="true"],
+.office-grid-row-header[data-current="true"] {
     background: color-mix(in srgb, var(--office-accent) 20%, var(--office-bg));
     color: var(--office-accent);
 }
