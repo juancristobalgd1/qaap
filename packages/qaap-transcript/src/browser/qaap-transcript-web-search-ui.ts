@@ -4,6 +4,12 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import {
+    isAbsoluteHttpHref,
+    isPlainPrimaryClick,
+    openTranscriptLinkExternally,
+    openTranscriptLinkInIntegratedBrowser,
+} from './qaap-transcript-link-opener';
 import type { TranscriptWebSearchPayload, TranscriptWebSearchSite } from '../common/qaap-transcript-web-search-core';
 
 export const TRANSCRIPT_WEB_SEARCH_CARD_CLASS = 'theia-mobile-agent-web-search';
@@ -57,7 +63,7 @@ function bindSiteLink(li: HTMLElement): void {
     li.dataset.linkBound = '1';
     li.tabIndex = 0;
     li.setAttribute('role', 'link');
-    li.addEventListener('click', () => openSite(href));
+    li.addEventListener('click', event => openSite(href, event));
     li.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
@@ -280,8 +286,13 @@ function createGlobeIcon(): SVGElement {
     return svg;
 }
 
-function openSite(href: string): void {
-    window.open(href, '_blank', 'noopener,noreferrer');
+/** A plain click opens the integrated browser; modifier clicks (and non-http hrefs) open a new tab as before. */
+function openSite(href: string, event?: MouseEvent): void {
+    if (isAbsoluteHttpHref(href) && (!event || isPlainPrimaryClick(event))) {
+        void openTranscriptLinkInIntegratedBrowser(href, openTranscriptLinkExternally);
+        return;
+    }
+    openTranscriptLinkExternally(href);
 }
 
 function createSiteRow(site: TranscriptWebSearchSite, state: string, index: number): HTMLElement {

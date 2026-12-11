@@ -46,6 +46,7 @@ import { enhanceTranscriptMarkdownRichContent } from './qaap-transcript-rich-con
 import { patchTranscriptStreamingTailHtml } from './qaap-transcript-streaming-tail-patch';
 import { enhanceTranscriptCaptureDirectives } from './qaap-transcript-capture-pending-ui';
 import { textContainsQaapCaptureDirective } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
+import { isAbsoluteHttpHref, isPlainPrimaryClick, openTranscriptLinkInIntegratedBrowser } from './qaap-transcript-link-opener';
 
 /** Monospace plain-text preview while worker markdown is in flight (short streams stay here). */
 export const TRANSCRIPT_STREAMING_PLAIN_TEXT_CLASS = 'theia-mod-streaming-plain-text';
@@ -743,6 +744,12 @@ export class MobileProjectsTranscriptMessagesContentUi {
                         ),
                         { kind: 'warning' },
                     );
+                    return;
+                }
+                // A plain click on an http(s) link opens the integrated browser; modifier clicks and
+                // non-http links keep opening a new tab / the system handler as before.
+                if (isAbsoluteHttpHref(href) && isPlainPrimaryClick(event)) {
+                    void openTranscriptLinkInIntegratedBrowser(href, url => { window.open(url, '_blank', 'noopener'); });
                     return;
                 }
                 window.open(href, '_blank', 'noopener');
