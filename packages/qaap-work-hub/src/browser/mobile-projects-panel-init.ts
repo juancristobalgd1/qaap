@@ -6,6 +6,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { installTranscriptLinkContextMenu } from '@theia/qaap-transcript/lib/browser/qaap-transcript-link-context-menu';
+import { registerTranscriptIntegratedBrowserOpener } from '@theia/qaap-transcript/lib/browser/qaap-transcript-link-opener';
 import type { MobileProjectsPanelOptions } from './mobile-projects-panel-types';
 import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { peekPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile-projects-open';
@@ -208,8 +209,8 @@ function resolveOpenTranscriptTarget(): OpenTranscriptTarget | undefined {
 }
 
 /**
- * Right-click / long-press on a chat link: Open in integrated browser (the transcript's Browser tab),
- * Open in system browser, Copy Link. Installed once, delegated on the document.
+ * Chat links: a left click opens the integrated browser (the transcript's Browser tab); right-click /
+ * long-press offers Open in External Browser and Copy Link. Installed once, delegated on the document.
  */
 function wireTranscriptLinkContextMenu(self: MobileProjectsPanelContext): void {
     transcriptLinkMenuPanels.add(self);
@@ -217,19 +218,15 @@ function wireTranscriptLinkContextMenu(self: MobileProjectsPanelContext): void {
         return;
     }
     transcriptLinkMenuInstalled = true;
+    // Plain left clicks on any transcript http(s) link open the transcript's Browser surface.
+    registerTranscriptIntegratedBrowserOpener(async url => {
+        const target = resolveOpenTranscriptTarget();
+        if (!target) {
+            return false;
+        }
+        return target.panel.transcriptSurfacesUi.openUrlInTranscriptBrowser(target.project, target.summary, url);
+    });
     installTranscriptLinkContextMenu(document, {
-        openInIntegratedBrowser: url => {
-            const target = resolveOpenTranscriptTarget();
-            if (!target) {
-                openInSystemBrowser(url);
-                return;
-            }
-            void target.panel.transcriptSurfacesUi.openUrlInTranscriptBrowser(target.project, target.summary, url).then(opened => {
-                if (!opened) {
-                    openInSystemBrowser(url);
-                }
-            }, () => openInSystemBrowser(url));
-        },
         openInSystemBrowser,
         notifyCopied: () => MobileSnackbar.show(nls.localize('qaap/transcript/linkMenu/copied', 'Link copied'), { kind: 'success' }),
     });

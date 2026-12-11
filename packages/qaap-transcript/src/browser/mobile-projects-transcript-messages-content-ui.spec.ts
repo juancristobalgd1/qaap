@@ -32,6 +32,7 @@ import {
 import { QaapTranscriptMarkdownWorkerClient } from './qaap-transcript-markdown-worker-client';
 import { registerDeferredTranscriptMarkdown } from './qaap-transcript-row-defer';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { registerTranscriptIntegratedBrowserOpener } from './qaap-transcript-link-opener';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
@@ -292,6 +293,36 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
             expect(snackbarKind === undefined || snackbarKind === 'default').to.equal(true);
         } finally {
             snackbar.show = originalShow;
+        }
+    });
+
+    it('markdown links open the integrated browser on a plain click and a new tab on a modifier click', async () => {
+        const ui = new MobileProjectsTranscriptMessagesContentUi({} as never);
+        const dom = parseHTML('<html><body><div id="md"><p><a href="https://example.com/docs">docs</a></p></div></body></html>');
+        const host = dom.document.getElementById('md') as unknown as HTMLElement;
+        (ui as unknown as { attachTranscriptMarkdownLinkHandler(host: HTMLElement): void }).attachTranscriptMarkdownLinkHandler(host);
+        const integrated: string[] = [];
+        const tabs: string[] = [];
+        const registration = registerTranscriptIntegratedBrowserOpener(async url => { integrated.push(url); return true; });
+        const originalOpen = window.open;
+        window.open = ((url?: string | URL) => { tabs.push(String(url)); return undefined; }) as unknown as typeof window.open;
+        try {
+            const link = host.querySelector('a') as unknown as HTMLElement;
+            const makeClick = (extra: object): Event => Object.assign(new dom.Event('click', { bubbles: true, cancelable: true }), { button: 0 }, extra) as unknown as Event;
+            const plain = makeClick({});
+            link.dispatchEvent(plain);
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(plain.defaultPrevented).to.equal(true);
+            expect(integrated).to.deep.equal(['https://example.com/docs']);
+            expect(tabs).to.deep.equal([]);
+
+            link.dispatchEvent(makeClick({ metaKey: true }));
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(integrated).to.deep.equal(['https://example.com/docs']);
+            expect(tabs).to.deep.equal(['https://example.com/docs']);
+        } finally {
+            window.open = originalOpen;
+            registration.dispose();
         }
     });
 

@@ -5,6 +5,12 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import {
+    isAbsoluteHttpHref,
+    isPlainPrimaryClick,
+    openTranscriptLinkExternally,
+    openTranscriptLinkInIntegratedBrowser,
+} from './qaap-transcript-link-opener';
 
 /** Where the link menu applies: links inside the chat transcript only. */
 export const TRANSCRIPT_LINK_SCOPE_SELECTOR = '.theia-mobile-agent-transcript';
@@ -14,8 +20,6 @@ const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 const MENU_CLASS = 'qaap-transcript-link-menu';
 
 export interface TranscriptLinkContextMenuOptions {
-    /** Opens the URL in Qaap's own browser pane; the item is hidden when absent. */
-    readonly openInIntegratedBrowser?: (url: string) => void;
     /** Opens the URL in a new tab of the system browser (default: `window.open`). */
     readonly openInSystemBrowser?: (url: string) => void;
     /** Copies the URL (default: the async clipboard API with an execCommand fallback). */
@@ -55,7 +59,7 @@ async function defaultCopyText(text: string): Promise<void> {
 
 /**
  * Right-click (desktop) or long-press (touch) on a transcript link opens a small menu:
- * "Open in integrated browser", "Open in system browser", "Copy Link". Delegated on `root`, so
+ * "Open in External Browser", "Copy Link". A plain left click opens the integrated browser. Delegated on `root`, so
  * links rendered later (streaming, patches) are covered without per-link wiring.
  */
 export function installTranscriptLinkContextMenu(root: Document | HTMLElement, options: TranscriptLinkContextMenuOptions): Disposable {
@@ -63,6 +67,7 @@ export function installTranscriptLinkContextMenu(root: Document | HTMLElement, o
     let pressTimer: number | undefined;
     let pressStart: { x: number; y: number } | undefined;
     let suppressNextClick = false;
+    const openExternally = options.openInSystemBrowser ?? openTranscriptLinkExternally;
 
     const closeMenu = (): void => {
         menu?.remove();
@@ -104,13 +109,7 @@ export function installTranscriptLinkContextMenu(root: Document | HTMLElement, o
             });
             element.append(item);
         };
-        if (options.openInIntegratedBrowser) {
-            const open = options.openInIntegratedBrowser;
-            addItem(nls.localize('qaap/transcript/linkMenu/openIntegrated', 'Open in integrated browser'), () => open(url));
-        }
-        addItem(nls.localize('qaap/transcript/linkMenu/openSystem', 'Open in system browser'), () => {
-            (options.openInSystemBrowser ?? (target => window.open(target, '_blank', 'noopener,noreferrer')))(url);
-        });
+        addItem(nls.localize('qaap/transcript/openLinkExternally', 'Open in External Browser'), () => openExternally(url));
         addItem(nls.localize('qaap/transcript/linkMenu/copy', 'Copy Link'), () => {
             void (options.copyText ?? defaultCopyText)(url).then(() => options.notifyCopied?.());
         });
@@ -189,6 +188,30 @@ export function installTranscriptLinkContextMenu(root: Document | HTMLElement, o
         }
     };
 
+    /**
+     * Bubble phase, after every link's own handler: a plain left click on an absolute http(s) link that
+     * nothing else claimed (handlers that open links themselves call `preventDefault`/`stopPropagation`)
+     * opens in the integrated browser. Modifier clicks, `#anchors`, relative and non-http links, and
+     * downloads keep their native behaviour.
+     */
+    const onLinkClick = (event: Event): void => {
+        const mouse = event as MouseEvent;
+        if (mouse.defaultPrevented || !isPlainPrimaryClick(mouse)) {
+            return;
+        }
+        const anchor = mouse.target instanceof Element ? mouse.target.closest<HTMLAnchorElement>('a[href]') : null;
+        if (!anchor || anchor.hasAttribute('download') || !isAbsoluteHttpHref(anchor.getAttribute('href'))) {
+            return;
+        }
+        const url = resolveTranscriptLinkUrl(anchor);
+        if (!url) {
+            return;
+        }
+        mouse.preventDefault();
+        void openTranscriptLinkInIntegratedBrowser(url, openExternally);
+    };
+
+    root.addEventListener('click', onLinkClick);
     root.addEventListener('contextmenu', onContextMenu);
     root.addEventListener('pointerdown', onPointerDown);
     root.addEventListener('pointermove', onPointerMove);
@@ -198,6 +221,7 @@ export function installTranscriptLinkContextMenu(root: Document | HTMLElement, o
     return Disposable.create(() => {
         cancelPress();
         closeMenu();
+        root.removeEventListener('click', onLinkClick);
         root.removeEventListener('contextmenu', onContextMenu);
         root.removeEventListener('pointerdown', onPointerDown);
         root.removeEventListener('pointermove', onPointerMove);

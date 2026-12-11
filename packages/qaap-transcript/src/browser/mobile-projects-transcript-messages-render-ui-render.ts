@@ -3,6 +3,7 @@ import type { MobileProjectsTranscriptMessagesRenderUi } from './mobile-projects
 // Extracted from mobile-projects-transcript-messages-render-ui.ts
 
 import { nls } from '@theia/core/lib/common/nls';
+import { createTranscriptUserPluginChips } from './qaap-transcript-plugin-chips';
 import type { QaapQueuedPendingUserMessage } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import { createMobileVisualRepairProposalElement } from './mobile-visual-repair-proposal';
 import { isVisualRepairInstructionMessage, resolveVisualRepairProposalMessage } from '../common/qaap-visual-repair-proposal';
@@ -394,8 +395,11 @@ function createTranscriptQueuedMessageRow(
     // Same view as a sent user row: attachment preambles (preview feedback, files) become a
     // collapsed chip instead of their raw outbound payload (selectors, URLs, positions).
     const view = resolveTranscriptUserMessageView({ role: 'user', content: pending.content });
-    if (view.contextChips.length) {
-        bubble.append(ctx.userUi.createTranscriptUserContextChips(view.contextChips, { collapsed: true }));
+    const pluginChips = createTranscriptUserPluginChips(pending.pluginIds);
+    if (view.contextChips.length || pluginChips.length) {
+        const chipList = ctx.userUi.createTranscriptUserContextChips(view.contextChips, { collapsed: true });
+        chipList.append(...pluginChips);
+        bubble.append(chipList);
     }
     if (view.displayText.trim()) {
         const contentEl = document.createElement('div');

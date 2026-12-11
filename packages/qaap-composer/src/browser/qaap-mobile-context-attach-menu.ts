@@ -41,7 +41,11 @@ import { resolveComposerProjectFileAttachment } from '../common/qaap-mobile-comp
 import { QAAP_EDITOR_CONTEXT_VARIABLE_NAME } from '../common/qaap-composer-editor-context-bridge-core';
 import { wireStickyComposerPopoverPosition } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import { getComposerImprovePromptAction } from './qaap-composer-improve-prompt-action';
-import { getQaapPluginsMarketplaceEntry, isQaapPluginsMarketplaceEnabled } from '../common/qaap-plugins-marketplace-entry';
+import {
+    getQaapPluginsMarketplaceEntry,
+    isQaapPluginsMarketplaceEnabled,
+    type QaapComposerPlugin,
+} from '../common/qaap-plugins-marketplace-entry';
 
 const QUERY_CONTEXT = { type: 'context-variable-picker' };
 
@@ -79,6 +83,7 @@ type MobileContextAttachMenuSelection =
     | { kind: 'device-images' }
     | { kind: 'project-file'; path?: string }
     | { kind: 'skill'; skillName: string }
+    | { kind: 'plugin'; plugin: QaapComposerPlugin; attach: boolean }
     | { kind: 'variable'; variable: AIContextVariable };
 
 let activeMenu: HTMLElement | undefined;
@@ -108,6 +113,12 @@ function createAttachMenuItem(options: {
     submenu?: boolean;
     compact?: boolean;
     disabled?: boolean;
+    /** Marks a checkable row (a plugin attached to the message); undefined leaves a plain menu item. */
+    selected?: boolean;
+    /** Replaces the codicon with a ready element (a plugin's own icon). */
+    iconElement?: HTMLElement;
+    /** Shows a spinner in the trailing slot and ignores clicks while an action runs. */
+    pending?: boolean;
     onSelect: () => void;
 }): HTMLButtonElement {
     const item = document.createElement('button');
@@ -123,8 +134,10 @@ function createAttachMenuItem(options: {
         item.classList.add('theia-mod-disabled');
     }
 
-    const icon = document.createElement('span');
-    icon.className = options.iconClasses;
+    const icon = options.iconElement ?? document.createElement('span');
+    if (!options.iconElement) {
+        icon.className = options.iconClasses;
+    }
     icon.setAttribute('aria-hidden', 'true');
 
     const body = document.createElement('span');
@@ -150,9 +163,30 @@ function createAttachMenuItem(options: {
         item.append(chevron);
         item.classList.add('theia-mod-has-submenu');
     }
+    if (options.selected !== undefined) {
+        item.setAttribute('role', 'menuitemcheckbox');
+        item.setAttribute('aria-checked', String(options.selected));
+        if (options.selected) {
+            item.classList.add('theia-mod-selected');
+            const check = document.createElement('span');
+            check.className = 'codicon codicon-check theia-mobile-projects-sticky-composer-attach-menu-item-chevron';
+            check.setAttribute('aria-hidden', 'true');
+            item.append(check);
+        }
+    }
+    if (options.pending) {
+        item.setAttribute('aria-busy', 'true');
+        item.classList.add('theia-mod-pending');
+        const spinner = document.createElement('span');
+        spinner.className = 'codicon codicon-loading codicon-modifier-spin theia-mobile-projects-sticky-composer-attach-menu-item-chevron';
+        spinner.setAttribute('aria-hidden', 'true');
+        item.append(spinner);
+    }
     item.addEventListener('click', ev => {
         ev.stopPropagation();
-        options.onSelect();
+        if (!options.pending) {
+            options.onSelect();
+        }
     });
     return item;
 }
@@ -175,6 +209,21 @@ function filterAttachMenuSkills(
     return skills.filter(skill =>
         skill.name.toLowerCase().includes(needle)
         || skill.description.toLowerCase().includes(needle),
+    );
+}
+
+/** Plugins whose name or description contains `query`, case-insensitive. */
+export function filterAttachMenuPlugins(
+    plugins: readonly QaapComposerPlugin[],
+    query: string,
+): QaapComposerPlugin[] {
+    const needle = query.trim().toLowerCase();
+    if (!needle) {
+        return [...plugins];
+    }
+    return plugins.filter(plugin =>
+        plugin.name.toLowerCase().includes(needle)
+        || (plugin.description ?? '').toLowerCase().includes(needle),
     );
 }
 
@@ -224,6 +273,7 @@ function showContextAttachMenu(
     mcpOptions?: MobileMcpAttachOptions,
     includeProjectFile = false,
     searchProjectFiles?: (query: string) => Promise<readonly ComposerProjectFileMatch[]>,
+    attachedPluginIds?: () => ReadonlySet<string>,
 ): Promise<MobileContextAttachMenuSelection | undefined> {
     const improve = getComposerImprovePromptAction(anchor);
     if (!includeDeviceAttach && !variables.length && !includeSkillsPicker && !mcpOptions && !includeProjectFile && !improve) {
@@ -245,14 +295,21 @@ function showContextAttachMenu(
         menuBody.className = 'theia-mobile-projects-sticky-composer-attach-menu-body';
         menu.append(menuBody);
 
+        // Set once this very menu is gone (any path): late async callbacks of this menu must then do nothing.
+        let disposed = false;
         const finish = (selection: MobileContextAttachMenuSelection | undefined): void => {
-            dismissMobileContextAttachMenu();
+            if (disposed) {
+                return;
+            }
+            // Only this menu: the global "current menu" may be a newer one.
             resolve(selection);
+            dismiss();
         };
 
         let showingSkills = false;
         let showingMcp = false;
         let showingFiles = false;
+        let showingPlugins = false;
         // Edge fades follow whichever element scrolls in the current view (menu, MCP list or skills list).
         let edgeFades: Disposable | undefined;
         const attachEdgeFades = (scroller: HTMLElement): void => {
@@ -279,7 +336,10 @@ function showContextAttachMenu(
             showingSkills = false;
             showingMcp = false;
             showingFiles = false;
-            menu.classList.remove('theia-mod-skills-view', 'theia-mod-mcp-view', 'theia-mod-files-view', 'show-file-icons');
+            showingPlugins = false;
+            menu.classList.remove(
+                'theia-mod-skills-view', 'theia-mod-mcp-view', 'theia-mod-files-view', 'theia-mod-plugins-view', 'show-file-icons',
+            );
             menuBody.replaceChildren();
 
             if (improve) {
@@ -341,13 +401,20 @@ function showContextAttachMenu(
             }
 
             if (isQaapPluginsMarketplaceEnabled()) {
+                const pluginsEntry = getQaapPluginsMarketplaceEntry();
+                const listPlugins = pluginsEntry?.listPlugins?.bind(pluginsEntry);
                 menuBody.append(createAttachMenuItem({
                     iconClasses: 'codicon codicon-extensions',
                     label: nls.localize('qaap/mobileProjects/stickyComposerAttachPlugins', 'Plugins'),
                     hint: nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsHint', 'Browse and manage plugins'),
+                    submenu: !!listPlugins,
                     onSelect: () => {
+                        if (listPlugins) {
+                            renderPluginsView(listPlugins);
+                            return;
+                        }
                         finish(undefined);
-                        getQaapPluginsMarketplaceEntry()?.open('browse');
+                        pluginsEntry?.open('browse');
                     },
                 }));
             }
@@ -463,6 +530,150 @@ function showContextAttachMenu(
             requestAnimationFrame(() => input.focus());
         };
 
+        // Installed plugins, listed like the skills: search, rows that attach to the message, and the way to the marketplace.
+        const renderPluginsView = (listPlugins: () => Promise<readonly QaapComposerPlugin[]>): void => {
+            showingPlugins = true;
+            showingSkills = false;
+            showingMcp = false;
+            showingFiles = false;
+            menu.classList.add('theia-mod-skills-view', 'theia-mod-plugins-view');
+            menuBody.replaceChildren();
+            menuBody.append(createAttachMenuBackButton(
+                nls.localize('qaap/mobileProjects/stickyComposerAttachBack', 'Back'),
+                () => renderMainView(),
+            ));
+
+            const scroll = document.createElement('div');
+            scroll.className = 'theia-mobile-skills-attach-scroll';
+            menuBody.append(scroll);
+            attachEdgeFades(scroll);
+
+            const pluginsEntry = getQaapPluginsMarketplaceEntry();
+            // Plugins whose install/enable is running; their row shows a spinner and ignores clicks.
+            const pending = new Set<string>();
+            let plugins: readonly QaapComposerPlugin[] | undefined;
+            let failed = false;
+            let filterQuery = '';
+            const attached = attachedPluginIds?.() ?? new Set<string>();
+            const showMessage = (text: string): void => {
+                const empty = document.createElement('div');
+                empty.className = 'theia-mobile-projects-sticky-composer-attach-menu-empty';
+                empty.textContent = text;
+                scroll.replaceChildren(empty);
+            };
+            const renderPluginRows = (): void => {
+                if (failed) {
+                    showMessage(nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsError', 'Could not load your plugins.'));
+                    return;
+                }
+                if (!plugins) {
+                    showMessage(nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsLoading', 'Loading plugins…'));
+                    return;
+                }
+                const filtered = filterAttachMenuPlugins(plugins, filterQuery);
+                if (filtered.length === 0) {
+                    showMessage(plugins.length === 0
+                        ? nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsEmpty', 'No plugins available.')
+                        : nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsNoMatch', 'No plugins match your search.'));
+                    return;
+                }
+                scroll.replaceChildren(...filtered.map(plugin => createPluginRow(plugin)));
+            };
+
+            const selectPlugin = (plugin: QaapComposerPlugin): void => {
+                if (plugin.installed && plugin.enabled) {
+                    finish({ kind: 'plugin', plugin, attach: !attached.has(plugin.id) });
+                    return;
+                }
+                if (!pluginsEntry?.tryPlugin) {
+                    finish(undefined);
+                    pluginsEntry?.open('browse');
+                    return;
+                }
+                // The marketplace's "Try plugin" step (install and/or enable), then the plugin joins the message.
+                pending.add(plugin.id);
+                renderPluginRows();
+                pluginsEntry.tryPlugin(plugin.id).then(() => {
+                    pending.delete(plugin.id);
+                    if (!disposed) {
+                        finish({ kind: 'plugin', plugin: { ...plugin, installed: true, enabled: true }, attach: true });
+                    }
+                }, (error: unknown) => {
+                    pending.delete(plugin.id);
+                    // The snackbar is global (as the marketplace's message), so the user still hears about a failed
+                    // install after the menu is gone; the menu's own DOM is only touched while it is alive.
+                    MobileSnackbar.show(
+                        error instanceof Error && error.message
+                            ? error.message
+                            : nls.localize('qaap/plugins/tryFailed', 'The plugin could not be added to the composer.'),
+                        { kind: 'warning', duration: 3200 },
+                    );
+                    if (!disposed && showingPlugins) {
+                        renderPluginRows();
+                    }
+                });
+            };
+
+            const createPluginRow = (plugin: QaapComposerPlugin): HTMLButtonElement => {
+                const ready = plugin.installed && plugin.enabled;
+                const description = plugin.description?.trim();
+                const prefix = ready ? undefined : plugin.installed
+                    ? nls.localize('qaap/mobileProjects/stickyComposerAttachPluginTurnOn', 'Turn on')
+                    : nls.localize('qaap/mobileProjects/stickyComposerAttachPluginInstall', 'Install');
+                return createAttachMenuItem({
+                    iconClasses: 'codicon codicon-extensions',
+                    iconElement: pluginsEntry?.createPluginIcon?.(
+                        plugin.iconUrl,
+                        'theia-mobile-projects-sticky-composer-attach-menu-plugin-icon',
+                    ),
+                    label: plugin.name,
+                    hint: prefix && description ? `${prefix} · ${description}` : prefix ?? description,
+                    compact: true,
+                    selected: ready ? attached.has(plugin.id) : undefined,
+                    pending: pending.has(plugin.id),
+                    onSelect: () => selectPlugin(plugin),
+                });
+            };
+
+            const search = createAttachMenuSearchInput({
+                className: 'theia-mobile-skills-attach-search',
+                placeholder: nls.localize('qaap/mobileProjects/pluginsAttachSearch', 'Search plugins…'),
+                onInput: value => {
+                    filterQuery = value;
+                    renderPluginRows();
+                },
+            });
+            menuBody.insertBefore(search, scroll);
+
+            const footer = document.createElement('div');
+            footer.className = 'theia-mobile-mcp-attach-footer';
+            const manage = document.createElement('button');
+            manage.type = 'button';
+            manage.className = 'theia-mobile-mcp-attach-settings';
+            manage.textContent = nls.localize('qaap/mobileProjects/stickyComposerAttachPluginsHint', 'Browse and manage plugins');
+            manage.addEventListener('click', ev => {
+                ev.stopPropagation();
+                finish(undefined);
+                getQaapPluginsMarketplaceEntry()?.open('browse');
+            });
+            footer.append(manage);
+            menuBody.append(footer);
+
+            renderPluginRows();
+            listPlugins().then(loaded => {
+                plugins = loaded;
+            }, () => {
+                failed = true;
+            }).then(() => {
+                if (showingPlugins) {
+                    renderPluginRows();
+                }
+            });
+            requestAnimationFrame(() => {
+                search.focus();
+            });
+        };
+
         const renderSkillsView = (): void => {
             showingSkills = true;
             showingMcp = false;
@@ -544,7 +755,7 @@ function showContextAttachMenu(
                     renderMainView();
                     return;
                 }
-                if (showingSkills || showingFiles) {
+                if (showingSkills || showingFiles || showingPlugins) {
                     renderMainView();
                     return;
                 }
@@ -555,6 +766,9 @@ function showContextAttachMenu(
         let stopPositioning = (): void => undefined;
 
         const dismiss = (): void => {
+            disposed = true;
+            // A menu closed from outside (replaced, anchor toggled) settles its pick with nothing; a no-op if settled.
+            resolve(undefined);
             edgeFades?.dispose();
             edgeFades = undefined;
             document.removeEventListener('pointerdown', onPointerDown, true);
@@ -731,12 +945,20 @@ export async function pickMobileContextVariable(
         menuMcpOptions,
         includeProjectFile,
         searchProjectFiles ? query => searchProjectFiles(query, projectFolder) : undefined,
+        handlers?.attachedPluginIds,
     );
     if (!selected) {
         return [];
     }
     if (selected.kind === 'skill') {
         handlers?.insertComposerSkill?.(selected.skillName);
+        return [];
+    }
+    if (selected.kind === 'plugin') {
+        handlers?.setComposerPlugin?.(
+            { id: selected.plugin.id, name: selected.plugin.name, iconUrl: selected.plugin.iconUrl },
+            selected.attach,
+        );
         return [];
     }
     if (selected.kind === 'device-upload') {

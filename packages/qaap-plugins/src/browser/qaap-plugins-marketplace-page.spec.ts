@@ -16,6 +16,7 @@ import type {
     QaapPluginCatalogEntryDTO,
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
+import { QaapPluginsClient } from './qaap-plugins-client';
 import { QaapPluginsMarketplacePage } from './qaap-plugins-marketplace-page';
 import { addQaapPluginsPageHost } from './qaap-plugins-page-host';
 
@@ -98,6 +99,8 @@ describe('QaapPluginsMarketplacePage', () => {
                 return installed[0];
             }),
             setInstalledEnabled: sinon.stub().resolves(undefined),
+            // The real flow, over this stub's install/listInstalled/setInstalledEnabled.
+            installAndEnable: QaapPluginsClient.prototype.installAndEnable as never,
             update: sinon.stub().resolves(undefined),
             uninstall: sinon.stub().resolves(undefined),
             removeMarketplace: sinon.stub().resolves(undefined),

@@ -95,6 +95,7 @@ export interface MobileProjectsBackgroundTaskHost {
         outbound: string,
         agentId?: string,
         imagePreviews?: readonly QaapTranscriptUserImagePreview[],
+        pluginIds?: readonly string[],
     ): void;
     /** Roll back the pre-create idle optimistic paint when the create is rejected (e.g. 400 needs-project). */
     rollbackTranscriptOptimisticSubmit?(): void;
@@ -436,7 +437,7 @@ export class MobileProjectsBackgroundTaskUi {
             }
             if (!options.runInCloud) {
                 // A task moved to the cloud ran no local turn: no optimistic "Starting the agent…" row or stall watchdog.
-                this.host.seedTranscriptOptimisticSubmit(summary, outbound, options.selectedAgentId, options.imagePreviews);
+                this.host.seedTranscriptOptimisticSubmit(summary, outbound, options.selectedAgentId, options.imagePreviews, options.pluginIds);
             }
             const wantsDevPreview = !options.runInCloud && messageRequestsDevPreview(draft);
             if (wantsDevPreview || (options.openConversation ?? true)) {

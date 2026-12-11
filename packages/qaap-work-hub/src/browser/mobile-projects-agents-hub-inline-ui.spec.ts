@@ -10,6 +10,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import { MobileProjectsTranscriptMessagesUserUi } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-user-ui';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { ExecutionSurfaceTabId } from '@theia/qaap-shared-core/lib/common/qaap-execution-surface-tabs';
@@ -204,6 +205,37 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
         expect(conv.approvalPolicyId).to.equal('request-approval');
         expect(conv.autoApprove).to.equal(false);
         expect(conv.interactionModeId).to.equal('build');
+    });
+
+    it('optimistic submit message carries the attached plugin ids, and none when there are none', () => {
+        const ui = new MobileProjectsAgentsHubInlineUi(createHost());
+        const withPlugins = ui.buildOptimisticSubmitConversation(openSummary(), 'hi', 'task', undefined, undefined, ['figma@official']);
+        const without = ui.buildOptimisticSubmitConversation(openSummary(), 'hi', 'task');
+        expect(withPlugins.messages.find(message => message.role === 'user')?.pluginIds).to.deep.equal(['figma@official']);
+        expect(without.messages.find(message => message.role === 'user')).to.not.have.property('pluginIds');
+    });
+
+    it('first send from the empty chat paints the attached plugin chip with the optimistic bubble', () => {
+        let painted: QaapAgentConversationDTO | undefined;
+        const ui = new MobileProjectsAgentsHubInlineUi(createHost({
+            transcriptMessagesUi: { renderTranscriptMessages: (_host: HTMLElement, conv: QaapAgentConversationDTO) => { painted = conv; } },
+            transcriptLiveUi: { seedTranscriptSemanticProgressClock: () => undefined },
+        } as Partial<MobileProjectsAgentsHubInlineHost>));
+        ui.renderAgentsHubIdleSubmitOptimistic(
+            document.createElement('div'), openSummary(), 'que puede hacer este plugin', 'opencode', undefined, undefined, ['pdf@qaaq-office']);
+
+        const message = painted!.messages.find(item => item.role === 'user')!;
+        expect(message.pluginIds).to.deep.equal(['pdf@qaaq-office']);
+        // The same message through the bubble renderer the transcript uses: a plugin chip above the bubble.
+        const userUi = new MobileProjectsTranscriptMessagesUserUi(
+            { transcriptComposerSummary: undefined } as never,
+            {} as never,
+            { renderTranscriptRichContent: (el: HTMLElement, text: string) => { el.textContent = text; } } as never,
+            () => undefined,
+        );
+        const wrap = userUi.createTranscriptUserMessageRow(message, painted!, { readOnly: true });
+        expect(wrap.querySelector('.theia-mobile-agent-transcript-user-context-chips [data-kind="plugin"]')?.textContent).to.equal('Pdf');
+        expect(wrap.querySelector('.theia-mobile-agent-transcript-msg.theia-mod-user [data-kind="plugin"]')).to.equal(null);
     });
 
     it('skips full hub list rebuild when transcript overlay is open on any hub view', () => {

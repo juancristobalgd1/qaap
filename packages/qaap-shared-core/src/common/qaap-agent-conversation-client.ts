@@ -237,6 +237,8 @@ export type QaapAgentModelFallbackReason = 'model-unavailable' | 'turn-failed';
 
 export interface QaapAgentMessageDTO {
     readonly id: string;
+    /** Plugins (`name@marketplace`) the user attached to this message; the server keeps the sanitised list on the stored row. */
+    readonly pluginIds?: readonly string[];
     readonly role: 'user' | 'agent';
     readonly content: string;
     /** Backend-generated visual repair turn: the agent evidence message it re-runs. Never shown as a user bubble. */

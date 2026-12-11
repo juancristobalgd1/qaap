@@ -104,6 +104,9 @@ jobs:
       # Fails if the Caddy refresh stops being hash-gated, or runs after the drain/switch instead of before.
       - name: Caddy refresh regression
         run: bash scripts/qaap-vps-caddy-refresh.test.sh
+      # Fails if the Caddy switch sampler stops resolving QAAP_PUBLIC_HOST from the compose .env.
+      - name: VPS switch metrics regression
+        run: bash scripts/qaap-vps-switch-metrics.test.sh
       # The shipped Caddy config must validate, and the theia proxy must keep holding requests during restarts.
       - name: Caddy config validates and holds requests
         run: |

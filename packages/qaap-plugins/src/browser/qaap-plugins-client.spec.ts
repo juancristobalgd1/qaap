@@ -52,6 +52,31 @@ describe('QaapPluginsClient', () => {
         expect(calls[1].init.body).to.be.undefined;
     });
 
+    it('installAndEnable installs a missing plugin, falls back to the installed one, and enables only when off', async () => {
+        const client = new QaapPluginsClient();
+        const plugin = { id: 'a@m', name: 'a', enabled: false };
+        answer = () => new Response(JSON.stringify(plugin), { status: 200 });
+        await client.installAndEnable('a@m');
+        expect(calls.map(call => `${call.init.method} ${call.url}`)).to.deep.equal([
+            'POST /qaap/api/plugins/install',
+            'PUT /qaap/api/plugins/installed/a%40m',
+        ]);
+
+        calls.length = 0;
+        await client.installAndEnable('a@m', { ...plugin, enabled: true } as never);
+        expect(calls).to.have.length(0);
+
+        // Install refused because it is installed already: the installed plugin is used.
+        answer = () => calls.length === 1
+            ? new Response(JSON.stringify({ error: 'already-installed', message: 'x' }), { status: 409 })
+            : new Response(JSON.stringify({ plugins: [{ ...plugin, enabled: true }] }), { status: 200 });
+        await client.installAndEnable('a@m');
+        expect(calls.map(call => `${call.init.method} ${call.url}`)).to.deep.equal([
+            'POST /qaap/api/plugins/install',
+            'GET /qaap/api/plugins/installed',
+        ]);
+    });
+
     it('adds the tab filter only when a tab is given', async () => {
         const client = new QaapPluginsClient();
         answer = () => new Response(JSON.stringify({ entries: [] }), { status: 200 });

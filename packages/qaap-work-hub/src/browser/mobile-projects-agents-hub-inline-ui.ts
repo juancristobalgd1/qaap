@@ -495,6 +495,7 @@ export class MobileProjectsAgentsHubInlineUi {
         agentId?: string,
         imagePreviews?: readonly QaapTranscriptUserImagePreview[],
         contentOverride?: string,
+        pluginIds?: readonly string[],
     ): QaapAgentConversationDTO {
         const trimmed = outbound.trim();
         const cachedConv = this.host.transcriptLastConv?.id === summary.id
@@ -517,6 +518,7 @@ export class MobileProjectsAgentsHubInlineUi {
             content: contentOverride?.trim() || trimmed,
             createdAt: Date.now(),
             ...(imagePreviews?.length ? { optimisticImagePreviews: imagePreviews } : {}),
+            ...(pluginIds?.length ? { pluginIds } : {}),
         };
         return {
             id: summary.id,
@@ -550,9 +552,10 @@ export class MobileProjectsAgentsHubInlineUi {
         outbound: string,
         agentId?: string,
         imagePreviews?: readonly QaapTranscriptUserImagePreview[],
+        pluginIds?: readonly string[],
     ): void {
         this.seedTranscriptOptimisticConversation(
-            this.buildOptimisticSubmitConversation(summary, outbound, agentId, imagePreviews),
+            this.buildOptimisticSubmitConversation(summary, outbound, agentId, imagePreviews, undefined, pluginIds),
         );
     }
 
@@ -585,12 +588,13 @@ export class MobileProjectsAgentsHubInlineUi {
         agentId: string,
         imagePreviews?: readonly QaapTranscriptUserImagePreview[],
         contentOverride?: string,
+        pluginIds?: readonly string[],
     ): void {
         const outbound = draft.trim();
         if (!outbound && !imagePreviews?.length) {
             return;
         }
-        const conv = this.buildOptimisticSubmitConversation(summary, outbound, agentId, imagePreviews, contentOverride);
+        const conv = this.buildOptimisticSubmitConversation(summary, outbound, agentId, imagePreviews, contentOverride, pluginIds);
         this.host.transcriptMessagesUi.renderTranscriptMessages(chatHost, conv);
         this.seedTranscriptOptimisticConversation(conv);
     }

@@ -4293,6 +4293,15 @@ body>.theia-mobile-transcript-files-menu {
   opacity: 0.85;
 }
 
+/* A plugin chip shows the plugin's own image icon; the generic glyph fallback keeps the codicon size above. */
+img.theia-mobile-agent-transcript-user-context-chip-icon.theia-mod-plugin {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  object-fit: contain;
+  opacity: 1;
+}
+
 .theia-mobile-agent-transcript-user-context-chip-title {
   min-width: 0;
   overflow: hidden;

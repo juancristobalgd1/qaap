@@ -112,6 +112,18 @@ describe('qaap-transcript-incremental-update', () => {
         );
     });
 
+    it('repaints a user row when attached plugin ids arrive on the persisted message', () => {
+        const before = conv({
+            messages: [{ id: 'u1', role: 'user', content: 'Use this plugin', createdAt: 1 }],
+        });
+        const after = conv({
+            messages: [{ id: 'u1', role: 'user', content: 'Use this plugin', createdAt: 1, pluginIds: ['pdf@qaaq-office'] }],
+        });
+
+        expect(fingerprintTranscriptMessage(before.messages[0])).to.not.equal(fingerprintTranscriptMessage(after.messages[0]));
+        expect(buildConversationTranscriptFingerprint(before)).to.not.equal(buildConversationTranscriptFingerprint(after));
+    });
+
     it('buildConversationTranscriptFingerprint reacts to a fallback-model re-attribution', () => {
         const sealed = conv({
             messages: [{

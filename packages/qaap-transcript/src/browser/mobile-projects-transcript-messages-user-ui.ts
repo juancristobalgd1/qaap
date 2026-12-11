@@ -10,6 +10,7 @@ import { resolveTranscriptUserMessageView, type TranscriptUserContextChip } from
 import { splitPreviewFeedbackSource, type PreviewFeedbackAnnotationDetail } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-transcript';
 import { isComposerGitActionOnlyMessage } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { isSvgImagePreviewFileName, type QaapTranscriptUserImagePreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview';
+import { createTranscriptUserPluginChips } from './qaap-transcript-plugin-chips';
 import { resolveTranscriptImagePreviewSrc } from './qaap-transcript-user-attachment-preview-ui';
 import { promptTranscriptRewindPreview } from './qaap-transcript-rewind-preview-dialog';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -65,8 +66,12 @@ export class MobileProjectsTranscriptMessagesUserUi {
             wrap.append(this.createTranscriptUserImagePreviews(imagePreviews));
             void this.hydrateTranscriptUserImagePreviews(wrap, imagePreviews);
         }
-        if (contextChips.length) {
-            wrap.append(this.createTranscriptUserContextChips(contextChips));
+        const pluginChips = createTranscriptUserPluginChips(msg.pluginIds);
+        if (contextChips.length || pluginChips.length) {
+            // Plugins join the other attachment chips in one list.
+            const chipList = this.createTranscriptUserContextChips(contextChips);
+            chipList.append(...pluginChips);
+            wrap.append(chipList);
         }
         const contentEl = document.createElement('div');
         contentEl.className = 'theia-mobile-agent-transcript-content';
@@ -82,7 +87,7 @@ export class MobileProjectsTranscriptMessagesUserUi {
                 this.toolUi.renderTranscriptRichContent(contentEl, displayContent, { defer, sync: !defer });
             }
             row.append(contentEl);
-        } else if (!imagePreviews.length && !contextChips.length) {
+        } else if (!imagePreviews.length && !contextChips.length && !pluginChips.length) {
             const fallback = resolveTranscriptUserMessageView(msg).displayText;
             if (fallback.trim()) {
                 this.toolUi.renderTranscriptRichContent(contentEl, fallback, { defer, sync: !defer });
