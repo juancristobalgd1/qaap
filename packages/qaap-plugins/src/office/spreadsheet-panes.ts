@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
-import { GRID_COLUMN_HEADER_HEIGHT, GRID_ROW_HEADER_WIDTH } from './spreadsheet-grid';
+import { columnLabel, GRID_COLUMN_HEADER_HEIGHT, GRID_ROW_HEADER_WIDTH } from './spreadsheet-grid';
 
 /**
  * The grid's pinned bands, built from `position: sticky` so the browser keeps them at the scroller edges. Nothing that
@@ -148,6 +148,8 @@ export function syncGridHeaders(
         if (!header) {
             header = pane(className);
             header.dataset.index = String(position.index);
+            // The label is fixed for the index, so it is set once with the cell: A, B, ... for columns and 1, 2, ... for rows.
+            header.textContent = axis === 'row' ? String(position.index) : columnLabel(position.index);
             if (axis === 'row') {
                 header.style.top = `${position.offset}px`;
                 header.style.width = `${GRID_ROW_HEADER_WIDTH}px`;

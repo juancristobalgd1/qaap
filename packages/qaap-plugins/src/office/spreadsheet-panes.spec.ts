@@ -87,6 +87,20 @@ describe('spreadsheet-panes', () => {
         expect(panes.frozenCorner.style.height).to.equal('40px');
     });
 
+    it('labels column headers A, B, ... and row headers 1, 2, ... for the visible window', () => {
+        syncGridHeaders(panes.columnBand, 'column', columnPositions([1, 2, 3]), () => false);
+        syncGridHeaders(panes.columnBand, 'column', columnPositions([2, 3, 26, 27]), () => false);
+        const labels = Array.from(panes.columnBand.querySelectorAll<HTMLElement>('.office-grid-column-header'))
+            .map(header => header.textContent);
+        expect(labels).to.deep.equal(['B', 'C', 'Z', 'AA']);
+
+        const rowPositions: GridHeaderPosition[] = [1, 2, 3].map(index => ({ index, offset: (index - 1) * 20, size: 20 }));
+        syncGridHeaders(panes.rowBand, 'row', rowPositions, () => false);
+        const rowLabels = Array.from(panes.rowBand.querySelectorAll<HTMLElement>('.office-grid-row-header'))
+            .map(header => header.textContent);
+        expect(rowLabels).to.deep.equal(['1', '2', '3']);
+    });
+
     it('drops every header on clear', () => {
         syncGridHeaders(panes.columnBand, 'column', columnPositions([1, 2]), () => false);
         clearGridHeaders(panes);

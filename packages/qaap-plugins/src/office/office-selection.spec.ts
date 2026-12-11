@@ -7,7 +7,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { QAAP_OFFICE_CONTEXT } from '../common/qaap-office-apps';
-import { bindOfficePageSelection, createOfficeSelection } from './office-selection';
+import { bindOfficePageSelection, createOfficeSelection, selectionMenuLeft, SELECTION_MENU_INSET } from './office-selection';
 
 const LABELS: Record<string, string> = {
     addToChat: 'Add to chat',
@@ -205,5 +205,27 @@ describe('office selection menu', () => {
         document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
         expect(menu.hidden).to.equal(true);
         dispose();
+    });
+});
+
+describe('office selection menu position', () => {
+    const edges = { left: 100, right: 500 };
+
+    it('centres the menu on its anchor when there is room', () => {
+        expect(selectionMenuLeft(300, 200, edges)).to.equal(200);
+    });
+
+    it('keeps the menu inside the viewer with the inset at the left edge', () => {
+        expect(selectionMenuLeft(105, 200, edges)).to.equal(edges.left + SELECTION_MENU_INSET);
+        expect(selectionMenuLeft(-400, 200, edges)).to.equal(edges.left + SELECTION_MENU_INSET);
+    });
+
+    it('keeps the menu inside the viewer with the inset at the right edge', () => {
+        expect(selectionMenuLeft(495, 200, edges)).to.equal(edges.right - 200 - SELECTION_MENU_INSET);
+        expect(selectionMenuLeft(2000, 200, edges)).to.equal(edges.right - 200 - SELECTION_MENU_INSET);
+    });
+
+    it('pins a menu wider than the viewer to the left inset', () => {
+        expect(selectionMenuLeft(300, 900, edges)).to.equal(edges.left + SELECTION_MENU_INSET);
     });
 });

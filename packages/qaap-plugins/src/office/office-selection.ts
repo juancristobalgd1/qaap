@@ -71,11 +71,29 @@ export async function copyText(text: string): Promise<boolean> {
     }
 }
 
+/** Gap kept between the selection menu and the viewer's edges, in pixels. */
+export const SELECTION_MENU_INSET = 8;
+
+/**
+ * Left edge of the selection menu: centred on its anchor, then clamped so the whole menu stays inside `edges` with `inset`
+ * pixels to spare on each side. A menu wider than the viewer is pinned to the left inset.
+ */
+export function selectionMenuLeft(
+    anchorCenter: number,
+    menuWidth: number,
+    edges: { readonly left: number; readonly right: number },
+    inset: number = SELECTION_MENU_INSET,
+): number {
+    const centred = anchorCenter - menuWidth / 2;
+    return Math.max(edges.left + inset, Math.min(edges.right - menuWidth - inset, centred));
+}
+
 export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLElement, options: OfficeSelectionOptions = {}): OfficeSelection {
     const labels = officeLabels();
     const grid = options.variant === 'grid';
     const actions = document.createElement('div');
-    actions.className = 'office-selection';
+    // The grid menu sits above the sticky header bands and corner, which use z-index up to 60.
+    actions.className = grid ? 'office-selection office-selection-grid' : 'office-selection';
     actions.hidden = true;
     const question = document.createElement('textarea');
     question.maxLength = 2000;
@@ -107,10 +125,10 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         if (actions.hidden) {
             return;
         }
-        const inset = 8;
+        const inset = SELECTION_MENU_INSET;
         actions.style.maxWidth = `${Math.max(1, rightEdge - leftEdge - 2 * inset)}px`;
         const center = (Math.max(target.left, leftEdge) + Math.min(target.right, rightEdge)) / 2;
-        const left = Math.max(leftEdge + inset, Math.min(rightEdge - actions.offsetWidth - inset, center - actions.offsetWidth / 2));
+        const left = selectionMenuLeft(center, actions.offsetWidth, { left: leftEdge, right: rightEdge }, inset);
         const above = target.top - actions.offsetHeight - inset;
         const below = target.bottom + inset;
         const topLimit = scroll.top + inset;

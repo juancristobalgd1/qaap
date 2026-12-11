@@ -536,6 +536,11 @@ summary:hover {
     background: #ffce63;
 }
 
+/* Spreadsheet menu: above the sticky header bands and corner (z-index up to 60), so it is never painted under them. */
+.office-selection.office-selection-grid {
+    z-index: 70;
+}
+
 /* The selection menu is a rounded pill: Add to chat, Ask, a divider and an icon-only Copy. */
 .office-selection {
     position: absolute;
