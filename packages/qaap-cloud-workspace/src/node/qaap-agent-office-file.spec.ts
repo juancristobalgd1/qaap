@@ -34,20 +34,29 @@ describe('resolveQaapAgentOfficeFile', () => {
         expect(fs.realpathSync(path.join(root, 'report.pdf'))).to.equal((resolved as { absolutePath: string }).absolutePath);
     });
 
-    it('accepts a symlink that stays inside the root, and resolves it to its real location', () => {
+    it('accepts a symlink that stays inside the root, and resolves it to its real location', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
         fs.symlinkSync(path.join(root, 'report.pdf'), path.join(root, 'alias.pdf'));
         const resolved = resolveQaapAgentOfficeFile(root, 'alias.pdf');
         expect(resolved.ok).to.equal(true);
         expect((resolved as { absolutePath: string }).absolutePath).to.equal(fs.realpathSync(path.join(root, 'report.pdf')));
     });
 
-    it('refuses a symlink that leaves the root, even when its name looks inside', () => {
+    it('refuses a symlink that leaves the root, even when its name looks inside', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
         fs.symlinkSync(path.join(outside, 'secret.pdf'), path.join(root, 'link.pdf'));
         const resolved = resolveQaapAgentOfficeFile(root, 'link.pdf');
         expect(resolved).to.deep.include({ ok: false, refusal: 'forbidden' });
     });
 
-    it('refuses a symlink whose real target has another office kind', () => {
+    it('refuses a symlink whose real target has another office kind', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
         fs.symlinkSync(path.join(root, 'plain.txt'), path.join(root, 'fake.pdf'));
         expect(resolveQaapAgentOfficeFile(root, 'fake.pdf')).to.deep.include({ ok: false, refusal: 'forbidden' });
     });

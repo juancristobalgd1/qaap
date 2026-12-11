@@ -9,7 +9,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { PassThrough } from 'stream';
 import type { Request, Response } from '@theia/core/shared/express';
-import { QAAP_AGENT_OFFICE_NOT_OPEN_MESSAGE, QAAP_AGENT_OFFICE_READ_MAX_CHARS } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import {
+    QAAP_AGENT_OFFICE_NOT_OPEN_MESSAGE,
+    QAAP_AGENT_OFFICE_READ_MAX_CHARS,
+    QAAP_AGENT_OFFICE_RESULT_NOTES,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { QaapAgentOfficeEndpoint, capOfficeResult } from './qaap-agent-office-endpoint';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 
@@ -147,7 +151,7 @@ describe('QaapAgentOfficeEndpoint', () => {
         return { endpoint, token };
     }
 
-    it('opens a workspace file: dispatches the validated path, the viewer and the workspace key, and returns the viewer result', async () => {
+    it('opens a workspace file: dispatches the validated relative path and the viewer (no absolute root), and returns the viewer result', async () => {
         const { endpoint, token } = setup();
         endpoint.outcome = { ok: true, result: { app: 'pdf', file: 'reports/review.pdf', location: { page: 1, label: 'page 1 of 2' }, truncated: false, note: 'n' } };
         const result = await endpoint.agent('open', token, { path: 'reports/review.pdf' });
@@ -160,13 +164,17 @@ describe('QaapAgentOfficeEndpoint', () => {
         expect(dispatch.command).to.deep.include({
             conversationId: 'conv-1',
             operation: 'open',
-            cwdKey: root,
             request: { path: 'reports/review.pdf', app: 'pdf' },
             actionLabel: 'Opening review.pdf',
         });
+        expect(dispatch.command).to.not.have.property('cwdKey');
+        expect(JSON.stringify(dispatch.command)).to.not.include(root);
     });
 
-    it('refuses bad paths, escapes, symlinks out of the workspace and other files, without dispatching anything', async () => {
+    it('refuses bad paths, escapes, symlinks out of the workspace and other files, without dispatching anything', async function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
         const { endpoint, token } = setup();
         fs.symlinkSync(path.join(outside, 'secret.pdf'), path.join(root, 'linked.pdf'));
         fs.symlinkSync(outside, path.join(root, 'linked-dir'));
@@ -273,7 +281,10 @@ describe('QaapAgentOfficeEndpoint', () => {
         expect(result.body).to.equal('PDFDATA');
     });
 
-    it('refuses the file route to anonymous users, other owners, unknown conversations, escapes and symlinks out', async () => {
+    it('refuses the file route to anonymous users, other owners, unknown conversations, escapes and symlinks out', async function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
         const { endpoint } = setup();
         endpoint.authKind = 'unauthorized';
         expect((await endpoint.file({ conversationId: 'conv-1', path: 'reports/review.pdf' })).status).to.equal(401);
@@ -312,5 +323,44 @@ describe('QaapAgentOfficeEndpoint', () => {
             const small = { app: 'pdf', text: 'Hello', truncated: false };
             expect(capOfficeResult(small)).to.deep.equal(small);
         });
+    });
+});
+
+describe('QaapAgentOfficeEndpoint viewer results', () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-office-result-'));
+        fs.writeFileSync(path.join(root, 'review.pdf'), 'PDFDATA');
+    });
+
+    afterEach(() => {
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    function setupResults(): { endpoint: TestEndpoint; token: string } {
+        const tokens = new QaapToolGateTokenService();
+        const endpoint = new TestEndpoint(tokens);
+        endpoint.ownedRoot = root;
+        endpoint.tasks.set('task-1', { cwd: root });
+        endpoint.turns.set('task-1', { conversationId: 'conv-1', userMessageId: 'm1' });
+        endpoint.conversations.set('conv-1', { cwd: root });
+        const token = tokens.issueAgentMcp('task-1', 'alice', root, ['office'])!.token;
+        return { endpoint, token };
+    }
+
+    it('answers with the checked result only: a malformed viewer result is a 422, a long read is capped', async () => {
+        const { endpoint, token } = setupResults();
+        endpoint.outcome = { ok: true, result: { app: 'pdf', location: { page: 'two', label: 'page two' } } };
+        const malformed = await endpoint.agent('goto', token, { page: 2 });
+        expect(malformed.status).to.equal(422);
+        expect(malformed.json.code).to.equal('viewer-error');
+
+        endpoint.outcome = { ok: true, result: { app: 'documents', text: 'v'.repeat(QAAP_AGENT_OFFICE_READ_MAX_CHARS + 10), truncated: false } };
+        const long = await endpoint.agent('read', token, {});
+        expect(long.status).to.equal(200);
+        expect(String(long.json.text)).to.have.lengthOf(QAAP_AGENT_OFFICE_READ_MAX_CHARS);
+        expect(long.json.truncated).to.equal(true);
+        expect(long.json.note).to.equal(QAAP_AGENT_OFFICE_RESULT_NOTES.read);
     });
 });

@@ -119,6 +119,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
             const name = app.plugin.name;
             if (state && app.plugin.bundled && app.plugin.id === `${name}@${QAAP_OFFICE_MARKETPLACE}`
                 && app.id === QAAP_OFFICE_VIEWER_ID && isQaapOfficeAppName(name)) {
+                frame.dataset.qaapOfficeApp = name;
                 state.bridge = this.connectOfficeFrame(frame, content, QAAP_OFFICE_FORMATS[name]);
             }
         } catch {

@@ -96,6 +96,7 @@ import { lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qa
 import { MobileProjectsExecutionSurfaceTabsUi, resolveWorkHubAuxPanelForSettingsToggle, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
 import { QaapWorkHubPreviewLiveClient } from './qaap-work-hub-preview-live-client';
 import { openMarketplacePluginApp } from './mobile-work-hub-aux-sheet';
+import { QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
 import { clearQaapPreviewDismissedByUser, qaapProjectPreviewDirectory } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
 import { type MobileProjectsTranscriptOverlayHost } from './mobile-projects-transcript-overlay-host';
 import { TranscriptOverlayController } from './mobile-projects-transcript-overlay-controller';
@@ -558,6 +559,10 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             return undefined;
         },
         getActiveTab: project => this.executionSurfaceTabsUi.executionSurfaceTabForProject(project),
+        openOfficeApp: app => openMarketplacePluginApp({
+            desktopPanel: () => this.executionSurfaceTabsUi.claimWorkHubAuxPanel(),
+            openMobileSheet: tab => this.executionSurfaceTabsUi.openMobileAuxSheet(tab),
+        }, `${app}@${QAAP_OFFICE_MARKETPLACE}`, QAAP_OFFICE_VIEWER_ID),
         openAndMountPreview: (target, url, options) => {
             const overlay = this.transcriptOverlayHost;
             const directory = qaapProjectPreviewDirectory(this.projectsService, target.project);

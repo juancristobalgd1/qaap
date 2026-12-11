@@ -68,3 +68,59 @@ export function isQaapOfficePickRequest(data: unknown): data is QaapOfficePickRe
     return value.type === QAAP_OFFICE_PICK && Number.isSafeInteger(value.requestId)
         && (value.handle === undefined || Number.isSafeInteger(value.handle));
 }
+
+/** Host -> viewer: one agent command. `load` carries the file bytes as a File; `aura` only toggles the viewer glow. */
+export const QAAP_OFFICE_AGENT = 'qaap.office.agent.v1';
+/** Viewer -> host: the outcome of one agent command, matched by `requestId`. */
+export const QAAP_OFFICE_AGENT_RESULT = 'qaap.office.agent.result.v1';
+/** Viewer -> host: the viewer script is running and can take agent commands. */
+export const QAAP_OFFICE_AGENT_READY = 'qaap.office.agent.ready.v1';
+
+export type QaapOfficeAgentOp = 'load' | 'state' | 'read' | 'goto' | 'find' | 'aura';
+
+const QAAP_OFFICE_AGENT_OPS: ReadonlySet<string> = new Set<QaapOfficeAgentOp>(['load', 'state', 'read', 'goto', 'find', 'aura']);
+/** Longest `args` object a command may carry (characters once serialized in the request); the viewers never need more. */
+const QAAP_OFFICE_AGENT_ARGS_MAX = 2_000;
+
+export interface QaapOfficeAgentCommand {
+    readonly type: typeof QAAP_OFFICE_AGENT;
+    readonly requestId: number;
+    readonly op: QaapOfficeAgentOp;
+    readonly args?: Readonly<Record<string, unknown>>;
+    /** The action label the cursor tag shows (for example "Going to page 2"). */
+    readonly label?: string;
+    readonly file?: File;
+}
+
+/** Guards an incoming agent command: a known op, a safe request id, bounded args and a File for `load` only. */
+export function isQaapOfficeAgentCommand(data: unknown): data is QaapOfficeAgentCommand {
+    if (!data || typeof data !== 'object') {
+        return false;
+    }
+    const value = data as Partial<QaapOfficeAgentCommand>;
+    if (value.type !== QAAP_OFFICE_AGENT || !Number.isSafeInteger(value.requestId) || !QAAP_OFFICE_AGENT_OPS.has(String(value.op))) {
+        return false;
+    }
+    if (value.args !== undefined && (typeof value.args !== 'object' || value.args === null || Array.isArray(value.args)
+        || JSON.stringify(value.args).length > QAAP_OFFICE_AGENT_ARGS_MAX)) {
+        return false;
+    }
+    if (value.label !== undefined && (typeof value.label !== 'string' || value.label.length > 120)) {
+        return false;
+    }
+    return value.op !== 'load' || value.file instanceof File;
+}
+
+/** The viewer's answer to one command: `result` is the viewer body (the host adds app and file); `error` is user-facing. */
+export type QaapOfficeAgentResult = { readonly type: typeof QAAP_OFFICE_AGENT_RESULT; readonly requestId: number } & (
+    { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: string }
+);
+
+export function isQaapOfficeAgentResult(data: unknown): data is QaapOfficeAgentResult {
+    if (!data || typeof data !== 'object') {
+        return false;
+    }
+    const value = data as Partial<QaapOfficeAgentResult>;
+    return value.type === QAAP_OFFICE_AGENT_RESULT && Number.isSafeInteger(value.requestId)
+        && (value.ok === true || (value.ok === false && typeof (value as { error?: unknown }).error === 'string'));
+}

@@ -5,7 +5,8 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type PDFPagePr
 import type { TextContent } from 'pdfjs-dist/types/src/display/api';
 import { bindOfficePageSelection } from './office-selection';
 import { createPdfControls, stepPdfZoom } from './pdf-controls';
-import { findTextOffsets, highlightText } from './office-text-search';
+import { officeAgentNumbers, officeAgentRect, readOfficeUnits } from './office-agent';
+import { findTextOffsets, highlightText, officeFindRect } from './office-text-search';
 import { addOutlineEntry, markOfficeFit, MAX_FIND_RESULTS, OfficeFit, OfficeMatch, officeButton, officeLabels, pageScale, startOfficeViewer } from './viewer';
 
 declare const QAAP_PDF_WORKER: string;
@@ -435,6 +436,34 @@ startOfficeViewer({
         return {
             navigation,
             floatingControls: footer.element,
+            agent: {
+                location: () => current && { page: current.number, label: `page ${current.number} of ${pdf.numPages}` },
+                counts: () => ({ pages: pdf.numPages }),
+                read: async range => {
+                    if (range && range.kind !== 'pages') {
+                        throw new Error('A PDF is read by page: use "page 3" or "pages 2-4".');
+                    }
+                    const from = range?.kind === 'pages' ? range.from : (current?.number ?? 1);
+                    const to = range?.kind === 'pages' ? range.to : from;
+                    return readOfficeUnits('Page', officeAgentNumbers(from, to, pdf.numPages, 'page'), async number => {
+                        const page = await pdf.getPage(number);
+                        return pdfText(await page.getTextContent()).text;
+                    });
+                },
+                goto: async target => {
+                    if (target.page === undefined) {
+                        throw new Error('A PDF moves by page: use "page N".');
+                    }
+                    const view = pages[target.page - 1];
+                    if (!view) {
+                        throw new Error(`There is no page ${target.page} (the document has ${pages.length}).`);
+                    }
+                    goTo(view);
+                    return officeAgentRect(view.element);
+                },
+                viewRect: () => current && officeAgentRect(current.element),
+                matchRect: () => officeFindRect(),
+            },
             setFit: applyZoom,
             pageBy(delta) {
                 const index = Math.min(pages.length - 1, Math.max(0, (current?.number ?? 1) - 1 + delta));

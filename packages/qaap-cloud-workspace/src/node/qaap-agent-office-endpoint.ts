@@ -17,12 +17,11 @@ import {
     QAAP_AGENT_OFFICE_MIME_TYPES,
     QAAP_AGENT_OFFICE_NOT_OPEN_MESSAGE,
     QAAP_AGENT_OFFICE_PARSERS,
-    QAAP_AGENT_OFFICE_READ_MAX_CELLS,
-    QAAP_AGENT_OFFICE_READ_MAX_CHARS,
     QAAP_AGENT_OFFICE_READ_OPERATIONS,
     QAAP_AGENT_OFFICE_ROUTES,
-    QAAP_AGENT_OFFICE_SELECTION_MAX_CHARS,
     QaapAgentOfficeError,
+    capQaapAgentOfficeFields,
+    parseQaapOfficeResult,
     type QaapAgentOfficeErrorCode,
     type QaapAgentOfficeOperation,
     type QaapAgentOfficeOpenRequest,
@@ -106,7 +105,6 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
                 return;
             }
             let request: unknown = parsed.value;
-            let cwdKey: string | undefined;
             if (operation === 'open') {
                 const open = parsed.value as QaapAgentOfficeOpenRequest;
                 const file = resolveQaapAgentOfficeFile(caller.cwd, open.path);
@@ -116,9 +114,8 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
                     return;
                 }
                 request = { path: open.path, app: file.app };
-                cwdKey = caller.cwd;
             }
-            const outcome = await this.dispatch(caller, operation, request, cwdKey);
+            const outcome = await this.dispatch(caller, operation, request);
             if (!outcome) {
                 this.fail(res, 'not-open', QAAP_AGENT_OFFICE_NOT_OPEN_MESSAGE);
                 return;
@@ -127,8 +124,13 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
                 this.fail(res, 'viewer-error', outcome.error);
                 return;
             }
+            const checked = parseQaapOfficeResult(operation, outcome.result);
+            if (!checked.ok) {
+                this.fail(res, 'viewer-error', checked.error);
+                return;
+            }
             if (!res.headersSent) {
-                res.json(capOfficeResult(outcome.result));
+                res.json(checked.value);
             }
         } catch (error) {
             if (error instanceof QaapAgentOfficeError) {
@@ -144,7 +146,6 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
         caller: QaapAgentOfficeCaller,
         operation: QaapAgentOfficeOperation,
         request: unknown,
-        cwdKey: string | undefined,
     ): Promise<QaapAgentPreviewLiveCommandOutcome | undefined> {
         if (!this.liveBroker) {
             return undefined;
@@ -152,7 +153,6 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
         return this.liveBroker.dispatchOfficeCommand(caller.ownerLogin, {
             conversationId: caller.conversationId,
             operation,
-            ...(cwdKey !== undefined ? { cwdKey } : {}),
             request: request as never,
             actionLabel: describeQaapAgentOfficeAction(operation, request),
         }, QAAP_AGENT_OFFICE_COMMAND_TIMEOUT_MS);
@@ -273,33 +273,7 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
     }
 }
 
-/** Caps the text the viewer returns, so a bad or hostile viewer cannot push an unbounded result to the agent. */
+/** Caps the text a viewer returns (see {@link capQaapAgentOfficeFields}); kept as the endpoint's named seam. */
 export function capOfficeResult(result: unknown): unknown {
-    if (!result || typeof result !== 'object') {
-        return result;
-    }
-    const record = { ...(result as Record<string, unknown>) };
-    if (typeof record.text === 'string' && record.text.length > QAAP_AGENT_OFFICE_READ_MAX_CHARS) {
-        record.text = record.text.slice(0, QAAP_AGENT_OFFICE_READ_MAX_CHARS);
-        record.truncated = true;
-    }
-    if (typeof record.tsv === 'string') {
-        const lines = record.tsv.split('\n');
-        let cells = 0;
-        const kept: string[] = [];
-        for (const line of lines) {
-            cells += line.split('\t').length;
-            if (cells > QAAP_AGENT_OFFICE_READ_MAX_CELLS) {
-                record.truncated = true;
-                break;
-            }
-            kept.push(line);
-        }
-        record.tsv = kept.join('\n');
-    }
-    const selection = record.selection as { text?: unknown } | undefined;
-    if (selection && typeof selection === 'object' && typeof selection.text === 'string' && selection.text.length > QAAP_AGENT_OFFICE_SELECTION_MAX_CHARS) {
-        record.selection = { ...selection, text: selection.text.slice(0, QAAP_AGENT_OFFICE_SELECTION_MAX_CHARS) };
-    }
-    return record;
+    return capQaapAgentOfficeFields(result);
 }

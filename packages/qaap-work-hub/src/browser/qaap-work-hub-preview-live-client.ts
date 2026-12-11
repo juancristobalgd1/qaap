@@ -38,7 +38,9 @@ import { getQaapNativeBrowserBridge, type QaapNativeBrowserBridge } from '@theia
 import type { EmbeddedAgentPreviewChrome } from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { QaapAgentOfficeLiveCommandEvent, QaapOfficeAppId } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapWorkHubAuxPanelLayout } from './qaap-work-hub-aux-panel';
+import { QaapWorkHubOfficeAgentBridge } from './qaap-work-hub-office-agent-bridge';
 
 export interface QaapWorkHubPreviewLiveTarget {
     readonly project: MobileProjectEntry;
@@ -58,6 +60,8 @@ export interface QaapWorkHubPreviewLiveHost {
     stagePreviewReady(target: QaapWorkHubPreviewLiveTarget, url: string): void;
     /** Returns the currently mounted embedded preview chrome, if any. */
     getMountedPreviewChrome(): EmbeddedAgentPreviewChrome | undefined;
+    /** Opens (or focuses) the Office viewer tab of `app` for the agent; resolves true when the tab was opened. */
+    openOfficeApp?(app: QaapOfficeAppId): Promise<boolean>;
     /** Opens the right-side Terminal tab and attaches/focuses an existing backend PTY by id. */
     openAndAttachTerminal?(
         target: QaapWorkHubPreviewLiveTarget,
@@ -103,11 +107,20 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
     protected commandChain: Promise<void> = Promise.resolve();
     /** Preview IDs whose state has already been mutated in a Web same-origin iframe session. */
     protected readonly mutatedIframePreviewIds = new Set<string>();
+    /** Office commands that are running, by request id; a `cancel` aborts one. */
+    protected readonly officeControllers = new Map<string, AbortController>();
+    /** Office commands cancelled before they started; they are skipped when their turn comes. */
+    protected readonly cancelledOffice = new Set<string>();
+    protected readonly office: QaapWorkHubOfficeAgentBridge;
 
     constructor(
         protected readonly host: QaapWorkHubPreviewLiveHost,
         protected readonly deps: QaapWorkHubPreviewLiveClientDeps = {},
-    ) { }
+    ) {
+        this.office = new QaapWorkHubOfficeAgentBridge({
+            openApp: app => this.host.openOfficeApp?.(app) ?? Promise.resolve(false),
+        }, deps.fetchImpl);
+    }
 
     start(): void {
         if (this.disposed || this.source) {
@@ -137,6 +150,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         }
         this.disposed = true;
         this.stop();
+        this.office.dispose();
     }
 
     protected connect(): void {
@@ -220,6 +234,50 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             this.commandChain = this.commandChain
                 .then(() => this.handleCommand(event))
                 .catch(() => undefined);
+            return;
+        }
+        // Office commands share the command chain, so one command runs at a time across both surfaces.
+        if (event.kind === 'office-command') {
+            this.commandChain = this.commandChain
+                .then(() => this.handleOfficeCommand(event))
+                .catch(() => undefined);
+            return;
+        }
+        if (event.kind === 'cancel') {
+            const controller = this.officeControllers.get(event.requestId);
+            if (controller) {
+                controller.abort();
+            } else {
+                this.cancelledOffice.add(event.requestId);
+            }
+        }
+    }
+
+    /** Runs one agent Office command in the visible Work Hub and posts its outcome (nothing when it was cancelled). */
+    protected async handleOfficeCommand(event: QaapAgentOfficeLiveCommandEvent): Promise<void> {
+        if (this.cancelledOffice.delete(event.requestId)) {
+            return;
+        }
+        if (!this.matchesTarget(event.conversationId)) {
+            await this.postResult({ requestId: event.requestId, handled: false });
+            return;
+        }
+        const controller = new AbortController();
+        this.officeControllers.set(event.requestId, controller);
+        try {
+            const outcome = await this.office.run(event, controller.signal);
+            if (outcome && !controller.signal.aborted) {
+                await this.postResult({ requestId: event.requestId, ...outcome });
+            }
+        } catch (error) {
+            await this.postResult({
+                requestId: event.requestId,
+                handled: true,
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        } finally {
+            this.officeControllers.delete(event.requestId);
         }
     }
 

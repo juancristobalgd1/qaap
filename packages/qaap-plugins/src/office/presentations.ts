@@ -8,7 +8,8 @@ import {
 import { slideTextRanges } from './office-slide-find';
 import { activeSlideIndex, clampSlideIndex, fitPageScale, fitWidthScale, SLIDE_GAP, slideTitle, THUMBNAIL_WIDTH } from './office-slide-model';
 import { bindOfficePageSelection } from './office-selection';
-import { highlightText } from './office-text-search';
+import { officeAgentNumbers, officeAgentRect, readOfficeUnits } from './office-agent';
+import { highlightText, officeFindRect } from './office-text-search';
 import { createPdfControls, MAX_PDF_ZOOM, MIN_PDF_ZOOM, stepPdfZoom } from './pdf-controls';
 import { MAX_FIND_RESULTS, officeButton, officeLabels, OfficeDocument, OfficeFit, OfficeMatch, startOfficeViewer } from './viewer';
 
@@ -326,6 +327,36 @@ startOfficeViewer({
 
             const presentationView: OfficeDocument = {
                 floatingControls: bar.element,
+                agent: {
+                    location: () => (active >= 0 ? { slide: active + 1, label: `slide ${active + 1} of ${count}` } : undefined),
+                    counts: () => ({ slides: count }),
+                    read: async range => {
+                        if (range && range.kind !== 'slide') {
+                            throw new Error('A presentation is read by slide: use "slide 3".');
+                        }
+                        const number = range?.kind === 'slide' ? range.slide : active + 1;
+                        return readOfficeUnits('Slide', officeAgentNumbers(number, number, count, 'slide'), async slide => {
+                            const view = views[slide - 1];
+                            renderFrame(view);
+                            return view.host.innerText;
+                        });
+                    },
+                    goto: async target => {
+                        if (target.slide === undefined) {
+                            throw new Error('A presentation moves by slide: use "slide N".');
+                        }
+                        if (target.slide > count) {
+                            throw new Error(`There is no slide ${target.slide} in this deck (it has ${count}).`);
+                        }
+                        const index = target.slide - 1;
+                        goTo(index);
+                        // The smooth scroll of goTo would leave the cursor aimed at the old position: land there at once.
+                        scroller.scrollTop = Math.max(0, tops[index] - SLIDE_GAP);
+                        return officeAgentRect(views[index].frame);
+                    },
+                    viewRect: () => (active >= 0 ? officeAgentRect(views[active].frame) : undefined),
+                    matchRect: () => officeFindRect(),
+                },
                 navigation,
                 setFit: applyFit,
                 zoomBy: direction => { zoomTo(stepPdfZoom(scale, direction), undefined); },

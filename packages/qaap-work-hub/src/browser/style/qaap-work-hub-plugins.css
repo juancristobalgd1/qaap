@@ -132,3 +132,47 @@
     align-self: flex-start;
     margin-inline-start: var(--q-space-8, 16px);
 }
+
+/* Agent presence in an Office viewer tab: the same AI frame glow as the browser preview (qaap-agent-preview-chrome.css),
+   drawn over the viewer while the agent works, plus the "Agent: ..." pill at the top. Never blocks the document. */
+.qaap-work-hub-aux-plugin-app {
+    position: relative;
+}
+
+.qaap-work-hub-aux-plugin-app.qaap-mod-agent-controlling::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+    box-shadow:
+        inset 0 0 32px 2px rgba(188, 130, 243, 0.28),
+        inset 0 0 16px 0 rgba(87, 199, 255, 0.24),
+        inset 0 0 8px 0 rgba(255, 103, 120, 0.16);
+    animation: qaap-office-ai-ambient 2.8s ease-in-out infinite;
+}
+
+.qaap-work-hub-aux-plugin-app > .qaap-office-agent-pill {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    z-index: 4;
+    max-width: calc(100% - 32px);
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+@keyframes qaap-office-ai-ambient {
+    0%, 100% {
+        opacity: 0.6;
+    }
+    50% {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .qaap-work-hub-aux-plugin-app.qaap-mod-agent-controlling::after {
+        animation: none;
+    }
+}
