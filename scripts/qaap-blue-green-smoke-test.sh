@@ -8,20 +8,33 @@ NET="qaap-bg-smoke-$SUFFIX"
 CADDY="qaap-bg-caddy-$SUFFIX"
 ACTIVE="qaap-bg-active-$SUFFIX"
 PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')"
+cleanup_docker() {
+    python3 - "$@" <<'PY'
+import subprocess
+import sys
+
+try:
+    result = subprocess.run(['docker', *sys.argv[1:]], timeout=5, check=False)
+except subprocess.TimeoutExpired:
+    print('[qaap-blue-green-smoke] Docker cleanup timed out; leaving daemon state for manual inspection', file=sys.stderr)
+    raise SystemExit(124)
+raise SystemExit(result.returncode)
+PY
+}
 cleanup() {
-    docker rm -f "$CADDY" "$ACTIVE" >/dev/null 2>&1 || true
+    cleanup_docker rm -f "$CADDY" "$ACTIVE" >/dev/null 2>&1 || true
     if [[ -f "$TMP/transaction.json" ]]; then
         candidate="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("container", ""))' "$TMP/transaction.json")"
         candidate_net="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("network", ""))' "$TMP/transaction.json")"
-        [[ -z "$candidate" ]] || docker rm -f "$candidate" >/dev/null 2>&1 || true
-        [[ -z "$candidate_net" ]] || docker network rm "$candidate_net" >/dev/null 2>&1 || true
+        [[ -z "$candidate" ]] || cleanup_docker rm -f "$candidate" >/dev/null 2>&1 || true
+        [[ -z "$candidate_net" ]] || cleanup_docker network rm "$candidate_net" >/dev/null 2>&1 || true
     fi
     if [[ -f "$TMP/success-container" ]]; then
-        docker rm -f "$(cat "$TMP/success-container")" >/dev/null 2>&1 || true
-        docker network rm "$(cat "$TMP/success-network")" >/dev/null 2>&1 || true
+        cleanup_docker rm -f "$(cat "$TMP/success-container")" >/dev/null 2>&1 || true
+        cleanup_docker network rm "$(cat "$TMP/success-network")" >/dev/null 2>&1 || true
     fi
-    docker network rm "$NET" >/dev/null 2>&1 || true
-    docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" >/dev/null 2>&1 || true
+    cleanup_docker network rm "$NET" >/dev/null 2>&1 || true
+    cleanup_docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT

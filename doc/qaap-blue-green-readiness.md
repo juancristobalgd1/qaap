@@ -43,6 +43,11 @@ pulls `curlimages/curl:8.12.1` and `caddy:2` if absent):
 bash scripts/qaap-blue-green-smoke-test.sh
 ```
 
+When Docker is unavailable locally, the same real-image rehearsal can be run
+manually from **Actions → Blue-Green isolated rehearsal → Run workflow** on
+GitHub's disposable Ubuntu runner. The workflow has read-only repository
+permissions, uses no secrets, and does not invoke a deployment.
+
 The harness builds old/new HTTP upstream images, runs a real Caddy container,
 and checks candidate startup failure, wrong identity before switch, failed proxy verification after switch,
 automatic rollback, an in-flight request across graceful reload, journal
