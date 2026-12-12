@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as http from 'http';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
@@ -50,6 +51,16 @@ export class QaapBackgroundWorkGate {
     /** Draining for a deploy, or shutting down: connections should not be kept alive and no new work should start. */
     isWindingDown(): boolean {
         return this.deployDraining || this.isStopping();
+    }
+
+    /**
+     * While winding down, makes the response end its keep-alive connection (`Connection: close`) so the reverse
+     * proxy never writes a POST onto a socket that is about to die. Idempotent; a no-op in normal operation.
+     */
+    markConnectionCloseIfWindingDown(res: http.ServerResponse): void {
+        if (this.isWindingDown() && !res.headersSent) {
+            res.setHeader('Connection', 'close');
+        }
     }
 
     shouldStartNewWork(): boolean {

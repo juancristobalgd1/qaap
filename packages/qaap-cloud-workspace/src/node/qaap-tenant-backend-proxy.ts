@@ -15,6 +15,7 @@ import {
     createQaapTenantBackendAssertion,
     QAAP_TENANT_BACKEND_ASSERTION_HEADER,
 } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { filterQaapReservedSetCookies, QAAP_PREVIEW_ACCESS_COOKIE_NAME, stripQaapReservedCookies } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers';
 import { QAAP_DEV_PREVIEW_PREFIX, QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
@@ -98,6 +99,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
     @inject(QaapFrontendStaticManifest)
     protected readonly staticManifest: QaapFrontendStaticManifest;
 
+    @inject(QaapBackgroundWorkGate) @optional()
+    protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
     @inject(BrowserConnectionToken) @optional()
     protected readonly browserConnectionToken: BrowserConnectionToken | undefined;
 
@@ -164,6 +168,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             }
         };
         server.on('request', (request: http.IncomingMessage, response: http.ServerResponse) => {
+            // Tenant-routed and public-preview requests never reach the original listeners (which include the
+            // lifecycle's own marking), so mark here. Proxied responses drop the upstream's hop-by-hop headers and
+            // writeHead merges with this one. Upgrades go through 'upgrade' and are not affected.
+            this.workGate?.markConnectionCloseIfWindingDown(response);
             if (!this.docker.isBackendPerTenantEnabled()) {
                 dispatchOriginal(request, response);
                 return;

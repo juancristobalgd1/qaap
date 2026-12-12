@@ -17,6 +17,9 @@ import { QaapBackgroundWorkGate } from './qaap-background-work-gate';
  *
  * It is a listener prepended on the HTTP server, not an Express middleware: that way it runs before every route
  * regardless of the order in which contributions register theirs. WebSocket upgrades do not go through it.
+ * `QaapTenantBackendProxy` removes and re-dispatches every `request` listener, and routes tenant and
+ * public-preview traffic itself, so it applies {@link QaapBackgroundWorkGate.markConnectionCloseIfWindingDown}
+ * on its own listener too (marking twice is harmless).
  */
 @injectable()
 export class QaapConnectionCloseContribution implements BackendApplicationContribution {
@@ -30,9 +33,6 @@ export class QaapConnectionCloseContribution implements BackendApplicationContri
 
     /** Exposed for tests. */
     markClose(res: http.ServerResponse): void {
-        if (!this.gate.isWindingDown() || res.headersSent) {
-            return;
-        }
-        res.setHeader('Connection', 'close');
+        this.gate.markConnectionCloseIfWindingDown(res);
     }
 }
