@@ -29,6 +29,12 @@ cleanup() {
         [[ -z "$candidate" ]] || cleanup_docker rm -f "$candidate" >/dev/null 2>&1 || true
         [[ -z "$candidate_net" ]] || cleanup_docker network rm "$candidate_net" >/dev/null 2>&1 || true
     fi
+    if [[ -f "$TMP/retained-candidates" ]]; then
+        while IFS=' ' read -r retained_container retained_network; do
+            [[ -z "$retained_container" ]] || cleanup_docker rm -f "$retained_container" >/dev/null 2>&1 || true
+            [[ -z "$retained_network" ]] || cleanup_docker network rm "$retained_network" >/dev/null 2>&1 || true
+        done < "$TMP/retained-candidates"
+    fi
     if [[ -f "$TMP/success-container" ]]; then
         cleanup_docker rm -f "$(cat "$TMP/success-container")" >/dev/null 2>&1 || true
         cleanup_docker network rm "$(cat "$TMP/success-network")" >/dev/null 2>&1 || true
@@ -53,11 +59,43 @@ COPY server.py /server.py
 CMD ["python3", "/server.py"]
 EOF
 cat > "$TMP/server.py" <<'EOF'
-import json, os, time
+import base64, hashlib, json, os, struct, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def do_GET(self):
+        if self.headers.get('Upgrade', '').lower() == 'websocket':
+            key = self.headers.get('Sec-WebSocket-Key')
+            if not key:
+                self.send_error(400)
+                return
+            accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+            self.send_response(101, 'Switching Protocols')
+            self.send_header('Upgrade', 'websocket')
+            self.send_header('Connection', 'Upgrade')
+            self.send_header('Sec-WebSocket-Accept', accept)
+            self.end_headers()
+            while True:
+                first = self.rfile.read(2)
+                if len(first) != 2 or first[0] & 0x0f == 8:
+                    return
+                length = first[1] & 0x7f
+                if length == 126:
+                    length = struct.unpack('!H', self.rfile.read(2))[0]
+                elif length == 127:
+                    length = struct.unpack('!Q', self.rfile.read(8))[0]
+                mask = self.rfile.read(4) if first[1] & 0x80 else b''
+                payload = self.rfile.read(length)
+                if len(payload) != length:
+                    return
+                if mask:
+                    payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
+                response = (os.environ.get('VERSION', 'unset') + ':' + payload.decode()).encode()
+                size = len(response)
+                header = bytes([0x81, size]) if size < 126 else bytes([0x81, 126]) + struct.pack('!H', size)
+                self.wfile.write(header + response)
+                self.wfile.flush()
+            return
         if self.path == '/hold':
             time.sleep(2)
         data = {'ready': True, 'version': os.environ.get('VERSION', 'unset')}
@@ -73,6 +111,80 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
     def log_message(self, *_): pass
 ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '4873'))), Handler).serve_forever()
+EOF
+cat > "$TMP/websocket-cutover.py" <<'EOF'
+import base64, os, socket, struct, subprocess, sys
+
+port = int(os.environ['QAAP_BG_CADDY_LISTEN'])
+def read_exact(sock, size):
+    data = b''
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise RuntimeError('websocket peer closed during a frame')
+        data += chunk
+    return data
+
+def connect():
+    sock = socket.create_connection(('127.0.0.1', port), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    sock.sendall((f'GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
+    response = b''
+    while b'\r\n\r\n' not in response:
+        response += sock.recv(1)
+    if b' 101 ' not in response or b'Sec-WebSocket-Accept:' not in response:
+        raise RuntimeError(f'websocket handshake failed: {response!r}')
+    return sock
+
+def send(sock, message):
+    payload = message.encode()
+    mask = os.urandom(4)
+    size = len(payload)
+    if size < 126:
+        header = bytes([0x81, 0x80 | size])
+    elif size < 65536:
+        header = bytes([0x81, 0xfe]) + struct.pack('!H', size)
+    else:
+        header = bytes([0x81, 0xff]) + struct.pack('!Q', size)
+    sock.sendall(header + mask + bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload)))
+    first = read_exact(sock, 2)
+    length = first[1] & 0x7f
+    if length == 126:
+        length = struct.unpack('!H', read_exact(sock, 2))[0]
+    elif length == 127:
+        length = struct.unpack('!Q', read_exact(sock, 8))[0]
+    data = read_exact(sock, length)
+    return data.decode()
+
+old = connect()
+active_version = 'old' if sys.argv[1] == 'success' else 'new'
+assert send(old, 'before-switch') == active_version + ':before-switch'
+env = os.environ.copy()
+if sys.argv[1] == 'success':
+    env['QAAP_BG_VERSION'] = 'new'
+    subprocess.run(['python3', os.environ['QAAP_BG_ORCHESTRATOR'], 'deploy'], env=env, check=True, stdout=subprocess.DEVNULL)
+    assert send(old, 'after-switch') == 'old:after-switch', 'established WebSocket did not stay on old backend'
+    fresh = connect()
+    assert send(fresh, 'new-session') == 'new:new-session', 'new WebSocket did not reach candidate'
+    fresh.close()
+    print('PASS: bidirectional WebSocket stays on old backend across successful cutover; new session reaches candidate')
+else:
+    env['QAAP_BG_VERSION'] = 'new'
+    env['QAAP_BG_PROXY_URL'] = f'http://127.0.0.1:{port + 1}'
+    result = subprocess.run(['python3', os.environ['QAAP_BG_ORCHESTRATOR'], 'deploy'], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert result.returncode != 0, 'intentional post-switch verification failure unexpectedly passed'
+    import json
+    with open(os.path.join(os.environ['QAAP_BG_TMP'], 'retained-candidates'), 'a') as retained:
+        state = json.load(open(os.environ['QAAP_BG_STATE_FILE']))
+        retained.write(state['container'] + ' ' + state['network'] + '\n')
+    subprocess.run(['docker', 'inspect', state['container']], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(['docker', 'network', 'inspect', state['network']], check=True, stdout=subprocess.DEVNULL)
+    assert send(old, 'after-rollback') == 'new:after-rollback', 'established WebSocket did not stay on new backend across rollback'
+    fresh = connect()
+    assert send(fresh, 'rollback-route') == 'old:rollback-route', 'new WebSocket did not reach restored previous upstream'
+    fresh.close()
+    print('PASS: bidirectional WebSocket survives rollback; new session reaches restored upstream')
+old.close()
 EOF
 docker build -q --build-arg VERSION=old -t "qaap-bg-smoke-old:$SUFFIX" "$TMP" >/dev/null
 docker build -q --build-arg VERSION=new -t "qaap-bg-smoke-new:$SUFFIX" "$TMP" >/dev/null
@@ -134,6 +246,11 @@ pass 'matching build identity with unready state fails before switching'
 # reload takes effect, proxy check fails, then the component must reload the previous route.
 export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_VERSION=new QAAP_BG_PROXY_URL=http://127.0.0.1:$((PORT + 1))
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'proxy verification failure unexpectedly passed'; fi
+python3 - "$QAAP_BG_STATE_FILE" "$TMP/retained-candidates" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+with open(sys.argv[2], 'a') as f: f.write(d['container'] + ' ' + d['network'] + '\n')
+PY
 export QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT"
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'post-switch failure did not restore old upstream'
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'rollback journal phase missing'
@@ -148,6 +265,13 @@ wait "$held_pid"
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$TMP/held.json")" == old ]] || fail 'held request did not complete on old backend'
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == new ]] || fail 'successful proxy switch'
 pass 'in-flight request completes on old backend while new requests reach candidate'
+
+# Exercise actual bidirectional WebSocket frames through real Caddy. The rollback case owns a
+# socket to the new backend while a second candidate is briefly routed, then confirms fresh
+# sockets reach the restored old backend. The success case then cuts over old to new.
+export QAAP_BG_ORCHESTRATOR="$ROOT/scripts/qaap-blue-green.py" QAAP_BG_TMP="$TMP"
+python3 "$TMP/websocket-cutover.py" rollback
+python3 "$TMP/websocket-cutover.py" success
 
 # Simulate SIGKILL after the route changed but before the journal committed. The next invocation
 # must restore the recorded old upstream before it tries to prepare its own candidate.

@@ -28,7 +28,10 @@ The runner writes a durable atomic journal, reloads Caddy using `caddy reload`
 (no container restart), verifies the identity through the proxy, and restores
 the previous upstream on failure. A nonterminal journal is recovered on the
 next invocation. Candidate image/container is retained after successful
-commit; failed candidates are removed after rollback. Configure
+commit. Candidates removed before any route exposure are cleaned up after rollback;
+once Caddy may have routed streams to a candidate, both it and its private network
+are retained after rollback because the runner cannot observe backend socket counts.
+Configure
 `QAAP_BG_CADDYFILE` as a dedicated Caddyfile with a mounted path at
 `/etc/caddy/Caddyfile`, and use a Caddy instance dedicated to this isolated
 test. The runner rewrites that whole file to a minimal reverse proxy; it is
@@ -48,19 +51,22 @@ manually from **Actions → Blue-Green isolated rehearsal → Run workflow** on
 GitHub's disposable Ubuntu runner. The workflow has read-only repository
 permissions, uses no secrets, and does not invoke a deployment.
 
-The harness builds old/new HTTP upstream images, runs a real Caddy container,
+The harness builds old/new HTTP and WebSocket mock upstream images, runs a real Caddy container,
 and checks candidate startup failure, wrong identity before switch, failed proxy verification after switch,
-automatic rollback, an in-flight request across graceful reload, journal
+automatic rollback, an in-flight HTTP request across graceful reload, and a bidirectional persistent WebSocket
+with messages before and after successful cutover and rollback. It asserts that an existing WebSocket keeps
+reaching the process it connected to and that a fresh WebSocket reaches the selected route. It also checks journal
 recovery after a simulated interruption, and candidate storage/socket/port
-protection. It then builds the actual Qaap image at the current commit and
+protection. The smoke harness cleans its retained mock resources after its WebSocket clients close. It then builds the actual Qaap image at the current commit and
 routes it through the same runner. The app has isolated tmpfs storage, no
 published ports, no external network, auto-resume and tenant reaper disabled,
 and task fanout off. This is a local startup/readiness rehearsal only. It also
 runs `scripts/qaap-vps-deploy-strategy.test.sh` to verify the production gate remains closed.
 
-The rehearsal does not test real OAuth/API behavior, WebSocket survival, a production
-hostname/TLS path, container resource/load behavior, or a Linux/VPS copy of
-production-shaped data. Those are prerequisites before any production
+The WebSocket test uses simulated upstream servers; the real Qaap image is only started and queried for readiness.
+It does not prove real Qaap browser-session survival, OAuth/API behavior, a production hostname/TLS path,
+container resource/load behavior, or a Linux/VPS copy of production-shaped data. The harness also does not
+implement session counting, a bounded drain policy, or safe automatic retirement of old real instances. Those are prerequisites before any production
 integration. Boot-time control and recovery contributors may inspect the empty
 disposable state, but no live state is mounted and network access is blocked.
 

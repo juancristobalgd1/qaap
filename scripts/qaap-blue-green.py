@@ -148,6 +148,7 @@ def main() -> int:
         network = f"qaap-bg-{uuid.uuid4().hex[:12]}"
         run('docker', 'network', 'create', '--internal', network)
         started = False
+        route_exposed = False
         rollback_failed = False
         candidate_upstream = f'{name}:{candidate_port}'
         pending = {'phase': 'preparing', 'previous_upstream': previous_upstream,
@@ -216,6 +217,10 @@ def main() -> int:
 
             pending['phase'] = 'switching'
             atomic_json(state, pending)
+            # From this point Caddy may have opened long-lived streams to the candidate.
+            # Even after rollback, do not force-remove it or its network: we have no backend
+            # connection counter to prove those streams have drained.
+            route_exposed = True
             write_route(caddyfile, candidate_upstream, True, caddy)
             public_url = os.environ.get('QAAP_BG_PROXY_URL', 'http://127.0.0.1:8080')
             proxied = http_json(public_url.rstrip('/') + '/qaap/api/deploy/readiness')
@@ -237,13 +242,16 @@ def main() -> int:
                 pending['rollback_error'] = str(rollback_error)
                 atomic_json(state, pending)
                 print(f'CRITICAL: automatic route rollback failed: {rollback_error}', file=sys.stderr)
-            if started and not rollback_failed:
+            if started and not rollback_failed and not route_exposed:
                 subprocess.run(['docker', 'rm', '-f', name], check=False, stdout=subprocess.DEVNULL)
+            elif started and route_exposed and not rollback_failed:
+                print(f'candidate {name} retained after route rollback; live streams are not observable',
+                      file=sys.stderr)
             raise
         finally:
-            # Keep candidate's network attached to Caddy only after a committed cutover.
+            # Keep candidate's network when committed or when Caddy might still have streams.
             committed = state.exists() and json.loads(state.read_text()).get('phase') == 'committed'
-            if not committed and not rollback_failed:
+            if not committed and not rollback_failed and not route_exposed:
                 subprocess.run(['docker', 'network', 'disconnect', '-f', network, caddy],
                                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 subprocess.run(['docker', 'network', 'rm', network], check=False,
