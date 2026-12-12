@@ -71,7 +71,8 @@ summary:hover {
 /* Positioned so the z-index applies: header menus (filename dropdown, ⋯ menu) paint above the slides drawer and slides. */
 #office-toolbar {
     position: relative;
-    z-index: 6;
+    /* The spreadsheet's sticky bands use z-index values up to 60. Keep the header menu above them. */
+    z-index: 100;
     border-bottom: 1px solid var(--office-line);
     background: var(--office-bg);
 }
@@ -477,9 +478,13 @@ summary:hover {
 
 .office-grid-corner {
     position: sticky;
+    top: 0;
     left: 0;
     float: left;
     z-index: 60;
+    background: var(--office-bg);
+    border-inline-end: 1px solid var(--office-line);
+    border-bottom: 1px solid var(--office-line);
 }
 
 /* Frozen rows: a block pinned under the column band; its cells are offset from its own top edge. */
