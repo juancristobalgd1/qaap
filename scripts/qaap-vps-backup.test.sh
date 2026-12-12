@@ -8,6 +8,7 @@ trap cleanup EXIT
 mkdir -p "$TEST_ROOT/scripts" "$TEST_ROOT/bin" "$TEST_ROOT/data/workspace" "$TEST_ROOT/data/home/theia/.qaap" "$TEST_ROOT/data/home/theia/.theia"
 mkdir -p "$TEST_ROOT/data/tmp/qaap-worktrees" "$TEST_ROOT/data/tmp/qaap-parallel" "$TEST_ROOT/data/home/qaap-tenants"
 sed 's/\r$//' "$SOURCE/qaap-vps-backup.sh" > "$TEST_ROOT/scripts/qaap-vps-backup.sh"
+cp "$SOURCE/qaap-theia-service.sh" "$TEST_ROOT/scripts/qaap-theia-service.sh"
 printf 'saved data' > "$TEST_ROOT/data/workspace/example"
 cat > "$TEST_ROOT/bin/docker" <<'MOCK'
 #!/usr/bin/env bash

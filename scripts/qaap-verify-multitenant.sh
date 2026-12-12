@@ -21,7 +21,9 @@ if [[ $# -ne 2 ]]; then
     exit 2
 fi
 
-SVC="${QAAP_THEIA_SERVICE:-theia}"
+# The control plane is whichever Theia color is running (blue `theia` or green `theia-green`).
+# shellcheck source=scripts/qaap-theia-service.sh
+source "$(cd "$(dirname "$0")" && pwd)/qaap-theia-service.sh"
 REPOS_ROOT="${QAAP_REPOS_ROOT:-/workspace/repos}"
 WORKTREES_ROOT="${QAAP_WORKTREES_ROOT:-/tmp/qaap-worktrees}"
 PARALLEL_ROOT="${QAAP_PARALLEL_ROOT:-/tmp/qaap-parallel}"
@@ -32,7 +34,7 @@ pass=0; fail=0
 ok()  { echo "  OK   $*"; pass=$((pass + 1)); }
 bad() { echo "  FAIL $*" >&2; fail=$((fail + 1)); }
 # Run a command INSIDE the container (backend runs there as root). -T: no TTY (works under ssh/cron).
-dexec() { docker compose exec -T "$SVC" sh -c "$1"; }
+dexec() { qaap_theia_exec sh -c "$1"; }
 
 # safeUserIdSegment(login): trim, replace every char outside [A-Za-z0-9_.-] with '_', '_unknown' if empty.
 seg() {

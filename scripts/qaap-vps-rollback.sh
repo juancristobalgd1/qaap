@@ -45,8 +45,17 @@ qaap_vps_rollback_main() {
     # shellcheck source=scripts/qaap-vps-image-prune.sh
     source "$repo_dir/scripts/qaap-vps-image-prune.sh"
 
-    local serving_container serving_id=''
-    serving_container="$(docker compose ps -aq theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    # Which Theia color serves (blue `theia` or green `theia-green`).
+    # shellcheck source=scripts/qaap-theia-service.sh
+    source "$repo_dir/scripts/qaap-theia-service.sh"
+
+    local serving_container serving_id='' serving_service=''
+    serving_container="$(qaap_active_theia 2>/dev/null || true)"
+    if [[ -z "$serving_container" ]]; then
+        serving_container="$(qaap_theia_containers 2>/dev/null | sed -n '1p' || true)"
+    else
+        serving_service="$(qaap_active_theia_service 2>/dev/null || true)"
+    fi
     if [[ -n "$serving_container" ]]; then
         serving_id="$(docker inspect -f '{{.Image}}' "$serving_container" 2>/dev/null || true)"
     fi
@@ -106,6 +115,13 @@ qaap_vps_rollback_main() {
     fi
 
     git fetch origin
+    # The update script of an older commit only knows the `theia` service. With green serving it would start a blue
+    # that waits for green's lock forever, so refuse until a current deploy has moved the stack back to blue.
+    if [[ "$serving_service" == theia-green ]] && ! git cat-file -e "${revision}:scripts/qaap-theia-service.sh" 2>/dev/null; then
+        echo "[qaap-vps-rollback] the green color is serving and $revision predates the two-color deploy;" \
+            "run a serial deploy of the current release first (QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh), which ends on blue" >&2
+        return 1
+    fi
     if [[ -n "$(git status --porcelain)" ]]; then
         # Same rule as the deploy workflow: never force a checkout over an operator's edits.
         local stash_name

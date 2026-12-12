@@ -24,7 +24,7 @@ DIGEST_OLD="sha256:$(hex 9 64)"
 # its arguments instead of deploying.
 REPO="$TEST_ROOT/repo"
 mkdir -p "$REPO/scripts" "$TEST_ROOT/bin"
-cp "$ROOT/scripts/qaap-vps-rollback.sh" "$ROOT/scripts/qaap-vps-image-prune.sh" "$REPO/scripts/"
+cp "$ROOT/scripts/qaap-vps-rollback.sh" "$ROOT/scripts/qaap-vps-image-prune.sh" "$ROOT/scripts/qaap-theia-service.sh" "$REPO/scripts/"
 cat > "$REPO/scripts/qaap-vps-update.sh" <<'UPDATE'
 #!/usr/bin/env bash
 echo "update $*" >> "$FAKE_STATE/calls"
@@ -38,7 +38,9 @@ set -euo pipefail
 echo "docker $*" >> "$FAKE_STATE/calls"
 row() { awk -F'|' -v i="$1" '$1 == i' "$FAKE_STATE/images"; }
 case "$1 ${2:-}" in
-    'compose ps') printf 'theia-container\n' ;;
+    'compose --profile')
+        # `compose --profile green ps [-q --status running | -aq] <service>`: the service named by FAKE_ACTIVE (default blue) exists.
+        [[ "${*: -1}" == "${FAKE_ACTIVE:-theia}" ]] && printf '%s-container\n' "${FAKE_ACTIVE:-theia}" || true ;;
     'inspect -f') [[ "$3" == '{{.Image}}' ]] && printf '%s\n' "$FAKE_SERVING" ;;
     'image inspect')
         line="$(row "$3")"
@@ -56,6 +58,8 @@ cat > "$TEST_ROOT/bin/git" <<'MOCK'
 #!/usr/bin/env bash
 echo "git $*" >> "$FAKE_STATE/calls"
 [[ "$1" == status ]] && printf '%s' "${FAKE_DIRTY:-}"
+# `git cat-file -e <rev>:scripts/qaap-theia-service.sh`: an old commit has no two-color helper.
+[[ "$1" == cat-file && -n "${FAKE_OLD_COMMIT:-}" ]] && exit 1
 exit 0
 MOCK
 chmod +x "$TEST_ROOT/bin/"*
@@ -77,7 +81,7 @@ setup() {
         "$ID_PREV|$REV_PREV|ghcr.io/o/qaap@$DIGEST_PREV" \
         "$ID_SERVING|$REV_SERVING|ghcr.io/o/qaap@sha256:$(hex 8 64)" \
         "$ID_LOCAL||" > "$FAKE_STATE/images"
-    export FAKE_SERVING="$ID_SERVING" FAKE_DIRTY=''
+    export FAKE_SERVING="$ID_SERVING" FAKE_DIRTY='' FAKE_ACTIVE=theia FAKE_OLD_COMMIT=''
 }
 rollback() { bash "$REPO/scripts/qaap-vps-rollback.sh" "$@" > "$FAKE_STATE/output" 2>&1; }
 deployed() { grep '^update ' "$FAKE_STATE/calls" || true; }
@@ -124,6 +128,17 @@ if rollback && grep -q '^git stash push --include-untracked' "$FAKE_STATE/calls"
     pass 'dirty worktree is stashed before the checkout'
 else
     fail "dirty: $(cat "$FAKE_STATE/calls")"
+fi
+
+# 4b) Green serving: a target that still has the two-color helper is fine; an older one is refused before any checkout.
+setup green-new
+export FAKE_ACTIVE=theia-green
+if rollback && [[ -n "$(deployed)" ]]; then pass 'green serving: a two-color target rolls back'; else fail "green-new: $(cat "$FAKE_STATE/output")"; fi
+setup green-old
+export FAKE_ACTIVE=theia-green FAKE_OLD_COMMIT=1
+if rollback; then fail 'rolled back to a pre-two-color commit while green serves'; else
+    [[ -z "$(deployed)" ]] && ! grep -q '^git checkout' "$FAKE_STATE/calls" && grep -q 'serial deploy of the current release' "$FAKE_STATE/output" \
+        && pass 'green serving + pre-two-color target: refused before any checkout' || fail "green-old: $(cat "$FAKE_STATE/output")"
 fi
 
 # 5) Nothing to roll back to: only the serving image, or a target that is not retained / not CI-built.

@@ -1,7 +1,7 @@
 # Copy to docker-compose.override.yml after preparing the shared runtime folders.
 # Keep the original Docker volumes as the pre-migration rollback copy.
-services:
-  theia:
+# Both Theia colors (docker-compose.yml: `theia` and the pre-warmed handoff's `theia-green`) take the same overlay.
+x-rootless-control: &rootless-control
     image: qaap-theia:rootless-control
     build:
       dockerfile: deploy/rootless/Dockerfile.control-plane
@@ -26,3 +26,7 @@ services:
       - /opt/qaap-runtime/auth:/home/theia/.qaap
       - /opt/qaap-runtime/theia-user:/home/theia/.theia
       - /opt/qaap-runtime/tenant-homes:/home/qaap-tenants
+
+services:
+  theia: *rootless-control
+  theia-green: *rootless-control

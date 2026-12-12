@@ -26,14 +26,19 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-for command in docker curl python3; do
+# shellcheck source=scripts/qaap-theia-service.sh
+source "$REPO_DIR/scripts/qaap-theia-service.sh"
+
+for command in docker python3; do
     if ! command -v "$command" >/dev/null 2>&1; then
         echo "Required command not found: $command" >&2
         exit 1
     fi
 done
 
-CONTAINER=qaap-theia-1
+# Restart the color that is serving (blue `theia` or green `theia-green`), whatever its container is called.
+SERVICE="$(qaap_active_theia_service)" || { echo 'Refusing restart: exactly one Theia color must be running' >&2; exit 1; }
+CONTAINER="$(qaap_theia_service_container "$SERVICE" running)"
 IMAGE="$(docker inspect "$CONTAINER" --format '{{.Config.Image}}' 2>/dev/null || true)"
 if [[ ! "$IMAGE" =~ ^ghcr\.io/[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
     echo "Refusing restart: $CONTAINER does not use an immutable GHCR image: ${IMAGE:-<empty>}" >&2
@@ -121,7 +126,12 @@ fi
 
 # Force recreation makes this a restart even when Compose sees no config delta. The immutable
 # image was read from the serving container above; never build, pull, or resolve a mutable tag.
-docker compose up -d --no-build --pull never --no-deps --force-recreate theia
+qaap_theia_compose up -d --no-build --pull never --no-deps --force-recreate "$SERVICE"
+CONTAINER="$(qaap_theia_service_container "$SERVICE" running)"
+if [[ -z "$CONTAINER" ]]; then
+    echo "$SERVICE has no running container after the restart; see: docker compose --profile green logs --tail=120 $SERVICE" >&2
+    exit 1
+fi
 
 echo '[qaap-vps-safe-restart] waiting for theia healthcheck'
 DEADLINE=$((SECONDS + HEALTH_TIMEOUT))
@@ -135,7 +145,7 @@ while :; do
             break
             ;;
         unhealthy)
-            echo "Theia became unhealthy; see: docker compose logs --tail=120 theia" >&2
+            echo "Theia became unhealthy; see: docker compose --profile green logs --tail=120 $SERVICE" >&2
             exit 1
             ;;
         starting)
@@ -146,16 +156,16 @@ while :; do
             ;;
     esac
     if (( SECONDS >= DEADLINE )); then
-        echo "Theia did not become healthy within ${HEALTH_TIMEOUT}s; see: docker compose logs --tail=120 theia" >&2
+        echo "Theia did not become healthy within ${HEALTH_TIMEOUT}s; see: docker compose --profile green logs --tail=120 $SERVICE" >&2
         exit 1
     fi
     sleep "$HEALTH_POLL"
 done
 
 echo "[qaap-vps-safe-restart] checking /qaap/api/auth/config on port $PORT"
-AUTH_CONFIG="http://127.0.0.1:${PORT}/qaap/api/auth/config"
-if ! RESPONSE="$(curl -fsS --max-time 15 "$AUTH_CONFIG")"; then
-    echo "Could not read $AUTH_CONFIG after restart" >&2
+# Through the container's own loopback: only blue publishes 127.0.0.1:4873 on the host.
+if ! RESPONSE="$(qaap_theia_http GET /qaap/api/auth/config body)"; then
+    echo "Could not read /qaap/api/auth/config from $SERVICE after restart" >&2
     exit 1
 fi
 if ! ACTUAL_BUILD="$(printf '%s' "$RESPONSE" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build") or "")')"; then

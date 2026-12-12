@@ -11,7 +11,9 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_DIR"
-SVC="${QAAP_THEIA_SERVICE:-theia}"
+# The control plane is whichever Theia color is running (blue `theia` or green `theia-green`).
+# shellcheck source=scripts/qaap-theia-service.sh
+source "$REPO_DIR/scripts/qaap-theia-service.sh"
 
 pass=0
 fail=0
@@ -45,7 +47,7 @@ else
     warn "no ${OFFSITE_ENV} — local tars do not survive disk loss (see doc/qaap-vps-deployment.md)"
 fi
 
-dexec() { docker compose exec -T "$SVC" sh -c "$1"; }
+dexec() { qaap_theia_exec sh -c "$1"; }
 
 CONTAINER_ISOLATION="$(dexec 'printf %s "${QAAP_TENANT_CONTAINER_ISOLATION:-}"')"
 if [[ "$CONTAINER_ISOLATION" == "1" || "$CONTAINER_ISOLATION" == "true" ]]; then
@@ -163,7 +165,7 @@ if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|
         DAEMON_MODE=rootful
         [[ "$DAEMON_SECURITY" == *'name=rootless'* ]] && DAEMON_MODE=rootless
         if dexec "docker inspect '${BACKEND_BY_LOGIN[$LOGIN_A]}' '${BACKEND_BY_LOGIN[$LOGIN_B]}'" \
-            | docker compose exec -T "$SVC" node -e "$CHECK_JS" "$LOGIN_A" "$LOGIN_B" "$DAEMON_MODE"; then
+            | qaap_theia_exec node -e "$CHECK_JS" "$LOGIN_A" "$LOGIN_B" "$DAEMON_MODE"; then
             ok "backend-per-tenant isolation PASSED"
         else
             bad "backend-per-tenant isolation failed for ${LOGIN_A} / ${LOGIN_B} — release blocked"

@@ -16,8 +16,13 @@ x-qaap-logging: &qaap-logging
     max-size: ${QAAP_LOG_MAX_SIZE:-50m}
     max-file: "${QAAP_LOG_MAX_FILE:-5}"
 
-services:
-  theia:
+# Everything the two Theia colors share. `theia` (blue) is the default color; `theia-green` (profile `green`) is the
+# second color used only by the updater's pre-warmed handoff (scripts/qaap-vps-update.sh): the updater starts the idle
+# color next to the serving one, the new backend blocks on the writer lock after loading its modules, and only the
+# lock holder listens. Both carry the network alias `theia`, so Caddy's `theia:4873` always reaches the live one.
+# Never publish ports from this anchor: only blue keeps its loopback publish (host-side probes exec into the active
+# color through scripts/qaap-theia-service.sh instead of curling 127.0.0.1:4873).
+x-theia: &theia-service
     # The backend is PID 1 and launches terminal/dev-server process trees for previews.
     # Use Docker's tiny init so exited grandchildren are reaped after stop/restart/kill.
     init: true
@@ -40,9 +45,6 @@ services:
         GEMINI_CLI_VERSION: ${GEMINI_CLI_VERSION:-0.62.0}
         OPENCODE_CLI_VERSION: ${OPENCODE_CLI_VERSION:-1.18.28}
         PI_CLI_VERSION: ${PI_CLI_VERSION:-1.4.0}
-    ports:
-      # Not world-reachable. Public traffic should hit Caddy on :443.
-      - "127.0.0.1:${THEIA_PORT:-4873}:${THEIA_PORT:-4873}"
     extra_hosts:
       # Lets the control plane reach tenant backends published by the rootless host daemon.
       - "host.docker.internal:host-gateway"
@@ -54,6 +56,10 @@ services:
       NODE_OPTIONS: ${QAAP_NODE_OPTIONS:---max-old-space-size=1536}
       HOST: 0.0.0.0
       PORT: "${THEIA_PORT:-4873}"
+      # Pre-warmed handoff is opt-in. Empty by default, so serial deployments retain existing behavior and do not
+      # create/activate a writer lock. The updater sets this only after proving both images and shared storage comply.
+      QAAP_WRITER_LOCK_FILE: ${QAAP_WRITER_LOCK_FILE:-}
+      QAAP_WRITER_LOCK_TIMEOUT_SEC: ${QAAP_WRITER_LOCK_TIMEOUT_SEC:-}
       # Theia's PTY fallback reads THEIA_SHELL, then SHELL. Docker does not populate either
       # automatically, so leaving both empty creates a process id that disappears immediately.
       SHELL: /bin/bash
@@ -379,6 +385,21 @@ services:
           memory: 4G
           # A runaway agent/process tree must fail locally instead of exhausting the host.
           pids: ${QAAP_THEIA_PIDS_LIMIT:-512}
+
+services:
+  theia:
+    <<: *theia-service
+    ports:
+      # Not world-reachable. Public traffic should hit Caddy on :443. Only blue publishes: no probe may depend on it.
+      - "127.0.0.1:${THEIA_PORT:-4873}:${THEIA_PORT:-4873}"
+
+  # Second color for the pre-warmed handoff. Profile `green`: a plain `docker compose up -d` never starts it. It publishes
+  # nothing. It retains its own DNS name until a future handoff implementation can safely route traffic to it.
+  theia-green:
+    <<: *theia-service
+    profiles:
+      - green
+    restart: 'no'
 
   # Free, self-hosted web search for @qaiq — no API key, only Docker. Reachable ONLY from
   caddy:
