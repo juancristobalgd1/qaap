@@ -18,6 +18,44 @@ with mock.patch.dict(os.environ, {'QAAP_BG_IMAGE': 'test-image', 'QAAP_BG_WRITER
 
 
 class RehearsalSetupTest(unittest.TestCase):
+    def test_graceful_stop_accepts_backend_sigterm_exit_one_with_ordered_clean_markers(self):
+        state = {'Status': 'exited', 'Running': False, 'StartedAt': 'start', 'FinishedAt': 'finish',
+                 'OOMKilled': False, 'Error': '', 'ExitCode': 1}
+        logs = ('>>> Stopping backend contributions...\n'
+                '<<< All backend contributions have been stopped.\n')
+        self.assertEqual(rehearsal.validate_graceful_writer_stop(state, logs, True),
+                         (True, 'graceful SIGTERM shutdown verified'))
+
+    def test_graceful_stop_fails_closed_for_crash_oom_timeout_cleanup_and_missing_evidence(self):
+        state = {'Status': 'exited', 'Running': False, 'StartedAt': 'start', 'FinishedAt': 'finish',
+                 'OOMKilled': False, 'Error': '', 'ExitCode': 1}
+        clean = ('>>> Stopping backend contributions...\n'
+                 '<<< All backend contributions have been stopped.\n')
+        cases = (
+            ({**state, 'ExitCode': 137}, clean, True),
+            ({**state, 'OOMKilled': True}, clean, True),
+            (state, clean + 'Backend contributions cleanup failed: timed out\n', True),
+            (state, clean + 'Stopping backend contributions timed out after 30000ms\n', True),
+            (state, clean + 'Could not stop contribution\n', True),
+            (state, clean + 'Backend root container cleanup failed: unbind failed\n', True),
+            (state, '>>> Stopping backend contributions...\n', True),
+            (state, clean, False),
+            ({**state, 'Error': 'runtime error'}, clean, True),
+            ({**state, 'ExitCode': 0}, clean, True),
+        )
+        for candidate_state, logs, requested in cases:
+            with self.subTest(candidate_state=candidate_state, logs=logs, requested=requested):
+                valid, _ = rehearsal.validate_graceful_writer_stop(candidate_state, logs, requested)
+                self.assertFalse(valid)
+
+    def test_graceful_stop_requires_complete_log_capture_for_both_streams(self):
+        source = SCRIPT.read_text()
+        self.assertIn("['docker', 'logs', container]", source)
+        self.assertIn("result.returncode != 0", source)
+        self.assertIn("result.stdout + '\\n' + result.stderr", source)
+        self.assertIn('stop_writer(A)', source)
+        self.assertIn('stop_writer(B)', source)
+
     def test_inspect_not_found_is_distinguished_from_daemon_failure_even_with_empty_array_stdout(self):
         missing = mock.Mock(returncode=1, stdout='[]\n', stderr='Error: No such volume: isolated')
         with mock.patch.object(rehearsal.subprocess, 'run', return_value=missing):

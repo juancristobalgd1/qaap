@@ -175,6 +175,69 @@ def wait_for(description: str, probe, timeout: int = WAIT_SECONDS):
     raise RuntimeError(f'timed out waiting for {description} ({timeout}s)')
 
 
+def validate_graceful_writer_stop(state: dict, logs: str, stop_requested: bool,
+                                  expected_exit_code: int = 1) -> tuple[bool, str]:
+    """Require positive evidence of the backend's SIGTERM cleanup contract."""
+    if not stop_requested:
+        return False, 'stop was not requested for the live writer'
+    if not isinstance(state, dict):
+        return False, 'container state evidence is incomplete'
+    if state.get('Status') != 'exited' or state.get('Running') is not False \
+            or not state.get('StartedAt') or not state.get('FinishedAt'):
+        return False, 'container did not reach a complete exited state'
+    if state.get('OOMKilled') is not False:
+        return False, 'container was OOM-killed or OOM evidence is incomplete'
+    if state.get('Error'):
+        return False, 'container reports a Docker runtime error'
+    if state.get('ExitCode') != expected_exit_code:
+        return False, f'container exit code {state.get("ExitCode")} did not match expected graceful exit'
+    if not isinstance(logs, str) or not logs:
+        return False, 'container shutdown logs are missing'
+
+    lines = logs.lower().splitlines()
+    started = [index for index, line in enumerate(lines) if '>>> stopping backend contributions...' in line]
+    finished = [index for index, line in enumerate(lines) if '<<< all backend contributions have been stopped.' in line]
+    if len(started) != 1 or len(finished) != 1 or started[0] >= finished[0]:
+        return False, 'ordered contribution shutdown markers are missing or ambiguous'
+    failure_markers = (
+        'backend contributions cleanup failed', 'backend root container cleanup failed',
+        'could not stop contribution', 'could not initialize contribution',
+        'could not configure contribution', 'could not start contribution',
+        'timed out', 'timeout', 'uncaught exception',
+    )
+    if any(marker in line for marker in failure_markers for line in lines):
+        return False, 'container logs contain a shutdown, contribution, crash, or timeout error'
+    return True, 'graceful SIGTERM shutdown verified'
+
+
+def stop_writer(container: str) -> None:
+    """Stop one verified live writer and validate its complete Docker/log evidence."""
+    raw_state = docker('inspect', '-f', '{{json .State}}', container)
+    try:
+        before = json.loads(raw_state)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise RuntimeError(f'{container} pre-stop state evidence is incomplete') from error
+    if before.get('Running') is not True or not isinstance(before.get('Pid'), int) or before['Pid'] <= 0:
+        raise RuntimeError(f'{container} was not a live writer when graceful stop was requested')
+    docker('stop', '--time', '20', container, timeout=30)
+    raw_state = docker('inspect', '-f', '{{json .State}}', container)
+    try:
+        state = json.loads(raw_state)
+    except (TypeError, json.JSONDecodeError) as error:
+        raise RuntimeError(f'{container} post-stop state evidence is incomplete') from error
+    # `docker logs` returns both container output streams; capture CLI stderr too so
+    # daemon/engine diagnostics cannot be mistaken for complete application evidence.
+    result = subprocess.run(['docker', 'logs', container], text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(f'{container} shutdown logs could not be captured completely')
+    # The Docker CLI normally puts container stdout and stderr together on stdout.
+    # Preserve its stderr as well for engines that report stream errors separately.
+    valid, reason = validate_graceful_writer_stop(state, result.stdout + '\n' + result.stderr, True)
+    if not valid:
+        raise RuntimeError(f'{container} graceful shutdown evidence rejected: {reason}')
+
+
 def start(name: str, port: int, mode: str, waiting: bool = False):
     args = ['run', '-d', '--name', name, '--label', f'{RESOURCE_LABEL}={SUFFIX}', '--expose', str(port),
             '--network', NETWORK, '--read-only',
@@ -353,9 +416,7 @@ def main() -> int:
         if not valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id,
                                        title=FIRST_TURN_TITLE):
             raise RuntimeError('writer A API evidence changed before clean shutdown')
-        docker('stop', '--time', '20', A, timeout=30)
-        if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', A) != '0:false':
-            raise RuntimeError('writer A did not exit cleanly')
+        stop_writer(A)
         wait_for('writer B API readiness after A clean shutdown', lambda: api_ready(B, 4875), 60)
         detail = request(B, 4875, f'{API}/{conversation_id}')
         if not valid_api_turn_evidence(detail, conversation_id):
@@ -380,9 +441,7 @@ def main() -> int:
         print('PASS: after A clean shutdown, B acquired the lock and recovered the exact SQLite conversation and message')
 
         # Reverse the handoff with a fresh A process, still using the same lock inode and data volume.
-        docker('stop', '--time', '20', B, timeout=30)
-        if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', B) != '0:false':
-            raise RuntimeError('writer B did not exit cleanly before reverse handoff')
+        stop_writer(B)
         docker('rm', B)
         made_containers.discard(B)
         docker('rm', A)
@@ -405,12 +464,28 @@ def main() -> int:
         # Keep diagnostics structural; never dump request bodies, records, environment or full logs.
         print(f'FAIL: {error}', file=sys.stderr)
         for name in (A, B):
-            state = docker('inspect', '-f', '{{.State.Status}}', name, check=False)
-            if state:
-                logs = docker('logs', '--tail', '30', name, check=False)
-                categories = ('error', 'failed', 'writer promotion refused', 'ready', 'listening', 'sqlite')
-                counts = {category: sum(category in line.lower() for line in logs.splitlines()) for category in categories}
-                print(f'DIAGNOSTIC {name} state={state} structural-log-counts={json.dumps(counts, sort_keys=True)}', file=sys.stderr)
+            raw_state = docker('inspect', '-f', '{{json .State}}', name, check=False)
+            if raw_state:
+                try:
+                    state = json.loads(raw_state)
+                    summary = {key: state.get(key) for key in ('Status', 'ExitCode', 'OOMKilled', 'Running')}
+                    summary['DockerErrorPresent'] = bool(state.get('Error'))
+                except json.JSONDecodeError:
+                    summary = {'evidence': 'unparseable'}
+                try:
+                    result = subprocess.run(['docker', 'logs', name], text=True,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=False)
+                    logs = result.stdout + '\n' + result.stderr
+                    categories = ('error', 'failed', 'writer promotion refused', 'ready', 'listening', 'sqlite',
+                                  'stopping backend contributions', 'all backend contributions have been stopped',
+                                  'timed out', 'timeout')
+                    counts = {category: sum(category in line.lower() for line in logs.splitlines()) for category in categories}
+                    capture_exit = result.returncode
+                except (subprocess.SubprocessError, OSError):
+                    counts = {'log_capture_failed': 1}
+                    capture_exit = 'unavailable'
+                print(f'DIAGNOSTIC {name} state={json.dumps(summary, sort_keys=True)} '
+                      f'log-capture-exit={capture_exit} structural-log-counts={json.dumps(counts, sort_keys=True)}', file=sys.stderr)
         return 1
     finally:
         if made_volume or made_network:
