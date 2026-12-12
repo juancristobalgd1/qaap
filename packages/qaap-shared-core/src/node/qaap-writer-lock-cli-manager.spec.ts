@@ -212,19 +212,42 @@ describe('QaapWriterLockCliManager', () => {
     });
 
     describe('flock binary missing', () => {
-        it('fails closed with exit 75 when the env is set', async () => {
-            const emptyBin = path.join(tmp, 'empty-bin');
-            fs.mkdirSync(emptyBin);
-            process.env.PATH = emptyBin;
+        async function exitCodeWithPath(value: string): Promise<{ code: number | undefined; manager: TestManager }> {
+            process.env.PATH = value;
             const manager = create();
             let code: number | undefined;
             try {
                 await run(manager);
             } catch (error) {
+                expect(error, `unexpected non-exit failure: ${String(error)}`).to.be.instanceOf(ExitSignal);
                 code = (error as ExitSignal).code;
             }
+            return { code, manager };
+        }
+
+        it('fails closed with exit 75 when the env is set', async () => {
+            const emptyBin = path.join(tmp, 'empty-bin');
+            fs.mkdirSync(emptyBin);
+            const { code, manager } = await exitCodeWithPath(emptyBin);
             expect(code).to.equal(75);
+            expect(manager.runFlockCalls).to.equal(1);
             expect(superCalls).to.equal(0);
+        });
+
+        it('fails closed when PATH is empty or only has relative entries', async () => {
+            for (const value of ['', '.', 'relative/bin', `:${path.delimiter}`]) {
+                superCalls = 0;
+                const { code } = await exitCodeWithPath(value);
+                expect(code, `PATH=${JSON.stringify(value)}`).to.equal(75);
+                expect(superCalls).to.equal(0);
+            }
+        });
+
+        it('does not treat a non-executable or directory named flock as the binary', async () => {
+            const bin = path.join(tmp, 'fake-bin');
+            fs.mkdirSync(path.join(bin, 'flock'), { recursive: true });
+            const { code } = await exitCodeWithPath(bin);
+            expect(code).to.equal(75);
         });
     });
 

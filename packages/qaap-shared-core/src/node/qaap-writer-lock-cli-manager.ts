@@ -87,12 +87,40 @@ export class QaapWriterLockCliManager extends CliManager {
                     resolve(result);
                 }
             };
-            const child = childProcess.spawn('flock', ['-x', '-w', String(timeoutSec), String(FLOCK_FD)], {
-                stdio: ['ignore', 'inherit', 'inherit', fd]
-            });
-            child.once('error', error => settle({ code: null, error }));
-            child.once('close', code => settle({ code }));
+            // Resolve the binary ourselves against the current PATH instead of leaving it to libuv: libuv may fall back
+            // to a default search path when PATH has no match, so a missing flock would not reliably fail (seen on Node 24).
+            const flock = this.resolveFlock();
+            if (!flock) {
+                settle({ code: null, error: Object.assign(new Error('spawn flock ENOENT'), { code: 'ENOENT' }) as NodeJS.ErrnoException });
+                return;
+            }
+            try {
+                const child = childProcess.spawn(flock, ['-x', '-w', String(timeoutSec), String(FLOCK_FD)], {
+                    stdio: ['ignore', 'inherit', 'inherit', fd]
+                });
+                child.once('error', error => settle({ code: null, error }));
+                child.once('close', code => settle({ code }));
+            } catch (error) {
+                settle({ code: null, error: error as NodeJS.ErrnoException });
+            }
         });
+    }
+
+    /** Absolute path of the first executable `flock` found in the current `PATH`, or `undefined`. Relative and empty entries are ignored. */
+    protected resolveFlock(): string | undefined {
+        for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+            if (!dir || !path.isAbsolute(dir)) {
+                continue;
+            }
+            const candidate = path.join(dir, 'flock');
+            try {
+                if (fs.statSync(candidate).isFile()) {
+                    fs.accessSync(candidate, fs.constants.X_OK);
+                    return candidate;
+                }
+            } catch { /* not here */ }
+        }
+        return undefined;
     }
 
     protected lockTimeoutSec(): number {
