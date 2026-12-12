@@ -14,6 +14,7 @@ import pathlib
 import re
 import signal
 import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -336,9 +337,15 @@ def replace_managed_upstream(path: pathlib.Path, upstream: str, expected_current
         raise DeployError('Caddy managed route drifted or points at an unexpected destination')
     lines[index] = match.group(1) + upstream + match.group(3)
     staged = ''.join(lines)
+    metadata = path.stat()
     fd, temp_name = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
+            if hasattr(os, 'fchown'):
+                staged_metadata = os.fstat(stream.fileno())
+                if (staged_metadata.st_uid, staged_metadata.st_gid) != (metadata.st_uid, metadata.st_gid):
+                    os.fchown(stream.fileno(), metadata.st_uid, metadata.st_gid)
+            os.fchmod(stream.fileno(), stat.S_IMODE(metadata.st_mode))
             stream.write(staged)
             stream.flush()
             os.fsync(stream.fileno())
@@ -354,6 +361,42 @@ def write_route(path: pathlib.Path, upstream: str, reload: bool, container: str)
     os.environ['QAAP_BG_CURRENT_UPSTREAM'] = upstream
     if reload:
         caddy_reload(path, container)
+
+
+def managed_upstream(path: pathlib.Path) -> str:
+    source = path.read_text()
+    if source.count(MANAGED_ROUTE_MARKER) != 1:
+        raise DeployError('Caddy managed route marker is missing or ambiguous')
+    lines = source.splitlines()
+    marker = next(i for i, line in enumerate(lines) if line.strip() == MANAGED_ROUTE_MARKER)
+    for line in lines[marker + 1:]:
+        if line.strip():
+            match = re.fullmatch(r'\s*reverse_proxy\s+([^\s]+)\s*\{\s*', line)
+            if not match:
+                raise DeployError('Caddy managed route destination is invalid')
+            return match.group(1)
+    raise DeployError('Caddy managed route destination is missing')
+
+
+def recover_route(path: pathlib.Path, journal: dict, container: str) -> None:
+    """Repair only a transaction-owned route; accept an already restored route idempotently."""
+    previous = journal.get('previous_upstream')
+    candidate = journal.get('candidate_upstream')
+    if not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9._-]+:[0-9]{1,5}', previous):
+        raise DeployError('journal previous upstream is invalid')
+    actual = managed_upstream(path)
+    if actual == previous:
+        return
+    if not isinstance(candidate, str) or actual != candidate:
+        raise DeployError('Caddy route matches neither journal candidate nor previous upstream')
+    os.environ['QAAP_BG_CURRENT_UPSTREAM'] = candidate
+    write_route(path, previous, True, container)
+
+
+def recover_pending_route(path: pathlib.Path, journal: dict, container: str) -> None:
+    # `preparing` is persisted before candidate creation and before Caddy is touched.
+    if journal.get('phase') != 'preparing':
+        recover_route(path, journal, container)
 
 
 def inspect_container(name: str) -> dict:
@@ -714,8 +757,7 @@ def main() -> int:
         if state.exists():
             pending = json.loads(state.read_text())
             if pending.get('phase') not in ('committed', 'rolled-back', 'recovered'):
-                os.environ['QAAP_BG_CURRENT_UPSTREAM'] = pending['candidate_upstream']
-                write_route(caddyfile, pending['previous_upstream'], True, caddy)
+                recover_pending_route(caddyfile, pending, caddy)
                 atomic_json(state, {**pending, 'phase': 'recovered'})
                 print('recovered interrupted route transaction', file=sys.stderr)
 
@@ -803,8 +845,10 @@ def main() -> int:
             # From this point Caddy may have opened long-lived streams to the candidate.
             # Even after rollback, do not force-remove it or its network: we have no backend
             # connection counter to prove those streams have drained.
+            replace_managed_upstream(caddyfile, candidate_upstream, previous_upstream)
+            os.environ['QAAP_BG_CURRENT_UPSTREAM'] = candidate_upstream
             route_exposed = True
-            write_route(caddyfile, candidate_upstream, True, caddy)
+            caddy_reload(caddyfile, caddy)
             public_url = os.environ.get('QAAP_BG_PROXY_URL', 'http://127.0.0.1:8080')
             proxied = http_json(public_url.rstrip('/') + '/qaap/api/deploy/readiness')
             if proxied.get('ready') is not True or proxied.get('version') != expected_version:
@@ -824,7 +868,8 @@ def main() -> int:
         except BaseException:
             # Restore the previous route before removing an unsuccessful candidate.
             try:
-                write_route(caddyfile, previous_upstream, True, caddy)
+                if route_exposed:
+                    recover_route(caddyfile, pending, caddy)
                 pending['phase'] = 'rolled-back'
                 atomic_json(state, pending)
             except BaseException as rollback_error:

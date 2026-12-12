@@ -91,7 +91,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 if mask:
                     payload = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
-                response = (os.environ.get('VERSION', 'unset') + ':' + payload.decode()).encode()
+                identity = os.environ.get('QAAP_BG_GENERATION', os.environ.get('VERSION', 'unset'))
+                response = (identity + ':' + payload.decode()).encode()
                 size = len(response)
                 header = bytes([0x81, size]) if size < 126 else bytes([0x81, 126]) + struct.pack('!H', size)
                 self.wfile.write(header + response)
@@ -158,7 +159,7 @@ def send(sock, message):
     return data.decode()
 
 old = connect()
-active_version = 'old' if sys.argv[1] == 'success' else 'new'
+active_version = os.environ['QAAP_BG_PREVIOUS_UPSTREAM'].rsplit(':', 1)[0]
 assert send(old, 'before-switch') == active_version + ':before-switch'
 env = os.environ.copy()
 if sys.argv[1] == 'success':
@@ -172,17 +173,50 @@ if sys.argv[1] == 'success':
 else:
     env['QAAP_BG_VERSION'] = 'new'
     env['QAAP_BG_PROXY_URL'] = f'http://127.0.0.1:{port + 1}'
-    result = subprocess.run(['python3', os.environ['QAAP_BG_ORCHESTRATOR'], 'deploy'], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    import http.server, json, threading
+    previous_generation = env['QAAP_BG_PREVIOUS_UPSTREAM'].rsplit(':', 1)[0]
+    verification_arrived = threading.Event()
+    allow_verification = threading.Event()
+    class VerificationHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            verification_arrived.set()
+            if not allow_verification.wait(15):
+                self.send_error(504)
+                return
+            payload = json.dumps({'ready': True, 'version': 'intentionally-wrong'}).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        def log_message(self, *_): pass
+    verification_server = http.server.ThreadingHTTPServer(('127.0.0.1', port + 1), VerificationHandler)
+    threading.Thread(target=verification_server.serve_forever, daemon=True).start()
+    process = subprocess.Popen(['python3', os.environ['QAAP_BG_ORCHESTRATOR'], 'deploy'], env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert verification_arrived.wait(15), 'candidate route was not exposed before proxy verification'
+    candidate_socket = connect()
+    candidate_state = json.load(open(os.environ['QAAP_BG_STATE_FILE']))
+    candidate_generation = candidate_state['container']
+    assert send(candidate_socket, 'during-cutover') == candidate_generation + ':during-cutover', \
+        'new WebSocket did not reach exposed candidate before rollback'
+    allow_verification.set()
+    result_code = process.wait(timeout=20)
+    verification_server.shutdown()
+    verification_server.server_close()
+    result = subprocess.CompletedProcess(process.args, result_code)
     assert result.returncode != 0, 'intentional post-switch verification failure unexpectedly passed'
-    import json
     with open(os.path.join(os.environ['QAAP_BG_TMP'], 'retained-candidates'), 'a') as retained:
         state = json.load(open(os.environ['QAAP_BG_STATE_FILE']))
         retained.write(state['container'] + ' ' + state['network'] + '\n')
     subprocess.run(['docker', 'inspect', state['container']], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(['docker', 'network', 'inspect', state['network']], check=True, stdout=subprocess.DEVNULL)
-    assert send(old, 'after-rollback') == 'new:after-rollback', 'established WebSocket did not stay on new backend across rollback'
+    assert send(old, 'after-rollback') == previous_generation + ':after-rollback', 'pre-existing WebSocket left the previous backend'
+    assert send(candidate_socket, 'after-rollback') == candidate_generation + ':after-rollback', \
+        'WebSocket on rolled-back candidate did not survive route reversal'
+    candidate_socket.close()
     fresh = connect()
-    assert send(fresh, 'rollback-route') == 'old:rollback-route', 'new WebSocket did not reach restored previous upstream'
+    assert send(fresh, 'rollback-route') == previous_generation + ':rollback-route', \
+        'new WebSocket did not reach restored previous upstream'
     fresh.close()
     print('PASS: bidirectional WebSocket survives rollback; new session reaches restored upstream')
 old.close()
@@ -192,9 +226,9 @@ docker build -q --build-arg VERSION=new -t "qaap-bg-smoke-new:$SUFFIX" "$TMP" >/
 docker build -q --build-arg VERSION=new --build-arg STATUS=unready \
     -t "qaap-bg-smoke-unready:$SUFFIX" "$TMP" >/dev/null
 docker network create "$NET" >/dev/null
-docker run -d --name "$ACTIVE" --network "$NET" "qaap-bg-smoke-old:$SUFFIX" >/dev/null
+docker run -d --name "$ACTIVE" --network "$NET" --env QAAP_BG_GENERATION="$ACTIVE" "qaap-bg-smoke-old:$SUFFIX" >/dev/null
 cat > "$TMP/Caddyfile" <<EOF
-:$PORT {
+http://:$PORT {
     # Representative Qaap site policy: leave headers and proxy drain settings intact.
     header X-Content-Type-Options nosniff
     # QAAP_BLUE_GREEN_MANAGED_UPSTREAM
@@ -207,7 +241,7 @@ cat > "$TMP/Caddyfile" <<EOF
         }
     }
 }
-witness.local:$PORT {
+http://witness.local:$PORT {
     header X-Witness stable
     reverse_proxy $ACTIVE:4873
 }
@@ -286,12 +320,13 @@ wait "$held_pid"
 assert_witness_unchanged 'successful route change'
 pass 'in-flight request completes on old backend while new requests reach candidate'
 
-# Exercise actual bidirectional WebSocket frames through real Caddy. The rollback case owns a
-# socket to the new backend while a second candidate is briefly routed, then confirms fresh
-# sockets reach the restored old backend. The success case then cuts over old to new.
+# Exercise actual bidirectional WebSocket frames through real Caddy. The rollback case starts
+# after the successful cutover above and uses that committed candidate as the true previous route.
 export QAAP_BG_ORCHESTRATOR="$ROOT/scripts/qaap-blue-green.py" QAAP_BG_TMP="$TMP"
+previous_candidate="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
+export QAAP_BG_PREVIOUS_UPSTREAM="$previous_candidate:4874"
 python3 "$TMP/websocket-cutover.py" rollback
-python3 "$TMP/websocket-cutover.py" success
+export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
 
 # Simulate SIGKILL after the route changed but before the journal committed. The next invocation
 # must restore the recorded old upstream before it tries to prepare its own candidate.
@@ -309,9 +344,20 @@ PY
 export QAAP_BG_VERSION=wrong
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'recovery test candidate unexpectedly passed'; fi
 route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
-[[ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$route_now")" == old ]] || fail 'interrupted transaction recovery did not restore old upstream'
+[[ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$route_now")" == new ]] || fail 'interrupted transaction recovery did not preserve the journal previous upstream'
 assert_witness_unchanged 'journal recovery rollback'
-pass 'next invocation recovers a switching journal before another candidate attempt'
+pass 'next invocation idempotently recovers a switching journal already at its previous upstream'
+
+# A preparing journal never touched the route; recovery must not reload Caddy. An already
+# restored previous route is also idempotent, while any third destination is rejected.
+python3 - "$QAAP_BG_STATE_FILE" "$QAAP_BG_CADDYFILE" <<'PY'
+import json,sys
+j=json.load(open(sys.argv[1])); j['phase']='preparing'; json.dump(j,open(sys.argv[1],'w'))
+PY
+export QAAP_BG_VERSION=wrong
+if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'preparing recovery candidate unexpectedly passed'; fi
+[[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'preparing failure journal phase missing'
+pass 'preparing recovery leaves route intact and candidate failure rolls back without route mutation'
 
 inspect="$(docker inspect "$candidate")"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1])[0]; assert all(m["Type"] == "tmpfs" for m in d["Mounts"]), d["Mounts"]; assert not any("docker.sock" in str(m) for m in d["Mounts"]); assert d["HostConfig"]["ReadonlyRootfs"]; assert d["HostConfig"]["CapDrop"] == ["ALL"]; assert d["HostConfig"]["PortBindings"] in (None, {})' "$inspect"

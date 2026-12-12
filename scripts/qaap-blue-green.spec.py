@@ -350,6 +350,12 @@ class TenantActivityCoverageTest(unittest.TestCase):
 
 
 class ManagedCaddyRouteTest(unittest.TestCase):
+    def test_isolated_smoke_sites_both_disable_automatic_https(self) -> None:
+        source = pathlib.Path(__file__).resolve().parent / 'qaap-blue-green-smoke-test.sh'
+        script = source.read_text()
+        self.assertIn('http://:$PORT {', script)
+        self.assertIn('http://witness.local:$PORT {', script)
+
     def test_checked_in_multisite_template_uses_supported_managed_seam(self) -> None:
         source = pathlib.Path(__file__).resolve().parents[1] / 'deploy/caddy/Caddyfile'
         with tempfile.TemporaryDirectory() as directory:
@@ -391,6 +397,43 @@ class ManagedCaddyRouteTest(unittest.TestCase):
                 with self.assertRaises(qaap_blue_green.DeployError):
                     qaap_blue_green.replace_managed_upstream(path, 'candidate:4874', 'old:4873')
                 self.assertEqual(path.read_text(), content)
+
+    def test_replace_preserves_mode_and_recovery_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'Caddyfile'
+            path.write_text('# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy old:4873 {\n}\n')
+            path.chmod(0o640)
+            journal = {'phase': 'switching', 'previous_upstream': 'old:4873',
+                       'candidate_upstream': 'candidate:4874'}
+            with mock.patch.object(qaap_blue_green, 'caddy_reload') as reload_caddy:
+                qaap_blue_green.recover_route(path, journal, 'test-caddy')
+                reload_caddy.assert_not_called()
+                qaap_blue_green.replace_managed_upstream(path, 'candidate:4874', 'old:4873')
+                qaap_blue_green.recover_route(path, journal, 'test-caddy')
+                reload_caddy.assert_called_once_with(path, 'test-caddy')
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+            self.assertEqual(qaap_blue_green.managed_upstream(path), 'old:4873')
+
+    def test_recovery_rejects_third_destination_without_overwriting(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'Caddyfile'
+            content = '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy operator:4873 {\n}\n'
+            path.write_text(content)
+            journal = {'phase': 'switching', 'previous_upstream': 'old:4873',
+                       'candidate_upstream': 'candidate:4874'}
+            with mock.patch.object(qaap_blue_green, 'caddy_reload') as reload_caddy:
+                with self.assertRaises(qaap_blue_green.DeployError):
+                    qaap_blue_green.recover_route(path, journal, 'test-caddy')
+                reload_caddy.assert_not_called()
+            self.assertEqual(path.read_text(), content)
+
+    def test_preparing_recovery_never_inspects_or_reloads_route(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'Caddyfile'
+            journal = {'phase': 'preparing'}
+            with mock.patch.object(qaap_blue_green, 'recover_route') as recover:
+                qaap_blue_green.recover_pending_route(path, journal, 'test-caddy')
+                recover.assert_not_called()
 
 
 class CandidateRetirementTest(unittest.TestCase):
