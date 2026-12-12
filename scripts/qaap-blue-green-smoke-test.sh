@@ -190,6 +190,9 @@ docker build -q --build-arg "QAAP_BUILD_SHA=$BUILD_SHA" --build-arg QAAP_IDE_POR
     -t "$REAL_IMAGE" "$ROOT" >/dev/null
 export QAAP_BG_IMAGE="$REAL_IMAGE" QAAP_BG_VERSION="$BUILD_SHA"
 export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
+# The earlier mock scenarios deliberately use a 3-second deadline. Give the real backend time
+# to restore its stores and finish startup before checking its candidate readiness contract.
+export QAAP_BG_TIMEOUT_SECONDS=120
 python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null
 real_response="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["ready"] is True and d["prepared"] is True and d["status"] == "candidate-prepared" and d["servesTraffic"] is False and d["build"] == sys.argv[2] and d["version"] == sys.argv[2], d' "$real_response" "$BUILD_SHA"
