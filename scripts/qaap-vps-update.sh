@@ -498,8 +498,83 @@ switch_public_host() {
     printf '%s' "$host"
 }
 
+# Outage phases (best effort, never fails or slows the deploy): ONE greppable line,
+#   [qaap-vps-update] QAAP_DEPLOY_PHASES stop_ms=... recreate_ms=... boot_ms=... ready_ms=...
+# Evidence is queried after the switch, so nothing runs in the background (nothing for the EXIT trap to
+# leak): start_switch_samplers records T0 (just before `docker compose up -d`) and the old theia container
+# id; collect_switch_metrics replays `docker events --since T0 --until now` (finite, 5 s cap) for the
+# compose service `theia` and reads the backend's `[qaap-lifecycle] serving at <iso> after N ms` line from
+# `docker compose logs --since T0` (8 s cap). Phase definitions (ms, GNU date/coreutils only):
+#   stop_ms     old container `kill` event -> its `die` event (graceful shutdown: drain, listener close, exit)
+#   recreate_ms old container `die` event -> first `start` event of the new container (create/rename/start)
+#   boot_ms     new container `start` event -> the backend's "serving at" timestamp (node boot until listening)
+#   ready_ms    backend "serving at" timestamp -> first successful loopback readiness probe after the outage
+#               (the loopback sampler's ok time; clamped at 0, includes up to one 250 ms sampling interval)
+# Any phase whose evidence is missing prints n/a. Old container = the id captured before the switch; if
+# unknown (first deploy), the first container to die is treated as the old one.
+SWITCH_PHASES_T0_MS=''
+SWITCH_PHASES_OLD_ID=''
+
+switch_phases_begin() {
+    SWITCH_PHASES_T0_MS="$(switch_now_ms)"
+    SWITCH_PHASES_OLD_ID="$(timeout 5 docker compose ps -q theia 2>/dev/null | head -n 1 | tr -d '\r' || true)"
+}
+
+switch_phases_line() {
+    local ok_ms="${1:-}" t0="${SWITCH_PHASES_T0_MS:-}" old_id="${SWITCH_PHASES_OLD_ID:-}"
+    local stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a
+    if [[ "$t0" =~ ^[0-9]+$ ]] && command -v docker >/dev/null 2>&1; then
+        local since until_s events ts act id is_old kill_ms='' die_ms='' start_ms=''
+        local since_iso logs iso serving_ms=''
+        since="$((t0 / 1000)).$(printf '%03d' $((t0 % 1000)))"
+        until_s="$(date +%s 2>/dev/null || true)"
+        [[ "$until_s" =~ ^[0-9]+$ ]] || until_s=''
+        if [[ -n "$until_s" ]]; then
+            events="$(timeout 5 docker events --since "$since" --until "$((until_s + 1))" --filter type=container \
+                --filter label=com.docker.compose.service=theia --filter event=kill --filter event=die \
+                --filter event=start --format '{{.TimeNano}} {{.Action}} {{.ID}}' 2>/dev/null || true)"
+            while read -r ts act id; do
+                [[ "$ts" =~ ^[0-9]+$ ]] || continue
+                ts=$((ts / 1000000))
+                if [[ -n "$old_id" ]]; then
+                    [[ "$id" == "$old_id" ]] && is_old=1 || is_old=0
+                else
+                    [[ -z "$die_ms" ]] && is_old=1 || is_old=0
+                fi
+                if [[ "$act" == kill && "$is_old" == 1 && -z "$kill_ms" ]]; then
+                    kill_ms="$ts"
+                elif [[ "$act" == die && "$is_old" == 1 && -z "$die_ms" ]]; then
+                    die_ms="$ts"
+                elif [[ "$act" == start && "$is_old" == 0 && -n "$die_ms" && -z "$start_ms" ]]; then
+                    start_ms="$ts"
+                fi
+            done <<< "$events"
+        fi
+        [[ -n "$kill_ms" && -n "$die_ms" && "$die_ms" -ge "$kill_ms" ]] && stop_ms=$((die_ms - kill_ms))
+        [[ -n "$die_ms" && -n "$start_ms" && "$start_ms" -ge "$die_ms" ]] && recreate_ms=$((start_ms - die_ms))
+        since_iso="$(date -u -d "@$((t0 / 1000))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || true)"
+        if [[ -n "$since_iso" ]]; then
+            logs="$(timeout 8 docker compose logs --no-color --since "$since_iso" theia 2>/dev/null \
+                | grep -F '[qaap-lifecycle] serving at ' | tail -n 1 || true)"
+            iso="$(printf '%s' "$logs" | sed -n 's/.*serving at \([^ ]*\) after.*/\1/p')"
+            if [[ -n "$iso" ]]; then
+                serving_ms="$(date -d "$iso" +%s%3N 2>/dev/null || true)"
+                [[ "$serving_ms" =~ ^[0-9]+$ ]] || serving_ms=''
+            fi
+        fi
+        [[ -n "$start_ms" && -n "$serving_ms" && "$serving_ms" -ge "$start_ms" ]] && boot_ms=$((serving_ms - start_ms))
+        if [[ -n "$serving_ms" && "$ok_ms" =~ ^[0-9]+$ ]]; then
+            ready_ms=$((ok_ms - serving_ms))
+            (( ready_ms < 0 )) && ready_ms=0
+        fi
+    fi
+    echo "[qaap-vps-update] QAAP_DEPLOY_PHASES stop_ms=$stop_ms recreate_ms=$recreate_ms boot_ms=$boot_ms ready_ms=$ready_ms"
+    return 0
+}
+
 start_switch_samplers() {
     SWITCH_METRICS_PIDS=()
+    switch_phases_begin || true
     command -v curl >/dev/null 2>&1 || return 0
     SWITCH_METRICS_DIR="$(mktemp -d -t qaap-switch-metrics.XXXXXXXX 2>/dev/null)" || { SWITCH_METRICS_DIR=''; return 0; }
     ( switch_sampler_loopback "$SWITCH_METRICS_DIR/loopback" >/dev/null 2>&1 ) &
@@ -513,9 +588,9 @@ start_switch_samplers() {
 }
 
 collect_switch_metrics() {
-    [[ -n "$SWITCH_METRICS_DIR" ]] || return 0
+    [[ -n "$SWITCH_METRICS_DIR" ]] || { switch_phases_line '' || true; return 0; }
     : > "$SWITCH_METRICS_DIR/stop"
-    local pid fail_ms ok_ms non200 max_hold outage_ms=n/a caddy_non200=n/a caddy_hold=n/a
+    local pid fail_ms='' ok_ms='' non200 max_hold outage_ms=n/a caddy_non200=n/a caddy_hold=n/a
     for pid in "${SWITCH_METRICS_PIDS[@]}"; do
         wait "$pid" || true
     done
@@ -533,6 +608,7 @@ collect_switch_metrics() {
         caddy_hold="${max_hold:-n/a}"
     fi
     echo "[qaap-vps-update] switch metrics: QAAP_DEPLOY_OUTAGE_MS=$outage_ms caddy_non200=$caddy_non200 caddy_max_hold_s=$caddy_hold"
+    switch_phases_line "$ok_ms" || true
     rm -rf "$SWITCH_METRICS_DIR" || true
     SWITCH_METRICS_DIR=''
     SWITCH_METRICS_PIDS=()

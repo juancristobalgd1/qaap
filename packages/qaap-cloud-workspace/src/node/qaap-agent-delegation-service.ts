@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -141,6 +142,9 @@ interface QaapDelegationTurnOutcome {
 @injectable()
 export class QaapAgentDelegationService {
 
+    @inject(QaapBackgroundWorkGate) @optional()
+    protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
     @inject(QaapAgentConversationStore)
     protected readonly store: QaapAgentConversationStore;
 
@@ -194,6 +198,11 @@ export class QaapAgentDelegationService {
         this.store.onDidRequestCancel(conversationId => {
             if (this.enabled()) {
                 this.onParentStopRequested(conversationId);
+            }
+        });
+        this.workGate?.onDidResume(() => {
+            if (this.enabled()) {
+                this.reconcile();
             }
         });
         sweepStaleQaapDelegationMcpConfigs();
@@ -257,7 +266,8 @@ export class QaapAgentDelegationService {
         if (this.turnChildrenOf(ctx, parent).length + this.inFlightCount(parent.id) >= QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN) {
             throw new QaapAgentDelegationError('limit-reached', `This turn already created ${QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN} children.`);
         }
-        const queued = this.occupancy(parent.id) >= this.maxConcurrent();
+        // While the deploy drain runs (or the backend stops) a new child is only queued: it starts after the restart.
+        const queued = this.occupancy(parent.id) >= this.maxConcurrent() || this.workGate?.shouldStartNewWork() === false;
         this.adjustInFlight(parent.id, 1);
         const stopEpoch = this.stopEpochOf(parent.id);
         let childId: string;
@@ -883,7 +893,8 @@ export class QaapAgentDelegationService {
     }
 
     protected drainNow(parentId: string): void {
-        if (this.retiredParents.has(parentId)) {
+        // Deploy drain / shutdown: queued children keep their place (persisted) and start after the restart.
+        if (this.retiredParents.has(parentId) || this.workGate?.shouldStartNewWork() === false) {
             return;
         }
         const queued = this.childrenOf(parentId)
@@ -972,6 +983,7 @@ export class QaapAgentDelegationService {
     protected evaluateWake(parentId: string): boolean {
         const parent = this.store.get(parentId);
         if (!parent || parent.archived || this.retiredParents.has(parentId) || this.waitingParents.has(parentId)
+            || this.workGate?.shouldStartNewWork() === false
             || !isQaapAgentDelegationEnabled(process.env) || !this.isQuiescent(parent)) {
             return false;
         }

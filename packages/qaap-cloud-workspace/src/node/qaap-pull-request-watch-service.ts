@@ -40,6 +40,7 @@ import {
     type QaapGithubJobLogTail,
     type QaapGithubPullRequestRecord,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
@@ -206,6 +207,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     @inject(QaapWebPushService) @optional()
     protected readonly push: QaapWebPushService | undefined;
 
+    @inject(QaapBackgroundWorkGate) @optional()
+    protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
     protected github: QaapPullRequestWatchGithub = DEFAULT_GITHUB;
     protected sweepTimer: ReturnType<typeof setInterval> | undefined;
     /** Conversations currently being polled — prevents overlapping sweeps on the same thread. */
@@ -222,6 +226,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     @postConstruct()
     protected init(): void {
         this.store.onDidChange(event => this.onConversationEvent(event));
+        this.workGate?.onDidResume(() => { void this.sweep(); });
     }
 
     onStart(): void {
@@ -565,6 +570,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     /** Polls one watched conversation. Serialized per conversation via {@link inFlight}. */
     async pollConversation(conversationId: string, now: number = this.now(), force = false): Promise<void> {
         if (this.inFlight.has(conversationId)) {
+            return;
+        }
+        // Deploy drain / shutdown: no GitHub reads and no agent wake-ups; the next sweep (or the restart) polls again.
+        if (this.workGate?.shouldStartNewWork() === false) {
             return;
         }
         const conv = this.store.get(conversationId);

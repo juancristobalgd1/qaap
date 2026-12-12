@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
@@ -31,6 +32,9 @@ export class QaapSelfRepairDrainer implements BackendApplicationContribution {
     @inject(QaapDockerOrchestrator)
     protected readonly docker: QaapDockerOrchestrator;
 
+    @inject(QaapBackgroundWorkGate) @optional()
+    protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
     protected timer: NodeJS.Timeout | undefined;
     protected ticking = false;
 
@@ -56,6 +60,10 @@ export class QaapSelfRepairDrainer implements BackendApplicationContribution {
     /** One round: drain everything, then file. Exposed for tests. */
     async tick(): Promise<void> {
         if (this.ticking) {
+            return;
+        }
+        // Deploy drain or shutdown: no new outbound work; the outboxes keep their entries for the next tick.
+        if (this.workGate?.shouldStartNewWork() === false) {
             return;
         }
         this.ticking = true;

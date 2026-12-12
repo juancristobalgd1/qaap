@@ -12,6 +12,7 @@ import { QAAP_PREVIEW_ACCESS_COOKIE_NAME } from '@theia/qaap-shared-core/lib/nod
 import { QAAP_PREVIEW_ROUTE_HEADER } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
 import { buildQaapPreviewId } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
 import type { QaapSqliteStore } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { QaapTenantBackendProxyContribution } from './qaap-tenant-backend-proxy';
 import { QaapTenantPreviewRouteTable } from './qaap-tenant-preview-route-table';
 
@@ -75,6 +76,8 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
         backends.set(tenant, server);
     }
 
+    let gate: QaapBackgroundWorkGate;
+
     beforeEach(async () => {
         backends = new Map();
         seen = [];
@@ -99,6 +102,8 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
             installRequestRouter(server: http.Server): void;
             installUpgradeRouter(server: http.Server): void;
         };
+        gate = new QaapBackgroundWorkGate();
+        proxy.workGate = gate;
         proxy.previewRoutes = routes;
         proxy.auth = {
             authenticate: () => signedIn
@@ -196,6 +201,40 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
         }
         expect(seen[0].headers.cookie).to.equal('app=1');
         expect(originalHits).to.deep.equal([]);
+    });
+
+    describe('while the backend is draining', () => {
+        it('marks a public-preview response Connection: close, and leaves normal operation alone', async () => {
+            routes.record({ kind: 'share', id: SHARE }, 'alice');
+            const normal = await request(`/qaap-dev/public/${SHARE}/`);
+            expect(normal.headers.connection).to.equal('keep-alive');
+            gate.setDeployDraining(true);
+            const draining = await request(`/qaap-dev/public/${SHARE}/`);
+            expect(draining.body).to.equal(`alice:/qaap-dev/public/${SHARE}/`);
+            expect(draining.headers.connection).to.equal('close');
+        });
+
+        it('marks a tenant-routed authenticated response Connection: close, even if the tenant answers keep-alive', async () => {
+            signedIn = 'alice';
+            backends.get('alice')!.removeAllListeners('request');
+            backends.get('alice')!.on('request', (_req, res: http.ServerResponse) => {
+                res.setHeader('Connection', 'keep-alive');
+                res.end('tenant');
+            });
+            expect((await request('/qaap-dev/api/current')).headers.connection).to.equal('keep-alive');
+            gate.setDeployDraining(true);
+            const draining = await request('/qaap-dev/api/current');
+            expect(draining.body).to.equal('tenant');
+            expect(draining.headers.connection).to.equal('close');
+            expect(originalHits).to.deep.equal([]);
+        });
+
+        it('marks control-plane responses too, and leaves WebSocket upgrades alone', async () => {
+            gate.setDeployDraining(true);
+            expect((await request('/anything')).headers.connection).to.equal('close');
+            routes.record({ kind: 'preview', id: ALICE_PREVIEW }, 'alice');
+            expect(await upgrade('/hmr', `${ALICE_PREVIEW}.${BASE_DOMAIN}`)).to.deep.equal({ status: 101, upgraded: true });
+        });
     });
 
     it('leaves unknown share tokens to the control plane (legacy shares / 404)', async () => {

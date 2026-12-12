@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { routineIsDue } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-routine';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
 import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
@@ -19,6 +20,9 @@ export class QaapWorkHubRoutineScheduler {
     @inject(QaapWorkHubRoutineRunner)
     protected readonly runner: QaapWorkHubRoutineRunner;
 
+    @inject(QaapBackgroundWorkGate) @optional()
+    protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
     protected timer: NodeJS.Timeout | undefined;
     protected ticking = false;
 
@@ -29,8 +33,14 @@ export class QaapWorkHubRoutineScheduler {
         void this.tick();
     }
 
-    protected async tick(): Promise<void> {
+    /** One scheduling round. Exposed for tests. */
+    async tick(): Promise<void> {
         if (this.ticking) {
+            return;
+        }
+        // Deploy drain or shutdown: start nothing. A routine due now is still due on the first tick after the
+        // restart (`lastRunAt` is persisted), and it runs once: the run stamps `lastRunAt`.
+        if (this.workGate?.shouldStartNewWork() === false) {
             return;
         }
         this.ticking = true;

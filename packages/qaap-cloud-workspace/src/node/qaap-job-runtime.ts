@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { Emitter, Event } from '@theia/core';
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { ChildProcess } from 'child_process';
 import * as os from 'os';
 import * as path from 'path';
@@ -22,6 +22,7 @@ import {
     QaapJobRetryPolicy,
 } from '../common/qaap-job';
 import { QaapJobFunctionRegistry } from './qaap-job-function-registry';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import type { NormalizedJobRequest, PersistedJobGraph, QaapJobRuntimeContext, QaapJobTerminalState } from './qaap-job-runtime-context';
 import { assertDependenciesExtracted, buildJobExtracted, cancelExtracted, createExtracted, createGraphExtracted, initExtracted, insertJobExtracted, listExtracted, listGraphsExtracted, normalizeRequestExtracted, pruneRetainedJobsExtracted, shutdownExtracted } from './qaap-job-runtime-render2';
@@ -76,6 +77,10 @@ export class QaapJobRuntime implements QaapJobRuntimeContext {
     /** @internal Used by the extracted qaap-job-runtime-* modules. */
     public readonly tenantSpawn: QaapTenantSpawnService;
 
+    @inject(QaapBackgroundWorkGate) @optional()
+    /** @internal Used by the extracted qaap-job-runtime-* modules. */
+    public readonly workGate: QaapBackgroundWorkGate | undefined;
+
     @inject(QaapJobFunctionRegistry)
     /** @internal Used by the extracted qaap-job-runtime-* modules. */
     public readonly functionRegistry: QaapJobFunctionRegistry;
@@ -122,6 +127,8 @@ export class QaapJobRuntime implements QaapJobRuntimeContext {
     @postConstruct()
     protected init(): void {
         initExtracted(this);
+        // A deploy drain that ends without a restart (aborted deploy) must not leave queued jobs waiting.
+        this.workGate?.onDidResume(() => this.drainQueue());
     }
 
     create(request: QaapCreateJobRequest, ownerLogin?: string): QaapCreateJobResult {

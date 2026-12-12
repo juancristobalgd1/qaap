@@ -101,6 +101,10 @@ export function drainQueueExtracted(ctx: QaapJobRuntimeContext): void {
                             - (runningByOwner.get(right.ownerLogin ?? '') ?? 0);
                         return load || left.createdAt - right.createdAt;
                     });
+                // Deploy drain / shutdown: queued jobs stay queued (persisted) and start after the restart.
+                if (ctx.workGate?.shouldStartNewWork() === false) {
+                    break;
+                }
                 const candidate = candidates.find(job => ctx.canStart(job));
                 if (!candidate) {
                     break;
