@@ -63,9 +63,10 @@ def rehearse_backend_admission(container: str, port: int, generation: str, build
                                token: str, caddy: str, listen: str) -> None:
     """Exercise the candidate's real fence and conversation HTTP routes using disposable state."""
     script = r"""const http=require('http');let raw='';process.stdin.setEncoding('utf8');
-process.stdin.on('data',x=>raw+=x);process.stdin.on('end',async()=>{let agent;try{
+process.stdin.on('data',x=>raw+=x);process.stdin.on('end',async()=>{let agent;let stage='input';let observedStatus='none';try{
 const p=JSON.parse(raw);agent=new http.Agent({keepAlive:true,maxSockets:1});
 const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
+ stage=path;observedStatus='none';
  const data=body===undefined?undefined:Buffer.from(JSON.stringify(body));
  const headers={};if(data){headers['content-type']='application/json';headers['content-length']=String(data.length);}
  if(token)headers['x-qaap-admission-token']=token;
@@ -74,7 +75,7 @@ const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
   if(!socket){reject(new Error('HTTP response socket was unavailable'));return;}
   const socketId=`${socket.localPort}:${socket.remotePort}`;
   let text='';res.setEncoding('utf8');res.on('data',chunk=>text+=chunk);
-  res.on('end',()=>resolve({status:res.statusCode,body:text,socket:socketId}));
+  res.on('end',()=>{observedStatus=String(res.statusCode);resolve({status:res.statusCode,body:text,socket:socketId});});
  });req.on('error',reject);if(data)req.write(data);req.end();
 });
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
@@ -103,7 +104,7 @@ const cwd='/workspace/repos/users/_dev/qaap-bg-admission/rehearsal';
 const create=(clientRequestId,agent='qaiq')=>({cwd,agent,clientRequestId});
 const turnPath=id=>conversationPath+'/'+encodeURIComponent(id)+'/messages';
 const getConversation=id=>request('127.0.0.1',p.port,conversationPath+'/'+encodeURIComponent(id));
-const waitFor=async(predicate,label)=>{const deadline=Date.now()+15000;while(Date.now()<deadline){if(await predicate())return;await new Promise(resolve=>setTimeout(resolve,50));}throw new Error('timed out waiting for '+label);};
+const waitFor=async(predicate,label)=>{stage='wait:'+label;const deadline=Date.now()+15000;while(Date.now()<deadline){if(await predicate())return;await new Promise(resolve=>setTimeout(resolve,50));}throw new Error('timed out');};
 const key='qaap-bg-'+p.generation.replace(/[^A-Za-z0-9]/g,'');
 const startFile='/tmp/'+key+'-started',releaseFile='/tmp/'+key+'-release',runFile='/tmp/'+key+'-runs';
 const fs=require('fs');
@@ -200,7 +201,7 @@ assert(before.socket===firstTurn.socket&&firstTurn.socket===close.socket&&close.
  'conversation route did not reuse one persistent backend connection');
 agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:1,
  activeTurnCountedOnce:true,rejectedMessageUnpersisted:true,turnCompletedOnce:true,retryExecutedOnce:true}));
-}catch(error){agent?.destroy();process.stderr.write(String(error&&error.message||'backend rehearsal failed'));process.exitCode=1;}});"""
+}catch(error){agent?.destroy();const name=error&&typeof error.name==='string'&&/^[A-Za-z]+$/.test(error.name)?error.name:'Error';const raw=String(error&&error.message||'');const safeMessage=raw.startsWith('BG_REHEARSAL_ASSERT:')?raw.slice('BG_REHEARSAL_ASSERT:'.length):(/timed out/.test(raw)?'timeout':'request-failed');process.stderr.write(JSON.stringify({diagnostic:'backend-admission-rehearsal',stage,errorType:name,expected:safeMessage,obtained:`HTTP ${observedStatus}`}));process.exitCode=1;}});"""
     payload = json.dumps({'port': port, 'generation': generation, 'build': build,
                           'token': token, 'caddy': caddy, 'listen': int(listen),
                           'operationId': str(uuid.uuid4()), 'otherOperationId': str(uuid.uuid4())})
@@ -211,8 +212,13 @@ agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsA
     except subprocess.TimeoutExpired as error:
         raise DeployError('real backend admission rehearsal timed out') from error
     if result.returncode:
-        diagnostic = re.search(r'BG_REHEARSAL_ASSERT:([a-z0-9-]+)', result.stderr or '')
-        detail = f'assertion {diagnostic.group(1)}' if diagnostic else 'request or assertion failed'
+        try:
+            diagnostic = json.loads(result.stderr or '')
+        except json.JSONDecodeError:
+            diagnostic = None
+        detail = (f"stage={diagnostic.get('stage', 'unknown')}; type={diagnostic.get('errorType', 'Error')}; "
+                  f"expected={diagnostic.get('expected', 'unknown')}; obtained={diagnostic.get('obtained', 'unknown')}") \
+            if isinstance(diagnostic, dict) else 'diagnostic unavailable (invalid child output)'
         raise DeployError(f'real backend admission rehearsal failed: {detail}')
     try:
         evidence = json.loads(result.stdout)

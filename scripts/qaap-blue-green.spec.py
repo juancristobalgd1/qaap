@@ -41,11 +41,17 @@ class CandidateEnvironmentTest(unittest.TestCase):
         with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
             returncode=1,
             stdout='',
-            stderr='BG_REHEARSAL_ASSERT:accepted-conversation-identifiers-mismatch secret-token',
+            stderr=json.dumps({
+                'diagnostic': 'backend-admission-rehearsal',
+                'stage': '/qaap/api/agent-conversations',
+                'errorType': 'Error',
+                'expected': 'accepted-conversation-identifiers-mismatch',
+                'obtained': 'HTTP 200',
+            }),
         )):
             with self.assertRaisesRegex(
                 qaap_blue_green.DeployError,
-                'assertion accepted-conversation-identifiers-mismatch',
+                'stage=/qaap/api/agent-conversations; type=Error; expected=accepted-conversation-identifiers-mismatch; obtained=HTTP 200',
             ) as error:
                 qaap_blue_green.rehearse_backend_admission(
                     'candidate', 4873, 'generation', 'build', 'secret-token', 'caddy', '8080')
