@@ -2,8 +2,11 @@
 """Optional Linux local-filesystem single-writer gate for an isolated rehearsal."""
 import fcntl
 import os
+import stat
 import sqlite3
 import sys
+import time
+from urllib.parse import quote
 
 
 def main() -> int:
@@ -14,19 +17,47 @@ def main() -> int:
     if mode != 'promote':
         print('writer promotion refused: QAAP_BG_WRITER_MODE must be prepare or promote', file=sys.stderr)
         return 78
-    if not lock_path:
-        print('writer promotion refused: QAAP_BG_WRITER_LOCK_PATH is required', file=sys.stderr)
+    if not lock_path or not os.path.isabs(lock_path):
+        print('writer promotion refused: QAAP_BG_WRITER_LOCK_PATH must be an absolute path', file=sys.stderr)
         return 73
     if len(sys.argv) < 2:
         print('writer gate requires a command', file=sys.stderr)
         return 2
     try:
-        # Keep this inode stable and never replace/unlink it while any contender may run.
-        lock_file = open(lock_path, 'a+b')
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        before = os.stat(lock_path, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            raise OSError('lock path is not a regular file')
+        lock_file = open(lock_path, 'r+b')
+        opened = os.fstat(lock_file.fileno())
+        if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+            raise OSError('lock file identity changed while opening')
+        timeout = float(os.environ.get('QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS', '30'))
+        if timeout <= 0 or timeout > 300:
+            raise ValueError('QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS must be between 0 and 300')
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('timed out waiting for writer lock')
+                time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        after = os.stat(lock_path, follow_symlinks=False)
+        held = os.fstat(lock_file.fileno())
+        if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino) or \
+                (held.st_dev, held.st_ino) != (before.st_dev, before.st_ino) or \
+                not stat.S_ISREG(after.st_mode):
+            raise OSError('lock file identity changed while acquiring lock')
+    except TimeoutError as error:
+        print(f'writer promotion refused: {error}', file=sys.stderr)
+        return 75
     except OSError as error:
         print(f'writer promotion refused: cannot acquire lock: {error}', file=sys.stderr)
         return 73
+    except ValueError as error:
+        print(f'writer promotion refused: {error}', file=sys.stderr)
+        return 78
 
     database = os.environ.get('QAAP_BG_WRITER_SCHEMA_DB', '').strip()
     expected = os.environ.get('QAAP_BG_WRITER_SCHEMA_VERSION', '').strip()
@@ -34,7 +65,7 @@ def main() -> int:
         print('writer promotion refused: schema database and expected version are required', file=sys.stderr)
         return 78
     try:
-        uri = 'file:' + database.replace('?', '%3f').replace('#', '%23') + '?mode=ro'
+        uri = 'file:' + quote(os.path.abspath(database), safe='/') + '?mode=ro'
         connection = sqlite3.connect(uri, uri=True, timeout=1)
         try:
             actual = connection.execute('PRAGMA user_version').fetchone()[0]

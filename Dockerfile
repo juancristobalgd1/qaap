@@ -502,9 +502,15 @@ RUN chmod 0755 /usr/local/bin/qaap-writer-gate
 
 USER theia
 
-CMD ["sh", "-c", "exec /usr/local/bin/qaap-writer-gate node src-gen/backend/main.js \
+CMD ["sh", "-c", "if [ \"${QAAP_BG_WRITER_MODE:-prepare}\" = prepare ]; then exec node src-gen/backend/main.js \
     --hostname=${HOST} \
     --port=${PORT} \
     --no-cluster \
     --plugins=local-dir:${THEIA_PLUGINS_DIR} \
-    --ovsx-router-config=/app/examples/ovsx-router-config.json"]
+    --ovsx-router-config=/app/examples/ovsx-router-config.json; \
+    else exec /usr/local/bin/qaap-writer-gate node src-gen/backend/main.js \
+    --hostname=${HOST} \
+    --port=${PORT} \
+    --no-cluster \
+    --plugins=local-dir:${THEIA_PLUGINS_DIR} \
+    --ovsx-router-config=/app/examples/ovsx-router-config.json; fi"]

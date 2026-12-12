@@ -236,12 +236,14 @@ writer ownership; candidate preparation and readiness are not promotion. Set
 `QAAP_BG_WRITER_SCHEMA_DB` pointing at a disposable SQLite database, and
 `QAAP_BG_WRITER_SCHEMA_VERSION` matching its `PRAGMA user_version`. Promotion
 fails closed if the lock is absent/unopenable, schema settings are missing, or
-the version differs. The entrypoint uses Linux `flock(LOCK_EX)` before execing
-Theia, so no application recovery, migration, scheduler, or database open in
-that process can precede lock acquisition. The descriptor stays open across
-`exec` and the lock releases on normal exit or process death. Wait time is
-unbounded by default: a contender may block until its owner exits, so this
-gate does not promise zero wait or readiness while waiting.
+the version differs. The lock path must be absolute and point to a
+pre-provisioned regular file, not a symlink. The entrypoint opens without
+creation, checks file identity before and after acquiring Linux `flock(LOCK_EX)`,
+and waits at most 30 seconds by default (configurable from 0.001 to 300 seconds
+with `QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS`). The descriptor stays open across
+`exec` and the lock releases on normal exit or process death. No application
+recovery, migration, scheduler, or database open in that process can precede
+lock acquisition.
 
 The lock file is an inode-based mutex: every participating process must use
 the same unchanged file on the same local filesystem. Do not delete or replace
@@ -256,9 +258,17 @@ and the retirement admission-fencing constant remains false. Removal/retirement
 therefore remains blocked.
 
 The Linux image rehearsal runs `scripts/qaap-writer-gate.test.py` with two real
-local processes and a disposable SQLite file. It checks that a blocked
+Node 22.22.2 processes launched through the entrypoint wrapper, a provisioned
+lock inode on the temporary test volume, and a disposable SQLite file. The
+same Linux run also builds the real Qaap image and starts two gate-wrapped
+instances against one disposable Docker volume, before simulated writer code
+can run. No production database, secrets, or live volume is mounted. It checks that a blocked
 contender does not reach application code or write, that the successor runs
 after the first process closes while persisted data remains, that a killed
 owner releases the kernel lock, and that incompatible schema or an unavailable
 lock prevents promotion. The test claims a single queued job conditionally
-and verifies the second claim changes no row.
+and verifies a later retry changes no row. It also checks missing and symlink
+locks, bounded timeout, and that schema rejection does not mutate the database.
+These checks cover the observed local filesystem's `flock` behavior only; they
+do not prove equivalent semantics for network filesystems, Docker volume
+plugins, or other shared storage implementations.

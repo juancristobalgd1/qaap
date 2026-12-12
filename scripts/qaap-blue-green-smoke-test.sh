@@ -2,6 +2,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ -f "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then
+    # Match the Linux rehearsal runtime when a local nvm installation is available.
+    # CI provisions the same exact version with setup-node.
+    source "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+    nvm use 22.22.2 >/dev/null
+fi
+export QAAP_TEST_NODE="$(command -v node)"
 python3 "$ROOT/scripts/qaap-blue-green.spec.py"
 python3 "$ROOT/scripts/qaap-writer-gate.test.py"
 TMP="$(mktemp -d)"
@@ -44,6 +51,8 @@ PY
         done < "$TMP/candidates.tsv"
     fi
     cleanup_docker rm -f "$CADDY" "$ACTIVE" >/dev/null 2>&1 || true
+    cleanup_docker rm -f "qaap-bg-writer-a-$SUFFIX" "qaap-bg-writer-b-$SUFFIX" >/dev/null 2>&1 || true
+    cleanup_docker volume rm "qaap-bg-writer-$SUFFIX" >/dev/null 2>&1 || true
     cleanup_docker network rm "$NET" >/dev/null 2>&1 || true
     cleanup_docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" "qaap-bg-smoke-no-generation:$SUFFIX" >/dev/null 2>&1 || true
     rm -rf "$TMP"
@@ -489,6 +498,39 @@ BUILD_SHA="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
 REAL_IMAGE="qaap-bg-real-candidate:$SUFFIX"
 docker build -q --build-arg "QAAP_BUILD_SHA=$BUILD_SHA" --build-arg QAAP_IDE_PORT=4874 \
     -t "$REAL_IMAGE" "$ROOT" >/dev/null
+# Exercise the actual image wrapper twice against one disposable Docker volume. The custom Node
+# command stands in for application startup, proving both instances acquire the gate before writer
+# code runs; production stores and secrets are never mounted.
+WRITER_VOLUME="qaap-bg-writer-$SUFFIX"
+WRITER_A="qaap-bg-writer-a-$SUFFIX"
+WRITER_B="qaap-bg-writer-b-$SUFFIX"
+docker volume create "$WRITER_VOLUME" >/dev/null
+docker run --rm --user 0:0 --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" -e \
+    "const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');fs.closeSync(fs.openSync('/writer/lock','wx'));const db=new DatabaseSync('/writer/schema.sqlite');db.exec('PRAGMA user_version=7');db.close();fs.chownSync('/writer/lock',1000,1000);fs.chownSync('/writer/schema.sqlite',1000,1000);fs.chownSync('/writer',1000,1000);"
+WRITER_CODE="const fs=require('node:fs');fs.appendFileSync('/writer/opened',process.argv[1]+'\\n');setTimeout(()=>process.exit(0),Number(process.argv[2])*1000);"
+docker run -d --name "$WRITER_A" --volume "$WRITER_VOLUME:/writer" \
+    --env QAAP_BG_WRITER_MODE=promote --env QAAP_BG_WRITER_LOCK_PATH=/writer/lock \
+    --env QAAP_BG_WRITER_SCHEMA_DB=/writer/schema.sqlite --env QAAP_BG_WRITER_SCHEMA_VERSION=7 \
+    --entrypoint /usr/local/bin/qaap-writer-gate "$REAL_IMAGE" node -e "$WRITER_CODE" first 3 >/dev/null
+for _ in $(seq 1 100); do
+    if docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
+        -e "const fs=require('node:fs');process.exit(fs.existsSync('/writer/opened')?0:1)"; then break; fi
+    sleep .1
+done
+docker run -d --name "$WRITER_B" --volume "$WRITER_VOLUME:/writer" \
+    --env QAAP_BG_WRITER_MODE=promote --env QAAP_BG_WRITER_LOCK_PATH=/writer/lock \
+    --env QAAP_BG_WRITER_SCHEMA_DB=/writer/schema.sqlite --env QAAP_BG_WRITER_SCHEMA_VERSION=7 \
+    --entrypoint /usr/local/bin/qaap-writer-gate "$REAL_IMAGE" node -e "$WRITER_CODE" second 0 >/dev/null
+sleep .3
+WRITER_LOG="$(docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
+    -e "const fs=require('node:fs');process.stdout.write(fs.readFileSync('/writer/opened','utf8'))")"
+[[ "$WRITER_LOG" == "first"$'\n' ]] || fail 'second real-image writer ran before the first released the shared volume lock'
+docker wait "$WRITER_A" >/dev/null
+docker wait "$WRITER_B" >/dev/null
+WRITER_LOG="$(docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
+    -e "const fs=require('node:fs');process.stdout.write(fs.readFileSync('/writer/opened','utf8'))")"
+[[ "$WRITER_LOG" == $'first\nsecond\n' ]] || fail 'real-image writer contenders did not serialize'
+pass 'two actual Qaap image instances serialize through one disposable Docker volume before simulated writer startup'
 export QAAP_BG_IMAGE="$REAL_IMAGE" QAAP_BG_VERSION="$BUILD_SHA"
 export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
 # Production boot requires OAuth config even for this isolated rehearsal. The orchestrator supplies
