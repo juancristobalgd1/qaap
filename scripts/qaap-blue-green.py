@@ -183,6 +183,22 @@ def main() -> int:
                 except (DeployError, OSError, ValueError, urllib.error.URLError):
                     time.sleep(0.25)
             else:
+                # Preserve the reason for an unhealthy real candidate in CI logs. The readiness
+                # endpoint intentionally returns 503 while stores are unhealthy, so curl -f
+                # hides its useful JSON body during the normal polling loop.
+                diagnostic = subprocess.run(
+                    ['docker', 'run', '--rm', '--network', network, '--read-only',
+                     '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', probe_image,
+                     '-sS', '--max-time', '5', health_url],
+                    check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    timeout=10,
+                )
+                print(f'candidate readiness diagnostic: {diagnostic.stdout.strip() or diagnostic.stderr.strip()}',
+                      file=sys.stderr)
+                logs = subprocess.run(['docker', 'logs', '--tail', '100', name], check=False,
+                                      text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      timeout=10)
+                print(f'candidate container logs:\n{logs.stdout.strip()}', file=sys.stderr)
                 raise DeployError('candidate readiness or build identity timed out')
 
             pending['phase'] = 'switching'
