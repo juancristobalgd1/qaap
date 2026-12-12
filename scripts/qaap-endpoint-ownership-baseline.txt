@@ -41,6 +41,11 @@ packages/qaap-shared-core/src/node/qaap-github-oauth-endpoint.ts :: GET QAAP_GIT
 # Stateless; the state parameter's CSRF protection and the callback validation happen
 # later in the flow (handleOAuthCallback is itself guarded).
 
+packages/qaap-shared-core/src/node/qaap-github-oauth-endpoint.ts :: GET '/qaap/api/deploy/readiness'
+# Public, read-only candidate readiness probe used by the deploy gate and reverse proxy to
+# verify the active build. It exposes only readiness booleans/check names and build identity;
+# it does not read or mutate tenant/user data. The response always sets servesTraffic=false.
+
 # Desktop GitHub device flow (QAAP_DESKTOP=1 only; 404 elsewhere). Public by design: it runs before any
 # session exists, and it returns the user code only. The device code stays in backend memory. Start and
 # poll refuse cross-site requests (Sec-Fetch-Site / Origin), and poll sets the session cookie only after
