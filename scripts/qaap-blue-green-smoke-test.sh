@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$ROOT/scripts/qaap-blue-green.spec.py"
 TMP="$(mktemp -d)"
 SUFFIX="$$"
 NET="qaap-bg-smoke-$SUFFIX"
