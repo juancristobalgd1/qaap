@@ -12,8 +12,8 @@ cp "$SOURCE/qaap-theia-service.sh" "$TEST_ROOT/scripts/qaap-theia-service.sh"
 printf 'saved data' > "$TEST_ROOT/data/workspace/example"
 cat > "$TEST_ROOT/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
-if [[ "$1" == compose ]]; then echo 'test-container'; exit 0; fi
-[[ "$*" == *'test-container:ro'* ]] || { echo 'Expected readonly source volumes' >&2; exit 2; }
+if [[ "$1" == compose ]]; then echo 'abcdef012345'; exit 0; fi
+[[ "$*" == *'abcdef012345:ro'* ]] || { echo 'Expected readonly source volumes' >&2; exit 2; }
 partial="$(printf '%s' "$*" | sed -n 's/.*\(qaap-[0-9-]*\.tar\.gz\.partial\).*/\1/p')"
 [[ -n "$partial" ]] || exit 2
 if [[ "${TEST_CORRUPT:-0}" == 1 ]]; then

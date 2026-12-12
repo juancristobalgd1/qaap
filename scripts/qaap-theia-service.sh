@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Which Theia color is serving? Sourced by the VPS scripts (update, safe-restart, rollback, backup, tenant-image,
 # launch gate, verify-*): docker-compose.yml has two services for the control plane, `theia` (blue, the default) and
-# `theia-green` (profile `green`, only started by the updater's pre-warmed handoff). Both carry the network alias `theia`
-# and only the writer-lock holder listens, so exactly one of them should be running at any time. Nothing here may
-# assume the service is called `theia`, and no host-side probe may depend on blue's 127.0.0.1:4873 publish (green
-# publishes nothing): probes exec into the active container instead.
+# `theia-green` (profile `green`, only created by the updater's pre-warmed handoff on its own isolated prewarm network).
+# Exactly one of them should be running at any time. Only the color that holds the writer lock listens, and the DNS alias
+# `theia` that Caddy dials belongs to exactly one container: blue owns it through its Compose service name, green only
+# receives it from the handoff's route step (`docker network connect --alias theia`, see scripts/qaap-prewarm-route.py).
+# Nothing here may assume the service is called `theia`, and no host-side probe may depend on blue's 127.0.0.1:4873
+# publish (green publishes nothing): probes exec into the active container instead.
 #
 #   qaap_theia_running                 "<service> <container-id>" per running color (blue first)
 #   qaap_active_theia_service          the running service name; rc 1 when none runs, rc 2 when both do
@@ -50,7 +52,7 @@ qaap_theia_service_container() {
         echo "[qaap-theia-service] multiple containers returned for $service; refusing to choose one" >&2
         return 2
     fi
-    if [[ -n "$ids" && ! "$ids" =~ ^[0-9a-f]{64}$ ]]; then
+    if [[ -n "$ids" && ! "$ids" =~ ^[0-9a-f]{12,64}$ ]]; then
         echo "[qaap-theia-service] invalid container ID returned for $service; refusing to choose one" >&2
         return 2
     fi
