@@ -257,18 +257,37 @@ does not enable writer promotion, production Compose/updater never opts in,
 and the retirement admission-fencing constant remains false. Removal/retirement
 therefore remains blocked.
 
-The Linux image rehearsal runs `scripts/qaap-writer-gate.test.py` with two real
-Node 22.22.2 processes launched through the entrypoint wrapper, a provisioned
-lock inode on the temporary test volume, and a disposable SQLite file. The
-same Linux run also builds the real Qaap image and starts two gate-wrapped
-instances against one disposable Docker volume, before simulated writer code
-can run. No production database, secrets, or live volume is mounted. It checks that a blocked
-contender does not reach application code or write, that the successor runs
-after the first process closes while persisted data remains, that a killed
-owner releases the kernel lock, and that incompatible schema or an unavailable
-lock prevents promotion. The test claims a single queued job conditionally
-and verifies a later retry changes no row. It also checks missing and symlink
-locks, bounded timeout, and that schema rejection does not mutate the database.
-These checks cover the observed local filesystem's `flock` behavior only; they
-do not prove equivalent semantics for network filesystems, Docker volume
-plugins, or other shared storage implementations.
+The Linux image rehearsal runs `scripts/qaap-writer-gate.test.py` and
+`scripts/qaap-blue-green-real-writer-rehearsal.py`. The latter starts two full
+Qaap image containers through the image's actual `CMD`, with promotion opted in
+only for this isolated scenario. It provisions one new, size-limited tmpfs
+Docker volume (512 MiB) and a new internal-only network. The stable lock inode
+is created before either backend starts. Both containers share only that
+disposable volume, which holds the lock and the actual
+`~/.qaap/agent-conversations/index.sqlite` conversation store; there are no host
+bind mounts, production data, published ports, or Docker socket. Containers use
+a read-only root, dropped capabilities, bounded memory/CPU/processes, and
+inert OAuth values. The internal network has no egress, so no external service
+calls can succeed during backend startup or API operations.
+
+Writer A creates a unique conversation through the real HTTP API. The rehearsal
+checks the selected SQLite file's real Qaap schema (`user_version=1`,
+`qaap_kv` and `qaap_migration`). Writer B starts through the same real command
+with promotion enabled. The test waits for B's lock-wait marker and checks that
+its API listener is still absent while A owns the inode. After a clean stop of
+A, B must acquire the lock, read the same conversation exactly once, and persist
+a title update through the API. A reverse handoff starts a fresh A against the
+same volume and checks that it reads B's update and can write again. The test
+has bounded waits, timeouts, narrow diagnostics, and removes only its uniquely
+named containers, network, and volume.
+
+This rehearsal demonstrates cooperating full backends sharing this one local
+Linux filesystem, a real store schema check, API persistence across clean
+handoffs, and basic reversibility. It does not validate production-shaped
+mounts, NFS/SMB or arbitrary volume-driver lock semantics, crashes or power
+loss, every Qaap store, tenant backends, external schedulers, old/new schema
+compatibility, live traffic, or production rollback behavior. Docker image
+build dependencies may be fetched before the isolated runtime scenario; the
+runtime containers themselves have no external route. It does not authorize
+retirement or enable the production deployment strategy. Production remains
+blocked, and no removal/retirement path is enabled.

@@ -9,7 +9,7 @@ echo "Using Node.js $($QAAP_TEST_NODE --version) from PATH; Python sqlite3 is av
 python3 "$ROOT/scripts/qaap-blue-green.spec.py"
 python3 "$ROOT/scripts/qaap-writer-gate.test.py"
 TMP="$(mktemp -d)"
-SUFFIX="$$"
+SUFFIX="$$-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
 NET="qaap-bg-smoke-$SUFFIX"
 CADDY="qaap-bg-caddy-$SUFFIX"
 ACTIVE="qaap-bg-active-$SUFFIX"
@@ -495,49 +495,8 @@ BUILD_SHA="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
 REAL_IMAGE="qaap-bg-real-candidate:$SUFFIX"
 docker build -q --build-arg "QAAP_BUILD_SHA=$BUILD_SHA" --build-arg QAAP_IDE_PORT=4874 \
     -t "$REAL_IMAGE" "$ROOT" >/dev/null
-# Exercise the actual image wrapper twice against one disposable Docker volume. The custom Node
-# command stands in for application startup, proving both instances acquire the gate before writer
-# code runs; production stores and secrets are never mounted.
-WRITER_VOLUME="qaap-bg-writer-$SUFFIX"
-WRITER_A="qaap-bg-writer-a-$SUFFIX"
-WRITER_B="qaap-bg-writer-b-$SUFFIX"
-docker volume create "$WRITER_VOLUME" >/dev/null
-docker run --rm --user 0:0 --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" -e \
-    "const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');fs.closeSync(fs.openSync('/writer/lock','wx'));const db=new DatabaseSync('/writer/schema.sqlite');db.exec('PRAGMA user_version=7');db.close();fs.chownSync('/writer/lock',1000,1000);fs.chownSync('/writer/schema.sqlite',1000,1000);fs.chownSync('/writer',1000,1000);"
-WRITER_CODE="const fs=require('node:fs');const id=process.argv[1];const log=event=>fs.appendFileSync('/writer/events.jsonl',JSON.stringify({writer:id,event})+'\\n');log('entered');if(id==='first'){fs.writeFileSync('/writer/first-started','ready\\n');const deadline=Date.now()+20000;const wait=()=>{if(fs.existsSync('/writer/release')){log('released');process.exit(0)}if(Date.now()>deadline){console.error('bounded release wait expired');process.exit(70)}setTimeout(wait,20)};wait()}else process.exit(0);"
-docker run -d --name "$WRITER_A" --volume "$WRITER_VOLUME:/writer" \
-    --env QAAP_BG_WRITER_MODE=promote --env QAAP_BG_WRITER_LOCK_PATH=/writer/lock \
-    --env QAAP_BG_WRITER_SCHEMA_DB=/writer/schema.sqlite --env QAAP_BG_WRITER_SCHEMA_VERSION=7 \
-    --entrypoint /usr/local/bin/qaap-writer-gate "$REAL_IMAGE" node -e "$WRITER_CODE" first >/dev/null
-wait_for_writer_file() { # wait_for_writer_file <path> <description>
-    local path="$1" description="$2" attempt
-    for attempt in $(seq 1 100); do
-        if docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
-            -e "const fs=require('node:fs');process.exit(fs.existsSync('$path')?0:1)" >/dev/null 2>&1; then return 0; fi
-        sleep .1
-    done
-    fail "timed out waiting for $description"
-}
-wait_for_writer_file /writer/first-started 'writer A to enter and hold the gate'
-docker run -d --name "$WRITER_B" --volume "$WRITER_VOLUME:/writer" \
-    --env QAAP_BG_WRITER_MODE=promote --env QAAP_BG_WRITER_LOCK_PATH=/writer/lock \
-    --env QAAP_BG_WRITER_SCHEMA_DB=/writer/schema.sqlite --env QAAP_BG_WRITER_SCHEMA_VERSION=7 \
-    --env QAAP_BG_WRITER_WAITING_FILE=/writer/b-waiting \
-    --entrypoint /usr/local/bin/qaap-writer-gate "$REAL_IMAGE" node -e "$WRITER_CODE" second >/dev/null
-wait_for_writer_file /writer/b-waiting 'writer B to signal that it is blocked on the gate'
-WRITER_EVENTS="$(docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
-    -e "const fs=require('node:fs');process.stdout.write(JSON.stringify(fs.readFileSync('/writer/events.jsonl','utf8').trim().split('\\n').map(JSON.parse)))")"
-[[ "$WRITER_EVENTS" == '[{"writer":"first","event":"entered"}]' ]] || fail "writer B executed before release: $WRITER_EVENTS"
-docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
-    -e "require('node:fs').writeFileSync('/writer/release','release\\n')" >/dev/null
-WAIT_A="$(docker wait "$WRITER_A")" || fail 'docker wait failed for writer A'
-WAIT_B="$(docker wait "$WRITER_B")" || fail 'docker wait failed for writer B'
-[[ "$WAIT_A" == 0 ]] || fail "writer A exited with $WAIT_A"
-[[ "$WAIT_B" == 0 ]] || fail "writer B exited with $WAIT_B"
-WRITER_EVENTS="$(docker run --rm --volume "$WRITER_VOLUME:/writer" --entrypoint node "$REAL_IMAGE" \
-    -e "const fs=require('node:fs');process.stdout.write(JSON.stringify(fs.readFileSync('/writer/events.jsonl','utf8').trim().split('\\n').map(JSON.parse)))")"
-[[ "$WRITER_EVENTS" == '[{"writer":"first","event":"entered"},{"writer":"first","event":"released"},{"writer":"second","event":"entered"}]' ]] || fail "writers did not acquire in release order: $WRITER_EVENTS"
-pass 'two actual Qaap image instances serialize through one disposable Docker volume before simulated writer startup'
+QAAP_BG_IMAGE="$REAL_IMAGE" QAAP_BG_WRITER_SUFFIX="$SUFFIX" \
+    python3 "$ROOT/scripts/qaap-blue-green-real-writer-rehearsal.py"
 export QAAP_BG_IMAGE="$REAL_IMAGE" QAAP_BG_VERSION="$BUILD_SHA"
 export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
 # Production boot requires OAuth config even for this isolated rehearsal. The orchestrator supplies
