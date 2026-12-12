@@ -43,6 +43,11 @@ case "$1 ${2:-}" in
         [[ "${*: -1}" == "${FAKE_ACTIVE:-theia}" ]] && { [[ "${FAKE_ACTIVE:-theia}" == theia ]] && printf '%s\n' "$(printf 'b%.0s' $(seq 1 64))" || printf '%s\n' "$(printf '9%.0s' $(seq 1 64))"; } || true ;;
     'inspect -f') [[ "$3" == '{{.Image}}' ]] && printf '%s\n' "$FAKE_SERVING" ;;
     'image inspect')
+        # The tag a prewarm commit leaves on the retired image: resolves to FAKE_ROLLBACK_TAG_ID when set.
+        if [[ "$3" == "${QAAP_ROLLBACK_IMAGE_TAG:-qaap-theia-rollback:previous}" ]]; then
+            [[ -n "${FAKE_ROLLBACK_TAG_ID:-}" ]] && printf '%s\n' "$FAKE_ROLLBACK_TAG_ID" && exit 0
+            exit 1
+        fi
         line="$(row "$3")"
         [[ -n "$line" ]] || exit 1
         case "${5:-}" in
@@ -140,6 +145,24 @@ if rollback; then fail 'rolled back to a pre-two-color commit while green serves
     [[ -z "$(deployed)" ]] && ! grep -q '^git checkout' "$FAKE_STATE/calls" && grep -q 'QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh --revision' "$FAKE_STATE/output" \
         && pass 'green serving + pre-two-color target: refused before any checkout' || fail "green-old: $(cat "$FAKE_STATE/output")"
 fi
+
+# 4c) The image tagged by a prewarm commit is a candidate even when the history file lost it (and is not duplicated when present).
+setup tagged
+printf '%s\n' "$ID_SERVING" > "$QAAP_IMAGE_HISTORY_FILE"
+export FAKE_ROLLBACK_TAG_ID="$ID_PREV"
+if rollback && [[ "$(deployed)" == "update --branch master --revision $REV_PREV --image ghcr.io/o/qaap:$REV_PREV@$DIGEST_PREV" ]]; then
+    pass 'rolls back to the image tagged by the last handoff when the history is empty'
+else
+    fail "tagged rollback: $(cat "$FAKE_STATE/output") $(deployed)"
+fi
+setup tagged-list
+export FAKE_ROLLBACK_TAG_ID="$ID_PREV"
+if rollback --list && [[ "$(grep -c "^${ID_PREV:7:12}" "$FAKE_STATE/output")" == 1 ]] && grep -q "(tagged qaap-theia-rollback:previous)" "$FAKE_STATE/output"; then
+    pass '--list marks the tagged image once'
+else
+    fail "tagged list: $(cat "$FAKE_STATE/output")"
+fi
+unset FAKE_ROLLBACK_TAG_ID
 
 # 5) Nothing to roll back to: only the serving image, or a target that is not retained / not CI-built.
 setup nothing

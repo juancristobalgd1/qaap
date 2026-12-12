@@ -216,4 +216,18 @@ undo_drain_on_failure 2>/dev/null
 DRAINS=(); DRAIN_ACTIVE=0
 undo_drain_on_failure 2>/dev/null
 [[ "${#DRAINS[@]}" == 0 ]] || { echo 'drain undone although nothing owned it' >&2; exit 1; }
+# ---- Recovery unit install policy: required with the flag on, never fatal (never even attempted) with it off. ----
+INSTALL_CALLS=0
+qaap_prewarm_install_recover() { INSTALL_CALLS=$((INSTALL_CALLS + 1)); return "${INSTALL_RC:-0}"; }
+INSTALL_RC=0 ensure_prewarm_recover_unit 1 || { echo 'flag on: a successful install failed' >&2; exit 1; }
+[[ "$INSTALL_CALLS" == 1 ]] || { echo 'flag on: the recovery unit was not installed' >&2; exit 1; }
+if INSTALL_RC=1 ensure_prewarm_recover_unit 1 2>/dev/null; then echo 'flag on: a failed unit install was ignored' >&2; exit 1; fi
+INSTALL_CALLS=0
+INSTALL_RC=1 ensure_prewarm_recover_unit 0 || { echo 'flag off: the unit made the deploy fail' >&2; exit 1; }
+[[ "$INSTALL_CALLS" == 0 ]] || { echo 'flag off: the recovery unit was touched' >&2; exit 1; }
+grep -qx '    ensure_prewarm_recover_unit 1 || exit 1' "$ROOT/scripts/qaap-vps-update.sh" || { echo 'the updater does not install the recovery unit after qaap_prewarm_init' >&2; exit 1; }
+# Serial plan keeps the drain undo.
+DRAINS=(); DRAIN_ACTIVE=1 PREWARM_DRAIN_OWNED=0 QAAP_PREWARM_JOURNAL=/nonexistent/j GREEN_RESTORE_ID=''
+undo_drain_on_failure 2>/dev/null
+[[ "${#DRAINS[@]}" == 1 ]] || { echo 'serial plan lost its drain undo' >&2; exit 1; }
 echo 'all updater prewarm switch tests passed'

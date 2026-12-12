@@ -70,10 +70,23 @@ qaap_vps_rollback_main() {
         done < <(tac "$QAAP_IMAGE_HISTORY_FILE" 2>/dev/null || tail -r "$QAAP_IMAGE_HISTORY_FILE")
     fi
 
+    # A prewarm handoff tags the image it retired (QAAP_ROLLBACK_IMAGE_TAG, default qaap-theia-rollback:previous); it is
+    # also in the history, but the tag survives a lost history file. Offer it first (it is the release before this one).
+    local rollback_tag="${QAAP_ROLLBACK_IMAGE_TAG:-qaap-theia-rollback:previous}" rollback_id='' known
+    rollback_id="$(docker image inspect "$rollback_tag" --format '{{.Id}}' 2>/dev/null || true)"
+    if [[ "$rollback_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        known=0
+        for id in ${candidates[@]+"${candidates[@]}"}; do [[ "$id" == "$rollback_id" ]] && known=1; done
+        (( known == 1 )) || candidates=("$rollback_id" ${candidates[@]+"${candidates[@]}"})
+    else
+        rollback_id=''
+    fi
+
     if (( list == 1 )); then
         for id in ${candidates[@]+"${candidates[@]}"}; do
-            printf '%s  %s%s\n' "${id:7:12}" "$(qaap_rollback_image_revision "$id")" \
-                "$([[ "$id" == "$serving_id" ]] && echo '  (serving)')"
+            printf '%s  %s%s%s\n' "${id:7:12}" "$(qaap_rollback_image_revision "$id")" \
+                "$([[ "$id" == "$serving_id" ]] && echo '  (serving)')" \
+                "$([[ "$id" == "$rollback_id" ]] && echo "  (tagged $rollback_tag)")"
         done
         return 0
     fi

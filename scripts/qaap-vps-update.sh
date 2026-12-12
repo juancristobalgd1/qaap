@@ -404,6 +404,20 @@ undo_drain_on_failure() {
     fi
     serial_restore_green || true
 }
+# Installs the automatic recovery unit of an interrupted handoff (qaap_prewarm_install_recover, from qaap-vps-prewarm.sh).
+# $1 = 1 when the handoff flag is on: then a unit that cannot be installed fails the deploy (a handoff without recovery
+# is not allowed). Flag off: nothing to recover (no handoff ran, the coordinator state is not initialized), so the unit is
+# not touched and a flag-off deploy can never fail because of it.
+ensure_prewarm_recover_unit() {
+    if [[ "${1:-0}" != 1 ]]; then
+        return 0
+    fi
+    qaap_prewarm_install_recover || {
+        echo '[qaap-vps-update] could not install the prewarm recovery unit; refusing a handoff deploy without automatic recovery' >&2
+        return 1
+    }
+}
+
 # The contract test sources only the real selectors/dispatcher, never the deployment body.
 if [[ "${QAAP_VPS_UPDATE_TEST_SOURCE_ONLY:-}" == 1 && "${BASH_SOURCE[0]}" != "$0" ]]; then
     return 0 2>/dev/null || exit 0
@@ -592,6 +606,7 @@ QAAP_PREWARM_PLAN=serial
 if qaap_prewarm_enabled; then
     PREWARM_ENABLED=1
     qaap_prewarm_init
+    ensure_prewarm_recover_unit 1 || exit 1
     if (( ! IMAGE_OPTION_SET )) || [[ ! "$IMAGE_REF" =~ ^.+@sha256:[0-9a-f]{64}$ ]]; then
         echo '[qaap-vps-update] prewarm handoff requires --image with an immutable @sha256 digest' >&2
         exit 1

@@ -47,7 +47,7 @@ expect fail 'no FROM' 'RUN true'
 # The deploy must pull (and verify) the CI image before the runtime-state check, which runs a
 # temporary `theia` container: with QAAP_THEIA_IMAGE unset, Compose builds qaap-theia:local.
 pull_line="$(grep -n '^    docker compose pull theia$' "$UPDATE" | head -n 1 | cut -d: -f1)"
-check_line="$(grep -n '^run_runtime_state_check$' "$UPDATE" | head -n 1 | cut -d: -f1)"
+check_line="$(grep -nE '^run_runtime_state_check( |$)' "$UPDATE" | head -n 1 | cut -d: -f1)"
 export_line="$(grep -n '^    export QAAP_THEIA_IMAGE="\$IMAGE_REF"$' "$UPDATE" | head -n 1 | cut -d: -f1)"
 if [[ -n "$pull_line" && -n "$check_line" && -n "$export_line" ]] \
     && (( export_line < pull_line && pull_line < check_line )); then
