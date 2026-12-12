@@ -6,6 +6,7 @@
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { bindRootContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
+import { CliManager } from '@theia/core/lib/node/cli';
 import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
 import { QaapBackgroundWorkGate } from './qaap-background-work-gate';
 import { QaapConnectionCloseContribution } from './qaap-connection-close-contribution';
@@ -41,8 +42,11 @@ import { QaapProductionBootGuardContribution } from './qaap-production-boot-guar
 import { QaapRawWebSocketUpgradeGate } from './qaap-raw-websocket-upgrade-gate';
 import { QaapRepositoryRemovalContribution } from './qaap-repository-removal-contribution';
 import { QaapStaticFilePreviewService } from './qaap-static-file-preview-service';
+import { QaapWriterLockCliManager } from './qaap-writer-lock-cli-manager';
 
-export default new ContainerModule(bind => {
+export default new ContainerModule((bind, unbind, isBound, rebind) => {
+    // Pre-warmed handoff: take the single-writer lock (when QAAP_WRITER_LOCK_FILE is set) before any contribution resolves.
+    rebind(CliManager).to(QaapWriterLockCliManager).inSingletonScope();
     bind(QaapBackendLifecycle).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapBackendLifecycle);
     bind(QaapBackgroundWorkGate).toSelf().inSingletonScope();
