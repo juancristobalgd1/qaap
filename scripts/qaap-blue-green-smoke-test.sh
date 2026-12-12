@@ -190,11 +190,9 @@ docker build -q --build-arg "QAAP_BUILD_SHA=$BUILD_SHA" --build-arg QAAP_IDE_POR
     -t "$REAL_IMAGE" "$ROOT" >/dev/null
 export QAAP_BG_IMAGE="$REAL_IMAGE" QAAP_BG_VERSION="$BUILD_SHA"
 export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
-# Production boot requires OAuth configuration even for this isolated rehearsal. These throwaway
-# values never leave the candidate's internal Docker network and cannot authenticate with GitHub.
-export QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke
-export QAAP_GITHUB_CLIENT_SECRET=not-a-real-secret
-export QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874
+# Production boot requires OAuth config even for this isolated rehearsal. The orchestrator supplies
+# inert values only when this explicit rehearsal flag is set; no production OAuth secret is copied.
+export QAAP_BG_REHEARSAL=1
 # The earlier mock scenarios deliberately use a 3-second deadline. Give the real backend time
 # to restore its stores and finish startup before checking its candidate readiness contract.
 export QAAP_BG_TIMEOUT_SECONDS=120

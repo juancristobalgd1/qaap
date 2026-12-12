@@ -35,15 +35,15 @@ def required(name: str) -> str:
     return value
 
 
-def candidate_oauth_args(env: Mapping[str, str] = os.environ) -> list[str]:
-    """Forward configured production OAuth settings without copying the host environment."""
-    args: list[str] = []
-    for key in ('QAAP_GITHUB_CLIENT_ID', 'QAAP_GITHUB_CLIENT_SECRET', 'QAAP_OAUTH_PUBLIC_URL'):
-        value = env.get(key, '').strip()
-        if value:
-            # Docker reads the value from this process environment, keeping secrets out of argv.
-            args.extend(['--env', key])
-    return args
+def rehearsal_oauth_args(env: Mapping[str, str] = os.environ) -> list[str]:
+    """Supply inert OAuth config only to the explicitly isolated rehearsal candidate."""
+    if env.get('QAAP_BG_REHEARSAL') != '1':
+        return []
+    return [
+        '--env', 'QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke',
+        '--env', 'QAAP_GITHUB_CLIENT_SECRET=not-a-real-secret',
+        '--env', 'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874',
+    ]
 
 
 def run(*args: str, capture: bool = True) -> str:
@@ -167,7 +167,7 @@ def main() -> int:
                 '--env', 'QAAP_AUTO_RESUME_TURNS=0',
                 '--env', 'QAAP_TENANT_REAPER_ENABLED=0',
                 '--env', 'QAAP_TASK_FANOUT=off',
-                *candidate_oauth_args(),
+                *rehearsal_oauth_args(),
                 candidate_image)
             started = True
             # Caddy gets access to the private candidate network; candidate gets no host access.

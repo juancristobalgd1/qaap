@@ -14,25 +14,18 @@ SPEC.loader.exec_module(qaap_blue_green)
 
 
 class CandidateEnvironmentTest(unittest.TestCase):
-    def test_forwards_only_configured_oauth_values(self) -> None:
-        values = {
-            'QAAP_GITHUB_CLIENT_ID': 'smoke-client',
-            'QAAP_GITHUB_CLIENT_SECRET': 'smoke-secret',
-            'QAAP_OAUTH_PUBLIC_URL': 'http://127.0.0.1:4874',
-            'QAAP_SKIP_AUTH': 'true',
-            'DATABASE_URL': 'must-not-be-forwarded',
-        }
-
-        self.assertEqual(qaap_blue_green.candidate_oauth_args(values), [
-            '--env', 'QAAP_GITHUB_CLIENT_ID',
-            '--env', 'QAAP_GITHUB_CLIENT_SECRET',
-            '--env', 'QAAP_OAUTH_PUBLIC_URL',
+    def test_rehearsal_flag_supplies_only_inert_oauth_configuration(self) -> None:
+        self.assertEqual(qaap_blue_green.rehearsal_oauth_args({'QAAP_BG_REHEARSAL': '1'}), [
+            '--env', 'QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke',
+            '--env', 'QAAP_GITHUB_CLIENT_SECRET=not-a-real-secret',
+            '--env', 'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874',
         ])
 
-    def test_omits_empty_oauth_values(self) -> None:
-        self.assertEqual(qaap_blue_green.candidate_oauth_args({
-            'QAAP_GITHUB_CLIENT_ID': '',
-            'QAAP_GITHUB_CLIENT_SECRET': '   ',
+    def test_production_candidate_gets_no_rehearsal_credentials(self) -> None:
+        self.assertEqual(qaap_blue_green.rehearsal_oauth_args({
+            'QAAP_GITHUB_CLIENT_ID': 'production-client',
+            'QAAP_GITHUB_CLIENT_SECRET': 'production-secret',
+            'QAAP_OAUTH_PUBLIC_URL': 'https://qaap.example',
         }), [])
 
 
