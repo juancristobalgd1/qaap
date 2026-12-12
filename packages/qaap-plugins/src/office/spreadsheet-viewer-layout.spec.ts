@@ -15,7 +15,7 @@ function declarations(selector: string): Map<string, string> {
     const end = lines.indexOf('}', start);
     const block = start >= 0 && end > start ? lines.slice(start + 1, end).join('\n') : undefined;
     expect(block, `stylesheet rule for ${selector}`).to.be.a('string');
-    const entries: [string, string][] = (block ?? '').replace(/\/\*[\s\S]*?\*\//g, '').split(';').map(declaration => {
+    const entries: [string, string][] = (block ?? '').replace(/\/\*[\s\S]*?\*\//g, '').split(';').map((declaration): [string, string] => {
         const [name, ...value] = declaration.split(':');
         return [name.trim(), value.join(':').trim()];
     }).filter(([name]) => !!name);
