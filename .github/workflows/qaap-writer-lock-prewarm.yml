@@ -51,7 +51,7 @@ jobs:
       - name: Python route regressions
         run: python3 scripts/qaap-prewarm-route.test.py
 
-      - name: Real Docker route smoke (private network)
+      - name: Real Docker route smoke (Caddy private network)
         run: bash scripts/qaap-prewarm-route.smoke.sh
 
   prewarm-handoff:
@@ -127,4 +127,4 @@ jobs:
           EXPECTED_BUILD_SHA: ${{ steps.image.outputs.sha }}
           QAAP_IDE_PORT: '4873'
           HANDOFF_BUDGET_SEC: '5'
-        run: bash scripts/qaap-writer-lock-prewarm.test.sh
+        run: bash scripts/qaap-prewarm-two-backends.test.sh
