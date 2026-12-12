@@ -15,6 +15,7 @@ import type {
     QaapUsageProviderLimits,
 } from '@theia/qaap-shared-core/lib/common/qaap-usage-summary-protocol';
 import type { QaapUsageRateLimitWindowReading } from './qaap-usage-record';
+import { resolveQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 import { isQaapHostedProductionRuntime } from '@theia/qaap-shared-core/lib/node/qaap-production-auth-readiness';
 import { QaapUsageRoots } from './qaap-usage-roots';
 import { QaapUsageScanner } from './qaap-usage-scanner';
@@ -309,7 +310,12 @@ export class QaapUsageLimitsService {
 
     protected static appVersion(): string {
         try {
-            const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8')) as { version?: unknown };
+            // Unbundled: three levels above `lib/node/usage`. Bundled backend (`examples/browser/lib/backend`): the
+            // package is found through the workspace `node_modules` link.
+            const packageJson = resolveQaapPackageFile('@theia/qaap-cloud-workspace', 'package.json', {
+                directCandidate: path.join(__dirname, '..', '..', '..', 'package.json'),
+            });
+            const pkg = JSON.parse(fs.readFileSync(packageJson, 'utf8')) as { version?: unknown };
             return typeof pkg.version === 'string' ? pkg.version : 'unknown';
         } catch {
             return 'unknown';
