@@ -455,7 +455,8 @@ summary:hover {
 .office-grid-column-band {
     position: sticky;
     top: 0;
-    z-index: 40;
+    /* This band must outrank the row band as a whole; the corner's own z-index cannot escape its parent layer. */
+    z-index: 55;
 }
 
 .office-grid-row-band {

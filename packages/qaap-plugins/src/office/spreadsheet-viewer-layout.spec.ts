@@ -26,6 +26,7 @@ describe('spreadsheet viewer pinned layers', () => {
     it('pins the opaque corner on both axes above row and column headers', () => {
         const corner = declarations('.office-grid-corner');
         const band = declarations('.office-grid-column-band');
+        const rowBand = declarations('.office-grid-row-band');
         const pinnedColumnHeaders = declarations('.office-grid-column-pinned');
         const pinnedRowHeaders = declarations('.office-grid-row-pinned');
         const cells = declarations('.office-grid-cell');
@@ -34,6 +35,8 @@ describe('spreadsheet viewer pinned layers', () => {
         expect(corner.get('left')).to.equal('0');
         expect(corner.get('z-index')).to.equal('60');
         expect(corner.get('background')).to.equal('var(--office-bg)');
+        expect(band.get('z-index')).to.equal('55');
+        expect(Number(band.get('z-index'))).to.be.greaterThan(Number(rowBand.get('z-index')));
         expect(corner.has('border-inline-end')).to.equal(true);
         expect(corner.has('border-bottom')).to.equal(true);
         expect(Number(corner.get('z-index'))).to.be.greaterThan(Number(band.get('z-index')));
