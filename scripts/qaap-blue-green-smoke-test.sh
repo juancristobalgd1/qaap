@@ -224,8 +224,19 @@ else:
     verification_server.server_close()
     result = subprocess.CompletedProcess(process.args, result_code)
     assert result.returncode != 0, 'intentional post-switch verification failure unexpectedly passed'
-    subprocess.run(['docker', 'inspect', state['container']], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(['docker', 'network', 'inspect', state['network']], check=True, stdout=subprocess.DEVNULL)
+    state = json.load(open(os.environ['QAAP_BG_STATE_FILE']))
+    assert state.get('phase') == 'rolled-back', f"journal did not record rollback: {state.get('phase')}"
+    assert state.get('container') == candidate_state['container'], 'rollback journal candidate identity changed'
+    assert state.get('network') == candidate_state['network'], 'rollback journal network identity changed'
+    container_info = json.loads(subprocess.check_output(['docker', 'inspect', state['container']]))[0]
+    network_info = json.loads(subprocess.check_output(['docker', 'network', 'inspect', state['network']]))[0]
+    assert container_info['Name'].lstrip('/') == state['container'], 'rollback candidate container mismatch'
+    attached_networks = (container_info.get('NetworkSettings') or {}).get('Networks') or {}
+    assert set(attached_networks) == {state['network']}, 'rollback candidate network does not match journal'
+    assert network_info.get('Name') == state['network'], 'rollback journal network name mismatch'
+    attachments = {entry.get('Name') for entry in network_info['Containers'].values()}
+    assert state['container'] in attachments and os.environ['QAAP_BG_CADDY_CONTAINER'] in attachments, \
+        'rollback candidate/network inspection mismatch'
     assert send(old, 'after-rollback') == previous_generation + ':after-rollback', 'pre-existing WebSocket left the previous backend'
     assert send(candidate_socket, 'after-rollback') == candidate_generation + ':after-rollback', \
         'WebSocket on rolled-back candidate did not survive route reversal'
@@ -390,6 +401,21 @@ route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
 [[ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["generation"])' "$route_now")" == "$ACTIVE" ]] || fail 'interrupted transaction recovery did not reload the recorded previous upstream'
 assert_witness_unchanged 'journal recovery rollback'
 pass 'next invocation recovers a replace-before-reload interruption using the live route'
+
+# Reverse interruption: Caddy has loaded the candidate, then the file is restored before the
+# process is interrupted. Recovery must notice the live candidate and reload the previous route.
+python3 - "$ROOT/scripts/qaap-blue-green.py" "$QAAP_BG_CADDYFILE" "$ACTIVE:4873" "$recovery_candidate:4874" "$CADDY" <<'PY'
+import importlib.util, pathlib, sys
+spec=importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
+module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+module.write_route(pathlib.Path(sys.argv[2]), sys.argv[4], True, sys.argv[5])
+module.replace_managed_upstream(pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4])
+journal={'phase':'switching','previous_upstream':sys.argv[3],'candidate_upstream':sys.argv[4]}
+module.recover_route(pathlib.Path(sys.argv[2]), journal, sys.argv[5])
+PY
+[[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["generation"])')" == "$ACTIVE" ]] || fail 'reverse rollback recovery left candidate serving traffic'
+assert_witness_unchanged 'reverse rollback recovery'
+pass 'reverse rollback interruption reloads previous route from real Caddy and preserves witness'
 
 # A preparing journal never touched the route; recovery must not reload Caddy. Also exercise
 # an interrupted journal whose file and live route are already restored to the previous target.

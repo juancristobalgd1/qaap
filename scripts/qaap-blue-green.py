@@ -378,24 +378,57 @@ def managed_upstream(path: pathlib.Path) -> str:
     raise DeployError('Caddy managed route destination is missing')
 
 
+def effective_generation() -> str:
+    proxy_url = os.environ.get('QAAP_BG_PROXY_URL', 'http://127.0.0.1:8080').rstrip('/')
+    try:
+        state = http_json(proxy_url + '/qaap/api/deploy/readiness')
+    except (DeployError, OSError, ValueError, urllib.error.URLError) as error:
+        raise DeployError(f'could not verify the effective Caddy route: {error}') from error
+    generation = state.get('generation')
+    if not isinstance(generation, str) or not generation:
+        raise DeployError('effective Caddy route has no unique backend generation')
+    return generation
+
+
+def confirm_previous_route(path: pathlib.Path, journal: dict) -> None:
+    previous = journal.get('previous_upstream')
+    if not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9._-]+:[0-9]{1,5}', previous):
+        raise DeployError('journal previous upstream is invalid')
+    if managed_upstream(path) != previous:
+        raise DeployError('preparing journal Caddy file does not point at the previous upstream')
+    if effective_generation() != previous.rsplit(':', 1)[0]:
+        raise DeployError('effective Caddy route does not serve the journal previous generation')
+
+
 def recover_route(path: pathlib.Path, journal: dict, container: str) -> None:
-    """Repair only a transaction-owned route; accept an already restored route idempotently."""
+    """Reconcile the file and live route, proving the unique backend generation."""
     previous = journal.get('previous_upstream')
     candidate = journal.get('candidate_upstream')
     if not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9._-]+:[0-9]{1,5}', previous):
         raise DeployError('journal previous upstream is invalid')
+    if not isinstance(candidate, str) or not re.fullmatch(r'[A-Za-z0-9._-]+:[0-9]{1,5}', candidate):
+        raise DeployError('journal candidate upstream is invalid')
     actual = managed_upstream(path)
-    if actual == previous:
-        return
-    if not isinstance(candidate, str) or actual != candidate:
+    if actual not in (previous, candidate):
         raise DeployError('Caddy route matches neither journal candidate nor previous upstream')
-    os.environ['QAAP_BG_CURRENT_UPSTREAM'] = candidate
-    write_route(path, previous, True, container)
+    live = effective_generation()
+    live_expected = actual.rsplit(':', 1)[0]
+    live_other = (candidate if actual == previous else previous).rsplit(':', 1)[0]
+    if live != live_expected and live != live_other:
+        raise DeployError('effective Caddy route matches neither journal candidate nor previous generation')
+    if actual == candidate or live == candidate.rsplit(':', 1)[0]:
+        os.environ['QAAP_BG_CURRENT_UPSTREAM'] = actual
+        write_route(path, previous, True, container)
+    # Confirm the target actually serving traffic; a build/version match is not route identity.
+    if effective_generation() != previous.rsplit(':', 1)[0]:
+        raise DeployError('Caddy reload did not restore the journal previous generation')
 
 
 def recover_pending_route(path: pathlib.Path, journal: dict, container: str) -> None:
     # `preparing` is persisted before candidate creation and before Caddy is touched.
-    if journal.get('phase') != 'preparing':
+    if journal.get('phase') == 'preparing':
+        confirm_previous_route(path, journal)
+    else:
         recover_route(path, journal, container)
 
 
@@ -683,6 +716,7 @@ def retire_committed_candidate() -> int:
             if not empty_drain_evidence(final, expected_version):
                 raise DeployError('final drain evidence is not empty; retaining the old candidate')
             journal['phase'] = 'retiring'
+            journal['journal_kind'] = 'retirement'
             journal['retired_container'] = target
             journal['drain_evidence'] = {
                 **final,
@@ -713,6 +747,7 @@ def retire_committed_candidate() -> int:
             raise DeployError('candidate network acquired another attachment; retaining it')
         run('docker', 'network', 'rm', network)
         journal['phase'] = 'retired'
+        journal['journal_kind'] = 'retirement'
         journal['retired_container'] = target
         journal['drain_evidence'] = {
             **final,
@@ -756,7 +791,11 @@ def main() -> int:
         # A previous interrupted transaction is always repaired before a new one starts.
         if state.exists():
             pending = json.loads(state.read_text())
-            if pending.get('phase') not in ('committed', 'rolled-back', 'recovered'):
+            retirement_journal = pending.get('journal_kind') == 'retirement' or pending.get('phase') in ('retiring', 'retired')
+            if retirement_journal and pending.get('phase') != 'retired':
+                raise DeployError('interrupted retirement journal cannot be recovered as a deployment')
+            if (not retirement_journal
+                    and pending.get('phase') not in ('committed', 'rolled-back', 'recovered')):
                 recover_pending_route(caddyfile, pending, caddy)
                 atomic_json(state, {**pending, 'phase': 'recovered'})
                 print('recovered interrupted route transaction', file=sys.stderr)
@@ -772,7 +811,8 @@ def main() -> int:
         candidate_upstream = f'{name}:{candidate_port}'
         pending = {'phase': 'preparing', 'previous_upstream': previous_upstream,
                    'candidate_upstream': candidate_upstream, 'image': candidate_image,
-                   'version': expected_version, 'container': name, 'network': network}
+                   'version': expected_version, 'container': name, 'network': network,
+                   'journal_kind': 'deployment'}
         atomic_json(state, pending)
         try:
             run('docker', 'run', '-d', '--name', name, '--network', network,
@@ -870,6 +910,8 @@ def main() -> int:
             try:
                 if route_exposed:
                     recover_route(caddyfile, pending, caddy)
+                else:
+                    confirm_previous_route(caddyfile, pending)
                 pending['phase'] = 'rolled-back'
                 atomic_json(state, pending)
             except BaseException as rollback_error:
