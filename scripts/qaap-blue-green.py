@@ -378,7 +378,7 @@ def managed_upstream(path: pathlib.Path) -> str:
     raise DeployError('Caddy managed route destination is missing')
 
 
-def effective_upstream(container: str, expected: tuple[str, ...]) -> str:
+def effective_upstream(container: str, expected: tuple[str, ...], caddyfile: pathlib.Path) -> str:
     """Read Caddy's loaded reverse-proxy targets through its private admin API.
 
     The request runs in Caddy's network namespace, so the admin listener remains
@@ -392,32 +392,98 @@ def effective_upstream(container: str, expected: tuple[str, ...]) -> str:
                                 'no-new-privileges', probe_image, '-fsS', '--max-time', '5',
                                 'http://127.0.0.1:2019/config/apps/http/servers'))
     except (DeployError, OSError, ValueError, json.JSONDecodeError) as error:
-        raise DeployError(f'could not inspect loaded Caddy routes through its private admin API: {error}') from error
-    destinations: set[str] = set()
+        raise DeployError('could not inspect loaded Caddy routes through its private admin API') from error
+    # Adapt the exact managed Caddyfile route with a unique destination sentinel. Its
+    # structural location identifies ownership independently of Caddy's duration encoding,
+    # host, or other site's upstreams. Compare the complete adapted server config to the
+    # loaded config after changing only that route's sentinel back to its live dial.
+    sentinel = 'qaap-managed-route-identity.invalid:65535'
+    source = caddyfile.read_text()
+    current = managed_upstream(caddyfile)
+    if sentinel in source or current == sentinel:
+        raise DeployError('Caddy managed route conflicts with identity sentinel')
+    lines = source.splitlines(keepends=True)
+    marker = next(i for i, line in enumerate(lines) if line.strip() == MANAGED_ROUTE_MARKER)
+    index = marker + 1
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    match = re.fullmatch(r'(\s*reverse_proxy\s+)([^\s]+)(\s*\{\s*(?:\r?\n)?)', lines[index])
+    if not match or match.group(2) != current:
+        raise DeployError('Caddy managed route drifted during identity inspection')
+    lines[index] = match.group(1) + sentinel + match.group(3)
+    fd, local_name = tempfile.mkstemp(prefix='.qaap-caddy-identity-', dir=caddyfile.parent)
+    remote_name = f'/tmp/qaap-caddy-identity-{uuid.uuid4().hex}'
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(''.join(lines))
+        run('docker', 'cp', local_name, f'{container}:{remote_name}')
+        adapted = json.loads(run('docker', 'exec', container, 'caddy', 'adapt', '--config',
+                                 remote_name, '--adapter', 'caddyfile', '--pretty'))
+    except (DeployError, OSError, ValueError, json.JSONDecodeError) as error:
+        raise DeployError('could not adapt marked Caddy route for identity inspection') from error
+    finally:
+        if os.path.exists(local_name):
+            os.unlink(local_name)
+        subprocess.run(['docker', 'exec', container, 'rm', '-f', remote_name], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def visit(value: object) -> None:
+    def paths(value: object, path: tuple[object, ...] = ()) -> list[tuple[tuple[object, ...], dict]]:
+        found: list[tuple[tuple[object, ...], dict]] = []
         if isinstance(value, dict):
-            load_balancing = value.get('load_balancing')
-            if (value.get('handler') == 'reverse_proxy'
-                    and isinstance(load_balancing, dict)
-                    and load_balancing.get('try_duration') == '60s'
-                    and load_balancing.get('try_interval') == '250ms'):
-                upstreams = value.get('upstreams')
-                if isinstance(upstreams, list):
-                    for upstream in upstreams:
-                        if isinstance(upstream, dict) and isinstance(upstream.get('dial'), str):
-                            destinations.add(upstream['dial'])
-            for child in value.values():
-                visit(child)
+            upstreams = value.get('upstreams')
+            if (value.get('handler') == 'reverse_proxy' and isinstance(upstreams, list)
+                    and len(upstreams) == 1 and isinstance(upstreams[0], dict)
+                    and upstreams[0].get('dial') == sentinel):
+                found.append((path, value))
+            for key, child in value.items():
+                found.extend(paths(child, path + (key,)))
         elif isinstance(value, list):
-            for child in value:
-                visit(child)
+            for position, child in enumerate(value):
+                found.extend(paths(child, path + (position,)))
+        return found
 
-    visit(config)
-    managed = destinations.intersection(expected)
-    if len(managed) != 1:
-        raise DeployError('loaded Caddy config does not expose one unambiguous journaled upstream')
-    return next(iter(managed))
+    adapted_servers = ((adapted.get('apps') or {}).get('http') or {}).get('servers') \
+        if isinstance(adapted, dict) else None
+    if not isinstance(adapted_servers, dict):
+        raise DeployError('adapted Caddy config is missing HTTP servers')
+    identities = paths(adapted_servers)
+    if not identities:
+        raise DeployError('adapted Caddy config has no managed route identity')
+    normalized_servers = json.loads(json.dumps(adapted_servers))
+    actual_destinations: set[str] = set()
+    for path, adapted_route in identities:
+        live_route: object = config
+        try:
+            for component in path:
+                live_route = live_route[component]  # type: ignore[index]
+        except (KeyError, IndexError, TypeError):
+            raise DeployError('loaded Caddy config is missing the managed route context')
+        if not isinstance(live_route, dict) or live_route.get('handler') != 'reverse_proxy':
+            raise DeployError('loaded Caddy config changed the managed route context')
+        upstreams = live_route.get('upstreams')
+        if (not isinstance(upstreams, list) or len(upstreams) != 1 or not isinstance(upstreams[0], dict)
+                or not isinstance(upstreams[0].get('dial'), str)):
+            raise DeployError('loaded Caddy managed route has multiple or invalid dial upstreams')
+        actual = upstreams[0]['dial']
+        actual_destinations.add(actual)
+        normalized_route = json.loads(json.dumps(adapted_route))
+        normalized_route['upstreams'][0]['dial'] = actual
+        if normalized_route != live_route:
+            raise DeployError('loaded Caddy managed route drifted from the adapted Caddyfile')
+        normalized_parent = normalized_servers
+        for component in path[:-1]:
+            normalized_parent = normalized_parent[component]
+        normalized_parent[path[-1]] = normalized_route
+    # Compare every adapted HTTP server and route, replacing only the managed route
+    # with its loaded version. This rejects unrelated Caddyfile drift as well.
+    if normalized_servers != config:
+        raise DeployError('loaded Caddy server configuration drifted from the adapted Caddyfile')
+    if len(actual_destinations) != 1:
+        raise DeployError('loaded Caddy managed route copies target different upstreams')
+    actual = next(iter(actual_destinations))
+    if actual not in expected:
+        raise DeployError('loaded Caddy managed route targets an unexpected upstream')
+    return actual
 
 
 def confirm_previous_route(path: pathlib.Path, journal: dict, container: str) -> None:
@@ -426,7 +492,7 @@ def confirm_previous_route(path: pathlib.Path, journal: dict, container: str) ->
         raise DeployError('journal previous upstream is invalid')
     if managed_upstream(path) != previous:
         raise DeployError('preparing journal Caddy file does not point at the previous upstream')
-    if effective_upstream(container, (previous,)) != previous:
+    if effective_upstream(container, (previous,), path) != previous:
         raise DeployError('loaded Caddy route does not target the journal previous upstream')
 
 
@@ -441,14 +507,14 @@ def recover_route(path: pathlib.Path, journal: dict, container: str) -> None:
     actual = managed_upstream(path)
     if actual not in (previous, candidate):
         raise DeployError('Caddy route matches neither journal candidate nor previous upstream')
-    live = effective_upstream(container, (previous, candidate))
+    live = effective_upstream(container, (previous, candidate), path)
     if live not in (previous, candidate):
         raise DeployError('loaded Caddy route matches neither journal candidate nor previous upstream')
     if actual == candidate or live == candidate:
         os.environ['QAAP_BG_CURRENT_UPSTREAM'] = actual
         write_route(path, previous, True, container)
     # Confirm Caddy loaded the exact target; a build/version match is not route identity.
-    if managed_upstream(path) != previous or effective_upstream(container, (previous,)) != previous:
+    if managed_upstream(path) != previous or effective_upstream(container, (previous,), path) != previous:
         raise DeployError('Caddy reload did not restore the journal previous upstream')
 
 
@@ -917,6 +983,8 @@ def main() -> int:
             os.environ['QAAP_BG_CURRENT_UPSTREAM'] = candidate_upstream
             route_exposed = True
             caddy_reload(caddyfile, caddy)
+            if effective_upstream(caddy, (candidate_upstream,), caddyfile) != candidate_upstream:
+                raise DeployError('loaded Caddy route does not target the journal candidate upstream')
             public_url = os.environ.get('QAAP_BG_PROXY_URL', 'http://127.0.0.1:8080')
             proxied = http_json(public_url.rstrip('/') + '/qaap/api/deploy/readiness')
             if proxied.get('ready') is not True or proxied.get('version') != expected_version:

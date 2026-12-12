@@ -488,62 +488,76 @@ class ManagedCaddyRouteTest(unittest.TestCase):
 
 
 class CaddyRouteObservationTest(unittest.TestCase):
-    def test_reads_loaded_route_exactly_even_when_generation_is_unavailable(self) -> None:
-        # Caddy's admin API reports destination identity without contacting the backend.
-        # Two containers may run the same image/SHA; their DNS names still differ.
-        config = {'srv0': {'routes': [{'handle': [{'handler': 'reverse_proxy',
-            'load_balancing': {'try_duration': '60s', 'try_interval': '250ms'},
-            'upstreams': [{'dial': 'qaap-bg-old:4873'}]}]}]}}
-        with mock.patch.object(qaap_blue_green, 'run', return_value=json.dumps(config)) as run:
-            self.assertEqual(qaap_blue_green.effective_upstream(
-                'caddy-test', ('qaap-bg-old:4873',)), 'qaap-bg-old:4873')
-        args = run.call_args.args
-        self.assertIn('--network', args)
-        self.assertIn('container:caddy-test', args)
-        self.assertIn('http://127.0.0.1:2019/config/apps/http/servers', args)
-        self.assertNotIn('-p', args)
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = pathlib.Path(self.temp.name) / 'Caddyfile'
+        self.path.write_text('# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy old:4873 {\n'
+                             ' lb_try_duration 60s\n lb_try_interval 250ms\n}\n')
+        self.managed = {'handler': 'reverse_proxy', 'upstreams': [{'dial':
+            'qaap-managed-route-identity.invalid:65535'}], 'load_balancing': {
+                'try_duration': 60000000000, 'try_interval': 250000000}}
 
-    def test_ephemeral_admin_server_proves_destination_without_public_probe(self) -> None:
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                payload = json.dumps({'srv0': {'routes': [{'handle': [{'handler': 'reverse_proxy',
-                    'load_balancing': {'try_duration': '60s', 'try_interval': '250ms'},
-                    'upstreams': [{'dial': 'qaap-bg-previous:4873'}]}]}]}}).encode()
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.send_header('Content-Length', str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+    def tearDown(self) -> None:
+        self.temp.cleanup()
 
-            def log_message(self, *_: object) -> None:
-                return
+    def observe(self, loaded_route: dict, adapted_route: dict | None = None,
+                shared_destination_site: bool = False) -> str:
+        route = adapted_route or self.managed
+        adapted_routes = [{'handle': [route]}]
+        loaded_routes = [{'handle': [loaded_route]}]
+        adapted_servers = {'srv0': {'routes': adapted_routes}}
+        loaded_servers = {'srv0': {'routes': loaded_routes}}
+        if shared_destination_site:
+            adapted_servers['srv1'] = {'routes': [{'handle': [route]}]}
+            loaded_copy = json.loads(json.dumps(loaded_route))
+            loaded_servers['srv1'] = {'routes': [{'handle': [loaded_copy]}]}
+        adapted = {'apps': {'http': {'servers': adapted_servers}}}
+        calls: list[tuple[str, ...]] = []
 
-        server = HTTPServer(('127.0.0.1', 0), Handler)
-        worker = threading.Thread(target=server.serve_forever, daemon=True)
-        worker.start()
-        try:
-            def docker_adapter(*args: str, **kwargs: object) -> str:
-                self.assertIn('http://127.0.0.1:2019/config/apps/http/servers', args)
-                return json.dumps(qaap_blue_green.http_json(
-                    f'http://127.0.0.1:{server.server_port}/config'))
+        def fake_run(*args: str, **_: object) -> str:
+            calls.append(args)
+            if any('2019/config/apps/http/servers' in arg for arg in args):
+                return json.dumps(loaded_servers)
+            if 'adapt' in args:
+                return json.dumps(adapted)
+            return ''
 
-            with mock.patch.object(qaap_blue_green, 'run', side_effect=docker_adapter):
-                self.assertEqual(qaap_blue_green.effective_upstream(
-                    'caddy-test', ('qaap-bg-previous:4873',)),
-                                 'qaap-bg-previous:4873')
-        finally:
-            server.shutdown()
-            worker.join(timeout=2)
-            server.server_close()
+        with mock.patch.object(qaap_blue_green, 'run', side_effect=fake_run):
+            result = qaap_blue_green.effective_upstream('caddy-test', ('old:4873',), self.path)
+        self.assertTrue(any('container:caddy-test' in args for args in calls))
+        self.assertFalse(any('-p' in args for args in calls))
+        return result
 
-    def test_route_observation_fails_closed_for_ambiguous_or_missing_targets(self) -> None:
-        for config in ({}, {'x': {'handler': 'reverse_proxy', 'upstreams': [
-                {'dial': 'old:4873'}, {'dial': 'candidate:4874'}], 'load_balancing': {
-                    'try_duration': '60s', 'try_interval': '250ms'}}}):
-            with self.subTest(config=config), mock.patch.object(
-                    qaap_blue_green, 'run', return_value=json.dumps(config)):
+    def test_identity_survives_shared_destination_numeric_durations_and_same_build(self) -> None:
+        loaded = json.loads(json.dumps(self.managed))
+        loaded['upstreams'][0]['dial'] = 'old:4873'
+        loaded['load_balancing'] = {'try_duration': 60000000000, 'try_interval': 250000000}
+        self.assertEqual(self.observe(loaded, shared_destination_site=True), 'old:4873')
+
+    def test_rejects_third_destination_and_multiple_dials(self) -> None:
+        for upstreams in ([{'dial': 'unexpected:4873'}],
+                          [{'dial': 'old:4873'}, {'dial': 'unexpected:4873'}]):
+            with self.subTest(upstreams=upstreams):
+                loaded = json.loads(json.dumps(self.managed))
+                loaded['upstreams'] = upstreams
                 with self.assertRaises(qaap_blue_green.DeployError):
-                    qaap_blue_green.effective_upstream('caddy-test', ('old:4873', 'candidate:4874'))
+                    self.observe(loaded)
+
+    def test_rejects_same_timing_other_host_and_route_drift(self) -> None:
+        loaded = json.loads(json.dumps(self.managed))
+        loaded['upstreams'][0]['dial'] = 'old:4873'
+        other = json.loads(json.dumps(self.managed))
+        other['upstreams'][0]['dial'] = 'old:4873'
+        with self.assertRaises(qaap_blue_green.DeployError):
+            self.observe(loaded, {'handler': 'subroute', 'routes': [other]})
+        drifted = json.loads(json.dumps(loaded))
+        drifted['headers'] = {'request': {'set': {'X-Drift': ['yes']}}}
+        with self.assertRaises(qaap_blue_green.DeployError):
+            self.observe(drifted)
+
+    def test_effective_upstream_is_checked_after_successful_cutover(self) -> None:
+        source = (SCRIPT.read_text())
+        self.assertIn("effective_upstream(caddy, (candidate_upstream,), caddyfile)", source)
 
 
 class CandidateRetirementTest(unittest.TestCase):
