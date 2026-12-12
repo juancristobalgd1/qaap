@@ -84,7 +84,7 @@ const safeReason=r=>{
  if(/auth|session|login/.test(text))return 'authentication';
  if(/harness|agent|qaiq/.test(text))return 'agent-preflight';
  if(/workspace|cwd|project|repository/.test(text))return 'workspace-resolution';
- if(/admission|closed/.test(text))return 'admission-closed';
+ if(/admission|closed|draining/.test(text))return 'admission-closed';
  if(body.code&&/^[a-z0-9_-]{1,60}$/i.test(body.code))return body.code;
  return 'other';
 };
@@ -119,7 +119,9 @@ const priorRetry=await request('127.0.0.1',p.port,conversationPath,create('blue-
 assert(priorRetry.status===201&&decode(priorRetry).id===beforeConv.id,'previously accepted create was duplicated while fenced');
 const rejectedKey='blue-green-during-'+p.generation;
 const during=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
-assert(during.status===400&&/admission/i.test(decode(during).error||''),'conversation create was not rejected while fenced');
+assert(during.status===400&&safeReason(during)==='admission-closed'
+ &&/did not accept|not saved/i.test(decode(during).error||''),
+ `fenced conversation create returned HTTP ${during.status} (${safeReason(during)})`);
 const listedDuring=await request('127.0.0.1',p.port,conversationPath);
 const rowsDuring=decode(listedDuring).conversations;
 assert(listedDuring.status===200&&Array.isArray(rowsDuring)&&rowsDuring.length===1&&rowsDuring[0].id===beforeConv.id,
