@@ -8,6 +8,8 @@ import hmac
 import json
 import os
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -21,6 +23,61 @@ SPEC.loader.exec_module(qaap_blue_green)
 
 
 class CandidateEnvironmentTest(unittest.TestCase):
+    def test_real_provider_command_and_reader_count_temp_fs_snapshots(self) -> None:
+        captured: dict[str, str] = {}
+        evidence = {
+            'ok': True, 'conversations': 2, 'persistent': True, 'turns': 1,
+            'activeTurnCountedOnce': True, 'rejectedMessageUnpersisted': True,
+            'turnCompletedOnce': True, 'retryExecutedOnce': True,
+        }
+        with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
+            returncode=0, stdout=json.dumps(evidence), stderr='')) as run:
+            qaap_blue_green.rehearse_backend_admission(
+                'candidate', 4873, 'generation', 'build', 'secret-token', 'caddy', '8080')
+        generated = run.call_args.args[0][-1]
+        lines = generated.splitlines()
+        captured['first'] = next(line for line in lines if line.startswith('const firstCommand='))
+        captured['retry'] = next(line for line in lines if line.startswith('const retryCommand='))
+        reader_start = generated.index('const readProviderRuns=')
+        reader_end = generated.index('\n};', reader_start) + 3
+        captured['reader'] = generated[reader_start:reader_end]
+
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('Node.js is required to execute the generated provider fragment')
+        with tempfile.TemporaryDirectory(prefix='qaap-bg-provider-snapshot-') as directory:
+            harness = f'''const fs=require('fs');
+const {{execFileSync}}=require('child_process');
+const runFile={json.dumps(str(pathlib.Path(directory) / 'runs'))};
+const startFile={json.dumps(str(pathlib.Path(directory) / 'started'))};
+const releaseFile={json.dumps(str(pathlib.Path(directory) / 'release'))};
+let stage='test';let observedStatus='none';
+const assertCode=(ok,code,obtained)=>{{if(!ok)throw new Error(code+':'+obtained);}};
+fs.writeFileSync(releaseFile,'release');
+{captured['first']}
+execFileSync('/bin/sh',['-lc',firstCommand]);
+{captured['retry']}
+execFileSync('/bin/sh',['-lc',retryCommand]);
+{captured['reader']}
+assertCode(readProviderRuns(runFile,'first')===1,'one-active','count=1');
+assertCode(readProviderRuns(runFile,'retry')===1,'one-retry','count=1');
+const snapshot=fs.readFileSync(runFile,'utf8');
+fs.writeFileSync(runFile,snapshot+'first\\n');
+assertCode(readProviderRuns(runFile,'first')===2,'duplicate','count=2');
+fs.writeFileSync(runFile,'');
+assertCode(readProviderRuns(runFile,'first')===0,'zero','count=0');
+fs.writeFileSync(runFile,'first\\nextra\\n');
+try{{readProviderRuns(runFile,'first');throw new Error('malformed marker accepted');}}
+catch(error){{assertCode(error.message.endsWith('provider-run-marker-malformed'),'malformed','line-count=2');}}
+process.stdout.write(JSON.stringify({{active:1,retry:1,duplicate:2,zero:0,malformedLines:2}}));
+'''
+            result = subprocess.run([node, '-e', harness], check=False, text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            'active': 1, 'retry': 1, 'duplicate': 2, 'zero': 0, 'malformedLines': 2,
+        })
+
     def test_admission_rehearsal_checks_expected_ids_and_active_turn_state(self) -> None:
         evidence = {
             'ok': True, 'conversations': 2, 'persistent': True, 'turns': 1,

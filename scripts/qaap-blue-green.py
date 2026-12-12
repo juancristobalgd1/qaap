@@ -63,7 +63,7 @@ def rehearse_backend_admission(container: str, port: int, generation: str, build
                                token: str, caddy: str, listen: str) -> None:
     """Exercise the candidate's real fence and conversation HTTP routes using disposable state."""
     script = r"""const http=require('http');let raw='';process.stdin.setEncoding('utf8');
-process.stdin.on('data',x=>raw+=x);process.stdin.on('end',async()=>{let agent;let stage='input';let observedStatus='none';try{
+process.stdin.on('data',x=>raw+=x);process.stdin.on('end',async()=>{let agent;let stage='input';let observedStatus='none';let observedResult;try{
 const p=JSON.parse(raw);agent=new http.Agent({keepAlive:true,maxSockets:1});
 const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
  stage=path==='/qaap/api/agent-conversations'?'agent-conversations-collection'
@@ -82,7 +82,7 @@ const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
   res.on('end',()=>{observedStatus=String(res.statusCode);resolve({status:res.statusCode,body:text,socket:socketId});});
  });req.on('error',reject);if(data)req.write(data);req.end();
 });
-const assertCode=(ok,code)=>{if(!ok){stage='assert:'+code;throw new Error('BG_REHEARSAL_ASSERT:'+code);}};
+const assertCode=(ok,code,obtained)=>{if(!ok){stage='assert:'+code;if(obtained!==undefined)observedResult=obtained;throw new Error('BG_REHEARSAL_ASSERT:'+code);}};
 const decode=r=>{try{return JSON.parse(r.body);}catch{return {};}};
 const safeReason=r=>{
  const body=decode(r),text=String(body.error||body.code||'no response detail').toLowerCase();
@@ -201,15 +201,28 @@ assertCode(retryMessage.status===202,'rejected-message-retryable-after-rollback'
 const duplicateRetry=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
 assertCode(duplicateRetry.status===202,'retried-message-idempotent');
 await waitFor(async()=>{const result=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');return result.status===200&&decode(result).activeTurns===0;},'retried turn completion');
-const localRuns=fs.readFileSync(runFile,'utf8').trim().split(/\\r?\\n/);
-assertCode(localRuns.filter(line=>line==='first').length===1,'active-provider-command-executed-once');
-assertCode(localRuns.filter(line=>line==='retry').length===1,'retried-provider-command-executed-once');
+const readProviderRuns=(file,marker)=>{
+ const contents=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
+ if(!contents)return 0;
+ const lines=contents.split(/\r?\n/);
+ if(lines.at(-1)==='')lines.pop();
+ if(lines.some(line=>line!=='first'&&line!=='retry')){
+  stage='assert:provider-run-marker-malformed';
+  observedResult='invalid-line-count='+lines.length;
+  throw new Error('BG_REHEARSAL_ASSERT:provider-run-marker-malformed');
+ }
+ return lines.filter(line=>line===marker).length;
+};
+const activeProviderRuns=readProviderRuns(runFile,'first');
+assertCode(activeProviderRuns===1,'active-provider-command-executed-once','count='+activeProviderRuns);
+const retriedProviderRuns=readProviderRuns(runFile,'retry');
+assertCode(retriedProviderRuns===1,'retried-provider-command-executed-once','count='+retriedProviderRuns);
 assertCode(before.socket===firstTurn.socket&&firstTurn.socket===close.socket&&close.socket===priorRetry.socket
  &&priorRetry.socket===during.socket&&during.socket===after.socket&&after.socket===afterRetry.socket,
  'conversation-route-reuses-persistent-connection');
 agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:1,
  activeTurnCountedOnce:true,rejectedMessageUnpersisted:true,turnCompletedOnce:true,retryExecutedOnce:true}));
-}catch(error){agent?.destroy();const name=error&&typeof error.name==='string'&&/^[A-Za-z]+$/.test(error.name)?error.name:'Error';const raw=String(error&&error.message||'');const safeMessage=raw.startsWith('BG_REHEARSAL_ASSERT:')?raw.slice('BG_REHEARSAL_ASSERT:'.length):(/timed out/.test(raw)?'timeout':'request-failed');process.stderr.write(JSON.stringify({diagnostic:'backend-admission-rehearsal',stage,errorType:name,expected:safeMessage,obtained:`HTTP ${observedStatus}`}));process.exitCode=1;}});"""
+}catch(error){agent?.destroy();const name=error&&typeof error.name==='string'&&/^[A-Za-z]+$/.test(error.name)?error.name:'Error';const raw=String(error&&error.message||'');const safeMessage=raw.startsWith('BG_REHEARSAL_ASSERT:')?raw.slice('BG_REHEARSAL_ASSERT:'.length):(/timed out/.test(raw)?'timeout':'request-failed');process.stderr.write(JSON.stringify({diagnostic:'backend-admission-rehearsal',stage,errorType:name,expected:safeMessage,obtained:observedResult||`HTTP ${observedStatus}`}));process.exitCode=1;}});"""
     payload = json.dumps({'port': port, 'generation': generation, 'build': build,
                           'token': token, 'caddy': caddy, 'listen': int(listen),
                           'operationId': str(uuid.uuid4()), 'otherOperationId': str(uuid.uuid4())})
