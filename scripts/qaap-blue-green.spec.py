@@ -2,6 +2,9 @@
 """Focused regression coverage for the Blue-Green candidate environment."""
 
 import importlib.util
+import base64
+import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -37,6 +40,9 @@ class CandidateEnvironmentTest(unittest.TestCase):
             'ready': True, 'frontendConnections': 0, 'activeTurns': 0,
             'activeConnections': 0, 'activeRequests': 0, 'build': 'old-version',
             'turnCoverage': 'complete', 'retirementAuthorized': True,
+            'tenantCoverage': 'complete', 'tenantInventoryCount': 0, 'tenantProbeResults': 0,
+            'tenantBusyCount': 0, 'tenantRunningTasks': 0, 'tenantActiveConnections': 0,
+            'tenantActiveRequests': 0, 'tenantObservedActiveTurns': 0,
         }, 'old-version'))
         for incomplete in (
             None, {}, {'ready': False, 'frontendConnections': 0, 'activeTurns': 0},
@@ -51,6 +57,99 @@ class CandidateEnvironmentTest(unittest.TestCase):
         with mock.patch.object(qaap_blue_green.subprocess, 'run', side_effect=qaap_blue_green.subprocess.TimeoutExpired('docker', 5)):
             with self.assertRaisesRegex(qaap_blue_green.DeployError, 'command timed out'):
                 qaap_blue_green.run('docker', 'exec', 'candidate', 'node', '-e', 'probe', timeout=5)
+
+
+class TenantActivityCoverageTest(unittest.TestCase):
+    @staticmethod
+    def tenant(login: str, container_id: str | None = None, running: bool = True) -> dict:
+        return {
+            'Id': container_id or f'id-{login}', 'Name': f'/{login}-backend',
+            'Config': {'Labels': {
+                'com.qaap.managed': 'true', 'com.qaap.namespace': '',
+                'com.qaap.tenant-backend': 'true', 'com.qaap.tenant-login': login,
+            }, 'Env': ['QAAP_TENANT_BACKEND_SECRET=' + ('x' * 40), 'PORT=4873']},
+            'State': {'Running': running, 'Paused': False},
+        }
+
+    @staticmethod
+    def status(**changes: object) -> dict:
+        return {
+            'busy': False, 'runningTasks': 0, 'connectionCoverage': 'observed',
+            'activeConnections': 0, 'activeRequests': 0, 'observedActiveTurns': 0,
+            'turnSourceCoverage': 'observed', **changes,
+        }
+
+    def test_inventory_distinguishes_confirmed_empty_from_unavailable(self) -> None:
+        with mock.patch.object(qaap_blue_green, 'run', return_value=''):
+            self.assertEqual(qaap_blue_green.tenant_inventory(), ({}, True))
+        with mock.patch.object(qaap_blue_green, 'run', side_effect=qaap_blue_green.DeployError('daemon unavailable')):
+            self.assertEqual(qaap_blue_green.tenant_inventory(), ({}, False))
+
+    def test_multiple_tenants_aggregate_activity_and_exclude_probe_socket(self) -> None:
+        records = [self.tenant('alice'), self.tenant('bob')]
+        with mock.patch.object(qaap_blue_green, 'run', side_effect=['id-alice\nid-bob', json.dumps(records),
+                                                                     'id-alice\nid-bob', json.dumps(records)]), \
+                mock.patch.object(qaap_blue_green, 'probe_tenant', side_effect=[
+                    self.status(activeConnections=0, activeRequests=0),
+                    self.status(busy=True, runningTasks=1, activeConnections=2,
+                                activeRequests=1, observedActiveTurns=1),
+                ]):
+            sample = qaap_blue_green.tenant_activity_snapshot()
+        self.assertEqual(sample['tenantCoverage'], 'complete')
+        self.assertEqual(sample['tenantInventoryCount'], 2)
+        self.assertEqual(sample['tenantBusyCount'], 1)
+        self.assertEqual(sample['tenantActiveConnections'], 2)
+        self.assertEqual(sample['tenantActiveRequests'], 1)
+        self.assertEqual(sample['tenantObservedActiveTurns'], 1)
+
+    def test_missing_probe_and_timeout_are_incomplete(self) -> None:
+        record = self.tenant('alice')
+        for result in (None, self.status(activeConnections=None)):
+            with self.subTest(result=result), \
+                    mock.patch.object(qaap_blue_green, 'run', side_effect=['id-alice', json.dumps([record]),
+                                                                           'id-alice', json.dumps([record])]), \
+                    mock.patch.object(qaap_blue_green, 'probe_tenant', return_value=result):
+                self.assertEqual(qaap_blue_green.tenant_activity_snapshot()['tenantCoverage'], 'unknown')
+
+    def test_signed_probe_runs_inside_tenant_over_loopback(self) -> None:
+        tenant = {'id': 'container-id', 'secret': 's' * 40, 'port': '4873'}
+        with mock.patch.object(qaap_blue_green.time, 'time', return_value=123.456), \
+                mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
+                    returncode=0, stdout=json.dumps(self.status()), stderr='')) as command:
+            result = qaap_blue_green.probe_tenant(tenant, 'alice')
+        self.assertEqual(result, self.status())
+        args, kwargs = command.call_args
+        self.assertEqual(args[0][:4], ['docker', 'exec', '-i', 'container-id'])
+        self.assertEqual(args[0][4:6], ['node', '-e'])
+        payload = json.loads(kwargs['input'])
+        issued_at = 123456
+        signature = hmac.new(tenant['secret'].encode(),
+                              f'busy-probe\0alice\0{issued_at}'.encode(), hashlib.sha256).digest()
+        expected = f'{issued_at}.' + base64.urlsafe_b64encode(signature).decode().rstrip('=')
+        self.assertEqual(payload, {'port': 4873, 'token': expected})
+        self.assertIn("host:'127.0.0.1'", args[0][6])
+        self.assertIn("path:'/qaap/api/cloud/runtime/busy'", args[0][6])
+
+    def test_changing_inventory_identity_is_incomplete(self) -> None:
+        before = self.tenant('alice')
+        after = self.tenant('alice', 'replacement-id')
+        with mock.patch.object(qaap_blue_green, 'run', side_effect=['id-alice', json.dumps([before]),
+                                                                     'replacement-id', json.dumps([after])]), \
+                mock.patch.object(qaap_blue_green, 'probe_tenant', return_value=self.status()):
+            self.assertEqual(qaap_blue_green.tenant_activity_snapshot()['tenantCoverage'], 'unknown')
+
+    def test_coverage_recovers_after_a_busy_sample_settles(self) -> None:
+        record = self.tenant('alice')
+        inventory = ['id-alice', json.dumps([record])] * 4
+        active = self.status(busy=True, runningTasks=1, observedActiveTurns=1)
+        with mock.patch.object(qaap_blue_green, 'run', side_effect=inventory), \
+                mock.patch.object(qaap_blue_green, 'probe_tenant', side_effect=[active, self.status()]):
+            first = qaap_blue_green.tenant_activity_snapshot()
+            recovered = qaap_blue_green.tenant_activity_snapshot()
+        self.assertEqual(first['tenantCoverage'], 'complete')
+        self.assertEqual(first['tenantRunningTasks'], 1)
+        self.assertEqual(recovered['tenantCoverage'], 'complete')
+        self.assertEqual(recovered['tenantRunningTasks'], 0)
 
 
 class CandidateRetirementTest(unittest.TestCase):
@@ -113,7 +212,8 @@ class CandidateRetirementTest(unittest.TestCase):
 
         with mock.patch.object(qaap_blue_green, 'run', side_effect=fake_run), \
                 mock.patch.object(qaap_blue_green.time, 'sleep'), \
-                mock.patch.object(qaap_blue_green.time, 'monotonic', side_effect=[0, 0, 0, 0, 0, 2]):
+                mock.patch.object(qaap_blue_green.time, 'monotonic', side_effect=[0, 0, 0, 0, 0, 2]), \
+                mock.patch.object(qaap_blue_green, 'RETIREMENT_ADMISSION_FENCING_AVAILABLE', True):
             qaap_blue_green.retire_committed_candidate()
         return calls
 
@@ -163,7 +263,7 @@ class CandidateRetirementTest(unittest.TestCase):
         self.assertIn('rm', operations)
         journal = json.loads(self.state.read_text())
         self.assertEqual(journal['phase'], 'retired')
-        self.assertTrue(qaap_blue_green.empty_drain_evidence(journal['drain_evidence'], 'old-version'))
+        self.assertTrue(qaap_blue_green.empty_drain_evidence(journal['drain_evidence'], 'old-version'), repr(journal['drain_evidence']))
         self.assertEqual(journal['drain_evidence']['samples'], 3)
 
     def test_wrong_target_identity_fails_before_docker_mutation(self) -> None:
@@ -189,7 +289,8 @@ class CandidateRetirementTest(unittest.TestCase):
 
         with mock.patch.object(qaap_blue_green, 'run', side_effect=fake_run), \
                 mock.patch.object(qaap_blue_green.time, 'sleep'), \
-                mock.patch.object(qaap_blue_green.time, 'monotonic', side_effect=[0, 0, 0, 2]):
+                mock.patch.object(qaap_blue_green.time, 'monotonic', side_effect=[0, 0, 0, 2]), \
+                mock.patch.object(qaap_blue_green, 'RETIREMENT_ADMISSION_FENCING_AVAILABLE', True):
             with self.assertRaisesRegex(qaap_blue_green.DeployError, 'timed out'):
                 qaap_blue_green.retire_committed_candidate()
         self.assertFalse(any(call[1] in ('stop', 'rm', 'disconnect') for call in calls if len(call) > 1))
@@ -203,7 +304,14 @@ class CandidateRetirementTest(unittest.TestCase):
             raise qaap_blue_green.DeployError('command failed: Error: No such object: old-candidate')
 
         with mock.patch.object(qaap_blue_green, 'run', side_effect=missing):
-            self.assertEqual(qaap_blue_green.retire_committed_candidate(), 0)
+            with mock.patch.object(qaap_blue_green, 'RETIREMENT_ADMISSION_FENCING_AVAILABLE', True):
+                self.assertEqual(qaap_blue_green.retire_committed_candidate(), 0)
+
+    def test_retirement_is_disabled_without_admission_fencing(self) -> None:
+        with mock.patch.object(qaap_blue_green, 'run') as docker:
+            with self.assertRaisesRegex(qaap_blue_green.DeployError, 'new admissions can be fenced'):
+                qaap_blue_green.retire_committed_candidate()
+        docker.assert_not_called()
 
 
 if __name__ == '__main__':

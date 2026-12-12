@@ -21,3 +21,27 @@ blue/green drain retries incomplete or busy samples and times out conservatively
 instance only after complete turn coverage and explicit retirement authorization are reported.
 There is currently no admission-blocking mechanism to provide that authorization, so zero
 counters alone cannot retire a candidate.
+
+## Isolated Blue-Green tenant evidence
+
+The operator-run `scripts/qaap-blue-green.py retire` path also samples the actual managed tenant
+backend inventory from the selected Docker daemon (`docker ps` plus `docker inspect`), scoped by
+`com.qaap.namespace` and `com.qaap.tenant-backend=true`. A successful empty listing is recorded as
+a confirmed empty inventory; a Docker error, malformed inventory, duplicate/missing tenant
+identity, or a changing container ID/state across the probe window is unknown coverage. Each
+running backend is queried from inside its own container using a short-lived HMAC busy probe over
+`127.0.0.1`; this does not add a public endpoint or give the candidate a Docker socket. Its signed
+busy response reports connections and requests excluding the probe's own socket/request, plus
+the process-local observed task count. Missing, timed-out, malformed, or unobserved values keep
+coverage unknown. Stopped tenants need no live probe; paused backends remain unknown.
+
+This remains conservative and incomplete by design. The runner sees only the Docker daemon
+selected by its CLI, not an inventory spread across separately configured Docker nodes. The task
+runner count does not prove coverage of every provider/background turn. It also cannot prove that
+no new tenant or request is admitted after the final inventory/probe sample. There is no reliable
+mapping from a control-plane build generation to the tenant backends it may have used, so the
+snapshot conservatively includes every managed tenant backend in the selected namespace; it may
+hold retirement for unrelated tenant activity. A generation-aware routing/ownership record is still
+needed to attribute tenants precisely. `retirementAuthorized` therefore remains false and zero
+activity never authorizes removal; an admission-blocking/fencing mechanism, generation mapping, and
+complete multi-node inventory are prerequisites for enabling retirement.

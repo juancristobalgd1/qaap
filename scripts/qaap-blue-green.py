@@ -6,6 +6,8 @@ no mounts, no published host ports, and no Docker socket.
 """
 from collections.abc import Mapping
 import fcntl
+import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -22,6 +24,10 @@ import uuid
 
 class DeployError(RuntimeError):
     pass
+
+
+# Do not enable retirement until admission fencing can stop new work before the final drain check.
+RETIREMENT_ADMISSION_FENCING_AVAILABLE = False
 
 
 def interrupted(signum: int, _frame: object) -> None:
@@ -130,13 +136,135 @@ def empty_drain_evidence(evidence: object, expected_version: str | None = None) 
         return False
     sessions, turns = evidence.get('frontendConnections'), evidence.get('activeTurns')
     connections, requests = evidence.get('activeConnections'), evidence.get('activeRequests')
+    tenant_counts = [evidence.get(key) for key in (
+        'tenantBusyCount', 'tenantRunningTasks',
+        'tenantActiveConnections', 'tenantActiveRequests', 'tenantObservedActiveTurns',
+    )]
     return (type(sessions) is int and type(turns) is int
             and type(connections) is int and type(requests) is int
             and sessions == 0 and turns == 0
             and connections == 0 and requests == 0
             and evidence.get('retirementAuthorized') is True
             and evidence.get('turnCoverage') == 'complete'
+            and evidence.get('tenantCoverage') == 'complete'
+            and type(evidence.get('tenantInventoryCount')) is int and evidence['tenantInventoryCount'] >= 0
+            and type(evidence.get('tenantProbeResults')) is int and evidence['tenantProbeResults'] >= 0
+            and all(type(count) is int and count == 0 for count in tenant_counts)
             and (expected_version is None or evidence.get('build') == expected_version))
+
+
+def tenant_inventory() -> tuple[dict[str, dict], bool]:
+    """Read the selected Docker daemon's real managed-container inventory; unknown is never empty."""
+    try:
+        ids = run('docker', 'ps', '-aq', '--filter', 'label=com.qaap.managed=true').splitlines()
+        ids = [container_id.strip() for container_id in ids if container_id.strip()]
+        if not ids:
+            return {}, True
+        records = json.loads(run('docker', 'inspect', *ids))
+        if not isinstance(records, list) or len(records) != len(set(ids)):
+            return {}, False
+        namespace = os.environ.get('QAAP_BG_DOCKER_NAMESPACE', '').strip().lower()
+        tenants: dict[str, dict] = {}
+        for record in records:
+            if not isinstance(record, dict):
+                return {}, False
+            config = record.get('Config') or {}
+            labels = config.get('Labels') or {}
+            if labels.get('com.qaap.namespace', '') != namespace:
+                continue
+            if labels.get('com.qaap.tenant-backend') != 'true':
+                continue
+            login = labels.get('com.qaap.tenant-login', '').strip().lower()
+            container_id = record.get('Id')
+            if not login or not isinstance(container_id, str) or login in tenants:
+                return {}, False
+            state = record.get('State') or {}
+            env = {}
+            for entry in config.get('Env') or []:
+                if isinstance(entry, str) and '=' in entry:
+                    key, value = entry.split('=', 1)
+                    env[key] = value
+            tenants[login] = {
+                'id': container_id,
+                'name': ((record.get('Name') or '').removeprefix('/')),
+                'running': state.get('Running') is True,
+                'paused': state.get('Paused') is True,
+                'secret': env.get('QAAP_TENANT_BACKEND_SECRET', ''),
+                'port': env.get('PORT', '4873'),
+            }
+        return tenants, True
+    except (DeployError, ValueError, TypeError, OSError):
+        return {}, False
+
+
+TENANT_PROBE_SCRIPT = r"""const http=require('http');let s='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>s+=x);process.stdin.on('end',()=>{const p=JSON.parse(s);const r=http.get({host:'127.0.0.1',port:p.port,path:'/qaap/api/cloud/runtime/busy',headers:{'x-qaap-busy-probe':p.token},timeout:3000},x=>{let b='';x.setEncoding('utf8');x.on('data',c=>b+=c);x.on('end',()=>{if(x.statusCode!==200){process.exitCode=2;return;}process.stdout.write(b);});});r.on('timeout',()=>r.destroy(new Error('probe timeout')));r.on('error',()=>{process.exitCode=3;});});"""
+
+
+def probe_tenant(container: dict, login: str) -> dict | None:
+    """Ask a tenant backend over its own loopback without mounting Docker into any candidate."""
+    secret = container.get('secret', '')
+    if not isinstance(secret, str) or len(secret.strip()) < 32:
+        return None
+    issued_at = int(time.time() * 1000)
+    signature = hmac.new(secret.encode(), f'busy-probe\0{login}\0{issued_at}'.encode(), hashlib.sha256).digest()
+    import base64
+    token = f'{issued_at}.' + base64.urlsafe_b64encode(signature).decode().rstrip('=')
+    try:
+        result = subprocess.run(
+            ['docker', 'exec', '-i', container['id'], 'node', '-e', TENANT_PROBE_SCRIPT],
+            input=json.dumps({'port': int(container.get('port', '4873')), 'token': token}),
+            check=False, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5,
+        )
+        if result.returncode:
+            return None
+        status = json.loads(result.stdout)
+        return status if isinstance(status, dict) else None
+    except (subprocess.TimeoutExpired, ValueError, TypeError, OSError):
+        return None
+
+
+def tenant_activity_snapshot() -> dict:
+    """Require stable identities across before/after inventory and a valid probe for every live tenant."""
+    tenants, complete = tenant_inventory()
+    status_by_login: dict[str, dict] = {}
+    if complete:
+        for login, tenant in tenants.items():
+            if tenant['running']:
+                status = probe_tenant(tenant, login)
+                if status is None:
+                    complete = False
+                    continue
+                status_by_login[login] = status
+            elif tenant['paused']:
+                complete = False
+    after, after_complete = tenant_inventory()
+    same_identities = set(tenants) == set(after) and all(
+        (tenants[key]['id'], tenants[key]['running'], tenants[key]['paused'])
+        == (after[key]['id'], after[key]['running'], after[key]['paused'])
+        for key in tenants
+    )
+    complete = complete and after_complete and same_identities
+    valid = all(
+        isinstance(status.get('busy'), bool)
+        and type(status.get('runningTasks')) is int and status['runningTasks'] >= 0
+        and status.get('connectionCoverage') == 'observed'
+        and type(status.get('activeConnections')) is int and status['activeConnections'] >= 0
+        and type(status.get('activeRequests')) is int and status['activeRequests'] >= 0
+        and type(status.get('observedActiveTurns')) is int and status['observedActiveTurns'] >= 0
+        and status.get('turnSourceCoverage') == 'observed'
+        for status in status_by_login.values()
+    )
+    complete = complete and valid and len(status_by_login) == sum(1 for tenant in tenants.values() if tenant['running'])
+    return {
+        'tenantCoverage': 'complete' if complete else 'unknown',
+        'tenantInventoryCount': len(tenants) if after_complete else None,
+        'tenantBusyCount': sum(1 for status in status_by_login.values() if status.get('busy') is True),
+        'tenantRunningTasks': sum(status.get('runningTasks', 0) if type(status.get('runningTasks')) is int else 0 for status in status_by_login.values()),
+        'tenantActiveConnections': sum(status.get('activeConnections', 0) if type(status.get('activeConnections')) is int else 0 for status in status_by_login.values()),
+        'tenantActiveRequests': sum(status.get('activeRequests', 0) if type(status.get('activeRequests')) is int else 0 for status in status_by_login.values()),
+        'tenantObservedActiveTurns': sum(status.get('observedActiveTurns', 0) if type(status.get('observedActiveTurns')) is int else 0 for status in status_by_login.values()),
+        'tenantProbeResults': len(status_by_login),
+    }
 
 
 def retire_committed_candidate() -> int:
@@ -149,6 +277,8 @@ def retire_committed_candidate() -> int:
     timeout = int(os.environ.get('QAAP_BG_DRAIN_TIMEOUT_SECONDS', '300'))
     if not 1 <= timeout <= 3600:
         raise DeployError('QAAP_BG_DRAIN_TIMEOUT_SECONDS must be between 1 and 3600')
+    if not RETIREMENT_ADMISSION_FENCING_AVAILABLE:
+        raise DeployError('retirement is disabled until new admissions can be fenced')
     with (state.with_suffix(state.suffix + '.lock')).open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not state.exists():
@@ -226,12 +356,14 @@ def retire_committed_candidate() -> int:
             try:
                 evidence = json.loads(run('docker', 'exec', target, 'node', '-e', script,
                                           timeout=min(5, max(1, deadline - time.monotonic()))))
+                evidence.update(tenant_activity_snapshot())
                 counts = [evidence.get(key) for key in ('frontendConnections', 'activeTurns', 'activeConnections', 'activeRequests')]
                 if (evidence.get('build') != expected_version
                         or evidence.get('ready') is not True
                         or any(type(count) is not int or count < 0 for count in counts)
                         or evidence.get('turnCoverage') != 'complete'
-                        or evidence.get('retirementAuthorized') is not True):
+                        or evidence.get('retirementAuthorized') is not True
+                        or evidence.get('tenantCoverage') != 'complete'):
                     zero_samples = 0
                     time.sleep(1)
                     continue
@@ -246,6 +378,7 @@ def retire_committed_candidate() -> int:
 
         if running:
             final = json.loads(run('docker', 'exec', target, 'node', '-e', script, timeout=5))
+            final.update(tenant_activity_snapshot())
             if not empty_drain_evidence(final, expected_version):
                 raise DeployError('final drain evidence is not empty; retaining the old candidate')
             journal['phase'] = 'retiring'
@@ -281,14 +414,7 @@ def retire_committed_candidate() -> int:
         journal['phase'] = 'retired'
         journal['retired_container'] = target
         journal['drain_evidence'] = {
-            'ready': True,
-            'build': expected_version,
-            'frontendConnections': 0,
-            'activeTurns': 0,
-            'activeConnections': 0,
-            'activeRequests': 0,
-            'turnCoverage': 'complete',
-            'retirementAuthorized': True,
+            **final,
             'samples': zero_samples + 1,
         }
         atomic_json(state, journal)

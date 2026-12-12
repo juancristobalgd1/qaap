@@ -51,9 +51,19 @@ cleanup. To invoke it, set `QAAP_BG_RETIRE_CONTAINER`, `QAAP_BG_RETIRE_VERSION`,
 updater or deploy flow. The current backend reports its task-turn coverage as
 `observed` (local runner only) and sets `retirementAuthorized:false`; therefore the
 retirement command correctly times out and preserves the candidate until all turn
-sources have complete coverage. This branch adds real session/socket/request and
-local task measurements, but it does not claim that incomplete evidence authorizes
-removal.
+sources have complete coverage. Retirement also samples the actual managed tenant
+backend inventory from the runner's selected Docker daemon, probes each running tenant
+through its own loopback with the existing signed busy protocol, excludes the probe's
+own connection/request, and checks that tenant identities and states remain stable
+across each sample. A confirmed empty inventory differs from a failed inventory read.
+Missing probes, timeouts, malformed measurements, or changed identities make tenant
+coverage unknown. The candidate itself has no Docker socket or public drain endpoint.
+This still does not claim that incomplete evidence authorizes removal:
+`retirementAuthorized` remains false until admission fencing exists. See
+`doc/qaap-server-activity.md` for the inventory and coverage limits.
+The runner also has an explicit `RETIREMENT_ADMISSION_FENCING_AVAILABLE = False`
+gate, so invoking `retire` stops before Docker inspection or mutation even if a
+future/misconfigured backend were to report authorization accidentally.
 Configure
 `QAAP_BG_CADDYFILE` as a dedicated Caddyfile with a mounted path at
 `/etc/caddy/Caddyfile`, and use a Caddy instance dedicated to this isolated
