@@ -71,7 +71,7 @@ run() { # args: ok_ms; env supplies FAKE_*
         "$TEST_ROOT/phases.sh" "$T0" "${OLD_ID_OVERRIDE-$OLD}" "$1"
 }
 expect() { [[ "$1" == "$2" ]] || fail "$3: got '$1', want '$2'"; pass "$3"; }
-P='[qaap-vps-update] QAAP_DEPLOY_PHASES'
+P='[qaap-vps-update] QAAP_DEPLOY_PHASES mode=serial'
 
 got="$(FAKE_EVENTS="$EVENTS" FAKE_LOGS="$LOGS" run $((T0 + 14900)))"
 expect "$got" "$P stop_ms=2500 recreate_ms=1500 boot_ms=9500 ready_ms=400" 'all four phases computed'
@@ -111,5 +111,12 @@ expect "$got" "$P stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a" 'no T0 r
 got="$(FAKE_OLD_ID=cafe PATH="$TEST_ROOT/bin:$PATH" bash -c 'set -euo pipefail; source "$1"; switch_phases_begin; echo "$SWITCH_PHASES_OLD_ID ${SWITCH_PHASES_T0_MS//[0-9]/N}"' _ "$TEST_ROOT/phases.sh")"
 [[ "$got" == cafe\ N* ]] || fail "begin: got '$got'"
 pass 'switch_phases_begin records T0 and old id'
+
+# Handoff (switch plan): one line with the measured stop->ready outage from the archived evidence.
+printf '{"phase": "committed", "stop_to_ready_ms": 327}\n' > "$TEST_ROOT/evidence.json"
+got="$(QAAP_PREWARM_PLAN=switch QAAP_PREWARM_EVIDENCE="$TEST_ROOT/evidence.json" PATH="$TEST_ROOT/bin:$PATH" bash -c 'set -euo pipefail; source "$1"; switch_phases_line ""' _ "$TEST_ROOT/phases.sh")"
+expect "$got" '[qaap-vps-update] QAAP_DEPLOY_PHASES mode=switch stop_to_ready_ms=327' 'switch plan reports stop_to_ready_ms from the evidence'
+got="$(QAAP_PREWARM_PLAN=switch QAAP_PREWARM_EVIDENCE=/nonexistent PATH="$TEST_ROOT/bin:$PATH" bash -c 'set -euo pipefail; source "$1"; switch_phases_line ""' _ "$TEST_ROOT/phases.sh")"
+expect "$got" '[qaap-vps-update] QAAP_DEPLOY_PHASES mode=switch stop_to_ready_ms=n/a' 'switch plan without evidence prints n/a'
 
 echo 'all switch phases checks passed'

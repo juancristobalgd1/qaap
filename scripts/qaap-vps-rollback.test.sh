@@ -40,7 +40,7 @@ row() { awk -F'|' -v i="$1" '$1 == i' "$FAKE_STATE/images"; }
 case "$1 ${2:-}" in
     'compose --profile')
         # `compose --profile green ps [-q --status running | -aq] <service>`: the service named by FAKE_ACTIVE (default blue) exists.
-        [[ "${*: -1}" == "${FAKE_ACTIVE:-theia}" ]] && printf '%s-container\n' "${FAKE_ACTIVE:-theia}" || true ;;
+        [[ "${*: -1}" == "${FAKE_ACTIVE:-theia}" ]] && { [[ "${FAKE_ACTIVE:-theia}" == theia ]] && printf '%s\n' "$(printf 'b%.0s' $(seq 1 64))" || printf '%s\n' "$(printf '9%.0s' $(seq 1 64))"; } || true ;;
     'inspect -f') [[ "$3" == '{{.Image}}' ]] && printf '%s\n' "$FAKE_SERVING" ;;
     'image inspect')
         line="$(row "$3")"
@@ -58,8 +58,8 @@ cat > "$TEST_ROOT/bin/git" <<'MOCK'
 #!/usr/bin/env bash
 echo "git $*" >> "$FAKE_STATE/calls"
 [[ "$1" == status ]] && printf '%s' "${FAKE_DIRTY:-}"
-# `git cat-file -e <rev>:scripts/qaap-theia-service.sh`: an old commit has no two-color helper.
-[[ "$1" == cat-file && -n "${FAKE_OLD_COMMIT:-}" ]] && exit 1
+# `git show <rev>:scripts/qaap-vps-update.sh`: an old commit has no green-aware serial path.
+if [[ "$1" == show ]]; then [[ -n "${FAKE_OLD_COMMIT:-}" ]] || echo 'serial_leave_green() { :; }'; exit 0; fi
 exit 0
 MOCK
 chmod +x "$TEST_ROOT/bin/"*
@@ -137,7 +137,7 @@ if rollback && [[ -n "$(deployed)" ]]; then pass 'green serving: a two-color tar
 setup green-old
 export FAKE_ACTIVE=theia-green FAKE_OLD_COMMIT=1
 if rollback; then fail 'rolled back to a pre-two-color commit while green serves'; else
-    [[ -z "$(deployed)" ]] && ! grep -q '^git checkout' "$FAKE_STATE/calls" && grep -q 'serial deploy of the current release' "$FAKE_STATE/output" \
+    [[ -z "$(deployed)" ]] && ! grep -q '^git checkout' "$FAKE_STATE/calls" && grep -q 'QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh --revision' "$FAKE_STATE/output" \
         && pass 'green serving + pre-two-color target: refused before any checkout' || fail "green-old: $(cat "$FAKE_STATE/output")"
 fi
 

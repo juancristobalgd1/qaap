@@ -20,6 +20,7 @@ docker() {
         'compose --profile green ps -q --status running theia-green')
             [[ -z "$MOCK_GREEN_ID" ]] || printf '%s\n' "$MOCK_GREEN_ID"
             return "$MOCK_GREEN_STATUS" ;;
+        'compose config --services') printf 'theia\ncaddy\n' ;;
         'compose up -d --no-build'|'compose up -d')
             UP_COUNT=$((UP_COUNT + 1))
             return "$MOCK_UP_STATUS" ;;
@@ -126,4 +127,93 @@ docker() {
     esac
 }
 if dispatch_theia_switch; then echo 'ambiguous post-up inventory was accepted' >&2; exit 1; fi
+
+# ---- Serial path with green active: drain (stubbed) -> stop green -> `up -d` (blue) -> blue is the active color. ----
+export QAAP_SELECT_ACTIVE_INTERVAL_SECONDS=0
+sleep() { :; }
+CALLS=()
+STATE_BLUE='' STATE_GREEN="$GREEN_ID" UP_FAIL=0 UP_NO_RUNNING=0
+docker() {
+    CALLS+=("$*")
+    case "$*" in
+        'compose --profile green ps -q --status running theia') [[ -z "$STATE_BLUE" ]] || printf '%s\n' "$STATE_BLUE" ;;
+        'compose --profile green ps -q --status running theia-green') [[ -z "$STATE_GREEN" ]] || printf '%s\n' "$STATE_GREEN" ;;
+        'compose --profile green stop -t 20 theia-green') STATE_GREEN='' ;;
+        'compose --profile green stop -t 20 theia') STATE_BLUE='' ;;
+        'compose --profile green rm -f theia-green') ;;
+        "start $GREEN_ID") STATE_GREEN="$GREEN_ID" ;;
+        'compose up -d --no-build'|'compose up -d')
+            (( UP_FAIL == 0 )) || return 7
+            (( UP_NO_RUNNING == 1 )) || STATE_BLUE="$BLUE_ID" ;;
+        *) echo "unexpected docker mock call: $*" >&2; return 90 ;;
+    esac
+}
+index_of() { local i; for i in "${!CALLS[@]}"; do [[ "${CALLS[$i]}" == "$1" ]] && { echo "$i"; return 0; }; done; return 1; }
+unset TENANT_PREFETCH_PID TENANT_PREFETCH_LOG
+end_drain_after_switch() { END_ID="$ACTIVE_ID"; }
+QAAP_PREWARM_PLAN=serial IMAGE_REF='ghcr.io/qaap/theia@sha256:abc' ACTIVE_SERVICE=theia-green ACTIVE_ID="$GREEN_ID" END_ID=''
+dispatch_theia_switch
+[[ "$ACTIVE_SERVICE" == theia && "$ACTIVE_ID" == "$BLUE_ID" && "$END_ID" == "$BLUE_ID" ]] || { echo 'serial deploy with green active did not end on blue' >&2; exit 1; }
+stop_i="$(index_of 'compose --profile green stop -t 20 theia-green')" up_i="$(index_of 'compose up -d --no-build')"
+(( stop_i < up_i )) || { echo 'green was not stopped before blue started' >&2; exit 1; }
+index_of 'compose --profile green rm -f theia-green' >/dev/null || { echo 'stopped green was not removed' >&2; exit 1; }
+[[ -z "$GREEN_RESTORE_ID" ]] || { echo 'green restore id leaked after a successful serial deploy' >&2; exit 1; }
+
+# Blue fails to start: green is put back (blue stopped first) and the failure propagates.
+CALLS=(); STATE_BLUE=''; STATE_GREEN="$GREEN_ID"; UP_FAIL=1
+ACTIVE_SERVICE=theia-green ACTIVE_ID="$GREEN_ID"
+if dispatch_theia_switch; then echo 'failed serial up was ignored' >&2; exit 1; else [[ $? == 7 ]] || { echo 'serial up failure code was lost' >&2; exit 1; }; fi
+index_of "start $GREEN_ID" >/dev/null || { echo 'green was not restarted after the failed serial deploy' >&2; exit 1; }
+[[ "$STATE_GREEN" == "$GREEN_ID" && -z "$GREEN_RESTORE_ID" ]] || { echo 'green is not serving after the failed serial deploy' >&2; exit 1; }
+UP_FAIL=0
+
+# `restarting` right after `up`: no running color yet (rc 1) is retried instead of failing at once.
+select_calls=0
+real_select_active_theia="$(declare -f select_active_theia)"
+select_active_theia() { select_calls=$((select_calls + 1)); if (( select_calls < 4 )); then return 1; fi; ACTIVE_SERVICE=theia; ACTIVE_ID="$BLUE_ID"; }
+QAAP_SELECT_ACTIVE_ATTEMPTS=10 select_active_theia_after_up || { echo 'a restarting container was not tolerated' >&2; exit 1; }
+[[ "$select_calls" == 4 ]] || { echo "unexpected retry count $select_calls" >&2; exit 1; }
+select_calls=0
+select_active_theia() { select_calls=$((select_calls + 1)); return 2; }
+if select_active_theia_after_up; then echo 'an ambiguous inventory was retried into success' >&2; exit 1; fi
+[[ "$select_calls" == 1 ]] || { echo 'an ambiguous inventory was retried' >&2; exit 1; }
+select_calls=0
+select_active_theia() { select_calls=$((select_calls + 1)); return 1; }
+if QAAP_SELECT_ACTIVE_ATTEMPTS=3 select_active_theia_after_up; then echo 'a never-running container was accepted' >&2; exit 1; fi
+[[ "$select_calls" == 3 ]] || { echo 'retries did not stop at the attempt limit' >&2; exit 1; }
+eval "$real_select_active_theia"
+
+# ---- `unchanged` plan: other services still converge (caddy is refresh_caddy's job; theia colors stay untouched). ----
+CALLS=()
+docker() {
+    CALLS+=("$*")
+    case "$*" in
+        'compose config --services') printf 'theia\ncaddy\nsearxng\nextra\n' ;;
+        'compose up -d --no-build --no-deps searxng extra') ;;
+        *) echo "unexpected docker mock call: $*" >&2; return 90 ;;
+    esac
+}
+QAAP_PREWARM_PLAN=unchanged ACTIVE_SERVICE=theia ACTIVE_ID="$BLUE_ID"
+dispatch_theia_switch
+index_of 'compose up -d --no-build --no-deps searxng extra' >/dev/null || { echo 'unchanged plan did not apply other services' >&2; exit 1; }
+for call in "${CALLS[@]}"; do case "$call" in *'up -d'*theia*|*'up -d'*caddy*) echo "unchanged plan touched a Theia color or Caddy: $call" >&2; exit 1 ;; esac; done
+
+# ---- EXIT trap ownership: the updater undoes the drain only while it still owns it. ----
+DRAINS=()
+drain_request() { DRAINS+=("$*"); }
+GREEN_RESTORE_ID=''
+DRAIN_ACTIVE=0 PREWARM_DRAIN_OWNED=1; QAAP_PREWARM_JOURNAL=/nonexistent/qaap-journal
+undo_drain_on_failure 2>/dev/null
+[[ "${#DRAINS[@]}" == 1 ]] || { echo 'drain was not undone on the switch plan before the hand-off' >&2; exit 1; }
+JOURNAL_TMP="$(mktemp)"; QAAP_PREWARM_JOURNAL="$JOURNAL_TMP"   # the journal exists: the detached switch owns the drain
+DRAINS=()
+undo_drain_on_failure 2>/dev/null
+[[ "${#DRAINS[@]}" == 0 ]] || { echo 'drain was undone after the detached switch took ownership' >&2; exit 1; }
+rm -f -- "$JOURNAL_TMP"
+PREWARM_DRAIN_OWNED=0 DRAIN_ACTIVE=1
+undo_drain_on_failure 2>/dev/null
+[[ "${#DRAINS[@]}" == 1 ]] || { echo 'serial drain was not undone' >&2; exit 1; }
+DRAINS=(); DRAIN_ACTIVE=0
+undo_drain_on_failure 2>/dev/null
+[[ "${#DRAINS[@]}" == 0 ]] || { echo 'drain undone although nothing owned it' >&2; exit 1; }
 echo 'all updater prewarm switch tests passed'

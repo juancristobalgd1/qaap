@@ -234,6 +234,61 @@ select_active_theia() {
         [[ "$ACTIVE_ID" =~ ^[0-9a-f]{64}$ ]]
 }
 
+# Right after `compose up -d` the new container can still be `restarting` (a crash-looping first boot) or not listed as
+# `running` yet, so an empty inventory (rc 1) is retried like the health loop below does (default 60 x 5 s, ~5 min). Any
+# other failure (docker error, several colors running, an invalid id) is final.
+select_active_theia_after_up() {
+    local attempts="${QAAP_SELECT_ACTIVE_ATTEMPTS:-60}" interval="${QAAP_SELECT_ACTIVE_INTERVAL_SECONDS:-5}" attempt rc
+    for (( attempt = 1; attempt <= attempts; attempt++ )); do
+        rc=0
+        select_active_theia && return 0 || rc=$?
+        (( rc == 1 )) || return "$rc"
+        (( attempt == attempts )) || sleep "$interval"
+    done
+    return 1
+}
+
+# Serial path while green serves: Compose only knows blue as the default service, and a blue that starts next to a live
+# green would block on green's writer lock forever. Stop green gracefully first (its own drain already ran), so the
+# `up -d` that follows starts blue (alias, restart policy and lock env all come from Compose). GREEN_RESTORE_ID stays set
+# until blue is confirmed, so a failure or a dying updater puts green back instead of leaving an outage.
+GREEN_RESTORE_ID=''
+serial_leave_green() {
+    local green_id="$1"
+    echo '[qaap-vps-update] green Theia is serving; stopping it so the serial deploy ends on blue'
+    GREEN_RESTORE_ID="$green_id"
+    qaap_theia_compose stop -t 20 "$QAAP_THEIA_GREEN_SERVICE" || return $?
+}
+
+serial_restore_green() {
+    [[ -n "$GREEN_RESTORE_ID" ]] || return 0
+    local green_id="$GREEN_RESTORE_ID"
+    GREEN_RESTORE_ID=''
+    echo "[qaap-vps-update] serial update did not complete; restarting the previous green container" >&2
+    # A half-started blue would take the writer lock from green.
+    qaap_theia_compose stop -t 20 "$QAAP_THEIA_BLUE_SERVICE" >/dev/null 2>&1 || true
+    docker start "$green_id" >/dev/null 2>&1 || echo '[qaap-vps-update] could not restart green; see docs: doc/qaap-prewarm-handoff-runbook.md' >&2
+}
+
+# `unchanged` plan (same SHA as the active color): the active Theia keeps serving, but .env and Compose changes of every
+# other service still apply. Caddy has its own refresh_caddy path (validated, reloaded without dropping held requests).
+apply_other_services_unchanged() {
+    local services service
+    local -a others=()
+    services="$(docker compose config --services)" || return $?
+    while IFS= read -r service; do
+        case "$service" in
+            ''|theia|theia-green|caddy) continue ;;
+        esac
+        others+=("$service")
+    done <<< "$services"
+    if (( ${#others[@]} == 0 )); then
+        return 0
+    fi
+    echo "[qaap-vps-update] applying configuration of other services: ${others[*]}"
+    docker compose up -d --no-build --no-deps "${others[@]}"
+}
+
 # This switch dispatcher is also exercised by the Docker-free updater contract tests.
 dispatch_theia_switch() {
     case "${QAAP_PREWARM_PLAN:-serial}" in
@@ -245,18 +300,23 @@ dispatch_theia_switch() {
             drain_agent_turns
             start_switch_samplers || true
             docker compose up -d --no-build || return $?
-            select_active_theia || { echo '[qaap-vps-update] cannot identify exactly one active Theia color after bootstrap' >&2; return 1; }
+            select_active_theia_after_up || { echo '[qaap-vps-update] cannot identify exactly one active Theia color after bootstrap' >&2; return 1; }
             end_drain_after_switch
             ;;
         unchanged)
             wait_tenant_image_prefetch
             echo '[qaap-vps-update] prewarm image is unchanged; keeping the active container'
+            apply_other_services_unchanged || return $?
             ;;
         switch)
             wait_tenant_image_prefetch
             preload_tenant_image_before_switch
             start_switch_samplers || true
+            # The drain itself starts inside the coordinator's commit, which runs detached and owns it (and its recovery)
+            # once the recovery journal exists. Until then this updater is the only owner (see undo_drain_on_failure).
+            PREWARM_DRAIN_OWNED=1
             qaap_prewarm_run "$ACTIVE_ID" "$IMAGE_REF" "$BEFORE" "$(switch_public_host)" || return $?
+            PREWARM_DRAIN_OWNED=0
             ACTIVE_ID="$QAAP_PREWARM_NEW_ID"
             ACTIVE_SERVICE="$QAAP_PREWARM_IDLE_SERVICE"
             DRAIN_ACTIVE=0
@@ -266,18 +326,84 @@ dispatch_theia_switch() {
             preload_tenant_image_before_switch
             drain_agent_turns
             start_switch_samplers || true
-            if [[ -n "$IMAGE_REF" ]]; then
-                docker compose up -d --no-build || return $?
-            else
-                docker compose up -d || return $?
+            local rc=0
+            if [[ "$ACTIVE_SERVICE" == "$QAAP_THEIA_GREEN_SERVICE" ]]; then
+                serial_leave_green "$ACTIVE_ID" || return $?
             fi
-            select_active_theia || { echo '[qaap-vps-update] cannot identify exactly one active Theia color after serial update' >&2; return 1; }
+            if [[ -n "$IMAGE_REF" ]]; then
+                docker compose up -d --no-build || { rc=$?; serial_restore_green; return "$rc"; }
+            else
+                docker compose up -d || { rc=$?; serial_restore_green; return "$rc"; }
+            fi
+            select_active_theia_after_up || {
+                echo '[qaap-vps-update] cannot identify exactly one active Theia color after serial update' >&2
+                serial_restore_green
+                return 1
+            }
+            if [[ -n "$GREEN_RESTORE_ID" ]]; then
+                # Blue serves now; drop the stopped green so it does not pin its image or confuse the selectors.
+                GREEN_RESTORE_ID=''
+                qaap_theia_compose rm -f "$QAAP_THEIA_GREEN_SERVICE" >/dev/null 2>&1 \
+                    || echo '[qaap-vps-update] could not remove the stopped green container (ignored)' >&2
+            fi
             end_drain_after_switch
             ;;
         *) echo "[qaap-vps-update] invalid prewarm plan: ${QAAP_PREWARM_PLAN:-}" >&2; return 1 ;;
     esac
 }
 
+# Deploy drain state (see the comment at the drain_agent_turns call site).
+DRAIN_TIMEOUT_SECONDS="${QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS:-900}"
+DRAIN_ACTIVE=0
+
+drain_request() {
+    # $1 method, $2 runtime sub-path, $3 optional JSON body. Prints the JSON answer; non-zero when the
+    # serving container has no drain endpoint (older image) or is unreachable.
+    # The serving backend writes a per-process token readable only by its own user (the one `exec`
+    # runs as); images older than the token simply ignore the header.
+    docker exec -i "$ACTIVE_ID" node -e '
+        const [method, path, body] = process.argv.slice(1);
+        const os = require("os");
+        const tokenFile = process.env.QAAP_DEPLOY_TOKEN_FILE || require("path").join(os.homedir(), ".qaap", "deploy", "drain.token");
+        let token = "";
+        try { token = require("fs").readFileSync(tokenFile, "utf8").trim(); } catch { /* older image */ }
+        const headers = { "content-type": "application/json" };
+        if (token) { headers["x-qaap-deploy-token"] = token; }
+        const req = require("http").request({
+            host: "127.0.0.1", port: process.env.PORT || 4873, method,
+            path: "/qaap/api/cloud/runtime/" + path,
+            headers, timeout: 5000,
+        }, res => {
+            let data = "";
+            res.on("data", chunk => data += chunk);
+            res.on("end", () => { if (res.statusCode !== 200) { process.exit(2); } process.stdout.write(data); });
+        });
+        req.on("timeout", () => req.destroy(new Error("timeout")));
+        req.on("error", () => process.exit(1));
+        if (body) { req.write(body); }
+        req.end();
+    ' "$1" "$2" "${3:-}" 2>/dev/null
+}
+
+# Who ends the drain when the updater exits early (failure, SIGHUP from a dropped SSH session, cancelled job):
+#  - serial / bootstrap plans: this updater, always (DRAIN_ACTIVE).
+#  - switch plan: the drain starts inside the coordinator's detached commit, which owns it from the moment the recovery
+#    journal exists (a dying updater must not race it: its rollback or the recover unit ends the drain). Before the
+#    journal exists nothing was handed off, so ending the drain here is safe and idempotent.
+PREWARM_DRAIN_OWNED=0
+prewarm_handed_off() {
+    [[ -n "${QAAP_PREWARM_JOURNAL:-}" && ( -e "$QAAP_PREWARM_JOURNAL" || -L "$QAAP_PREWARM_JOURNAL" ) ]]
+}
+undo_drain_on_failure() {
+    local owned=0
+    [[ "$DRAIN_ACTIVE" -eq 1 ]] && owned=1
+    [[ "$PREWARM_DRAIN_OWNED" -eq 1 ]] && ! prewarm_handed_off && owned=1
+    if (( owned )); then
+        echo "[qaap-vps-update] deploy failed before the switch completed; ending agent drain" >&2
+        drain_request POST drain '{"draining":false}' >/dev/null || true
+    fi
+    serial_restore_green || true
+}
 # The contract test sources only the real selectors/dispatcher, never the deployment body.
 if [[ "${QAAP_VPS_UPDATE_TEST_SOURCE_ONLY:-}" == 1 && "${BASH_SOURCE[0]}" != "$0" ]]; then
     return 0 2>/dev/null || exit 0
@@ -476,9 +602,9 @@ ACTIVE_ID=''
 if (( PREWARM_ENABLED )); then
     select_active_theia || { echo '[qaap-vps-update] cannot identify exactly one active Theia color' >&2; exit 1; }
     qaap_prewarm_plan "$ACTIVE_ID" "$BEFORE"
+    echo "[qaap-vps-update] prewarm plan: ${QAAP_PREWARM_PLAN} (active: ${ACTIVE_SERVICE})"
     export QAAP_WRITER_LOCK_FILE="$QAAP_PREWARM_LOCK"
 else
-    # The serial Compose service is blue. Never allow Compose to replace it while green serves.
     active_status=0
     active_line="$(qaap_theia_single_running 2>/dev/null)" || active_status=$?
     if (( active_status > 1 )); then
@@ -487,55 +613,19 @@ else
     fi
     ACTIVE_SERVICE="${active_line%% *}"
     ACTIVE_ID="${active_line#* }"
+    # Green active is fine: the serial path drains and stops green, starts blue and always ends on blue.
     if [[ "$ACTIVE_SERVICE" == theia-green ]]; then
-        echo '[qaap-vps-update] refusing serial update while the green Theia container is active' >&2
-        exit 1
+        echo '[qaap-vps-update] green Theia is active; this serial update will end on blue'
     fi
-    [[ -z "$active_line" || "$ACTIVE_SERVICE" == theia ]] || { echo '[qaap-vps-update] ambiguous active Theia service' >&2; exit 1; }
+    [[ -z "$active_line" || "$ACTIVE_SERVICE" == theia || "$ACTIVE_SERVICE" == theia-green ]] || { echo '[qaap-vps-update] ambiguous active Theia service' >&2; exit 1; }
 fi
 
 # Deploy drain: before the control-plane container is replaced, stop it from starting new agent
 # turns (they queue and persist, and resume on the new container) and wait for in-flight turns to
 # finish, so a deploy never cuts a running turn. Tenant backends are separate containers and are
 # protected on their side: a stale backend is not recreated while it reports running turns.
-DRAIN_TIMEOUT_SECONDS="${QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS:-900}"
-DRAIN_ACTIVE=0
+# (drain_request, undo_drain_on_failure and their state are defined above, before the test-source early return.)
 
-drain_request() {
-    # $1 method, $2 runtime sub-path, $3 optional JSON body. Prints the JSON answer; non-zero when the
-    # serving container has no drain endpoint (older image) or is unreachable.
-    # The serving backend writes a per-process token readable only by its own user (the one `exec`
-    # runs as); images older than the token simply ignore the header.
-    docker exec -i "$ACTIVE_ID" node -e '
-        const [method, path, body] = process.argv.slice(1);
-        const os = require("os");
-        const tokenFile = process.env.QAAP_DEPLOY_TOKEN_FILE || require("path").join(os.homedir(), ".qaap", "deploy", "drain.token");
-        let token = "";
-        try { token = require("fs").readFileSync(tokenFile, "utf8").trim(); } catch { /* older image */ }
-        const headers = { "content-type": "application/json" };
-        if (token) { headers["x-qaap-deploy-token"] = token; }
-        const req = require("http").request({
-            host: "127.0.0.1", port: process.env.PORT || 4873, method,
-            path: "/qaap/api/cloud/runtime/" + path,
-            headers, timeout: 5000,
-        }, res => {
-            let data = "";
-            res.on("data", chunk => data += chunk);
-            res.on("end", () => { if (res.statusCode !== 200) { process.exit(2); } process.stdout.write(data); });
-        });
-        req.on("timeout", () => req.destroy(new Error("timeout")));
-        req.on("error", () => process.exit(1));
-        if (body) { req.write(body); }
-        req.end();
-    ' "$1" "$2" "${3:-}" 2>/dev/null
-}
-
-undo_drain_on_failure() {
-    if [[ "$DRAIN_ACTIVE" -eq 1 ]]; then
-        echo "[qaap-vps-update] deploy failed before the switch; ending agent drain" >&2
-        drain_request POST drain '{"draining":false}' >/dev/null || true
-    fi
-}
 # Switch outage measurement (best effort, never fails or slows the deploy): two background samplers
 # watch the backend while `docker compose up -d` replaces it. One polls the loopback readiness probe
 # every 250 ms (the real backend outage); one polls through Caddy every second (what users see: with
@@ -601,7 +691,8 @@ switch_public_host() {
 }
 
 # Outage phases (best effort, never fails or slows the deploy): ONE greppable line,
-#   [qaap-vps-update] QAAP_DEPLOY_PHASES stop_ms=... recreate_ms=... boot_ms=... ready_ms=...
+#   [qaap-vps-update] QAAP_DEPLOY_PHASES mode=<serial|bootstrap|unchanged> stop_ms=... recreate_ms=...  (switch plan:
+#   QAAP_DEPLOY_PHASES mode=switch stop_to_ready_ms=...) boot_ms=... ready_ms=...
 # Evidence is queried after the switch, so nothing runs in the background (nothing for the EXIT trap to
 # leak): start_switch_samplers records T0 (just before `docker compose up -d`) and the old theia container
 # id; collect_switch_metrics replays `docker events --since T0 --until now` (finite, 5 s cap) for the
@@ -630,8 +721,16 @@ switch_phases_begin() {
 switch_phases_line() {
     local ok_ms="${1:-}" t0="${SWITCH_PHASES_T0_MS:-}" old_id="${SWITCH_PHASES_OLD_ID:-}"
     local stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a
-    if [[ "${QAAP_PREWARM_PLAN:-}" == switch ]]; then
-        echo "[qaap-vps-update] QAAP_DEPLOY_PHASES stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a"
+    local mode="${QAAP_PREWARM_PLAN:-serial}"
+    if [[ "$mode" == switch ]]; then
+        # Handoff: the old color stops after the new one is warm and holds the lock, so the only outage phase is
+        # stop -> new color ready, measured by the switch itself and archived in the last-operation evidence.
+        local stop_to_ready=n/a
+        if [[ -n "${QAAP_PREWARM_EVIDENCE:-}" && -r "$QAAP_PREWARM_EVIDENCE" ]]; then
+            stop_to_ready="$(grep -o '"stop_to_ready_ms": *[0-9]*' "$QAAP_PREWARM_EVIDENCE" | tail -n 1 | sed 's/.*: *//' || true)"
+            [[ "$stop_to_ready" =~ ^[0-9]+$ ]] || stop_to_ready=n/a
+        fi
+        echo "[qaap-vps-update] QAAP_DEPLOY_PHASES mode=switch stop_to_ready_ms=$stop_to_ready"
         return 0
     fi
     if [[ "$t0" =~ ^[0-9]+$ ]] && command -v docker >/dev/null 2>&1; then
@@ -689,7 +788,7 @@ switch_phases_line() {
             (( ready_ms < 0 )) && ready_ms=0
         fi
     fi
-    echo "[qaap-vps-update] QAAP_DEPLOY_PHASES stop_ms=$stop_ms recreate_ms=$recreate_ms boot_ms=$boot_ms ready_ms=$ready_ms"
+    echo "[qaap-vps-update] QAAP_DEPLOY_PHASES mode=$mode stop_ms=$stop_ms recreate_ms=$recreate_ms boot_ms=$boot_ms ready_ms=$ready_ms"
     return 0
 }
 
@@ -745,6 +844,10 @@ abort_switch_samplers() {
 }
 
 trap 'undo_drain_on_failure; abort_switch_samplers; qaap_ghcr_logout' EXIT
+# A dropped SSH session (HUP) or a cancelled job must run the EXIT trap too.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 drain_agent_turns() {
     if [[ -z "${ACTIVE_ID:-}" ]]; then
@@ -791,7 +894,8 @@ end_drain_after_switch() {
 
 # Image serving before this deploy: retained by the post-deploy cleanup for rollback.
 PRE_DEPLOY_IMAGE_ID=''
-PRE_DEPLOY_CONTAINER_ID="${ACTIVE_ID:-$(docker compose ps -q --status running theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)}"
+# A stopped control-plane container (a crashed or hand-stopped color) still pins the image that must be retained.
+PRE_DEPLOY_CONTAINER_ID="${ACTIVE_ID:-$(qaap_theia_containers 2>/dev/null | sed -n '1p' || true)}"
 if [[ -n "$PRE_DEPLOY_CONTAINER_ID" ]]; then
     PRE_DEPLOY_IMAGE_ID="$(docker inspect -f '{{.Image}}' "$PRE_DEPLOY_CONTAINER_ID" 2>/dev/null || true)"
 fi

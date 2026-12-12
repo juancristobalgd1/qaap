@@ -124,9 +124,21 @@ pass 'a stopped Caddy is started'
 call_line="$(grep -n '^refresh_caddy$' "$UPDATE" | cut -d: -f1 | head -n1)"
 [[ -n "$call_line" ]] || fail 'refresh_caddy call line not found in qaap-vps-update.sh'
 [[ "$(grep -c '^refresh_caddy$' "$UPDATE")" == 1 ]] || fail 'refresh_caddy must be called exactly once'
+# The drains live inside dispatch_theia_switch(), a function body that only runs when the dispatcher is CALLED. So the
+# rule is: every call of dispatch_theia_switch comes after refresh_caddy, and no drain call sits outside that function
+# ahead of refresh_caddy.
+dispatch_start="$(grep -n '^dispatch_theia_switch() {$' "$UPDATE" | cut -d: -f1 | head -n1)"
+dispatch_end="$(awk -v s="$dispatch_start" 'NR > s && /^}$/ { print NR; exit }' "$UPDATE")"
+[[ -n "$dispatch_start" && -n "$dispatch_end" ]] || fail 'dispatch_theia_switch body not found'
+dispatch_calls="$(grep -nE '^[[:space:]]+dispatch_theia_switch$' "$UPDATE" | cut -d: -f1)"
+[[ -n "$dispatch_calls" ]] || fail 'dispatch_theia_switch call lines not found'
+for line in $dispatch_calls; do
+    (( call_line < line )) || fail "refresh_caddy (line $call_line) must come before dispatch_theia_switch (line $line)"
+done
 drain_lines="$(grep -nE '^[[:space:]]+drain_agent_turns$' "$UPDATE" | cut -d: -f1)"
 [[ -n "$drain_lines" ]] || fail 'drain_agent_turns call lines not found'
 for line in $drain_lines; do
+    if (( line > dispatch_start && line < dispatch_end )); then continue; fi
     (( call_line < line )) || fail "refresh_caddy (line $call_line) must come before drain_agent_turns (line $line)"
 done
 pass 'refresh_caddy runs before every drain_agent_turns'

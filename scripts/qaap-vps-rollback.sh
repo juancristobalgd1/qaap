@@ -115,11 +115,22 @@ qaap_vps_rollback_main() {
     fi
 
     git fetch origin
-    # The update script of an older commit only knows the `theia` service. With green serving it would start a blue
-    # that waits for green's lock forever, so refuse until a current deploy has moved the stack back to blue.
-    if [[ "$serving_service" == theia-green ]] && ! git cat-file -e "${revision}:scripts/qaap-theia-service.sh" 2>/dev/null; then
-        echo "[qaap-vps-rollback] the green color is serving and $revision predates the two-color deploy;" \
-            "run a serial deploy of the current release first (QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh), which ends on blue" >&2
+    # The target commit's update script runs the deploy. With green serving it must know how to end on blue
+    # (serial_leave_green: drain green, stop it, `up -d theia`); an older script would start a blue that waits for
+    # green's writer lock forever. Refuse before any checkout and print a command that works with the CURRENT script.
+    if [[ "$serving_service" == theia-green ]] && ! git show "${revision}:scripts/qaap-vps-update.sh" 2>/dev/null | grep -q 'serial_leave_green'; then
+        local serving_revision serving_ref
+        serving_revision="$(qaap_rollback_image_revision "$serving_id")"
+        serving_ref=''
+        [[ ! "$serving_revision" =~ ^[0-9a-f]{40}$ ]] || serving_ref="$(qaap_rollback_image_ref "$serving_id" "$serving_revision")"
+        echo "[qaap-vps-rollback] the green color is serving and $revision predates the green-aware deploy;" \
+            "move the stack back to blue first with the current release:" >&2
+        if [[ -n "$serving_ref" ]]; then
+            echo "[qaap-vps-rollback]   QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh --revision $serving_revision --image $serving_ref" >&2
+        else
+            echo "[qaap-vps-rollback]   QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh --revision <serving commit> --image <serving image digest ref>" >&2
+        fi
+        echo "[qaap-vps-rollback] then run this rollback again (see doc/qaap-prewarm-handoff-runbook.md)" >&2
         return 1
     fi
     if [[ -n "$(git status --porcelain)" ]]; then

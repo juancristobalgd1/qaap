@@ -37,6 +37,9 @@ for command in docker python3; do
 done
 
 # Restart the color that is serving (blue `theia` or green `theia-green`), whatever its container is called.
+# Green is never recreated in place: a Compose-recreated green has no `theia` alias on the Caddy network (the handoff
+# attaches it by hand), restart policy `no` and, outside the updater, no writer lock. When green serves, the restart
+# therefore converges to blue (see below), which Compose creates correctly by construction.
 SERVICE="$(qaap_active_theia_service)" || { echo 'Refusing restart: exactly one Theia color must be running' >&2; exit 1; }
 CONTAINER="$(qaap_theia_service_container "$SERVICE" running)"
 IMAGE="$(docker inspect "$CONTAINER" --format '{{.Config.Image}}' 2>/dev/null || true)"
@@ -64,6 +67,15 @@ if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( PORT < 1 || PORT > 65535 )); then
 fi
 export THEIA_PORT="$PORT"
 
+# Keep the writer lock configuration of the serving container (the updater exports it for a handoff deploy). Left unset
+# when the container had none, so Compose falls back to .env (QAAP_WRITER_LOCK_FILE), the supported source of truth.
+for LOCK_VAR in QAAP_WRITER_LOCK_FILE QAAP_WRITER_LOCK_TIMEOUT_SEC; do
+    LOCK_VALUE="$(sed -n "s/^${LOCK_VAR}=//p" <<< "$CONTAINER_ENV" | tail -n 1)"
+    if [[ -n "$LOCK_VALUE" ]]; then
+        export "$LOCK_VAR=$LOCK_VALUE"
+    fi
+done
+
 TENANT_IMAGE="$(sed -n 's/^QAAP_TENANT_DOCKER_IMAGE=//p' <<< "$CONTAINER_ENV" | tail -n 1)"
 if [[ -n "$TENANT_IMAGE" ]]; then
     export QAAP_TENANT_DOCKER_IMAGE="$TENANT_IMAGE"
@@ -78,6 +90,16 @@ if [[ ! "$HEALTH_TIMEOUT" =~ ^[1-9][0-9]*$ || ! "$HEALTH_POLL" =~ ^[1-9][0-9]*$ 
     exit 2
 fi
 
+# Put a stopped green back when blue could not take over (a blue that is up would hold the writer lock, so stop it first).
+restore_green() {
+    [[ -n "${GREEN_CONTAINER:-}" ]] || return 0
+    qaap_theia_compose stop -t 20 "$QAAP_THEIA_BLUE_SERVICE" >/dev/null 2>&1 || true
+    docker start "$GREEN_CONTAINER" >/dev/null 2>&1 \
+        && echo '[qaap-vps-safe-restart] restarted the previous green container' >&2 \
+        || echo "[qaap-vps-safe-restart] could not restart green; run: docker start $GREEN_CONTAINER" >&2
+}
+
+GREEN_CONTAINER=''
 TEMP_ENV=''
 cleanup() {
     if [[ -n "$TEMP_ENV" && -f "$TEMP_ENV" ]]; then
@@ -124,12 +146,26 @@ if (( ROTATE_MASTER_SECRET )); then
     echo '[qaap-vps-safe-restart] rotated QAAP_TENANT_BACKEND_MASTER_SECRET'
 fi
 
+if [[ "$SERVICE" == "$QAAP_THEIA_GREEN_SERVICE" ]]; then
+    # Green serves: stop it gracefully (the lock is released when it exits) and bring blue up in its place. Blue is the
+    # Compose default color, so its alias, restart policy, loopback publish and lock env need no manual reattachment, and
+    # the idle color stays unroutable. The next deploy may hand off to green again.
+    GREEN_CONTAINER="$CONTAINER"
+    echo '[qaap-vps-safe-restart] green is serving: stopping it and restarting on blue (the Compose default color)'
+    qaap_theia_compose stop -t 20 "$QAAP_THEIA_GREEN_SERVICE"
+    SERVICE="$QAAP_THEIA_BLUE_SERVICE"
+fi
+
 # Force recreation makes this a restart even when Compose sees no config delta. The immutable
 # image was read from the serving container above; never build, pull, or resolve a mutable tag.
-qaap_theia_compose up -d --no-build --pull never --no-deps --force-recreate "$SERVICE"
-CONTAINER="$(qaap_theia_service_container "$SERVICE" running)"
-if [[ -z "$CONTAINER" ]]; then
+RECREATE_OK=0
+if qaap_theia_compose up -d --no-build --pull never --no-deps --force-recreate "$SERVICE"; then
+    CONTAINER="$(qaap_theia_service_container "$SERVICE" running)"
+    [[ -z "$CONTAINER" ]] || RECREATE_OK=1
+fi
+if (( ! RECREATE_OK )); then
     echo "$SERVICE has no running container after the restart; see: docker compose --profile green logs --tail=120 $SERVICE" >&2
+    restore_green
     exit 1
 fi
 
@@ -175,6 +211,12 @@ fi
 if [[ "$ACTUAL_BUILD" != "$BUILD_SHA" ]]; then
     echo "Theia build mismatch after restart: expected $BUILD_SHA, got ${ACTUAL_BUILD:-<empty>}" >&2
     exit 1
+fi
+
+if [[ -n "$GREEN_CONTAINER" ]]; then
+    # Blue serves and is verified: drop the stopped green so it does not pin its image or confuse the color selectors.
+    qaap_theia_compose rm -f "$QAAP_THEIA_GREEN_SERVICE" >/dev/null 2>&1 \
+        || echo '[qaap-vps-safe-restart] could not remove the stopped green container (ignored)' >&2
 fi
 
 echo "[qaap-vps-safe-restart] healthy; auth/config confirms build $BUILD_SHA"
