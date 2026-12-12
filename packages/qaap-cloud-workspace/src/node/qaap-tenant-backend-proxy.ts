@@ -19,6 +19,7 @@ import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-sha
 import { filterQaapReservedSetCookies, QAAP_PREVIEW_ACCESS_COOKIE_NAME, stripQaapReservedCookies } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers';
 import { QAAP_DEV_PREVIEW_PREFIX, QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { QAAP_CLIENT_ERROR_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-client-error-report';
+import { QAAP_INTEGRATIONS_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-linear-integration-client';
 import { QAAP_REMOTE_SSH_API_PATH } from '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol';
 import { QAAP_HANDOFF_API_PATH, QAAP_HANDOFF_PAGE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
@@ -26,7 +27,7 @@ import { QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, 
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
 import { parseQaapPublicPreviewSharePath } from '../common/qaap-preview-share';
-import { QAAP_EXTERNAL_TASK_SIGNATURE_HEADER } from '../common/qaap-external-task';
+import { QAAP_EXTERNAL_TASK_OUTBOX_SIGNATURE_HEADER, QAAP_EXTERNAL_TASK_SIGNATURE_HEADER } from '../common/qaap-external-task';
 import { QaapTenantPreviewRouteTable } from './qaap-tenant-preview-route-table';
 import { QaapDockerOrchestrator, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
@@ -966,8 +967,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 && lowerKey !== 'cookie'
                 // Same for a personal API token (`Authorization: Bearer qaap_pat_…`).
                 && !(lowerKey === 'authorization' && /^\s*Bearer\s+qaap_pat_/i.test(String(value)))
-                // Only the control plane signs external task hand-offs (QaapExternalTaskIntake); a browser never does.
-                && lowerKey !== QAAP_EXTERNAL_TASK_SIGNATURE_HEADER) {
+                // Only the control plane signs external task hand-offs and outbox polls (QaapExternalTaskDispatcher);
+                // a browser never does.
+                && lowerKey !== QAAP_EXTERNAL_TASK_SIGNATURE_HEADER
+                && lowerKey !== QAAP_EXTERNAL_TASK_OUTBOX_SIGNATURE_HEADER) {
                 headers[key] = value;
             }
         }
@@ -1064,7 +1067,11 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             || pathname === QAAP_PUSH_NOTIFY_PATH
             // GitHub delivers webhooks to the control plane, whose inbox hub streams them.
             || pathname === `${QAAP_GITHUB_API_PATH}/webhook`
-            || pathname.startsWith(`${QAAP_GITHUB_API_PATH}/inbox/`);
+            || pathname.startsWith(`${QAAP_GITHUB_API_PATH}/inbox/`)
+            // Linear and Slack: installs, account links, repository defaults, OAuth callbacks and webhooks live on the
+            // control plane with the workspace tokens; a tenant backend (where the agent runs) never sees them.
+            || pathname === QAAP_INTEGRATIONS_API_PATH
+            || pathname.startsWith(`${QAAP_INTEGRATIONS_API_PATH}/`);
     }
 
     protected getTenantProxyIdleTimeoutMs(): number {

@@ -460,3 +460,65 @@
   height: 56px;
   border-radius: var(--q-radius-s, 6px);
 }
+
+/* Settings → Integrations → Linear (MobileWorkHubIntegrationsSection) reuses the row, form, badge and prompt styles above.
+   `.qaap-user-mcp` sets a display, which would win over the hidden attribute: hide it explicitly. */
+.qaap-integrations[hidden] {
+  display: none;
+}
+
+.qaap-integrations-intro,
+.qaap-integrations-note {
+  margin: 0;
+  font-size: var(--q-text-small, 12px);
+  line-height: 1.45;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-integrations-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-integrations-heading {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-integrations-mappings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-integrations-mapping {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-integrations-mapping-label {
+  min-width: 0;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-foreground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-integrations-form .qaap-user-mcp-field {
+  min-width: 0;
+}
+
+.qaap-integrations-scope-select,
+.qaap-integrations-repo-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}

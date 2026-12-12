@@ -3,70 +3,101 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { expect } from 'chai';
-import type { QaapExternalTaskOrigin, QaapExternalTaskStatus } from '../common/qaap-external-task';
-import { buildExternalTaskStatusComment } from '../common/qaap-external-task';
+import type { QaapExternalTaskStatus, QaapRelayedExternalTaskOrigin } from '../common/qaap-external-task';
 import { QaapExternalTaskNotifier } from './qaap-external-task-notifier';
 
-const origin: QaapExternalTaskOrigin = {
-    source: 'github', owner: 'acme', repo: 'demo', repositoryId: 1, issueNumber: 7, issueUrl: 'https://github.com/acme/demo/issues/7',
-    requester: 'alice', issueAuthor: 'alice', deliveryId: 'd1', requestedAt: 0,
-};
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
-describe('QaapExternalTaskNotifier', () => {
+/** Relayed (Linear) answers: one final answer per trigger, never before the trigger's own turn, never from autofix. */
+describe('QaapExternalTaskNotifier (relayed sources)', () => {
     let conv: any;
-    let posted: QaapExternalTaskStatus[];
+    let queued: Array<{ key: string; handle: string; status: QaapExternalTaskStatus }>;
     let notifier: QaapExternalTaskNotifier;
-    const notified = new Set<string>();
+    const savedFlag = process.env.QAAP_EXTERNAL_TASKS_LINEAR;
 
-    function settle(): Promise<void> {
-        return new Promise(resolve => setTimeout(resolve, 10));
-    }
+    const origin = (overrides: Partial<QaapRelayedExternalTaskOrigin> = {}): QaapRelayedExternalTaskOrigin => ({
+        source: 'linear', owner: 'acme', repo: 'demo', repositoryId: 99, subjectKey: 'linear:i', subjectLabel: 'ENG-1',
+        handle: 'handle-1', requester: 'alice', deliveryId: 'd-1', requestedAt: 1000, ...overrides,
+    });
+
+    const update = async (patch: Record<string, unknown>): Promise<void> => {
+        conv = { ...conv, ...patch };
+        (notifier as any).onConversationEvent({ type: 'updated', conversation: { id: conv.id, externalTask: conv.externalTask } });
+        await Promise.all([...(notifier as any).chains.values()]);
+    };
 
     beforeEach(() => {
-        notified.clear();
-        posted = [];
+        process.env.QAAP_EXTERNAL_TASKS_LINEAR = '1';
+        queued = [];
         conv = {
-            id: 'c1', status: 'idle', externalTask: origin,
-            messages: [{ id: 'u1', role: 'user', content: 'x' }, { id: 'a1', role: 'agent', content: 'AGENT-WORDS' }],
+            id: 'c1', status: 'streaming', externalTask: origin(),
+            messages: [{ id: 'u1', role: 'user', content: 'task' }],
         };
         notifier = new QaapExternalTaskNotifier();
-        Object.assign(notifier, {
-            store: { get: () => conv },
-            tasks: { markNotified: (_id: string, key: string) => !notified.has(key) && !!notified.add(key) },
-            launcher: { postStatus: async (_origin: QaapExternalTaskOrigin, status: QaapExternalTaskStatus) => { posted.push(status); return true; } },
-            push: undefined,
+        const fields = notifier as any;
+        fields.store = { get: () => conv };
+        const told = new Set<string>();
+        fields.tasks = {
+            enqueueRelayed: (_conversationId: string, key: string, handle: string, status: QaapExternalTaskStatus) => {
+                if (told.has(key)) {
+                    return false;
+                }
+                told.add(key);
+                queued.push({ key, handle, status });
+                return true;
+            },
+        };
+        fields.launcher = { postStatus: async () => true };
+        fields.push = undefined;
+    });
+
+    afterEach(() => {
+        if (savedFlag === undefined) {
+            delete process.env.QAAP_EXTERNAL_TASKS_LINEAR;
+        } else {
+            process.env.QAAP_EXTERNAL_TASKS_LINEAR = savedFlag;
+        }
+    });
+
+    it('announces the PR once the trigger\'s turn is over and the PR was synced after it', async () => {
+        await update({ taskPullRequest: { number: 1, url: 'u', state: 'open', updatedAt: 2000 } });
+        expect(queued).to.deep.equal([]);
+        await update({ status: 'idle', messages: [...conv.messages, { id: 'a1', role: 'assistant', content: 'done' }] });
+        expect(queued.map(entry => entry.key)).to.deep.equal(['final:d-1']);
+        expect(queued[0].status.kind).to.equal('pull-request');
+    });
+
+    it('does not answer a follow-up with the previous PR before its own turn ran', async () => {
+        await update({ status: 'idle', taskPullRequest: { number: 1, url: 'u', state: 'open', updatedAt: 2000 } });
+        expect(queued).to.have.length(1);
+        // The follow-up arrives: new delivery and time, its message is queued while the PR is still the old one.
+        await update({
+            externalTask: origin({ deliveryId: 'd-2', handle: 'handle-2', requestedAt: 3000 }),
+            messages: [...conv.messages, { id: 'u2', role: 'user', content: 'more' }],
         });
+        expect(queued).to.have.length(1);
+        await update({ status: 'streaming' });
+        await update({ status: 'idle', taskPullRequest: { number: 1, url: 'u', state: 'open', updatedAt: 4000 } });
+        expect(queued.map(entry => `${entry.key}@${entry.handle}`)).to.deep.equal(['final:d-1@handle-1', 'final:d-2@handle-2']);
     });
 
-    const update = (): void => (notifier as any).onConversationEvent({ type: 'updated', conversation: conv });
-    const pullRequestOutcome = (): void => (notifier as any).onPullRequestOutcome({ conversationId: 'c1', outcome: 'no-changes', lastUserMessageId: 'u1' });
-
-    it('tells the issue once that a blocked turn needs the requester, never with the agent\'s words', async () => {
-        conv.messages[0].turnVerdict = { taskState: 'blocked', blockedNeed: 'AGENT-WORDS' };
-        update();
-        update();
-        pullRequestOutcome();
-        await settle();
-        expect(posted).to.deep.equal([{ kind: 'blocked' }]);
-        const comment = buildExternalTaskStatusComment(posted[0], origin);
-        expect(comment).to.contain('@alice').and.not.contain('AGENT-WORDS');
+    it('lets an autofix turn (same trigger) neither re-announce the PR nor report a failure', async () => {
+        await update({ status: 'idle', taskPullRequest: { number: 1, url: 'u', state: 'open', updatedAt: 2000 } });
+        await update({ messages: [...conv.messages, { id: 'fix', role: 'user', content: 'CI failed' }], status: 'streaming' });
+        await update({ status: 'idle', taskPullRequest: { number: 1, url: 'u', state: 'open', updatedAt: 5000 } });
+        await update({ messages: [...conv.messages, { id: 'err', role: 'assistant', content: '', error: 'boom' }] });
+        expect(queued).to.have.length(1);
     });
 
-    it('tells a pull request error as "could not finish", never as "no changes"', async () => {
-        conv.taskPullRequest = { owner: 'acme', repo: 'demo', branch: 'b', state: 'open', updatedAt: 0, lastError: 'push failed' };
-        update();
-        pullRequestOutcome();
-        await settle();
-        expect(posted).to.deep.equal([{ kind: 'failed' }]);
+    it('asks for the PR consent once per trigger', async () => {
+        await update({ status: 'idle', taskPullRequest: { state: 'awaiting-consent' } });
+        await update({ status: 'idle', taskPullRequest: { state: 'awaiting-consent' } });
+        expect(queued.map(entry => entry.key)).to.deep.equal(['awaiting-consent:d-1']);
     });
 
-    it('still tells a finished turn without changes as "no changes"', async () => {
-        conv.messages[0].turnVerdict = { taskState: 'completed' };
-        update();
-        pullRequestOutcome();
-        await settle();
-        expect(posted).to.deep.equal([{ kind: 'no-changes' }]);
+    it('stays silent for a source that is off', async () => {
+        delete process.env.QAAP_EXTERNAL_TASKS_LINEAR;
+        await update({ status: 'idle', taskPullRequest: { number: 1, url: 'u', state: 'open', updatedAt: 2000 } });
+        expect(queued).to.deep.equal([]);
     });
 });

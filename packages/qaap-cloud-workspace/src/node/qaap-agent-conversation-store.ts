@@ -8,6 +8,7 @@ import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qa
 import type { QaapAgentClosingReport } from '../common/qaap-agent-closing-report';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import type { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
+import type { QaapExternalTaskOrigin } from '../common/qaap-external-task';
 import {
     inject,
     injectable,
@@ -733,6 +734,19 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         }
         const next = update(conv);
         this.conversations.set(id, next);
+        this.fire({ type: 'updated', conversation: toConversationSummary(next) });
+        this.flushPersist();
+        return next;
+    }
+
+    /** Replaces where an external task came from (a relayed follow-up moves its replies to the newest handle). */
+    setExternalTask(conversationId: string, externalTask: QaapExternalTaskOrigin): QaapAgentConversation | undefined {
+        const conv = this.conversations.get(conversationId);
+        if (!conv) {
+            return undefined;
+        }
+        const next: QaapAgentConversation = { ...conv, externalTask };
+        this.conversations.set(conversationId, next);
         this.fire({ type: 'updated', conversation: toConversationSummary(next) });
         this.flushPersist();
         return next;

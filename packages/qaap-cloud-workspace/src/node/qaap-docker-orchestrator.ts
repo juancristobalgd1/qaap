@@ -50,6 +50,8 @@ import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
 import { QaapTenantResourceOverrides } from './qaap-tenant-resource-overrides';
 import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
+import { QAAP_EXTERNAL_TASK_SOURCE_IDS } from '../common/qaap-external-task';
+import { isQaapExternalTaskSourceEnabled, QAAP_EXTERNAL_TASK_SOURCE_FLAGS } from './qaap-external-task-flags';
 import {
     QAAP_TENANT_AGENT_STORAGE_DIRNAME,
     QAAP_TENANT_AGENT_STORAGE_ROOT_ENV,
@@ -462,6 +464,17 @@ export class QaapDockerOrchestrator {
         };
         entry.promise.then(forget, forget);
         return entry.promise;
+    }
+
+    /**
+     * The target of a tenant backend that is running right now (cached, or found by inspecting its container after a
+     * control-plane restart), never waking or resuming it: `undefined` when it is stopped, paused or missing.
+     */
+    async resolveRunningTenantBackendTarget(ownerLogin: string): Promise<QaapTenantBackendTarget | undefined> {
+        if (!this.isBackendPerTenantEnabled() || !ownerLogin.trim()) {
+            return undefined;
+        }
+        return this.getTenantBackendTarget(ownerLogin) ?? this.inspectRunningTenantBackendTarget(ownerLogin);
     }
 
     getTenantBackendTarget(ownerLogin: string | undefined): QaapTenantBackendTarget | undefined {
@@ -1308,17 +1321,24 @@ export class QaapDockerOrchestrator {
     }
 
     /**
-     * Tasks started from GitHub issues (doc/qaap-external-task-inputs.md): the tenant backend owns the opt-in,
-     * the intake route and the notifier, so it needs the flag; the webhook secret stays on the control plane.
+     * Tasks started from GitHub issues, Linear or Slack (doc/qaap-external-task-inputs.md,
+     * doc/qaap-external-task-linear.md): the tenant backend owns the intake route, the launcher and the notifier, so it
+     * needs each source's flag. Webhook secrets and Linear/Slack tokens stay on the control plane.
      */
     protected tenantBackendExternalTaskEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-        if (!/^(1|true|on|yes)$/i.test(env.QAAP_EXTERNAL_TASKS_GITHUB?.trim() ?? '')) {
+        const flags = QAAP_EXTERNAL_TASK_SOURCE_IDS.filter(source => isQaapExternalTaskSourceEnabled(source, env))
+            .map(source => `${QAAP_EXTERNAL_TASK_SOURCE_FLAGS[source]}=1`);
+        if (!flags.length) {
             return [];
         }
-        return ['QAAP_EXTERNAL_TASKS_GITHUB=1', ...['QAAP_EXTERNAL_TASKS_AGENT', 'QAAP_EXTERNAL_TASKS_MAX_ACTIVE']
+        return [...flags, ...['QAAP_EXTERNAL_TASKS_AGENT', 'QAAP_EXTERNAL_TASKS_MAX_ACTIVE']
             .map(key => [key, env[key]?.trim()] as const)
             .filter((entry): entry is readonly [string, string] => !!entry[1] && /^[A-Za-z0-9_.:@/-]+$/.test(entry[1]))
             .map(([key, value]) => `${key}=${value}`)];
+    }
+
+    protected tenantBackendExternalTaskEnvIsCurrent(containerEnv: ReadonlySet<string>, expected: string[] = this.tenantBackendExternalTaskEnv()): boolean {
+        return [...containerEnv].every(entry => !entry.startsWith('QAAP_EXTERNAL_TASKS_') || expected.includes(entry));
     }
 
     /**
@@ -2566,8 +2586,8 @@ export class QaapDockerOrchestrator {
             && this.tenantBackendDelegationEnvIsCurrent(env)
             && this.tenantBackendPreviewToolsEnvIsCurrent(env)
             && this.tenantBackendHarnessAcpEnvIsCurrent(env)
-            // Same for GitHub issue tasks: a backend still running the opt-in and intake after the flag went off.
-            && (this.tenantBackendExternalTaskEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_EXTERNAL_TASKS_')))
+            // Same for external tasks: a backend still running a source (or a limit) the control plane turned off.
+            && this.tenantBackendExternalTaskEnvIsCurrent(env)
             && (this.tenantBackendPrAutofixEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_PR_AUTOFIX')))
             && this.tenantBackendPluginsEnvIsCurrent(env)
             && (this.tenantBackendCloudHandoffEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_CLOUD_HANDOFF=')))

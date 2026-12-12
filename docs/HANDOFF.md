@@ -1,5 +1,21 @@
 # Handoff
 
+## 2026-12-09 — Tareas desde Linear (rama `feat/linear-slack-task-sources`)
+
+**Hecho** (detrás de `QAAP_EXTERNAL_TASKS_LINEAR`, apagado por defecto; diseño en `doc/qaap-external-task-linear.md`, plan en `doc/qaap-linear-slack-task-sources-plan.md`)
+- Ruta común generalizada a fuentes *relayed* (GitHub igual): evento/origen neutros con handle opaco, outbox del tenant con firma propia, despachador con resultado tipado, flags por fuente hacia el tenant.
+- Plano de control: store cifrado (instalaciones, vínculos, mapeos, dedup, handles), OAuth de Linear (instalar `actor=app` y vincular cuenta, PKCE, state en servidor ligado a la sesión), webhook firmado, intake (creador vinculado y que pidió él mismo, texto estricto, repo por pista `repo:` o mapeo con push real), relay que valida y publica en Linear, reaper que drena antes de pausar/parar.
+- UI: Ajustes → Integrations (instalar, vincular, repos por defecto).
+- Revisión de plan e implementación por `deep-reasoner`: 3 bloqueantes + 7 importantes aplicados (una respuesta final por disparo, relay tras reinicio, PR confirmado por número y rama `-N`, tope de respuestas transaccional, automatizaciones no disparan, revocación verificada…).
+
+**Validación**: `tsc -b` de los paquetes tocados, drift y grafo OK, 417 specs relacionados en verde, `build:browser` OK; E2E `scripts/qaap-linear-task-e2e.mjs` 21/21 y `scripts/qaap-external-task-e2e.mjs` (GitHub) 19/19.
+
+**Pendiente**
+- Crear la app de Linear (prod y staging) y los secretos (`QAAP_LINEAR_CLIENT_ID/SECRET/WEBHOOK_SECRET`; `QAAP_SECRETS_KEYS` ya debe estar). Antes de encender el flag en prod, checklist de staging del doc (actor=app, 10 s, historial/delegación, vincular con el admin que instaló, automatización, relay en modo por tenant contra un contenedor real).
+- Señal `stop` de Linear no cancela la tarea.
+- UI de Integrations sin probar en el navegador.
+- Slack (PR siguiente, misma interfaz).
+
 ## 2026-12-09 — QA ronda 4 de Dot: el tenant se quedaba sin PIDs (rama `fix/qa-r4-pids-worktrees`)
 
 - Causa de Review a 364 s, `setpriv EAGAIN` y recargas lentas: `PidsLimit` 256 (Docker cuenta hilos) y cada recarga dejaba vivo 10 min (`frontendConnectionTimeout`) un plugin host con jedi/eslint/json (~35–50 hilos). `pids.events max` llegó a 489. Mitigado en vivo el 9 dic con `docker update --pids-limit 1024` en el backend del usuario (se pierde si el contenedor se recrea antes de desplegar este PR).
