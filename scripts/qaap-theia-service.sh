@@ -28,20 +28,33 @@ qaap_theia_compose() {
     docker compose --profile green "$@"
 }
 
-# $1 service, $2 `running` (default) or `all`. Prints the first matching container id, if any.
+# $1 service, $2 `running` (default) or `all`. Prints its sole container id, if any.
 qaap_theia_service_container() {
     local service="$1" scope="${2:-running}"
+    local ids status=0 count
     if [[ "$scope" == all ]]; then
-        qaap_theia_compose ps -aq "$service" 2>/dev/null | tr -d '\r' | sed -n '1p' || true
+        ids="$(qaap_theia_compose ps -aq "$service")" || status=$?
     else
-        qaap_theia_compose ps -q --status running "$service" 2>/dev/null | tr -d '\r' | sed -n '1p' || true
+        ids="$(qaap_theia_compose ps -q --status running "$service")" || status=$?
     fi
+    if (( status != 0 )); then
+        echo "[qaap-theia-service] compose ps failed for $service (exit $status)" >&2
+        return "$status"
+    fi
+    ids="$(printf '%s\n' "$ids" | tr -d '\r' | sed '/^$/d')"
+    count=0
+    [[ -z "$ids" ]] || count="$(printf '%s\n' "$ids" | wc -l | tr -d ' ')"
+    if (( count > 1 )); then
+        echo "[qaap-theia-service] multiple containers returned for $service; refusing to choose one" >&2
+        return 2
+    fi
+    [[ -z "$ids" ]] || printf '%s\n' "$ids"
 }
 
 qaap_theia_running() {
     local service id
     for service in "$QAAP_THEIA_BLUE_SERVICE" "$QAAP_THEIA_GREEN_SERVICE"; do
-        id="$(qaap_theia_service_container "$service" running)"
+        id="$(qaap_theia_service_container "$service" running)" || return $?
         if [[ -n "$id" ]]; then
             printf '%s %s\n' "$service" "$id"
         fi
@@ -80,6 +93,9 @@ qaap_active_theia() {
 qaap_idle_theia_service() {
     local line rc=0
     line="$(qaap_theia_single_running 2>/dev/null)" || rc=$?
+    if (( rc > 2 )); then
+        return "$rc"
+    fi
     if (( rc == 2 )); then
         echo '[qaap-theia-service] both Theia colors are running; no idle color' >&2
         return 2
@@ -100,7 +116,7 @@ qaap_idle_theia() {
 qaap_theia_containers() {
     local service id
     for service in "$QAAP_THEIA_BLUE_SERVICE" "$QAAP_THEIA_GREEN_SERVICE"; do
-        id="$(qaap_theia_service_container "$service" all)"
+        id="$(qaap_theia_service_container "$service" all)" || return $?
         if [[ -n "$id" ]]; then
             printf '%s\n' "$id"
         fi
