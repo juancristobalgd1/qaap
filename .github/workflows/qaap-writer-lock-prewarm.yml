@@ -1,10 +1,36 @@
 name: Qaap writer-lock prewarm handoff
 
 on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'scripts/qaap-prewarm-*'
+      - 'scripts/qaap-vps-*'
+      - 'scripts/qaap-theia-service*'
+      - 'scripts/qaap-writer-lock-prewarm.test.sh'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'deploy/caddy/**'
+      - 'packages/qaap-shared-core/src/node/qaap-writer-lock-*'
+      - 'packages/qaap-shared-core/src/node/qaap-shared-core-backend-module.ts'
+      - '.github/workflows/qaap-writer-lock-prewarm.yml'
   push:
     branches:
-      - perf/prewarm-handoff
+      - master
+    paths:
+      - 'scripts/qaap-prewarm-*'
+      - 'scripts/qaap-vps-*'
+      - 'scripts/qaap-theia-service*'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'packages/qaap-shared-core/src/node/qaap-writer-lock-*'
+      - '.github/workflows/qaap-writer-lock-prewarm.yml'
   workflow_dispatch:
+
+concurrency:
+  group: qaap-writer-lock-prewarm-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -40,6 +66,15 @@ jobs:
       - name: Rollback regression
         run: bash scripts/qaap-vps-rollback.test.sh
 
+      - name: Theia color selector regression
+        run: bash scripts/qaap-theia-service.test.sh
+
+      - name: Updater prewarm switch regression
+        run: bash scripts/qaap-vps-update-prewarm.test.sh
+
+      - name: Prewarm coordinator regression
+        run: bash scripts/qaap-vps-prewarm.test.sh
+
   prewarm-route-python:
     name: Prewarm route network regressions (Linux, Python)
     runs-on: ubuntu-22.04
@@ -48,12 +83,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Python route regressions
-        run: python3 scripts/qaap-prewarm-route.test.py
+      - name: Python prewarm regressions (route, candidate, lock, shutdown, switch)
+        run: |
+          for t in scripts/qaap-prewarm-*.test.py; do
+            echo "== $t"
+            python3 "$t"
+          done
 
       - name: Real Docker route smoke (Caddy private network)
         run: bash scripts/qaap-prewarm-route.smoke.sh
 
+  # One job, one image: the runtime image is built once (BuildKit cache, `load: true`) and both real-image rehearsals below
+  # reuse that local tag, so the expensive build is never repeated.
   prewarm-handoff:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
@@ -128,3 +169,9 @@ jobs:
           QAAP_IDE_PORT: '4873'
           HANDOFF_BUDGET_SEC: '5'
         run: bash scripts/qaap-prewarm-two-backends.test.sh
+
+      - name: Exercise blue to green to blue with Caddy (observer, wrong-SHA rollback)
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+          EXPECTED_BUILD_SHA: ${{ steps.image.outputs.sha }}
+        run: bash scripts/qaap-prewarm-integrated.test.sh
