@@ -4,20 +4,30 @@
 Contract: prepare validates A/B/Caddy/network identities, immutable image
 compatibility and route preflight, writes a mode-0600 journal, starts B and
 proves its writer-lock wait. commit rechecks identities and lock handoff,
-drains A, disables A's restart policy, stops A, attaches B,
-and requires local and public build-SHA readiness before applying A's prior
-restart policy to B. abort rolls back; recover finishes promotion only when
-public new-SHA readiness is proven, otherwise it rolls back. Recovery is
+drains A, stops A (docker stop -t 20, aligned with the compose
+stop_grace_period), attaches B, gives B A's restart policy as soon as it holds
+the writer lock and answers locally, and requires public build-SHA readiness
+(bounded by --ready-timeout, 45 s by default, below Caddy's 60 s hold).
+A keeps its own restart policy until it is removed: `docker stop` is never
+undone by the daemon, and A (or B) is restartable at every instant. After the
+commit the previous color's stopped container is removed (its image stays tagged
+for rollback); after an abort the candidate is removed. abort rolls back;
+recover finishes promotion when B holds the lock and serves (route attached or
+not, A dead or blocked on the lock), otherwise it rolls back. Recovery is
 conservative and leaves the journal on any uncertainty. Drain intent is
 journaled before the request so rollback and recovery can remove the drain from
-A by immutable ID. The journal path must be outside the repository and protected.
+A by immutable ID. commit-detached runs commit in its own session so a dropped
+caller (SSH) cannot interrupt it; `recover --lock-file` is what the systemd
+recovery unit runs. The journal path must be outside the repository and protected.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -31,10 +41,19 @@ ROUTE = ROOT / 'qaap-prewarm-route.py'
 LOCK = ROOT / 'qaap-prewarm-lock.py'
 ID_RE = re.compile(r'[0-9a-f]{64}')
 SHA_RE = re.compile(r'(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{40})')
+STOP_GRACE_SECONDS = 20  # keep equal to stop_grace_period in docker-compose.yml
+DEFAULT_READY_TIMEOUT = 45  # Caddy holds requests for 60 s (lb_try_duration)
+MAX_READY_TIMEOUT = 55
+ROLLBACK_IMAGE_TAG = 'qaap-theia-rollback:previous'
+EX_BUSY = 75
 
 
 class SwitchError(Exception):
     pass
+
+
+class ManualReviewError(SwitchError):
+    """State is contradictory; recovery must not mutate anything further."""
 
 
 class Switch:
@@ -156,22 +175,16 @@ class Switch:
             self.validate_drain_status(final_drain, True)
             if final_drain['runningTasks'] != 0:
                 raise SwitchError('A became busy again while draining')
-            self.docker.run('update', '--restart=no', c['active'])
+            # A keeps its restart policy: docker never restarts a container that was stopped by
+            # `docker stop` while the daemon runs, and after a reboot A coming back is exactly the
+            # safe outcome (recover reconciles it). B gets the policy once it holds the lock.
             j['phase'] = 'stopping-active'; self.write(path, j)
             start = self.clock()
-            self.docker.run('stop', '--time', '10', c['active'])
+            self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
             self.require_stopped(c['active'])
             self.assert_orderly_stop(c['active'])
             j['phase'] = 'active-stopped'; self.write(path, j)
-            self.helper(ROUTE, 'attach', *self.route_args(c))
-            self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], c['timeout'])
-            self.helper(ROUTE, 'verify', *self.route_args(c), '--version-url', c['url'], '--sha', c['new_sha'])
-            # The route verifier performs one public HTTPS check.
-            ready = self.clock()
-            self.docker.run('update', '--restart=' + self.restart_name(j['active_restart']), c['candidate'])
-            j['phase'] = 'committed'; j['drain_pending'] = False
-            j['stop_to_ready_ms'] = max(0, (ready-start)//1_000_000); self.write(path, j)
-            print(f"OK: committed stop_to_ready_ms={j['stop_to_ready_ms']}")
+            self.finish_switch(path, j, start)
         except Exception as exc:
             # Once the journal is durable, every incomplete commit attempts one rollback.
             try:
@@ -182,6 +195,58 @@ class Switch:
                 raise SwitchError(f'commit failed ({exc}); automatic recovery failed ({recovery_error}); journal retained at {path}') from exc
             raise
 
+    def finish_switch(self, path: Path, j: dict[str, Any], start: int | None) -> None:
+        """A is stopped: route B, restore the restart policy on B, verify publicly, clean up."""
+        c = j['config']; ready_timeout = self.ready_timeout(c)
+        args = self.route_args(c, ready_timeout)
+        self.helper(ROUTE, 'attach', *args)
+        self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], ready_timeout)
+        # B holds the writer lock and answers locally: it is restartable from this moment on.
+        self.docker.run('update', '--restart=' + self.final_restart(j), c['candidate'])
+        self.helper(ROUTE, 'verify', *args, '--version-url', c['url'], '--sha', c['new_sha'])
+        ready = self.clock()
+        j['phase'] = 'committed'; j['drain_pending'] = False
+        if start is not None:
+            j['stop_to_ready_ms'] = max(0, (ready-start)//1_000_000)
+        self.write(path, j)
+        if start is not None:
+            print(f"OK: committed stop_to_ready_ms={j['stop_to_ready_ms']}")
+        self.remove_container(path, j, 'active', keep_image=True)
+
+    def remove_container(self, path: Path, j: dict[str, Any], key: str, keep_image: bool = False) -> None:
+        """Best effort and idempotent: never fails an already-decided switch."""
+        c = j['config']; cid = c[key]
+        if key in j.get('removed', []):
+            return
+        try:
+            row = self.docker.inspect(cid)
+            if (row.get('Id') != cid or row.get('State', {}).get('Running') is not False
+                    or row.get('State', {}).get('Status') not in ('exited', 'created', 'dead')):
+                raise SwitchError('container is not confirmed stopped')
+            if row.get('Config', {}).get('Labels', {}).get('com.docker.compose.project') != c['project']:
+                raise SwitchError('container project changed')
+            if keep_image and isinstance(row.get('Image'), str) and row['Image']:
+                # The rollback image must outlive its container (image history + this tag).
+                self.docker.run('tag', row['Image'], os.environ.get('QAAP_ROLLBACK_IMAGE_TAG') or ROLLBACK_IMAGE_TAG)
+            self.docker.run('rm', cid)
+        except SwitchError as exc:
+            print(f'WARNING: could not remove {key} container {cid[:12]} ({exc}); the next run cleans it', file=sys.stderr)
+            return
+        j['removed'] = sorted({*j.get('removed', []), key})
+        try: self.write(path, j)
+        except SwitchError: pass
+
+    def final_restart(self, j: dict[str, Any]) -> str:
+        policy = j['active_restart']
+        # A color recreated with restart "no" must still come back after a crash or reboot.
+        if policy.get('Name') in ('always', 'unless-stopped', 'on-failure'):
+            return self.restart_name(policy)
+        return 'unless-stopped'
+
+    @staticmethod
+    def ready_timeout(c: dict[str, Any]) -> int:
+        return int(c.get('ready_timeout', DEFAULT_READY_TIMEOUT))
+
     def rollback(self, path: Path) -> None:
         j = self.read(path); c = j['config']; self.assert_identity(j)
         if j.get('phase') not in ('prepared', 'handoff-proven', 'stopping-active', 'active-stopped'):
@@ -191,7 +256,7 @@ class Switch:
         a, b = self.docker.inspect(c['active']), self.docker.inspect(c['candidate'])
         if b['State']['Running']:
             self.docker.run('update', '--restart=no', c['candidate'])
-            self.docker.run('stop', '--time', '10', c['candidate'])
+            self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['candidate'])
         self.require_stopped(c['candidate'], allow_created=True)
         # A created B never started or attached, so the preflighted route is unchanged.
         if b['State'].get('Status') == 'created':
@@ -212,32 +277,152 @@ class Switch:
         self.docker.run('update', '--restart=' + self.restart_name(j['active_restart']), c['active'])
         self.docker.run('update', '--restart=' + self.restart_name(j['candidate_restart']), c['candidate'])
         j['phase'] = 'aborted'; self.write(path, j)
+        # B never served (or is stopped and detached): drop it so the idle color keeps no container.
+        self.remove_container(path, j, 'candidate')
 
     def recover(self, path: Path) -> None:
         j = self.read(path); c = j['config']; self.assert_identity(j)
         if j.get('phase') in ('committed', 'aborted'):
-            cid, sha = ((c['candidate'], c['new_sha']) if j['phase'] == 'committed'
-                        else (c['active'], c['old_sha']))
+            committed = j['phase'] == 'committed'
+            cid, sha = ((c['candidate'], c['new_sha']) if committed else (c['active'], c['old_sha']))
             self.require_running(cid)
             port = j['lock_port'] if cid == c['candidate'] else int(self.port_from(self.docker.inspect(cid)))
             self.local_ready(cid, port, sha, c['timeout'])
-            if j['phase'] == 'committed':
-                self.helper(ROUTE, 'verify', *self.route_args(c), '--version-url', c['url'], '--sha', sha)
+            if committed:
+                if 'active' in j.get('removed', []):
+                    # The route helper inspects A by immutable ID, which no longer exists: public proof only.
+                    self.public_ready(c['url'], sha, c['timeout'])
+                else:
+                    self.helper(ROUTE, 'verify', *self.route_args(c, self.ready_timeout(c)), '--version-url', c['url'], '--sha', sha)
+                self.remove_container(path, j, 'active', keep_image=True)
             else:
                 self.public_ready(c['url'], sha, c['timeout'])
+                self.remove_container(path, j, 'candidate')
             return
         # Complete only if the new version is demonstrably serving through the route.
         try:
-            self.helper(ROUTE, 'verify', *self.route_args(c), '--version-url', c['url'], '--sha', c['new_sha'])
+            self.helper(ROUTE, 'verify', *self.route_args(c, self.ready_timeout(c)), '--version-url', c['url'], '--sha', c['new_sha'])
+            verified = True
         except SwitchError:
-            self.rollback(path); return
-        if self.docker.inspect(c['active'])['State']['Running']:
-            raise SwitchError('new route evidence conflicts with a running A; manual review required')
-        if not self.docker.inspect(c['candidate'])['State']['Running']:
-            raise SwitchError('new route evidence conflicts with stopped B; manual review required')
-        self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], c['timeout'])
-        self.docker.run('update', '--restart=' + self.restart_name(j['active_restart']), c['candidate'])
-        j['phase'] = 'committed'; j['drain_pending'] = False; self.write(path, j)
+            verified = False
+        if verified:
+            if self.docker.inspect(c['active'])['State']['Running']:
+                raise ManualReviewError('new route evidence conflicts with a running A; manual review required')
+            if not self.docker.inspect(c['candidate'])['State']['Running']:
+                raise ManualReviewError('new route evidence conflicts with stopped B; manual review required')
+            self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], c['timeout'])
+            self.docker.run('update', '--restart=' + self.final_restart(j), c['candidate'])
+            j['phase'] = 'committed'; j['drain_pending'] = False; self.write(path, j)
+            self.remove_container(path, j, 'active', keep_image=True)
+            return
+        try:
+            if self.recover_lock_holder(path, j):
+                return
+        except ManualReviewError:
+            raise
+        except SwitchError:
+            pass
+        self.rollback(path)
+
+    def recover_lock_holder(self, path: Path, j: dict[str, Any]) -> bool:
+        """A died (or was killed) mid-way: B took the writer lock and serves off Caddy's network.
+
+        A restarted by its policy would block on the lock forever. Only B can be serving, so when B is
+        ready locally, retire a blocked A and finish the promotion; otherwise the caller rolls back,
+        which stops B so A can acquire the lock.
+        """
+        c = j['config']
+        if self.docker.inspect(c['candidate'])['State'].get('Running') is not True:
+            return False
+        try:
+            self.docker.local_ready(c['candidate'], j['lock_port'], c['new_sha'], min(15, c['timeout']))
+        except SwitchError:
+            return False
+        a = self.docker.inspect(c['active'])
+        if a['State'].get('Running') is True:
+            try:
+                self.docker.local_ready(c['active'], self.port_from(a), c['old_sha'], 2)
+            except SwitchError:
+                pass
+            else:
+                raise ManualReviewError('A and B both answer as ready; manual review required')
+            # A is blocked waiting for the lock B holds: it serves nothing, so a plain stop is safe.
+            self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
+        self.require_stopped(c['active'])
+        j['phase'] = 'active-stopped'; self.write(path, j)
+        self.finish_switch(path, j, None)
+        return True
+
+    # --- detached commit -------------------------------------------------------------------
+    @staticmethod
+    def worker_command(journal: Path, result: Path) -> list[str]:
+        return [sys.executable, str(Path(__file__).resolve()), 'worker', '--journal', str(journal), '--result', str(result)]
+
+    def commit_detached(self, journal: Path, poll: float = 0.25) -> int:
+        """Run commit in its own session and only stream its log until it reports an exit status.
+
+        If this caller dies (dropped SSH session, SIGHUP, SIGKILL) the worker still finishes the switch
+        or rolls it back, holding the inherited host lock (QAAP_PREWARM_LOCK_FD) the whole time. If the
+        worker itself dies, `recover` (systemd unit / next run) reconciles from the journal.
+        """
+        result = journal.with_name(journal.name + '.result'); log = journal.with_name(journal.name + '.log')
+        for stale in (result, log):
+            try: stale.unlink()
+            except FileNotFoundError: pass
+        pass_fds: tuple[int, ...] = ()
+        raw_fd = os.environ.get('QAAP_PREWARM_LOCK_FD', '')
+        if raw_fd.isdecimal():
+            try: os.fstat(int(raw_fd)); pass_fds = (int(raw_fd),)
+            except OSError: pass
+        fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            proc = subprocess.Popen(self.worker_command(journal, result), stdin=subprocess.DEVNULL, stdout=fd, stderr=fd,
+                                    start_new_session=True, close_fds=True, pass_fds=pass_fds)
+        finally:
+            os.close(fd)
+        offset = 0; streaming = True
+        def stream() -> None:
+            nonlocal offset, streaming
+            try:
+                with open(log, 'rb') as handle:
+                    handle.seek(offset); chunk = handle.read(); offset += len(chunk)
+            except OSError:
+                return
+            if chunk and streaming:
+                try: sys.stdout.write(chunk.decode('utf-8', 'replace')); sys.stdout.flush()
+                except OSError: streaming = False
+        while True:
+            stream()
+            if result.exists():
+                break
+            if proc.poll() is not None and not result.exists():
+                time.sleep(poll); stream()
+                if not result.exists():
+                    print('ERROR: detached switch worker died without a result; recover will reconcile the journal', file=sys.stderr)
+                    return 1
+                break
+            time.sleep(poll)
+        stream()
+        try: return int(result.read_text(encoding='utf-8').strip())
+        except (OSError, ValueError): return 1
+
+    def worker(self, journal: Path, result: Path) -> int:
+        for name in ('SIGHUP', 'SIGPIPE'):
+            signal.signal(getattr(signal, name), signal.SIG_IGN)
+        code = 1
+        try:
+            self.commit(journal); code = 0
+        except SwitchError as exc:
+            print('ERROR: ' + str(exc), file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001 - the caller must always get a verdict
+            print(f'ERROR: unexpected {type(exc).__name__}: {exc}', file=sys.stderr)
+        finally:
+            tmp = result.with_name(result.name + '.tmp')
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(str(code) + '\n'); stream.flush(); os.fsync(stream.fileno())
+            os.replace(tmp, result)
+        return code
 
     def drain_until_idle(self, cid: str, candidate: str, port: int, lock_timeout: int) -> None:
         b = self.docker.inspect(candidate)
@@ -302,6 +487,8 @@ class Switch:
         c = j['config']; self.validate_cfg(c)
         services: set[str] = set()
         for key in ('active', 'candidate', 'caddy'):
+            if key in j.get('removed', []) and key != 'caddy':
+                continue  # cleaned up after the decision; its immutable ID no longer exists
             row = self.docker.inspect(c[key])
             labels = row.get('Config', {}).get('Labels', {})
             if row.get('Id') != c[key] or labels.get('com.docker.compose.project') != c['project']:
@@ -326,10 +513,13 @@ class Switch:
         if not isinstance(c['project'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', c['project']): raise SwitchError('project must be a stable Compose project name')
         if not isinstance(c['network'], str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', c['network']): raise SwitchError('network must be a stable network name')
         if not c['url'].startswith('https://') or not isinstance(c['timeout'], int) or c['timeout'] < 1: raise SwitchError('HTTPS URL and positive timeout required')
+        ready = c.get('ready_timeout', DEFAULT_READY_TIMEOUT)
+        if not isinstance(ready, int) or isinstance(ready, bool) or not 1 <= ready <= MAX_READY_TIMEOUT:
+            raise SwitchError(f'ready timeout must be 1..{MAX_READY_TIMEOUT} seconds (Caddy holds requests for 60 s)')
 
     @staticmethod
-    def route_args(c: dict[str, Any]) -> list[str]:
-        return ['--project', c['project'], '--network', c['network'], '--caddy', c['caddy'], '--active', c['active'], '--candidate', c['candidate'], '--timeout', str(c['timeout'])]
+    def route_args(c: dict[str, Any], timeout: int | None = None) -> list[str]:
+        return ['--project', c['project'], '--network', c['network'], '--caddy', c['caddy'], '--active', c['active'], '--candidate', c['candidate'], '--timeout', str(c['timeout'] if timeout is None else min(timeout, c['timeout']))]
 
     @staticmethod
     def port_from(container: dict[str, Any]) -> int:
@@ -392,7 +582,10 @@ class Switch:
 class Docker:
     def run(self, *args: str) -> str:
         try:
-            result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=30, check=True)
+            timeout = 30
+            if args and args[0] == 'stop' and '--time' in args:
+                timeout = int(args[args.index('--time') + 1]) + 20
+            result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=timeout, check=True)
             return result.stdout.strip()
         except (OSError, subprocess.SubprocessError) as exc: raise SwitchError('Docker operation failed') from exc
 
@@ -433,8 +626,14 @@ def parser() -> argparse.ArgumentParser:
     prep = sub.add_parser('prepare')
     for key in ('active', 'candidate', 'caddy', 'network', 'network-id', 'project', 'old-sha', 'new-sha', 'url', 'journal'): prep.add_argument('--' + key, required=True)
     prep.add_argument('--timeout', type=int, default=20)
-    for command in ('commit', 'abort', 'recover'):
+    prep.add_argument('--ready-timeout', type=int, default=DEFAULT_READY_TIMEOUT,
+                      help='seconds allowed for B to serve after A stops (must stay below Caddy\'s 60 s hold)')
+    for command in ('commit', 'abort', 'commit-detached'):
         sub.add_parser(command).add_argument('--journal', required=True)
+    rec = sub.add_parser('recover'); rec.add_argument('--journal', required=True)
+    rec.add_argument('--lock-file', help='host deployment lock; exit 75 without touching anything while it is held')
+    rec.add_argument('--archive', help='move the journal here after a successful recovery (done under the lock)')
+    work = sub.add_parser('worker'); work.add_argument('--journal', required=True); work.add_argument('--result', required=True)
     return p
 
 
@@ -444,8 +643,18 @@ def main(argv: list[str] | None = None, switch: Switch | None = None) -> int:
         if args.command == 'prepare':
             cfg = vars(args).copy(); cfg.pop('command'); switch.prepare(cfg)
         elif args.command == 'commit': switch.commit(Path(args.journal))
+        elif args.command == 'commit-detached': return switch.commit_detached(Path(args.journal))
+        elif args.command == 'worker': return switch.worker(Path(args.journal), Path(args.result))
         elif args.command == 'abort': switch.rollback(Path(args.journal))
-        else: switch.recover(Path(args.journal))
+        else:
+            lock_fd = None
+            if args.lock_file:
+                lock_fd = os.open(args.lock_file, os.O_RDWR | os.O_CREAT, 0o600)
+                try: fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    print('BUSY: a deployment holds the host lock; recovery skipped'); return EX_BUSY
+            switch.recover(Path(args.journal))
+            if args.archive: os.replace(args.journal, args.archive)
         print('OK: ' + args.command); return 0
     except (SwitchError, KeyError, OSError) as exc:
         print('ERROR: ' + str(exc), file=sys.stderr); return 1
