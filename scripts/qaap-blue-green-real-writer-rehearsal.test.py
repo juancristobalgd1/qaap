@@ -44,10 +44,10 @@ class RehearsalSetupTest(unittest.TestCase):
             with sqlite3.connect(database_path) as database:
                 database.execute('CREATE TABLE qaap_kv (namespace TEXT, key TEXT, value TEXT)')
                 conversation = {
-                    'id': 'conversation-1', 'title': rehearsal.CONVERSATION_TITLE,
+                    'id': 'conversation-1', 'title': rehearsal.FIRST_TURN_TITLE,
                     'messages': [
                         {'id': 'message-1', 'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID,
-                         'content': rehearsal.MESSAGE_CONTENT},
+                         'content': rehearsal.MESSAGE_CONTENT, 'turnVerdict': {'taskState': 'completed'}},
                         {'id': 'message-2', 'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
                     ],
                 }
@@ -68,14 +68,48 @@ class RehearsalSetupTest(unittest.TestCase):
         self.assertIn("(f'conv:{conversation_id}',)", source)
         self.assertIn(".all('conv:'+id)", source)
         evidence = {'matchingRows': 1, 'conversation': {
-            'id': 'c1', 'title': rehearsal.CONVERSATION_TITLE,
+            'id': 'c1', 'title': rehearsal.FIRST_TURN_TITLE,
             'messages': [
-                {'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID, 'content': rehearsal.MESSAGE_CONTENT},
+                {'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID, 'content': rehearsal.MESSAGE_CONTENT,
+                 'turnVerdict': {'taskState': 'completed'}},
                 {'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
                 {'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
             ],
         }}
         self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(evidence, 'c1'))
+
+    def test_api_turn_evidence_requires_derived_title_and_completed_verdict(self):
+        response = {'status': 200, 'data': {
+            'id': 'c1', 'title': rehearsal.FIRST_TURN_TITLE, 'status': 'idle',
+            'messages': [
+                {'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID,
+                 'content': rehearsal.MESSAGE_CONTENT, 'turnVerdict': {'taskState': 'completed'}},
+                {'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
+            ],
+        }}
+        self.assertTrue(rehearsal.valid_api_turn_evidence(response, 'c1'))
+        old_title = json.loads(json.dumps(response))
+        old_title['data']['title'] = rehearsal.CONVERSATION_TITLE
+        self.assertFalse(rehearsal.valid_api_turn_evidence(old_title, 'c1'))
+        wrong_verdict = json.loads(json.dumps(response))
+        wrong_verdict['data']['messages'][0]['turnVerdict']['taskState'] = 'failed'
+        self.assertFalse(rehearsal.valid_api_turn_evidence(wrong_verdict, 'c1'))
+
+    def test_sqlite_evidence_rejects_old_title_or_noncompleted_verdict(self):
+        evidence = {'matchingRows': 1, 'conversation': {
+            'id': 'c1', 'title': rehearsal.FIRST_TURN_TITLE,
+            'messages': [
+                {'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID,
+                 'content': rehearsal.MESSAGE_CONTENT, 'turnVerdict': {'taskState': 'completed'}},
+                {'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
+            ],
+        }}
+        self.assertTrue(rehearsal.valid_sqlite_conversation_evidence(evidence, 'c1'))
+        old_title = dict(evidence, conversation={**evidence['conversation'], 'title': rehearsal.CONVERSATION_TITLE})
+        self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(old_title, 'c1'))
+        wrong_verdict = json.loads(json.dumps(evidence))
+        wrong_verdict['conversation']['messages'][0]['turnVerdict']['taskState'] = 'failed'
+        self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(wrong_verdict, 'c1'))
 
     def test_setup_pins_database_to_real_resolver_and_persistent_local_volume(self):
         source = SCRIPT.read_text()

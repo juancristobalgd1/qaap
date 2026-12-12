@@ -28,6 +28,7 @@ CONVERSATION_TITLE = 'blue-green real-writer rehearsal'
 MESSAGE_REPLY = 'qaap-blue-green deterministic local shell reply'
 MESSAGE_CONTENT = f"printf '%s\\n' '{MESSAGE_REPLY}'"
 MESSAGE_ID = f'blue-green-{SUFFIX}-message'
+FIRST_TURN_TITLE = "printf '%s\\n' 'qaap-blue-green deterministic"
 UPDATED_TITLE = 'blue-green title written by B'
 
 
@@ -80,7 +81,7 @@ def valid_created_conversation(response: dict) -> bool:
 
 
 def valid_api_turn_evidence(response: dict, conversation_id: str,
-                            title: str = CONVERSATION_TITLE) -> bool:
+                            title: str = FIRST_TURN_TITLE) -> bool:
     conversation = response.get('data') or {}
     messages = conversation.get('messages')
     return response.get('status') == 200 and conversation.get('id') == conversation_id \
@@ -88,11 +89,12 @@ def valid_api_turn_evidence(response: dict, conversation_id: str,
         and isinstance(messages, list) and len(messages) == 2 \
         and messages[0].get('role') == 'user' and messages[0].get('clientMessageId') == MESSAGE_ID \
         and messages[0].get('content') == MESSAGE_CONTENT \
+        and (messages[0].get('turnVerdict') or {}).get('taskState') == 'completed' \
         and messages[1].get('role') == 'agent' and messages[1].get('content', '').strip() == MESSAGE_REPLY
 
 
 def valid_sqlite_conversation_evidence(evidence: dict, conversation_id: str,
-                                      title: str = CONVERSATION_TITLE,
+                                      title: str = FIRST_TURN_TITLE,
                                       message: str | None = MESSAGE_CONTENT) -> bool:
     """Validate the independently read namespace row without returning stored content to logs."""
     if evidence.get('matchingRows') != 1:
@@ -107,7 +109,8 @@ def valid_sqlite_conversation_evidence(evidence: dict, conversation_id: str,
     if not isinstance(messages, list):
         return False
     users = [row for row in messages if isinstance(row, dict) and row.get('role') == 'user'
-             and row.get('clientMessageId') == MESSAGE_ID and row.get('content') == message]
+             and row.get('clientMessageId') == MESSAGE_ID and row.get('content') == message
+             and (row.get('turnVerdict') or {}).get('taskState') == 'completed']
     replies = [row for row in messages if isinstance(row, dict) and row.get('role') == 'agent'
                and row.get('content', '').strip() == MESSAGE_REPLY]
     return len(users) == 1 and len(replies) == 1 and len(messages) == 2
@@ -147,7 +150,7 @@ try {
 
 def sqlite_conversation_evidence(container: str, conversation_id: str,
                                  require_message: bool = True,
-                                 title: str = CONVERSATION_TITLE) -> bool:
+                                 title: str = FIRST_TURN_TITLE) -> bool:
     evidence = run_node(container, SQLITE_CONVERSATION_PROBE, {'id': conversation_id}, timeout=10)
     return valid_sqlite_conversation_evidence(evidence, conversation_id,
                                               title=title, message=MESSAGE_CONTENT if require_message else None)
@@ -309,7 +312,8 @@ def main() -> int:
         if sent['status'] != 202:
             raise RuntimeError(f'writer A failed to accept deterministic shell turn through API: HTTP {sent["status"]}')
         wait_for('completed deterministic shell response through conversation API',
-                 lambda: valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id), 45)
+                 lambda: valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id,
+                                                 title=FIRST_TURN_TITLE), 45)
         schema = run_node(A, "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});process.stdout.write(JSON.stringify({version:d.prepare('PRAGMA user_version').get().user_version,tables:d.prepare(\"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name\").all().map(x=>x.name)}));")
         if schema.get('version') != 1 or not {'qaap_kv', 'qaap_migration'}.issubset(set(schema.get('tables', []))):
             raise RuntimeError(f'real conversation SQLite schema mismatch: version={schema.get("version")}, tables={schema.get("tables")}')
@@ -340,7 +344,8 @@ def main() -> int:
         if not wait_for('read-only SQLite conversation row and deterministic message before stopping A',
                         lambda: sqlite_conversation_evidence(A, conversation_id), 20):
             raise RuntimeError('SQLite conversation evidence missing before stopping writer A')
-        if not valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id):
+        if not valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id,
+                                       title=FIRST_TURN_TITLE):
             raise RuntimeError('writer A API evidence changed before clean shutdown')
         docker('stop', '--time', '20', A, timeout=30)
         if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', A) != '0:false':
@@ -355,7 +360,7 @@ def main() -> int:
         listing = request(B, 4875, API)
         rows = listing['data'].get('conversations', [])
         matches = [row for row in rows if row.get('id') == conversation_id]
-        if listing['status'] != 200 or len(matches) != 1:
+        if listing['status'] != 200 or len(matches) != 1 or matches[0].get('title') != FIRST_TURN_TITLE:
             raise RuntimeError('writer B API listing did not contain exactly one persisted conversation')
         changed = request(B, 4875, f'{API}/{conversation_id}', 'PATCH', {'title': UPDATED_TITLE})
         if changed['status'] != 200 or changed['data'].get('title') != UPDATED_TITLE:
