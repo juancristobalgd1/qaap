@@ -190,6 +190,7 @@ import { buildTerminalPromptEnv } from './qaap-terminal-prompt';
 import { QaapDockerControlPlaneContribution } from './qaap-docker-control-plane-contribution';
 import { QaapTenantActivityContribution } from './qaap-tenant-activity-contribution';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
+import { QaapServerActivity } from './qaap-server-activity';
 import { QaapTenantContainerReaper } from './qaap-tenant-container-reaper';
 import { QaapTenantRuntimeEndpoint } from './qaap-tenant-runtime-endpoint';
 import { QaapTenantUpdateEndpoint } from './qaap-tenant-update-endpoint';
@@ -261,6 +262,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapRemoteSshTenantChannel).toService(QaapRemoteSshTenantChannelImpl);
     bind(QaapTenantRuntimeMetrics).toSelf().inSingletonScope();
     bind(QaapTenantActivityTracker).toSelf().inSingletonScope();
+    bind(QaapServerActivity).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapServerActivity);
     bind(QaapTenantActivityContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTenantActivityContribution);
     bind(QaapTenantContainerReaper).toSelf().inSingletonScope();
