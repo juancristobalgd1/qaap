@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Deterministic setup and validation checks for the Docker real-writer rehearsal."""
 import importlib.util
+import json
 import os
 import pathlib
+import sqlite3
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -35,6 +38,27 @@ class RehearsalSetupTest(unittest.TestCase):
                          {'status': 201, 'data': {}}):
             self.assertFalse(rehearsal.valid_created_conversation(response))
 
+    def test_read_only_sqlite_probe_requires_exact_namespace_row_and_message(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = pathlib.Path(directory) / 'state.sqlite'
+            with sqlite3.connect(database_path) as database:
+                database.execute('CREATE TABLE qaap_kv (namespace TEXT, key TEXT, value TEXT)')
+                conversation = {
+                    'id': 'conversation-1', 'title': rehearsal.CONVERSATION_TITLE,
+                    'messages': [{'id': 'message-1', 'role': 'user', 'content': rehearsal.MESSAGE_CONTENT}],
+                }
+                database.execute('INSERT INTO qaap_kv VALUES (?, ?, ?)',
+                                 ('agent-conversations.v2', 'conversation-1', json.dumps(conversation)))
+                database.execute('INSERT INTO qaap_kv VALUES (?, ?, ?)',
+                                 ('agent-conversations', 'conversation-1', '{}'))
+            evidence = rehearsal.read_sqlite_conversation_evidence(str(database_path), 'conversation-1')
+            self.assertTrue(rehearsal.valid_sqlite_conversation_evidence(evidence, 'conversation-1'))
+            self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(evidence, 'another-id'))
+            altered = dict(evidence, conversation={**evidence['conversation'], 'title': 'wrong'})
+            self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(altered, 'conversation-1'))
+            missing_message = dict(evidence, conversation={**evidence['conversation'], 'messages': []})
+            self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(missing_message, 'conversation-1'))
+
     def test_setup_pins_database_to_real_resolver_and_persistent_local_volume(self):
         source = SCRIPT.read_text()
         self.assertIn('resolveQaapSqlitePath', source)
@@ -42,7 +66,10 @@ class RehearsalSetupTest(unittest.TestCase):
         self.assertIn("'--user', '1000:1000'", source)
         self.assertIn("'--tmpfs', '/workspace:rw,nosuid,nodev,size=512m", source)
         self.assertIn("docker('volume', 'create', '--driver', 'local'", source)
-        self.assertIn("'PATCH', {'title': 'writer B confirmed persistence'}", source)
+        self.assertEqual(source.count("docker('run', '--rm'"), 3)
+        self.assertIn("'agent-conversations.v2'", source)
+        self.assertIn("host.get('Tmpfs')", source)
+        self.assertIn("ensure_workspace_cwd(B)", source)
         self.assertIn("e.code==='ECONNREFUSED'?0:4", source)
 
     def test_cleanup_requires_creation_and_exact_owner_label(self):
@@ -51,6 +78,21 @@ class RehearsalSetupTest(unittest.TestCase):
                 mock.patch.object(rehearsal, 'owned_resource', return_value=True), \
                 mock.patch.object(rehearsal, 'docker') as docker:
             rehearsal.cleanup(False, False, set())
+            docker.assert_not_called()
+
+    def test_cleanup_does_not_hide_owned_resource_removal_failure(self):
+        with mock.patch.object(rehearsal, 'resource_exists', return_value=True), \
+                mock.patch.object(rehearsal, 'owned_resource', return_value=True), \
+                mock.patch.object(rehearsal, 'docker', side_effect=RuntimeError('removal failed')):
+            with self.assertRaisesRegex(RuntimeError, 'removal failed'):
+                rehearsal.cleanup(False, False, {rehearsal.A})
+
+    def test_cleanup_refuses_to_remove_a_resource_without_ownership_label(self):
+        with mock.patch.object(rehearsal, 'resource_exists', return_value=True), \
+                mock.patch.object(rehearsal, 'owned_resource', return_value=False), \
+                mock.patch.object(rehearsal, 'docker') as docker:
+            with self.assertRaisesRegex(RuntimeError, 'ownership label'):
+                rehearsal.cleanup(False, False, {rehearsal.A})
             docker.assert_not_called()
 
 

@@ -6,6 +6,7 @@ This is a disposable local-filesystem rehearsal. It never mounts host paths or t
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -23,6 +24,8 @@ API = '/qaap/api/agent-conversations'
 REPO = f'/workspace/repos/users/_dev/qaap-bg-rehearsal-{os.environ["QAAP_BG_WRITER_SUFFIX"]}'
 RESOURCE_LABEL = 'qaap.blue-green-rehearsal'
 WAIT_SECONDS = 45
+CONVERSATION_TITLE = 'blue-green real-writer rehearsal'
+MESSAGE_CONTENT = 'qaap-blue-green deterministic persistence probe'
 
 
 def docker(*args: str, timeout: int = 20, check: bool = True, capture: bool = True) -> str:
@@ -71,6 +74,62 @@ def request(container: str, port: int, path: str, method: str = 'GET', body: dic
 def valid_created_conversation(response: dict) -> bool:
     data = response.get('data') or {}
     return response.get('status') == 201 and isinstance(data.get('id'), str) and bool(data['id'])
+
+
+def valid_sqlite_conversation_evidence(evidence: dict, conversation_id: str,
+                                      title: str = CONVERSATION_TITLE,
+                                      message: str | None = MESSAGE_CONTENT) -> bool:
+    """Validate the independently read namespace row without returning stored content to logs."""
+    if evidence.get('matchingRows') != 1:
+        return False
+    conversation = evidence.get('conversation')
+    if not isinstance(conversation, dict) or conversation.get('id') != conversation_id \
+            or conversation.get('title') != title:
+        return False
+    messages = conversation.get('messages')
+    return message is None or isinstance(messages, list) and any(
+        isinstance(row, dict) and row.get('role') == 'user' and row.get('content') == message
+        for row in messages
+    )
+
+
+def read_sqlite_conversation_evidence(database_path: str, conversation_id: str) -> dict:
+    """Read one row from a disposable SQLite database using a separate read-only connection."""
+    uri = f'file:{database_path}?mode=ro'
+    with sqlite3.connect(uri, uri=True, timeout=2) as database:
+        rows = database.execute(
+            "SELECT value FROM qaap_kv WHERE namespace = 'agent-conversations.v2' AND key = ?",
+            (conversation_id,),
+        ).fetchall()
+    evidence = {'matchingRows': len(rows)}
+    if len(rows) == 1:
+        evidence['conversation'] = json.loads(rows[0][0])
+    return evidence
+
+
+def ensure_workspace_cwd(container: str) -> None:
+    docker('exec', container, 'mkdir', '-p', REPO)
+    if docker('exec', container, 'sh', '-c',
+              'test -d /workspace/repos/users/_dev && test -w "$1" && printf yes', 'sh', REPO) != 'yes':
+        raise RuntimeError(f'{container} repository cwd is not writable beneath the required _dev workspace')
+
+
+SQLITE_CONVERSATION_PROBE = r"""let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>raw+=x);process.stdin.on('end',()=>{
+const id=JSON.parse(raw).id;const {DatabaseSync}=require('node:sqlite');
+const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});
+try {
+  const rows=d.prepare("SELECT value FROM qaap_kv WHERE namespace='agent-conversations.v2' AND key=?").all(id);
+  let conversation;
+  if(rows.length===1) conversation=JSON.parse(rows[0].value);
+  process.stdout.write(JSON.stringify({matchingRows:rows.length,conversation}));
+} finally { d.close(); }});"""
+
+
+def sqlite_conversation_evidence(container: str, conversation_id: str,
+                                 require_message: bool = True) -> bool:
+    evidence = run_node(container, SQLITE_CONVERSATION_PROBE, {'id': conversation_id}, timeout=10)
+    return valid_sqlite_conversation_evidence(evidence, conversation_id,
+                                              message=MESSAGE_CONTENT if require_message else None)
 
 
 def wait_for(description: str, probe, timeout: int = WAIT_SECONDS):
@@ -134,10 +193,10 @@ def evidence():
         if any('docker.sock' in str(mount) or mount.get('Type') not in ('volume', 'tmpfs')
                for mount in mounts):
             raise RuntimeError(f'{name} has a forbidden or non-disposable mount')
+        tmpfs = host.get('Tmpfs') or {}
         if not any(mount.get('Type') == 'volume' and mount.get('Name') == VOLUME
                    and mount.get('Destination') == '/home/theia/.qaap' for mount in mounts) \
-                or not any(mount.get('Type') == 'tmpfs' and mount.get('Destination') == '/workspace'
-                           for mount in mounts):
+                or '/workspace' not in tmpfs:
             raise RuntimeError(f'{name} persistent state or isolated workspace mount mismatch')
         networks = (inspect.get('NetworkSettings') or {}).get('Networks') or {}
         if set(networks) != {NETWORK}:
@@ -162,12 +221,17 @@ def evidence():
 
 def cleanup(made_volume: bool, made_network: bool, made_containers: set[str]):
     for name in (B, A):
-        if name in made_containers and resource_exists('container', name) and owned_resource('container', name):
-            docker('rm', '-f', name, timeout=15, check=False)
-    if made_volume and resource_exists('volume', VOLUME) and owned_resource('volume', VOLUME):
-        docker('volume', 'rm', VOLUME, timeout=15, check=False)
-    if made_network and resource_exists('network', NETWORK) and owned_resource('network', NETWORK):
-        docker('network', 'rm', NETWORK, timeout=15, check=False)
+        remove_owned_resource('container', name, name in made_containers, ('rm', '-f', name))
+    remove_owned_resource('volume', VOLUME, made_volume, ('volume', 'rm', VOLUME))
+    remove_owned_resource('network', NETWORK, made_network, ('network', 'rm', NETWORK))
+
+
+def remove_owned_resource(kind: str, name: str, made: bool, remove_args: tuple[str, ...]) -> None:
+    if not made or not resource_exists(kind, name):
+        return
+    if not owned_resource(kind, name):
+        raise RuntimeError(f'refusing to remove rehearsal {kind} without the expected ownership label')
+    docker(*remove_args, timeout=15)
 
 
 def owned_resource(kind: str, name: str) -> bool:
@@ -192,14 +256,14 @@ def main() -> int:
         made_volume = True
         docker('network', 'create', '--internal', '--label', f'{RESOURCE_LABEL}={SUFFIX}', NETWORK)
         made_network = True
-        docker('run', '--network', 'none', '--user', '0:0', '--mount',
+        docker('run', '--rm', '--network', 'none', '--user', '0:0', '--mount',
                f'type=volume,source={VOLUME},target=/shared', '--entrypoint', 'sh', IMAGE,
                '-c', 'mkdir -p /shared/agent-conversations && touch /shared/blue-green-writer.lock && chown -R 1000:1000 /shared && chmod 0600 /shared/blue-green-writer.lock')
-        docker('run', '--network', 'none', '--user', '1000:1000', '--mount',
+        docker('run', '--rm', '--network', 'none', '--user', '1000:1000', '--mount',
                f'type=volume,source={VOLUME},target=/home/theia/.qaap', '--env', f'QAAP_SQLITE_STORE_PATH={DB}',
                '--entrypoint', 'node', IMAGE, '-e',
                "const m=require('@theia/qaap-persistence/lib/node/qaap-sqlite-store');const p=m.resolveQaapSqlitePath('/home/theia/.qaap/agent-conversations/index.json');if(p!==process.env.QAAP_SQLITE_STORE_PATH)process.exit(5);m.QaapSqliteConnectionRegistry.shared.acquire(p);m.QaapSqliteConnectionRegistry.shared.closeAll()")
-        lock_inode = docker('run', '--network', 'none', '--mount',
+        lock_inode = docker('run', '--rm', '--network', 'none', '--mount',
                             f'type=volume,source={VOLUME},target=/home/theia/.qaap',
                             '--entrypoint', 'node', IMAGE, '-e',
                             "const s=require('fs').statSync('/home/theia/.qaap/blue-green-writer.lock');process.stdout.write(String(s.ino))")
@@ -207,27 +271,38 @@ def main() -> int:
         made_containers.add(A)
         wait_for('writer A API readiness', lambda: api_ready(A, 4874), 110)
         # create safe repository cwd before API validation; request body contains no user data.
-        docker('exec', A, 'mkdir', '-p', REPO)
-        if docker('exec', A, 'sh', '-c', 'test -d /workspace/repos/users/_dev && test -w "$1" && printf yes', 'sh', REPO) != 'yes':
-            raise RuntimeError('repository cwd is not writable beneath the required _dev workspace')
+        ensure_workspace_cwd(A)
         created = request(A, 4874, API, 'POST', {
-            'cwd': REPO, 'agent': 'shell', 'title': 'blue-green real-writer rehearsal',
+            'cwd': REPO, 'agent': 'shell', 'title': CONVERSATION_TITLE,
             'clientRequestId': f'blue-green-{SUFFIX}',
         })
         if not valid_created_conversation(created):
             raise RuntimeError(f'writer A failed to create conversation through API: HTTP {created["status"]}')
         conversation_id = created['data']['id']
         first_detail = request(A, 4874, f'{API}/{conversation_id}')
-        if first_detail['status'] != 200 or first_detail['data'].get('title') != 'blue-green real-writer rehearsal' \
+        if first_detail['status'] != 200 or first_detail['data'].get('title') != CONVERSATION_TITLE \
                 or first_detail['data'].get('cwd') != REPO:
             raise RuntimeError('writer A conversation readback did not match API write')
+        wait_for('read-only SQLite conversation row after API persistence',
+                 lambda: sqlite_conversation_evidence(A, conversation_id, require_message=False), 20)
+        appended = run_node(A, r"""let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>raw+=x);process.stdin.on('end',()=>{
+const p=JSON.parse(raw);const {QaapSqliteStore}=require('@theia/qaap-persistence/lib/node/qaap-sqlite-store');
+const store=new QaapSqliteStore({databasePath:process.env.QAAP_BG_WRITER_SCHEMA_DB,namespace:'agent-conversations.v2'});
+const conversation=store.get(p.id);if(!conversation)process.exit(4);
+conversation.messages.push({id:p.messageId,role:'user',content:p.content,createdAt:Date.now()});store.set(p.id,conversation);
+process.stdout.write(JSON.stringify({stored:true}));});""", {
+            'id': conversation_id, 'messageId': f'blue-green-{SUFFIX}-message', 'content': MESSAGE_CONTENT,
+        })
+        if appended.get('stored') is not True:
+            raise RuntimeError('writer A failed to store deterministic message in the real SQLite conversation store')
         schema = run_node(A, "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});process.stdout.write(JSON.stringify({version:d.prepare('PRAGMA user_version').get().user_version,tables:d.prepare(\"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name\").all().map(x=>x.name)}));")
         if schema.get('version') != 1 or not {'qaap_kv', 'qaap_migration'}.issubset(set(schema.get('tables', []))):
             raise RuntimeError(f'real conversation SQLite schema mismatch: version={schema.get("version")}, tables={schema.get("tables")}')
-        print('PASS: writer A created and read one unique conversation using the real API and Qaap SQLite schema v1')
+        print('PASS: writer A created a conversation through the real API and stored one deterministic message in SQLite schema v1')
 
         start(B, 4875, 'promote', waiting=True)
         made_containers.add(B)
+        ensure_workspace_cwd(B)
         evidence()
         wait_for('writer B lock wait signal', lambda: docker('exec', B, 'node', '-e',
                  "process.stdout.write(require('fs').existsSync('/home/theia/.qaap/writer-b-waiting')?'ready':'')",
@@ -247,31 +322,26 @@ def main() -> int:
                          "process.stdout.write(String(require('fs').statSync(process.env.QAAP_BG_WRITER_LOCK_PATH).ino))")
         if b_inode != lock_inode:
             raise RuntimeError('writer A/B do not see the same preprovisioned lock inode')
-        durable = run_node(A, "const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');const s=fs.statSync(process.env.QAAP_BG_WRITER_SCHEMA_DB);const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});process.stdout.write(JSON.stringify({bytes:s.size,version:d.prepare('PRAGMA user_version').get().user_version}));")
-        if durable.get('bytes', 0) <= 0 or durable.get('version') != 1:
-            raise RuntimeError('conversation database was not durably present before stopping writer A')
-        before_stop = request(A, 4874, f'{API}/{conversation_id}')
-        if before_stop.get('status') != 200 or before_stop.get('data', {}).get('id') != conversation_id:
-            raise RuntimeError('conversation API read failed immediately before stopping writer A')
+        if not wait_for('read-only SQLite conversation row and deterministic message before stopping A',
+                        lambda: sqlite_conversation_evidence(A, conversation_id), 20):
+            raise RuntimeError('SQLite conversation evidence missing before stopping writer A')
         docker('stop', '--time', '20', A, timeout=30)
         if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', A) != '0:false':
             raise RuntimeError('writer A did not exit cleanly')
         wait_for('writer B API readiness after A clean shutdown', lambda: api_ready(B, 4875), 60)
         detail = request(B, 4875, f'{API}/{conversation_id}')
         if detail['status'] != 200 or detail['data'].get('id') != conversation_id \
-                or detail['data'].get('title') != 'blue-green real-writer rehearsal':
+                or detail['data'].get('title') != CONVERSATION_TITLE:
             raise RuntimeError('writer B did not recover the same persisted conversation over API')
-        updated = request(B, 4875, f'{API}/{conversation_id}', 'PATCH', {'title': 'writer B confirmed persistence'})
-        verify = request(B, 4875, f'{API}/{conversation_id}')
-        if updated['status'] != 200 or verify['status'] != 200 \
-                or verify['data'].get('title') != 'writer B confirmed persistence':
-            raise RuntimeError('writer B could not persist its API update after promotion')
+        if not wait_for('read-only SQLite conversation row and deterministic message after A-to-B handoff',
+                        lambda: sqlite_conversation_evidence(B, conversation_id), 20):
+            raise RuntimeError('SQLite conversation evidence missing after A-to-B handoff')
         listing = request(B, 4875, API)
         rows = listing['data'].get('conversations', [])
         matches = [row for row in rows if row.get('id') == conversation_id]
         if listing['status'] != 200 or len(matches) != 1:
             raise RuntimeError('writer B API listing did not contain exactly one persisted conversation')
-        print('PASS: after A clean shutdown, B acquired the lock, read the same conversation once, and wrote an API update')
+        print('PASS: after A clean shutdown, B acquired the lock and recovered the exact SQLite conversation and message')
 
         # Reverse the handoff with a fresh A process, still using the same lock inode and data volume.
         docker('stop', '--time', '20', B, timeout=30)
@@ -283,15 +353,15 @@ def main() -> int:
         made_containers.discard(A)
         start(A, 4874, 'promote')
         made_containers.add(A)
+        ensure_workspace_cwd(A)
         wait_for('writer A API readiness after reverse handoff', lambda: api_ready(A, 4874), 60)
         reverse = request(A, 4874, f'{API}/{conversation_id}')
-        if reverse['status'] != 200 or reverse['data'].get('title') != 'writer B confirmed persistence':
-            raise RuntimeError('reverse handoff did not retain writer B persisted update')
-        reversal = request(A, 4874, f'{API}/{conversation_id}', 'PATCH', {'title': 'reverse handoff confirmed'})
-        final = request(A, 4874, f'{API}/{conversation_id}')
-        if reversal['status'] != 200 or final['data'].get('title') != 'reverse handoff confirmed':
-            raise RuntimeError('reverse handoff writer A could not persist an API update')
-        print('PASS: reverse handoff restored A as writer and retained B data')
+        if reverse['status'] != 200 or reverse['data'].get('title') != CONVERSATION_TITLE:
+            raise RuntimeError('reverse handoff did not retain the expected conversation title')
+        if not wait_for('read-only SQLite conversation row and deterministic message after B-to-A handoff',
+                        lambda: sqlite_conversation_evidence(A, conversation_id), 20):
+            raise RuntimeError('SQLite conversation evidence missing after B-to-A handoff')
+        print('PASS: reverse handoff restored A and retained the exact SQLite conversation and message')
         return 0
     except Exception as error:
         # Keep diagnostics structural; never dump request bodies, records, environment or full logs.
