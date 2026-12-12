@@ -146,7 +146,15 @@ def main() -> int:
             run('docker', 'run', '-d', '--name', name, '--network', network,
                 '--read-only', '--cap-drop', 'ALL',
                 '--security-opt', 'no-new-privileges', '--pids-limit', '256',
-                '--memory', '2g', '--restart', 'no', '--env', f'PORT={candidate_port}',
+                '--memory', '2g', '--restart', 'no',
+                '--tmpfs', '/home/theia/.qaap:rw,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700',
+                '--tmpfs', '/home/theia/.theia:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700',
+                '--tmpfs', '/workspace:rw,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=0700',
+                '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700',
+                '--env', f'PORT={candidate_port}',
+                '--env', 'QAAP_AUTO_RESUME_TURNS=0',
+                '--env', 'QAAP_TENANT_REAPER_ENABLED=0',
+                '--env', 'QAAP_TASK_FANOUT=off',
                 candidate_image)
             started = True
             # Caddy gets access to the private candidate network; candidate gets no host access.
@@ -160,7 +168,17 @@ def main() -> int:
                                  '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
                                  probe_image, '-fsS', '--max-time', '2', health_url)
                     health = json.loads(result)
-                    if health.get('ready') is True and health.get('version') == expected_version:
+                    # The older isolated harness contract used ready/version only. Qaap's
+                    # production-shaped endpoint additionally distinguishes preparation from
+                    # serving traffic and supplies the baked `build` field. Honor that stronger
+                    # contract whenever present while keeping existing harness consumers working.
+                    identity = health.get('build', health.get('version'))
+                    preparation_valid = (
+                        health.get('prepared') is True
+                        and health.get('status') == 'candidate-prepared'
+                        and health.get('servesTraffic') is False
+                    ) if any(key in health for key in ('prepared', 'status', 'servesTraffic')) else True
+                    if health.get('ready') is True and identity == expected_version and preparation_valid:
                         break
                 except (DeployError, OSError, ValueError, urllib.error.URLError):
                     time.sleep(0.25)

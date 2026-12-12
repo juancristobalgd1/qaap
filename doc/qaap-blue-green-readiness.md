@@ -9,14 +9,20 @@ starts control-plane recovery/scheduling, and receives the Docker socket. This
 release cannot safely run a second instance against that state.
 
 An isolated reusable runner now exists at `scripts/qaap-blue-green.py`. It is
-deliberately not called by `qaap-vps-update.sh`. It prepares an image with no
-mounts, no published host ports, a read-only root, dropped capabilities, and
-an internal Docker network. That network has no gateway/egress; Caddy joins it
-to reach the candidate. A short-lived curl probe on that same network checks
-`GET /qaap/api/deploy/readiness`, whose JSON must be `{"ready":true,"version":"<expected>"}`.
-The build identity must be baked into the image response; the runner does not
-inject the expected identity. The app listens on `QAAP_BG_CONTAINER_PORT`
-(default 4874), separately from the current 4873 listener.
+deliberately not called by `qaap-vps-update.sh`. It prepares an image with only
+disposable tmpfs state, no published host ports, a read-only root, dropped
+capabilities, and an internal Docker network. That network has no
+gateway/egress; Caddy joins it to reach the candidate. A short-lived curl probe
+on that same network checks `GET /qaap/api/deploy/readiness`. The endpoint keeps
+`ready` and `version` for existing consumers, and adds `prepared`,
+`status:"candidate-prepared"`, `servesTraffic:false`, and the immutable `build`
+identity. This means the app and required stores are prepared; it does not claim
+that the candidate is approved to serve real traffic. The image-baked identity
+in `/etc/qaap-build-identity` takes precedence over runtime `QAAP_BUILD_SHA`.
+The runner validates the stronger fields when supplied, while preserving the
+older `ready/version` contract for existing isolated harness clients. The app
+listens on `QAAP_BG_CONTAINER_PORT` (default 4874), separately from the current
+4873 listener.
 
 The runner writes a durable atomic journal, reloads Caddy using `caddy reload`
 (no container restart), verifies the identity through the proxy, and restores
@@ -30,8 +36,8 @@ not wired to or safe for the production site's multi-site Caddyfile.
 
 ### Local isolated rehearsal
 
-Run the end-to-end harness (requires Docker and pulls `curlimages/curl:8.12.1`
-and `caddy:2` if absent):
+Run the end-to-end harness (requires Docker; builds the full Qaap image and
+pulls `curlimages/curl:8.12.1` and `caddy:2` if absent):
 
 ```bash
 bash scripts/qaap-blue-green-smoke-test.sh
@@ -40,16 +46,18 @@ bash scripts/qaap-blue-green-smoke-test.sh
 The harness builds old/new HTTP upstream images, runs a real Caddy container,
 and checks candidate startup failure, wrong identity before switch, failed proxy verification after switch,
 automatic rollback, an in-flight request across graceful reload, journal
-recovery after a simulated interruption, and candidate mount/socket/port
-protection. It also runs `scripts/qaap-vps-deploy-strategy.test.sh` to verify
-the production gate remains closed.
+recovery after a simulated interruption, and candidate storage/socket/port
+protection. It then builds the actual Qaap image at the current commit and
+routes it through the same runner. The app has isolated tmpfs storage, no
+published ports, no external network, auto-resume and tenant reaper disabled,
+and task fanout off. This is a local startup/readiness rehearsal only. It also
+runs `scripts/qaap-vps-deploy-strategy.test.sh` to verify the production gate remains closed.
 
-The rehearsal does not prove a Qaap backend can start without its runtime
-volumes, nor test real OAuth/API behavior, WebSocket survival, a production
+The rehearsal does not test real OAuth/API behavior, WebSocket survival, a production
 hostname/TLS path, container resource/load behavior, or a Linux/VPS copy of
 production-shaped data. Those are prerequisites before any production
-integration. In particular, a readiness endpoint that reports immutable build
-identity and required-store readiness does not yet exist in the Qaap backend.
+integration. Boot-time control and recovery contributors may inspect the empty
+disposable state, but no live state is mounted and network access is blocked.
 
 ## Coexistence assessment at `8cc93399710d`
 

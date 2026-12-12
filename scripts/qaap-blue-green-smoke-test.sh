@@ -21,7 +21,7 @@ cleanup() {
         docker network rm "$(cat "$TMP/success-network")" >/dev/null 2>&1 || true
     fi
     docker network rm "$NET" >/dev/null 2>&1 || true
-    docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" >/dev/null 2>&1 || true
+    docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -32,6 +32,8 @@ cat > "$TMP/Dockerfile" <<'EOF'
 FROM python:3.13-alpine
 ARG VERSION
 ENV VERSION=$VERSION
+ARG STATUS=legacy
+ENV STATUS=$STATUS
 COPY server.py /server.py
 CMD ["python3", "/server.py"]
 EOF
@@ -43,7 +45,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == '/hold':
             time.sleep(2)
-        payload = json.dumps({'ready': True, 'version': os.environ.get('VERSION', 'unset')}).encode()
+        data = {'ready': True, 'version': os.environ.get('VERSION', 'unset')}
+        if os.environ.get('STATUS', 'legacy') != 'legacy':
+            data.update({'prepared': os.environ.get('STATUS') == 'candidate-prepared',
+                         'status': os.environ.get('STATUS'), 'servesTraffic': False,
+                         'build': os.environ.get('VERSION', 'unset')})
+        payload = json.dumps(data).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(payload)))
@@ -54,6 +61,8 @@ ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '4873'))), Handler).s
 EOF
 docker build -q --build-arg VERSION=old -t "qaap-bg-smoke-old:$SUFFIX" "$TMP" >/dev/null
 docker build -q --build-arg VERSION=new -t "qaap-bg-smoke-new:$SUFFIX" "$TMP" >/dev/null
+docker build -q --build-arg VERSION=new --build-arg STATUS=unready \
+    -t "qaap-bg-smoke-unready:$SUFFIX" "$TMP" >/dev/null
 docker network create "$NET" >/dev/null
 docker run -d --name "$ACTIVE" --network "$NET" "qaap-bg-smoke-old:$SUFFIX" >/dev/null
 cat > "$TMP/Caddyfile" <<EOF
@@ -100,6 +109,12 @@ version="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])
 [[ "$version" == old ]] || { echo "After pre-switch failure: $route_now" >&2; docker logs "$CADDY" >&2; fail 'pre-switch failure changed route'; }
 pass 'wrong candidate identity fails before switching and leaves old upstream serving'
 
+# Matching identity is insufficient when the explicit candidate state is not ready.
+export QAAP_BG_IMAGE="qaap-bg-smoke-unready:$SUFFIX" QAAP_BG_VERSION=new
+if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'unready candidate unexpectedly passed'; fi
+[[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'unready candidate changed route'
+pass 'matching build identity with unready state fails before switching'
+
 # Post-switch failure: proxy verification URL is intentionally unreachable. The real Caddy
 # reload takes effect, proxy check fails, then the component must reload the previous route.
 export QAAP_BG_VERSION=new QAAP_BG_PROXY_URL=http://127.0.0.1:$((PORT + 1))
@@ -139,10 +154,10 @@ route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
 pass 'next invocation recovers a switching journal before another candidate attempt'
 
 inspect="$(docker inspect "$candidate")"
-python3 -c 'import json,sys; d=json.loads(sys.argv[1])[0]; assert not d["Mounts"], d["Mounts"]; assert not any("docker.sock" in str(m) for m in d["Mounts"]); assert d["HostConfig"]["ReadonlyRootfs"]; assert d["HostConfig"]["CapDrop"] == ["ALL"]; assert d["HostConfig"]["PortBindings"] in (None, {})' "$inspect"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1])[0]; assert all(m["Type"] == "tmpfs" for m in d["Mounts"]), d["Mounts"]; assert not any("docker.sock" in str(m) for m in d["Mounts"]); assert d["HostConfig"]["ReadonlyRootfs"]; assert d["HostConfig"]["CapDrop"] == ["ALL"]; assert d["HostConfig"]["PortBindings"] in (None, {})' "$inspect"
 inspect_network="$(docker network inspect "$(cat "$TMP/success-network")")"
 python3 -c 'import json,sys; assert json.loads(sys.argv[1])[0]["Internal"] is True' "$inspect_network"
-pass 'candidate has no mounts, Docker socket or published ports; root is read-only and capabilities are dropped'
+pass 'candidate has only disposable tmpfs state, no Docker socket or published ports; root is read-only and capabilities are dropped'
 pass 'candidate network is internal and has no external route'
 [[ "$(docker inspect -f '{{.Id}}' "$CADDY")" == "$CADDY_ID" ]] || fail 'Caddy container restarted instead of reloading'
 pass 'Caddy container identity is unchanged across cutover and rollback reloads'
@@ -152,6 +167,30 @@ docker rm -f "$candidate" >/dev/null
 docker network disconnect -f "$(cat "$TMP/success-network")" "$CADDY" >/dev/null 2>&1 || true
 docker network rm "$(cat "$TMP/success-network")" >/dev/null
 rm -f "$TMP/success-container" "$TMP/success-network"
+
+# Build and run the actual Qaap image through the same candidate orchestrator. It receives only
+# disposable tmpfs state and an internal network; boot recovery is disabled and it cannot reach
+# external services. The identity checked here is the image-baked source commit.
+BUILD_SHA="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
+REAL_IMAGE="qaap-bg-real-candidate:$SUFFIX"
+docker build -q --build-arg "QAAP_BUILD_SHA=$BUILD_SHA" --build-arg QAAP_IDE_PORT=4874 \
+    -t "$REAL_IMAGE" "$ROOT" >/dev/null
+export QAAP_BG_IMAGE="$REAL_IMAGE" QAAP_BG_VERSION="$BUILD_SHA"
+export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
+python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null
+real_response="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["ready"] is True and d["prepared"] is True and d["status"] == "candidate-prepared" and d["servesTraffic"] is False and d["build"] == sys.argv[2] and d["version"] == sys.argv[2], d' "$real_response" "$BUILD_SHA"
+pass 'real Qaap image starts in the isolated candidate network with disposable storage and its baked build identity'
+pass 'readiness confirms preparation and explicitly does not claim traffic-serving availability'
+
+# Tear down the real candidate after the cutover assertion. The route is restored to the old
+# mock upstream before removing the candidate, so the rehearsal remains reversible.
+real_container="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
+real_network="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["network"])' "$QAAP_BG_STATE_FILE")"
+docker rm -f "$real_container" >/dev/null
+docker network disconnect -f "$real_network" "$CADDY" >/dev/null 2>&1 || true
+docker network rm "$real_network" >/dev/null
+docker image rm "$REAL_IMAGE" >/dev/null
 
 # Verify default production updater remains gated before any Docker or Git activity.
 bash "$ROOT/scripts/qaap-vps-deploy-strategy.test.sh" >/dev/null

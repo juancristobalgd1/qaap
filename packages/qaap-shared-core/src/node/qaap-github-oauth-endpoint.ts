@@ -96,6 +96,7 @@ import { qaapProjectRemovalIdentity } from '../common/qaap-project-removal-ident
 import { QaapDevPreviewPortRegistry } from './qaap-dev-preview-port-registry';
 import { buildQaapLaunchHealthPayload, evaluateQaapProductionAuthReadiness } from './qaap-production-auth-readiness';
 import { QaapHealthCheckContribution, type QaapHealthCheckResult } from './qaap-health-check-contribution';
+import { getQaapBuildIdentity } from './qaap-build-identity';
 import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
 import { QaapBetaAccessPolicy } from './qaap-beta-access-policy';
 import { qaapMobileEntryProbeFields } from './qaap-mobile-entry-flag';
@@ -262,6 +263,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(QAAP_GITHUB_OAUTH_START_PATH, (req, res) => this.handleOAuthStart(req, res));
         app.get(QAAP_GITHUB_OAUTH_CALLBACK_PATH, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleOAuthCallback(req, res)));
         app.get(QAAP_HEALTH_API_PATH, (req, res) => this.handleHealth(req, res));
+        app.get('/qaap/api/deploy/readiness', (req, res) => this.handleDeployReadiness(req, res));
         app.get(`${QAAP_AUTH_API_PATH}/config`, (req, res) => this.handleAuthConfig(req, res));
         app.get(`${QAAP_AUTH_API_PATH}/session`, (req, res) => this.handleAuthSession(req, res));
         // Desktop only (QAAP_DESKTOP=1); every other runtime answers 404 from these handlers.
@@ -819,17 +821,17 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (req.query?.probe === 'ready') {
             const state = this.lifecycle?.state ?? 'serving';
             if (state === 'serving') {
-                res.status(200).json({ ok: true, state, build: process.env.QAAP_BUILD_SHA });
+                res.status(200).json({ ok: true, state, build: getQaapBuildIdentity() });
             } else {
                 res.setHeader('Retry-After', '2');
-                res.status(503).json({ ok: false, state, build: process.env.QAAP_BUILD_SHA });
+                res.status(503).json({ ok: false, state, build: getQaapBuildIdentity() });
             }
             return;
         }
         const readiness = evaluateQaapProductionAuthReadiness();
         const payload = buildQaapLaunchHealthPayload(readiness, {
             skipAuth: this.auth.isSkipAuthEnabled(),
-            build: process.env.QAAP_BUILD_SHA,
+            build: getQaapBuildIdentity(),
             signedIn: this.auth.authenticate(req).kind !== 'unauthorized',
         });
         // The orchestrator wakes tenant backends with the liveness probe: a storage problem must
@@ -853,8 +855,34 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         res.status(healthy ? 200 : 503).json({ ...payload, ok: healthy, checks });
     }
 
+    /** Candidate preparation only; it deliberately never claims that this process serves traffic. */
+    protected handleDeployReadiness(_req: Request, res: Response): void {
+        const checks: Record<string, QaapHealthCheckResult> = {};
+        for (const contribution of this.healthChecks?.getContributions() ?? []) {
+            try {
+                checks[contribution.id] = contribution.check();
+            } catch (error) {
+                console.warn(`[qaap-oauth] Health check "${contribution.id}" threw:`, error instanceof Error ? error.message : String(error));
+                checks[contribution.id] = { healthy: false };
+            }
+        }
+        const state = this.lifecycle?.state ?? 'serving';
+        const storesReady = Object.values(checks).every(check => check.healthy);
+        const prepared = state === 'serving' && storesReady;
+        const build = getQaapBuildIdentity();
+        const payload = {
+            ready: prepared,
+            prepared,
+            status: prepared ? 'candidate-prepared' : state === 'serving' ? 'unready' : state,
+            servesTraffic: false,
+            ...(build ? { build, version: build } : {}),
+            checks: Object.fromEntries(Object.entries(checks).map(([id, check]) => [id, { healthy: check.healthy }])),
+        };
+        res.status(prepared && build ? 200 : 503).json(payload);
+    }
+
     protected handleAuthConfig(req: Request, res: Response): void {
-        const build = process.env.QAAP_BUILD_SHA?.trim();
+        const build = getQaapBuildIdentity();
         const readiness = evaluateQaapProductionAuthReadiness();
         const betaAccess = new QaapBetaAccessPolicy();
         // Anonymous callers (the public login gate) get the gate's flags only; operator detail

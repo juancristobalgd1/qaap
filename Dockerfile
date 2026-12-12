@@ -467,6 +467,8 @@ ARG QAAP_IDE_PORT=4873
 # /qaap/api/auth/config and the Work Hub footer so "which build is serving?" is answerable
 # at a glance; the deploy pipeline asserts it matches the pushed commit post-deploy.
 ARG QAAP_BUILD_SHA=dev
+LABEL org.opencontainers.image.revision=${QAAP_BUILD_SHA}
+RUN printf '%s\n' "${QAAP_BUILD_SHA}" > /etc/qaap-build-identity && chmod 0444 /etc/qaap-build-identity
 ENV NODE_ENV=production \
     HOME=/home/theia \
     USER=theia \
