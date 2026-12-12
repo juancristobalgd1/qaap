@@ -36,6 +36,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
 
     protected fenceOperation: string | undefined;
     protected admissionToken: string | undefined;
+    protected drainBaseline: { finishedTasks: number } | undefined;
 
     configure(app: Application): void {
         if (process.env.QAAP_BG_ENABLE_DRAIN_STATUS !== '1') {
@@ -77,6 +78,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             this.fenceOperation = body.operationId;
             this.taskRunner.setAdmissionClosedForDeploy(true);
             this.taskRunner.setDrainingForDeploy(true);
+            this.drainBaseline ??= { finishedTasks: this.drainEvidence().finishedTasks };
         } else {
             if (this.fenceOperation !== body.operationId) {
                 res.status(409).json({ error: 'rollback operation does not own the admission fence' });
@@ -87,6 +89,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             }
             this.taskRunner.setAdmissionClosedForDeploy(false);
             this.conversationStore.resumePendingMessagesAfterDeployRollback();
+            this.drainBaseline = undefined;
         }
         res.setHeader('Cache-Control', 'no-store');
         res.json({ ready: true, build, generation, operationId: this.fenceOperation,
@@ -100,6 +103,8 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
         }
         const activity = this.activity.snapshot(req.socket);
         const activeTurns = activity.observedActiveTurns;
+        const evidence = this.drainEvidence();
+        const baseline = this.drainBaseline;
         const build = getQaapBuildIdentity();
         res.setHeader('Cache-Control', 'no-store');
         res.json({
@@ -115,8 +120,41 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             activeTurns,
             turnScope: activity.turnScope,
             turnCoverage: activity.turnSourceCoverage,
+            drainEvidence: {
+                finishedTasksSinceFence: baseline ? Math.max(0, evidence.finishedTasks - baseline.finishedTasks) : undefined,
+                pendingConversationSaves: evidence.pendingConversationSaves,
+                persistFailed: evidence.persistFailed,
+                complete: evidence.complete,
+            },
             retirementAuthorized: false,
         });
+    }
+
+    protected drainEvidence(): { finishedTasks: number; pendingConversationSaves: number | undefined; persistFailed: boolean | undefined; complete: boolean } {
+        const tasks = (this.taskRunner as QaapAgentTaskRunner & { tasks?: Map<string, { state?: string }> }).tasks;
+        const finishedTasks = tasks ? [...tasks.values()].filter(task => task.state !== 'running' && task.state !== 'queued').length : 0;
+        const store = this.conversationStore as QaapAgentConversationStore & {
+            persistTimer?: ReturnType<typeof setTimeout>;
+            persistInFlightCount?: number;
+            conversations?: { pendingWrites(): { upserts: readonly unknown[]; deletes: readonly unknown[] } };
+            conversationWriteFailed?: boolean;
+        };
+        let pendingConversationSaves: number | undefined;
+        try {
+            const writes = store.conversations?.pendingWrites();
+            if (writes) {
+                pendingConversationSaves = writes.upserts.length + writes.deletes.length
+                    + (store.persistTimer !== undefined ? 1 : 0) + (store.persistInFlightCount ?? 0);
+            }
+        } catch {
+            pendingConversationSaves = undefined;
+        }
+        return {
+            finishedTasks,
+            pendingConversationSaves,
+            persistFailed: typeof store.conversationWriteFailed === 'boolean' ? store.conversationWriteFailed : undefined,
+            complete: tasks !== undefined && pendingConversationSaves !== undefined && typeof store.conversationWriteFailed === 'boolean',
+        };
     }
 
     protected isLoopback(req: Request): boolean {
