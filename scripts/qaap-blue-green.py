@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import signal
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -61,7 +62,15 @@ def run(*args: str, capture: bool = True, timeout: float = 60.0) -> str:
         raise DeployError(f'command timed out after {timeout:g}s: {args[0]}') from error
     if result.returncode:
         message = (result.stderr or '').strip()
-        raise DeployError(f"command failed ({result.returncode}): {' '.join(args)}: {message}")
+        safe_args = []
+        for arg in args:
+            if arg.startswith('QAAP_BG_ADMISSION_TOKEN='):
+                token = arg.split('=', 1)[1]
+                message = message.replace(token, '<redacted>')
+                safe_args.append('QAAP_BG_ADMISSION_TOKEN=<redacted>')
+            else:
+                safe_args.append(arg)
+        raise DeployError(f"command failed ({result.returncode}): {' '.join(safe_args)}: {message}")
     return (result.stdout or '').strip()
 
 
@@ -463,6 +472,7 @@ def main() -> int:
 
         name = f"qaap-bg-{uuid.uuid4().hex[:12]}"
         network = f"qaap-bg-{uuid.uuid4().hex[:12]}"
+        admission_token = secrets.token_urlsafe(32)
         run('docker', 'network', 'create', '--internal', '--label',
             'com.qaap.blue-green.network=true', network)
         started = False
@@ -488,6 +498,7 @@ def main() -> int:
                 '--env', 'QAAP_BG_ENABLE_DRAIN_STATUS=1',
                 '--env', 'QAAP_BG_ENABLE_ADMISSION_FENCE=1',
                 '--env', f'QAAP_BG_GENERATION={name}',
+                '--env', f'QAAP_BG_ADMISSION_TOKEN={admission_token}',
                 '--env', 'QAAP_AUTO_RESUME_TURNS=0',
                 '--env', 'QAAP_TENANT_REAPER_ENABLED=0',
                 '--env', 'QAAP_TASK_FANOUT=off',

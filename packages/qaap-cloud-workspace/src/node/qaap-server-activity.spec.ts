@@ -55,17 +55,27 @@ describe('QaapServerActivity', () => {
     });
 
     it('reports Qaap runner turn counts through running, completion, and failure without claiming complete coverage', () => {
-        const activity = new QaapServerActivity() as unknown as { snapshot: QaapServerActivity['snapshot']; taskRunner: { tasks: Map<string, { state: string }> } };
+        const activity = new QaapServerActivity() as unknown as {
+            snapshot: QaapServerActivity['snapshot'];
+            taskRunner: { tasks: Map<string, { state: string }> };
+            conversationStore: { countPendingUserMessagesForDeploy: () => number };
+        };
         const tasks = new Map<string, { state: string }>();
         activity.taskRunner = { tasks };
-        expect(activity.snapshot()).to.include({ turnScope: 'local', turnSourceCoverage: 'observed', observedActiveTurns: 0, safeToRetire: false });
+        activity.conversationStore = { countPendingUserMessagesForDeploy: () => 1 };
+        expect(activity.snapshot()).to.include({ turnScope: 'local', turnSourceCoverage: 'observed', observedActiveTurns: 1, safeToRetire: false });
 
         tasks.set('running', { state: 'running' });
-        expect(activity.snapshot().observedActiveTurns).to.equal(1);
+        expect(activity.snapshot().observedActiveTurns).to.equal(2);
+        tasks.set('accepted-before-fence', { state: 'queued' });
+        expect(activity.snapshot().observedActiveTurns).to.equal(3);
         tasks.set('finished', { state: 'completed' });
         tasks.set('failed', { state: 'failed' });
-        expect(activity.snapshot().observedActiveTurns).to.equal(1);
+        expect(activity.snapshot().observedActiveTurns).to.equal(3);
         tasks.delete('running');
+        expect(activity.snapshot().observedActiveTurns).to.equal(2);
+        tasks.delete('accepted-before-fence');
+        activity.conversationStore = { countPendingUserMessagesForDeploy: () => 0 };
         expect(activity.snapshot()).to.include({ observedActiveTurns: 0, turnCoverage: 'unknown', safeToRetire: false });
     });
 

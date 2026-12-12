@@ -198,6 +198,24 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly conversations = new QaapTrackedConversationMap();
+
+    /** Accepted follow-up messages remain real work while a deploy fence pauses their delivery. */
+    public countPendingUserMessagesForDeploy(): number {
+        let count = 0;
+        for (const conversation of this.conversations.values()) {
+            count += conversation.pendingUserMessages?.length ?? 0;
+        }
+        return count;
+    }
+
+    /** Resume previously accepted conversation messages after the owning deploy fence rolls back. */
+    public resumePendingMessagesAfterDeployRollback(): void {
+        for (const conversation of this.conversations.values()) {
+            if (conversation.pendingUserMessages?.length && !conversation.pendingUserMessagesPaused) {
+                this.drainPendingMessages(conversation.id);
+            }
+        }
+    }
     /** Highest worktree ordinal handed out per (owner, source repo) — see qaap-worktree-ordinal-allocator. */
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly worktreeOrdinalHighWater = new Map<string, number>();

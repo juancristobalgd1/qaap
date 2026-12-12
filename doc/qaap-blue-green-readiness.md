@@ -40,16 +40,28 @@ by default and answers 404 off loopback.
 Runner-created candidates also opt into `POST /qaap/internal/deploy/admission-fence`.
 It requires loopback, the candidate's baked build identity, its per-container
 `QAAP_BG_GENERATION`, and a caller-supplied operation UUID. The fence calls the
-existing `QaapAgentTaskRunner.setDrainingForDeploy(true)` synchronously before the
-caller may sample activity; repeating the same operation is idempotent, a competing
-operation is rejected, and the same operation can roll back with `fenced:false`.
-This is deliberately partial coverage: the existing runner queues and persists
-submissions while draining, so it blocks new turn execution but does not reject the
-submission itself. The control does not prevent new HTTP or Socket.IO sessions,
-does not fence tenant daemon/backend operations or scheduler/provider work, and its
-generation exists only on runner-created isolated candidates. The status route states
-`fenceScope: agent-task-runner-only`; it does not set `retirementAuthorized`. No
-production endpoint is enabled by default, and the production strategy remains blocked.
+runner's admission switch synchronously before the caller may sample activity.
+Mutation also requires a random 256-bit per-candidate token sent in
+`x-qaap-admission-token`; the endpoint consumes it from startup configuration and
+removes it from `process.env` before serving requests, and comparison is constant-time. New
+standalone task creates and conversation creates/messages (including calls on HTTP,
+RPC or already-open task WebSocket sessions) fail before touching task indexes,
+conversation messages or persistence. The client receives a recoverable rejection
+that says the request was not accepted; no write is automatically replayed. A
+previously accepted request with the same idempotency key returns its existing
+record. Repeating the same fence operation is idempotent, a competing operation is
+rejected, and the owning operation can roll back with `fenced:false`.
+
+Accepted queued tasks and conversation follow-up messages remain durable and visible
+as active work during the fence; they are not discarded or copied. Their queued count
+is included in `activeTurns`, so drain evidence cannot call the old instance idle
+while any remain. Rollback reopens admission and the normal queue drain resumes each
+persisted task by its existing task ID. The fence does not stop new TCP/WebSocket handshakes or cover
+tenant daemon/backend operations and scheduler/provider work. It is limited to the
+runner and conversations on runner-created isolated candidates. The endpoint rejects
+non-loopback peers and forwarded requests, states `fenceScope:
+agent-task-runner-and-conversations`, and never sets `retirementAuthorized`. No production
+endpoint is enabled by default, and the production strategy remains blocked.
 Retirement stays disabled until complete admission exclusion, all-daemon tenant
 coverage and generation ownership are proven.
 

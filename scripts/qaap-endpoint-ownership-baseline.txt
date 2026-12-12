@@ -101,10 +101,3 @@ packages/qaap-cloud-workspace/src/node/user-mcp/qaap-user-mcp-agent-endpoint.ts 
 # Authenticated in authorize() by the Tool Gate agent-MCP token (QaapToolGateTokenService.authorize,
 # scope `mcp`, bound to one task and its owner); in a tenant backend the token's owner must be the
 # tenant login. Every call then goes through QaapUserMcpAgentService (task owner, approval, limits).
-
-# Isolated blue-green drain evidence is enabled only on runner-created candidates with
-# QAAP_BG_ENABLE_DRAIN_STATUS=1. It is not registered otherwise, and the handler returns 404
-# unless the TCP peer is 127.0.0.1 or ::1; Caddy and other containers cannot read it. The response
-# contains aggregate counts and build identity only, with no user/session/task data, and always
-# reports retirementAuthorized=false until complete admission-blocking coverage exists.
-packages/qaap-cloud-workspace/src/node/qaap-blue-green-drain-status-endpoint.ts :: GET '/qaap/internal/deploy/drain-status'

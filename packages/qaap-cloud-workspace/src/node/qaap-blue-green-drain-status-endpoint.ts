@@ -10,7 +10,9 @@ import { QaapServerActivity } from './qaap-server-activity';
 import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
 import { getQaapBuildIdentity } from '@theia/qaap-shared-core/lib/node/qaap-build-identity';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { json } from 'body-parser';
+import * as crypto from 'node:crypto';
 
 interface QaapTrackedFrontendConnections {
     getTrackedConnectionCount(): number;
@@ -23,6 +25,9 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
     @inject(QaapAgentTaskRunner)
     protected readonly taskRunner: QaapAgentTaskRunner;
 
+    @inject(QaapAgentConversationStore)
+    protected readonly conversationStore: QaapAgentConversationStore;
+
     @inject(QaapServerActivity)
     protected readonly activity: QaapServerActivity;
 
@@ -30,6 +35,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
     protected readonly connections: WebsocketFrontendConnectionService;
 
     protected fenceOperation: string | undefined;
+    protected admissionToken: string | undefined;
 
     configure(app: Application): void {
         if (process.env.QAAP_BG_ENABLE_DRAIN_STATUS !== '1') {
@@ -39,13 +45,18 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
         // This mutation exists only in runner-created isolated candidates. It is local-only,
         // generation-bound and intentionally does not authorize retirement.
         if (process.env.QAAP_BG_ENABLE_ADMISSION_FENCE === '1') {
-            app.use(json());
-            app.post('/qaap/internal/deploy/admission-fence', (req, res) => this.handleFence(req, res));
+            this.admissionToken = process.env.QAAP_BG_ADMISSION_TOKEN?.trim() || undefined;
+            delete process.env.QAAP_BG_ADMISSION_TOKEN;
+            app.post('/qaap/internal/deploy/admission-fence', json(), (req, res) => this.handleFence(req, res));
         }
     }
 
     protected handleFence(req: Request, res: Response): void {
         if (!this.isLoopback(req)) {
+            res.status(404).end();
+            return;
+        }
+        if (!this.hasAdmissionToken(req)) {
             res.status(404).end();
             return;
         }
@@ -64,6 +75,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
                 return;
             }
             this.fenceOperation = body.operationId;
+            this.taskRunner.setAdmissionClosedForDeploy(true);
             this.taskRunner.setDrainingForDeploy(true);
         } else {
             if (this.fenceOperation !== body.operationId) {
@@ -73,9 +85,12 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             if (this.taskRunner.isDrainingForDeploy()) {
                 this.taskRunner.setDrainingForDeploy(false);
             }
+            this.taskRunner.setAdmissionClosedForDeploy(false);
+            this.conversationStore.resumePendingMessagesAfterDeployRollback();
         }
         res.setHeader('Cache-Control', 'no-store');
-        res.json({ ready: true, build, generation, operationId: this.fenceOperation, fenced: this.taskRunner.isDrainingForDeploy(), scope: 'agent-task-runner-only' });
+        res.json({ ready: true, build, generation, operationId: this.fenceOperation,
+            fenced: this.taskRunner.isAdmissionClosedForDeploy(), scope: 'agent-task-runner-and-conversations' });
     }
 
     protected handle(req: Request, res: Response): void {
@@ -91,9 +106,9 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             ready: true,
             ...(build ? { build } : {}),
             generation: process.env.QAAP_BG_GENERATION,
-            admissionFence: this.taskRunner.isDrainingForDeploy(),
+            admissionFence: this.taskRunner.isAdmissionClosedForDeploy(),
             fenceOperation: this.fenceOperation,
-            fenceScope: 'agent-task-runner-only',
+            fenceScope: 'agent-task-runner-and-conversations',
             activeConnections: activity.activeConnections,
             activeRequests: activity.activeRequests,
             frontendConnections: (this.connections as WebsocketFrontendConnectionService & QaapTrackedFrontendConnections).getTrackedConnectionCount(),
@@ -105,7 +120,23 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
     }
 
     protected isLoopback(req: Request): boolean {
+        if (req.headers && (Object.keys(req.headers).some(header => header.startsWith('x-forwarded-'))
+            || req.headers.forwarded || req.headers['x-real-ip'])) {
+            return false;
+        }
         const address = req.socket.remoteAddress?.replace(/^::ffff:/, '');
         return address === '127.0.0.1' || address === '::1';
+    }
+
+    protected hasAdmissionToken(req: Request): boolean {
+        const expected = this.admissionToken;
+        const presented = req.headers?.['x-qaap-admission-token'];
+        if (!expected || typeof presented !== 'string') {
+            return false;
+        }
+        const expectedBytes = Buffer.from(expected, 'utf8');
+        const presentedBytes = Buffer.from(presented.trim(), 'utf8');
+        return expectedBytes.length === presentedBytes.length
+            && crypto.timingSafeEqual(expectedBytes, presentedBytes);
     }
 }

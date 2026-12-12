@@ -12,6 +12,7 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
     const previousBuild = process.env.QAAP_BUILD_SHA;
     const previousFence = process.env.QAAP_BG_ENABLE_ADMISSION_FENCE;
     const previousGeneration = process.env.QAAP_BG_GENERATION;
+    const previousAdmissionToken = process.env.QAAP_BG_ADMISSION_TOKEN;
     afterEach(() => {
         if (previous === undefined) {
             delete process.env.QAAP_BG_ENABLE_DRAIN_STATUS;
@@ -33,6 +34,11 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         } else {
             process.env.QAAP_BG_GENERATION = previousGeneration;
         }
+        if (previousAdmissionToken === undefined) {
+            delete process.env.QAAP_BG_ADMISSION_TOKEN;
+        } else {
+            process.env.QAAP_BG_ADMISSION_TOKEN = previousAdmissionToken;
+        }
     });
 
     it('does not register the internal route unless explicitly enabled', () => {
@@ -47,7 +53,9 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         process.env.QAAP_BUILD_SHA = 'abcdef123';
         const endpoint = new QaapBlueGreenDrainStatusEndpoint();
         Object.assign(endpoint, {
-            taskRunner: { isDrainingForDeploy: () => false, setDrainingForDeploy: () => undefined },
+            taskRunner: { isDrainingForDeploy: () => false, setDrainingForDeploy: () => undefined,
+                isAdmissionClosedForDeploy: () => false, setAdmissionClosedForDeploy: () => undefined },
+            conversationStore: { resumePendingMessagesAfterDeployRollback: () => undefined },
             connections: { getTrackedConnectionCount: () => 3 },
             activity: { snapshot: () => ({
                 observedActiveTurns: 1, turnScope: 'local', turnSourceCoverage: 'observed',
@@ -78,15 +86,17 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         expect(local.body).to.deep.equal({ ready: true, build: 'abcdef123', activeConnections: 2,
             activeRequests: 1, frontendConnections: 3, activeTurns: 1, turnScope: 'local',
             turnCoverage: 'observed', retirementAuthorized: false, generation: undefined,
-            admissionFence: false, fenceOperation: undefined, fenceScope: 'agent-task-runner-only' });
+            admissionFence: false, fenceOperation: undefined, fenceScope: 'agent-task-runner-and-conversations' });
     });
 
     it('fences the isolated runner before a later sample, verifies generation and operation, and rolls back idempotently', () => {
         process.env.QAAP_BG_ENABLE_DRAIN_STATUS = '1';
         process.env.QAAP_BG_ENABLE_ADMISSION_FENCE = '1';
         process.env.QAAP_BG_GENERATION = 'candidate-123';
+        process.env.QAAP_BG_ADMISSION_TOKEN = 'rehearsal-secret-token';
         process.env.QAAP_BUILD_SHA = 'abcdef123';
         let draining = false;
+        let admissionClosed = false;
         let calls = 0;
         const endpoint = new QaapBlueGreenDrainStatusEndpoint();
         Object.assign(endpoint, {
@@ -95,7 +105,9 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
                     draining = value;
                     calls++;
                 }
-            } },
+            }, isAdmissionClosedForDeploy: () => admissionClosed,
+            setAdmissionClosedForDeploy: (value: boolean) => { admissionClosed = value; } },
+            conversationStore: { resumePendingMessagesAfterDeployRollback: () => undefined },
             connections: { getTrackedConnectionCount: () => 0 },
             activity: { snapshot: () => ({ observedActiveTurns: 0, turnScope: 'local', turnSourceCoverage: 'observed', activeConnections: 0, activeRequests: 0 }) },
         });
@@ -103,18 +115,21 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         endpoint.configure({
             use: () => undefined,
             get: (route: string, handler: (req: Request, res: Response) => void) => handlers.set(route, handler),
-            post: (route: string, handler: (req: Request, res: Response) => void) => handlers.set(route, handler),
+            post: (route: string, ...args: unknown[]) => handlers.set(route, args[args.length - 1] as (req: Request, res: Response) => void),
         } as unknown as Application);
-        const send = (body: object): { status: number; body?: any } => {
+        expect(process.env.QAAP_BG_ADMISSION_TOKEN).to.equal(undefined);
+        const send = (body: object, token = 'rehearsal-secret-token'): { status: number; body?: any } => {
             const result: { status: number; body?: any } = { status: 200 };
             const res = { status: (status: number) => { result.status = status; return res; }, end: () => res,
                 setHeader: () => undefined, json: (value: unknown) => { result.body = value; return res; } };
             handlers.get('/qaap/internal/deploy/admission-fence')!({
-                socket: { remoteAddress: '127.0.0.1' }, body,
+                socket: { remoteAddress: '127.0.0.1' }, headers: token ? { 'x-qaap-admission-token': token } : {}, body,
             } as unknown as Request, res as unknown as Response);
             return result;
         };
         const operationId = '12345678-1234-1234-1234-123456789abc';
+        expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId, fenced: true }, '').status).to.equal(404);
+        expect(admissionClosed).to.equal(false);
         expect(send({ build: 'wrong', generation: 'candidate-123', operationId, fenced: true }).status).to.equal(409);
         expect(draining).to.equal(false);
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId, fenced: true }).body.fenced).to.equal(true);
@@ -124,9 +139,41 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         expect(calls).to.equal(1);
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId: '87654321-4321-4321-4321-cba987654321', fenced: true }).status).to.equal(409);
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId, fenced: false }).body.fenced).to.equal(false);
+        expect(admissionClosed).to.equal(false);
         expect(calls).to.equal(2);
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId, fenced: false }).status).to.equal(200);
         expect(calls).to.equal(2);
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId, fenced: true }).body.fenced).to.equal(true);
+    });
+
+    it('refuses fence requests arriving through a proxy even if the proxy peer is loopback', () => {
+        process.env.QAAP_BG_ENABLE_DRAIN_STATUS = '1';
+        process.env.QAAP_BG_ENABLE_ADMISSION_FENCE = '1';
+        process.env.QAAP_BG_GENERATION = 'candidate-123';
+        process.env.QAAP_BG_ADMISSION_TOKEN = 'rehearsal-secret-token';
+        process.env.QAAP_BUILD_SHA = 'abcdef123';
+        const endpoint = new QaapBlueGreenDrainStatusEndpoint();
+        let draining = false;
+        Object.assign(endpoint, {
+            taskRunner: { isDrainingForDeploy: () => draining, setDrainingForDeploy: (value: boolean) => { draining = value; },
+                isAdmissionClosedForDeploy: () => draining, setAdmissionClosedForDeploy: (value: boolean) => { draining = value; } },
+            conversationStore: { resumePendingMessagesAfterDeployRollback: () => undefined },
+            connections: { getTrackedConnectionCount: () => 0 },
+            activity: { snapshot: () => ({ observedActiveTurns: 0, turnScope: 'local', turnSourceCoverage: 'observed', activeConnections: 0, activeRequests: 0 }) },
+        });
+        const handlers = new Map<string, (req: Request, res: Response) => void>();
+        endpoint.configure({ use: () => undefined, get: (route: string, handler: (req: Request, res: Response) => void) => handlers.set(route, handler),
+            post: (route: string, ...args: unknown[]) => handlers.set(route, args[args.length - 1] as (req: Request, res: Response) => void),
+        } as unknown as Application);
+        const result: { status: number } = { status: 200 };
+        const res = { status: (status: number) => { result.status = status; return res; }, end: () => res, json: () => res, setHeader: () => undefined };
+        handlers.get('/qaap/internal/deploy/admission-fence')!({
+            socket: { remoteAddress: '127.0.0.1' }, headers: {
+                'x-forwarded-for': '198.51.100.10', 'x-qaap-admission-token': 'rehearsal-secret-token',
+            },
+            body: { build: 'abcdef123', generation: 'candidate-123', operationId: '12345678-1234-1234-1234-123456789abc', fenced: true },
+        } as unknown as Request, res as unknown as Response);
+        expect(result.status).to.equal(404);
+        expect(draining).to.equal(false);
     });
 });

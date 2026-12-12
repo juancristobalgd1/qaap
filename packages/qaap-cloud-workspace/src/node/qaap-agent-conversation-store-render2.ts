@@ -4,6 +4,7 @@ import { neutralizeQaapAgentMentions } from '../common/qaap-agent-delegation-pro
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
+import { QaapAgentAdmissionClosedError } from './qaap-agent-admission-closed-error';
 
 import { randomUUID } from 'crypto';
 
@@ -254,6 +255,9 @@ export function settleStatusForRunExtracted(ctx: QaapAgentConversationStoreConte
 }
 
 export function createExtracted(ctx: QaapAgentConversationStoreContext, request: QaapCreateAgentConversationRequest, ownerLogin?: string): QaapAgentConversation {
+    if (ctx.taskRunner.isAdmissionClosedForDeploy()) {
+        throw new QaapAgentAdmissionClosedError();
+    }
     if (ctx.conversationStorageFailure !== undefined) {
         throw new Error(`Conversation storage is unavailable: ${ctx.conversationStorageFailure}`);
     }
@@ -422,6 +426,9 @@ export function enqueuePendingMessageExtracted(
  * pending one and resets the window.
  */
 export function drainPendingMessagesExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string): void {
+    if (ctx.taskRunner.isAdmissionClosedForDeploy()) {
+        return;
+    }
     const conv = ctx.conversations.get(conversationId) as QaapAgentConversation | undefined;
     if (!conv?.pendingUserMessages?.length || conv.pendingUserMessagesPaused) {
         return;
@@ -453,6 +460,9 @@ export function drainPendingMessagesExtracted(ctx: QaapAgentConversationStoreCon
 
 /** Immediate drain — bypasses the coalesce window. Used after the timer fires. */
 function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, conversationId: string): void {
+    if (ctx.taskRunner.isAdmissionClosedForDeploy()) {
+        return;
+    }
     const conv = ctx.conversations.get(conversationId) as QaapAgentConversation | undefined;
     if (!conv?.pendingUserMessages?.length || conv.pendingUserMessagesPaused) {
         return;
@@ -599,6 +609,9 @@ export function cancelQueuedMessageExtracted(ctx: QaapAgentConversationStoreCont
  * {@link QAAP_COALESCE_WINDOW_MS} would miss that round.
  */
 export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string): void {
+    if (ctx.taskRunner.isAdmissionClosedForDeploy()) {
+        return;
+    }
     const conv = ctx.conversations.get(conversationId) as QaapAgentConversation | undefined;
     if (!conv?.pendingUserMessages?.length || conv.pendingUserMessagesPaused) {
         return;
@@ -661,6 +674,9 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
  * "Send now" on a queued message row in the transcript.
  */
 export function dispatchQueuedMessageExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string, queuedMessageId: string, deliveryMode: QaapMessageDeliveryMode): QaapAgentConversation | undefined {
+    if (ctx.taskRunner.isAdmissionClosedForDeploy()) {
+        throw new QaapAgentAdmissionClosedError();
+    }
     const conv = ctx.conversations.get(conversationId) as QaapAgentConversation | undefined;
     if (!conv?.pendingUserMessages?.length) {
         return conv;
@@ -732,6 +748,9 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         if (alreadyAccepted) {
             return conv;
         }
+    }
+    if (ctx.taskRunner.isAdmissionClosedForDeploy()) {
+        throw new QaapAgentAdmissionClosedError();
     }
     if (internal?.queueOnly && conv.status !== 'streaming' && (isLastTurnCancelled(conv) || conv.pendingUserMessagesPaused)) {
         // A late mirror of a follow-up queued on the client, arriving after Stop: keep it queued and

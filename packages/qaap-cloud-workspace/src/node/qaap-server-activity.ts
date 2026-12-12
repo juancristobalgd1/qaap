@@ -9,6 +9,7 @@ import type { Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { inject, optional } from '@theia/core/shared/inversify';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 
 export type QaapServerActivityScope = 'local' | 'tenant';
@@ -31,6 +32,9 @@ export class QaapServerActivity implements BackendApplicationContribution {
 
     @inject(QaapAgentTaskRunner) @optional()
     protected readonly taskRunner: QaapAgentTaskRunner | undefined;
+
+    @inject(QaapAgentConversationStore) @optional()
+    protected readonly conversationStore: QaapAgentConversationStore | undefined;
 
     protected readonly sockets = new Set<Socket>();
     protected activeRequests = 0;
@@ -63,6 +67,7 @@ export class QaapServerActivity implements BackendApplicationContribution {
         const excludedConnection = excludedSocket && this.sockets.has(excludedSocket) ? 1 : 0;
         const observedActiveTurns = this.taskRunner
             ? [...this.taskRunner.tasks.values()].filter(task => task.state === 'running' || task.state === 'queued').length
+                + (this.conversationStore?.countPendingUserMessagesForDeploy() ?? 0)
             : undefined;
         return {
             connectionCoverage: observed ? 'observed' : 'unknown',

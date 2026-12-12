@@ -22,14 +22,19 @@ instance only after complete turn coverage and explicit retirement authorization
 There is currently no admission-blocking mechanism to provide that authorization, so zero
 counters alone cannot retire a candidate.
 
-The isolated rehearsal now has an explicitly partial runner fence at
+The isolated rehearsal has a runner admission fence at
 `POST /qaap/internal/deploy/admission-fence`. Build, per-container generation, and
-operation UUID are checked before changing the existing task-runner drain state.
-It stops new task execution while preserving active tasks, but submissions are
-persisted in the old runner's queue, and HTTP/Socket.IO handshakes and tenant
-daemon work remain outside its coverage. Consequently this fence is not complete
-admission exclusion and never changes `retirementAuthorized`; production Blue-Green
-remains blocked.
+operation UUID are checked before the process-local admission switch changes. New
+runner tasks, conversations, and user messages are refused synchronously before
+mutation or persistence, including calls over already-open connections. Retries
+with an already accepted idempotency key return the existing record. Existing
+queued tasks remain durable and count as active, so they block drain evidence. The
+owning rollback operation reopens admission and lets the normal queue resume once.
+The route is disabled by default, requires a random candidate token as well as a
+loopback peer, and rejects forwarded headers.
+Its active-work sample includes accepted runner tasks and pending conversation
+messages. It does not cover tenant daemon/backend operations or scheduler/provider work and
+never changes `retirementAuthorized`; production Blue-Green remains blocked.
 
 ## Isolated Blue-Green tenant evidence
 

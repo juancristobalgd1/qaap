@@ -39,7 +39,18 @@ class CandidateEnvironmentTest(unittest.TestCase):
         script = SCRIPT.read_text()
         self.assertIn("--env', 'QAAP_BG_ENABLE_ADMISSION_FENCE=1'", script)
         self.assertIn("f'QAAP_BG_GENERATION={name}'", script)
+        self.assertIn("secrets.token_urlsafe(32)", script)
+        self.assertIn("f'QAAP_BG_ADMISSION_TOKEN={admission_token}'", script)
         self.assertFalse(qaap_blue_green.RETIREMENT_ADMISSION_FENCING_AVAILABLE)
+
+    def test_candidate_admission_token_is_redacted_from_command_failures(self) -> None:
+        secret = 'temporary-rehearsal-secret'
+        failed = mock.Mock(returncode=1, stderr=f'bad value {secret}')
+        with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=failed):
+            with self.assertRaises(qaap_blue_green.DeployError) as error:
+                qaap_blue_green.run('docker', 'run', '--env', f'QAAP_BG_ADMISSION_TOKEN={secret}')
+        self.assertNotIn(secret, str(error.exception))
+        self.assertIn('QAAP_BG_ADMISSION_TOKEN=<redacted>', str(error.exception))
 
     def test_drain_evidence_requires_complete_integer_counts(self) -> None:
         self.assertTrue(qaap_blue_green.empty_drain_evidence({

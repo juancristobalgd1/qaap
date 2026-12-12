@@ -27,6 +27,7 @@ import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent
 import { QAAP_AGENT_CONNECTION_REFRESH_BUDGET_MS, QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentQueueFullError } from './qaap-agent-queue-policy';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
+import { QaapAgentAdmissionClosedError } from './qaap-agent-admission-closed-error';
 import { QaapAgentCliUpdateService } from './qaap-agent-cli-update-service';
 import { isQaapProductionRuntime } from './qaap-agent-spawn-identity';
 import type { QaapAgentCliUpdateResult } from '@theia/qaap-agents-ui/lib/common/qaap-agent-cli-update';
@@ -1181,8 +1182,12 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             this.modelFallback?.track(task, request, ownerLogin);
             res.status(201).json(task);
         } catch (error) {
-            const status = error instanceof QaapAgentStorageUnavailableError ? 503 : error instanceof QaapAgentQueueFullError ? 429 : 400;
-            res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+            const admissionClosed = error instanceof QaapAgentAdmissionClosedError;
+            const status = admissionClosed || error instanceof QaapAgentStorageUnavailableError ? 503 : error instanceof QaapAgentQueueFullError ? 429 : 400;
+            res.status(status).json({
+                error: error instanceof Error ? error.message : String(error),
+                ...(admissionClosed ? { code: error.code, retryable: true, accepted: false } : {}),
+            });
         }
     }
 
