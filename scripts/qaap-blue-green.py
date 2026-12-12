@@ -108,7 +108,7 @@ const create=(clientRequestId,agent='qaiq')=>({cwd,agent,clientRequestId});
 const turnPath=id=>conversationPath+'/'+encodeURIComponent(id)+'/messages';
 const getConversation=id=>request('127.0.0.1',p.port,conversationPath+'/'+encodeURIComponent(id));
 const waitFor=async(predicate,label)=>{stage='wait:'+label;const deadline=Date.now()+15000;while(Date.now()<deadline){if(await predicate())return;await new Promise(resolve=>setTimeout(resolve,50));}throw new Error('timed out');};
-const waitForSuccessfulTurn=async(conversationId,expectedReply,label)=>{let last={};await waitFor(async()=>{const activityResult=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');const turnResult=await getConversation(conversationId);const activity=activityResult.status===200?decode(activityResult):{};const conversation=turnResult.status===200?decode(turnResult):{};const messages=Array.isArray(conversation.messages)?conversation.messages:[];const user=messages.find(message=>message.role==='user');const agentMessage=messages.find(message=>message.role==='agent');last={activityHttp:activityResult.status,activeTurns:Number.isInteger(activity.activeTurns)?activity.activeTurns:'invalid',conversationHttp:turnResult.status,conversationStatus:['idle','streaming','failed'].includes(conversation.status)?conversation.status:'unknown',messageCount:messages.length,userTaskState:['completed','completed_with_warnings','failed','cancelled','interrupted','blocked'].includes(user?.turnVerdict?.taskState)?user.turnVerdict.taskState:'missing',agentReplyMatches:typeof agentMessage?.content==='string'&&agentMessage.content.trim()===expectedReply};observedResult=JSON.stringify(last);return last.activityHttp===200&&last.activeTurns===0&&last.conversationHttp===200&&last.conversationStatus==='idle'&&last.messageCount===2&&last.userTaskState==='completed'&&last.agentReplyMatches;},label);};
+const waitForSuccessfulTurn=async(conversationId,expectedTurns,label)=>{let last={};await waitFor(async()=>{const activityResult=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');const turnResult=await getConversation(conversationId);const activity=activityResult.status===200?decode(activityResult):{};const conversation=turnResult.status===200?decode(turnResult):{};const messages=Array.isArray(conversation.messages)?conversation.messages:[];let sequenceMatches=messages.length<=expectedTurns.length*2;let taskStates=[];for(let i=0;i<messages.length&&sequenceMatches;i++){const message=messages[i],turnIndex=Math.floor(i/2);if(i%2===0){const expected=expectedTurns[turnIndex];sequenceMatches=message.role==='user'&&expected!==undefined&&(message.clientMessageId===expected.clientMessageId||(!message.clientMessageId&&message.id===expected.userMessageId));taskStates[turnIndex]=message.turnVerdict?.taskState||'pending';}else{const expected=expectedTurns[turnIndex];sequenceMatches=message.role==='agent'&&expected!==undefined&&typeof message.content==='string'&&message.content.trim()===expected.reply&&taskStates[turnIndex]==='completed';}}const completeSequence=sequenceMatches&&messages.length===expectedTurns.length*2&&taskStates.length===expectedTurns.length&&taskStates.every(state=>state==='completed');last={activityHttp:activityResult.status,activeTurns:Number.isInteger(activity.activeTurns)?activity.activeTurns:'invalid',conversationHttp:turnResult.status,conversationStatus:['idle','streaming','failed'].includes(conversation.status)?conversation.status:'unknown',messageCount:messages.length,expectedTurns:expectedTurns.length,userTaskStates:taskStates,sequenceMatches,completeSequence};observedResult=JSON.stringify(last);return last.activityHttp===200&&last.activeTurns===0&&last.conversationHttp===200&&last.conversationStatus==='idle'&&last.completeSequence;},label);};
 const key='qaap-bg-'+p.generation.replace(/[^A-Za-z0-9]/g,'');
 const startFile='/tmp/'+key+'-started',releaseFile='/tmp/'+key+'-release',runFile='/tmp/'+key+'-runs';
 const fs=require('fs');
@@ -119,10 +119,12 @@ assertCode(beforeConv.status==='idle'&&Array.isArray(beforeConv.messages)&&befor
  'pre-fence-conversation-dto');
 assertCode(typeof beforeConv.id==='string'&&beforeConv.id.length>0,'pre-fence-conversation-id');
 const firstCommand=`printf 'first\\n' >> ${runFile}; touch ${startFile}; while [ ! -f ${releaseFile} ]; do sleep 0.05; done; printf 'deterministic local rehearsal reply\\n'`;
+const firstMessageId='blue-green-active-turn-'+p.generation;
 const firstTurn=await request('127.0.0.1',p.port,turnPath(beforeConv.id),{
- content:firstCommand,agent:'shell',clientMessageId:'blue-green-active-turn-'+p.generation,
+ content:firstCommand,agent:'shell',clientMessageId:firstMessageId,
 });
 assertCode(firstTurn.status===202,'active-turn-accepted');
+const firstAcceptedUser=decode(firstTurn).messages?.find(message=>message.role==='user'&&message.clientMessageId===firstMessageId);
 await waitFor(async()=>fs.existsSync(startFile),'deterministic provider double to start');
 const close=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
 assertCode(close.status===200&&decode(close).fenced===true,'fence-owner-close');
@@ -186,7 +188,7 @@ assertCode(rowsById.get(beforeConv.id).status==='streaming'
 const finalStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
 assertCode(finalStatus.status===200&&decode(finalStatus).admissionFence===false,'fence-open-after-rollback');
 fs.writeFileSync(releaseFile,'release');
-await waitForSuccessfulTurn(beforeConv.id,'deterministic local rehearsal reply','active app turn completion and persistence');
+await waitForSuccessfulTurn(beforeConv.id,[{clientMessageId:firstMessageId,userMessageId:firstAcceptedUser?.id,reply:'deterministic local rehearsal reply'}],'active app turn completion and persistence');
 const completedTurn=await getConversation(beforeConv.id);
 const completedMessages=decode(completedTurn).messages||[];
 assertCode(completedTurn.status===200,'completed-turn-detail-http');
@@ -199,9 +201,10 @@ const retryCommand=`printf 'retry\\n' >> ${runFile}; printf 'deterministic retry
 const retryBody={content:retryCommand,agent:'shell',clientMessageId:rejectedMessageId};
 const retryMessage=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
 assertCode(retryMessage.status===202,'rejected-message-retryable-after-rollback');
+const retryAcceptedUser=decode(retryMessage).messages?.find(message=>message.role==='user'&&message.clientMessageId===rejectedMessageId);
 const duplicateRetry=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
 assertCode(duplicateRetry.status===202,'retried-message-idempotent');
-await waitForSuccessfulTurn(beforeConv.id,'deterministic retry reply','retried turn completion and persistence');
+await waitForSuccessfulTurn(beforeConv.id,[{clientMessageId:firstMessageId,userMessageId:firstAcceptedUser?.id,reply:'deterministic local rehearsal reply'},{clientMessageId:rejectedMessageId,userMessageId:retryAcceptedUser?.id,reply:'deterministic retry reply'}],'retried turn completion and persistence');
 const readProviderRuns=(file,marker)=>{
  const contents=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
  if(!contents)return 0;

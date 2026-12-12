@@ -94,11 +94,11 @@ process.stdout.write(JSON.stringify({{active:1,retry:1,duplicate:2,zero:0,malfor
         self.assertIn("rowsById.get(afterConv.id).status==='idle'", script)
         self.assertIn("activeConversation.messages.length===1", script)
         self.assertIn("last.activeTurns===0&&last.conversationHttp===200", script)
-        self.assertIn("last.userTaskState==='completed'", script)
-        self.assertIn("last.agentReplyMatches", script)
+        self.assertIn("message.clientMessageId===expected.clientMessageId", script)
+        self.assertIn("taskStates.every(state=>state==='completed')", script)
         self.assertEqual(script.count('waitForSuccessfulTurn(beforeConv.id,'), 2)
 
-    def test_settlement_wait_reproduces_counter_before_persistence_and_rejects_failure(self) -> None:
+    def test_settlement_wait_validates_real_two_turn_sequence_and_rejects_invalid_snapshots(self) -> None:
         with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
             returncode=0, stdout=json.dumps({
                 'ok': True, 'conversations': 2, 'persistent': True, 'turns': 1,
@@ -112,28 +112,45 @@ process.stdout.write(JSON.stringify({{active:1,retry:1,duplicate:2,zero:0,malfor
         end = script.index('\nconst key=', start)
         helper = script[start:end]
         harness = f'''let stage='test';let observedResult;let observedStatus='200';
-const p={{port:4873}};const snapshots=[];let index=0;
+const p={{port:4873}};const snapshots=[];let index=0;let activeTurns=0;
 const request=async()=>({{status:200,body:JSON.stringify({{activeTurns:0}})}});
 const decode=result=>JSON.parse(result.body);
-const getConversation=async()=>({{status:200,body:JSON.stringify(snapshots[index++]||{{}})}});
-const waitFor=async(predicate)=>{{for(let i=0;i<5;i++){{if(await predicate())return;}}throw Error('timed out');}};
+const getConversation=async()=>({{status:200,body:JSON.stringify(snapshots[Math.min(index++,snapshots.length-1)]||{{}})}});
+const waitFor=async(predicate)=>{{for(let i=0;i<8;i++){{if(await predicate())return;}}throw Error('timed out');}};
 {helper}
 (async()=>{{
- snapshots.push({{status:'streaming',messages:[{{role:'user',turnVerdict:{{taskState:'completed'}}}}]}});
- snapshots.push({{status:'idle',messages:[{{role:'user',turnVerdict:{{taskState:'completed'}}}},{{role:'agent',content:'reply'}}]}});
- await waitForSuccessfulTurn('conversation','reply','skew');
- if(index!==2)throw Error('did not wait through counter/persistence skew');
+ const first={{clientMessageId:'first-id',reply:'first reply'}};
+ const second={{clientMessageId:'second-id',reply:'second reply'}};
+ const user=(clientMessageId,taskState)=>({{id:'server-'+clientMessageId,clientMessageId,role:'user',...(taskState?{{turnVerdict:{{taskState}}}}:{{}})}});
+ const agent=content=>({{id:'agent-'+content,role:'agent',content}});
+ snapshots.push({{status:'streaming',messages:[user('first-id')]}});
+ snapshots.push({{status:'idle',messages:[user('first-id','completed'),agent('first reply')]}});
+ await waitForSuccessfulTurn('conversation',[first],'first turn');
+ if(index!==2)throw Error('did not wait through first-turn persistence skew');
  index=0;snapshots.length=0;
- snapshots.push({{status:'idle',messages:[{{role:'user',turnVerdict:{{taskState:'cancelled'}}}},{{role:'agent',content:'reply'}}]}});
- try{{await waitForSuccessfulTurn('conversation','reply','cancelled');throw Error('cancelled turn accepted');}}
- catch(error){{if(error.message==='cancelled turn accepted')throw error;}}
- process.stdout.write(JSON.stringify({{skewPolls:2,cancelledRejected:true}}));
+ snapshots.push({{status:'idle',messages:[{{id:'server-first',role:'user',turnVerdict:{{taskState:'completed'}}}},agent('first reply')]}});
+ await waitForSuccessfulTurn('conversation',[{{userMessageId:'server-first',reply:'first reply'}}],'server id fallback');
+ index=0;snapshots.length=0;
+ snapshots.push({{status:'streaming',messages:[user('first-id','completed'),agent('first reply'),user('second-id')]}});
+ snapshots.push({{status:'idle',messages:[user('first-id','completed'),agent('first reply'),user('second-id','completed'),agent('second reply')]}});
+ await waitForSuccessfulTurn('conversation',[first,second],'retry turn');
+ if(index!==2)throw Error('did not wait for the full retry sequence');
+ const reject=async(messages,label)=>{{index=0;snapshots.length=0;snapshots.push({{status:'idle',messages}});try{{await waitForSuccessfulTurn('conversation',[first,second],label);throw Error(label+' accepted');}}catch(error){{if(error.message===label+' accepted')throw error;}}}};
+ await reject([user('first-id','completed'),agent('first reply'),user('second-id','completed'),user('second-id','completed'),agent('second reply')],'duplicate user');
+ await reject([user('first-id','completed'),agent('first reply'),user('second-id','completed'),agent('wrong reply')],'wrong response');
+ await reject([user('first-id','completed'),agent('first reply'),user('second-id','failed'),agent('second reply')],'failed task');
+ process.stdout.write(JSON.stringify({{firstTurnPolls:2,retryTurnPolls:2,duplicateRejected:true,wrongResponseRejected:true,failedTaskRejected:true}}));
 }})().catch(error=>{{process.stderr.write(error.stack);process.exitCode=1;}});
 '''
-        result = subprocess.run([shutil.which('node') or 'node', '-e', harness], check=False,
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node.js is required to execute the real settlement helper')
+        result = subprocess.run([node, '-e', harness], check=False,
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {'skewPolls': 2, 'cancelledRejected': True})
+        self.assertEqual(json.loads(result.stdout), {
+            'firstTurnPolls': 2, 'retryTurnPolls': 2, 'duplicateRejected': True,
+            'wrongResponseRejected': True, 'failedTaskRejected': True,
+        })
 
     def test_admission_rehearsal_failure_diagnostic_is_classified_and_sanitized(self) -> None:
         with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
