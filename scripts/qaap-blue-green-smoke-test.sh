@@ -117,7 +117,7 @@ pass 'matching build identity with unready state fails before switching'
 
 # Post-switch failure: proxy verification URL is intentionally unreachable. The real Caddy
 # reload takes effect, proxy check fails, then the component must reload the previous route.
-export QAAP_BG_VERSION=new QAAP_BG_PROXY_URL=http://127.0.0.1:$((PORT + 1))
+export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_VERSION=new QAAP_BG_PROXY_URL=http://127.0.0.1:$((PORT + 1))
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'proxy verification failure unexpectedly passed'; fi
 export QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT"
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'post-switch failure did not restore old upstream'
