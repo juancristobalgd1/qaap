@@ -6,8 +6,11 @@
 import { expect } from 'chai';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { QaapBlueGreenDrainStatusEndpoint } from './qaap-blue-green-drain-status-endpoint';
+import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 
 describe('QaapBlueGreenDrainStatusEndpoint', () => {
+    const emptyPersistenceState = () => ({ rowsReady: true, storageUnavailable: false, writeFailed: false,
+        debouncePending: false, queuedWrites: 0, unsavedRows: 0, streamingConversations: 0, pending: false });
     const previous = process.env.QAAP_BG_ENABLE_DRAIN_STATUS;
     const previousBuild = process.env.QAAP_BUILD_SHA;
     const previousFence = process.env.QAAP_BG_ENABLE_ADMISSION_FENCE;
@@ -56,8 +59,7 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
             taskRunner: { tasks: new Map([['finished-task', { state: 'completed' }]]), isDrainingForDeploy: () => false, setDrainingForDeploy: () => undefined,
                 isAdmissionClosedForDeploy: () => false, setAdmissionClosedForDeploy: () => undefined },
             conversationStore: { resumePendingMessagesAfterDeployRollback: () => undefined,
-                conversations: { pendingWrites: () => ({ upserts: [], deletes: [] }) }, conversationWriteFailed: false,
-                persistTimer: undefined, persistInFlightCount: 0 },
+                getDeployDrainPersistenceState: emptyPersistenceState },
             connections: { getTrackedConnectionCount: () => 3 },
             activity: { snapshot: () => ({
                 observedActiveTurns: 1, turnScope: 'local', turnSourceCoverage: 'observed',
@@ -89,19 +91,20 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
             activeRequests: 1, frontendConnections: 3, activeTurns: 1, turnScope: 'local',
             turnCoverage: 'observed', retirementAuthorized: false, generation: undefined,
             admissionFence: false, fenceOperation: undefined, fenceScope: 'agent-task-runner-and-conversations',
-            drainEvidence: { finishedTasksSinceFence: undefined, pendingConversationSaves: 0, persistFailed: false, complete: true } });
+            drainEvidence: { trackedFinishedTasks: 1, pendingConversationSave: false, persistence: emptyPersistenceState(),
+                persistenceAtFence: undefined, streamingConversationsBeforeFlush: 0,
+                persistenceCoverage: 'typed-store-state-including-debounce-queue-sweeps-and-unsaved-rows',
+                taskCountCoverage: 'snapshot-only; task records may be deleted', complete: false } });
     });
 
     it('reports completion, deferred and failed persistence evidence without authorizing retirement', () => {
         process.env.QAAP_BG_ENABLE_DRAIN_STATUS = '1';
         const endpoint = new QaapBlueGreenDrainStatusEndpoint();
         const tasks = new Map<string, { state: string }>([['running', { state: 'running' }]]);
-        let pending = 0;
-        let failed = false;
+        let state = emptyPersistenceState();
         Object.assign(endpoint, {
             taskRunner: { tasks, isDrainingForDeploy: () => false, isAdmissionClosedForDeploy: () => false },
-            conversationStore: { conversations: { pendingWrites: () => ({ upserts: Array.from({ length: pending }, () => ({})), deletes: [] }) },
-                persistTimer: undefined, persistInFlightCount: 0, conversationWriteFailed: failed },
+            conversationStore: { getDeployDrainPersistenceState: () => state },
             activity: { snapshot: () => ({ observedActiveTurns: 1, turnScope: 'local', turnSourceCoverage: 'observed', activeConnections: 0, activeRequests: 0 }) },
             connections: { getTrackedConnectionCount: () => 0 },
         });
@@ -113,15 +116,73 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
                 { setHeader: () => undefined, json: (body: unknown) => { result.body = body; } } as unknown as Response);
             return result.body;
         };
-        expect(sample().drainEvidence).to.deep.equal({ finishedTasksSinceFence: undefined, pendingConversationSaves: 0, persistFailed: false, complete: true });
+        expect(sample().drainEvidence.pendingConversationSave).to.equal(false);
         tasks.set('running', { state: 'completed' });
-        pending = 2;
-        expect(sample().drainEvidence).to.deep.equal({ finishedTasksSinceFence: undefined, pendingConversationSaves: 2, persistFailed: false, complete: true });
-        failed = true;
-        (endpoint as unknown as { conversationStore: { conversationWriteFailed: boolean } }).conversationStore.conversationWriteFailed = failed;
+        state = { ...state, streamingConversations: 1, queuedWrites: 1, pending: true };
+        expect(sample().drainEvidence.pendingConversationSave).to.equal(true);
+        expect(sample().drainEvidence.streamingConversationsBeforeFlush).to.equal(1);
+        state = { ...state, queuedWrites: 0, debouncePending: true, pending: true };
+        expect(sample().drainEvidence.persistence.debouncePending).to.equal(true);
+        state = { ...state, debouncePending: false, queuedWrites: 0, pending: false };
+        expect(sample().drainEvidence.pendingConversationSave).to.equal(false);
+        state = { ...state, writeFailed: true, pending: true };
         const final = sample();
-        expect(final.drainEvidence.persistFailed).to.equal(true);
+        expect(final.drainEvidence.persistence.writeFailed).to.equal(true);
         expect(final.retirementAuthorized).to.equal(false);
+        state = emptyPersistenceState();
+        expect(sample().drainEvidence.pendingConversationSave).to.equal(false);
+        expect(sample().drainEvidence.persistence.writeFailed).to.equal(false);
+    });
+
+    it('fails closed when the store cannot provide persistence coverage', () => {
+        process.env.QAAP_BG_ENABLE_DRAIN_STATUS = '1';
+        const endpoint = new QaapBlueGreenDrainStatusEndpoint();
+        Object.assign(endpoint, {
+            taskRunner: { isAdmissionClosedForDeploy: () => false },
+            conversationStore: {},
+            connections: { getTrackedConnectionCount: () => 0 },
+            activity: { snapshot: () => ({ observedActiveTurns: 0, turnScope: 'local', turnSourceCoverage: 'observed', activeConnections: 0, activeRequests: 0 }) },
+        });
+        let handler: ((req: Request, res: Response) => void) | undefined;
+        endpoint.configure({ get: (_path: string, callback: (req: Request, res: Response) => void) => { handler = callback; } } as unknown as Application);
+        const result: { body?: any } = {};
+        handler!({ socket: { remoteAddress: '127.0.0.1' } } as unknown as Request,
+            { setHeader: () => undefined, json: (body: unknown) => { result.body = body; } } as unknown as Response);
+        expect(result.body.drainEvidence.persistenceCoverage).to.equal('unavailable');
+        expect(result.body.drainEvidence.pendingConversationSave).to.equal(true);
+        expect(result.body.retirementAuthorized).to.equal(false);
+    });
+
+    it('tracks a delayed queued write until settlement and exposes recovered state', async () => {
+        const store = Object.create(QaapAgentConversationStore.prototype) as QaapAgentConversationStore;
+        Object.assign(store, {
+            persistChainPendingCount: 0,
+            conversations: { pendingWrites: () => ({ upserts: [], deletes: [] }), values: () => [] },
+            persistTimer: undefined,
+            conversationRowsReady: true,
+            conversationStorageFailure: undefined,
+            conversationWriteFailed: false,
+        });
+        let resolveWrite!: () => void;
+        store.persistChain = new Promise<void>(resolve => { resolveWrite = resolve; });
+        const waiting = store.getDeployDrainPersistenceState();
+        expect(waiting.queuedWrites).to.equal(1);
+        expect(waiting.pending).to.equal(true);
+        resolveWrite();
+        await store.persistChain;
+        await Promise.resolve();
+        expect(store.getDeployDrainPersistenceState().pending).to.equal(false);
+
+        store.persistChain = Promise.reject(new Error('disk full')).catch(() => undefined);
+        store.conversationWriteFailed = true;
+        await store.persistChain;
+        await Promise.resolve();
+        const failed = store.getDeployDrainPersistenceState();
+        expect(failed.queuedWrites).to.equal(0);
+        expect(failed.writeFailed).to.equal(true);
+        expect(failed.pending).to.equal(true);
+        store.conversationWriteFailed = false;
+        expect(store.getDeployDrainPersistenceState().pending).to.equal(false);
     });
 
     it('fences the isolated runner before a later sample, verifies generation and operation, and rolls back idempotently', () => {
@@ -134,9 +195,7 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         let admissionClosed = false;
         let calls = 0;
         const tasks = new Map<string, { state: string }>([['turn', { state: 'running' }]]);
-        let pendingRows = 0;
-        let persistInFlightCount = 0;
-        let writeFailed = false;
+        let persistence = { ...emptyPersistenceState(), streamingConversations: 1, pending: true };
         const endpoint = new QaapBlueGreenDrainStatusEndpoint();
         Object.assign(endpoint, {
             taskRunner: { tasks, isDrainingForDeploy: () => draining, setDrainingForDeploy: (value: boolean) => {
@@ -147,9 +206,7 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
             }, isAdmissionClosedForDeploy: () => admissionClosed,
             setAdmissionClosedForDeploy: (value: boolean) => { admissionClosed = value; } },
             conversationStore: { resumePendingMessagesAfterDeployRollback: () => undefined,
-                conversations: { pendingWrites: () => ({ upserts: Array.from({ length: pendingRows }, () => ({})), deletes: [] }) },
-                persistTimer: undefined, get persistInFlightCount() { return persistInFlightCount; },
-                get conversationWriteFailed() { return writeFailed; } },
+                getDeployDrainPersistenceState: () => persistence },
             connections: { getTrackedConnectionCount: () => 0 },
             activity: { snapshot: () => ({ observedActiveTurns: 0, turnScope: 'local', turnSourceCoverage: 'observed', activeConnections: 0, activeRequests: 0 }) },
         });
@@ -178,20 +235,20 @@ describe('QaapBlueGreenDrainStatusEndpoint', () => {
         // This is the first point at which the caller may take its activity sample.
         expect(draining).to.equal(true);
         tasks.set('turn', { state: 'completed' });
-        pendingRows = 1;
-        persistInFlightCount = 1;
+        persistence = { ...persistence, streamingConversations: 0, queuedWrites: 1, unsavedRows: 1, pending: true };
         const statusResult: { body?: any } = {};
         handlers.get('/qaap/internal/deploy/drain-status')!({ socket: { remoteAddress: '127.0.0.1' } } as unknown as Request,
             { setHeader: () => undefined, json: (body: unknown) => { statusResult.body = body; } } as unknown as Response);
-        expect(statusResult.body.drainEvidence).to.deep.equal({ finishedTasksSinceFence: 1, pendingConversationSaves: 2, persistFailed: false, complete: true });
-        writeFailed = true;
+        expect(statusResult.body.drainEvidence.pendingConversationSave).to.equal(true);
+        expect(statusResult.body.drainEvidence.streamingConversationsBeforeFlush).to.equal(0);
+        expect(statusResult.body.drainEvidence.persistenceAtFence.streamingConversations).to.equal(1);
+        persistence = { ...persistence, queuedWrites: 0, unsavedRows: 0, writeFailed: true };
         const failedResult: { body?: any } = {};
         handlers.get('/qaap/internal/deploy/drain-status')!({ socket: { remoteAddress: '127.0.0.1' } } as unknown as Request,
             { setHeader: () => undefined, json: (body: unknown) => { failedResult.body = body; } } as unknown as Response);
-        expect(failedResult.body.drainEvidence.persistFailed).to.equal(true);
+        expect(failedResult.body.drainEvidence.persistence.writeFailed).to.equal(true);
         expect(failedResult.body.retirementAuthorized).to.equal(false);
-        pendingRows = 0;
-        persistInFlightCount = 0;
+        persistence = { ...emptyPersistenceState() };
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId, fenced: true }).status).to.equal(200);
         expect(calls).to.equal(1);
         expect(send({ build: 'abcdef123', generation: 'candidate-123', operationId: '87654321-4321-4321-4321-cba987654321', fenced: true }).status).to.equal(409);

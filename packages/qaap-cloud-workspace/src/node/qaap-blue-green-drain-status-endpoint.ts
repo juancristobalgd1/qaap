@@ -10,7 +10,7 @@ import { QaapServerActivity } from './qaap-server-activity';
 import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
 import { getQaapBuildIdentity } from '@theia/qaap-shared-core/lib/node/qaap-build-identity';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
-import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapAgentConversationStore, type QaapConversationDrainPersistenceState } from './qaap-agent-conversation-store';
 import { json } from 'body-parser';
 import * as crypto from 'node:crypto';
 
@@ -36,7 +36,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
 
     protected fenceOperation: string | undefined;
     protected admissionToken: string | undefined;
-    protected drainBaseline: { finishedTasks: number } | undefined;
+    protected drainBaseline: QaapConversationDrainPersistenceState | undefined;
 
     configure(app: Application): void {
         if (process.env.QAAP_BG_ENABLE_DRAIN_STATUS !== '1') {
@@ -78,7 +78,7 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             this.fenceOperation = body.operationId;
             this.taskRunner.setAdmissionClosedForDeploy(true);
             this.taskRunner.setDrainingForDeploy(true);
-            this.drainBaseline ??= { finishedTasks: this.drainEvidence().finishedTasks };
+            this.drainBaseline ??= this.drainPersistenceState();
         } else {
             if (this.fenceOperation !== body.operationId) {
                 res.status(409).json({ error: 'rollback operation does not own the admission fence' });
@@ -103,7 +103,9 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
         }
         const activity = this.activity.snapshot(req.socket);
         const activeTurns = activity.observedActiveTurns;
-        const evidence = this.drainEvidence();
+        const persistence = this.drainPersistenceState();
+        const tasks = (this.taskRunner as QaapAgentTaskRunner & { tasks?: Map<string, { state?: string }> }).tasks;
+        const trackedFinishedTasks = tasks ? [...tasks.values()].filter(task => task.state !== 'running' && task.state !== 'queued').length : undefined;
         const baseline = this.drainBaseline;
         const build = getQaapBuildIdentity();
         res.setHeader('Cache-Control', 'no-store');
@@ -121,40 +123,28 @@ export class QaapBlueGreenDrainStatusEndpoint implements BackendApplicationContr
             turnScope: activity.turnScope,
             turnCoverage: activity.turnSourceCoverage,
             drainEvidence: {
-                finishedTasksSinceFence: baseline ? Math.max(0, evidence.finishedTasks - baseline.finishedTasks) : undefined,
-                pendingConversationSaves: evidence.pendingConversationSaves,
-                persistFailed: evidence.persistFailed,
-                complete: evidence.complete,
+                trackedFinishedTasks,
+                pendingConversationSave: persistence?.pending ?? true,
+                persistence,
+                persistenceAtFence: baseline,
+                streamingConversationsBeforeFlush: persistence?.streamingConversations,
+                persistenceCoverage: persistence ? 'typed-store-state-including-debounce-queue-sweeps-and-unsaved-rows' : 'unavailable',
+                taskCountCoverage: 'snapshot-only; task records may be deleted',
+                complete: false,
             },
             retirementAuthorized: false,
         });
     }
 
-    protected drainEvidence(): { finishedTasks: number; pendingConversationSaves: number | undefined; persistFailed: boolean | undefined; complete: boolean } {
-        const tasks = (this.taskRunner as QaapAgentTaskRunner & { tasks?: Map<string, { state?: string }> }).tasks;
-        const finishedTasks = tasks ? [...tasks.values()].filter(task => task.state !== 'running' && task.state !== 'queued').length : 0;
-        const store = this.conversationStore as QaapAgentConversationStore & {
-            persistTimer?: ReturnType<typeof setTimeout>;
-            persistInFlightCount?: number;
-            conversations?: { pendingWrites(): { upserts: readonly unknown[]; deletes: readonly unknown[] } };
-            conversationWriteFailed?: boolean;
-        };
-        let pendingConversationSaves: number | undefined;
+    protected drainPersistenceState(): QaapConversationDrainPersistenceState | undefined {
         try {
-            const writes = store.conversations?.pendingWrites();
-            if (writes) {
-                pendingConversationSaves = writes.upserts.length + writes.deletes.length
-                    + (store.persistTimer !== undefined ? 1 : 0) + (store.persistInFlightCount ?? 0);
-            }
+            const store = this.conversationStore as QaapAgentConversationStore & {
+                getDeployDrainPersistenceState?: () => QaapConversationDrainPersistenceState;
+            };
+            return store.getDeployDrainPersistenceState?.();
         } catch {
-            pendingConversationSaves = undefined;
+            return undefined;
         }
-        return {
-            finishedTasks,
-            pendingConversationSaves,
-            persistFailed: typeof store.conversationWriteFailed === 'boolean' ? store.conversationWriteFailed : undefined,
-            complete: tasks !== undefined && pendingConversationSaves !== undefined && typeof store.conversationWriteFailed === 'boolean',
-        };
     }
 
     protected isLoopback(req: Request): boolean {
