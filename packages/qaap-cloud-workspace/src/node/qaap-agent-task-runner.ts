@@ -8,6 +8,7 @@ import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-ho
 import { isQaapPluginsEnabled } from '@theia/qaap-plugins/lib/node/qaap-plugin-storage';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { Emitter, Event } from '@theia/core/lib/common/event';
+import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import {
     inject,
@@ -372,6 +373,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     public readonly stoppingTaskIds = new Set<string>();
     /** @internal See {@link QaapAgentTaskRunnerContext.taskPauseCauses}. */
     public readonly taskPauseCauses = new Map<string, QaapAgentTaskPauseCause>();
+    @inject(QaapBackgroundWorkGate) @optional()
+    protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
     protected drainingForDeploy = false;
     /** Tasks spawned with stdin piped for manual approval mode. */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -696,6 +700,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return;
         }
         this.drainingForDeploy = draining;
+        // The other background loops (routines, jobs, PR watch, drainers, delegation) follow the same flag.
+        this.workGate?.setDeployDraining(draining);
         console.info(`[qaap-agent] deploy drain ${draining ? 'started' : 'ended'} (${this.countRunningTasks()} running)`);
         if (!draining) {
             this.drainQueuedTasks();

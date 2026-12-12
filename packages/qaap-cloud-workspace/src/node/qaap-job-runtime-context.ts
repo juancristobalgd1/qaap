@@ -25,6 +25,7 @@ import type {
 } from '../common/qaap-job';
 import type { QaapJobFunctionRegistry } from './qaap-job-function-registry';
 import type { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import type { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 
 /** A validated {@link QaapCreateJobRequest}, as stored next to its job. */
 export interface NormalizedJobRequest {
@@ -73,6 +74,8 @@ export interface QaapJobRuntimeContext {
 
     // ─── Injected services ──────────────────────────────────────────────────
     readonly tenantSpawn: QaapTenantSpawnService;
+    /** Optional gate: while closed (deploy drain / stopping) no queued job is started. */
+    readonly workGate: QaapBackgroundWorkGate | undefined;
     readonly functionRegistry: QaapJobFunctionRegistry;
 
     // ─── State ──────────────────────────────────────────────────────────────
