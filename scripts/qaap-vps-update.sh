@@ -13,6 +13,7 @@ BRANCH="${QAAP_VPS_BRANCH:-master}"
 NO_CACHE=0
 IMAGE_REF="${QAAP_THEIA_IMAGE:-}"
 REVISION=""
+IMAGE_OPTION_SET=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -28,6 +29,7 @@ while [[ $# -gt 0 ]]; do
         --image)
             [[ $# -ge 2 ]] || { echo "--image requires a value" >&2; exit 1; }
             IMAGE_REF="$2"
+            IMAGE_OPTION_SET=1
             shift 2
             ;;
         --revision)
@@ -192,8 +194,7 @@ source "$REPO_DIR/scripts/qaap-vps-tenant-image.sh"
 # ("Tenant backend unavailable ... No such image"). Best effort: a first deploy has no running
 # container, and the post-switch preload still runs either way.
 preload_tenant_image_before_switch() {
-    local running
-    running="$(docker compose ps -q --status running theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    local running="${ACTIVE_ID:-}"
     if [[ -z "$running" ]]; then
         echo '[qaap-vps-update] no running Theia container; tenant image will be seeded after the switch'
         return 0
@@ -219,6 +220,68 @@ wait_tenant_image_prefetch() {
 # Post-deploy image cleanup (prune_old_qaap_images); sourced so it can be tested with a fake docker.
 # shellcheck source=scripts/qaap-vps-image-prune.sh
 source "$REPO_DIR/scripts/qaap-vps-image-prune.sh"
+source "$REPO_DIR/scripts/qaap-vps-prewarm.sh"
+source "$REPO_DIR/scripts/qaap-theia-service.sh"
+
+# Resolve service and container together. A caller must never independently query the
+# active color and then accidentally use an ID from another Compose result.
+select_active_theia() {
+    local active
+    active="$(qaap_theia_single_running)" || return $?
+    ACTIVE_SERVICE="${active%% *}"
+    ACTIVE_ID="${active#* }"
+    [[ "$ACTIVE_SERVICE" == theia || "$ACTIVE_SERVICE" == theia-green ]] &&
+        [[ "$ACTIVE_ID" =~ ^[0-9a-f]{64}$ ]]
+}
+
+# This switch dispatcher is also exercised by the Docker-free updater contract tests.
+dispatch_theia_switch() {
+    case "${QAAP_PREWARM_PLAN:-serial}" in
+        bootstrap)
+            [[ "$ACTIVE_SERVICE" == theia ]] || { echo '[qaap-vps-update] bootstrap is only valid on blue' >&2; return 1; }
+            export QAAP_WRITER_LOCK_FILE="${QAAP_PREWARM_LOCK:-/home/theia/.qaap/deploy/writer.lock}"
+            wait_tenant_image_prefetch
+            preload_tenant_image_before_switch
+            drain_agent_turns
+            start_switch_samplers || true
+            docker compose up -d --no-build || return $?
+            select_active_theia || { echo '[qaap-vps-update] cannot identify exactly one active Theia color after bootstrap' >&2; return 1; }
+            end_drain_after_switch
+            ;;
+        unchanged)
+            wait_tenant_image_prefetch
+            echo '[qaap-vps-update] prewarm image is unchanged; keeping the active container'
+            ;;
+        switch)
+            wait_tenant_image_prefetch
+            preload_tenant_image_before_switch
+            start_switch_samplers || true
+            qaap_prewarm_run "$ACTIVE_ID" "$IMAGE_REF" "$BEFORE" "$(switch_public_host)" || return $?
+            ACTIVE_ID="$QAAP_PREWARM_NEW_ID"
+            ACTIVE_SERVICE="$QAAP_PREWARM_IDLE_SERVICE"
+            DRAIN_ACTIVE=0
+            ;;
+        serial)
+            wait_tenant_image_prefetch
+            preload_tenant_image_before_switch
+            drain_agent_turns
+            start_switch_samplers || true
+            if [[ -n "$IMAGE_REF" ]]; then
+                docker compose up -d --no-build || return $?
+            else
+                docker compose up -d || return $?
+            fi
+            select_active_theia || { echo '[qaap-vps-update] cannot identify exactly one active Theia color after serial update' >&2; return 1; }
+            end_drain_after_switch
+            ;;
+        *) echo "[qaap-vps-update] invalid prewarm plan: ${QAAP_PREWARM_PLAN:-}" >&2; return 1 ;;
+    esac
+}
+
+# The contract test sources only the real selectors/dispatcher, never the deployment body.
+if [[ "${QAAP_VPS_UPDATE_TEST_SOURCE_ONLY:-}" == 1 && "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return 0 2>/dev/null || exit 0
+fi
 
 preserve_legacy_bind_mounts() {
     local container_id="$1"
@@ -250,8 +313,12 @@ preserve_legacy_bind_mounts() {
 }
 
 run_runtime_state_check() {
-    local container_ids
-    mapfile -t container_ids < <(docker compose ps -aq theia | tr -d '\r' | sed '/^$/d')
+    local selected_id="${1:-}" container_ids
+    if [[ -n "$selected_id" ]]; then
+        container_ids=("$selected_id")
+    else
+        mapfile -t container_ids < <(docker compose ps -aq theia | tr -d '\r' | sed '/^$/d')
+    fi
     if (( ${#container_ids[@]} > 1 )); then
         echo '[qaap-vps-update] expected exactly one existing Theia container for runtime-state migration' >&2
         exit 1
@@ -261,7 +328,9 @@ run_runtime_state_check() {
     fi
 
     if command -v node >/dev/null 2>&1; then
-        node scripts/qaap-persist-runtime-state.mjs --check
+        local -a check_args=(--check)
+        [[ -z "$selected_id" ]] || check_args+=(--container-id "$selected_id")
+        node scripts/qaap-persist-runtime-state.mjs "${check_args[@]}"
         return
     fi
 
@@ -392,6 +461,39 @@ if [[ -n "$REVISION" && "$(git rev-parse "${REVISION}^{commit}")" != "$SOURCE_SH
 fi
 echo "[qaap-vps-update] commit: $BEFORE"
 
+PREWARM_ENABLED=0
+QAAP_PREWARM_PLAN=serial
+if qaap_prewarm_enabled; then
+    PREWARM_ENABLED=1
+    qaap_prewarm_init
+    if (( ! IMAGE_OPTION_SET )) || [[ ! "$IMAGE_REF" =~ ^.+@sha256:[0-9a-f]{64}$ ]]; then
+        echo '[qaap-vps-update] prewarm handoff requires --image with an immutable @sha256 digest' >&2
+        exit 1
+    fi
+fi
+ACTIVE_SERVICE='theia'
+ACTIVE_ID=''
+if (( PREWARM_ENABLED )); then
+    select_active_theia || { echo '[qaap-vps-update] cannot identify exactly one active Theia color' >&2; exit 1; }
+    qaap_prewarm_plan "$ACTIVE_ID" "$BEFORE"
+    export QAAP_WRITER_LOCK_FILE="$QAAP_PREWARM_LOCK"
+else
+    # The serial Compose service is blue. Never allow Compose to replace it while green serves.
+    active_status=0
+    active_line="$(qaap_theia_single_running 2>/dev/null)" || active_status=$?
+    if (( active_status > 1 )); then
+        echo '[qaap-vps-update] cannot identify exactly one active Theia color; refusing serial update' >&2
+        exit 1
+    fi
+    ACTIVE_SERVICE="${active_line%% *}"
+    ACTIVE_ID="${active_line#* }"
+    if [[ "$ACTIVE_SERVICE" == theia-green ]]; then
+        echo '[qaap-vps-update] refusing serial update while the green Theia container is active' >&2
+        exit 1
+    fi
+    [[ -z "$active_line" || "$ACTIVE_SERVICE" == theia ]] || { echo '[qaap-vps-update] ambiguous active Theia service' >&2; exit 1; }
+fi
+
 # Deploy drain: before the control-plane container is replaced, stop it from starting new agent
 # turns (they queue and persist, and resume on the new container) and wait for in-flight turns to
 # finish, so a deploy never cuts a running turn. Tenant backends are separate containers and are
@@ -404,7 +506,7 @@ drain_request() {
     # serving container has no drain endpoint (older image) or is unreachable.
     # The serving backend writes a per-process token readable only by its own user (the one `exec`
     # runs as); images older than the token simply ignore the header.
-    docker compose exec -T theia node -e '
+    docker exec -i "$ACTIVE_ID" node -e '
         const [method, path, body] = process.argv.slice(1);
         const os = require("os");
         const tokenFile = process.env.QAAP_DEPLOY_TOKEN_FILE || require("path").join(os.homedir(), ".qaap", "deploy", "drain.token");
@@ -516,6 +618,11 @@ SWITCH_PHASES_T0_MS=''
 SWITCH_PHASES_OLD_ID=''
 
 switch_phases_begin() {
+    if [[ "${QAAP_PREWARM_PLAN:-}" == switch ]]; then
+        SWITCH_PHASES_T0_MS=''
+        SWITCH_PHASES_OLD_ID=''
+        return 0
+    fi
     SWITCH_PHASES_T0_MS="$(switch_now_ms)"
     SWITCH_PHASES_OLD_ID="$(timeout 5 docker compose ps -q theia 2>/dev/null | head -n 1 | tr -d '\r' || true)"
 }
@@ -523,6 +630,10 @@ switch_phases_begin() {
 switch_phases_line() {
     local ok_ms="${1:-}" t0="${SWITCH_PHASES_T0_MS:-}" old_id="${SWITCH_PHASES_OLD_ID:-}"
     local stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a
+    if [[ "${QAAP_PREWARM_PLAN:-}" == switch ]]; then
+        echo "[qaap-vps-update] QAAP_DEPLOY_PHASES stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a"
+        return 0
+    fi
     if [[ "$t0" =~ ^[0-9]+$ ]] && command -v docker >/dev/null 2>&1; then
         local since until_s events events_err events_status=0 events_first ts act id is_old kill_ms='' die_ms='' start_ms=''
         local since_iso logs iso serving_ms=''
@@ -587,8 +698,10 @@ start_switch_samplers() {
     switch_phases_begin || true
     command -v curl >/dev/null 2>&1 || return 0
     SWITCH_METRICS_DIR="$(mktemp -d -t qaap-switch-metrics.XXXXXXXX 2>/dev/null)" || { SWITCH_METRICS_DIR=''; return 0; }
-    ( switch_sampler_loopback "$SWITCH_METRICS_DIR/loopback" >/dev/null 2>&1 ) &
-    SWITCH_METRICS_PIDS+=("$!")
+    if [[ "${QAAP_PREWARM_PLAN:-}" != switch ]]; then
+        ( switch_sampler_loopback "$SWITCH_METRICS_DIR/loopback" >/dev/null 2>&1 ) &
+        SWITCH_METRICS_PIDS+=("$!")
+    fi
     local public_host
     public_host="$(switch_public_host)"
     if [[ -n "$public_host" ]]; then
@@ -634,8 +747,7 @@ abort_switch_samplers() {
 trap 'undo_drain_on_failure; abort_switch_samplers; qaap_ghcr_logout' EXIT
 
 drain_agent_turns() {
-    if [[ -z "$(docker compose ps -q theia 2>/dev/null | tr -d '
-')" ]]; then
+    if [[ -z "${ACTIVE_ID:-}" ]]; then
         return 0
     fi
     local answer running status=0
@@ -679,7 +791,7 @@ end_drain_after_switch() {
 
 # Image serving before this deploy: retained by the post-deploy cleanup for rollback.
 PRE_DEPLOY_IMAGE_ID=''
-PRE_DEPLOY_CONTAINER_ID="$(docker compose ps -aq theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+PRE_DEPLOY_CONTAINER_ID="${ACTIVE_ID:-$(docker compose ps -q --status running theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)}"
 if [[ -n "$PRE_DEPLOY_CONTAINER_ID" ]]; then
     PRE_DEPLOY_IMAGE_ID="$(docker inspect -f '{{.Image}}' "$PRE_DEPLOY_CONTAINER_ID" 2>/dev/null || true)"
 fi
@@ -706,7 +818,7 @@ if [[ -n "$IMAGE_REF" ]]; then
     TENANT_PREFETCH_PID=''
     TENANT_PREFETCH_LOG="$(mktemp -t qaap-tenant-prefetch.XXXXXXXX)"
     TENANT_PREFETCH_DIGEST="$(tenant_image_digest_ref "$IMAGE_REF")"
-    TENANT_PREFETCH_CONTAINER="$(docker compose ps -q --status running theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    TENANT_PREFETCH_CONTAINER="$ACTIVE_ID"
     if [[ -n "$TENANT_PREFETCH_DIGEST" && -n "$TENANT_PREFETCH_CONTAINER" ]]; then
         echo "[qaap-vps-update] prefetching tenant image into rootless Docker in parallel with the host pull"
         prefetch_tenant_image_digest "$TENANT_PREFETCH_CONTAINER" "$TENANT_PREFETCH_DIGEST" >"$TENANT_PREFETCH_LOG" 2>&1 &
@@ -726,7 +838,7 @@ if [[ -n "$IMAGE_REF" ]]; then
 fi
 
 # Fail before replacing the old container if runtime state is still in its writable layer.
-run_runtime_state_check
+run_runtime_state_check "$ACTIVE_ID"
 ensure_caddy_image
 # Validate and refresh Caddy BEFORE the switch (and before any drain): a bad Caddyfile must fail the
 # deploy while the old release still serves, and an untouched Caddy holds requests during the switch.
@@ -746,12 +858,7 @@ if [[ -n "$IMAGE_REF" ]]; then
         QAAP_TENANT_IMAGE_SOURCE_REF="$IMAGE_REF"
         echo "[qaap-vps-update] tenant image: $QAAP_TENANT_DOCKER_IMAGE"
     fi
-    wait_tenant_image_prefetch
-    preload_tenant_image_before_switch
-    drain_agent_turns
-    start_switch_samplers || true
-    docker compose up -d --no-build
-    end_drain_after_switch
+    dispatch_theia_switch
 else
     # Pin source builds to the exact upstream QAIQ commit. CI-built GHCR images already receive
     # this build arg in the publish job, so the pull path skips all build work on the VPS.
@@ -771,11 +878,7 @@ else
     else
         docker compose build --build-arg "QAIQ_COMMIT=$CACHE_BUST" --build-arg "CACHE_BUST=$CACHE_BUST" theia
     fi
-    preload_tenant_image_before_switch
-    drain_agent_turns
-    start_switch_samplers || true
-    docker compose up -d
-    end_drain_after_switch
+    dispatch_theia_switch
 fi
 # Safety net (a no-op when the pre-switch seed succeeded): seed through the new container.
 preload_tenant_image
@@ -784,17 +887,17 @@ preload_tenant_image
 if ! build_tenant_egress_proxy_image "" "$REPO_DIR/deploy/qaap-tenant-egress"; then
     echo '[qaap-vps-update] WARNING: tenant egress proxy image build failed; tenants that need a new proxy will fail to start until it is built' >&2
 fi
-docker compose ps
+qaap_theia_compose ps
 
 # Loopback :4873 only. Public HTTPS health is asserted by Actions against
 # QAAP_VPS_PUBLIC_URL (Caddy / sslip.io), never against a public :4873 bind.
 echo "[qaap-vps-update] waiting for health..."
 for _ in $(seq 1 60); do
-    if docker compose exec -T theia node -e "const p=process.env.PORT||4873;require('http').get('http://127.0.0.1:'+p+'/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))" 2>/dev/null; then
+    if docker exec -i "$ACTIVE_ID" node -e "const p=process.env.PORT||4873;require('http').get('http://127.0.0.1:'+p+'/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))" 2>/dev/null; then
         # The switch is over once the new backend answers: collect the outage samplers (they never fail the deploy).
         collect_switch_metrics || true
         echo "[qaap-vps-update] verifying integrated terminal shell..."
-        if ! docker compose exec -T theia node -e '
+        if ! docker exec -i "$ACTIVE_ID" node -e '
             const { constants, accessSync } = require("fs");
             const { spawnSync } = require("child_process");
             const { ShellProcess } = require("/app/packages/terminal/lib/node/shell-process");
@@ -812,11 +915,11 @@ for _ in $(seq 1 60); do
             echo "[qaap-vps-update] integrated terminal shell check failed" >&2
             exit 1
         fi
-        THEIA_CONTAINER_ID="$(docker compose ps -q theia)"
+        THEIA_CONTAINER_ID="$ACTIVE_ID"
         THEIA_RESTART_COUNT="$(docker inspect -f '{{.RestartCount}}' "$THEIA_CONTAINER_ID" 2>/dev/null || echo unknown)"
         if [[ "$THEIA_RESTART_COUNT" != "0" ]]; then
             echo "[qaap-vps-update] theia restarted ${THEIA_RESTART_COUNT} time(s) during startup; refusing to report a healthy deploy" >&2
-            docker compose logs --tail=120 theia >&2
+            docker logs --tail=120 "$THEIA_CONTAINER_ID" >&2
             exit 1
         fi
         THEIA_MEMORY="$(docker stats --no-stream --format '{{.MemUsage}}' "$THEIA_CONTAINER_ID" 2>/dev/null || echo unknown)"
@@ -839,5 +942,5 @@ for _ in $(seq 1 60); do
     sleep 5
 done
 
-echo "[qaap-vps-update] container started but health check timed out; see: docker compose logs -f theia" >&2
+echo "[qaap-vps-update] container started but health check timed out; see: docker logs -f $ACTIVE_ID" >&2
 exit 1

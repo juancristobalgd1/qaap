@@ -39,6 +39,8 @@ qaap_theia_service_container() {
     fi
     if (( status != 0 )); then
         echo "[qaap-theia-service] compose ps failed for $service (exit $status)" >&2
+        # rc 1 is reserved by selectors for a valid empty inventory. Keep Docker's rc 1 distinct.
+        (( status != 1 )) || status=3
         return "$status"
     fi
     ids="$(printf '%s\n' "$ids" | tr -d '\r' | sed '/^$/d')"
@@ -48,13 +50,17 @@ qaap_theia_service_container() {
         echo "[qaap-theia-service] multiple containers returned for $service; refusing to choose one" >&2
         return 2
     fi
+    if [[ -n "$ids" && ! "$ids" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "[qaap-theia-service] invalid container ID returned for $service; refusing to choose one" >&2
+        return 2
+    fi
     [[ -z "$ids" ]] || printf '%s\n' "$ids"
 }
 
 qaap_theia_running() {
-    local service id
+    local service id status=0
     for service in "$QAAP_THEIA_BLUE_SERVICE" "$QAAP_THEIA_GREEN_SERVICE"; do
-        id="$(qaap_theia_service_container "$service" running)" || return $?
+        id="$(qaap_theia_service_container "$service" running)" || { status=$?; return "$status"; }
         if [[ -n "$id" ]]; then
             printf '%s %s\n' "$service" "$id"
         fi
@@ -63,8 +69,8 @@ qaap_theia_running() {
 
 # Shared by the three selectors below: prints the single running "<service> <id>" line, or explains why not (rc 1 / 2).
 qaap_theia_single_running() {
-    local running count
-    running="$(qaap_theia_running)"
+    local running count status=0
+    running="$(qaap_theia_running)" || { status=$?; return "$status"; }
     count=0
     [[ -z "$running" ]] || count="$(printf '%s\n' "$running" | wc -l | tr -d ' ')"
     if (( count == 0 )); then
