@@ -41,6 +41,7 @@ class RehearsalSetupTest(unittest.TestCase):
             (state, '>>> Stopping backend contributions...\n', True),
             (state, clean, False),
             ({**state, 'Error': 'runtime error'}, clean, True),
+            ({key: value for key, value in state.items() if key != 'Error'}, clean, True),
             ({**state, 'ExitCode': 0}, clean, True),
         )
         for candidate_state, logs, requested in cases:

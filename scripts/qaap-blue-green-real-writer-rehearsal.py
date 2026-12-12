@@ -187,6 +187,8 @@ def validate_graceful_writer_stop(state: dict, logs: str, stop_requested: bool,
         return False, 'container did not reach a complete exited state'
     if state.get('OOMKilled') is not False:
         return False, 'container was OOM-killed or OOM evidence is incomplete'
+    if 'Error' not in state:
+        return False, 'container Docker error evidence is incomplete'
     if state.get('Error'):
         return False, 'container reports a Docker runtime error'
     if state.get('ExitCode') != expected_exit_code:
