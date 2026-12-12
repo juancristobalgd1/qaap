@@ -2,6 +2,9 @@ name: Blue-Green isolated rehearsal
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/blue-green-safe-gate
 
 permissions:
   contents: read
