@@ -134,6 +134,17 @@ class RehearsalSetupTest(unittest.TestCase):
         wrong_verdict['data']['messages'][0]['turnVerdict']['taskState'] = 'failed'
         self.assertFalse(rehearsal.valid_api_turn_evidence(wrong_verdict, 'c1'))
 
+    def test_handoff_metrics_use_simulated_monotonic_marks_and_report_observed_bounds(self):
+        with mock.patch.object(rehearsal.time, 'monotonic', side_effect=[10.0, 10.4, 12.25]):
+            last_get = rehearsal.time.monotonic()
+            stop_started = rehearsal.time.monotonic()
+            first_get = rehearsal.time.monotonic()
+        metric = rehearsal.handoff_metrics('A-to-B', last_get, stop_started, first_get)
+        self.assertIn('handoff=A-to-B valid_get_interval_ms=2250.0', metric)
+        self.assertIn('stop_requested_to_first_valid_get_ms=1850.0', metric)
+        self.assertIn('python_time.monotonic', metric)
+        self.assertIn('observed_upper_bound', metric)
+
     def test_rehearsal_cwd_is_a_repository_accepted_by_the_compiled_production_guard(self):
         root_cwd = '/workspace/repos/users/_dev/qaap-bg-rehearsal-test123'
         repository_cwd = root_cwd + '/repo'

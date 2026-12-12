@@ -93,6 +93,16 @@ def valid_api_turn_evidence(response: dict, conversation_id: str,
         and messages[1].get('role') == 'agent' and messages[1].get('content', '').strip() == MESSAGE_REPLY
 
 
+def handoff_metrics(direction: str, last_valid_get: float, stop_started: float,
+                    first_valid_get: float) -> str:
+    """Format observed monotonic bounds; these include Docker/API probe overhead."""
+    interval_ms = max(0.0, first_valid_get - last_valid_get) * 1000
+    stop_to_get_ms = max(0.0, first_valid_get - stop_started) * 1000
+    return (f'METRIC handoff={direction} valid_get_interval_ms={interval_ms:.1f} '
+            f'stop_requested_to_first_valid_get_ms={stop_to_get_ms:.1f} '
+            'clock=python_time.monotonic scope=observed_upper_bound')
+
+
 def valid_sqlite_conversation_evidence(evidence: dict, conversation_id: str,
                                       title: str = FIRST_TURN_TITLE,
                                       message: str | None = MESSAGE_CONTENT) -> bool:
@@ -418,11 +428,15 @@ def main() -> int:
         if not valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id,
                                        title=FIRST_TURN_TITLE):
             raise RuntimeError('writer A API evidence changed before clean shutdown')
+        a_last_valid_get = time.monotonic()
+        a_stop_started = time.monotonic()
         stop_writer(A)
         wait_for('writer B API readiness after A clean shutdown', lambda: api_ready(B, 4875), 60)
         detail = request(B, 4875, f'{API}/{conversation_id}')
         if not valid_api_turn_evidence(detail, conversation_id):
             raise RuntimeError('writer B did not recover the same persisted conversation over API')
+        a_first_valid_get = time.monotonic()
+        print(handoff_metrics('A-to-B', a_last_valid_get, a_stop_started, a_first_valid_get))
         if not wait_for('read-only SQLite conversation row and deterministic message after A-to-B handoff',
                         lambda: sqlite_conversation_evidence(B, conversation_id), 20):
             raise RuntimeError('SQLite conversation evidence missing after A-to-B handoff')
@@ -443,6 +457,11 @@ def main() -> int:
         print('PASS: after A clean shutdown, B acquired the lock and recovered the exact SQLite conversation and message')
 
         # Reverse the handoff with a fresh A process, still using the same lock inode and data volume.
+        if not valid_api_turn_evidence(request(B, 4875, f'{API}/{conversation_id}'),
+                                       conversation_id, title=UPDATED_TITLE):
+            raise RuntimeError('writer B API evidence changed before clean shutdown')
+        b_last_valid_get = time.monotonic()
+        b_stop_started = time.monotonic()
         stop_writer(B)
         docker('rm', B)
         made_containers.discard(B)
@@ -457,6 +476,8 @@ def main() -> int:
             raise RuntimeError('reverse handoff did not retain the expected conversation title')
         if not valid_api_turn_evidence(reverse, conversation_id, title=UPDATED_TITLE):
             raise RuntimeError('reverse handoff API did not retain the exact ID, turn, and B title update')
+        b_first_valid_get = time.monotonic()
+        print(handoff_metrics('B-to-A', b_last_valid_get, b_stop_started, b_first_valid_get))
         if not wait_for('read-only SQLite conversation row and deterministic message after B-to-A handoff',
                         lambda: sqlite_conversation_evidence(A, conversation_id, title=UPDATED_TITLE), 20):
             raise RuntimeError('SQLite conversation evidence missing after B-to-A handoff')

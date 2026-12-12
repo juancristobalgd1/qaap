@@ -281,6 +281,14 @@ same volume and checks that it reads B's update and can write again. The test
 has bounded waits, timeouts, narrow diagnostics, and removes only its uniquely
 named containers, network, and volume.
 
+For each handoff the rehearsal prints one `METRIC` line. It uses only the
+Python process's `time.monotonic()` clock and marks the last validated GET
+before stop, the stop request, and the first validated GET from the new writer.
+The values are observed upper bounds: they include Docker exec, readiness
+polling, and API verification overhead. They are not exact outage duration or
+Caddy latency. No background polling thread is used, so each interval also
+includes the sequential delay between probes.
+
 This rehearsal demonstrates cooperating full backends sharing this one local
 Linux filesystem, a real store schema check, API persistence across clean
 handoffs, and basic reversibility. It does not validate production-shaped
