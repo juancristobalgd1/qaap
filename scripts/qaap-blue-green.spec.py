@@ -11,7 +11,9 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 
@@ -406,12 +408,12 @@ class ManagedCaddyRouteTest(unittest.TestCase):
             journal = {'phase': 'switching', 'previous_upstream': 'old:4873',
                        'candidate_upstream': 'candidate:4874'}
             with mock.patch.object(qaap_blue_green, 'caddy_reload') as reload_caddy:
-                with mock.patch.object(qaap_blue_green, 'http_json', return_value={'generation': 'old'}):
+                with mock.patch.object(qaap_blue_green, 'effective_upstream', return_value='old:4873'):
                     qaap_blue_green.recover_route(path, journal, 'test-caddy')
                     reload_caddy.assert_not_called()
                 qaap_blue_green.replace_managed_upstream(path, 'candidate:4874', 'old:4873')
-                with mock.patch.object(qaap_blue_green, 'http_json', side_effect=[
-                        {'generation': 'candidate'}, {'generation': 'old'}]):
+                with mock.patch.object(qaap_blue_green, 'effective_upstream', side_effect=[
+                        'old:4873', 'old:4873', 'candidate:4874', 'old:4873']):
                     qaap_blue_green.recover_route(path, journal, 'test-caddy')
                     reload_caddy.assert_called_once_with(path, 'test-caddy')
             self.assertEqual(path.stat().st_mode & 0o777, 0o640)
@@ -424,13 +426,13 @@ class ManagedCaddyRouteTest(unittest.TestCase):
             journal = {'phase': 'switching', 'previous_upstream': 'old:4873',
                        'candidate_upstream': 'candidate:4874'}
             with mock.patch.object(qaap_blue_green, 'caddy_reload') as reload_caddy, \
-                    mock.patch.object(qaap_blue_green, 'http_json', side_effect=[
-                        {'generation': 'candidate'}, {'generation': 'old'}]):
+                    mock.patch.object(qaap_blue_green, 'effective_upstream', side_effect=[
+                        'candidate:4874', 'old:4873']):
                 qaap_blue_green.recover_route(path, journal, 'test-caddy')
                 reload_caddy.assert_called_once_with(path, 'test-caddy')
             self.assertEqual(qaap_blue_green.managed_upstream(path), 'old:4873')
 
-    def test_recovery_requires_unique_live_generation_and_rejects_third_live_route(self) -> None:
+    def test_recovery_uses_exact_loaded_destination_and_rejects_third_live_route(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / 'Caddyfile'
             content = '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy old:4873 {\n}\n'
@@ -438,12 +440,11 @@ class ManagedCaddyRouteTest(unittest.TestCase):
             journal = {'phase': 'switching', 'previous_upstream': 'old:4873',
                        'candidate_upstream': 'candidate:4874'}
             with mock.patch.object(qaap_blue_green, 'caddy_reload') as reload_caddy, \
-                    mock.patch.object(qaap_blue_green, 'http_json', return_value={'version': 'same-build'}):
-                with self.assertRaises(qaap_blue_green.DeployError):
-                    qaap_blue_green.recover_route(path, journal, 'test-caddy')
+                    mock.patch.object(qaap_blue_green, 'effective_upstream', return_value='old:4873'):
+                qaap_blue_green.recover_route(path, journal, 'test-caddy')
                 reload_caddy.assert_not_called()
             with mock.patch.object(qaap_blue_green, 'caddy_reload') as reload_caddy, \
-                    mock.patch.object(qaap_blue_green, 'http_json', return_value={'generation': 'operator'}):
+                    mock.patch.object(qaap_blue_green, 'effective_upstream', return_value='operator:4873'):
                 with self.assertRaises(qaap_blue_green.DeployError):
                     qaap_blue_green.recover_route(path, journal, 'test-caddy')
                 reload_caddy.assert_not_called()
@@ -462,6 +463,19 @@ class ManagedCaddyRouteTest(unittest.TestCase):
                 reload_caddy.assert_not_called()
             self.assertEqual(path.read_text(), content)
 
+    def test_recovery_keeps_failure_journal_when_post_reload_route_proof_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'Caddyfile'
+            path.write_text('# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy old:4873 {\n}\n')
+            journal = {'phase': 'switching', 'previous_upstream': 'old:4873',
+                       'candidate_upstream': 'candidate:4874'}
+            with mock.patch.object(qaap_blue_green, 'caddy_reload'), \
+                    mock.patch.object(qaap_blue_green, 'effective_upstream', side_effect=[
+                        'candidate:4874', 'operator:4999']):
+                with self.assertRaises(qaap_blue_green.DeployError):
+                    qaap_blue_green.recover_route(path, journal, 'test-caddy')
+            self.assertEqual(qaap_blue_green.managed_upstream(path), 'old:4873')
+
     def test_preparing_recovery_never_inspects_or_reloads_route(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / 'Caddyfile'
@@ -469,8 +483,67 @@ class ManagedCaddyRouteTest(unittest.TestCase):
             with mock.patch.object(qaap_blue_green, 'confirm_previous_route') as confirm, \
                     mock.patch.object(qaap_blue_green, 'recover_route') as recover:
                 qaap_blue_green.recover_pending_route(path, journal, 'test-caddy')
-                confirm.assert_called_once_with(path, journal)
+                confirm.assert_called_once_with(path, journal, 'test-caddy')
                 recover.assert_not_called()
+
+
+class CaddyRouteObservationTest(unittest.TestCase):
+    def test_reads_loaded_route_exactly_even_when_generation_is_unavailable(self) -> None:
+        # Caddy's admin API reports destination identity without contacting the backend.
+        # Two containers may run the same image/SHA; their DNS names still differ.
+        config = {'srv0': {'routes': [{'handle': [{'handler': 'reverse_proxy',
+            'load_balancing': {'try_duration': '60s', 'try_interval': '250ms'},
+            'upstreams': [{'dial': 'qaap-bg-old:4873'}]}]}]}}
+        with mock.patch.object(qaap_blue_green, 'run', return_value=json.dumps(config)) as run:
+            self.assertEqual(qaap_blue_green.effective_upstream(
+                'caddy-test', ('qaap-bg-old:4873',)), 'qaap-bg-old:4873')
+        args = run.call_args.args
+        self.assertIn('--network', args)
+        self.assertIn('container:caddy-test', args)
+        self.assertIn('http://127.0.0.1:2019/config/apps/http/servers', args)
+        self.assertNotIn('-p', args)
+
+    def test_ephemeral_admin_server_proves_destination_without_public_probe(self) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                payload = json.dumps({'srv0': {'routes': [{'handle': [{'handler': 'reverse_proxy',
+                    'load_balancing': {'try_duration': '60s', 'try_interval': '250ms'},
+                    'upstreams': [{'dial': 'qaap-bg-previous:4873'}]}]}]}}).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_: object) -> None:
+                return
+
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            def docker_adapter(*args: str, **kwargs: object) -> str:
+                self.assertIn('http://127.0.0.1:2019/config/apps/http/servers', args)
+                return json.dumps(qaap_blue_green.http_json(
+                    f'http://127.0.0.1:{server.server_port}/config'))
+
+            with mock.patch.object(qaap_blue_green, 'run', side_effect=docker_adapter):
+                self.assertEqual(qaap_blue_green.effective_upstream(
+                    'caddy-test', ('qaap-bg-previous:4873',)),
+                                 'qaap-bg-previous:4873')
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+            server.server_close()
+
+    def test_route_observation_fails_closed_for_ambiguous_or_missing_targets(self) -> None:
+        for config in ({}, {'x': {'handler': 'reverse_proxy', 'upstreams': [
+                {'dial': 'old:4873'}, {'dial': 'candidate:4874'}], 'load_balancing': {
+                    'try_duration': '60s', 'try_interval': '250ms'}}}):
+            with self.subTest(config=config), mock.patch.object(
+                    qaap_blue_green, 'run', return_value=json.dumps(config)):
+                with self.assertRaises(qaap_blue_green.DeployError):
+                    qaap_blue_green.effective_upstream('caddy-test', ('old:4873', 'candidate:4874'))
 
 
 class CandidateRetirementTest(unittest.TestCase):

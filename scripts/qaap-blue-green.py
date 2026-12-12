@@ -378,26 +378,56 @@ def managed_upstream(path: pathlib.Path) -> str:
     raise DeployError('Caddy managed route destination is missing')
 
 
-def effective_generation() -> str:
-    proxy_url = os.environ.get('QAAP_BG_PROXY_URL', 'http://127.0.0.1:8080').rstrip('/')
+def effective_upstream(container: str, expected: tuple[str, ...]) -> str:
+    """Read Caddy's loaded reverse-proxy targets through its private admin API.
+
+    The request runs in Caddy's network namespace, so the admin listener remains
+    loopback-only and no control port is published. This observes the configured
+    destination even when the backend or public route is unhealthy.
+    """
+    probe_image = os.environ.get('QAAP_BG_PROBE_IMAGE', 'curlimages/curl:8.12.1')
     try:
-        state = http_json(proxy_url + '/qaap/api/deploy/readiness')
-    except (DeployError, OSError, ValueError, urllib.error.URLError) as error:
-        raise DeployError(f'could not verify the effective Caddy route: {error}') from error
-    generation = state.get('generation')
-    if not isinstance(generation, str) or not generation:
-        raise DeployError('effective Caddy route has no unique backend generation')
-    return generation
+        config = json.loads(run('docker', 'run', '--rm', '--network', f'container:{container}',
+                                '--read-only', '--cap-drop', 'ALL', '--security-opt',
+                                'no-new-privileges', probe_image, '-fsS', '--max-time', '5',
+                                'http://127.0.0.1:2019/config/apps/http/servers'))
+    except (DeployError, OSError, ValueError, json.JSONDecodeError) as error:
+        raise DeployError(f'could not inspect loaded Caddy routes through its private admin API: {error}') from error
+    destinations: set[str] = set()
+
+    def visit(value: object) -> None:
+        if isinstance(value, dict):
+            load_balancing = value.get('load_balancing')
+            if (value.get('handler') == 'reverse_proxy'
+                    and isinstance(load_balancing, dict)
+                    and load_balancing.get('try_duration') == '60s'
+                    and load_balancing.get('try_interval') == '250ms'):
+                upstreams = value.get('upstreams')
+                if isinstance(upstreams, list):
+                    for upstream in upstreams:
+                        if isinstance(upstream, dict) and isinstance(upstream.get('dial'), str):
+                            destinations.add(upstream['dial'])
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(config)
+    managed = destinations.intersection(expected)
+    if len(managed) != 1:
+        raise DeployError('loaded Caddy config does not expose one unambiguous journaled upstream')
+    return next(iter(managed))
 
 
-def confirm_previous_route(path: pathlib.Path, journal: dict) -> None:
+def confirm_previous_route(path: pathlib.Path, journal: dict, container: str) -> None:
     previous = journal.get('previous_upstream')
     if not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9._-]+:[0-9]{1,5}', previous):
         raise DeployError('journal previous upstream is invalid')
     if managed_upstream(path) != previous:
         raise DeployError('preparing journal Caddy file does not point at the previous upstream')
-    if effective_generation() != previous.rsplit(':', 1)[0]:
-        raise DeployError('effective Caddy route does not serve the journal previous generation')
+    if effective_upstream(container, (previous,)) != previous:
+        raise DeployError('loaded Caddy route does not target the journal previous upstream')
 
 
 def recover_route(path: pathlib.Path, journal: dict, container: str) -> None:
@@ -411,23 +441,21 @@ def recover_route(path: pathlib.Path, journal: dict, container: str) -> None:
     actual = managed_upstream(path)
     if actual not in (previous, candidate):
         raise DeployError('Caddy route matches neither journal candidate nor previous upstream')
-    live = effective_generation()
-    live_expected = actual.rsplit(':', 1)[0]
-    live_other = (candidate if actual == previous else previous).rsplit(':', 1)[0]
-    if live != live_expected and live != live_other:
-        raise DeployError('effective Caddy route matches neither journal candidate nor previous generation')
-    if actual == candidate or live == candidate.rsplit(':', 1)[0]:
+    live = effective_upstream(container, (previous, candidate))
+    if live not in (previous, candidate):
+        raise DeployError('loaded Caddy route matches neither journal candidate nor previous upstream')
+    if actual == candidate or live == candidate:
         os.environ['QAAP_BG_CURRENT_UPSTREAM'] = actual
         write_route(path, previous, True, container)
-    # Confirm the target actually serving traffic; a build/version match is not route identity.
-    if effective_generation() != previous.rsplit(':', 1)[0]:
-        raise DeployError('Caddy reload did not restore the journal previous generation')
+    # Confirm Caddy loaded the exact target; a build/version match is not route identity.
+    if managed_upstream(path) != previous or effective_upstream(container, (previous,)) != previous:
+        raise DeployError('Caddy reload did not restore the journal previous upstream')
 
 
 def recover_pending_route(path: pathlib.Path, journal: dict, container: str) -> None:
     # `preparing` is persisted before candidate creation and before Caddy is touched.
     if journal.get('phase') == 'preparing':
-        confirm_previous_route(path, journal)
+        confirm_previous_route(path, journal, container)
     else:
         recover_route(path, journal, container)
 
@@ -911,7 +939,7 @@ def main() -> int:
                 if route_exposed:
                     recover_route(caddyfile, pending, caddy)
                 else:
-                    confirm_previous_route(caddyfile, pending)
+                    confirm_previous_route(caddyfile, pending, caddy)
                 pending['phase'] = 'rolled-back'
                 atomic_json(state, pending)
             except BaseException as rollback_error:

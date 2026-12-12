@@ -26,24 +26,25 @@ cleanup() {
     record_candidate
     if [[ -f "$TMP/candidates.tsv" ]]; then
         active_identity=""
-        active_identity="$(python3 - "$PORT" <<'PY' 2>/dev/null || true
-import json, sys, urllib.request
-with urllib.request.urlopen(f'http://127.0.0.1:{sys.argv[1]}/qaap/api/deploy/readiness', timeout=2) as response:
-    payload = json.load(response)
-    print(payload.get('generation') or payload.get('version') or '')
+        active_identity="$(python3 - "$ROOT/scripts/qaap-blue-green.py" "$CADDY" "$TMP/candidates.tsv" <<'PY' 2>/dev/null || true
+import importlib.util, sys
+spec=importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
+module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+targets=tuple(line.rstrip('\n').split('\t')[3] for line in open(sys.argv[3]) if line.rstrip('\n').split('\t')[3])
+print(module.effective_upstream(sys.argv[2], targets))
 PY
 )"
         while IFS=$'\t' read -r candidate candidate_net candidate_version candidate_upstream; do
-            # A live generation response is authoritative. If the route cannot be observed,
+            # A loaded Caddy destination is authoritative. If the route cannot be observed,
             # retain candidates rather than guessing from the staged Caddyfile.
-            [[ -z "$candidate" || -z "$active_identity" || "$active_identity" == "$candidate" || "$active_identity" == "$candidate_version" ]] && continue
+            [[ -z "$candidate" || -z "$active_identity" || "$active_identity" == "$candidate_upstream" ]] && continue
             cleanup_docker rm -f "$candidate" >/dev/null 2>&1 || true
             [[ -z "$candidate_net" ]] || cleanup_docker network rm "$candidate_net" >/dev/null 2>&1 || true
         done < "$TMP/candidates.tsv"
     fi
     cleanup_docker rm -f "$CADDY" "$ACTIVE" >/dev/null 2>&1 || true
     cleanup_docker network rm "$NET" >/dev/null 2>&1 || true
-    cleanup_docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" >/dev/null 2>&1 || true
+    cleanup_docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" "qaap-bg-smoke-no-generation:$SUFFIX" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -74,6 +75,8 @@ ARG VERSION
 ENV VERSION=$VERSION
 ARG STATUS=legacy
 ENV STATUS=$STATUS
+ARG OMIT_GENERATION=0
+ENV OMIT_GENERATION=$OMIT_GENERATION
 COPY server.py /server.py
 CMD ["python3", "/server.py"]
 EOF
@@ -118,8 +121,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/hold':
             time.sleep(2)
-        data = {'ready': True, 'version': os.environ.get('VERSION', 'unset'),
-                'generation': os.environ.get('QAAP_BG_GENERATION', 'unset')}
+        data = {'ready': True, 'version': os.environ.get('VERSION', 'unset')}
+        if os.environ.get('OMIT_GENERATION') != '1':
+            data['generation'] = os.environ.get('QAAP_BG_GENERATION', 'unset')
         if os.environ.get('STATUS', 'legacy') != 'legacy':
             data.update({'prepared': os.environ.get('STATUS') == 'candidate-prepared',
                          'status': os.environ.get('STATUS'), 'servesTraffic': False,
@@ -250,6 +254,8 @@ old.close()
 EOF
 docker build -q --build-arg VERSION=old -t "qaap-bg-smoke-old:$SUFFIX" "$TMP" >/dev/null
 docker build -q --build-arg VERSION=new -t "qaap-bg-smoke-new:$SUFFIX" "$TMP" >/dev/null
+docker build -q --build-arg VERSION=new --build-arg OMIT_GENERATION=1 \
+    -t "qaap-bg-smoke-no-generation:$SUFFIX" "$TMP" >/dev/null
 docker build -q --build-arg VERSION=new --build-arg STATUS=unready \
     -t "qaap-bg-smoke-unready:$SUFFIX" "$TMP" >/dev/null
 docker network create "$NET" >/dev/null
@@ -305,8 +311,19 @@ spec = importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
 module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 module.write_route(pathlib.Path(sys.argv[2]), sys.argv[3], True, sys.argv[4])
 PY
+    assert_loaded_route "$destination"
     live_generation="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("generation",d.get("version","")))')"
     [[ "$live_generation" == "$expected_generation" ]] || fail "live route is $live_generation after restoring $destination"
+}
+assert_loaded_route() {
+    local expected="$1"
+    python3 - "$ROOT/scripts/qaap-blue-green.py" "$CADDY" "$expected" <<'PY'
+import importlib.util, sys
+spec=importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
+module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+actual=module.effective_upstream(sys.argv[2], (sys.argv[3],))
+assert actual == sys.argv[3], f'loaded Caddy target is {actual}, expected {sys.argv[3]}'
+PY
 }
 
 export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_CONTAINER_PORT=4874
@@ -323,7 +340,7 @@ assert_witness_unchanged 'start failure'
 pass 'candidate start failure leaves old upstream serving'
 
 # Candidate failure before switch: readiness is healthy, but its SHA does not match the request.
-export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_VERSION=wrong
+export QAAP_BG_IMAGE="qaap-bg-smoke-no-generation:$SUFFIX" QAAP_BG_VERSION=wrong
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'wrong build unexpectedly passed'; fi
 record_candidate
 route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" 2>&1 || true)"
@@ -347,6 +364,7 @@ if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 
 record_candidate
 export QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT"
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'post-switch failure did not restore old upstream'
+assert_loaded_route "$ACTIVE:4873"
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'rollback journal phase missing'
 pass 'post-switch proxy failure reloads the old route and journals rollback'
 assert_witness_unchanged 'automatic rollback'
@@ -490,9 +508,21 @@ pass 'readiness confirms preparation and explicitly does not claim traffic-servi
 # Restore and verify the old live mock route before removing the real candidate.
 real_container="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
 real_network="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["network"])' "$QAAP_BG_STATE_FILE")"
+export QAAP_BG_PREVIOUS_UPSTREAM="$real_container:4874" QAAP_BG_PROXY_URL="http://127.0.0.1:$((PORT + 1))"
+if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'real-image rollback rehearsal unexpectedly passed'; fi
+record_candidate
+[[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'real-image rollback journal phase missing'
+assert_loaded_route "$real_container:4874"
+export QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT"
+curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" >/dev/null || fail 'real-image rollback did not restore a serving backend'
+pass 'real-image rollback restores the exact previous container after public probe failure'
+failed_real_container="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
+failed_real_network="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["network"])' "$QAAP_BG_STATE_FILE")"
 restore_live_route "$real_container:4874" "$ACTIVE:4873" "$ACTIVE"
 assert_witness_unchanged 'real candidate route restoration'
-docker rm -f "$real_container" >/dev/null
+docker rm -f "$failed_real_container" "$real_container" >/dev/null
+docker network disconnect -f "$failed_real_network" "$CADDY" >/dev/null 2>&1 || true
+docker network rm "$failed_real_network" >/dev/null
 docker network disconnect -f "$real_network" "$CADDY" >/dev/null 2>&1 || true
 docker network rm "$real_network" >/dev/null
 docker image rm "$REAL_IMAGE" >/dev/null
