@@ -85,12 +85,12 @@ run_prepare() {
         --active "$active" --candidate "$candidate" --caddy "$CADDY_ID" \
         --network "$NETWORK" --network-id "$NETWORK_ID" --project "$PROJECT" \
         --old-sha "$old" --new-sha "$new" --url "$HEALTH_URL" \
-        --timeout "$SWITCH_TIMEOUT_SEC" --journal "$journal" >/dev/null
+        --timeout "$SWITCH_TIMEOUT_SEC" --journal "$journal" >&2
 }
 run_commit() {
     local journal="$1"
     # Detached, like the updater: the worker survives its caller and only the exit status comes back.
-    SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit-detached --journal "$journal" >/dev/null
+    SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit-detached --journal "$journal" >&2
 }
 count_service() {
     docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" | wc -l | tr -d ' '
