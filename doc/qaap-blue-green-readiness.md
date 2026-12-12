@@ -225,3 +225,40 @@ verification, production-shaped Linux rehearsal, and review in items 3, 4, 6,
 and 7 also remain open. Serial deployment remains the only supported production
 strategy. The isolated component does not establish safety for the current
 writable production volumes.
+
+### Optional single-writer rehearsal gate (Linux local filesystems)
+
+The image entrypoint supports an explicitly opt-in writer promotion gate.
+`QAAP_BG_WRITER_MODE=prepare` is the default and does not take a lock or claim
+writer ownership; candidate preparation and readiness are not promotion. Set
+`QAAP_BG_WRITER_MODE=promote` only in an isolated rehearsal, with
+`QAAP_BG_WRITER_LOCK_PATH` on a stable shared local filesystem path,
+`QAAP_BG_WRITER_SCHEMA_DB` pointing at a disposable SQLite database, and
+`QAAP_BG_WRITER_SCHEMA_VERSION` matching its `PRAGMA user_version`. Promotion
+fails closed if the lock is absent/unopenable, schema settings are missing, or
+the version differs. The entrypoint uses Linux `flock(LOCK_EX)` before execing
+Theia, so no application recovery, migration, scheduler, or database open in
+that process can precede lock acquisition. The descriptor stays open across
+`exec` and the lock releases on normal exit or process death. Wait time is
+unbounded by default: a contender may block until its owner exits, so this
+gate does not promise zero wait or readiness while waiting.
+
+The lock file is an inode-based mutex: every participating process must use
+the same unchanged file on the same local filesystem. Do not delete or replace
+it while a process may hold it. This is not a distributed lock and is not
+claimed safe on NFS/SMB or arbitrary shared-volume drivers. The SQLite
+`user_version` check is a rehearsal compatibility guard for the configured
+database only; it does not inventory or validate every Qaap store. The gate
+does not yet coordinate tenants, tenant backends, external schedulers, or
+non-cooperating writers. The normal isolated blue-green preparation runner
+does not enable writer promotion, production Compose/updater never opts in,
+and the retirement admission-fencing constant remains false. Removal/retirement
+therefore remains blocked.
+
+The Linux image rehearsal runs `scripts/qaap-writer-gate.test.py` with two real
+local processes and a disposable SQLite file. It checks that a blocked
+contender does not reach application code or write, that the successor runs
+after the first process closes while persisted data remains, that a killed
+owner releases the kernel lock, and that incompatible schema or an unavailable
+lock prevents promotion. The test claims a single queued job conditionally
+and verifies the second claim changes no row.

@@ -495,9 +495,14 @@ EXPOSE ${QAAP_IDE_PORT}
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD node -e "const p=process.env.PORT||4873;require('http').get('http://127.0.0.1:'+p+'/qaap/api/health',r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1)).setTimeout(4000,()=>process.exit(1))"
 
+# Optional single-writer gate for isolated Linux rehearsals. Default startup is unchanged. The
+# lock is acquired before Theia can open or migrate stores and stays held until the process exits.
+COPY scripts/qaap-writer-gate.py /usr/local/bin/qaap-writer-gate
+RUN chmod 0755 /usr/local/bin/qaap-writer-gate
+
 USER theia
 
-CMD ["sh", "-c", "exec node src-gen/backend/main.js \
+CMD ["sh", "-c", "exec /usr/local/bin/qaap-writer-gate node src-gen/backend/main.js \
     --hostname=${HOST} \
     --port=${PORT} \
     --no-cluster \
