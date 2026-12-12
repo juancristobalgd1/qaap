@@ -25,7 +25,10 @@ REPO = f'/workspace/repos/users/_dev/qaap-bg-rehearsal-{os.environ["QAAP_BG_WRIT
 RESOURCE_LABEL = 'qaap.blue-green-rehearsal'
 WAIT_SECONDS = 45
 CONVERSATION_TITLE = 'blue-green real-writer rehearsal'
-MESSAGE_CONTENT = 'qaap-blue-green deterministic persistence probe'
+MESSAGE_REPLY = 'qaap-blue-green deterministic local shell reply'
+MESSAGE_CONTENT = f"printf '%s\\n' '{MESSAGE_REPLY}'"
+MESSAGE_ID = f'blue-green-{SUFFIX}-message'
+UPDATED_TITLE = 'blue-green title written by B'
 
 
 def docker(*args: str, timeout: int = 20, check: bool = True, capture: bool = True) -> str:
@@ -76,6 +79,18 @@ def valid_created_conversation(response: dict) -> bool:
     return response.get('status') == 201 and isinstance(data.get('id'), str) and bool(data['id'])
 
 
+def valid_api_turn_evidence(response: dict, conversation_id: str,
+                            title: str = CONVERSATION_TITLE) -> bool:
+    conversation = response.get('data') or {}
+    messages = conversation.get('messages')
+    return response.get('status') == 200 and conversation.get('id') == conversation_id \
+        and conversation.get('title') == title and conversation.get('status') == 'idle' \
+        and isinstance(messages, list) and len(messages) == 2 \
+        and messages[0].get('role') == 'user' and messages[0].get('clientMessageId') == MESSAGE_ID \
+        and messages[0].get('content') == MESSAGE_CONTENT \
+        and messages[1].get('role') == 'agent' and messages[1].get('content', '').strip() == MESSAGE_REPLY
+
+
 def valid_sqlite_conversation_evidence(evidence: dict, conversation_id: str,
                                       title: str = CONVERSATION_TITLE,
                                       message: str | None = MESSAGE_CONTENT) -> bool:
@@ -87,10 +102,15 @@ def valid_sqlite_conversation_evidence(evidence: dict, conversation_id: str,
             or conversation.get('title') != title:
         return False
     messages = conversation.get('messages')
-    return message is None or isinstance(messages, list) and any(
-        isinstance(row, dict) and row.get('role') == 'user' and row.get('content') == message
-        for row in messages
-    )
+    if message is None:
+        return True
+    if not isinstance(messages, list):
+        return False
+    users = [row for row in messages if isinstance(row, dict) and row.get('role') == 'user'
+             and row.get('clientMessageId') == MESSAGE_ID and row.get('content') == message]
+    replies = [row for row in messages if isinstance(row, dict) and row.get('role') == 'agent'
+               and row.get('content', '').strip() == MESSAGE_REPLY]
+    return len(users) == 1 and len(replies) == 1 and len(messages) == 2
 
 
 def read_sqlite_conversation_evidence(database_path: str, conversation_id: str) -> dict:
@@ -99,7 +119,7 @@ def read_sqlite_conversation_evidence(database_path: str, conversation_id: str) 
     with sqlite3.connect(uri, uri=True, timeout=2) as database:
         rows = database.execute(
             "SELECT value FROM qaap_kv WHERE namespace = 'agent-conversations.v2' AND key = ?",
-            (conversation_id,),
+            (f'conv:{conversation_id}',),
         ).fetchall()
     evidence = {'matchingRows': len(rows)}
     if len(rows) == 1:
@@ -118,7 +138,7 @@ SQLITE_CONVERSATION_PROBE = r"""let raw='';process.stdin.setEncoding('utf8');pro
 const id=JSON.parse(raw).id;const {DatabaseSync}=require('node:sqlite');
 const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});
 try {
-  const rows=d.prepare("SELECT value FROM qaap_kv WHERE namespace='agent-conversations.v2' AND key=?").all(id);
+  const rows=d.prepare("SELECT value FROM qaap_kv WHERE namespace='agent-conversations.v2' AND key=?").all('conv:'+id);
   let conversation;
   if(rows.length===1) conversation=JSON.parse(rows[0].value);
   process.stdout.write(JSON.stringify({matchingRows:rows.length,conversation}));
@@ -126,10 +146,11 @@ try {
 
 
 def sqlite_conversation_evidence(container: str, conversation_id: str,
-                                 require_message: bool = True) -> bool:
+                                 require_message: bool = True,
+                                 title: str = CONVERSATION_TITLE) -> bool:
     evidence = run_node(container, SQLITE_CONVERSATION_PROBE, {'id': conversation_id}, timeout=10)
     return valid_sqlite_conversation_evidence(evidence, conversation_id,
-                                              message=MESSAGE_CONTENT if require_message else None)
+                                              title=title, message=MESSAGE_CONTENT if require_message else None)
 
 
 def wait_for(description: str, probe, timeout: int = WAIT_SECONDS):
@@ -274,7 +295,6 @@ def main() -> int:
         ensure_workspace_cwd(A)
         created = request(A, 4874, API, 'POST', {
             'cwd': REPO, 'agent': 'shell', 'title': CONVERSATION_TITLE,
-            'clientRequestId': f'blue-green-{SUFFIX}',
         })
         if not valid_created_conversation(created):
             raise RuntimeError(f'writer A failed to create conversation through API: HTTP {created["status"]}')
@@ -283,22 +303,17 @@ def main() -> int:
         if first_detail['status'] != 200 or first_detail['data'].get('title') != CONVERSATION_TITLE \
                 or first_detail['data'].get('cwd') != REPO:
             raise RuntimeError('writer A conversation readback did not match API write')
-        wait_for('read-only SQLite conversation row after API persistence',
-                 lambda: sqlite_conversation_evidence(A, conversation_id, require_message=False), 20)
-        appended = run_node(A, r"""let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>raw+=x);process.stdin.on('end',()=>{
-const p=JSON.parse(raw);const {QaapSqliteStore}=require('@theia/qaap-persistence/lib/node/qaap-sqlite-store');
-const store=new QaapSqliteStore({databasePath:process.env.QAAP_BG_WRITER_SCHEMA_DB,namespace:'agent-conversations.v2'});
-const conversation=store.get(p.id);if(!conversation)process.exit(4);
-conversation.messages.push({id:p.messageId,role:'user',content:p.content,createdAt:Date.now()});store.set(p.id,conversation);
-process.stdout.write(JSON.stringify({stored:true}));});""", {
-            'id': conversation_id, 'messageId': f'blue-green-{SUFFIX}-message', 'content': MESSAGE_CONTENT,
+        sent = request(A, 4874, f'{API}/{conversation_id}/messages', 'POST', {
+            'content': MESSAGE_CONTENT, 'agent': 'shell', 'clientMessageId': MESSAGE_ID,
         })
-        if appended.get('stored') is not True:
-            raise RuntimeError('writer A failed to store deterministic message in the real SQLite conversation store')
+        if sent['status'] != 202:
+            raise RuntimeError(f'writer A failed to accept deterministic shell turn through API: HTTP {sent["status"]}')
+        wait_for('completed deterministic shell response through conversation API',
+                 lambda: valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id), 45)
         schema = run_node(A, "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});process.stdout.write(JSON.stringify({version:d.prepare('PRAGMA user_version').get().user_version,tables:d.prepare(\"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name\").all().map(x=>x.name)}));")
         if schema.get('version') != 1 or not {'qaap_kv', 'qaap_migration'}.issubset(set(schema.get('tables', []))):
             raise RuntimeError(f'real conversation SQLite schema mismatch: version={schema.get("version")}, tables={schema.get("tables")}')
-        print('PASS: writer A created a conversation through the real API and stored one deterministic message in SQLite schema v1')
+        print('PASS: writer A created a conversation and completed one deterministic shell turn through the real API; SQLite schema v1')
 
         start(B, 4875, 'promote', waiting=True)
         made_containers.add(B)
@@ -325,13 +340,14 @@ process.stdout.write(JSON.stringify({stored:true}));});""", {
         if not wait_for('read-only SQLite conversation row and deterministic message before stopping A',
                         lambda: sqlite_conversation_evidence(A, conversation_id), 20):
             raise RuntimeError('SQLite conversation evidence missing before stopping writer A')
+        if not valid_api_turn_evidence(request(A, 4874, f'{API}/{conversation_id}'), conversation_id):
+            raise RuntimeError('writer A API evidence changed before clean shutdown')
         docker('stop', '--time', '20', A, timeout=30)
         if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', A) != '0:false':
             raise RuntimeError('writer A did not exit cleanly')
         wait_for('writer B API readiness after A clean shutdown', lambda: api_ready(B, 4875), 60)
         detail = request(B, 4875, f'{API}/{conversation_id}')
-        if detail['status'] != 200 or detail['data'].get('id') != conversation_id \
-                or detail['data'].get('title') != CONVERSATION_TITLE:
+        if not valid_api_turn_evidence(detail, conversation_id):
             raise RuntimeError('writer B did not recover the same persisted conversation over API')
         if not wait_for('read-only SQLite conversation row and deterministic message after A-to-B handoff',
                         lambda: sqlite_conversation_evidence(B, conversation_id), 20):
@@ -341,6 +357,15 @@ process.stdout.write(JSON.stringify({stored:true}));});""", {
         matches = [row for row in rows if row.get('id') == conversation_id]
         if listing['status'] != 200 or len(matches) != 1:
             raise RuntimeError('writer B API listing did not contain exactly one persisted conversation')
+        changed = request(B, 4875, f'{API}/{conversation_id}', 'PATCH', {'title': UPDATED_TITLE})
+        if changed['status'] != 200 or changed['data'].get('title') != UPDATED_TITLE:
+            raise RuntimeError('writer B PATCH title did not persist through the real API')
+        if not valid_api_turn_evidence(request(B, 4875, f'{API}/{conversation_id}'),
+                                       conversation_id, title=UPDATED_TITLE):
+            raise RuntimeError('writer B API readback did not retain the exact turn with its title update')
+        if not wait_for('read-only SQLite row with B title update',
+                        lambda: sqlite_conversation_evidence(B, conversation_id, title=UPDATED_TITLE), 20):
+            raise RuntimeError('writer B title update missing from independent SQLite read')
         print('PASS: after A clean shutdown, B acquired the lock and recovered the exact SQLite conversation and message')
 
         # Reverse the handoff with a fresh A process, still using the same lock inode and data volume.
@@ -356,10 +381,12 @@ process.stdout.write(JSON.stringify({stored:true}));});""", {
         ensure_workspace_cwd(A)
         wait_for('writer A API readiness after reverse handoff', lambda: api_ready(A, 4874), 60)
         reverse = request(A, 4874, f'{API}/{conversation_id}')
-        if reverse['status'] != 200 or reverse['data'].get('title') != CONVERSATION_TITLE:
+        if reverse['status'] != 200 or reverse['data'].get('title') != UPDATED_TITLE:
             raise RuntimeError('reverse handoff did not retain the expected conversation title')
+        if not valid_api_turn_evidence(reverse, conversation_id, title=UPDATED_TITLE):
+            raise RuntimeError('reverse handoff API did not retain the exact ID, turn, and B title update')
         if not wait_for('read-only SQLite conversation row and deterministic message after B-to-A handoff',
-                        lambda: sqlite_conversation_evidence(A, conversation_id), 20):
+                        lambda: sqlite_conversation_evidence(A, conversation_id, title=UPDATED_TITLE), 20):
             raise RuntimeError('SQLite conversation evidence missing after B-to-A handoff')
         print('PASS: reverse handoff restored A and retained the exact SQLite conversation and message')
         return 0

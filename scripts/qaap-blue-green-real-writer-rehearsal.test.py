@@ -45,10 +45,14 @@ class RehearsalSetupTest(unittest.TestCase):
                 database.execute('CREATE TABLE qaap_kv (namespace TEXT, key TEXT, value TEXT)')
                 conversation = {
                     'id': 'conversation-1', 'title': rehearsal.CONVERSATION_TITLE,
-                    'messages': [{'id': 'message-1', 'role': 'user', 'content': rehearsal.MESSAGE_CONTENT}],
+                    'messages': [
+                        {'id': 'message-1', 'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID,
+                         'content': rehearsal.MESSAGE_CONTENT},
+                        {'id': 'message-2', 'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
+                    ],
                 }
                 database.execute('INSERT INTO qaap_kv VALUES (?, ?, ?)',
-                                 ('agent-conversations.v2', 'conversation-1', json.dumps(conversation)))
+                                 ('agent-conversations.v2', 'conv:conversation-1', json.dumps(conversation)))
                 database.execute('INSERT INTO qaap_kv VALUES (?, ?, ?)',
                                  ('agent-conversations', 'conversation-1', '{}'))
             evidence = rehearsal.read_sqlite_conversation_evidence(str(database_path), 'conversation-1')
@@ -59,6 +63,20 @@ class RehearsalSetupTest(unittest.TestCase):
             missing_message = dict(evidence, conversation={**evidence['conversation'], 'messages': []})
             self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(missing_message, 'conversation-1'))
 
+    def test_sqlite_probe_uses_prefixed_row_key_and_rejects_duplicate_turn_messages(self):
+        source = SCRIPT.read_text()
+        self.assertIn("(f'conv:{conversation_id}',)", source)
+        self.assertIn(".all('conv:'+id)", source)
+        evidence = {'matchingRows': 1, 'conversation': {
+            'id': 'c1', 'title': rehearsal.CONVERSATION_TITLE,
+            'messages': [
+                {'role': 'user', 'clientMessageId': rehearsal.MESSAGE_ID, 'content': rehearsal.MESSAGE_CONTENT},
+                {'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
+                {'role': 'agent', 'content': rehearsal.MESSAGE_REPLY},
+            ],
+        }}
+        self.assertFalse(rehearsal.valid_sqlite_conversation_evidence(evidence, 'c1'))
+
     def test_setup_pins_database_to_real_resolver_and_persistent_local_volume(self):
         source = SCRIPT.read_text()
         self.assertIn('resolveQaapSqlitePath', source)
@@ -68,6 +86,9 @@ class RehearsalSetupTest(unittest.TestCase):
         self.assertIn("docker('volume', 'create', '--driver', 'local'", source)
         self.assertEqual(source.count("docker('run', '--rm'"), 3)
         self.assertIn("'agent-conversations.v2'", source)
+        self.assertIn("'clientMessageId': MESSAGE_ID", source)
+        self.assertIn("'PATCH', {'title': UPDATED_TITLE}", source)
+        self.assertNotIn('store.set(p.id,conversation)', source)
         self.assertIn("host.get('Tmpfs')", source)
         self.assertIn("ensure_workspace_cwd(B)", source)
         self.assertIn("e.code==='ECONNREFUSED'?0:4", source)
