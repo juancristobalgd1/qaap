@@ -99,14 +99,29 @@ const wrongGeneration=await request('127.0.0.1',p.port,'/qaap/internal/deploy/ad
 assert(wrongGeneration.status===409,'stale generation was accepted');
 const conversationPath='/qaap/api/agent-conversations';
 const cwd='/workspace/repos/users/_dev/qaap-bg-admission/rehearsal';
-const create=(clientRequestId)=>({cwd,agent:'qaiq',clientRequestId});
-const before=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation));
+const create=(clientRequestId,agent='qaiq')=>({cwd,agent,clientRequestId});
+const turnPath=id=>conversationPath+'/'+encodeURIComponent(id)+'/messages';
+const getConversation=id=>request('127.0.0.1',p.port,conversationPath+'/'+encodeURIComponent(id));
+const waitFor=async(predicate,label)=>{const deadline=Date.now()+15000;while(Date.now()<deadline){if(await predicate())return;await new Promise(resolve=>setTimeout(resolve,50));}throw new Error('timed out waiting for '+label);};
+const key='qaap-bg-'+p.generation.replace(/[^A-Za-z0-9]/g,'');
+const startFile='/tmp/'+key+'-started',releaseFile='/tmp/'+key+'-release',runFile='/tmp/'+key+'-runs';
+const fs=require('fs');
+const before=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation,'shell'));
 assert(before.status===201,`real conversation API pre-fence request returned HTTP ${before.status} (${safeReason(before)})`);
 const beforeConv=decode(before);
 assert(beforeConv.status==='idle'&&Array.isArray(beforeConv.messages)&&beforeConv.messages.length===0,
- 'pre-fence request unexpectedly started a turn');
+ 'pre-fence conversation was not idle before submitting a turn');
+const firstCommand=`printf 'first\\n' >> ${runFile}; touch ${startFile}; while [ ! -f ${releaseFile} ]; do sleep 0.05; done; printf 'deterministic local rehearsal reply\\n'`;
+const firstTurn=await request('127.0.0.1',p.port,turnPath(beforeConv.id),{
+ content:firstCommand,agent:'shell',clientMessageId:'blue-green-active-turn-'+p.generation,
+});
+assert(firstTurn.status===202,`real app turn was not accepted (${firstTurn.status}, ${safeReason(firstTurn)})`);
+await waitFor(async()=>fs.existsSync(startFile),'deterministic provider double to start');
 const close=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
 assert(close.status===200&&decode(close).fenced===true,'authenticated fence close failed');
+const activeStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
+assert(activeStatus.status===200&&decode(activeStatus).activeTurns===1,
+ 'active app turn was not counted exactly once after closing admission');
 const idempotentClose=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
 assert(idempotentClose.status===200&&decode(idempotentClose).operationId===operationId,'same operation was not idempotent');
 const competing=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true,otherOperation),p.token);
@@ -115,8 +130,18 @@ const wrongRollback=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admi
 assert(wrongRollback.status===409,'non-owner rollback opened the fence');
 const throughProxy=await request(p.caddy,p.listen,'/qaap/internal/deploy/admission-fence',fence(false),p.token);
 assert(throughProxy.status===404,'proxy-forwarded fence request was not rejected');
-const priorRetry=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation));
+const priorRetry=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation,'shell'));
 assert(priorRetry.status===201&&decode(priorRetry).id===beforeConv.id,'previously accepted create was duplicated while fenced');
+const rejectedMessageId='blue-green-message-during-'+p.generation;
+const rejectedMessage=await request('127.0.0.1',p.port,turnPath(beforeConv.id),{
+ content:'printf forbidden\\n',agent:'shell',clientMessageId:rejectedMessageId,
+});
+assert(rejectedMessage.status===400&&safeReason(rejectedMessage)==='admission-closed'
+ &&/did not accept|not saved/i.test(decode(rejectedMessage).error||''),
+ `fenced message returned HTTP ${rejectedMessage.status} (${safeReason(rejectedMessage)})`);
+const duringTurn=await getConversation(beforeConv.id);
+assert(duringTurn.status===200&&!JSON.stringify(decode(duringTurn)).includes(rejectedMessageId),
+ 'rejected message was persisted during the active turn');
 const rejectedKey='blue-green-during-'+p.generation;
 const during=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
 assert(during.status===400&&safeReason(during)==='admission-closed'
@@ -144,9 +169,28 @@ assert(new Set(rowsAfter.map(row=>row.id)).size===2&&rowsAfter.every(row=>row.st
  'accepted test conversations were duplicated or started a turn');
 const finalStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
 assert(finalStatus.status===200&&decode(finalStatus).admissionFence===false,'rollback did not reopen admission');
-assert(before.socket===priorRetry.socket&&priorRetry.socket===during.socket&&during.socket===after.socket&&after.socket===afterRetry.socket,
+fs.writeFileSync(releaseFile,'release');
+await waitFor(async()=>{const result=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');return result.status===200&&decode(result).activeTurns===0;},'active app turn completion');
+const completedTurn=await getConversation(beforeConv.id);
+const completedMessages=decode(completedTurn).messages||[];
+assert(completedTurn.status===200&&decode(completedTurn).status==='idle'
+ &&completedMessages.filter(message=>message.role==='agent').length===1,
+ 'the already accepted turn did not complete exactly once');
+const retryCommand=`printf 'retry\\n' >> ${runFile}; printf 'deterministic retry reply\\n'`;
+const retryBody={content:retryCommand,agent:'shell',clientMessageId:rejectedMessageId};
+const retryMessage=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
+assert(retryMessage.status===202,`rejected message was not retryable after rollback (${retryMessage.status})`);
+const duplicateRetry=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
+assert(duplicateRetry.status===202,'idempotent retry did not return the accepted conversation');
+await waitFor(async()=>{const result=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');return result.status===200&&decode(result).activeTurns===0;},'retried turn completion');
+const localRuns=fs.readFileSync(runFile,'utf8').trim().split(/\\r?\\n/);
+assert(localRuns.filter(line=>line==='first').length===1&&localRuns.filter(line=>line==='retry').length===1,
+ 'accepted active turn or post-rollback retry executed more than once');
+assert(before.socket===firstTurn.socket&&firstTurn.socket===close.socket&&close.socket===priorRetry.socket
+ &&priorRetry.socket===during.socket&&during.socket===after.socket&&after.socket===afterRetry.socket,
  'conversation route did not reuse one persistent backend connection');
-agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:0}));
+agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:1,
+ activeTurnCountedOnce:true,rejectedMessageUnpersisted:true,turnCompletedOnce:true,retryExecutedOnce:true}));
 }catch(error){agent?.destroy();process.stderr.write(String(error&&error.message||error));process.exitCode=1;}});"""
     payload = json.dumps({'port': port, 'generation': generation, 'build': build,
                           'token': token, 'caddy': caddy, 'listen': int(listen),
@@ -163,7 +207,10 @@ agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsA
         evidence = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise DeployError('real backend admission rehearsal returned malformed evidence') from error
-    if evidence != {'ok': True, 'conversations': 2, 'persistent': True, 'turns': 0}:
+    expected = {'ok': True, 'conversations': 2, 'persistent': True, 'turns': 1,
+                'activeTurnCountedOnce': True, 'rejectedMessageUnpersisted': True,
+                'turnCompletedOnce': True, 'retryExecutedOnce': True}
+    if evidence != expected:
         raise DeployError('real backend admission rehearsal returned incomplete evidence')
 
 

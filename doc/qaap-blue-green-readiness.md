@@ -131,13 +131,16 @@ tokens, stale generations, idempotent close, competing-operation and non-owner r
 with the valid token forwarded through real Caddy being rejected, and an owning-operation rollback. For the
 conversation API check only, that isolated container runs local single-user auth (`NODE_ENV=development`,
 `QAAP_CLOUD_MODE=local`, `QAAP_SKIP_AUTH=true`) with
-disposable tmpfs storage and no user credentials. On one persistent HTTP connection it creates an empty,
-idle conversation before closing admission; while closed it retries that already-accepted create, attempts a
-second create, and checks that the rejected conversation was not persisted; after rollback it retries the
-rejected create twice and verifies exactly one new idle conversation exists. Both requests omit message text,
-so this proves the real conversation admission and persistence path without starting a turn, calling a model,
-using provider credentials, or performing external actions. It does not claim to test a real provider-backed
-turn or authenticated production browser session.
+disposable tmpfs storage and no user credentials. On one persistent HTTP connection it starts a real app turn
+using the local `shell` harness as a deterministic provider double (a command that signals start, waits on a
+tmpfs marker, and returns fixed text). The real runner, queue, conversation store, HTTP routes, Caddy path and
+SQLite-backed persistence stay in use; the runner and queue are not simulated. The rehearsal closes admission
+while that turn is running, verifies the drain counter reports exactly one active turn, rejects a second message
+without persisting its client message ID, then rolls back the fence and releases the accepted turn. It verifies
+that the accepted turn completes once and the rejected message can be retried after rollback, with duplicate
+submission producing only one execution. It also checks the previous empty-conversation create behavior and
+non-owner fence checks. No model provider, credentials, or external service is contacted. This remains an
+isolated single-user rehearsal, not an authenticated production browser session.
 
 Python fake-Docker tests cover the retirement state machine, including zero-count close,
 new-session recheck, timeout, wrong target, and idempotent retry. These tests do not
