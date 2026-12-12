@@ -23,23 +23,25 @@ raise SystemExit(result.returncode)
 PY
 }
 cleanup() {
+    record_candidate
+    if [[ -f "$TMP/candidates.tsv" ]]; then
+        active_identity=""
+        active_identity="$(python3 - "$PORT" <<'PY' 2>/dev/null || true
+import json, sys, urllib.request
+with urllib.request.urlopen(f'http://127.0.0.1:{sys.argv[1]}/qaap/api/deploy/readiness', timeout=2) as response:
+    payload = json.load(response)
+    print(payload.get('generation') or payload.get('version') or '')
+PY
+)"
+        while IFS=$'\t' read -r candidate candidate_net candidate_version candidate_upstream; do
+            # A live generation response is authoritative. If the route cannot be observed,
+            # retain candidates rather than guessing from the staged Caddyfile.
+            [[ -z "$candidate" || -z "$active_identity" || "$active_identity" == "$candidate" || "$active_identity" == "$candidate_version" ]] && continue
+            cleanup_docker rm -f "$candidate" >/dev/null 2>&1 || true
+            [[ -z "$candidate_net" ]] || cleanup_docker network rm "$candidate_net" >/dev/null 2>&1 || true
+        done < "$TMP/candidates.tsv"
+    fi
     cleanup_docker rm -f "$CADDY" "$ACTIVE" >/dev/null 2>&1 || true
-    if [[ -f "$TMP/transaction.json" ]]; then
-        candidate="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("container", ""))' "$TMP/transaction.json")"
-        candidate_net="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("network", ""))' "$TMP/transaction.json")"
-        [[ -z "$candidate" ]] || cleanup_docker rm -f "$candidate" >/dev/null 2>&1 || true
-        [[ -z "$candidate_net" ]] || cleanup_docker network rm "$candidate_net" >/dev/null 2>&1 || true
-    fi
-    if [[ -f "$TMP/retained-candidates" ]]; then
-        while IFS=' ' read -r retained_container retained_network; do
-            [[ -z "$retained_container" ]] || cleanup_docker rm -f "$retained_container" >/dev/null 2>&1 || true
-            [[ -z "$retained_network" ]] || cleanup_docker network rm "$retained_network" >/dev/null 2>&1 || true
-        done < "$TMP/retained-candidates"
-    fi
-    if [[ -f "$TMP/success-container" ]]; then
-        cleanup_docker rm -f "$(cat "$TMP/success-container")" >/dev/null 2>&1 || true
-        cleanup_docker network rm "$(cat "$TMP/success-network")" >/dev/null 2>&1 || true
-    fi
     cleanup_docker network rm "$NET" >/dev/null 2>&1 || true
     cleanup_docker image rm "qaap-bg-smoke-old:$SUFFIX" "qaap-bg-smoke-new:$SUFFIX" "qaap-bg-smoke-unready:$SUFFIX" >/dev/null 2>&1 || true
     rm -rf "$TMP"
@@ -47,6 +49,22 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
+record_candidate() {
+    [[ -n "${QAAP_BG_STATE_FILE:-}" && -f "$QAAP_BG_STATE_FILE" ]] || return 0
+    python3 - "$QAAP_BG_STATE_FILE" "$TMP/candidates.tsv" <<'PY'
+import json, pathlib, sys
+state = json.loads(pathlib.Path(sys.argv[1]).read_text())
+container, network = state.get('container'), state.get('network')
+version, upstream = state.get('version'), state.get('candidate_upstream')
+if container and network and version and upstream:
+    path = pathlib.Path(sys.argv[2])
+    row = f'{container}\t{network}\t{version}\t{upstream}'
+    existing = path.read_text().splitlines() if path.exists() else []
+    if row not in existing:
+        with path.open('a') as stream:
+            stream.write(row + '\n')
+PY
+}
 
 bash "$ROOT/scripts/qaap-git-source-download.test.sh"
 
@@ -100,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/hold':
             time.sleep(2)
-        data = {'ready': True, 'version': os.environ.get('VERSION', 'unset')}
+        data = {'ready': True, 'version': os.environ.get('VERSION', 'unset'),
+                'generation': os.environ.get('QAAP_BG_GENERATION', 'unset')}
         if os.environ.get('STATUS', 'legacy') != 'legacy':
             data.update({'prepared': os.environ.get('STATUS') == 'candidate-prepared',
                          'status': os.environ.get('STATUS'), 'servesTraffic': False,
@@ -115,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
 ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '4873'))), Handler).serve_forever()
 EOF
 cat > "$TMP/websocket-cutover.py" <<'EOF'
-import base64, os, socket, struct, subprocess, sys
+import base64, json, os, socket, struct, subprocess, sys
 
 port = int(os.environ['QAAP_BG_CADDY_LISTEN'])
 def read_exact(sock, size):
@@ -159,22 +178,22 @@ def send(sock, message):
     return data.decode()
 
 old = connect()
-active_version = os.environ['QAAP_BG_PREVIOUS_UPSTREAM'].rsplit(':', 1)[0]
-assert send(old, 'before-switch') == active_version + ':before-switch'
+previous_generation = os.environ['QAAP_BG_PREVIOUS_UPSTREAM'].rsplit(':', 1)[0]
+assert send(old, 'before-switch') == previous_generation + ':before-switch'
 env = os.environ.copy()
 if sys.argv[1] == 'success':
     env['QAAP_BG_VERSION'] = 'new'
     subprocess.run(['python3', os.environ['QAAP_BG_ORCHESTRATOR'], 'deploy'], env=env, check=True, stdout=subprocess.DEVNULL)
-    assert send(old, 'after-switch') == 'old:after-switch', 'established WebSocket did not stay on old backend'
+    candidate_generation = __import__('json').load(open(os.environ['QAAP_BG_STATE_FILE']))['container']
+    assert send(old, 'after-switch') == previous_generation + ':after-switch', 'established WebSocket did not stay on old backend'
     fresh = connect()
-    assert send(fresh, 'new-session') == 'new:new-session', 'new WebSocket did not reach candidate'
+    assert send(fresh, 'new-session') == candidate_generation + ':new-session', 'new WebSocket did not reach candidate'
     fresh.close()
-    print('PASS: bidirectional WebSocket stays on old backend across successful cutover; new session reaches candidate')
+    print(f'PASS: WebSocket cutover verified old={previous_generation} candidate={candidate_generation}')
 else:
     env['QAAP_BG_VERSION'] = 'new'
     env['QAAP_BG_PROXY_URL'] = f'http://127.0.0.1:{port + 1}'
-    import http.server, json, threading
-    previous_generation = env['QAAP_BG_PREVIOUS_UPSTREAM'].rsplit(':', 1)[0]
+    import http.server, threading
     verification_arrived = threading.Event()
     allow_verification = threading.Event()
     class VerificationHandler(http.server.BaseHTTPRequestHandler):
@@ -205,9 +224,6 @@ else:
     verification_server.server_close()
     result = subprocess.CompletedProcess(process.args, result_code)
     assert result.returncode != 0, 'intentional post-switch verification failure unexpectedly passed'
-    with open(os.path.join(os.environ['QAAP_BG_TMP'], 'retained-candidates'), 'a') as retained:
-        state = json.load(open(os.environ['QAAP_BG_STATE_FILE']))
-        retained.write(state['container'] + ' ' + state['network'] + '\n')
     subprocess.run(['docker', 'inspect', state['container']], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(['docker', 'network', 'inspect', state['network']], check=True, stdout=subprocess.DEVNULL)
     assert send(old, 'after-rollback') == previous_generation + ':after-rollback', 'pre-existing WebSocket left the previous backend'
@@ -218,7 +234,7 @@ else:
     assert send(fresh, 'rollback-route') == previous_generation + ':rollback-route', \
         'new WebSocket did not reach restored previous upstream'
     fresh.close()
-    print('PASS: bidirectional WebSocket survives rollback; new session reaches restored upstream')
+    print(f'PASS: WebSocket rollback verified previous={previous_generation} failed_candidate={candidate_generation}')
 old.close()
 EOF
 docker build -q --build-arg VERSION=old -t "qaap-bg-smoke-old:$SUFFIX" "$TMP" >/dev/null
@@ -260,10 +276,26 @@ version="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])
 pass 'real Caddy serves the old upstream'
 curl -fsS -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" > "$TMP/witness-before"
 grep -qi 'X-Witness: stable' <(curl -fsSi -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness") || fail 'witness header missing'
+curl -fsSi -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" > "$TMP/witness-before-headers"
 pass 'second Caddy site responds before route changes'
 assert_witness_unchanged() {
     curl -fsS -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" > "$TMP/witness-current"
     cmp -s "$TMP/witness-before" "$TMP/witness-current" || fail "witness site changed during $1"
+    curl -fsSi -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" > "$TMP/witness-current-headers"
+    grep -i '^X-Witness:' "$TMP/witness-before-headers" > "$TMP/witness-before-value"
+    grep -i '^X-Witness:' "$TMP/witness-current-headers" > "$TMP/witness-current-value" || fail "witness header missing during $1"
+    cmp -s "$TMP/witness-before-value" "$TMP/witness-current-value" || fail "witness header changed during $1"
+}
+restore_live_route() {
+    local expected_current="$1" destination="$2" expected_generation="$3"
+    QAAP_BG_CURRENT_UPSTREAM="$expected_current" python3 - "$ROOT/scripts/qaap-blue-green.py" "$QAAP_BG_CADDYFILE" "$destination" "$CADDY" <<'PY'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
+module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+module.write_route(pathlib.Path(sys.argv[2]), sys.argv[3], True, sys.argv[4])
+PY
+    live_generation="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d.get("generation",d.get("version","")))')"
+    [[ "$live_generation" == "$expected_generation" ]] || fail "live route is $live_generation after restoring $destination"
 }
 
 export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_CONTAINER_PORT=4874
@@ -274,6 +306,7 @@ export QAAP_BG_CADDY_LISTEN="$PORT" QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT" Q
 # Candidate startup failure is before the route switch and leaves old traffic serving.
 export QAAP_BG_IMAGE="qaap-bg-does-not-exist:$SUFFIX" QAAP_BG_VERSION=new
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'missing candidate image unexpectedly passed'; fi
+record_candidate
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'candidate startup failure changed route'
 assert_witness_unchanged 'start failure'
 pass 'candidate start failure leaves old upstream serving'
@@ -281,6 +314,7 @@ pass 'candidate start failure leaves old upstream serving'
 # Candidate failure before switch: readiness is healthy, but its SHA does not match the request.
 export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_VERSION=wrong
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'wrong build unexpectedly passed'; fi
+record_candidate
 route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" 2>&1 || true)"
 version="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$route_now" 2>/dev/null || true)"
 [[ "$version" == old ]] || { echo "After pre-switch failure: $route_now" >&2; docker logs "$CADDY" >&2; fail 'pre-switch failure changed route'; }
@@ -290,6 +324,7 @@ pass 'wrong candidate identity fails before switching and leaves old upstream se
 # Matching identity is insufficient when the explicit candidate state is not ready.
 export QAAP_BG_IMAGE="qaap-bg-smoke-unready:$SUFFIX" QAAP_BG_VERSION=new
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'unready candidate unexpectedly passed'; fi
+record_candidate
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'unready candidate changed route'
 assert_witness_unchanged 'readiness failure'
 pass 'matching build identity with unready state fails before switching'
@@ -298,11 +333,7 @@ pass 'matching build identity with unready state fails before switching'
 # reload takes effect, proxy check fails, then the component must reload the previous route.
 export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_VERSION=new QAAP_BG_PROXY_URL=http://127.0.0.1:$((PORT + 1))
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'proxy verification failure unexpectedly passed'; fi
-python3 - "$QAAP_BG_STATE_FILE" "$TMP/retained-candidates" <<'PY'
-import json,sys
-d=json.load(open(sys.argv[1]))
-with open(sys.argv[2], 'a') as f: f.write(d['container'] + ' ' + d['network'] + '\n')
-PY
+record_candidate
 export QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT"
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'post-switch failure did not restore old upstream'
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'rollback journal phase missing'
@@ -314,42 +345,54 @@ assert_witness_unchanged 'automatic rollback'
 sleep .25
 export QAAP_BG_VERSION=new
 python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null
+record_candidate
 wait "$held_pid"
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$TMP/held.json")" == old ]] || fail 'held request did not complete on old backend'
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == new ]] || fail 'successful proxy switch'
 assert_witness_unchanged 'successful route change'
 pass 'in-flight request completes on old backend while new requests reach candidate'
 
-# Exercise actual bidirectional WebSocket frames through real Caddy. The rollback case starts
-# after the successful cutover above and uses that committed candidate as the true previous route.
+# Exercise actual bidirectional WebSocket frames through real Caddy. First verify a successful
+# WebSocket cutover, then use that newly committed candidate as rollback's true previous route.
 export QAAP_BG_ORCHESTRATOR="$ROOT/scripts/qaap-blue-green.py" QAAP_BG_TMP="$TMP"
 previous_candidate="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
 export QAAP_BG_PREVIOUS_UPSTREAM="$previous_candidate:4874"
+python3 "$TMP/websocket-cutover.py" success
+record_candidate
+previous_candidate="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
+export QAAP_BG_PREVIOUS_UPSTREAM="$previous_candidate:4874"
+assert_witness_unchanged 'successful WebSocket cutover'
 python3 "$TMP/websocket-cutover.py" rollback
+record_candidate
+assert_witness_unchanged 'WebSocket rollback'
+restore_live_route "$previous_candidate:4874" "$ACTIVE:4873" "$ACTIVE"
 export QAAP_BG_PREVIOUS_UPSTREAM="$ACTIVE:4873"
 
-# Simulate SIGKILL after the route changed but before the journal committed. The next invocation
-# must restore the recorded old upstream before it tries to prepare its own candidate.
-candidate="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
-candidate_net="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["network"])' "$QAAP_BG_STATE_FILE")"
-printf '%s' "$candidate" > "$TMP/success-container"
-printf '%s' "$candidate_net" > "$TMP/success-network"
-python3 - "$QAAP_BG_STATE_FILE" <<'PY'
+# Simulate interruption after atomic file replacement but before Caddy reload. The file names
+# the candidate while the live Caddy process still serves ACTIVE; recovery must reload the
+# journal's previous destination and validate that live response before later cleanup.
+recovery_candidate="$previous_candidate"
+python3 - "$ROOT/scripts/qaap-blue-green.py" "$QAAP_BG_CADDYFILE" "$ACTIVE:4873" "$recovery_candidate:4874" <<'PY'
+import importlib.util, pathlib, sys
+spec=importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
+module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+module.replace_managed_upstream(pathlib.Path(sys.argv[2]), sys.argv[4], sys.argv[3])
+PY
+python3 - "$QAAP_BG_STATE_FILE" "$ACTIVE:4873" "$recovery_candidate:4874" "$recovery_candidate" <<'PY'
 import json,sys
-p=sys.argv[1]
-d=json.load(open(p))
-d['phase']='switching'
-json.dump(d,open(p,'w'))
+p=sys.argv[1]; d=json.load(open(p)); d.update({'phase':'switching','previous_upstream':sys.argv[2],
+    'candidate_upstream':sys.argv[3],'container':sys.argv[4]}); json.dump(d,open(p,'w'))
 PY
 export QAAP_BG_VERSION=wrong
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'recovery test candidate unexpectedly passed'; fi
+record_candidate
 route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
-[[ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$route_now")" == new ]] || fail 'interrupted transaction recovery did not preserve the journal previous upstream'
+[[ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["generation"])' "$route_now")" == "$ACTIVE" ]] || fail 'interrupted transaction recovery did not reload the recorded previous upstream'
 assert_witness_unchanged 'journal recovery rollback'
-pass 'next invocation idempotently recovers a switching journal already at its previous upstream'
+pass 'next invocation recovers a replace-before-reload interruption using the live route'
 
-# A preparing journal never touched the route; recovery must not reload Caddy. An already
-# restored previous route is also idempotent, while any third destination is rejected.
+# A preparing journal never touched the route; recovery must not reload Caddy. Also exercise
+# an interrupted journal whose file and live route are already restored to the previous target.
 python3 - "$QAAP_BG_STATE_FILE" "$QAAP_BG_CADDYFILE" <<'PY'
 import json,sys
 j=json.load(open(sys.argv[1])); j['phase']='preparing'; json.dump(j,open(sys.argv[1],'w'))
@@ -357,22 +400,42 @@ PY
 export QAAP_BG_VERSION=wrong
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'preparing recovery candidate unexpectedly passed'; fi
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'preparing failure journal phase missing'
+assert_witness_unchanged 'preparing journal recovery'
+record_candidate
+python3 - "$QAAP_BG_STATE_FILE" "$ACTIVE:4873" "$recovery_candidate:4874" "$recovery_candidate" <<'PY'
+import json,sys
+p=sys.argv[1]; d=json.load(open(p)); d.update({'phase':'switching','previous_upstream':sys.argv[2],
+    'candidate_upstream':sys.argv[3],'container':sys.argv[4]}); json.dump(d,open(p,'w'))
+PY
+if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'already-restored recovery candidate unexpectedly passed'; fi
+record_candidate
+[[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["generation"])')" == "$ACTIVE" ]] || fail 'already-restored journal changed the live route'
+assert_witness_unchanged 'already-restored journal recovery'
+pass 'interrupted transaction already restored is idempotent and keeps live previous route'
 pass 'preparing recovery leaves route intact and candidate failure rolls back without route mutation'
 
+candidate="$recovery_candidate"
+candidate_net="$(docker inspect -f '{{range $name, $net := .NetworkSettings.Networks}}{{$name}}{{end}}' "$candidate")"
 inspect="$(docker inspect "$candidate")"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1])[0]; assert all(m["Type"] == "tmpfs" for m in d["Mounts"]), d["Mounts"]; assert not any("docker.sock" in str(m) for m in d["Mounts"]); assert d["HostConfig"]["ReadonlyRootfs"]; assert d["HostConfig"]["CapDrop"] == ["ALL"]; assert d["HostConfig"]["PortBindings"] in (None, {})' "$inspect"
-inspect_network="$(docker network inspect "$(cat "$TMP/success-network")")"
+inspect_network="$(docker network inspect "$candidate_net")"
 python3 -c 'import json,sys; assert json.loads(sys.argv[1])[0]["Internal"] is True' "$inspect_network"
 pass 'candidate has only disposable tmpfs state, no Docker socket or published ports; root is read-only and capabilities are dropped'
 pass 'candidate network is internal and has no external route'
 [[ "$(docker inspect -f '{{.Id}}' "$CADDY")" == "$CADDY_ID" ]] || fail 'Caddy container restarted instead of reloading'
 pass 'Caddy container identity is unchanged across cutover and rollback reloads'
 
-# Explicitly tear down the committed rehearsal candidate after all routing assertions.
-docker rm -f "$candidate" >/dev/null
-docker network disconnect -f "$(cat "$TMP/success-network")" "$CADDY" >/dev/null 2>&1 || true
-docker network rm "$(cat "$TMP/success-network")" >/dev/null
-rm -f "$TMP/success-container" "$TMP/success-network"
+# Restore and verify the live route before retiring any rehearsal candidates or beginning the
+# real-image phase. Every entry comes from a journal captured at candidate creation time.
+[[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["generation"])')" == "$ACTIVE" ]] || fail 'mock candidate retirement attempted before live route restoration'
+while IFS=$'\t' read -r candidate_to_remove network_to_remove candidate_version candidate_upstream; do
+    [[ -z "$candidate_to_remove" ]] && continue
+    docker rm -f "$candidate_to_remove" >/dev/null 2>&1 || true
+    docker network disconnect -f "$network_to_remove" "$CADDY" >/dev/null 2>&1 || true
+    docker network rm "$network_to_remove" >/dev/null 2>&1 || true
+done < "$TMP/candidates.tsv"
+: > "$TMP/candidates.tsv"
+pass 'live mock route is verified restored before exact candidate inventory cleanup'
 
 # Build and run the actual Qaap image through the same candidate orchestrator. It receives only
 # disposable tmpfs state and an internal network; boot recovery is disabled and it cannot reach
@@ -389,16 +452,20 @@ export QAAP_BG_REHEARSAL=1
 # The earlier mock scenarios deliberately use a 3-second deadline. Give the real backend time
 # to restore its stores and finish startup before checking its candidate readiness contract.
 export QAAP_BG_TIMEOUT_SECONDS=120
+[[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["generation"])')" == "$ACTIVE" ]] || fail 'real-image phase started before live mock route restoration'
 python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null
+record_candidate
 real_response="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["ready"] is True and d["prepared"] is True and d["status"] == "candidate-prepared" and d["servesTraffic"] is False and d["build"] == sys.argv[2] and d["version"] == sys.argv[2], d' "$real_response" "$BUILD_SHA"
+assert_witness_unchanged 'real candidate cutover'
 pass 'real Qaap image starts in the isolated candidate network with disposable storage and its baked build identity'
 pass 'readiness confirms preparation and explicitly does not claim traffic-serving availability'
 
-# Tear down the real candidate after the cutover assertion. The route is restored to the old
-# mock upstream before removing the candidate, so the rehearsal remains reversible.
+# Restore and verify the old live mock route before removing the real candidate.
 real_container="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["container"])' "$QAAP_BG_STATE_FILE")"
 real_network="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["network"])' "$QAAP_BG_STATE_FILE")"
+restore_live_route "$real_container:4874" "$ACTIVE:4873" "$ACTIVE"
+assert_witness_unchanged 'real candidate route restoration'
 docker rm -f "$real_container" >/dev/null
 docker network disconnect -f "$real_network" "$CADDY" >/dev/null 2>&1 || true
 docker network rm "$real_network" >/dev/null
