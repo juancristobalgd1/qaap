@@ -172,35 +172,18 @@ ready_end_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
 total_ms=$(( (ready_end_ns - stop_start_ns) / 1000000 ))
 stop_ms=$(( (stop_done_ns - stop_start_ns) / 1000000 ))
 readiness_ms=$(( (ready_end_ns - stop_done_ns) / 1000000 ))
+echo "observed_stop_to_ready_total=${total_ms}ms"
+echo "observed_docker_stop=${stop_ms}ms"
+echo "observed_readiness_after_stop=${readiness_ms}ms"
+echo 'measurement=direct observed upper bound; includes Docker exec and probes; excludes Caddy latency'
+(( total_ms <= HANDOFF_BUDGET_SEC * 1000 )) || fail "complete stop-to-ready relay exceeded ${HANDOFF_BUDGET_SEC}s budget"
 [[ "$(probe_listening "$B_ID")" == LISTEN ]] || fail 'B readiness passed without positive LISTEN evidence'
 
 # Theia gracefulShutdown handles SIGTERM, awaits ordered contribution cleanup,
 # and intentionally exits 1. Validate Docker state and the complete log evidence.
 docker inspect -f '{{json .State}}' "$A_ID" >"$A_STATE_FILE" || fail 'could not inspect stopped A'
 docker logs "$A_ID" >"$A_LOGS_FILE" 2>&1 || fail 'could not capture complete stopped A logs'
-python3 - "$A_STATE_FILE" "$A_LOGS_FILE" <<'PY' || fail 'A graceful SIGTERM shutdown evidence was rejected'
-import json, sys
-with open(sys.argv[1], encoding='utf-8') as source:
-    state = json.load(source)
-with open(sys.argv[2], encoding='utf-8', errors='replace') as source:
-    logs = source.read()
-if state.get('Status') != 'exited' or state.get('Running') is not False:
-    raise SystemExit('A did not reach exited state')
-if state.get('ExitCode') != 1 or state.get('OOMKilled') is not False or 'Error' not in state or state.get('Error'):
-    raise SystemExit('A exit status, OOM, or Docker error evidence is invalid')
-lines = logs.lower().splitlines()
-started = [i for i, line in enumerate(lines) if '>>> stopping backend contributions...' in line]
-finished = [i for i, line in enumerate(lines) if '<<< all backend contributions have been stopped.' in line]
-if len(started) != 1 or len(finished) != 1 or started[0] >= finished[0]:
-    raise SystemExit('ordered contribution shutdown markers are missing or ambiguous')
-failures = ('backend contributions cleanup failed', 'backend root container cleanup failed',
-            'could not stop contribution', 'could not initialize contribution',
-            'could not configure contribution', 'could not start contribution',
-            'timed out', 'timeout', 'uncaught exception')
-if any(marker in line for marker in failures for line in lines):
-    raise SystemExit('shutdown logs contain cleanup, contribution, crash, or timeout errors')
-print('ok - A graceful SIGTERM shutdown verified')
-PY
+python3 scripts/qaap-prewarm-shutdown.py "$A_STATE_FILE" "$A_LOGS_FILE" || fail 'A graceful SIGTERM shutdown evidence was rejected'
 # A fresh, stopped container with the same mount must now be compatible with B,
 # proving the promoted backend owns the shared canonical lock.
 docker create --name "$C_NAME" --label "$LABEL_KEY=$RUN_ID" --network none --init \
@@ -209,9 +192,4 @@ C_ID="$(docker inspect -f '{{.Id}}' "$C_NAME")"
 [[ "$C_ID" =~ ^[0-9a-f]{64}$ ]] || fail 'could not capture complete post-promotion A ID'
 python3 scripts/qaap-prewarm-lock.py compatible "$B_ID" "$C_ID" --timeout 20 || fail 'promoted B did not prove ownership of the shared lock'
 echo 'ok - promoted B is lock holder; a fresh stopped A passes compatible'
-echo "observed_stop_to_ready_total=${total_ms}ms"
-echo "observed_docker_stop=${stop_ms}ms"
-echo "observed_readiness_after_stop=${readiness_ms}ms"
-echo 'measurement=direct observed upper bound; includes Docker exec and probes; excludes Caddy latency'
-(( total_ms <= HANDOFF_BUDGET_SEC * 1000 )) || fail "complete stop-to-ready relay exceeded ${HANDOFF_BUDGET_SEC}s budget"
 echo 'all two-backend prewarm checks passed'
