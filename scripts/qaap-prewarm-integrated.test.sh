@@ -114,9 +114,9 @@ verify_route() {
     check_caddy
 }
 
-BLUE_SHA="$(printf 'qaap-synthetic-blue:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -d' ' -f1)"
-GREEN_SHA="$(printf 'qaap-synthetic-green:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -d' ' -f1)"
-BAD_SHA="$(printf 'qaap-synthetic-invalid:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -d' ' -f1)"
+BLUE_SHA="$(printf 'qaap-synthetic-blue:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -c1-40)"
+GREEN_SHA="$(printf 'qaap-synthetic-green:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -c1-40)"
+BAD_SHA="$(printf 'qaap-synthetic-invalid:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -c1-40)"
 [[ "$BLUE_SHA" != "$GREEN_SHA" && "$BAD_SHA" != "$GREEN_SHA" ]] || fail 'synthetic SHA collision'
 
 STEP='creating disposable TLS CA and localhost certificate'
