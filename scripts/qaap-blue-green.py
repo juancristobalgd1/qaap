@@ -66,7 +66,11 @@ def rehearse_backend_admission(container: str, port: int, generation: str, build
 process.stdin.on('data',x=>raw+=x);process.stdin.on('end',async()=>{let agent;let stage='input';let observedStatus='none';try{
 const p=JSON.parse(raw);agent=new http.Agent({keepAlive:true,maxSockets:1});
 const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
- stage=path;observedStatus='none';
+ stage=path==='/qaap/api/agent-conversations'?'agent-conversations-collection'
+  :path.startsWith('/qaap/api/agent-conversations/')
+   ?(path.endsWith('/messages')?'agent-conversation-messages':'agent-conversation-detail')
+   :path.startsWith('/qaap/internal/deploy/')?path.slice('/qaap/internal/deploy/'.length):'other-request';
+ observedStatus='none';
  const data=body===undefined?undefined:Buffer.from(JSON.stringify(body));
  const headers={};if(data){headers['content-type']='application/json';headers['content-length']=String(data.length);}
  if(token)headers['x-qaap-admission-token']=token;
@@ -78,8 +82,7 @@ const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
   res.on('end',()=>{observedStatus=String(res.statusCode);resolve({status:res.statusCode,body:text,socket:socketId});});
  });req.on('error',reject);if(data)req.write(data);req.end();
 });
-const assert=(ok,message)=>{if(!ok)throw new Error(message);};
-const assertCode=(ok,code)=>{if(!ok)throw new Error('BG_REHEARSAL_ASSERT:'+code);};
+const assertCode=(ok,code)=>{if(!ok){stage='assert:'+code;throw new Error('BG_REHEARSAL_ASSERT:'+code);}};
 const decode=r=>{try{return JSON.parse(r.body);}catch{return {};}};
 const safeReason=r=>{
  const body=decode(r),text=String(body.error||body.code||'no response detail').toLowerCase();
@@ -94,11 +97,11 @@ const operationId=p.operationId;
 const otherOperation=p.otherOperationId;
 const fence=(fenced,op=operationId,extra={})=>({build:p.build,generation:p.generation,operationId:op,fenced,...extra});
 const deniedNoToken=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true));
-assert(deniedNoToken.status===404,'unauthorized local fence request was not hidden');
+assertCode(deniedNoToken.status===404,'fence-no-token-hidden');
 const deniedWrongToken=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),'wrong-token');
-assert(deniedWrongToken.status===404,'wrong-token local fence request was not hidden');
+assertCode(deniedWrongToken.status===404,'fence-wrong-token-hidden');
 const wrongGeneration=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true,operationId,{generation:'stale-generation'}),p.token);
-assert(wrongGeneration.status===409,'stale generation was accepted');
+assertCode(wrongGeneration.status===409,'fence-stale-generation-rejected');
 const conversationPath='/qaap/api/agent-conversations';
 const cwd='/workspace/repos/users/_dev/qaap-bg-admission/rehearsal';
 const create=(clientRequestId,agent='qaiq')=>({cwd,agent,clientRequestId});
@@ -109,38 +112,38 @@ const key='qaap-bg-'+p.generation.replace(/[^A-Za-z0-9]/g,'');
 const startFile='/tmp/'+key+'-started',releaseFile='/tmp/'+key+'-release',runFile='/tmp/'+key+'-runs';
 const fs=require('fs');
 const before=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation,'shell'));
-assert(before.status===201,`real conversation API pre-fence request returned HTTP ${before.status} (${safeReason(before)})`);
+assertCode(before.status===201,'conversation-create-before-fence');
 const beforeConv=decode(before);
-assert(beforeConv.status==='idle'&&Array.isArray(beforeConv.messages)&&beforeConv.messages.length===0,
- 'pre-fence conversation was not idle before submitting a turn');
+assertCode(beforeConv.status==='idle'&&Array.isArray(beforeConv.messages)&&beforeConv.messages.length===0,
+ 'pre-fence-conversation-dto');
+assertCode(typeof beforeConv.id==='string'&&beforeConv.id.length>0,'pre-fence-conversation-id');
 const firstCommand=`printf 'first\\n' >> ${runFile}; touch ${startFile}; while [ ! -f ${releaseFile} ]; do sleep 0.05; done; printf 'deterministic local rehearsal reply\\n'`;
 const firstTurn=await request('127.0.0.1',p.port,turnPath(beforeConv.id),{
  content:firstCommand,agent:'shell',clientMessageId:'blue-green-active-turn-'+p.generation,
 });
-assert(firstTurn.status===202,`real app turn was not accepted (${firstTurn.status}, ${safeReason(firstTurn)})`);
+assertCode(firstTurn.status===202,'active-turn-accepted');
 await waitFor(async()=>fs.existsSync(startFile),'deterministic provider double to start');
 const close=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
-assert(close.status===200&&decode(close).fenced===true,'authenticated fence close failed');
+assertCode(close.status===200&&decode(close).fenced===true,'fence-owner-close');
 const activeStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
-assert(activeStatus.status===200&&decode(activeStatus).activeTurns===1,
- 'active app turn was not counted exactly once after closing admission');
+assertCode(activeStatus.status===200&&decode(activeStatus).activeTurns===1,'active-turn-counted-once');
 const idempotentClose=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
-assert(idempotentClose.status===200&&decode(idempotentClose).operationId===operationId,'same operation was not idempotent');
+assertCode(idempotentClose.status===200&&decode(idempotentClose).operationId===operationId,'fence-close-idempotent');
 const competing=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true,otherOperation),p.token);
-assert(competing.status===409,'competing operation took fence ownership');
+assertCode(competing.status===409,'fence-competing-owner-rejected');
 const wrongRollback=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(false,otherOperation),p.token);
-assert(wrongRollback.status===409,'non-owner rollback opened the fence');
+assertCode(wrongRollback.status===409,'fence-non-owner-rollback-rejected');
 const throughProxy=await request(p.caddy,p.listen,'/qaap/internal/deploy/admission-fence',fence(false),p.token);
-assert(throughProxy.status===404,'proxy-forwarded fence request was not rejected');
+assertCode(throughProxy.status===404,'fence-route-not-proxied');
 const priorRetry=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation,'shell'));
-assert(priorRetry.status===201&&decode(priorRetry).id===beforeConv.id,'previously accepted create was duplicated while fenced');
+assertCode(priorRetry.status===201&&decode(priorRetry).id===beforeConv.id,'accepted-create-idempotent-while-fenced');
 const rejectedMessageId='blue-green-message-during-'+p.generation;
 const rejectedMessage=await request('127.0.0.1',p.port,turnPath(beforeConv.id),{
  content:'printf forbidden\\n',agent:'shell',clientMessageId:rejectedMessageId,
 });
-assert(rejectedMessage.status===400&&safeReason(rejectedMessage)==='admission-closed'
+assertCode(rejectedMessage.status===400&&safeReason(rejectedMessage)==='admission-closed'
  &&/did not accept|not saved/i.test(decode(rejectedMessage).error||''),
- `fenced message returned HTTP ${rejectedMessage.status} (${safeReason(rejectedMessage)})`);
+ 'rejected-message-not-accepted');
 const duringTurn=await getConversation(beforeConv.id);
 const activeConversation=decode(duringTurn);
 assertCode(duringTurn.status===200&&activeConversation.status==='streaming'
@@ -150,27 +153,29 @@ assertCode(duringTurn.status===200&&activeConversation.status==='streaming'
  'rejected-message-mutated-active-conversation');
 const rejectedKey='blue-green-during-'+p.generation;
 const during=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
-assert(during.status===400&&safeReason(during)==='admission-closed'
+assertCode(during.status===400&&safeReason(during)==='admission-closed'
  &&/did not accept|not saved/i.test(decode(during).error||''),
- `fenced conversation create returned HTTP ${during.status} (${safeReason(during)})`);
+ 'rejected-create-not-accepted');
 const listedDuring=await request('127.0.0.1',p.port,conversationPath);
 const rowsDuring=decode(listedDuring).conversations;
-assert(listedDuring.status===200&&Array.isArray(rowsDuring)&&rowsDuring.length===1&&rowsDuring[0].id===beforeConv.id,
- 'rejected conversation create was persisted');
+assertCode(listedDuring.status===200&&Array.isArray(rowsDuring)&&rowsDuring.length===1&&rowsDuring[0].id===beforeConv.id,
+ 'rejected-create-not-persisted');
 const status=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
-assert(status.status===200&&decode(status).admissionFence===true&&decode(status).fenceOperation===operationId,
- 'drain status did not report the active operation-owned fence');
+assertCode(status.status===200&&decode(status).admissionFence===true&&decode(status).fenceOperation===operationId,
+ 'fence-reported-with-owner');
 const reopen=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(false),p.token);
-assert(reopen.status===200&&decode(reopen).fenced===false,'owning operation could not roll back');
+assertCode(reopen.status===200&&decode(reopen).fenced===false,'fence-owner-rollback');
 const after=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
-assert(after.status===201,'rejected request was not retryable after rollback');
+assertCode(after.status===201,'rejected-create-retryable-after-rollback');
 const afterConv=decode(after);
+assertCode(typeof afterConv.id==='string'&&afterConv.id.length>0&&afterConv.status==='idle'
+ &&Array.isArray(afterConv.messages)&&afterConv.messages.length===0,'retry-create-conversation-dto');
 const afterRetry=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
-assert(afterRetry.status===201&&decode(afterRetry).id===afterConv.id,'accepted retry duplicated after rollback');
+assertCode(afterRetry.status===201&&decode(afterRetry).id===afterConv.id,'accepted-create-idempotent-after-rollback');
 const listedAfter=await request('127.0.0.1',p.port,conversationPath);
 const rowsAfter=decode(listedAfter).conversations;
-assert(listedAfter.status===200&&Array.isArray(rowsAfter)&&rowsAfter.length===2,
- 'conversation count changed across rejected request/retry');
+assertCode(listedAfter.status===200&&Array.isArray(rowsAfter)&&rowsAfter.length===2,
+ 'conversation-count-after-retry');
 const rowsById=new Map(rowsAfter.map(row=>[row.id,row]));
 assertCode(rowsById.size===2&&rowsById.has(beforeConv.id)&&rowsById.has(afterConv.id),
  'accepted-conversation-identifiers-mismatch');
@@ -178,27 +183,30 @@ assertCode(rowsById.get(beforeConv.id).status==='streaming'
  &&rowsById.get(afterConv.id).status==='idle',
  'accepted-conversation-status-mismatch');
 const finalStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
-assert(finalStatus.status===200&&decode(finalStatus).admissionFence===false,'rollback did not reopen admission');
+assertCode(finalStatus.status===200&&decode(finalStatus).admissionFence===false,'fence-open-after-rollback');
 fs.writeFileSync(releaseFile,'release');
 await waitFor(async()=>{const result=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');return result.status===200&&decode(result).activeTurns===0;},'active app turn completion');
 const completedTurn=await getConversation(beforeConv.id);
 const completedMessages=decode(completedTurn).messages||[];
-assert(completedTurn.status===200&&decode(completedTurn).status==='idle'
- &&completedMessages.filter(message=>message.role==='agent').length===1,
- 'the already accepted turn did not complete exactly once');
+assertCode(completedTurn.status===200,'completed-turn-detail-http');
+assertCode(decode(completedTurn).status==='idle','completed-turn-status-idle');
+assertCode(Array.isArray(decode(completedTurn).messages),'completed-turn-messages-array');
+assertCode(completedMessages.length===2,'completed-turn-message-count-two');
+assertCode(completedMessages.filter(message=>message.role==='user').length===1,'completed-turn-user-message-count-one');
+assertCode(completedMessages.filter(message=>message.role==='agent').length===1,'completed-turn-agent-message-count-one');
 const retryCommand=`printf 'retry\\n' >> ${runFile}; printf 'deterministic retry reply\\n'`;
 const retryBody={content:retryCommand,agent:'shell',clientMessageId:rejectedMessageId};
 const retryMessage=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
-assert(retryMessage.status===202,`rejected message was not retryable after rollback (${retryMessage.status})`);
+assertCode(retryMessage.status===202,'rejected-message-retryable-after-rollback');
 const duplicateRetry=await request('127.0.0.1',p.port,turnPath(beforeConv.id),retryBody);
-assert(duplicateRetry.status===202,'idempotent retry did not return the accepted conversation');
+assertCode(duplicateRetry.status===202,'retried-message-idempotent');
 await waitFor(async()=>{const result=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');return result.status===200&&decode(result).activeTurns===0;},'retried turn completion');
 const localRuns=fs.readFileSync(runFile,'utf8').trim().split(/\\r?\\n/);
-assert(localRuns.filter(line=>line==='first').length===1&&localRuns.filter(line=>line==='retry').length===1,
- 'accepted active turn or post-rollback retry executed more than once');
-assert(before.socket===firstTurn.socket&&firstTurn.socket===close.socket&&close.socket===priorRetry.socket
+assertCode(localRuns.filter(line=>line==='first').length===1,'active-provider-command-executed-once');
+assertCode(localRuns.filter(line=>line==='retry').length===1,'retried-provider-command-executed-once');
+assertCode(before.socket===firstTurn.socket&&firstTurn.socket===close.socket&&close.socket===priorRetry.socket
  &&priorRetry.socket===during.socket&&during.socket===after.socket&&after.socket===afterRetry.socket,
- 'conversation route did not reuse one persistent backend connection');
+ 'conversation-route-reuses-persistent-connection');
 agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:1,
  activeTurnCountedOnce:true,rejectedMessageUnpersisted:true,turnCompletedOnce:true,retryExecutedOnce:true}));
 }catch(error){agent?.destroy();const name=error&&typeof error.name==='string'&&/^[A-Za-z]+$/.test(error.name)?error.name:'Error';const raw=String(error&&error.message||'');const safeMessage=raw.startsWith('BG_REHEARSAL_ASSERT:')?raw.slice('BG_REHEARSAL_ASSERT:'.length):(/timed out/.test(raw)?'timeout':'request-failed');process.stderr.write(JSON.stringify({diagnostic:'backend-admission-rehearsal',stage,errorType:name,expected:safeMessage,obtained:`HTTP ${observedStatus}`}));process.exitCode=1;}});"""
