@@ -32,7 +32,17 @@ mkdir -p "$TEST_ROOT/bin"
 cat > "$TEST_ROOT/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 case "$1" in
-    events) [[ -n "${FAKE_EVENTS_FAIL:-}" ]] && exit 1; printf '%s' "${FAKE_EVENTS:-}" ;;
+    events)
+        # Docker 29 accepts only {{.Actor.ID}} on events; {{.ID}} fails like the real daemon (exit 64).
+        if [[ "$*" == *'{{.ID}}'* ]]; then
+            echo "can't evaluate field ID in type *events.Message" >&2
+            exit 64
+        fi
+        if [[ -n "${FAKE_EVENTS_FAIL:-}" ]]; then
+            echo "Error response from daemon: fake events failure" >&2
+            exit 1
+        fi
+        printf '%s' "${FAKE_EVENTS:-}" ;;
     compose)
         case "$2" in
             ps) printf '%s\n' "${FAKE_OLD_ID:-}" ;;
@@ -84,7 +94,15 @@ got="$(FAKE_EVENTS="$(ev 3500 die $OLD)
 expect "$got" "$P stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=400" 'partial events degrade per phase'
 
 got="$(FAKE_EVENTS_FAIL=1 FAKE_LOGS_FAIL=1 run $((T0 + 14900)))"
-expect "$got" "$P stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a" 'failing docker still prints a line and exits 0'
+expect "$(printf '%s\n' "$got" | tail -n 1)" "$P stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a" 'failing docker still prints the phases line with n/a'
+expect "$(printf '%s\n' "$got" | head -n 1)" '[qaap-vps-update] QAAP_DEPLOY_PHASES note: docker events failed: Error response from daemon: fake events failure' 'docker events failure prints one note line with the first stderr line'
+expect "$(printf '%s\n' "$got" | wc -l | tr -d ' ')" 2 'events failure adds exactly one note line'
+
+# Regression guard: the old {{.ID}} format is rejected by the fake daemon, so the phases stay n/a.
+got="$(PATH="$TEST_ROOT/bin:$PATH" bash -c 'set -euo pipefail; docker events --format "{{.TimeNano}} {{.Action}} {{.ID}}"' 2>&1 || true)"
+expect "$got" "can't evaluate field ID in type *events.Message" 'fake docker rejects {{.ID}} with exit 64'
+got="$(PATH="$TEST_ROOT/bin:$PATH" bash -c 'docker events --format "{{.TimeNano}} {{.Action}} {{.Actor.ID}}"; echo "rc=$?"')"
+expect "$got" "rc=0" 'fake docker accepts {{.Actor.ID}}'
 
 got="$(PATH="$TEST_ROOT/bin:$PATH" bash -c 'set -euo pipefail; source "$1"; switch_phases_line ""' _ "$TEST_ROOT/phases.sh")"
 expect "$got" "$P stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a" 'no T0 recorded prints n/a'

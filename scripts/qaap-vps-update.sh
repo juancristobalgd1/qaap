@@ -524,15 +524,25 @@ switch_phases_line() {
     local ok_ms="${1:-}" t0="${SWITCH_PHASES_T0_MS:-}" old_id="${SWITCH_PHASES_OLD_ID:-}"
     local stop_ms=n/a recreate_ms=n/a boot_ms=n/a ready_ms=n/a
     if [[ "$t0" =~ ^[0-9]+$ ]] && command -v docker >/dev/null 2>&1; then
-        local since until_s events ts act id is_old kill_ms='' die_ms='' start_ms=''
+        local since until_s events events_err events_status=0 events_first ts act id is_old kill_ms='' die_ms='' start_ms=''
         local since_iso logs iso serving_ms=''
         since="$((t0 / 1000)).$(printf '%03d' $((t0 % 1000)))"
         until_s="$(date +%s 2>/dev/null || true)"
         [[ "$until_s" =~ ^[0-9]+$ ]] || until_s=''
         if [[ -n "$until_s" ]]; then
+            # The daemon keeps only a ~256-event ring buffer, and healthcheck churn fills it in ~8-10 min, so this
+            # query must run right after the switch, as it does here. Docker 29 rejects {{.ID}} on events (exit 64);
+            # the container id is {{.Actor.ID}}, which still matches `docker compose ps -q theia`. Stderr is kept so
+            # a failure prints one note line instead of a silent n/a; it never fails the deploy.
+            events_err="$(mktemp -t qaap-deploy-events.XXXXXXXX 2>/dev/null || echo /dev/null)"
             events="$(timeout 5 docker events --since "$since" --until "$((until_s + 1))" --filter type=container \
                 --filter label=com.docker.compose.service=theia --filter event=kill --filter event=die \
-                --filter event=start --format '{{.TimeNano}} {{.Action}} {{.ID}}' 2>/dev/null || true)"
+                --filter event=start --format '{{.TimeNano}} {{.Action}} {{.Actor.ID}}' 2>"$events_err")" || events_status=$?
+            if (( events_status != 0 )); then
+                events_first="$(sed -n '1p' "$events_err" | tr -d '\r')"
+                echo "[qaap-vps-update] QAAP_DEPLOY_PHASES note: docker events failed: ${events_first:-exit status $events_status}"
+            fi
+            [[ "$events_err" == /dev/null ]] || rm -f -- "$events_err"
             while read -r ts act id; do
                 [[ "$ts" =~ ^[0-9]+$ ]] || continue
                 ts=$((ts / 1000000))
