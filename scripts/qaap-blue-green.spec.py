@@ -26,6 +26,7 @@ class CandidateEnvironmentTest(unittest.TestCase):
             '--env', 'QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke',
             '--env', 'QAAP_GITHUB_CLIENT_SECRET=not-a-real-secret',
             '--env', 'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874',
+            '--env', 'NODE_ENV=development',
             '--env', 'QAAP_CLOUD_MODE=local',
             '--env', 'QAAP_SKIP_AUTH=true',
         ])

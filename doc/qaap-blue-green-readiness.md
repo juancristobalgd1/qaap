@@ -129,7 +129,8 @@ The WebSocket test uses simulated upstream servers. In addition to readiness, th
 exercises the generation/operation fence through its loopback HTTP listener. It verifies missing and wrong
 tokens, stale generations, idempotent close, competing-operation and non-owner rollback rejection, a request
 with the valid token forwarded through real Caddy being rejected, and an owning-operation rollback. For the
-conversation API check only, that isolated container runs local single-user auth (`QAAP_SKIP_AUTH=true`) with
+conversation API check only, that isolated container runs local single-user auth (`NODE_ENV=development`,
+`QAAP_CLOUD_MODE=local`, `QAAP_SKIP_AUTH=true`) with
 disposable tmpfs storage and no user credentials. On one persistent HTTP connection it creates an empty,
 idle conversation before closing admission; while closed it retries that already-accepted create, attempts a
 second create, and checks that the rejected conversation was not persisted; after rollback it retries the

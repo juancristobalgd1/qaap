@@ -53,6 +53,7 @@ def rehearsal_oauth_args(env: Mapping[str, str] = os.environ) -> list[str]:
         '--env', 'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874',
         # This candidate has no host port and only joins an internal network. Local single-user
         # auth lets the rehearsal exercise the real conversation API without a GitHub session.
+        '--env', 'NODE_ENV=development',
         '--env', 'QAAP_CLOUD_MODE=local',
         '--env', 'QAAP_SKIP_AUTH=true',
     ]
@@ -78,6 +79,15 @@ const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
 });
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
 const decode=r=>{try{return JSON.parse(r.body);}catch{return {};}};
+const safeReason=r=>{
+ const body=decode(r),text=String(body.error||body.code||'no response detail').toLowerCase();
+ if(/auth|session|login/.test(text))return 'authentication';
+ if(/harness|agent|qaiq/.test(text))return 'agent-preflight';
+ if(/workspace|cwd|project|repository/.test(text))return 'workspace-resolution';
+ if(/admission|closed/.test(text))return 'admission-closed';
+ if(body.code&&/^[a-z0-9_-]{1,60}$/i.test(body.code))return body.code;
+ return 'other';
+};
 const operationId=p.operationId;
 const otherOperation=p.otherOperationId;
 const fence=(fenced,op=operationId,extra={})=>({build:p.build,generation:p.generation,operationId:op,fenced,...extra});
@@ -91,7 +101,7 @@ const conversationPath='/qaap/api/agent-conversations';
 const cwd='/workspace/repos/users/_dev/qaap-bg-admission/rehearsal';
 const create=(clientRequestId)=>({cwd,agent:'qaiq',clientRequestId});
 const before=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation));
-assert(before.status===201,'real conversation API did not accept the pre-fence request');
+assert(before.status===201,`real conversation API pre-fence request returned HTTP ${before.status} (${safeReason(before)})`);
 const beforeConv=decode(before);
 assert(beforeConv.status==='idle'&&Array.isArray(beforeConv.messages)&&beforeConv.messages.length===0,
  'pre-fence request unexpectedly started a turn');
