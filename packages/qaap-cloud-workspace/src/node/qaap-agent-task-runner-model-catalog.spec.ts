@@ -4,6 +4,7 @@
 // ****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
@@ -19,8 +20,20 @@ import {
 import { listModelsForAgentExtracted } from './qaap-agent-task-runner-render2';
 import { sharedQaapAgentModelUnavailableRegistry } from './qaap-agent-model-unavailable-registry';
 
-// Persisted catalogs of the discoveries in this spec go to a temp dir, never to the real ~/.qaap.
-setNativeModelCatalogStoreDirForTests(path.join(os.tmpdir(), `qaap-runner-catalog-store-${process.pid}`));
+// Persisted catalogs of the discoveries in this spec go to a fresh temp dir, never to ~/.qaap or
+// another spec's removed sandbox. The native-models specs share this process-wide test override.
+let catalogSandbox: string;
+beforeEach(() => {
+    catalogSandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-runner-catalog-store-'));
+    setNativeModelCatalogStoreDirForTests(path.join(catalogSandbox, 'store'));
+    clearNativeAgentModelCache();
+});
+
+afterEach(() => {
+    clearNativeAgentModelCache();
+    setNativeModelCatalogStoreDirForTests(undefined);
+    fs.rmSync(catalogSandbox, { recursive: true, force: true });
+});
 
 describe('QAIQ/OpenClaude model routing', () => {
     it('does not inject QAIQ Settings flags into an unpinned OpenClaude task', () => {

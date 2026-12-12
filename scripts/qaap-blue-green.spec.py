@@ -21,6 +21,36 @@ SPEC.loader.exec_module(qaap_blue_green)
 
 
 class CandidateEnvironmentTest(unittest.TestCase):
+    def test_admission_rehearsal_checks_expected_ids_and_active_turn_state(self) -> None:
+        evidence = {
+            'ok': True, 'conversations': 2, 'persistent': True, 'turns': 1,
+            'activeTurnCountedOnce': True, 'rejectedMessageUnpersisted': True,
+            'turnCompletedOnce': True, 'retryExecutedOnce': True,
+        }
+        with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
+            returncode=0, stdout=json.dumps(evidence), stderr='')) as run:
+            qaap_blue_green.rehearse_backend_admission(
+                'candidate', 4873, 'generation', 'build', 'secret-token', 'caddy', '8080')
+        script = run.call_args.args[0][-1]
+        self.assertIn("rowsById.has(beforeConv.id)&&rowsById.has(afterConv.id)", script)
+        self.assertIn("rowsById.get(beforeConv.id).status==='streaming'", script)
+        self.assertIn("rowsById.get(afterConv.id).status==='idle'", script)
+        self.assertIn("activeConversation.messages.length===1", script)
+
+    def test_admission_rehearsal_failure_diagnostic_is_classified_and_sanitized(self) -> None:
+        with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
+            returncode=1,
+            stdout='',
+            stderr='BG_REHEARSAL_ASSERT:accepted-conversation-identifiers-mismatch secret-token',
+        )):
+            with self.assertRaisesRegex(
+                qaap_blue_green.DeployError,
+                'assertion accepted-conversation-identifiers-mismatch',
+            ) as error:
+                qaap_blue_green.rehearse_backend_admission(
+                    'candidate', 4873, 'generation', 'build', 'secret-token', 'caddy', '8080')
+        self.assertNotIn('secret-token', str(error.exception))
+
     def test_rehearsal_flag_supplies_only_inert_local_auth_configuration(self) -> None:
         self.assertEqual(qaap_blue_green.rehearsal_oauth_args({'QAAP_BG_REHEARSAL': '1'}), [
             '--env', 'QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke',

@@ -78,6 +78,7 @@ const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
  });req.on('error',reject);if(data)req.write(data);req.end();
 });
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
+const assertCode=(ok,code)=>{if(!ok)throw new Error('BG_REHEARSAL_ASSERT:'+code);};
 const decode=r=>{try{return JSON.parse(r.body);}catch{return {};}};
 const safeReason=r=>{
  const body=decode(r),text=String(body.error||body.code||'no response detail').toLowerCase();
@@ -140,8 +141,12 @@ assert(rejectedMessage.status===400&&safeReason(rejectedMessage)==='admission-cl
  &&/did not accept|not saved/i.test(decode(rejectedMessage).error||''),
  `fenced message returned HTTP ${rejectedMessage.status} (${safeReason(rejectedMessage)})`);
 const duringTurn=await getConversation(beforeConv.id);
-assert(duringTurn.status===200&&!JSON.stringify(decode(duringTurn)).includes(rejectedMessageId),
- 'rejected message was persisted during the active turn');
+const activeConversation=decode(duringTurn);
+assertCode(duringTurn.status===200&&activeConversation.status==='streaming'
+ &&Array.isArray(activeConversation.messages)&&activeConversation.messages.length===1
+ &&activeConversation.messages[0].role==='user'&&activeConversation.messages[0].content===firstCommand
+ &&!JSON.stringify(activeConversation).includes(rejectedMessageId),
+ 'rejected-message-mutated-active-conversation');
 const rejectedKey='blue-green-during-'+p.generation;
 const during=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
 assert(during.status===400&&safeReason(during)==='admission-closed'
@@ -165,8 +170,12 @@ const listedAfter=await request('127.0.0.1',p.port,conversationPath);
 const rowsAfter=decode(listedAfter).conversations;
 assert(listedAfter.status===200&&Array.isArray(rowsAfter)&&rowsAfter.length===2,
  'conversation count changed across rejected request/retry');
-assert(new Set(rowsAfter.map(row=>row.id)).size===2&&rowsAfter.every(row=>row.status==='idle'),
- 'accepted test conversations were duplicated or started a turn');
+const rowsById=new Map(rowsAfter.map(row=>[row.id,row]));
+assertCode(rowsById.size===2&&rowsById.has(beforeConv.id)&&rowsById.has(afterConv.id),
+ 'accepted-conversation-identifiers-mismatch');
+assertCode(rowsById.get(beforeConv.id).status==='streaming'
+ &&rowsById.get(afterConv.id).status==='idle',
+ 'accepted-conversation-status-mismatch');
 const finalStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
 assert(finalStatus.status===200&&decode(finalStatus).admissionFence===false,'rollback did not reopen admission');
 fs.writeFileSync(releaseFile,'release');
@@ -191,7 +200,7 @@ assert(before.socket===firstTurn.socket&&firstTurn.socket===close.socket&&close.
  'conversation route did not reuse one persistent backend connection');
 agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:1,
  activeTurnCountedOnce:true,rejectedMessageUnpersisted:true,turnCompletedOnce:true,retryExecutedOnce:true}));
-}catch(error){agent?.destroy();process.stderr.write(String(error&&error.message||error));process.exitCode=1;}});"""
+}catch(error){agent?.destroy();process.stderr.write(String(error&&error.message||'backend rehearsal failed'));process.exitCode=1;}});"""
     payload = json.dumps({'port': port, 'generation': generation, 'build': build,
                           'token': token, 'caddy': caddy, 'listen': int(listen),
                           'operationId': str(uuid.uuid4()), 'otherOperationId': str(uuid.uuid4())})
@@ -202,7 +211,9 @@ agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsA
     except subprocess.TimeoutExpired as error:
         raise DeployError('real backend admission rehearsal timed out') from error
     if result.returncode:
-        raise DeployError('real backend admission rehearsal failed: ' + (result.stderr or 'backend assertion failed'))
+        diagnostic = re.search(r'BG_REHEARSAL_ASSERT:([a-z0-9-]+)', result.stderr or '')
+        detail = f'assertion {diagnostic.group(1)}' if diagnostic else 'request or assertion failed'
+        raise DeployError(f'real backend admission rehearsal failed: {detail}')
     try:
         evidence = json.loads(result.stdout)
     except json.JSONDecodeError as error:
@@ -722,12 +733,12 @@ def main() -> int:
                 raise DeployError('proxy verification returned not-ready or wrong build identity')
             if os.environ.get('QAAP_BG_REHEARSAL') == '1':
                 # All writes are confined to the candidate's disposable /workspace tmpfs. The
-                # conversation requests have no message, so they exercise persistence and
-                # idempotency without creating a turn or invoking an agent/provider.
+                # deterministic shell provider holds one intentional turn across the fence; a
+                # second idle conversation exercises create idempotency alongside it.
                 run('docker', 'exec', name, 'mkdir', '-p', '/workspace/repos/users/_dev/qaap-bg-admission/rehearsal')
                 rehearse_backend_admission(name, candidate_port, name, expected_version,
                                            admission_token, caddy, listen)
-                print('real backend fence and persistent conversation rehearsal passed (2 idle records; 0 turns)')
+                print('real backend fence and conversation rehearsal passed (2 expected records; 1 intentional turn)')
             pending['phase'] = 'committed'
             atomic_json(state, pending)
             print(f"committed {expected_version}; candidate {name} retained")
