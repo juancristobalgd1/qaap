@@ -102,6 +102,7 @@ function installFakes(
     Object.assign(store, {
         streamMetrics: { recordLatencyMark: () => undefined },
         taskRunner: {
+            isAdmissionClosedForDeploy: () => false,
             defaultAgent: () => QAIQ_AGENT_ID,
             normalizeAgentId: (agentId: string) => {
                 const normalized = agentId?.toLowerCase();
