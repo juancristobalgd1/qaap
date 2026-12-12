@@ -69,8 +69,11 @@ const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
  const headers={};if(data){headers['content-type']='application/json';headers['content-length']=String(data.length);}
  if(token)headers['x-qaap-admission-token']=token;
  const req=http.request({host,port,path,method:data?'POST':'GET',headers,agent},res=>{
+  const socket=res.socket;
+  if(!socket){reject(new Error('HTTP response socket was unavailable'));return;}
+  const socketId=`${socket.localPort}:${socket.remotePort}`;
   let text='';res.setEncoding('utf8');res.on('data',chunk=>text+=chunk);
-  res.on('end',()=>resolve({status:res.statusCode,body:text,socket:`${res.socket.localPort}:${res.socket.remotePort}`}));
+  res.on('end',()=>resolve({status:res.statusCode,body:text,socket:socketId}));
  });req.on('error',reject);if(data)req.write(data);req.end();
 });
 const assert=(ok,message)=>{if(!ok)throw new Error(message);};
