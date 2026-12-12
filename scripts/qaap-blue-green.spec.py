@@ -93,6 +93,47 @@ process.stdout.write(JSON.stringify({{active:1,retry:1,duplicate:2,zero:0,malfor
         self.assertIn("rowsById.get(beforeConv.id).status==='streaming'", script)
         self.assertIn("rowsById.get(afterConv.id).status==='idle'", script)
         self.assertIn("activeConversation.messages.length===1", script)
+        self.assertIn("last.activeTurns===0&&last.conversationHttp===200", script)
+        self.assertIn("last.userTaskState==='completed'", script)
+        self.assertIn("last.agentReplyMatches", script)
+        self.assertEqual(script.count('waitForSuccessfulTurn(beforeConv.id,'), 2)
+
+    def test_settlement_wait_reproduces_counter_before_persistence_and_rejects_failure(self) -> None:
+        with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
+            returncode=0, stdout=json.dumps({
+                'ok': True, 'conversations': 2, 'persistent': True, 'turns': 1,
+                'activeTurnCountedOnce': True, 'rejectedMessageUnpersisted': True,
+                'turnCompletedOnce': True, 'retryExecutedOnce': True,
+            }), stderr='')) as run:
+            qaap_blue_green.rehearse_backend_admission(
+                'candidate', 4873, 'generation', 'build', 'secret-token', 'caddy', '8080')
+        script = run.call_args.args[0][-1]
+        start = script.index('const waitForSuccessfulTurn=')
+        end = script.index('\nconst key=', start)
+        helper = script[start:end]
+        harness = f'''let stage='test';let observedResult;let observedStatus='200';
+const p={{port:4873}};const snapshots=[];let index=0;
+const request=async()=>({{status:200,body:JSON.stringify({{activeTurns:0}})}});
+const decode=result=>JSON.parse(result.body);
+const getConversation=async()=>({{status:200,body:JSON.stringify(snapshots[index++]||{{}})}});
+const waitFor=async(predicate)=>{{for(let i=0;i<5;i++){{if(await predicate())return;}}throw Error('timed out');}};
+{helper}
+(async()=>{{
+ snapshots.push({{status:'streaming',messages:[{{role:'user',turnVerdict:{{taskState:'completed'}}}}]}});
+ snapshots.push({{status:'idle',messages:[{{role:'user',turnVerdict:{{taskState:'completed'}}}},{{role:'agent',content:'reply'}}]}});
+ await waitForSuccessfulTurn('conversation','reply','skew');
+ if(index!==2)throw Error('did not wait through counter/persistence skew');
+ index=0;snapshots.length=0;
+ snapshots.push({{status:'idle',messages:[{{role:'user',turnVerdict:{{taskState:'cancelled'}}}},{{role:'agent',content:'reply'}}]}});
+ try{{await waitForSuccessfulTurn('conversation','reply','cancelled');throw Error('cancelled turn accepted');}}
+ catch(error){{if(error.message==='cancelled turn accepted')throw error;}}
+ process.stdout.write(JSON.stringify({{skewPolls:2,cancelledRejected:true}}));
+}})().catch(error=>{{process.stderr.write(error.stack);process.exitCode=1;}});
+'''
+        result = subprocess.run([shutil.which('node') or 'node', '-e', harness], check=False,
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {'skewPolls': 2, 'cancelledRejected': True})
 
     def test_admission_rehearsal_failure_diagnostic_is_classified_and_sanitized(self) -> None:
         with mock.patch.object(qaap_blue_green.subprocess, 'run', return_value=mock.Mock(
