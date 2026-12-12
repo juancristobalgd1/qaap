@@ -37,6 +37,22 @@ grace), running agent tasks, aggregate HTTP activity, and the baked build identi
 it exposes no session/task identifiers or user data. The route is not registered
 by default and answers 404 off loopback.
 
+Runner-created candidates also opt into `POST /qaap/internal/deploy/admission-fence`.
+It requires loopback, the candidate's baked build identity, its per-container
+`QAAP_BG_GENERATION`, and a caller-supplied operation UUID. The fence calls the
+existing `QaapAgentTaskRunner.setDrainingForDeploy(true)` synchronously before the
+caller may sample activity; repeating the same operation is idempotent, a competing
+operation is rejected, and the same operation can roll back with `fenced:false`.
+This is deliberately partial coverage: the existing runner queues and persists
+submissions while draining, so it blocks new turn execution but does not reject the
+submission itself. The control does not prevent new HTTP or Socket.IO sessions,
+does not fence tenant daemon/backend operations or scheduler/provider work, and its
+generation exists only on runner-created isolated candidates. The status route states
+`fenceScope: agent-task-runner-only`; it does not set `retirementAuthorized`. No
+production endpoint is enabled by default, and the production strategy remains blocked.
+Retirement stays disabled until complete admission exclusion, all-daemon tenant
+coverage and generation ownership are proven.
+
 Retirement is a separate, operator-invoked `retire` command and only accepts a
 previous upstream whose container has the runner-owned candidate and build-version
 labels. It checks the committed Caddyfile route, exact expected old build version,

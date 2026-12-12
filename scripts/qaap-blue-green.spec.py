@@ -35,6 +35,12 @@ class CandidateEnvironmentTest(unittest.TestCase):
             'QAAP_OAUTH_PUBLIC_URL': 'https://qaap.example',
         }), [])
 
+    def test_candidate_generation_is_instance_scoped_and_fence_is_rehearsal_only(self) -> None:
+        script = SCRIPT.read_text()
+        self.assertIn("--env', 'QAAP_BG_ENABLE_ADMISSION_FENCE=1'", script)
+        self.assertIn("f'QAAP_BG_GENERATION={name}'", script)
+        self.assertFalse(qaap_blue_green.RETIREMENT_ADMISSION_FENCING_AVAILABLE)
+
     def test_drain_evidence_requires_complete_integer_counts(self) -> None:
         self.assertTrue(qaap_blue_green.empty_drain_evidence({
             'ready': True, 'frontendConnections': 0, 'activeTurns': 0,

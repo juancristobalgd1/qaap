@@ -26,7 +26,8 @@ class DeployError(RuntimeError):
     pass
 
 
-# Do not enable retirement until admission fencing can stop new work before the final drain check.
+# Partial runner-task fencing is available only in the isolated rehearsal. Do not
+# enable retirement until all admission sources and tenant generations are fenced.
 RETIREMENT_ADMISSION_FENCING_AVAILABLE = False
 
 
@@ -485,6 +486,8 @@ def main() -> int:
                 '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700',
                 '--env', f'PORT={candidate_port}',
                 '--env', 'QAAP_BG_ENABLE_DRAIN_STATUS=1',
+                '--env', 'QAAP_BG_ENABLE_ADMISSION_FENCE=1',
+                '--env', f'QAAP_BG_GENERATION={name}',
                 '--env', 'QAAP_AUTO_RESUME_TURNS=0',
                 '--env', 'QAAP_TENANT_REAPER_ENABLED=0',
                 '--env', 'QAAP_TASK_FANOUT=off',

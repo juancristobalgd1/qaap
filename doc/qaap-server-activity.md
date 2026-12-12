@@ -22,6 +22,15 @@ instance only after complete turn coverage and explicit retirement authorization
 There is currently no admission-blocking mechanism to provide that authorization, so zero
 counters alone cannot retire a candidate.
 
+The isolated rehearsal now has an explicitly partial runner fence at
+`POST /qaap/internal/deploy/admission-fence`. Build, per-container generation, and
+operation UUID are checked before changing the existing task-runner drain state.
+It stops new task execution while preserving active tasks, but submissions are
+persisted in the old runner's queue, and HTTP/Socket.IO handshakes and tenant
+daemon work remain outside its coverage. Consequently this fence is not complete
+admission exclusion and never changes `retirementAuthorized`; production Blue-Green
+remains blocked.
+
 ## Isolated Blue-Green tenant evidence
 
 The operator-run `scripts/qaap-blue-green.py retire` path also samples the actual managed tenant
