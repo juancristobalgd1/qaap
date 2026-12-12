@@ -4,6 +4,7 @@
 This intentionally does not integrate with qaap-vps-update.sh. Candidate containers have
 no mounts, no published host ports, and no Docker socket.
 """
+from collections.abc import Mapping
 import fcntl
 import json
 import os
@@ -32,6 +33,17 @@ def required(name: str) -> str:
     if not value:
         raise DeployError(f'{name} is required')
     return value
+
+
+def candidate_oauth_args(env: Mapping[str, str] = os.environ) -> list[str]:
+    """Forward configured production OAuth settings without copying the host environment."""
+    args: list[str] = []
+    for key in ('QAAP_GITHUB_CLIENT_ID', 'QAAP_GITHUB_CLIENT_SECRET', 'QAAP_OAUTH_PUBLIC_URL'):
+        value = env.get(key, '').strip()
+        if value:
+            # Docker reads the value from this process environment, keeping secrets out of argv.
+            args.extend(['--env', key])
+    return args
 
 
 def run(*args: str, capture: bool = True) -> str:
@@ -155,6 +167,7 @@ def main() -> int:
                 '--env', 'QAAP_AUTO_RESUME_TURNS=0',
                 '--env', 'QAAP_TENANT_REAPER_ENABLED=0',
                 '--env', 'QAAP_TASK_FANOUT=off',
+                *candidate_oauth_args(),
                 candidate_image)
             started = True
             # Caddy gets access to the private candidate network; candidate gets no host access.
