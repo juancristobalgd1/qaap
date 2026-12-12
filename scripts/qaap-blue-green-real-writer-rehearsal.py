@@ -20,7 +20,8 @@ B = f'qaap-bg-real-writer-b-{SUFFIX}'
 LOCK = '/home/theia/.qaap/blue-green-writer.lock'
 DB = '/home/theia/.qaap/agent-conversations/index.sqlite'
 API = '/qaap/api/agent-conversations'
-REPO = '/home/theia/.qaap/rehearsal-repo'
+REPO = f'/workspace/repos/users/_dev/qaap-bg-rehearsal-{os.environ["QAAP_BG_WRITER_SUFFIX"]}'
+RESOURCE_LABEL = 'qaap.blue-green-rehearsal'
 WAIT_SECONDS = 45
 
 
@@ -32,6 +33,17 @@ def docker(*args: str, timeout: int = 20, check: bool = True, capture: bool = Tr
         detail = (result.stderr or '').strip()[-1000:]
         raise RuntimeError(f'docker {args[0]} failed with {result.returncode}: {detail}')
     return (result.stdout or '').strip()
+
+
+def resource_exists(kind: str, name: str) -> bool:
+    result = subprocess.run(['docker', kind, 'inspect', name], text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=15, check=False)
+    if result.returncode == 0:
+        return True
+    error = (result.stderr or '').lower()
+    if name.lower() in error and ('no such ' in error or ' not found' in error):
+        return False
+    raise RuntimeError(f'docker {kind} inspect failed unexpectedly (exit {result.returncode})')
 
 
 def run_node(container: str, source: str, payload: dict | None = None, timeout: int = 15) -> dict:
@@ -56,6 +68,11 @@ def request(container: str, port: int, path: str, method: str = 'GET', body: dic
     return run_node(container, HTTP_SCRIPT, {'port': port, 'path': path, 'method': method, 'body': body})
 
 
+def valid_created_conversation(response: dict) -> bool:
+    data = response.get('data') or {}
+    return response.get('status') == 201 and isinstance(data.get('id'), str) and bool(data['id'])
+
+
 def wait_for(description: str, probe, timeout: int = WAIT_SECONDS):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -70,18 +87,22 @@ def wait_for(description: str, probe, timeout: int = WAIT_SECONDS):
 
 
 def start(name: str, port: int, mode: str, waiting: bool = False):
-    args = ['run', '-d', '--name', name, '--network', NETWORK, '--read-only',
+    args = ['run', '-d', '--name', name, '--label', f'{RESOURCE_LABEL}={SUFFIX}', '--expose', str(port),
+            '--network', NETWORK, '--read-only',
             '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
             '--pids-limit', '512', '--memory', '3g', '--cpus', '2',
             '--tmpfs', '/tmp:rw,noexec,nosuid,size=256m,uid=1000,gid=1000',
+            '--tmpfs', '/workspace:rw,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=0755',
             '--tmpfs', '/home/theia/.theia:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700',
             '--mount', f'type=volume,source={VOLUME},target=/home/theia/.qaap',
             '--env', 'HOME=/home/theia', '--env', 'HOST=0.0.0.0', '--env', f'PORT={port}',
             '--env', f'QAAP_BG_WRITER_MODE={mode}', '--env', f'QAAP_BG_WRITER_LOCK_PATH={LOCK}',
             '--env', f'QAAP_BG_WRITER_SCHEMA_DB={DB}', '--env', 'QAAP_BG_WRITER_SCHEMA_VERSION=1',
+            '--env', f'QAAP_SQLITE_STORE_PATH={DB}',
             '--env', 'QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS=40',
             '--env', 'NODE_ENV=development', '--env', 'QAAP_CLOUD_MODE=local',
-            '--env', 'QAAP_SKIP_AUTH=true', '--env', 'QAAP_GITHUB_CLIENT_ID=isolated-rehearsal',
+            '--env', 'QAAP_SKIP_AUTH=true', '--env', 'QAAP_BG_REHEARSAL=1',
+            '--env', 'QAAP_GITHUB_CLIENT_ID=isolated-rehearsal',
             '--env', 'QAAP_GITHUB_CLIENT_SECRET=inert-not-a-credential',
             '--env', f'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:{port}',
             '--env', 'QAAP_AUTO_RESUME_TURNS=0', '--env', 'QAAP_AGENT_AUTO_CONTINUE=0',
@@ -100,10 +121,8 @@ def api_ready(container: str, port: int) -> bool:
 
 def evidence():
     volume = json.loads(docker('volume', 'inspect', VOLUME))[0]
-    options = volume.get('Options') or {}
-    if volume.get('Driver') != 'local' or options.get('type') != 'tmpfs' \
-            or 'size=512m' not in options.get('o', ''):
-        raise RuntimeError('shared rehearsal volume is not the expected bounded tmpfs volume')
+    if volume.get('Driver') != 'local' or volume.get('Labels', {}).get(RESOURCE_LABEL) != SUFFIX:
+        raise RuntimeError('shared rehearsal volume is not the owned disposable local volume')
     for name in (A, B):
         inspect = json.loads(docker('inspect', name))[0]
         config = inspect['Config']
@@ -111,54 +130,96 @@ def evidence():
         if host.get('PortBindings') not in (None, {}) or host.get('ReadonlyRootfs') is not True \
                 or host.get('CapDrop') != ['ALL']:
             raise RuntimeError(f'{name} container isolation configuration mismatch')
-        if any('docker.sock' in str(mount) or mount.get('Type') != 'volume' for mount in inspect.get('Mounts', [])):
+        mounts = inspect.get('Mounts', [])
+        if any('docker.sock' in str(mount) or mount.get('Type') not in ('volume', 'tmpfs')
+               for mount in mounts):
             raise RuntimeError(f'{name} has a forbidden or non-disposable mount')
+        if not any(mount.get('Type') == 'volume' and mount.get('Name') == VOLUME
+                   and mount.get('Destination') == '/home/theia/.qaap' for mount in mounts) \
+                or not any(mount.get('Type') == 'tmpfs' and mount.get('Destination') == '/workspace'
+                           for mount in mounts):
+            raise RuntimeError(f'{name} persistent state or isolated workspace mount mismatch')
         networks = (inspect.get('NetworkSettings') or {}).get('Networks') or {}
         if set(networks) != {NETWORK}:
             raise RuntimeError(f'{name} is attached to an unexpected network')
+        env = config.get('Env') or []
+        port = 4874 if name == A else 4875
+        expected = f'PORT={port}'
+        if 'QAAP_SKIP_AUTH=true' not in env or 'QAAP_BG_REHEARSAL=1' not in env \
+                or 'NODE_ENV=development' not in env or 'QAAP_CLOUD_MODE=local' not in env \
+                or not any(value.startswith('QAAP_GITHUB_CLIENT_ID=') for value in env) \
+                or not any(value.startswith('QAAP_GITHUB_CLIENT_SECRET=') for value in env) \
+                or f'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:{port}' not in env \
+                or expected not in env:
+            raise RuntimeError(f'{name} inert OAuth/dev environment or expected internal port mismatch')
+        if f'{port}/tcp' not in (config.get('ExposedPorts') or {}):
+            raise RuntimeError(f'{name} expected internal listener port is not exposed')
     net = json.loads(docker('network', 'inspect', NETWORK))[0]
     if net.get('Internal') is not True:
         raise RuntimeError('writer rehearsal network is not internal')
     print('PASS: full Qaap containers have no published ports, Docker socket, host bind mounts, or external network route')
 
 
-def cleanup():
+def cleanup(made_volume: bool, made_network: bool, made_containers: set[str]):
     for name in (B, A):
-        docker('rm', '-f', name, timeout=15, check=False)
-    docker('volume', 'rm', VOLUME, timeout=15, check=False)
-    docker('network', 'rm', NETWORK, timeout=15, check=False)
+        if name in made_containers and resource_exists('container', name) and owned_resource('container', name):
+            docker('rm', '-f', name, timeout=15, check=False)
+    if made_volume and resource_exists('volume', VOLUME) and owned_resource('volume', VOLUME):
+        docker('volume', 'rm', VOLUME, timeout=15, check=False)
+    if made_network and resource_exists('network', NETWORK) and owned_resource('network', NETWORK):
+        docker('network', 'rm', NETWORK, timeout=15, check=False)
+
+
+def owned_resource(kind: str, name: str) -> bool:
+    raw = json.loads(docker(kind, 'inspect', name))
+    if not raw:
+        return False
+    record = raw[0]
+    labels = ((record.get('Config') or {}).get('Labels') if kind == 'container' else record.get('Labels')) or {}
+    return labels.get(RESOURCE_LABEL) == SUFFIX
 
 
 def main() -> int:
     made_volume = made_network = False
+    made_containers = set()
     try:
-        if docker('volume', 'inspect', VOLUME, check=False) or docker('network', 'inspect', NETWORK, check=False):
-            raise RuntimeError('refusing to reuse a pre-existing rehearsal volume or network')
-        docker('volume', 'create', '--driver', 'local', '--opt', 'type=tmpfs', '--opt', 'device=tmpfs',
-               '--opt', 'o=size=512m,nosuid,nodev', '--label', 'qaap.blue-green-rehearsal=disposable', VOLUME)
+        for kind, name in (('volume', VOLUME), ('network', NETWORK), ('container', A), ('container', B)):
+            if resource_exists(kind, name):
+                raise RuntimeError(f'refusing to reuse a pre-existing rehearsal {kind}')
+        # A normal local volume survives the final container unmount between handoffs; it is
+        # disposable and exact-name/label guarded, unlike a local tmpfs volume on some engines.
+        docker('volume', 'create', '--driver', 'local', '--label', f'{RESOURCE_LABEL}={SUFFIX}', VOLUME)
         made_volume = True
-        docker('network', 'create', '--internal', '--label', 'qaap.blue-green-rehearsal=disposable', NETWORK)
+        docker('network', 'create', '--internal', '--label', f'{RESOURCE_LABEL}={SUFFIX}', NETWORK)
         made_network = True
-        # Provision the lock before either real backend can start. It remains at the same inode.
-        docker('run', '--rm', '--network', 'none', '--user', '0:0', '--mount',
+        docker('run', '--network', 'none', '--user', '0:0', '--mount',
                f'type=volume,source={VOLUME},target=/shared', '--entrypoint', 'sh', IMAGE,
-               '-c', 'mkdir -p /shared/agent-conversations /shared/rehearsal-repo && '
-               'touch /shared/blue-green-writer.lock && chown -R 1000:1000 /shared && chmod 0600 /shared/blue-green-writer.lock')
-        lock_inode = docker('run', '--rm', '--network', 'none', '--mount',
+               '-c', 'mkdir -p /shared/agent-conversations && touch /shared/blue-green-writer.lock && chown -R 1000:1000 /shared && chmod 0600 /shared/blue-green-writer.lock')
+        docker('run', '--network', 'none', '--user', '1000:1000', '--mount',
+               f'type=volume,source={VOLUME},target=/home/theia/.qaap', '--env', f'QAAP_SQLITE_STORE_PATH={DB}',
+               '--entrypoint', 'node', IMAGE, '-e',
+               "const m=require('@theia/qaap-persistence/lib/node/qaap-sqlite-store');const p=m.resolveQaapSqlitePath('/home/theia/.qaap/agent-conversations/index.json');if(p!==process.env.QAAP_SQLITE_STORE_PATH)process.exit(5);m.QaapSqliteConnectionRegistry.shared.acquire(p);m.QaapSqliteConnectionRegistry.shared.closeAll()")
+        lock_inode = docker('run', '--network', 'none', '--mount',
                             f'type=volume,source={VOLUME},target=/home/theia/.qaap',
                             '--entrypoint', 'node', IMAGE, '-e',
                             "const s=require('fs').statSync('/home/theia/.qaap/blue-green-writer.lock');process.stdout.write(String(s.ino))")
         start(A, 4874, 'promote')
+        made_containers.add(A)
         wait_for('writer A API readiness', lambda: api_ready(A, 4874), 110)
+        # create safe repository cwd before API validation; request body contains no user data.
+        docker('exec', A, 'mkdir', '-p', REPO)
+        if docker('exec', A, 'sh', '-c', 'test -d /workspace/repos/users/_dev && test -w "$1" && printf yes', 'sh', REPO) != 'yes':
+            raise RuntimeError('repository cwd is not writable beneath the required _dev workspace')
         created = request(A, 4874, API, 'POST', {
             'cwd': REPO, 'agent': 'shell', 'title': 'blue-green real-writer rehearsal',
             'clientRequestId': f'blue-green-{SUFFIX}',
         })
-        if created['status'] != 201 or not isinstance(created['data'].get('id'), str):
+        if not valid_created_conversation(created):
             raise RuntimeError(f'writer A failed to create conversation through API: HTTP {created["status"]}')
         conversation_id = created['data']['id']
         first_detail = request(A, 4874, f'{API}/{conversation_id}')
-        if first_detail['status'] != 200 or first_detail['data'].get('title') != 'blue-green real-writer rehearsal':
+        if first_detail['status'] != 200 or first_detail['data'].get('title') != 'blue-green real-writer rehearsal' \
+                or first_detail['data'].get('cwd') != REPO:
             raise RuntimeError('writer A conversation readback did not match API write')
         schema = run_node(A, "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});process.stdout.write(JSON.stringify({version:d.prepare('PRAGMA user_version').get().user_version,tables:d.prepare(\"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name\").all().map(x=>x.name)}));")
         if schema.get('version') != 1 or not {'qaap_kv', 'qaap_migration'}.issubset(set(schema.get('tables', []))):
@@ -166,16 +227,17 @@ def main() -> int:
         print('PASS: writer A created and read one unique conversation using the real API and Qaap SQLite schema v1')
 
         start(B, 4875, 'promote', waiting=True)
+        made_containers.add(B)
         evidence()
         wait_for('writer B lock wait signal', lambda: docker('exec', B, 'node', '-e',
                  "process.stdout.write(require('fs').existsSync('/home/theia/.qaap/writer-b-waiting')?'ready':'')",
                  check=False) == 'ready')
         # A TCP listener cannot exist until the entrypoint gate execs the real backend.
         b_probe = subprocess.run(['docker', 'exec', B, 'node', '-e',
-                                  "fetch('http://127.0.0.1:4875/qaap/api/health',{signal:AbortSignal.timeout(700)}).then(()=>process.exit(2)).catch(()=>process.exit(0))"],
+                                  "const net=require('node:net');const s=net.connect(4875,'127.0.0.1');s.setTimeout(800);s.on('connect',()=>process.exit(2));s.on('timeout',()=>process.exit(3));s.on('error',e=>process.exit(e.code==='ECONNREFUSED'?0:4));"],
                                  timeout=5, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if b_probe.returncode != 0:
-            raise RuntimeError('writer B served or accepted API traffic before owning the lock')
+            raise RuntimeError(f'writer B contender port did not reject TCP unequivocally (probe exit {b_probe.returncode})')
         if request(A, 4874, f'{API}/{conversation_id}')['data'].get('id') != conversation_id:
             raise RuntimeError('writer A lost its conversation while B waited')
         print('PASS: writer B remains unready and does not serve while A owns the shared stable lock')
@@ -185,6 +247,12 @@ def main() -> int:
                          "process.stdout.write(String(require('fs').statSync(process.env.QAAP_BG_WRITER_LOCK_PATH).ino))")
         if b_inode != lock_inode:
             raise RuntimeError('writer A/B do not see the same preprovisioned lock inode')
+        durable = run_node(A, "const fs=require('node:fs');const {DatabaseSync}=require('node:sqlite');const s=fs.statSync(process.env.QAAP_BG_WRITER_SCHEMA_DB);const d=new DatabaseSync(process.env.QAAP_BG_WRITER_SCHEMA_DB,{readOnly:true});process.stdout.write(JSON.stringify({bytes:s.size,version:d.prepare('PRAGMA user_version').get().user_version}));")
+        if durable.get('bytes', 0) <= 0 or durable.get('version') != 1:
+            raise RuntimeError('conversation database was not durably present before stopping writer A')
+        before_stop = request(A, 4874, f'{API}/{conversation_id}')
+        if before_stop.get('status') != 200 or before_stop.get('data', {}).get('id') != conversation_id:
+            raise RuntimeError('conversation API read failed immediately before stopping writer A')
         docker('stop', '--time', '20', A, timeout=30)
         if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', A) != '0:false':
             raise RuntimeError('writer A did not exit cleanly')
@@ -210,8 +278,11 @@ def main() -> int:
         if docker('inspect', '-f', '{{.State.ExitCode}}:{{.State.OOMKilled}}', B) != '0:false':
             raise RuntimeError('writer B did not exit cleanly before reverse handoff')
         docker('rm', B)
+        made_containers.discard(B)
         docker('rm', A)
+        made_containers.discard(A)
         start(A, 4874, 'promote')
+        made_containers.add(A)
         wait_for('writer A API readiness after reverse handoff', lambda: api_ready(A, 4874), 60)
         reverse = request(A, 4874, f'{API}/{conversation_id}')
         if reverse['status'] != 200 or reverse['data'].get('title') != 'writer B confirmed persistence':
@@ -229,15 +300,13 @@ def main() -> int:
             state = docker('inspect', '-f', '{{.State.Status}}', name, check=False)
             if state:
                 logs = docker('logs', '--tail', '30', name, check=False)
-                safe = [line for line in logs.splitlines() if any(token in line.lower() for token in
-                        ('error', 'failed', 'writer promotion refused', 'ready', 'listening', 'sqlite'))]
-                print(f'DIAGNOSTIC {name} state={state} selected-log-lines={len(safe)}', file=sys.stderr)
-                for line in safe[-8:]:
-                    print(f'DIAGNOSTIC {name}: {line[:300]}', file=sys.stderr)
+                categories = ('error', 'failed', 'writer promotion refused', 'ready', 'listening', 'sqlite')
+                counts = {category: sum(category in line.lower() for line in logs.splitlines()) for category in categories}
+                print(f'DIAGNOSTIC {name} state={state} structural-log-counts={json.dumps(counts, sort_keys=True)}', file=sys.stderr)
         return 1
     finally:
         if made_volume or made_network:
-            cleanup()
+            cleanup(made_volume, made_network, made_containers)
 
 
 if __name__ == '__main__':
