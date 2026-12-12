@@ -108,6 +108,7 @@ describe('QaapServerActivity', () => {
         await responseComplete;
         await waitFor(() => activity.snapshot().activeRequests === 0, 'request completion');
         client.destroy();
+        heldRequestSocket!.destroy();
         server.closeAllConnections();
         await waitFor(() => activity.snapshot().activeConnections === 0, 'ordinary socket close');
         await close(server);
