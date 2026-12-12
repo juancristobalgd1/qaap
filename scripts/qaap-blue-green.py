@@ -51,7 +51,105 @@ def rehearsal_oauth_args(env: Mapping[str, str] = os.environ) -> list[str]:
         '--env', 'QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke',
         '--env', 'QAAP_GITHUB_CLIENT_SECRET=not-a-real-secret',
         '--env', 'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874',
+        # This candidate has no host port and only joins an internal network. Local single-user
+        # auth lets the rehearsal exercise the real conversation API without a GitHub session.
+        '--env', 'QAAP_CLOUD_MODE=local',
+        '--env', 'QAAP_SKIP_AUTH=true',
     ]
+
+
+def rehearse_backend_admission(container: str, port: int, generation: str, build: str,
+                               token: str, caddy: str, listen: str) -> None:
+    """Exercise the candidate's real fence and conversation HTTP routes using disposable state."""
+    script = r"""const http=require('http');let raw='';process.stdin.setEncoding('utf8');
+process.stdin.on('data',x=>raw+=x);process.stdin.on('end',async()=>{let agent;try{
+const p=JSON.parse(raw);agent=new http.Agent({keepAlive:true,maxSockets:1});
+const request=(host,port,path,body,token)=>new Promise((resolve,reject)=>{
+ const data=body===undefined?undefined:Buffer.from(JSON.stringify(body));
+ const headers={};if(data){headers['content-type']='application/json';headers['content-length']=String(data.length);}
+ if(token)headers['x-qaap-admission-token']=token;
+ const req=http.request({host,port,path,method:data?'POST':'GET',headers,agent},res=>{
+  let text='';res.setEncoding('utf8');res.on('data',chunk=>text+=chunk);
+  res.on('end',()=>resolve({status:res.statusCode,body:text,socket:`${res.socket.localPort}:${res.socket.remotePort}`}));
+ });req.on('error',reject);if(data)req.write(data);req.end();
+});
+const assert=(ok,message)=>{if(!ok)throw new Error(message);};
+const decode=r=>{try{return JSON.parse(r.body);}catch{return {};}};
+const operationId=p.operationId;
+const otherOperation=p.otherOperationId;
+const fence=(fenced,op=operationId,extra={})=>({build:p.build,generation:p.generation,operationId:op,fenced,...extra});
+const deniedNoToken=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true));
+assert(deniedNoToken.status===404,'unauthorized local fence request was not hidden');
+const deniedWrongToken=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),'wrong-token');
+assert(deniedWrongToken.status===404,'wrong-token local fence request was not hidden');
+const wrongGeneration=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true,operationId,{generation:'stale-generation'}),p.token);
+assert(wrongGeneration.status===409,'stale generation was accepted');
+const conversationPath='/qaap/api/agent-conversations';
+const cwd='/workspace/repos/users/_dev/qaap-bg-admission/rehearsal';
+const create=(clientRequestId)=>({cwd,agent:'qaiq',clientRequestId});
+const before=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation));
+assert(before.status===201,'real conversation API did not accept the pre-fence request');
+const beforeConv=decode(before);
+assert(beforeConv.status==='idle'&&Array.isArray(beforeConv.messages)&&beforeConv.messages.length===0,
+ 'pre-fence request unexpectedly started a turn');
+const close=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
+assert(close.status===200&&decode(close).fenced===true,'authenticated fence close failed');
+const idempotentClose=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true),p.token);
+assert(idempotentClose.status===200&&decode(idempotentClose).operationId===operationId,'same operation was not idempotent');
+const competing=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(true,otherOperation),p.token);
+assert(competing.status===409,'competing operation took fence ownership');
+const wrongRollback=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(false,otherOperation),p.token);
+assert(wrongRollback.status===409,'non-owner rollback opened the fence');
+const throughProxy=await request(p.caddy,p.listen,'/qaap/internal/deploy/admission-fence',fence(false),p.token);
+assert(throughProxy.status===404,'proxy-forwarded fence request was not rejected');
+const priorRetry=await request('127.0.0.1',p.port,conversationPath,create('blue-green-before-'+p.generation));
+assert(priorRetry.status===201&&decode(priorRetry).id===beforeConv.id,'previously accepted create was duplicated while fenced');
+const rejectedKey='blue-green-during-'+p.generation;
+const during=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
+assert(during.status===400&&/admission/i.test(decode(during).error||''),'conversation create was not rejected while fenced');
+const listedDuring=await request('127.0.0.1',p.port,conversationPath);
+const rowsDuring=decode(listedDuring).conversations;
+assert(listedDuring.status===200&&Array.isArray(rowsDuring)&&rowsDuring.length===1&&rowsDuring[0].id===beforeConv.id,
+ 'rejected conversation create was persisted');
+const status=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
+assert(status.status===200&&decode(status).admissionFence===true&&decode(status).fenceOperation===operationId,
+ 'drain status did not report the active operation-owned fence');
+const reopen=await request('127.0.0.1',p.port,'/qaap/internal/deploy/admission-fence',fence(false),p.token);
+assert(reopen.status===200&&decode(reopen).fenced===false,'owning operation could not roll back');
+const after=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
+assert(after.status===201,'rejected request was not retryable after rollback');
+const afterConv=decode(after);
+const afterRetry=await request('127.0.0.1',p.port,conversationPath,create(rejectedKey));
+assert(afterRetry.status===201&&decode(afterRetry).id===afterConv.id,'accepted retry duplicated after rollback');
+const listedAfter=await request('127.0.0.1',p.port,conversationPath);
+const rowsAfter=decode(listedAfter).conversations;
+assert(listedAfter.status===200&&Array.isArray(rowsAfter)&&rowsAfter.length===2,
+ 'conversation count changed across rejected request/retry');
+assert(new Set(rowsAfter.map(row=>row.id)).size===2&&rowsAfter.every(row=>row.status==='idle'),
+ 'accepted test conversations were duplicated or started a turn');
+const finalStatus=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');
+assert(finalStatus.status===200&&decode(finalStatus).admissionFence===false,'rollback did not reopen admission');
+assert(before.socket===priorRetry.socket&&priorRetry.socket===during.socket&&during.socket===after.socket&&after.socket===afterRetry.socket,
+ 'conversation route did not reuse one persistent backend connection');
+agent.destroy();process.stdout.write(JSON.stringify({ok:true,conversations:rowsAfter.length,persistent:true,turns:0}));
+}catch(error){agent?.destroy();process.stderr.write(String(error&&error.message||error));process.exitCode=1;}});"""
+    payload = json.dumps({'port': port, 'generation': generation, 'build': build,
+                          'token': token, 'caddy': caddy, 'listen': int(listen),
+                          'operationId': str(uuid.uuid4()), 'otherOperationId': str(uuid.uuid4())})
+    try:
+        result = subprocess.run(['docker', 'exec', '-i', container, 'node', '-e', script],
+                                input=payload, check=False, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, timeout=60)
+    except subprocess.TimeoutExpired as error:
+        raise DeployError('real backend admission rehearsal timed out') from error
+    if result.returncode:
+        raise DeployError('real backend admission rehearsal failed: ' + (result.stderr or 'backend assertion failed'))
+    try:
+        evidence = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise DeployError('real backend admission rehearsal returned malformed evidence') from error
+    if evidence != {'ok': True, 'conversations': 2, 'persistent': True, 'turns': 0}:
+        raise DeployError('real backend admission rehearsal returned incomplete evidence')
 
 
 def run(*args: str, capture: bool = True, timeout: float = 60.0) -> str:
@@ -560,6 +658,14 @@ def main() -> int:
             proxied = http_json(public_url.rstrip('/') + '/qaap/api/deploy/readiness')
             if proxied.get('ready') is not True or proxied.get('version') != expected_version:
                 raise DeployError('proxy verification returned not-ready or wrong build identity')
+            if os.environ.get('QAAP_BG_REHEARSAL') == '1':
+                # All writes are confined to the candidate's disposable /workspace tmpfs. The
+                # conversation requests have no message, so they exercise persistence and
+                # idempotency without creating a turn or invoking an agent/provider.
+                run('docker', 'exec', name, 'mkdir', '-p', '/workspace/repos/users/_dev/qaap-bg-admission/rehearsal')
+                rehearse_backend_admission(name, candidate_port, name, expected_version,
+                                           admission_token, caddy, listen)
+                print('real backend fence and persistent conversation rehearsal passed (2 idle records; 0 turns)')
             pending['phase'] = 'committed'
             atomic_json(state, pending)
             print(f"committed {expected_version}; candidate {name} retained")

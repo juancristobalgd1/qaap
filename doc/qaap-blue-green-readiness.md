@@ -122,10 +122,22 @@ recovery after a simulated interruption, and candidate storage/socket/port
 protection. The smoke harness cleans its retained mock resources after its WebSocket clients close. It then builds the actual Qaap image at the current commit and
 routes it through the same runner. The app has isolated tmpfs storage, no
 published ports, no external network, auto-resume and tenant reaper disabled,
-and task fanout off. This is a local startup/readiness rehearsal only. It also
-runs `scripts/qaap-vps-deploy-strategy.test.sh` to verify the production gate remains closed.
+and task fanout off. It also runs `scripts/qaap-vps-deploy-strategy.test.sh` to verify the production gate
+remains closed.
 
-The WebSocket test uses simulated upstream servers; the real Qaap image is only started and queried for readiness.
+The WebSocket test uses simulated upstream servers. In addition to readiness, the real Qaap candidate now
+exercises the generation/operation fence through its loopback HTTP listener. It verifies missing and wrong
+tokens, stale generations, idempotent close, competing-operation and non-owner rollback rejection, a request
+with the valid token forwarded through real Caddy being rejected, and an owning-operation rollback. For the
+conversation API check only, that isolated container runs local single-user auth (`QAAP_SKIP_AUTH=true`) with
+disposable tmpfs storage and no user credentials. On one persistent HTTP connection it creates an empty,
+idle conversation before closing admission; while closed it retries that already-accepted create, attempts a
+second create, and checks that the rejected conversation was not persisted; after rollback it retries the
+rejected create twice and verifies exactly one new idle conversation exists. Both requests omit message text,
+so this proves the real conversation admission and persistence path without starting a turn, calling a model,
+using provider credentials, or performing external actions. It does not claim to test a real provider-backed
+turn or authenticated production browser session.
+
 Python fake-Docker tests cover the retirement state machine, including zero-count close,
 new-session recheck, timeout, wrong target, and idempotent retry. These tests do not
 exercise Docker stop/removal or the real backend counter on Linux. The count covers

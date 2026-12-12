@@ -21,11 +21,13 @@ SPEC.loader.exec_module(qaap_blue_green)
 
 
 class CandidateEnvironmentTest(unittest.TestCase):
-    def test_rehearsal_flag_supplies_only_inert_oauth_configuration(self) -> None:
+    def test_rehearsal_flag_supplies_only_inert_local_auth_configuration(self) -> None:
         self.assertEqual(qaap_blue_green.rehearsal_oauth_args({'QAAP_BG_REHEARSAL': '1'}), [
             '--env', 'QAAP_GITHUB_CLIENT_ID=qaap-blue-green-smoke',
             '--env', 'QAAP_GITHUB_CLIENT_SECRET=not-a-real-secret',
             '--env', 'QAAP_OAUTH_PUBLIC_URL=http://127.0.0.1:4874',
+            '--env', 'QAAP_CLOUD_MODE=local',
+            '--env', 'QAAP_SKIP_AUTH=true',
         ])
 
     def test_production_candidate_gets_no_rehearsal_credentials(self) -> None:
