@@ -304,28 +304,54 @@ def atomic_json(path: pathlib.Path, data: dict) -> None:
 
 
 def caddy_reload(config: pathlib.Path, container: str) -> None:
+    # Validate the staged full configuration before changing the running proxy.
+    run('docker', 'exec', container, 'caddy', 'validate', '--config', '/etc/caddy/Caddyfile',
+        '--adapter', 'caddyfile')
     # Reload is graceful and leaves Caddy's process and established streams alive.
     run('docker', 'exec', container, 'caddy', 'reload', '--config', '/etc/caddy/Caddyfile',
         '--adapter', 'caddyfile')
 
 
-def route_text(upstream: str, listen: str) -> str:
-    # Keep the production reverse_proxy retry and WebSocket drain policy aligned.
-    return f''':{listen} {{
-    reverse_proxy {upstream} {{
-        lb_try_duration 60s
-        lb_try_interval 250ms
-        stream_close_delay 5m
-        transport http {{
-            keepalive 30s
-        }}
-    }}
-}}
-'''
+MANAGED_ROUTE_MARKER = '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM'
+
+
+def replace_managed_upstream(path: pathlib.Path, upstream: str, expected_current: str) -> None:
+    """Change only the marked proxy destination; reject drift and ambiguous ownership."""
+    if not re.fullmatch(r'[A-Za-z0-9._-]+:[0-9]{1,5}', upstream):
+        raise DeployError('managed Caddy upstream must be a DNS name or IPv4 address and port')
+    source = path.read_text()
+    if source.count(MANAGED_ROUTE_MARKER) != 1:
+        raise DeployError('Caddy managed route marker is missing or ambiguous')
+    lines = source.splitlines(keepends=True)
+    marker_indices = [i for i, line in enumerate(lines) if line.strip() == MANAGED_ROUTE_MARKER]
+    index = marker_indices[0] + 1
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    if index == len(lines):
+        raise DeployError('Caddy managed route destination is missing')
+    match = re.fullmatch(r'(\s*reverse_proxy\s+)([^\s]+)(\s*\{\s*(?:\r?\n)?)', lines[index])
+    actual_current = match.group(2) if match else ''
+    template_default = actual_current == 'theia:{$THEIA_PORT:4873}' and expected_current == 'theia:4873'
+    if not match or (actual_current != expected_current and not template_default):
+        raise DeployError('Caddy managed route drifted or points at an unexpected destination')
+    lines[index] = match.group(1) + upstream + match.group(3)
+    staged = ''.join(lines)
+    fd, temp_name = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(staged)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
 
 
 def write_route(path: pathlib.Path, upstream: str, reload: bool, container: str) -> None:
-    path.write_text(route_text(upstream, os.environ.get('QAAP_BG_CADDY_LISTEN', '8080')))
+    current = os.environ.get('QAAP_BG_CURRENT_UPSTREAM', os.environ.get('QAAP_BG_PREVIOUS_UPSTREAM', ''))
+    replace_managed_upstream(path, upstream, current)
+    os.environ['QAAP_BG_CURRENT_UPSTREAM'] = upstream
     if reload:
         caddy_reload(path, container)
 
@@ -688,6 +714,7 @@ def main() -> int:
         if state.exists():
             pending = json.loads(state.read_text())
             if pending.get('phase') not in ('committed', 'rolled-back', 'recovered'):
+                os.environ['QAAP_BG_CURRENT_UPSTREAM'] = pending['candidate_upstream']
                 write_route(caddyfile, pending['previous_upstream'], True, caddy)
                 atomic_json(state, {**pending, 'phase': 'recovered'})
                 print('recovered interrupted route transaction', file=sys.stderr)

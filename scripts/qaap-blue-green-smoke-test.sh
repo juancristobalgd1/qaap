@@ -195,6 +195,9 @@ docker network create "$NET" >/dev/null
 docker run -d --name "$ACTIVE" --network "$NET" "qaap-bg-smoke-old:$SUFFIX" >/dev/null
 cat > "$TMP/Caddyfile" <<EOF
 :$PORT {
+    # Representative Qaap site policy: leave headers and proxy drain settings intact.
+    header X-Content-Type-Options nosniff
+    # QAAP_BLUE_GREEN_MANAGED_UPSTREAM
     reverse_proxy $ACTIVE:4873 {
         lb_try_duration 60s
         lb_try_interval 250ms
@@ -204,9 +207,13 @@ cat > "$TMP/Caddyfile" <<EOF
         }
     }
 }
+witness.local:$PORT {
+    header X-Witness stable
+    reverse_proxy $ACTIVE:4873
+}
 EOF
 docker run -d --name "$CADDY" --network "$NET" -p "127.0.0.1:$PORT:$PORT" \
-    -v "$TMP/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 >/dev/null
+    -v "$TMP:/etc/caddy:ro" caddy:2 >/dev/null
 CADDY_ID="$(docker inspect -f '{{.Id}}' "$CADDY")"
 for _ in $(seq 1 40); do
     curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" >/dev/null 2>&1 && break
@@ -217,6 +224,13 @@ initial="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" 2>&1 || 
 version="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$initial" 2>/dev/null || true)"
 [[ "$version" == old ]] || { echo "Initial response: $initial" >&2; docker logs "$CADDY" >&2; fail 'initial active route'; }
 pass 'real Caddy serves the old upstream'
+curl -fsS -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" > "$TMP/witness-before"
+grep -qi 'X-Witness: stable' <(curl -fsSi -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness") || fail 'witness header missing'
+pass 'second Caddy site responds before route changes'
+assert_witness_unchanged() {
+    curl -fsS -H "Host: witness.local:$PORT" "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" > "$TMP/witness-current"
+    cmp -s "$TMP/witness-before" "$TMP/witness-current" || fail "witness site changed during $1"
+}
 
 export QAAP_BG_IMAGE="qaap-bg-smoke-new:$SUFFIX" QAAP_BG_CONTAINER_PORT=4874
 export QAAP_BG_STATE_FILE="$TMP/transaction.json" QAAP_BG_CADDYFILE="$TMP/Caddyfile"
@@ -227,6 +241,7 @@ export QAAP_BG_CADDY_LISTEN="$PORT" QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT" Q
 export QAAP_BG_IMAGE="qaap-bg-does-not-exist:$SUFFIX" QAAP_BG_VERSION=new
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'missing candidate image unexpectedly passed'; fi
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'candidate startup failure changed route'
+assert_witness_unchanged 'start failure'
 pass 'candidate start failure leaves old upstream serving'
 
 # Candidate failure before switch: readiness is healthy, but its SHA does not match the request.
@@ -235,12 +250,14 @@ if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 
 route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" 2>&1 || true)"
 version="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$route_now" 2>/dev/null || true)"
 [[ "$version" == old ]] || { echo "After pre-switch failure: $route_now" >&2; docker logs "$CADDY" >&2; fail 'pre-switch failure changed route'; }
+assert_witness_unchanged 'identity failure'
 pass 'wrong candidate identity fails before switching and leaves old upstream serving'
 
 # Matching identity is insufficient when the explicit candidate state is not ready.
 export QAAP_BG_IMAGE="qaap-bg-smoke-unready:$SUFFIX" QAAP_BG_VERSION=new
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'unready candidate unexpectedly passed'; fi
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'unready candidate changed route'
+assert_witness_unchanged 'readiness failure'
 pass 'matching build identity with unready state fails before switching'
 
 # Post-switch failure: proxy verification URL is intentionally unreachable. The real Caddy
@@ -256,6 +273,7 @@ export QAAP_BG_PROXY_URL="http://127.0.0.1:$PORT"
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == old ]] || fail 'post-switch failure did not restore old upstream'
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["phase"])' "$QAAP_BG_STATE_FILE")" == rolled-back ]] || fail 'rollback journal phase missing'
 pass 'post-switch proxy failure reloads the old route and journals rollback'
+assert_witness_unchanged 'automatic rollback'
 
 # Run a persistent request across a successful Caddy reload.
 (curl -fsS "http://127.0.0.1:$PORT/hold" > "$TMP/held.json") & held_pid=$!
@@ -265,6 +283,7 @@ python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null
 wait "$held_pid"
 [[ "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$TMP/held.json")" == old ]] || fail 'held request did not complete on old backend'
 [[ "$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')" == new ]] || fail 'successful proxy switch'
+assert_witness_unchanged 'successful route change'
 pass 'in-flight request completes on old backend while new requests reach candidate'
 
 # Exercise actual bidirectional WebSocket frames through real Caddy. The rollback case owns a
@@ -291,6 +310,7 @@ export QAAP_BG_VERSION=wrong
 if python3 "$ROOT/scripts/qaap-blue-green.py" deploy >/dev/null 2>&1; then fail 'recovery test candidate unexpectedly passed'; fi
 route_now="$(curl -fsS "http://127.0.0.1:$PORT/qaap/api/deploy/readiness")"
 [[ "$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$route_now")" == old ]] || fail 'interrupted transaction recovery did not restore old upstream'
+assert_witness_unchanged 'journal recovery rollback'
 pass 'next invocation recovers a switching journal before another candidate attempt'
 
 inspect="$(docker inspect "$candidate")"

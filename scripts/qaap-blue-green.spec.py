@@ -349,13 +349,57 @@ class TenantActivityCoverageTest(unittest.TestCase):
         self.assertEqual(recovered['tenantRunningTasks'], 0)
 
 
+class ManagedCaddyRouteTest(unittest.TestCase):
+    def test_checked_in_multisite_template_uses_supported_managed_seam(self) -> None:
+        source = pathlib.Path(__file__).resolve().parents[1] / 'deploy/caddy/Caddyfile'
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'Caddyfile'
+            original = source.read_text()
+            path.write_text(original)
+            qaap_blue_green.replace_managed_upstream(path, 'candidate:4874', 'theia:4873')
+            self.assertEqual(path.read_text(), original.replace(
+                'reverse_proxy theia:{$THEIA_PORT:4873} {',
+                'reverse_proxy candidate:4874 {', 1))
+
+    def test_only_managed_upstream_changes_and_multisite_config_survives(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'Caddyfile'
+            original = ('(qaap_app) {\n    header X-Content-Type-Options nosniff\n'
+                        '    # QAAP_BLUE_GREEN_MANAGED_UPSTREAM\n'
+                        '    reverse_proxy old:4873 {\n        lb_try_duration 60s\n'
+                        '        stream_close_delay 5m\n    }\n}\n'
+                        'qaap.example {\n    reverse_proxy qaap_app\n}\n'
+                        'witness.example {\n    header X-Witness stable\n'
+                        '    respond "witness-stable"\n}\n')
+            path.write_text(original)
+            qaap_blue_green.replace_managed_upstream(path, 'candidate:4874', 'old:4873')
+            self.assertEqual(path.read_text(), original.replace(
+                'reverse_proxy old:4873 {', 'reverse_proxy candidate:4874 {'))
+
+    def test_missing_ambiguous_drift_and_wrong_destination_fail_closed(self) -> None:
+        cases = [
+            'reverse_proxy old:4873 {\n',
+            '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy old:4873 {\n'
+            '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy old:4873 {\n',
+            '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy drift:4873 {\n',
+            '# QAAP_BLUE_GREEN_MANAGED_UPSTREAM\nreverse_proxy other:4873 {\n',
+        ]
+        for content in cases:
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                path = pathlib.Path(directory) / 'Caddyfile'
+                path.write_text(content)
+                with self.assertRaises(qaap_blue_green.DeployError):
+                    qaap_blue_green.replace_managed_upstream(path, 'candidate:4874', 'old:4873')
+                self.assertEqual(path.read_text(), content)
+
+
 class CandidateRetirementTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.temp.name)
         self.state = self.root / 'transaction.json'
         self.caddyfile = self.root / 'Caddyfile'
-        self.caddyfile.write_text('reverse_proxy candidate:4874 {\n}')
+        self.caddyfile.write_text('reverse_proxy candidate:4874 {\n')
         self.journal = {
             'phase': 'committed', 'previous_upstream': 'old-candidate:4874',
             'candidate_upstream': 'candidate:4874', 'container': 'candidate',

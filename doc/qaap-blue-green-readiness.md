@@ -92,11 +92,26 @@ This still does not claim that incomplete evidence authorizes removal:
 The runner also has an explicit `RETIREMENT_ADMISSION_FENCING_AVAILABLE = False`
 gate, so invoking `retire` stops before Docker inspection or mutation even if a
 future/misconfigured backend were to report authorization accidentally.
-Configure
-`QAAP_BG_CADDYFILE` as a dedicated Caddyfile with a mounted path at
-`/etc/caddy/Caddyfile`, and use a Caddy instance dedicated to this isolated
-test. The runner rewrites that whole file to a minimal reverse proxy; it is
-not wired to or safe for the production site's multi-site Caddyfile.
+The runner now changes only the upstream line immediately after the unique
+`# QAAP_BLUE_GREEN_MANAGED_UPSTREAM` marker in `QAAP_BG_CADDYFILE`. It refuses
+missing/duplicate markers, malformed destinations, route drift, and a current
+upstream that differs from the transaction's expected destination. It writes
+the edited file by same-directory atomic replace, validates the complete
+Caddyfile with the running real Caddy binary, and reloads only after validation.
+Rollback uses the same guarded operation, and interrupted switching journals
+identify the expected candidate destination before restoring the saved previous
+upstream. All other Caddyfile bytes, including headers, retry/timeouts,
+WebSocket policy, and unrelated sites, are preserved. This seam is exercised
+against a multisite fixture with a second witness site that must return the
+same response across failed preparation, cutover, rollback, and recovery.
+
+The checked-in multisite Caddy template carries the unique seam at Qaap's
+upstream. The serial VPS updater does not invoke this runner or perform
+Blue-Green routing, and the runner must not be pointed at the live
+configuration. The production deployment gate remains closed. A staged
+destination is accepted only as a DNS name or IPv4
+literal plus port; IPv6 literals and arbitrary Caddy upstream syntax are not
+supported by this runner.
 
 ### Local isolated rehearsal
 
