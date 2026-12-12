@@ -227,7 +227,8 @@ compose --profile green up -d theia caddy || fail 'initial backend/Caddy startup
 COMPOSE_STARTED=1
 BLUE_ID="$(container_id theia)"
 CADDY_ID="$(container_id caddy)"
-NETWORK_ID="$(docker network inspect -f '{{.Id}}' "${PROJECT}_default" 2>/dev/null || true)"
+NETWORK="${PROJECT}_default"
+NETWORK_ID="$(docker network inspect -f '{{.Id}}' "$NETWORK" 2>/dev/null || true)"
 [[ "$NETWORK_ID" =~ ^[0-9a-f]{64}$ ]] || fail 'Compose default network identity is ambiguous'
 PORT_PUBLISHED="$(docker compose -p "$PROJECT" -f "$COMPOSE" port caddy 443 2>/dev/null | sed -n 's/^127\.0\.0\.1:\([0-9][0-9]*\)$/\1/p')"
 [[ "$PORT_PUBLISHED" =~ ^[1-9][0-9]*$ ]] || fail 'Caddy was not published on an ephemeral loopback port'
