@@ -238,7 +238,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl xz-utils perl \
         libcurl4-gnutls-dev libexpat1-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+    && (curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 180 \
+        -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+        || curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 180 \
+        -o /tmp/git.tar.xz "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz") \
     && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/git.tar.xz -C /tmp \
     && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 NO_OPENSSL=1 NO_RUST=1 \

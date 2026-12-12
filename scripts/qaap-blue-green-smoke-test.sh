@@ -41,6 +41,8 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
 
+bash "$ROOT/scripts/qaap-git-source-download.test.sh"
+
 cat > "$TMP/Dockerfile" <<'EOF'
 FROM python:3.13-alpine
 ARG VERSION
