@@ -106,7 +106,7 @@ check_caddy() { is_running "$CADDY_ID" || fail 'Caddy stopped during handoff'; }
 prepare_candidate() {
     local active="$1" service="$2"
     env -u QAAP_THEIA_IMAGE python3 "$ROOT/scripts/qaap-prewarm-candidate.py" --active-id "$active" \
-        --project "$PROJECT" --idle-service "$service" --image-id "$IMAGE_ID" 2>/dev/null
+        --project "$PROJECT" --idle-service "$service" --image-id "$IMAGE_ID"
 }
 verify_route() {
     local expected="$1"
