@@ -59,3 +59,11 @@ hold retirement for unrelated tenant activity. A generation-aware routing/owners
 needed to attribute tenants precisely. `retirementAuthorized` therefore remains false and zero
 activity never authorizes removal; an admission-blocking/fencing mechanism, generation mapping, and
 complete multi-node inventory are prerequisites for enabling retirement.
+
+The backend drain witness now includes typed conversation-store persistence state. The local
+real-backend rehearsal waits for `rowsReady`, no storage failure, no failed write, no debounce
+timer, no queued writes, no unsaved rows, no streaming conversation, and `pending: false` after
+each successful turn before it records that turn as persisted. Retirement applies the same
+backend persistence requirement to every sample and its final recheck. This is only evidence for
+the sampled backend's conversation store; it does not establish tenant inventory or turn coverage,
+and cannot authorize retirement on its own. Missing or malformed fields remain inconclusive.

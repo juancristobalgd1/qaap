@@ -108,12 +108,13 @@ process.stdout.write(JSON.stringify({{active:1,retry:1,duplicate:2,zero:0,malfor
             qaap_blue_green.rehearse_backend_admission(
                 'candidate', 4873, 'generation', 'build', 'secret-token', 'caddy', '8080')
         script = run.call_args.args[0][-1]
-        start = script.index('const waitForSuccessfulTurn=')
+        start = script.index('const persistenceReady=')
         end = script.index('\nconst key=', start)
         helper = script[start:end]
         harness = f'''let stage='test';let observedResult;let observedStatus='200';
-const p={{port:4873}};const snapshots=[];let index=0;let activeTurns=0;
-const request=async()=>({{status:200,body:JSON.stringify({{activeTurns:0}})}});
+const p={{port:4873}};const snapshots=[];let index=0;let drainIndex=0;let drainStates=[];let activeTurns=0;
+const ready={{rowsReady:true,storageUnavailable:false,writeFailed:false,debouncePending:false,queuedWrites:0,unsavedRows:0,streamingConversations:0,pending:false}};
+const request=async()=>({{status:200,body:JSON.stringify({{activeTurns:0,drainEvidence:{{persistence:drainStates[Math.min(drainIndex++,drainStates.length-1)]}}}})}});
 const decode=result=>JSON.parse(result.body);
 const getConversation=async()=>({{status:200,body:JSON.stringify(snapshots[Math.min(index++,snapshots.length-1)]||{{}})}});
 const waitFor=async(predicate)=>{{for(let i=0;i<8;i++){{if(await predicate())return;}}throw Error('timed out');}};
@@ -123,14 +124,21 @@ const waitFor=async(predicate)=>{{for(let i=0;i<8;i++){{if(await predicate())ret
  const second={{clientMessageId:'second-id',reply:'second reply'}};
  const user=(clientMessageId,taskState)=>({{id:'server-'+clientMessageId,clientMessageId,role:'user',...(taskState?{{turnVerdict:{{taskState}}}}:{{}})}});
  const agent=content=>({{id:'agent-'+content,role:'agent',content}});
+ drainStates=[{{...ready,debouncePending:true}},ready];
  snapshots.push({{status:'streaming',messages:[user('first-id')]}});
  snapshots.push({{status:'idle',messages:[user('first-id','completed'),agent('first reply')]}});
  await waitForSuccessfulTurn('conversation',[first],'first turn');
  if(index!==2)throw Error('did not wait through first-turn persistence skew');
- index=0;snapshots.length=0;
+ index=0;snapshots.length=0;drainIndex=0;drainStates=[{{...ready,storageUnavailable:true}},{{...ready,writeFailed:true}},ready];
  snapshots.push({{status:'idle',messages:[{{id:'server-first',role:'user',turnVerdict:{{taskState:'completed'}}}},agent('first reply')]}});
  await waitForSuccessfulTurn('conversation',[{{userMessageId:'server-first',reply:'first reply'}}],'server id fallback');
- index=0;snapshots.length=0;
+ if(drainIndex!==3)throw Error('did not wait through persistence error recovery');
+ index=0;snapshots.length=0;drainIndex=0;drainStates=[{{...ready,queuedWrites:'0'}}];
+ try{{await waitForSuccessfulTurn('conversation',[{{userMessageId:'server-first',reply:'first reply'}}],'malformed persistence');throw Error('malformed persistence accepted');}}catch(error){{if(error.message==='malformed persistence accepted')throw error;}}
+ index=0;snapshots.length=0;drainIndex=0;drainStates=[{{...ready,queuedWrites:1}},ready];
+ snapshots.push({{status:'idle',messages:[{{id:'server-first',role:'user',turnVerdict:{{taskState:'completed'}}}},agent('first reply')]}});
+ await waitForSuccessfulTurn('conversation',[{{userMessageId:'server-first',reply:'first reply'}}],'queued write recovery');
+ index=0;snapshots.length=0;drainIndex=0;drainStates=[ready];
  snapshots.push({{status:'streaming',messages:[user('first-id','completed'),agent('first reply'),user('second-id')]}});
  snapshots.push({{status:'idle',messages:[user('first-id','completed'),agent('first reply'),user('second-id','completed'),agent('second reply')]}});
  await waitForSuccessfulTurn('conversation',[first,second],'retry turn');
@@ -210,6 +218,9 @@ const waitFor=async(predicate)=>{{for(let i=0;i<8;i++){{if(await predicate())ret
         self.assertTrue(qaap_blue_green.empty_drain_evidence({
             'ready': True, 'frontendConnections': 0, 'activeTurns': 0,
             'activeConnections': 0, 'activeRequests': 0, 'build': 'old-version',
+            'drainEvidence': {'persistence': {'rowsReady': True, 'storageUnavailable': False,
+                'writeFailed': False, 'debouncePending': False, 'queuedWrites': 0,
+                'unsavedRows': 0, 'streamingConversations': 0, 'pending': False}},
             'turnCoverage': 'complete', 'retirementAuthorized': True,
             'tenantCoverage': 'complete', 'tenantInventoryCount': 0, 'tenantProbeResults': 0,
             'tenantBusyCount': 0, 'tenantRunningTasks': 0, 'tenantActiveConnections': 0,
@@ -221,8 +232,23 @@ const waitFor=async(predicate)=>{{for(let i=0;i<8;i++){{if(await predicate())ret
             {'ready': True, 'frontendConnections': False, 'activeTurns': 0},
             {'ready': True, 'frontendConnections': 1, 'activeTurns': 0},
             {'ready': True, 'frontendConnections': 0, 'activeTurns': 1},
+            {'ready': True, 'frontendConnections': 0, 'activeTurns': 0,
+             'drainEvidence': {'persistence': {'rowsReady': True}}},
         ):
             self.assertFalse(qaap_blue_green.empty_drain_evidence(incomplete), repr(incomplete))
+
+    def test_typed_persistence_evidence_requires_ready_idle_store_state(self) -> None:
+        ready = {'rowsReady': True, 'storageUnavailable': False, 'writeFailed': False,
+                 'debouncePending': False, 'queuedWrites': 0, 'unsavedRows': 0,
+                 'streamingConversations': 0, 'pending': False}
+        self.assertTrue(qaap_blue_green.persistence_evidence_ready({'persistence': ready}))
+        for change in ({'rowsReady': False}, {'storageUnavailable': True}, {'writeFailed': True},
+                       {'debouncePending': True}, {'queuedWrites': 1}, {'unsavedRows': 1},
+                       {'streamingConversations': 1}, {'pending': True}, {'queuedWrites': False}):
+            self.assertFalse(qaap_blue_green.persistence_evidence_ready(
+                {'persistence': {**ready, **change}}), repr(change))
+        for malformed in (None, {}, {'persistence': None}, {'persistence': []}):
+            self.assertFalse(qaap_blue_green.persistence_evidence_ready(malformed), repr(malformed))
 
     def test_command_timeout_is_fail_closed(self) -> None:
         with mock.patch.object(qaap_blue_green.subprocess, 'run', side_effect=qaap_blue_green.subprocess.TimeoutExpired('docker', 5)):
@@ -425,6 +451,9 @@ class CandidateRetirementTest(unittest.TestCase):
             'ready': True, 'frontendConnections': 0, 'activeTurns': 0,
             'activeConnections': 0, 'activeRequests': 0, 'build': 'old-version',
             'turnCoverage': 'complete', 'retirementAuthorized': True,
+            'drainEvidence': {'persistence': {'rowsReady': True, 'storageUnavailable': False,
+                'writeFailed': False, 'debouncePending': False, 'queuedWrites': 0,
+                'unsavedRows': 0, 'streamingConversations': 0, 'pending': False}},
         }
 
     def test_complete_zero_evidence_gracefully_stops_and_removes_candidate(self) -> None:

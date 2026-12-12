@@ -108,7 +108,8 @@ const create=(clientRequestId,agent='qaiq')=>({cwd,agent,clientRequestId});
 const turnPath=id=>conversationPath+'/'+encodeURIComponent(id)+'/messages';
 const getConversation=id=>request('127.0.0.1',p.port,conversationPath+'/'+encodeURIComponent(id));
 const waitFor=async(predicate,label)=>{stage='wait:'+label;const deadline=Date.now()+15000;while(Date.now()<deadline){if(await predicate())return;await new Promise(resolve=>setTimeout(resolve,50));}throw new Error('timed out');};
-const waitForSuccessfulTurn=async(conversationId,expectedTurns,label)=>{let last={};await waitFor(async()=>{const activityResult=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');const turnResult=await getConversation(conversationId);const activity=activityResult.status===200?decode(activityResult):{};const conversation=turnResult.status===200?decode(turnResult):{};const messages=Array.isArray(conversation.messages)?conversation.messages:[];let sequenceMatches=messages.length<=expectedTurns.length*2;let taskStates=[];for(let i=0;i<messages.length&&sequenceMatches;i++){const message=messages[i],turnIndex=Math.floor(i/2);if(i%2===0){const expected=expectedTurns[turnIndex];sequenceMatches=message.role==='user'&&expected!==undefined&&(message.clientMessageId===expected.clientMessageId||(!message.clientMessageId&&message.id===expected.userMessageId));taskStates[turnIndex]=message.turnVerdict?.taskState||'pending';}else{const expected=expectedTurns[turnIndex];sequenceMatches=message.role==='agent'&&expected!==undefined&&typeof message.content==='string'&&message.content.trim()===expected.reply&&taskStates[turnIndex]==='completed';}}const completeSequence=sequenceMatches&&messages.length===expectedTurns.length*2&&taskStates.length===expectedTurns.length&&taskStates.every(state=>state==='completed');last={activityHttp:activityResult.status,activeTurns:Number.isInteger(activity.activeTurns)?activity.activeTurns:'invalid',conversationHttp:turnResult.status,conversationStatus:['idle','streaming','failed'].includes(conversation.status)?conversation.status:'unknown',messageCount:messages.length,expectedTurns:expectedTurns.length,userTaskStates:taskStates,sequenceMatches,completeSequence};observedResult=JSON.stringify(last);return last.activityHttp===200&&last.activeTurns===0&&last.conversationHttp===200&&last.conversationStatus==='idle'&&last.completeSequence;},label);};
+const persistenceReady=evidence=>{if(!evidence||typeof evidence!=='object'||Array.isArray(evidence))return false;const state=evidence.persistence;if(!state||typeof state!=='object'||Array.isArray(state))return false;return state.rowsReady===true&&state.storageUnavailable===false&&state.writeFailed===false&&state.debouncePending===false&&state.queuedWrites===0&&state.unsavedRows===0&&state.streamingConversations===0&&state.pending===false;};
+const waitForSuccessfulTurn=async(conversationId,expectedTurns,label)=>{let last={};await waitFor(async()=>{const activityResult=await request('127.0.0.1',p.port,'/qaap/internal/deploy/drain-status');const turnResult=await getConversation(conversationId);const activity=activityResult.status===200?decode(activityResult):{};const conversation=turnResult.status===200?decode(turnResult):{};const messages=Array.isArray(conversation.messages)?conversation.messages:[];let sequenceMatches=messages.length<=expectedTurns.length*2;let taskStates=[];for(let i=0;i<messages.length&&sequenceMatches;i++){const message=messages[i],turnIndex=Math.floor(i/2);if(i%2===0){const expected=expectedTurns[turnIndex];sequenceMatches=message.role==='user'&&expected!==undefined&&(message.clientMessageId===expected.clientMessageId||(!message.clientMessageId&&message.id===expected.userMessageId));taskStates[turnIndex]=message.turnVerdict?.taskState||'pending';}else{const expected=expectedTurns[turnIndex];sequenceMatches=message.role==='agent'&&expected!==undefined&&typeof message.content==='string'&&message.content.trim()===expected.reply&&taskStates[turnIndex]==='completed';}}const completeSequence=sequenceMatches&&messages.length===expectedTurns.length*2&&taskStates.length===expectedTurns.length&&taskStates.every(state=>state==='completed');const persistence=persistenceReady(activity.drainEvidence);last={activityHttp:activityResult.status,activeTurns:Number.isInteger(activity.activeTurns)?activity.activeTurns:'invalid',conversationHttp:turnResult.status,conversationStatus:['idle','streaming','failed'].includes(conversation.status)?conversation.status:'unknown',messageCount:messages.length,expectedTurns:expectedTurns.length,userTaskStates:taskStates,sequenceMatches,completeSequence,persistence};observedResult=JSON.stringify(last);return last.activityHttp===200&&last.activeTurns===0&&last.conversationHttp===200&&last.conversationStatus==='idle'&&last.completeSequence&&last.persistence;},label);};
 const key='qaap-bg-'+p.generation.replace(/[^A-Za-z0-9]/g,'');
 const startFile='/tmp/'+key+'-started',releaseFile='/tmp/'+key+'-release',runFile='/tmp/'+key+'-runs';
 const fs=require('fs');
@@ -343,8 +344,26 @@ def inspect_network(name: str) -> dict:
     return records[0]
 
 
+def persistence_evidence_ready(drain_evidence: object) -> bool:
+    if not isinstance(drain_evidence, dict):
+        return False
+    state = drain_evidence.get('persistence')
+    if not isinstance(state, dict):
+        return False
+    return (state.get('rowsReady') is True
+            and state.get('storageUnavailable') is False
+            and state.get('writeFailed') is False
+            and state.get('debouncePending') is False
+            and type(state.get('queuedWrites')) is int and state['queuedWrites'] == 0
+            and type(state.get('unsavedRows')) is int and state['unsavedRows'] == 0
+            and type(state.get('streamingConversations')) is int and state['streamingConversations'] == 0
+            and state.get('pending') is False)
+
+
 def empty_drain_evidence(evidence: object, expected_version: str | None = None) -> bool:
     if not isinstance(evidence, dict) or evidence.get('ready') is not True:
+        return False
+    if not persistence_evidence_ready(evidence.get('drainEvidence')):
         return False
     sessions, turns = evidence.get('frontendConnections'), evidence.get('activeTurns')
     connections, requests = evidence.get('activeConnections'), evidence.get('activeRequests')
@@ -574,6 +593,7 @@ def retire_committed_candidate() -> int:
                         or evidence.get('ready') is not True
                         or any(type(count) is not int or count < 0 for count in counts)
                         or evidence.get('turnCoverage') != 'complete'
+                        or not persistence_evidence_ready(evidence.get('drainEvidence'))
                         or evidence.get('retirementAuthorized') is not True
                         or evidence.get('tenantCoverage') != 'complete'):
                     zero_samples = 0
