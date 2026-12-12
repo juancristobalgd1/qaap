@@ -27,6 +27,7 @@ B_ID=''
 C_ID=''
 A_STATE_FILE="${TMPDIR:-/tmp}/${RUN_ID}-a-state.json"
 A_LOGS_FILE="${TMPDIR:-/tmp}/${RUN_ID}-a-logs.txt"
+A_PRE_STOP_LOGS_FILE="${TMPDIR:-/tmp}/${RUN_ID}-a-pre-stop-logs.txt"
 VOLUME_CREATED=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -34,7 +35,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # preferred, while labels also cover a failure between create and ID capture.
 cleanup() {
     local id name
-    rm -f "$A_STATE_FILE" "$A_LOGS_FILE"
+    rm -f "$A_STATE_FILE" "$A_LOGS_FILE" "$A_PRE_STOP_LOGS_FILE"
     for id in "$A_ID" "$B_ID" "$C_ID"; do
         [[ -n "$id" ]] || continue
         if [[ "$(docker inspect -f '{{ index .Config.Labels "'"$LABEL_KEY"'" }}' "$id" 2>/dev/null || true)" == "$RUN_ID" ]]; then
@@ -160,6 +161,8 @@ echo 'ok - verifier proved the live A/B lock handoff; A remains healthy'
 probe_ready "$A_ID" || fail 'A was not ready immediately before stop'
 [[ "$(probe_listening "$A_ID")" == LISTEN ]] || fail 'A lacked positive LISTEN evidence immediately before stop'
 [[ "$(probe_listening "$B_ID")" == CLOSED ]] || fail 'B was not positively CLOSED immediately before stop'
+# Startup output is not shutdown evidence: remember where the log ended right before the stop request.
+docker logs "$A_ID" >"$A_PRE_STOP_LOGS_FILE" 2>&1 || fail 'could not capture pre-stop A logs'
 stop_start_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
 docker stop --time 10 "$A_ID" >/dev/null 2>&1 || fail 'docker stop A failed'
 stop_done_ns="$(python3 -c 'import time; print(time.monotonic_ns())')"
@@ -183,7 +186,7 @@ echo 'measurement=direct observed upper bound; includes Docker exec and probes; 
 # and intentionally exits 1. Validate Docker state and the complete log evidence.
 docker inspect -f '{{json .State}}' "$A_ID" >"$A_STATE_FILE" || fail 'could not inspect stopped A'
 docker logs "$A_ID" >"$A_LOGS_FILE" 2>&1 || fail 'could not capture complete stopped A logs'
-python3 scripts/qaap-prewarm-shutdown.py "$A_STATE_FILE" "$A_LOGS_FILE" || fail 'A graceful SIGTERM shutdown evidence was rejected'
+python3 scripts/qaap-prewarm-shutdown.py "$A_STATE_FILE" "$A_LOGS_FILE" "$A_PRE_STOP_LOGS_FILE" || fail 'A graceful SIGTERM shutdown evidence was rejected'
 # A fresh, stopped container with the same mount must now be compatible with B,
 # proving the promoted backend owns the shared canonical lock.
 docker create --name "$C_NAME" --label "$LABEL_KEY=$RUN_ID" --network none --init \

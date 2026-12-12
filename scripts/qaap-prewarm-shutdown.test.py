@@ -42,6 +42,37 @@ class ShutdownTests(unittest.TestCase):
         self.assertIn(('exit-code', 1), gate.validate(state, GOOD_LOG))
         self.assertIn(('oom-state', 1), gate.validate(state, GOOD_LOG))
 
+    # Startup output of a real A: a contribution that failed to initialize while A still became healthy.
+    STARTUP = (
+        'Starting backend application\n'
+        'Could not initialize contribution <redacted>\n'
+        'Qaap backend listening on port 4873\n'
+    )
+
+    def test_startup_initialize_noise_is_not_shutdown_evidence_with_pre_stop_log(self):
+        self.assertEqual(gate.validate(GOOD_STATE, self.STARTUP + GOOD_LOG.split('\n', 1)[1], self.STARTUP), [])
+
+    def test_startup_initialize_noise_is_not_shutdown_evidence_without_pre_stop_log(self):
+        self.assertEqual(gate.validate(GOOD_STATE, self.STARTUP + GOOD_LOG), [])
+
+    def test_initialize_error_inside_shutdown_window_is_rejected(self):
+        log = self.STARTUP + GOOD_LOG + 'Could not initialize contribution <redacted>\n'
+        self.assertIn(('contribution-initialize', 7), gate.validate(GOOD_STATE, log, self.STARTUP))
+        self.assertIn(('contribution-initialize', 7), gate.validate(GOOD_STATE, log))
+
+    def test_missing_markers_after_stop_request_are_rejected(self):
+        failures = gate.validate(GOOD_STATE, self.STARTUP, self.STARTUP)
+        self.assertTrue(any(name == 'shutdown-start-marker' for name, _ in failures))
+        self.assertTrue(any(name == 'shutdown-finish-marker' for name, _ in failures))
+
+    def test_sigkill_and_crash_states_are_rejected(self):
+        killed = dict(GOOD_STATE, ExitCode=137)
+        self.assertIn(('exit-code', 1), gate.validate(killed, self.STARTUP + GOOD_LOG, self.STARTUP))
+        errored = dict(GOOD_STATE, Error='boom')
+        self.assertIn(('docker-error', 1), gate.validate(errored, GOOD_LOG))
+        crash = GOOD_LOG + 'Uncaught Exception: boom\n'
+        self.assertIn(('uncaught-exception', 4), gate.validate(GOOD_STATE, crash))
+
 
 if __name__ == '__main__':
     unittest.main()
