@@ -26,12 +26,12 @@ cleanup() {
     record_candidate
     if [[ -f "$TMP/candidates.tsv" ]]; then
         active_identity=""
-        active_identity="$(python3 - "$ROOT/scripts/qaap-blue-green.py" "$CADDY" "$TMP/candidates.tsv" <<'PY' 2>/dev/null || true
-import importlib.util, sys
+        active_identity="$(python3 - "$ROOT/scripts/qaap-blue-green.py" "$CADDY" "$TMP/candidates.tsv" "$TMP/Caddyfile" <<'PY' 2>/dev/null || true
+import importlib.util, pathlib, sys
 spec=importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
 module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
 targets=tuple(line.rstrip('\n').split('\t')[3] for line in open(sys.argv[3]) if line.rstrip('\n').split('\t')[3])
-print(module.effective_upstream(sys.argv[2], targets))
+print(module.effective_upstream(sys.argv[2], targets, pathlib.Path(sys.argv[4])))
 PY
 )"
         while IFS=$'\t' read -r candidate candidate_net candidate_version candidate_upstream; do
@@ -317,11 +317,11 @@ PY
 }
 assert_loaded_route() {
     local expected="$1"
-    python3 - "$ROOT/scripts/qaap-blue-green.py" "$CADDY" "$expected" <<'PY'
-import importlib.util, sys
+    python3 - "$ROOT/scripts/qaap-blue-green.py" "$CADDY" "$expected" "$TMP/Caddyfile" <<'PY'
+import importlib.util, pathlib, sys
 spec=importlib.util.spec_from_file_location('qaap_blue_green', sys.argv[1])
 module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-actual=module.effective_upstream(sys.argv[2], (sys.argv[3],))
+actual=module.effective_upstream(sys.argv[2], (sys.argv[3],), pathlib.Path(sys.argv[4]))
 assert actual == sys.argv[3], f'loaded Caddy target is {actual}, expected {sys.argv[3]}'
 PY
 }
