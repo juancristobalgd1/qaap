@@ -95,6 +95,29 @@ class RehearsalSetupTest(unittest.TestCase):
         wrong_verdict['data']['messages'][0]['turnVerdict']['taskState'] = 'failed'
         self.assertFalse(rehearsal.valid_api_turn_evidence(wrong_verdict, 'c1'))
 
+    def test_rehearsal_cwd_is_a_repository_accepted_by_the_compiled_production_guard(self):
+        root_cwd = '/workspace/repos/users/_dev/qaap-bg-rehearsal-test123'
+        repository_cwd = root_cwd + '/repo'
+        guard = pathlib.Path(__file__).parents[1] / 'packages/qaap-adapters/lib/common/qaap-workspace-container-path.js'
+        script = (
+            "const g=require(process.argv[1]);"
+            "const paths=JSON.parse(process.argv[2]);"
+            "process.stdout.write(JSON.stringify(paths.map(cwd=>g.isQaapWorkspaceContainerPath(cwd))))"
+        )
+        result = subprocess.run(
+            ['node', '-e', script, str(guard), json.dumps([root_cwd, repository_cwd])],
+            cwd=pathlib.Path(__file__).parents[1], text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(json.loads(result.stdout), [True, False])
+        self.assertEqual(rehearsal.REPO, repository_cwd)
+
+    def test_api_create_uses_verified_repository_cwd(self):
+        source = SCRIPT.read_text()
+        self.assertIn("'cwd': REPO, 'agent': 'shell'", source)
+        self.assertIn('ensure_workspace_cwd(A)', source)
+        self.assertIn('ensure_workspace_cwd(B)', source)
+        self.assertIn("/qaap-bg-rehearsal-{os.environ[\"QAAP_BG_WRITER_SUFFIX\"]}/repo'", source)
+
     def test_sqlite_evidence_rejects_old_title_or_noncompleted_verdict(self):
         evidence = {'matchingRows': 1, 'conversation': {
             'id': 'c1', 'title': rehearsal.FIRST_TURN_TITLE,

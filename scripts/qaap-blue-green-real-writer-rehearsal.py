@@ -21,7 +21,7 @@ B = f'qaap-bg-real-writer-b-{SUFFIX}'
 LOCK = '/home/theia/.qaap/blue-green-writer.lock'
 DB = '/home/theia/.qaap/agent-conversations/index.sqlite'
 API = '/qaap/api/agent-conversations'
-REPO = f'/workspace/repos/users/_dev/qaap-bg-rehearsal-{os.environ["QAAP_BG_WRITER_SUFFIX"]}'
+REPO = f'/workspace/repos/users/_dev/qaap-bg-rehearsal-{os.environ["QAAP_BG_WRITER_SUFFIX"]}/repo'
 RESOURCE_LABEL = 'qaap.blue-green-rehearsal'
 WAIT_SECONDS = 45
 CONVERSATION_TITLE = 'blue-green real-writer rehearsal'
@@ -133,8 +133,14 @@ def read_sqlite_conversation_evidence(database_path: str, conversation_id: str) 
 def ensure_workspace_cwd(container: str) -> None:
     docker('exec', container, 'mkdir', '-p', REPO)
     if docker('exec', container, 'sh', '-c',
-              'test -d /workspace/repos/users/_dev && test -w "$1" && printf yes', 'sh', REPO) != 'yes':
-        raise RuntimeError(f'{container} repository cwd is not writable beneath the required _dev workspace')
+              'test -d /workspace/repos/users/_dev && test -d "$1" && test -w "$1" && printf yes',
+              'sh', REPO) != 'yes':
+        raise RuntimeError(f'{container} canonical repository cwd is not present and writable')
+    # Check the compiled production guard as well as filesystem shape before any API create.
+    # This prevents a future rehearsal edit from passing a per-user repository container as cwd.
+    docker('exec', container, 'node', '-e',
+           "const g=require('@theia/qaap-adapters/lib/common/qaap-workspace-container-path');"
+           "if(g.isQaapWorkspaceContainerPath(process.argv[1]))process.exit(3)", REPO)
 
 
 SQLITE_CONVERSATION_PROBE = r"""let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',x=>raw+=x);process.stdin.on('end',()=>{
