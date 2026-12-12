@@ -20,8 +20,9 @@ class WriterGateProcessTest(unittest.TestCase):
         if not cls.node:
             raise unittest.SkipTest('Node 22.22.2 is required for writer-gate process tests')
         version = subprocess.run([cls.node, '--version'], check=True, capture_output=True, text=True).stdout.strip()
-        if version != 'v22.22.2':
-            raise unittest.SkipTest(f'writer-gate process tests require Node v22.22.2, got {version}')
+        major, minor = (int(part) for part in version.lstrip('v').split('.')[:2])
+        if (major, minor) < (22, 13):
+            raise unittest.SkipTest(f'writer-gate process tests require Node >=22.13.0, got {version}')
 
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory(prefix='qaap-writer-gate-')
@@ -116,6 +117,26 @@ class WriterGateProcessTest(unittest.TestCase):
         timed = subprocess.run(self.writer(0), env=self.env(QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS='0.2'), capture_output=True, text=True, timeout=3)
         self.assertEqual(timed.returncode, 75, timed.stderr)
         owner.kill(); owner.wait(timeout=3)
+
+    def test_non_finite_lock_timeouts_are_rejected(self) -> None:
+        for value in ('nan', 'inf', '-inf'):
+            with self.subTest(value=value):
+                result = subprocess.run(self.writer(0), env=self.env(QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS=value),
+                                        capture_output=True, text=True, timeout=3)
+                self.assertEqual(result.returncode, 78, result.stderr)
+                self.assertIn('must be between 0 and 300', result.stderr)
+
+    def test_wait_signal_is_created_only_after_lock_contention(self) -> None:
+        signal = self.root / 'waiting'
+        owner = subprocess.Popen(self.writer(1), env=self.env(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.wait_for(self.marker.exists)
+        contender = subprocess.Popen(self.writer(0), env=self.env(QAAP_BG_WRITER_WAITING_FILE=str(signal)),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.wait_for(signal.exists)
+        self.assertEqual(signal.read_text(), 'waiting\n')
+        self.assertEqual(self.marker.read_text().splitlines(), ['opened:0'])
+        self.assertEqual(owner.wait(timeout=4), 0, owner.stderr.read().decode())
+        self.assertEqual(contender.wait(timeout=4), 0, contender.stderr.read().decode())
 
 
 if __name__ == '__main__':

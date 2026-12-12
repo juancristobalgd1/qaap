@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Optional Linux local-filesystem single-writer gate for an isolated rehearsal."""
 import fcntl
+import math
 import os
 import stat
 import sqlite3
@@ -32,14 +33,20 @@ def main() -> int:
         if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
             raise OSError('lock file identity changed while opening')
         timeout = float(os.environ.get('QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS', '30'))
-        if timeout <= 0 or timeout > 300:
+        if not math.isfinite(timeout) or timeout <= 0 or timeout > 300:
             raise ValueError('QAAP_BG_WRITER_LOCK_TIMEOUT_SECONDS must be between 0 and 300')
         deadline = time.monotonic() + timeout
+        waiting_file = os.environ.get('QAAP_BG_WRITER_WAITING_FILE', '').strip()
+        announced_waiting = False
         while True:
             try:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
+                if waiting_file and not announced_waiting:
+                    with open(waiting_file, 'x', encoding='utf-8') as signal_file:
+                        signal_file.write('waiting\n')
+                    announced_waiting = True
                 if time.monotonic() >= deadline:
                     raise TimeoutError('timed out waiting for writer lock')
                 time.sleep(min(0.1, max(0, deadline - time.monotonic())))

@@ -327,7 +327,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf "$(command -v ag)" /usr/local/bin/antigravity \
     && antigravity --version \
     && gemini --version \
-    && python3 -c "import tarfile; assert hasattr(tarfile, 'data_filter')"
+    && python3 -c "import sqlite3, tarfile; assert hasattr(tarfile, 'data_filter'); sqlite3.connect(':memory:').close()" \
+    && node -e "const { DatabaseSync } = require('node:sqlite'); new DatabaseSync(':memory:').close()"
 RUN setpriv --version >/dev/null && setfacl --version >/dev/null
 
 # git from the git-build stage shadows the distro's 2.39 (/usr/bin/git stays for its package dependencies). Fail the
