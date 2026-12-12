@@ -40,6 +40,20 @@ jobs:
       - name: Rollback regression
         run: bash scripts/qaap-vps-rollback.test.sh
 
+  prewarm-route-python:
+    name: Prewarm route network regressions (Linux, Python)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Python route regressions
+        run: python3 scripts/qaap-prewarm-route.test.py
+
+      - name: Real Docker route smoke (private network)
+        run: bash scripts/qaap-prewarm-route.smoke.sh
+
   prewarm-handoff:
     runs-on: ubuntu-22.04
     timeout-minutes: 90

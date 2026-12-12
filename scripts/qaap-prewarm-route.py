@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""Safely transfer the Compose DNS alias ``theia`` between the two real services.
+
+The caller supplies the full immutable container IDs for ``--active`` and
+``--candidate``; the former must be ``theia`` and the latter ``theia-green`` or
+vice versa, in the same project and Caddy network. The network is expected to
+be the Compose default network, which normally also contains Caddy and SearXNG.
+Only endpoints advertising the reserved DNS name ``theia`` are routing
+competitors; unrelated neighbors are valid.
+
+Integration contract: initially start the candidate on an isolated network (or
+with the Compose network disabled) while retaining the same shared storage and
+required outbound connectivity. Compose must not independently attach it to the
+Caddy network before handoff. After restart/recreation, the integrator must
+again ensure isolation before running attach, since a manual network connection
+is not persisted in Compose's desired state. The candidate must be alive before
+attach so it can be connected; rollback starts the previous container before
+reconnecting it when its saved network attachment is absent. This tool never
+removes containers/networks or disconnects unrelated endpoints.
+
+The public readiness URL must be HTTPS with valid system-trusted TLS, no
+redirect, HTTP 200, and JSON exactly identifying ``ok: true``,
+``state: "serving"``, and the expected build SHA. Production SHAs are 12
+hexadecimal characters; longer 40-character test SHAs are also accepted.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import ssl
+import subprocess
+import sys
+import urllib.request
+from typing import Any
+
+
+class RouteError(Exception):
+    pass
+
+
+class Docker:
+    def __init__(self, timeout: int = 15) -> None:
+        self.timeout = timeout
+
+    def run(self, *args: str) -> str:
+        try:
+            result = subprocess.run(['docker', *args], check=True, capture_output=True,
+                                    text=True, timeout=self.timeout)
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise RouteError('Docker command failed or timed out') from exc
+        return result.stdout.strip()
+
+    def container(self, ident: str) -> dict[str, Any]:
+        try:
+            result = json.loads(self.run('inspect', ident))
+            if len(result) != 1:
+                raise ValueError('ambiguous container inspect')
+            return result[0]
+        except (ValueError, IndexError, KeyError, TypeError) as exc:
+            raise RouteError('Could not inspect requested container') from exc
+
+    def network(self, name: str) -> dict[str, Any]:
+        try:
+            result = json.loads(self.run('network', 'inspect', name))
+            if len(result) != 1:
+                raise ValueError('ambiguous network inspect')
+            return result[0]
+        except (ValueError, IndexError, KeyError, TypeError) as exc:
+            raise RouteError('Could not inspect requested network') from exc
+
+
+def labels(container: dict[str, Any]) -> dict[str, str]:
+    value = container.get('Config', {}).get('Labels')
+    return value if isinstance(value, dict) else {}
+
+
+def check_container(container: dict[str, Any], project: str, service: str, ident: str) -> None:
+    actual = container.get('Id')
+    if not isinstance(actual, str) or not re.fullmatch(r'[0-9a-f]{64}', actual) or actual != ident:
+        raise RouteError('Container ID must be the exact full ID requested')
+    lab = labels(container)
+    if lab.get('com.docker.compose.project') != project or lab.get('com.docker.compose.service') != service:
+        raise RouteError('Container is not the expected Compose project/service')
+    if type(container.get('State', {}).get('Running')) is not bool:
+        raise RouteError('Container running state is ambiguous')
+
+
+def endpoint_names(endpoint: dict[str, Any]) -> set[str]:
+    names: set[str] = set()
+    for key in ('Aliases', 'DNSNames'):
+        values = endpoint.get(key, [])
+        if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+            raise RouteError('Network endpoint DNS metadata is ambiguous')
+        names.update(values)
+    name = endpoint.get('Name')
+    if name is not None:
+        if not isinstance(name, str):
+            raise RouteError('Network endpoint name is ambiguous')
+        names.add(name.lstrip('/'))
+    return names
+
+
+def container_network(container: dict[str, Any], network: dict[str, Any]) -> dict[str, Any] | None:
+    attached = container.get('NetworkSettings', {}).get('Networks')
+    if not isinstance(attached, dict):
+        raise RouteError('Container network attachments are ambiguous')
+    matches = [endpoint for endpoint in attached.values()
+               if isinstance(endpoint, dict) and endpoint.get('NetworkID') == network.get('Id')]
+    if len(matches) > 1:
+        raise RouteError('Container has ambiguous attachment to requested network')
+    return matches[0] if matches else None
+
+
+def active_endpoint(endpoint: dict[str, Any] | None) -> bool:
+    if endpoint is None:
+        return False
+    endpoint_id = endpoint.get('EndpointID', '')
+    if not isinstance(endpoint_id, str):
+        raise RouteError('Container endpoint identity is ambiguous')
+    return bool(endpoint_id)
+
+
+def assert_network(net: dict[str, Any], project: str) -> None:
+    if not isinstance(net.get('Id'), str) or not re.fullmatch(r'[0-9a-f]{64}', net['Id']):
+        raise RouteError('Network ID is missing or ambiguous')
+    if net.get('Labels', {}).get('com.docker.compose.project') != project:
+        raise RouteError('Network is not owned by the requested Compose project')
+
+
+def running(container: dict[str, Any]) -> bool:
+    state = container.get('State', {}).get('Running')
+    if type(state) is not bool:
+        raise RouteError('Container running state is ambiguous')
+    return state
+
+
+def require_running(container: dict[str, Any], description: str) -> None:
+    state = container.get('State', {})
+    if state.get('Running') is not True or state.get('Paused') is True or state.get('Restarting') is True or state.get('Status') != 'running':
+        raise RouteError(f'{description} must be in the running state')
+
+
+def require_stopped(container: dict[str, Any], description: str) -> None:
+    state = container.get('State', {})
+    if state.get('Running') is not False or state.get('Paused') is True or state.get('Restarting') is True or state.get('Status') != 'exited':
+        raise RouteError(f'{description} must be stopped (exited)')
+
+
+def inspect_endpoints(net: dict[str, Any], docker: Docker, project: str) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    raw = net.get('Containers')
+    if not isinstance(raw, dict):
+        raise RouteError('Network endpoint list is ambiguous')
+    endpoints: dict[str, dict[str, Any]] = {}
+    owners: list[str] = []
+    for endpoint_id, metadata in raw.items():
+        if not isinstance(endpoint_id, str) or not re.fullmatch(r'[0-9a-f]{64}', endpoint_id) or not isinstance(metadata, dict):
+            raise RouteError('Network endpoint identity is ambiguous')
+        container = docker.container(endpoint_id)
+        if container.get('Id') != endpoint_id:
+            raise RouteError('Network endpoint inspect returned a different container')
+        names = endpoint_names(metadata)
+        attached = container_network(container, net)
+        if attached is None or not active_endpoint(attached):
+            raise RouteError('Network inventory and container attachment disagree')
+        if attached is not None:
+            names.update(endpoint_names(attached))
+        if any(value.casefold() == 'theia' for value in names):
+            owners.append(endpoint_id)
+        endpoints[endpoint_id] = container
+    return endpoints, owners
+
+
+def require_unique_owner(net: dict[str, Any], docker: Docker, project: str, owner: str | None) -> None:
+    endpoints, owners = inspect_endpoints(net, docker, project)
+    expected = [] if owner is None else [owner]
+    if owners != expected:
+        raise RouteError('Network alias theia has unexpected or ambiguous owners')
+    if owner is not None and owner not in endpoints:
+        raise RouteError('Expected alias owner is missing from network endpoints')
+
+
+def assert_inventory(args: argparse.Namespace, docker: Docker, before: dict[str, Any]) -> dict[str, Any]:
+    after = docker.network(args.network)
+    assert_network(after, args.project)
+    if after['Id'] != before['Id']:
+        raise RouteError('Network ID changed during route operation')
+    caddy = docker.container(args.caddy)
+    check_container(caddy, args.project, 'caddy', args.caddy)
+    caddy_ep = container_network(caddy, after)
+    try:
+        require_running(caddy, 'Caddy')
+    except RouteError as exc:
+        raise RouteError('Caddy must remain alive and attached to the requested network') from exc
+    if not active_endpoint(caddy_ep) or args.caddy not in after.get('Containers', {}):
+        raise RouteError('Caddy must remain alive and attached to the requested network')
+    return after
+
+
+def assert_inventory_unchanged(args: argparse.Namespace, docker: Docker, before: dict[str, Any],
+                               inventory_snapshot: str) -> dict[str, Any]:
+    after = assert_inventory(args, docker, before)
+    if json.dumps(after.get('Containers'), sort_keys=True) != inventory_snapshot:
+        raise RouteError('Network endpoint inventory changed before route mutation')
+    return after
+
+
+def tls_ready(url: str, expected: str, timeout: int) -> None:
+    if not url.startswith('https://'):
+        raise RouteError('Readiness URL must use HTTPS')
+    request = urllib.request.Request(url, headers={'Accept': 'application/json'})
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            if response.status != 200:
+                raise RouteError('Public readiness endpoint did not return HTTP 200')
+            payload = json.loads(response.read(4097).decode('utf-8'))
+            if not isinstance(payload, dict) or payload.get('ok') is not True or payload.get('state') != 'serving' or payload.get('build') != expected:
+                raise RouteError('Public readiness endpoint returned unexpected state or build SHA')
+    except RouteError:
+        raise
+    except Exception as exc:
+        raise RouteError('Public HTTPS readiness verification failed') from exc
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        raise RouteError('Public readiness endpoint redirected')
+
+
+def role_containers(args: argparse.Namespace, docker: Docker) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    if args.active == args.candidate:
+        raise RouteError('Active and candidate container IDs must differ')
+    caddy = docker.container(args.caddy)
+    active = docker.container(args.active)
+    candidate = docker.container(args.candidate)
+    check_container(caddy, args.project, 'caddy', args.caddy)
+    active_service = labels(active).get('com.docker.compose.service')
+    candidate_service = labels(candidate).get('com.docker.compose.service')
+    if (active_service, candidate_service) not in (('theia', 'theia-green'), ('theia-green', 'theia')):
+        raise RouteError('Active and candidate must be distinct theia/theia-green services')
+    check_container(active, args.project, active_service, args.active)
+    check_container(candidate, args.project, candidate_service, args.candidate)
+    net = docker.network(args.network)
+    assert_network(net, args.project)
+    caddy_ep = container_network(caddy, net)
+    try:
+        require_running(caddy, 'Caddy')
+    except RouteError as exc:
+        raise RouteError('Caddy must be alive and attached to the requested network') from exc
+    if not active_endpoint(caddy_ep) or args.caddy not in net.get('Containers', {}):
+        raise RouteError('Caddy must be alive and attached to the requested network')
+    return caddy, active, candidate, net
+
+
+def preflight(args: argparse.Namespace, docker: Docker) -> None:
+    _, active, candidate, net = role_containers(args, docker)
+    require_running(active, 'Active Theia')
+    if container_network(active, net) is None:
+        raise RouteError('Active Theia is not attached to the requested network')
+    if container_network(candidate, net) is not None:
+        raise RouteError('Prewarm candidate is not isolated from Caddy network')
+    require_unique_owner(net, docker, args.project, args.active)
+
+
+def attach(args: argparse.Namespace, docker: Docker) -> None:
+    _, active, candidate, net = role_containers(args, docker)
+    inventory_snapshot = json.dumps(net.get('Containers'), sort_keys=True)
+    require_stopped(active, 'Previous Theia')
+    require_running(candidate, 'Candidate')
+    active_ep = container_network(active, net)
+    candidate_ep = container_network(candidate, net)
+    if active_endpoint(active_ep):
+        raise RouteError('Stopped previous service still has a live network endpoint')
+    if candidate_ep is not None:
+        require_unique_owner(net, docker, args.project, args.candidate)
+        if not active_endpoint(candidate_ep) or not any(name.casefold() == 'theia' for name in endpoint_names(candidate_ep)):
+            raise RouteError('Candidate network attachment lacks alias theia')
+        after = assert_inventory(args, docker, net)
+        require_unique_owner(after, docker, args.project, args.candidate)
+        return
+    if args.active in net.get('Containers', {}) or active_endpoint(active_ep):
+        raise RouteError('Stopped previous service still has a live network endpoint')
+    require_unique_owner(net, docker, args.project, None)
+    assert_inventory_unchanged(args, docker, net, inventory_snapshot)
+    docker.run('network', 'connect', '--alias', 'theia', net['Id'], args.candidate)
+    after = assert_inventory(args, docker, net)
+    endpoint = container_network(docker.container(args.candidate), after)
+    require_unique_owner(after, docker, args.project, args.candidate)
+    if endpoint is None or not any(name.casefold() == 'theia' for name in endpoint_names(endpoint)):
+        raise RouteError('Post-attach topology verification failed')
+
+
+def verify(args: argparse.Namespace, docker: Docker) -> None:
+    _, active, candidate, net = role_containers(args, docker)
+    require_stopped(active, 'Previous Theia')
+    require_running(candidate, 'Candidate')
+    if active_endpoint(container_network(active, net)) or not active_endpoint(container_network(candidate, net)):
+        raise RouteError('Candidate network topology is not the completed handoff')
+    require_unique_owner(net, docker, args.project, args.candidate)
+    endpoint = container_network(candidate, net)
+    if endpoint is None or not any(name.casefold() == 'theia' for name in endpoint_names(endpoint)):
+        raise RouteError('Candidate lacks theia DNS alias')
+    assert_inventory(args, docker, net)
+    tls_ready(args.version_url, args.sha, args.timeout)
+
+
+def rollback(args: argparse.Namespace, docker: Docker) -> None:
+    _, active, candidate, net = role_containers(args, docker)
+    require_stopped(candidate, 'Candidate')
+    active_ep = container_network(active, net)
+    candidate_ep = container_network(candidate, net)
+    inventory = net.get('Containers')
+    if not isinstance(inventory, dict):
+        raise RouteError('Network endpoint list is ambiguous')
+    if args.candidate in inventory:
+        raise RouteError('Stopped candidate still has a live network endpoint')
+    if active_endpoint(candidate_ep):
+        raise RouteError('Stop candidate and clear its live endpoint before rollback')
+    if active_endpoint(active_ep) and active_endpoint(candidate_ep):
+        raise RouteError('Ambiguous rollback topology has both services attached')
+    if active_endpoint(active_ep):
+        require_unique_owner(net, docker, args.project, args.active)
+        if not running(active):
+            docker.run('start', args.active)
+        after = assert_inventory(args, docker, net)
+        require_unique_owner(after, docker, args.project, args.active)
+        return
+    require_unique_owner(net, docker, args.project, None)
+    if not running(active):
+        docker.run('start', args.active)
+    # Docker may restore the saved endpoint and aliases as part of start.
+    after = assert_inventory(args, docker, net)
+    restored = container_network(docker.container(args.active), after)
+    if not active_endpoint(restored):
+        inventory_snapshot = json.dumps(after.get('Containers'), sort_keys=True)
+        assert_inventory_unchanged(args, docker, after, inventory_snapshot)
+        docker.run('network', 'connect', '--alias', 'theia', after['Id'], args.active)
+        after = assert_inventory(args, docker, net)
+        restored = container_network(docker.container(args.active), after)
+    if not active_endpoint(restored):
+        raise RouteError('Rollback did not restore the previous network attachment')
+    require_unique_owner(after, docker, args.project, args.active)
+    if not any(n.casefold() == 'theia' for n in endpoint_names(restored)):
+        raise RouteError('Rollback did not restore the theia DNS alias')
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest='command', required=True)
+    for command in ('preflight', 'attach', 'verify', 'rollback'):
+        q = sub.add_parser(command)
+        q.add_argument('--project', required=True)
+        q.add_argument('--network', required=True)
+        q.add_argument('--caddy', required=True, help='full Caddy container ID')
+        q.add_argument('--active', required=True, help='full previous Theia container ID')
+        q.add_argument('--candidate', required=True, help='full prewarmed Theia container ID')
+        q.add_argument('--timeout', type=int, default=15, help='Docker/HTTPS command timeout seconds')
+        q.add_argument('--version-url', help='public HTTPS readiness URL')
+        q.add_argument('--sha', help='expected build SHA (12 or 40 hexadecimal characters)')
+    return p
+
+
+def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
+    args = parser().parse_args(argv)
+    if args.timeout < 1:
+        print('ERROR: timeout must be positive', file=sys.stderr)
+        return 2
+    if args.command == 'verify' and (not args.version_url or not args.sha or not re.fullmatch(r'[0-9a-fA-F]{12}|[0-9a-fA-F]{40}', args.sha)):
+        print('ERROR: verify requires --version-url and a 12- or 40-character hexadecimal --sha', file=sys.stderr)
+        return 2
+    docker = docker or Docker(args.timeout)
+    try:
+        {'preflight': preflight, 'attach': attach, 'verify': verify, 'rollback': rollback}[args.command](args, docker)
+    except RouteError as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        return 1
+    print(f'OK: {args.command}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
