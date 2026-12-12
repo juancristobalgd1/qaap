@@ -55,7 +55,8 @@ The harness builds old/new HTTP and WebSocket mock upstream images, runs a real 
 and checks candidate startup failure, wrong identity before switch, failed proxy verification after switch,
 automatic rollback, an in-flight HTTP request across graceful reload, and a bidirectional persistent WebSocket
 with messages before and after successful cutover and rollback. It asserts that an existing WebSocket keeps
-reaching the process it connected to and that a fresh WebSocket reaches the selected route. It also checks journal
+reaching the process it connected to and that a fresh WebSocket reaches the selected route; the frame reader
+handles fragmented TCP reads. It also checks journal
 recovery after a simulated interruption, and candidate storage/socket/port
 protection. The smoke harness cleans its retained mock resources after its WebSocket clients close. It then builds the actual Qaap image at the current commit and
 routes it through the same runner. The app has isolated tmpfs storage, no
