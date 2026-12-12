@@ -40,6 +40,7 @@ function storeWithSeeder(): { store: TestableQaapAgentConversationStore; seeds: 
             },
         },
         taskRunner: {
+            isAdmissionClosedForDeploy: () => false,
             defaultAgent: () => 'shell',
             normalizeAgentId: (agentId: string) => agentId === 'shell' ? 'shell' : undefined,
             create: (request: QaapCreateAgentTaskRequest, owner?: string, createOptions?: QaapAgentTaskCreateOptions): QaapAgentTask => {

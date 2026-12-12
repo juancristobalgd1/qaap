@@ -23,6 +23,7 @@ describe('QaapAgentConversationStore task ownership', () => {
         Object.assign(store, {
             streamMetrics: { recordLatencyMark: () => undefined },
             taskRunner: {
+                isAdmissionClosedForDeploy: () => false,
                 defaultAgent: () => 'shell',
                 normalizeAgentId: (agentId: string) => agentId === 'shell' ? 'shell' : undefined,
                 create: (request: QaapCreateAgentTaskRequest, owner?: string): QaapAgentTask => {

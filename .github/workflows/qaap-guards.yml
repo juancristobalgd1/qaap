@@ -101,6 +101,9 @@ jobs:
       # Fails if the one-command VPS rollback stops pinning the retained release by digest and commit.
       - name: VPS rollback regression
         run: bash scripts/qaap-vps-rollback.test.sh
+      # Blue-Green must fail before Docker/Git side effects until shared control-plane state is safe.
+      - name: VPS deploy strategy gate regression
+        run: bash scripts/qaap-vps-deploy-strategy.test.sh
       # Fails if the Caddy refresh stops being hash-gated, or runs after the drain/switch instead of before.
       - name: Caddy refresh regression
         run: bash scripts/qaap-vps-caddy-refresh.test.sh
@@ -132,6 +135,8 @@ jobs:
       # Same rationale as the drift check: pure static scan, no install needed.
       # Fails when a route in packages/qaap-* registers without an auth/ownership
       # primitive and is not a reviewed entry in the (shrink-only) baseline.
+      - name: Endpoint ownership scanner regression
+        run: node --test scripts/qaap-endpoint-ownership-check.test.js
       - name: Endpoint ownership check
         run: node scripts/qaap-endpoint-ownership-check.js
 

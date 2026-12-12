@@ -373,6 +373,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** @internal See {@link QaapAgentTaskRunnerContext.taskPauseCauses}. */
     public readonly taskPauseCauses = new Map<string, QaapAgentTaskPauseCause>();
     protected drainingForDeploy = false;
+    /** Atomic process-local admission switch used by isolated Blue-Green rehearsals. */
+    protected admissionClosedForDeploy = false;
     /** Tasks spawned with stdin piped for manual approval mode. */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readonly stdinInteractiveTasks = new Set<string>();
@@ -685,6 +687,14 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     public isDrainingForDeploy(): boolean {
         return this.drainingForDeploy;
+    }
+
+    public isAdmissionClosedForDeploy(): boolean {
+        return this.admissionClosedForDeploy;
+    }
+
+    public setAdmissionClosedForDeploy(closed: boolean): void {
+        this.admissionClosedForDeploy = closed;
     }
 
     /**

@@ -23,6 +23,7 @@ class VisualEvidenceStoreHarness extends QaapAgentConversationStore {
     constructor(protected readonly evidenceRoot: string) {
         super();
         const fakeTaskRunner = {
+            isAdmissionClosedForDeploy: (): boolean => false,
             normalizeAgentId: (id: string): string | undefined => id.trim() || undefined,
             defaultAgent: (): string => 'qaiq',
             listAgents: (): readonly { id: string }[] => [],

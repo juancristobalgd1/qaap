@@ -48,6 +48,20 @@ describe('QaapAgentTaskRunner request-approval policy', () => {
         expect(runner.create({ command: 'echo test', cwd: '/repo', autoApprove: false }, 'alice').autoApprove).to.equal(false);
     });
 
+    it('rejects new admissions synchronously before task or queue persistence', () => {
+        const runner = createRunner();
+        runner.setAdmissionClosedForDeploy(true);
+        let persisted = false;
+        Object.assign(runner, { persist: async () => { persisted = true; } });
+
+        expect(() => runner.create({ command: 'echo must not be accepted', cwd: '/repo', clientRequestId: 'new-write' }, 'alice'))
+            .to.throw('did not accept the request');
+        expect(runner.tasks.size).to.equal(0);
+        expect(runner.queuedCreateRequests.size).to.equal(0);
+        expect(runner.clientRequestTaskIds?.size ?? 0).to.equal(0);
+        expect(persisted).to.equal(false);
+    });
+
     it('derives read-only enforcement from Plan mode even when the caller omits readOnlyWorkspace', () => {
         const task = createRunner().create({
             prompt: 'Summarize this project',

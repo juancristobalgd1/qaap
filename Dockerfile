@@ -238,7 +238,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl xz-utils perl \
         libcurl4-gnutls-dev libexpat1-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+    && (curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 180 \
+        -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+        || curl --fail --show-error --location --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 20 --max-time 180 \
+        -o /tmp/git.tar.xz "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz") \
     && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/git.tar.xz -C /tmp \
     && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 NO_OPENSSL=1 NO_RUST=1 \
@@ -324,7 +327,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -sf "$(command -v ag)" /usr/local/bin/antigravity \
     && antigravity --version \
     && gemini --version \
-    && python3 -c "import tarfile; assert hasattr(tarfile, 'data_filter')"
+    && python3 -c "import sqlite3, tarfile; assert hasattr(tarfile, 'data_filter'); sqlite3.connect(':memory:').close()" \
+    && node -e "const { DatabaseSync } = require('node:sqlite'); new DatabaseSync(':memory:').close()"
 RUN setpriv --version >/dev/null && setfacl --version >/dev/null
 
 # git from the git-build stage shadows the distro's 2.39 (/usr/bin/git stays for its package dependencies). Fail the
@@ -467,6 +471,8 @@ ARG QAAP_IDE_PORT=4873
 # /qaap/api/auth/config and the Work Hub footer so "which build is serving?" is answerable
 # at a glance; the deploy pipeline asserts it matches the pushed commit post-deploy.
 ARG QAAP_BUILD_SHA=dev
+LABEL org.opencontainers.image.revision=${QAAP_BUILD_SHA}
+RUN printf '%s\n' "${QAAP_BUILD_SHA}" > /etc/qaap-build-identity && chmod 0444 /etc/qaap-build-identity
 ENV NODE_ENV=production \
     HOME=/home/theia \
     USER=theia \
@@ -490,11 +496,22 @@ EXPOSE ${QAAP_IDE_PORT}
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD node -e "const p=process.env.PORT||4873;require('http').get('http://127.0.0.1:'+p+'/qaap/api/health',r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1)).setTimeout(4000,()=>process.exit(1))"
 
+# Optional single-writer gate for isolated Linux rehearsals. Default startup is unchanged. The
+# lock is acquired before Theia can open or migrate stores and stays held until the process exits.
+COPY scripts/qaap-writer-gate.py /usr/local/bin/qaap-writer-gate
+RUN chmod 0755 /usr/local/bin/qaap-writer-gate
+
 USER theia
 
-CMD ["sh", "-c", "exec node src-gen/backend/main.js \
+CMD ["sh", "-c", "if [ \"${QAAP_BG_WRITER_MODE:-prepare}\" = prepare ]; then exec node src-gen/backend/main.js \
     --hostname=${HOST} \
     --port=${PORT} \
     --no-cluster \
     --plugins=local-dir:${THEIA_PLUGINS_DIR} \
-    --ovsx-router-config=/app/examples/ovsx-router-config.json"]
+    --ovsx-router-config=/app/examples/ovsx-router-config.json; \
+    else exec /usr/local/bin/qaap-writer-gate node src-gen/backend/main.js \
+    --hostname=${HOST} \
+    --port=${PORT} \
+    --no-cluster \
+    --plugins=local-dir:${THEIA_PLUGINS_DIR} \
+    --ovsx-router-config=/app/examples/ovsx-router-config.json; fi"]

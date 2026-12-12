@@ -74,6 +74,10 @@ const GUARD_TOKENS = [
     'resolveUserLogin',
     'pathBelongsToUser',
     'IfOwned',
+    // Internal deploy endpoints reject anything except a direct loopback peer and ignore forwarded headers.
+    'this.isLoopback(req)',
+    // Mutating Blue-Green controls additionally require the candidate's random per-run admission token.
+    'this.hasAdmissionToken(req)',
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -511,4 +515,8 @@ function main() {
     process.exit(1);
 }
 
-main();
+if (require.main === module) {
+    main();
+}
+
+module.exports = { extractEndpoints };

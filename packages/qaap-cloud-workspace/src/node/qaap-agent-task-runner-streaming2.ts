@@ -8,6 +8,7 @@ import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { overOwnerOrRepoCapExtracted, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
+import { QaapAgentAdmissionClosedError } from './qaap-agent-admission-closed-error';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 // Extracted from qaap-agent-task-runner.ts
@@ -168,6 +169,9 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             if (priorId) {
                 ctx.clientRequestTaskIds.delete(dedupKey);
             }
+        }
+        if (ctx.isAdmissionClosedForDeploy?.() === true) {
+            throw new QaapAgentAdmissionClosedError();
         }
         const resolvedAgentId = prompt ? ctx.resolveAgentId(prompt, request.agent, ownerLogin) : SHELL_AGENT_ID;
         if (planMode && resolvedAgentId === SHELL_AGENT_ID) {

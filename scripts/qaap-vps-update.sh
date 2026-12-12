@@ -48,6 +48,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Fail closed before Docker, Git, drain, image pulls, or any other deploy side effect.
+# shellcheck source=scripts/qaap-vps-deploy-strategy.sh
+source "$REPO_DIR/scripts/qaap-vps-deploy-strategy.sh"
+qaap_vps_validate_deploy_strategy || exit $?
+
 if ! command -v docker >/dev/null; then
     echo "docker not found" >&2
     exit 1
