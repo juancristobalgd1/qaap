@@ -84,11 +84,12 @@ describe('QaapServerActivity', () => {
         expect(activity.snapshot().activeRequests).to.equal(1);
 
         const upgraded = net.connect(port, '127.0.0.1');
-        upgraded.write('GET /socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
-        await new Promise<void>((resolve, reject) => {
+        const upgradeResponse = new Promise<void>((resolve, reject) => {
             upgraded.once('data', data => data.toString().includes('101 Switching Protocols') ? resolve() : reject(new Error('Expected HTTP upgrade')));
             upgraded.once('error', reject);
         });
+        upgraded.write('GET /socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+        await upgradeResponse;
         expect(activity.snapshot().activeConnections).to.equal(2);
         upgraded.destroy();
         upgradedServerSocket!.destroy();
