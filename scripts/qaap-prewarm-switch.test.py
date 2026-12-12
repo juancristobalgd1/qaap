@@ -312,6 +312,12 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
         self.assertFalse(self.h.switch.read(self.path)['drain_pending'])
 
+    def test_docker_nanosecond_start_time_is_parsed(self):
+        self.prepare()
+        self.h.docker.inspect(IDS['candidate'])['State']['StartedAt'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.123456789Z')
+        self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+
     def test_drain_timeout_is_configurable_and_capped_by_lock_timeout(self):
         import os
         old = os.environ.get('QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS')

@@ -432,7 +432,8 @@ class Switch:
             raise SwitchError('candidate writer lock timeout is missing or invalid')
         started = b.get('State', {}).get('StartedAt')
         try:
-            started_at = datetime.fromisoformat(started.replace('Z', '+00:00'))
+            # Docker reports nanoseconds; Python < 3.11 only parses up to 6 fractional digits.
+            started_at = datetime.fromisoformat(re.sub(r'(\.\d{6})\d+', r'\1', started.replace('Z', '+00:00')))
             elapsed = max(0, (datetime.now(timezone.utc) - started_at.astimezone(timezone.utc)).total_seconds())
         except Exception as exc:
             raise SwitchError('candidate start time is missing or invalid') from exc
