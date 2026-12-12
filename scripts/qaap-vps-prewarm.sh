@@ -20,8 +20,11 @@ qaap_prewarm_path_safe() {
             mode="$(stat -c '%a' "$current" 2>/dev/null || stat -f '%Lp' "$current")" || return 1
             owner="$(stat -c '%u' "$current" 2>/dev/null || stat -f '%u' "$current")" || return 1
             if [[ -d "$current" && "$current" != "$path" ]]; then
-                # Parent directories may be searchable, but must not be group/other writable.
-                (( (8#$mode & 022) == 0 )) || return 1
+                # Parent directories may be searchable, but must not be group/other writable. A root-owned
+                # sticky directory (/tmp) is the one exception: only an entry's owner can rename or remove it.
+                if (( (8#$mode & 022) != 0 )); then
+                    (( (8#$mode & 01000) != 0 )) && [[ "$owner" == 0 ]] || return 1
+                fi
             else
                 # The private state directory and existing files must be owner-only.
                 [[ "$owner" == "$(id -u)" ]] || return 1
@@ -64,6 +67,8 @@ qaap_prewarm_init() {
     exec 9>"$lock" || { umask "$old_umask"; qaap_prewarm_error 'could not open host lock file'; return 1; }
     umask "$old_umask"
     QAAP_PREWARM_LOCK_FD=9
+    # The detached switch worker inherits this open lock, so it stays held if the updater dies.
+    export QAAP_PREWARM_LOCK_FD
     flock -n -x 9 || { qaap_prewarm_error 'another deployment holds the host lock'; return 1; }
     if [[ -e "$QAAP_PREWARM_JOURNAL" || -L "$QAAP_PREWARM_JOURNAL" ]]; then
         [[ -f "$QAAP_PREWARM_JOURNAL" && ! -L "$QAAP_PREWARM_JOURNAL" ]] || { qaap_prewarm_error 'recovery journal path is unsafe'; return 1; }
@@ -94,6 +99,7 @@ if not old or len(old) not in (12,40) or any(c not in '0123456789abcdefABCDEF' f
 if service=='theia-green' and not lock: raise SystemExit(5)
 if lock and (not lock.startswith('/home/theia/.qaap/') or '..' in lock.split('/') or lock.endswith('/')): raise SystemExit(6)
 print(service+'\t'+old+'\t'+lock)
+PY
 )" || { qaap_prewarm_error 'active identity, labels, running state, or build/lock configuration is ambiguous'; return 1; }
     IFS=$'\t' read -r QAAP_PREWARM_ACTIVE_SERVICE QAAP_PREWARM_OLD_SHA active_lock <<< "$info"
     QAAP_PREWARM_ACTIVE_ID="$active_id"; QAAP_PREWARM_NEW_SHA="$new_sha"
@@ -101,6 +107,10 @@ print(service+'\t'+old+'\t'+lock)
     [[ "$QAAP_PREWARM_ACTIVE_SERVICE" == theia ]] && QAAP_PREWARM_IDLE_SERVICE=theia-green
     QAAP_PREWARM_TIMEOUT_SECONDS="${QAAP_PREWARM_TIMEOUT_SECONDS:-180}"
     [[ "$QAAP_PREWARM_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]] && (( QAAP_PREWARM_TIMEOUT_SECONDS > 0 && QAAP_PREWARM_TIMEOUT_SECONDS <= 1200 )) || { qaap_prewarm_error 'readiness timeout must be between 1 and 1200 seconds'; return 1; }
+    # Time B may take to serve after A stops. Caddy holds requests for 60 s (Caddyfile lb_try_duration), so this
+    # must stay below it: past that point users get a 502 and a rollback is the better outcome.
+    QAAP_PREWARM_READY_TIMEOUT_SECONDS="${QAAP_PREWARM_READY_TIMEOUT_SECONDS:-45}"
+    [[ "$QAAP_PREWARM_READY_TIMEOUT_SECONDS" =~ ^[0-9]+$ ]] && (( QAAP_PREWARM_READY_TIMEOUT_SECONDS > 0 && QAAP_PREWARM_READY_TIMEOUT_SECONDS <= 55 )) || { qaap_prewarm_error 'post-stop readiness timeout must be between 1 and 55 seconds (Caddy holds requests for 60)'; return 1; }
     local drain_timeout lock_timeout
     drain_timeout="${QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS:-900}"
     lock_timeout="$(qaap_env_value QAAP_WRITER_LOCK_TIMEOUT_SEC)"
@@ -138,19 +148,67 @@ qaap_prewarm_run() {
     [[ "$candidate_id" =~ ^[0-9a-f]{64}$ ]] || { qaap_prewarm_error 'candidate ID is invalid'; return 1; }
     url="https://${public_host}/qaap/api/health?probe=ready"
     local -a common=(--active "$active_id" --candidate "$candidate_id" --caddy "$caddy_id" --network "$network" --network-id "$network_id" --project "$QAAP_PREWARM_PROJECT" --old-sha "$QAAP_PREWARM_OLD_SHA" --new-sha "$new_sha" --url "$url" --timeout "$QAAP_PREWARM_TIMEOUT_SECONDS" --journal "$QAAP_PREWARM_JOURNAL")
-    if ! python3 "$REPO_DIR/scripts/qaap-prewarm-switch.py" prepare "${common[@]}"; then
-        python3 "$REPO_DIR/scripts/qaap-prewarm-switch.py" recover --journal "$QAAP_PREWARM_JOURNAL" >/dev/null 2>&1 || true
+    local switch="$REPO_DIR/scripts/qaap-prewarm-switch.py" candidate="$REPO_DIR/scripts/qaap-prewarm-candidate.py"
+    if ! python3 "$switch" prepare "${common[@]}" --ready-timeout "$QAAP_PREWARM_READY_TIMEOUT_SECONDS"; then
+        python3 "$switch" recover --journal "$QAAP_PREWARM_JOURNAL" >/dev/null 2>&1 || true
+        # prepare can fail before the journal exists (validation); the candidate must not linger either way.
+        [[ -e "$QAAP_PREWARM_JOURNAL" ]] || python3 "$candidate" --cleanup-only --active-id "$active_id" --project "$QAAP_PREWARM_PROJECT" --idle-service "$QAAP_PREWARM_IDLE_SERVICE" >/dev/null 2>&1 || true
         qaap_prewarm_error 'prepare failed; recovery attempted, journal retained if uncertain'
         return 1
     fi
-    if ! python3 "$REPO_DIR/scripts/qaap-prewarm-switch.py" commit --journal "$QAAP_PREWARM_JOURNAL"; then
-        python3 "$REPO_DIR/scripts/qaap-prewarm-switch.py" recover --journal "$QAAP_PREWARM_JOURNAL" >/dev/null 2>&1 || true
+    # The switch runs detached (own session, inherits the host lock): a dropped SSH session or a killed
+    # updater cannot interrupt it half-way. This process only streams its log and returns its verdict.
+    if ! python3 "$switch" commit-detached --journal "$QAAP_PREWARM_JOURNAL"; then
+        python3 "$switch" recover --journal "$QAAP_PREWARM_JOURNAL" >/dev/null 2>&1 || true
         qaap_prewarm_error 'commit failed; recovery attempted, journal retained if uncertain'
         return 1
     fi
     QAAP_PREWARM_NEW_ID="$candidate_id"
     # Move terminal evidence outside the recovery path; retain it for diagnosis.
     mv -- "$QAAP_PREWARM_JOURNAL" "$QAAP_PREWARM_EVIDENCE" || { qaap_prewarm_error 'switch committed but evidence could not be archived'; return 1; }
+}
+
+# Installs the unit that recovers an interrupted handoff on its own (boot + every minute while a journal
+# exists): deploy/systemd/qaap-prewarm-recover.{service,timer} -> $QAAP_SYSTEMD_UNIT_DIR. Idempotent, same
+# privilege model as ensure_tenant_loopback_guard. QAAP_PREWARM_RECOVER_UNIT=0 skips it (warning); without
+# systemd it skips with a warning too. Needs qaap_prewarm_init to have run (state directory).
+qaap_prewarm_install_recover() {
+    local mode="${QAAP_PREWARM_RECOVER_UNIT:-auto}"
+    local source="$REPO_DIR/deploy/systemd" unit_dir="${QAAP_SYSTEMD_UNIT_DIR:-/etc/systemd/system}"
+    local state="${QAAP_PREWARM_JOURNAL_DIR:-}" user tmp unit
+    local -a sudo=()
+    case "$mode" in
+        0|false) echo '[qaap-vps-prewarm] WARNING: QAAP_PREWARM_RECOVER_UNIT=0; an interrupted handoff will only be recovered by the next deploy' >&2; return 0 ;;
+        auto|1|true) ;;
+        *) qaap_prewarm_error 'QAAP_PREWARM_RECOVER_UNIT must be auto, 1 or 0'; return 1 ;;
+    esac
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo '[qaap-vps-prewarm] WARNING: systemctl is unavailable; automatic handoff recovery is not installed' >&2
+        return 0
+    fi
+    [[ -n "$state" ]] || { qaap_prewarm_error 'state directory is unknown; run qaap_prewarm_init first'; return 1; }
+    user="$(id -un)"
+    [[ "$state$REPO_DIR$user" =~ ^[A-Za-z0-9_./@-]+$ ]] || { qaap_prewarm_error 'paths/user for the recovery unit contain unsupported characters'; return 1; }
+    for unit in qaap-prewarm-recover.service qaap-prewarm-recover.timer; do
+        [[ -r "$source/$unit" ]] || { qaap_prewarm_error "missing $source/$unit"; return 1; }
+    done
+    if [[ "$(id -u)" != 0 ]]; then
+        if ! command -v sudo >/dev/null 2>&1 || ! sudo -n true 2>/dev/null; then
+            qaap_prewarm_error 'installing the recovery unit needs root (or passwordless sudo)'; return 1
+        fi
+        sudo=(sudo -n)
+    fi
+    tmp="$(mktemp -d)" || { qaap_prewarm_error 'could not create a temporary directory'; return 1; }
+    "${sudo[@]}" mkdir -p "$unit_dir" || { rm -rf -- "$tmp"; return 1; }
+    for unit in qaap-prewarm-recover.service qaap-prewarm-recover.timer; do
+        sed -e "s|@USER@|$user|g" -e "s|@REPO_DIR@|$REPO_DIR|g" -e "s|@STATE_DIR@|$state|g" "$source/$unit" > "$tmp/$unit"
+        "${sudo[@]}" install -m 0644 "$tmp/$unit" "$unit_dir/$unit" || { rm -rf -- "$tmp"; return 1; }
+    done
+    rm -rf -- "$tmp"
+    "${sudo[@]}" systemctl daemon-reload || return 1
+    "${sudo[@]}" systemctl enable qaap-prewarm-recover.service || return 1
+    "${sudo[@]}" systemctl enable --now qaap-prewarm-recover.timer || return 1
+    echo '[qaap-vps-prewarm] automatic handoff recovery installed (qaap-prewarm-recover.timer)'
 }
 
 qaap_prewarm_enabled() {

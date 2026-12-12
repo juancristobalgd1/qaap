@@ -42,16 +42,20 @@ cat > "$TMP/bin/python3" <<'MOCK'
 set -eu
 case "${1:-}" in
   -) [[ "$*" != *supersecret* ]] || { echo 'inspect data appeared in python argv' >&2; exit 93; }; exec "${REAL_PYTHON3:-/usr/bin/python3}" "$@" ;;
-  */qaap-prewarm-candidate.py) [[ -z "${MOCK_CANDIDATE_MARKER:-}" ]] || : > "$MOCK_CANDIDATE_MARKER"; printf '%064d\n' 4 ;;
+  */qaap-prewarm-candidate.py)
+    [[ -z "${MOCK_LOG:-}" ]] || echo "candidate $*" >> "$MOCK_LOG"
+    [[ -z "${MOCK_CANDIDATE_MARKER:-}" ]] || : > "$MOCK_CANDIDATE_MARKER"; printf '%064d\n' 4 ;;
   */qaap-prewarm-switch.py)
+    [[ -z "${MOCK_LOG:-}" ]] || echo "switch ${*:2}" >> "$MOCK_LOG"
     cmd="$2"
     shift 2
     while (($#)); do
       if [[ "$1" == --journal ]]; then journal="$2"; shift 2; else shift; fi
     done
     case "$cmd" in
-      prepare) [[ "${MOCK_SWITCH_FAIL:-}" != "$cmd" ]] || exit 1; umask 077; : > "$journal" ;;
-      commit) [[ "${MOCK_SWITCH_FAIL:-}" != "$cmd" ]] || exit 1 ;;
+      # `prepare` fails after it persisted the journal (B started); `prepare-early` fails in validation, before it.
+      prepare) [[ "${MOCK_SWITCH_FAIL:-}" != prepare-early ]] || exit 1; umask 077; : > "$journal"; [[ "${MOCK_SWITCH_FAIL:-}" != "$cmd" ]] || exit 1 ;;
+      commit|commit-detached) [[ "${MOCK_SWITCH_FAIL:-}" != commit ]] || exit 1 ;;
       recover) [[ "${MOCK_RECOVER_FAIL:-}" != 1 ]] || exit 1 ;;
     esac
     ;;
@@ -113,11 +117,86 @@ if qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qa
 [[ ! -e "$MOCK_CANDIDATE_MARKER" ]]
 unset MOCK_IMAGE_FAIL MOCK_CANDIDATE_MARKER
 
+# The switch is detached, bounded below Caddy's 60 s hold, and failed candidates are cleaned up.
+export MOCK_LOG="$TMP/calls.log"; : > "$MOCK_LOG"
+qaap_prewarm_plan "$(printf '%064d' 1)" bbbbbbbbbbbb
+[[ "$QAAP_PREWARM_READY_TIMEOUT_SECONDS" == 45 ]]
+qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test
+grep -q '^switch prepare .*--ready-timeout 45' "$MOCK_LOG"
+grep -q '^switch commit-detached --journal' "$MOCK_LOG"
+! grep -q '^switch commit --journal' "$MOCK_LOG"
+[[ "$(export -p | grep -c 'QAAP_PREWARM_LOCK_FD')" -ge 1 ]]
+for bad in 0 56 60 abc; do
+    export QAAP_PREWARM_READY_TIMEOUT_SECONDS=$bad
+    if qaap_prewarm_plan "$(printf '%064d' 1)" bbbbbbbbbbbb 2>/dev/null; then echo "ready timeout $bad was accepted" >&2; exit 1; fi
+done
+export QAAP_PREWARM_READY_TIMEOUT_SECONDS=30
+qaap_prewarm_plan "$(printf '%064d' 1)" bbbbbbbbbbbb
+: > "$MOCK_LOG"; qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test
+grep -q '^switch prepare .*--ready-timeout 30' "$MOCK_LOG"
+unset QAAP_PREWARM_READY_TIMEOUT_SECONDS
+qaap_prewarm_plan "$(printf '%064d' 1)" bbbbbbbbbbbb
+# prepare failing before it wrote a journal: the candidate is removed immediately.
+export MOCK_SWITCH_FAIL=prepare-early MOCK_RECOVER_FAIL=1; : > "$MOCK_LOG"; rm -f "$QAAP_PREWARM_JOURNAL"
+if qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test; then echo 'prepare failure was ignored' >&2; exit 1; fi
+grep -q '^candidate .*--cleanup-only --active-id' "$MOCK_LOG"
+# ...but when prepare did persist a journal, recovery owns the cleanup and the journal stays.
+export MOCK_SWITCH_FAIL=prepare; : > "$MOCK_LOG"
+if qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test; then echo 'prepare failure was ignored' >&2; exit 1; fi
+[[ -f "$QAAP_PREWARM_JOURNAL" ]]
+if grep -q -- '--cleanup-only' "$MOCK_LOG"; then echo 'candidate cleanup raced the recovery journal' >&2; exit 1; fi
+unset MOCK_SWITCH_FAIL MOCK_RECOVER_FAIL MOCK_LOG; rm -f "$QAAP_PREWARM_JOURNAL"
+
+# Automatic recovery unit: rendered, installed with the unit directory, enabled; every skip path is explicit.
+export QAAP_SYSTEMD_UNIT_DIR="$TMP/units" QAAP_SYSTEMCTL_LOG="$TMP/systemctl.log"
+cat > "$TMP/bin/systemctl" <<'MOCK'
+#!/usr/bin/env bash
+echo "$*" >> "$QAAP_SYSTEMCTL_LOG"
+MOCK
+cat > "$TMP/bin/sudo" <<'MOCK'
+#!/usr/bin/env bash
+[[ "${1:-}" == -n ]] && shift
+[[ "${1:-}" == true ]] && exit 0
+exec "$@"
+MOCK
+chmod +x "$TMP/bin/systemctl" "$TMP/bin/sudo"
+mkdir -p "$TMP/repo/deploy"; cp -R "$ROOT/deploy/systemd" "$TMP/repo/deploy/systemd"
+qaap_prewarm_init
+qaap_prewarm_install_recover
+for unit in qaap-prewarm-recover.service qaap-prewarm-recover.timer; do [[ -f "$QAAP_SYSTEMD_UNIT_DIR/$unit" ]]; done
+! grep -q '@[A-Z_]*@' "$QAAP_SYSTEMD_UNIT_DIR"/qaap-prewarm-recover.*
+grep -q "^ExecStart=/usr/bin/env bash $REPO_DIR/scripts/qaap-prewarm-recover.sh" "$QAAP_SYSTEMD_UNIT_DIR/qaap-prewarm-recover.service"
+grep -q "^ConditionPathExistsGlob=$QAAP_PREWARM_JOURNAL_DIR/\*.recovery.json" "$QAAP_SYSTEMD_UNIT_DIR/qaap-prewarm-recover.service"
+grep -q "^User=$(id -un)" "$QAAP_SYSTEMD_UNIT_DIR/qaap-prewarm-recover.service"
+grep -q '^enable --now qaap-prewarm-recover.timer' "$QAAP_SYSTEMCTL_LOG"
+grep -q '^daemon-reload' "$QAAP_SYSTEMCTL_LOG"
+qaap_prewarm_install_recover   # idempotent
+QAAP_PREWARM_RECOVER_UNIT=0 qaap_prewarm_install_recover 2>/dev/null
+if QAAP_PREWARM_RECOVER_UNIT=maybe qaap_prewarm_install_recover 2>/dev/null; then echo 'bad recover mode accepted' >&2; exit 1; fi
+rm "$TMP/repo/deploy/systemd/qaap-prewarm-recover.timer"
+if qaap_prewarm_install_recover 2>/dev/null; then echo 'missing unit file was ignored' >&2; exit 1; fi
+cp "$ROOT/deploy/systemd/qaap-prewarm-recover.timer" "$TMP/repo/deploy/systemd/"
+
+# The recovery wrapper hands each journal to `recover` with its own host lock, and archives under the lock.
+mkdir -p "$TMP/rec-state"; : > "$TMP/rec-state/p.recovery.json"
+cat > "$TMP/fakepy" <<'MOCK'
+#!/usr/bin/env bash
+echo "$*" >> "$REC_LOG"; exit "${REC_RC:-0}"
+MOCK
+chmod +x "$TMP/fakepy"; mkdir -p "$TMP/recbin"; ln -sf "$TMP/fakepy" "$TMP/recbin/python3"
+export REC_LOG="$TMP/rec.log"
+for rc in 0 75 1; do
+    : > "$REC_LOG"
+    status=0; PATH="$TMP/recbin:$PATH" REC_RC=$rc QAAP_PREWARM_STATE_DIR="$TMP/rec-state" bash "$ROOT/scripts/qaap-prewarm-recover.sh" >/dev/null 2>&1 || status=$?
+    grep -q "recover --journal $TMP/rec-state/p.recovery.json --lock-file $TMP/rec-state/p.lock --archive $TMP/rec-state/p.last-operation.json" "$REC_LOG"
+    if [[ "$rc" == 1 ]]; then [[ "$status" == 1 ]]; else [[ "$status" == 0 ]]; fi
+done
+
 # HOME-based state initialization is private and works without XDG_STATE_HOME.
 unset XDG_STATE_HOME
 qaap_prewarm_init
 [[ "$QAAP_PREWARM_JOURNAL_DIR" == "$HOME/.local/state/qaap-deploy/prewarm" ]]
-state_mode="$(stat -f '%Lp' "$QAAP_PREWARM_JOURNAL_DIR" 2>/dev/null || stat -c '%a' "$QAAP_PREWARM_JOURNAL_DIR")"
+state_mode="$(stat -c '%a' "$QAAP_PREWARM_JOURNAL_DIR" 2>/dev/null || stat -f '%Lp' "$QAAP_PREWARM_JOURNAL_DIR")"
 [[ "$state_mode" == 700 ]]
 export XDG_STATE_HOME="$TMP/state"
 export QAAP_PREWARM_LOCK_FILE=/home/theia/.qaap/../../tmp/unsafe.lock

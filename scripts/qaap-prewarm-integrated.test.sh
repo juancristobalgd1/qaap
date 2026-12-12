@@ -29,6 +29,8 @@ OBSERVER_PID=''
 COMPOSE_STARTED=0
 STEP='initialization'
 export COMPOSE_PROJECT_NAME="$PROJECT"
+# The retired color's image is tagged for rollback; use a throwaway tag so a rehearsal never touches the real one.
+export QAAP_ROLLBACK_IMAGE_TAG="qaap-prewarm-integrated-rollback:${RUN##*-}"
 export COMPOSE_FILE=''
 
 cleanup() {
@@ -43,6 +45,7 @@ cleanup() {
     if (( COMPOSE_STARTED )); then
         docker compose -p "$PROJECT" -f "$COMPOSE" --profile green down --volumes --remove-orphans >/dev/null 2>&1 || true
     fi
+    docker image rm "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true
     rm -rf -- "$WORK"
     return "$status"
 }
@@ -86,7 +89,18 @@ run_prepare() {
 }
 run_commit() {
     local journal="$1"
-    SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit --journal "$journal" >/dev/null
+    # Detached, like the updater: the worker survives its caller and only the exit status comes back.
+    SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit-detached --journal "$journal" >/dev/null
+}
+count_service() {
+    docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" | wc -l | tr -d ' '
+}
+# After every handoff exactly one container exists for the serving color and none (not even a stopped one) for the other.
+assert_clean_colors() {
+    local serving="$1" idle="$2"
+    [[ "$(count_service "$serving")" == 1 ]] || fail "expected exactly one $serving container, found $(count_service "$serving")"
+    [[ "$(count_service "$idle")" == 0 ]] || fail "$idle left $(count_service "$idle") container(s) behind"
+    [[ "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$serving" | wc -l | tr -d ' ')" == 1 ]] || fail "$serving is not running"
 }
 check_caddy() { is_running "$CADDY_ID" || fail 'Caddy stopped during handoff'; }
 prepare_candidate() {
@@ -234,6 +248,9 @@ JOURNAL="$WORK/blue-green.journal"
 run_prepare "$BLUE_ID" "$GREEN_ID" "$BLUE_SHA" "$GREEN_SHA" "$JOURNAL" || fail 'prepare blue-to-green failed'
 run_commit "$JOURNAL" || fail 'commit blue-to-green failed'
 verify_route "$GREEN_SHA"
+assert_clean_colors theia-green theia
+[[ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$GREEN_ID")" == unless-stopped ]] || fail 'promoted green did not receive a restart policy'
+docker image inspect "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || fail 'retired blue image was not kept tagged for rollback'
 
 STEP='proving expected-SHA failure triggers automatic rollback'
 BLUE_BAD_ID="$(prepare_candidate "$GREEN_ID" theia)" || fail 'candidate CLI could not prepare rollback probe'
@@ -242,6 +259,7 @@ BAD_JOURNAL="$WORK/bad-sha.journal"
 run_prepare "$GREEN_ID" "$BLUE_BAD_ID" "$GREEN_SHA" "$BAD_SHA" "$BAD_JOURNAL" || fail 'prepare for expected-SHA failure failed'
 if run_commit "$BAD_JOURNAL"; then fail 'wrong expected SHA unexpectedly committed'; fi
 verify_route "$GREEN_SHA"
+assert_clean_colors theia-green theia
 python3 - "$BAD_JOURNAL" <<'PY' || fail 'failed commit did not persist automatic aborted rollback'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as stream:
@@ -255,6 +273,7 @@ RETURN_JOURNAL="$WORK/green-blue.journal"
 run_prepare "$GREEN_ID" "$BLUE_RETURN_ID" "$GREEN_SHA" "$BLUE_SHA" "$RETURN_JOURNAL" || fail 'prepare green-to-blue failed'
 run_commit "$RETURN_JOURNAL" || fail 'commit green-to-blue failed'
 verify_route "$BLUE_SHA"
+assert_clean_colors theia theia-green
 check_caddy
 
 STEP='collecting independent observer measurements'

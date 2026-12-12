@@ -1,0 +1,21 @@
+# Installed by scripts/qaap-vps-prewarm.sh (qaap_prewarm_install_recover) as
+# /etc/systemd/system/qaap-prewarm-recover.service; @USER@, @REPO_DIR@ and @STATE_DIR@ are substituted.
+# Reconciles an interrupted pre-warmed handoff (updater or switch worker killed, host rebooted,
+# the old backend died mid-way) from its recovery journal. It does nothing while a deployment
+# holds the host lock, and nothing at all when no journal exists.
+[Unit]
+Description=Qaap: recover an interrupted pre-warmed backend handoff
+After=docker.service network-online.target
+Wants=docker.service
+ConditionPathExistsGlob=@STATE_DIR@/*.recovery.json
+
+[Service]
+Type=oneshot
+User=@USER@
+Environment=QAAP_PREWARM_STATE_DIR=@STATE_DIR@
+WorkingDirectory=@REPO_DIR@
+ExecStart=/usr/bin/env bash @REPO_DIR@/scripts/qaap-prewarm-recover.sh
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=multi-user.target

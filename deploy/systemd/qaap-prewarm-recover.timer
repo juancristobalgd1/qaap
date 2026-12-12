@@ -1,0 +1,12 @@
+# Installed by scripts/qaap-vps-prewarm.sh. Re-runs the recovery unit every minute; the unit's
+# ConditionPathExistsGlob makes it a no-op unless a recovery journal exists.
+[Unit]
+Description=Re-check for an interrupted Qaap pre-warmed handoff
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
