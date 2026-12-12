@@ -71,6 +71,12 @@ class FakeDocker:
             prefix = 'label=com.docker.compose.service='
             service = next(item[len(prefix):] for item in args if item.startswith(prefix))
             return '\n'.join(self.shared['service_ids'].get(service, []))
+        if args[0] == 'rm':
+            self.shared.setdefault('removed', []).append(args[1])
+            self.shared['containers'].pop(args[1], None)
+            for ids in self.shared['service_ids'].values():
+                if args[1] in ids: ids.remove(args[1])
+            return ''
         raise AssertionError(args)
 
     def inspect(self, ident):
@@ -130,7 +136,7 @@ class PrewarmCandidateTests(unittest.TestCase):
         return module.run_candidate(ACTIVE_ID, PROJECT, idle_service, IMAGE_ID,
                                     docker_factory=factory(state))
 
-    def test_both_color_directions_and_preserves_stopped_rollback(self):
+    def test_both_color_directions_and_removes_stopped_leftovers(self):
         for active_service, idle_service in (
                 ('theia', 'theia-green'), ('theia-green', 'theia')):
             with self.subTest(active=active_service, idle=idle_service):
@@ -138,8 +144,9 @@ class PrewarmCandidateTests(unittest.TestCase):
                                          idle_rows=[(ROLLBACK_ID, 'exited')])
                 result = self.invoke(state, idle_service)
                 self.assertEqual(result, CANDIDATE_ID)
-                self.assertIn(ROLLBACK_ID, state['containers'])
-                self.assertEqual(state['containers'][ROLLBACK_ID]['State']['Status'], 'exited')
+                self.assertNotIn(ROLLBACK_ID, state['containers'])
+                self.assertEqual(state['removed'], [ROLLBACK_ID])
+                self.assertEqual(state['service_ids'][idle_service], [CANDIDATE_ID])
                 self.assertEqual(state['containers'][ACTIVE_ID]['State']['Status'], 'running')
                 self.assertEqual(state['containers'][CANDIDATE_ID]['State']['Status'], 'created')
                 args = state['create_args']
@@ -154,10 +161,52 @@ class PrewarmCandidateTests(unittest.TestCase):
                 self.assertEqual(args, [
                     '-p', PROJECT, '--profile', 'green', 'up', '--no-start',
                     '--no-deps', '--no-build', '--pull', 'never', '--no-recreate',
-                    '--scale', f'{idle_service}=2', idle_service,
+                    '--scale', f'{idle_service}=1', idle_service,
                 ])
                 self.assertIn('--profile', args)
                 self.assertIn('green', args)
+
+    def test_orphans_of_failed_runs_are_all_removed_before_creating(self):
+        orphans = [(ROLLBACK_ID, 'exited'), ('9' * 64, 'created'), ('8' * 64, 'dead')]
+        state = self.setup_state('theia', 'theia-green', idle_rows=orphans)
+        self.assertEqual(self.invoke(state, 'theia-green'), CANDIDATE_ID)
+        self.assertEqual(sorted(state['removed']), sorted(i for i, _ in orphans))
+        self.assertEqual(state['service_ids']['theia-green'], [CANDIDATE_ID])
+
+    def test_failed_validation_removes_the_replica_compose_created(self):
+        state = self.setup_state('theia', 'theia-green')
+        original_compose = FakeDocker.compose
+
+        def bad_mounts(fake, args):
+            result = original_compose(fake, args)
+            if 'up' in args:
+                fake.shared['containers'][CANDIDATE_ID]['Mounts'][0]['Source'] = '/different'
+            return result
+
+        class BadMountDocker(FakeDocker):
+            compose = bad_mounts
+
+        with self.assertRaises(module.PrewarmError):
+            module.run_candidate(ACTIVE_ID, PROJECT, 'theia-green', IMAGE_ID,
+                                 docker_factory=lambda env=None: BadMountDocker(state, env))
+        self.assertNotIn(CANDIDATE_ID, state['containers'])
+        self.assertEqual(state['service_ids']['theia-green'], [])
+
+    def test_cleanup_only_removes_stopped_idle_containers_and_refuses_live(self):
+        state = self.setup_state('theia', 'theia-green',
+                                 idle_rows=[(ROLLBACK_ID, 'exited'), ('9' * 64, 'created')])
+        removed = module.cleanup_idle(ACTIVE_ID, PROJECT, 'theia-green', docker_factory=factory(state))
+        self.assertEqual(sorted(removed), sorted([ROLLBACK_ID, '9' * 64]))
+        self.assertIn(ACTIVE_ID, state['containers'])
+        state = self.setup_state('theia', 'theia-green', idle_rows=[(ROLLBACK_ID, 'running')])
+        with self.assertRaises(module.PrewarmError):
+            module.cleanup_idle(ACTIVE_ID, PROJECT, 'theia-green', docker_factory=factory(state))
+        self.assertIn(ROLLBACK_ID, state['containers'])
+        state = self.setup_state('theia', 'theia-green', idle_rows=[(ROLLBACK_ID, 'exited')])
+        state['containers'][ACTIVE_ID]['State']['Status'] = 'exited'
+        with self.assertRaises(module.PrewarmError):  # never clean while the opposite color is down
+            module.cleanup_idle(ACTIVE_ID, PROJECT, 'theia-green', docker_factory=factory(state))
+        self.assertIn(ROLLBACK_ID, state['containers'])
 
     def test_rejects_active_without_writer_lock(self):
         state = self.setup_state('theia', 'theia-green', lock=None)

@@ -12,12 +12,17 @@ prewarm network. The ordinary service environment and mounts remain in force.
 
 The requested service must be opposite the active container, in the same
 project, and have a compatible writer-lock path and identical shared mounts.
-Only a newly created replica is accepted; pre-existing replicas must be stopped
-and are preserved via Compose ``--no-recreate``. The new container must remain
-in ``created`` state, use the exact image ID, and carry the expected project and
-service labels. No command starts or removes a container. On success stdout is
-exactly the complete new container ID; diagnostics contain no resolved config
-or environment values.
+Stopped leftovers of the idle service (a failed earlier candidate, or a color
+retired by an old release) are removed first, so the idle service never holds
+more than the one new replica; a live or transitional one is refused. The new
+container must be a single replica left in ``created`` state, use the exact
+image ID, and carry the expected project and service labels; if validation
+fails after Compose created it, it is removed again. Nothing is ever started.
+On success stdout is exactly the complete new container ID; diagnostics contain
+no resolved config or environment values.
+
+``--cleanup-only`` removes just the stopped idle-service containers (used after
+a failed run); it needs ``--active-id``, ``--project`` and ``--idle-service``.
 """
 from __future__ import annotations
 
@@ -156,6 +161,29 @@ def service_ids(docker: Docker, service: str, project: str) -> list[str]:
                       f'label=com.docker.compose.service={service}', '--filter',
                       'label=com.docker.compose.oneoff=False'])
     return parse_ids(raw)
+
+
+def remove_stopped_idle(docker: Docker, project: str, idle_service: str) -> list[str]:
+    """Remove every stopped container of the idle service; refuse live/transitional ones."""
+    removed: list[str] = []
+    for ident in service_ids(docker, idle_service, project):
+        row = docker.inspect(ident)
+        require_identity(row, ident, project, idle_service)
+        if state(row) in {'running', 'paused', 'restarting', 'removing'}:
+            raise PrewarmError('idle service already has a live or transitional container')
+        docker.run(['rm', ident])
+        removed.append(ident)
+    return removed
+
+
+def discard_created(docker: Docker, project: str, idle_service: str) -> None:
+    """Best effort: remove replicas Compose left in `created` state after a failed run."""
+    try:
+        for ident in service_ids(docker, idle_service, project):
+            if state(docker.inspect(ident)) == 'created':
+                docker.run(['rm', ident], check=False)
+    except PrewarmError:
+        pass
 
 
 def safe_config(docker: Docker, service: str, project: str, image_ref: str,
@@ -307,76 +335,83 @@ def run_candidate(active_id: str, project: str, idle_service: str, image_id: str
         if candidate_env.get(LOCK_ENV) != lock_path:
             raise PrewarmError('candidate writer lock differs from active container')
 
+        remove_stopped_idle(docker, project, idle_service)
         before_ids = service_ids(docker, idle_service, project)
-        before: dict[str, dict[str, Any]] = {}
-        for ident in before_ids:
-            row = docker.inspect(ident)
-            require_identity(row, ident, project, idle_service)
-            if state(row) in {'running', 'paused', 'restarting', 'removing'}:
-                raise PrewarmError('idle service already has a live or transitional container')
-            before[ident] = row
+        if before_ids:
+            raise PrewarmError('idle service still has containers after cleanup')
+        try:
+            # --no-recreate keeps Compose from touching anything that survived; with the idle
+            # service empty this is one replica.
+            docker.compose(['-p', project, '--profile', 'green', 'up', '--no-start',
+                            '--no-deps', '--no-build', '--pull', 'never', '--no-recreate',
+                            '--scale', f'{idle_service}=1', idle_service])
+            after_ids = service_ids(docker, idle_service, project)
+            new_ids = list(after_ids)
+            if len(new_ids) != 1 or len(after_ids) != 1:
+                raise PrewarmError('Compose did not create exactly one candidate replica')
+            candidate_id = new_ids[0]
+            candidate = docker.inspect(candidate_id)
+            require_identity(candidate, candidate_id, project, idle_service)
+            if state(candidate) != 'created':
+                raise PrewarmError('candidate was not left in created state')
+            if candidate.get('Image') != image_id or (candidate.get('Config') or {}).get('Image') != image_ref:
+                raise PrewarmError('candidate does not use the exact requested image ID')
+            if mount_signature(candidate) != active_mounts:
+                raise PrewarmError('candidate shared mounts differ from active container')
+            if env_map(candidate).get(LOCK_ENV) != lock_path:
+                raise PrewarmError('candidate writer lock differs from active container')
+            actual_env = env_map(candidate)
+            if any(actual_env.get(key) != value for key, value in candidate_env.items()):
+                raise PrewarmError('candidate environment differs from resolved Compose config')
+            host_config = candidate.get('HostConfig') or {}
+            if ((host_config.get('RestartPolicy') or {}).get('Name') not in ('no', '') or
+                    host_config.get('PortBindings') not in (None, {})):
+                raise PrewarmError('candidate has a restart policy or published ports')
+            if network_ids(candidate) & network_ids(active):
+                raise PrewarmError('candidate shares a network with the active container')
+            candidate_networks = (candidate.get('NetworkSettings') or {}).get('Networks')
+            if not isinstance(candidate_networks, dict) or len(candidate_networks) != 1:
+                raise PrewarmError('candidate must have only the dedicated prewarm network')
+            network_row = next(iter(candidate_networks.values()))
+            if network_row.get('NetworkID'):
+                network = docker.inspect_network(network_row['NetworkID'])
+            else:
+                # NetworkID can be empty for containers left in created state. Resolve
+                # the dedicated network by its exact name, then verify its labels.
+                network_ids_found = docker.run(['network', 'ls', '-q', '--no-trunc',
+                                                '--filter', f'name={network_name}']).splitlines()
+                if len(network_ids_found) != 1:
+                    raise PrewarmError('candidate prewarm network name is missing or ambiguous')
+                network = docker.inspect_network(network_ids_found[0])
+            network_labels = network.get('Labels') or {}
+            endpoints = network.get('Containers') or {}
+            if (network.get('Name') != network_name or network.get('Internal') is not True or
+                    network_labels.get('com.docker.compose.project') != project or
+                    network_labels.get('com.docker.compose.network') != 'qaap-prewarm' or
+                    not isinstance(endpoints, dict) or not set(endpoints).issubset(after_ids)):
+                raise PrewarmError('candidate network is not an isolated project prewarm network')
+            current_active = active_docker.inspect(active_id)
+            if (current_active.get('Id') != active_id or state(current_active) != 'running' or
+                    current_active.get('Image') != active.get('Image')):
+                raise PrewarmError('active container changed during candidate preparation')
+            return candidate_id
+        except Exception:
+            # Never leave a half-validated replica behind (it would pin the rejected image).
+            discard_created(docker, project, idle_service)
+            raise
 
-        # Compose replicas preserve stopped rollback containers. --no-recreate is
-        # essential because this override intentionally changes image/network.
-        scale = len(before_ids) + 1
-        docker.compose(['-p', project, '--profile', 'green', 'up', '--no-start',
-                        '--no-deps', '--no-build', '--pull', 'never', '--no-recreate',
-                        '--scale', f'{idle_service}={scale}', idle_service])
-        after_ids = service_ids(docker, idle_service, project)
-        new_ids = [ident for ident in after_ids if ident not in before]
-        if (len(new_ids) != 1 or not set(before).issubset(after_ids) or
-                len(after_ids) != len(before_ids) + 1):
-            raise PrewarmError('Compose did not add exactly one candidate while preserving rollback')
-        candidate_id = new_ids[0]
-        candidate = docker.inspect(candidate_id)
-        require_identity(candidate, candidate_id, project, idle_service)
-        if state(candidate) != 'created':
-            raise PrewarmError('candidate was not left in created state')
-        if candidate.get('Image') != image_id or (candidate.get('Config') or {}).get('Image') != image_ref:
-            raise PrewarmError('candidate does not use the exact requested image ID')
-        if mount_signature(candidate) != active_mounts:
-            raise PrewarmError('candidate shared mounts differ from active container')
-        if env_map(candidate).get(LOCK_ENV) != lock_path:
-            raise PrewarmError('candidate writer lock differs from active container')
-        actual_env = env_map(candidate)
-        if any(actual_env.get(key) != value for key, value in candidate_env.items()):
-            raise PrewarmError('candidate environment differs from resolved Compose config')
-        host_config = candidate.get('HostConfig') or {}
-        if ((host_config.get('RestartPolicy') or {}).get('Name') not in ('no', '') or
-                host_config.get('PortBindings') not in (None, {})):
-            raise PrewarmError('candidate has a restart policy or published ports')
-        if network_ids(candidate) & network_ids(active):
-            raise PrewarmError('candidate shares a network with the active container')
-        candidate_networks = (candidate.get('NetworkSettings') or {}).get('Networks')
-        if not isinstance(candidate_networks, dict) or len(candidate_networks) != 1:
-            raise PrewarmError('candidate must have only the dedicated prewarm network')
-        network_row = next(iter(candidate_networks.values()))
-        if network_row.get('NetworkID'):
-            network = docker.inspect_network(network_row['NetworkID'])
-        else:
-            # NetworkID can be empty for containers left in created state. Resolve
-            # the dedicated network by its exact name, then verify its labels.
-            network_ids_found = docker.run(['network', 'ls', '-q', '--no-trunc',
-                                            '--filter', f'name={network_name}']).splitlines()
-            if len(network_ids_found) != 1:
-                raise PrewarmError('candidate prewarm network name is missing or ambiguous')
-            network = docker.inspect_network(network_ids_found[0])
-        network_labels = network.get('Labels') or {}
-        endpoints = network.get('Containers') or {}
-        if (network.get('Name') != network_name or network.get('Internal') is not True or
-                network_labels.get('com.docker.compose.project') != project or
-                network_labels.get('com.docker.compose.network') != 'qaap-prewarm' or
-                not isinstance(endpoints, dict) or not set(endpoints).issubset(after_ids)):
-            raise PrewarmError('candidate network is not an isolated project prewarm network')
-        for ident, previous in before.items():
-            current = docker.inspect(ident)
-            if current.get('Id') != ident or state(current) != state(previous):
-                raise PrewarmError('a preserved rollback container changed')
-        current_active = active_docker.inspect(active_id)
-        if (current_active.get('Id') != active_id or state(current_active) != 'running' or
-                current_active.get('Image') != active.get('Image')):
-            raise PrewarmError('active container changed during candidate preparation')
-        return candidate_id
+
+def cleanup_idle(active_id: str, project: str, idle_service: str, docker_factory=Docker) -> list[str]:
+    """Remove the idle color's stopped containers, only while the opposite color is running."""
+    if idle_service not in SERVICES or not CONTAINER_ID.fullmatch(active_id):
+        raise PrewarmError('project, idle service and complete active ID are required')
+    active_service = 'theia-green' if idle_service == 'theia' else 'theia'
+    docker = docker_factory()
+    active = docker.inspect(active_id)
+    require_identity(active, active_id, project, active_service)
+    if state(active) != 'running':
+        raise PrewarmError('active container must be running')
+    return remove_stopped_idle(docker, project, idle_service)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -384,9 +419,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--active-id', required=True)
     parser.add_argument('--project', required=True)
     parser.add_argument('--idle-service', required=True, choices=sorted(SERVICES))
-    parser.add_argument('--image-id', required=True)
+    parser.add_argument('--image-id')
+    parser.add_argument('--cleanup-only', action='store_true',
+                        help='remove stopped idle-service containers and exit (after a failed run)')
     args = parser.parse_args(argv)
     try:
+        if args.cleanup_only:
+            cleanup_idle(args.active_id, args.project, args.idle_service)
+            return 0
+        if not args.image_id:
+            parser.error('--image-id is required unless --cleanup-only')
         candidate_id = run_candidate(args.active_id, args.project, args.idle_service,
                                      args.image_id)
     except (PrewarmError, json.JSONDecodeError, KeyError, TypeError) as exc:
