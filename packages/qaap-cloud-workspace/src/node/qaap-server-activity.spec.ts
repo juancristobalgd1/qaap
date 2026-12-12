@@ -47,8 +47,26 @@ describe('QaapServerActivity', () => {
             activeRequests: undefined,
             turnCoverage: 'unknown',
             activeTurns: undefined,
+            turnScope: 'local',
+            turnSourceCoverage: 'unknown',
+            observedActiveTurns: undefined,
             safeToRetire: false,
         });
+    });
+
+    it('reports Qaap runner turn counts through running, completion, and failure without claiming complete coverage', () => {
+        const activity = new QaapServerActivity() as unknown as { snapshot: QaapServerActivity['snapshot']; taskRunner: { tasks: Map<string, { state: string }> } };
+        const tasks = new Map<string, { state: string }>();
+        activity.taskRunner = { tasks };
+        expect(activity.snapshot()).to.include({ turnScope: 'local', turnSourceCoverage: 'observed', observedActiveTurns: 0, safeToRetire: false });
+
+        tasks.set('running', { state: 'running' });
+        expect(activity.snapshot().observedActiveTurns).to.equal(1);
+        tasks.set('finished', { state: 'completed' });
+        tasks.set('failed', { state: 'failed' });
+        expect(activity.snapshot().observedActiveTurns).to.equal(1);
+        tasks.delete('running');
+        expect(activity.snapshot()).to.include({ observedActiveTurns: 0, turnCoverage: 'unknown', safeToRetire: false });
     });
 
     it('counts live requests and ordinary and upgraded sockets until close', async function () {
@@ -56,7 +74,9 @@ describe('QaapServerActivity', () => {
         let finishRequest!: () => void;
         const held = new Promise<void>(resolve => { finishRequest = resolve; });
         let upgradedServerSocket: Duplex | undefined;
-        const server = http.createServer(async (_request, response) => {
+        let heldRequestSocket: net.Socket | undefined;
+        const server = http.createServer(async (request, response) => {
+            heldRequestSocket = request.socket;
             await held;
             response.end('ok');
         });
@@ -82,6 +102,8 @@ describe('QaapServerActivity', () => {
         await waitFor(() => activity.snapshot().activeRequests === 1, 'request start');
         expect(activity.snapshot().activeConnections).to.equal(1);
         expect(activity.snapshot().activeRequests).to.equal(1);
+        expect(activity.snapshot(heldRequestSocket).activeConnections).to.equal(0);
+        expect(activity.snapshot(heldRequestSocket).activeRequests).to.equal(0);
 
         const upgraded = net.connect(port, '127.0.0.1');
         const upgradeResponse = new Promise<void>((resolve, reject) => {

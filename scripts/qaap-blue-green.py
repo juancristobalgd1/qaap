@@ -46,9 +46,12 @@ def rehearsal_oauth_args(env: Mapping[str, str] = os.environ) -> list[str]:
     ]
 
 
-def run(*args: str, capture: bool = True) -> str:
-    result = subprocess.run(args, check=False, text=True, stdout=subprocess.PIPE if capture else None,
-                            stderr=subprocess.PIPE if capture else None)
+def run(*args: str, capture: bool = True, timeout: float = 60.0) -> str:
+    try:
+        result = subprocess.run(args, check=False, text=True, stdout=subprocess.PIPE if capture else None,
+                                stderr=subprocess.PIPE if capture else None, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise DeployError(f'command timed out after {timeout:g}s: {args[0]}') from error
     if result.returncode:
         message = (result.stderr or '').strip()
         raise DeployError(f"command failed ({result.returncode}): {' '.join(args)}: {message}")
@@ -108,12 +111,199 @@ def write_route(path: pathlib.Path, upstream: str, reload: bool, container: str)
         caddy_reload(path, container)
 
 
+def inspect_container(name: str) -> dict:
+    records = json.loads(run('docker', 'inspect', name))
+    if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], dict):
+        raise DeployError('container identity evidence is incomplete')
+    return records[0]
+
+
+def inspect_network(name: str) -> dict:
+    records = json.loads(run('docker', 'network', 'inspect', name))
+    if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], dict):
+        raise DeployError('candidate network identity evidence is incomplete')
+    return records[0]
+
+
+def empty_drain_evidence(evidence: object, expected_version: str | None = None) -> bool:
+    if not isinstance(evidence, dict) or evidence.get('ready') is not True:
+        return False
+    sessions, turns = evidence.get('frontendConnections'), evidence.get('activeTurns')
+    connections, requests = evidence.get('activeConnections'), evidence.get('activeRequests')
+    return (type(sessions) is int and type(turns) is int
+            and type(connections) is int and type(requests) is int
+            and sessions == 0 and turns == 0
+            and connections == 0 and requests == 0
+            and evidence.get('retirementAuthorized') is True
+            and evidence.get('turnCoverage') == 'complete'
+            and (expected_version is None or evidence.get('build') == expected_version))
+
+
+def retire_committed_candidate() -> int:
+    """Drain and remove only the previous runner-owned candidate after a committed route switch."""
+    state = pathlib.Path(required('QAAP_BG_STATE_FILE'))
+    caddyfile = pathlib.Path(required('QAAP_BG_CADDYFILE'))
+    caddy = required('QAAP_BG_CADDY_CONTAINER')
+    target = required('QAAP_BG_RETIRE_CONTAINER')
+    expected_version = required('QAAP_BG_RETIRE_VERSION')
+    timeout = int(os.environ.get('QAAP_BG_DRAIN_TIMEOUT_SECONDS', '300'))
+    if not 1 <= timeout <= 3600:
+        raise DeployError('QAAP_BG_DRAIN_TIMEOUT_SECONDS must be between 1 and 3600')
+    with (state.with_suffix(state.suffix + '.lock')).open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not state.exists():
+            raise DeployError('no committed route journal is available')
+        journal = json.loads(state.read_text())
+        if journal.get('phase') not in ('committed', 'retiring', 'retired'):
+            raise DeployError('route journal is not committed; retiring nothing')
+        retired_upstream = str(journal.get('previous_upstream', ''))
+        candidate_upstream = str(journal.get('candidate_upstream', ''))
+        retired_host = retired_upstream.rsplit(':', 1)[0]
+        if target != retired_host or target == candidate_upstream.rsplit(':', 1)[0]:
+            raise DeployError('retirement target does not match the journal previous upstream')
+        if not caddyfile.is_file() or f'reverse_proxy {candidate_upstream} {{' not in caddyfile.read_text():
+            raise DeployError('Caddy route evidence does not show the committed candidate as active')
+        try:
+            container = inspect_container(target)
+        except DeployError as error:
+            if ('No such object' in str(error) and journal.get('phase') in ('retiring', 'retired')
+                    and journal.get('retired_container') == target):
+                if journal.get('phase') == 'retired':
+                    print(f'{target} was already retired')
+                    return 0
+                container = None
+            else:
+                raise
+        if container is not None:
+            config = container.get('Config') or {}
+            labels = config.get('Labels') or {}
+            if labels.get('com.qaap.blue-green.candidate') != 'true':
+                raise DeployError('retirement target is not a runner-owned candidate')
+            if labels.get('com.qaap.blue-green.version') != expected_version:
+                raise DeployError('retirement target build identity does not match the operator expectation')
+        running = container is not None and (container.get('State') or {}).get('Running') is True
+        if container is not None and not running and journal.get('phase') != 'retiring':
+            raise DeployError('retirement target is not running; retaining its network for review')
+        if not running and not empty_drain_evidence(journal.get('drain_evidence'), expected_version):
+            raise DeployError('interrupted retirement lacks complete zero-count evidence')
+        networks = (container.get('NetworkSettings') or {}).get('Networks') or {} if container is not None else {os.environ.get('QAAP_BG_RETIRE_NETWORK', ''): {}}
+        network = os.environ.get('QAAP_BG_RETIRE_NETWORK', '')
+        if len(networks) != 1 or not network or network not in networks:
+            raise DeployError('retirement target network identity is ambiguous')
+        try:
+            network_info = inspect_network(network)
+        except DeployError as error:
+            if 'No such network' in str(error) and journal.get('phase') == 'retiring' and container is None:
+                journal['phase'] = 'retired'
+                atomic_json(state, journal)
+                print(f'{target} was already retired')
+                return 0
+            raise
+        network_labels = (network_info.get('Labels') or {})
+        if network_labels.get('com.qaap.blue-green.network') != 'true':
+            raise DeployError('retirement network is not runner-owned')
+        attached = {endpoint.get('Name') for endpoint in (network_info.get('Containers') or {}).values()}
+        if not attached.issubset({target, caddy}) or (container is not None and target not in attached):
+            raise DeployError('retirement network has unexpected or incomplete attachments')
+
+        # Executed inside the old process: the evidence route is loopback-only and disabled by default.
+        port = os.environ.get('QAAP_BG_RETIRE_PORT', retired_upstream.rsplit(':', 1)[-1])
+        if not port.isdecimal() or not 1 <= int(port) <= 65535:
+            raise DeployError('QAAP_BG_RETIRE_PORT is invalid')
+        script = (
+            "const h=require('http');h.get('http://127.0.0.1:" + port + "/qaap/internal/deploy/drain-status',r=>{"
+            "let b='';r.setEncoding('utf8');r.on('data',x=>b+=x);r.on('end',()=>{"
+            "if(r.statusCode!==200){process.exitCode=2;return;}process.stdout.write(b);});"
+            "}).on('error',()=>{process.exitCode=3;});"
+        )
+        deadline = time.monotonic() + timeout
+        zero_samples = int((journal.get('drain_evidence') or {}).get('samples', 0)) if journal.get('phase') == 'retiring' else 0
+        while running and time.monotonic() < deadline:
+            route = caddyfile.read_text()
+            if (f'reverse_proxy {candidate_upstream} {{' not in route
+                    or f'reverse_proxy {retired_upstream} {{' in route):
+                raise DeployError('route changed during drain; retaining the old candidate')
+            try:
+                evidence = json.loads(run('docker', 'exec', target, 'node', '-e', script,
+                                          timeout=min(5, max(1, deadline - time.monotonic()))))
+                counts = [evidence.get(key) for key in ('frontendConnections', 'activeTurns', 'activeConnections', 'activeRequests')]
+                if (evidence.get('build') != expected_version
+                        or evidence.get('ready') is not True
+                        or any(type(count) is not int or count < 0 for count in counts)
+                        or evidence.get('turnCoverage') != 'complete'
+                        or evidence.get('retirementAuthorized') is not True):
+                    zero_samples = 0
+                    time.sleep(1)
+                    continue
+                zero_samples = zero_samples + 1 if all(count == 0 for count in counts) else 0
+                if zero_samples >= 2:
+                    break
+            except (DeployError, ValueError, OSError):
+                zero_samples = 0
+            time.sleep(1)
+        if running and zero_samples < 2:
+            raise DeployError('bounded drain timed out; retaining the old candidate and network')
+
+        if running:
+            final = json.loads(run('docker', 'exec', target, 'node', '-e', script, timeout=5))
+            if not empty_drain_evidence(final, expected_version):
+                raise DeployError('final drain evidence is not empty; retaining the old candidate')
+            journal['phase'] = 'retiring'
+            journal['retired_container'] = target
+            journal['drain_evidence'] = {
+                **final,
+                'samples': zero_samples + 1,
+            }
+            atomic_json(state, journal)
+        route = caddyfile.read_text()
+        if (f'reverse_proxy {candidate_upstream} {{' not in route
+                or f'reverse_proxy {retired_upstream} {{' in route):
+            raise DeployError('route changed before retirement; retaining the old candidate')
+        if container is not None:
+            if running:
+                run('docker', 'stop', '--time', '30', target)
+            stopped = inspect_container(target)
+            stopped_labels = ((stopped.get('Config') or {}).get('Labels') or {})
+            stopped_networks = (stopped.get('NetworkSettings') or {}).get('Networks') or {}
+            if ((stopped.get('State') or {}).get('Running') is not False
+                    or stopped_labels.get('com.qaap.blue-green.candidate') != 'true'
+                    or stopped_labels.get('com.qaap.blue-green.version') != expected_version
+                    or set(stopped_networks) != {network}):
+                raise DeployError('stopped candidate identity changed; retaining its resources')
+            run('docker', 'rm', target)
+        network_info = inspect_network(network)
+        attached = {endpoint.get('Name') for endpoint in (network_info.get('Containers') or {}).values()}
+        if attached == {caddy}:
+            run('docker', 'network', 'disconnect', '-f', network, caddy)
+        elif attached:
+            raise DeployError('candidate network acquired another attachment; retaining it')
+        run('docker', 'network', 'rm', network)
+        journal['phase'] = 'retired'
+        journal['retired_container'] = target
+        journal['drain_evidence'] = {
+            'ready': True,
+            'build': expected_version,
+            'frontendConnections': 0,
+            'activeTurns': 0,
+            'activeConnections': 0,
+            'activeRequests': 0,
+            'turnCoverage': 'complete',
+            'retirementAuthorized': True,
+            'samples': zero_samples + 1,
+        }
+        atomic_json(state, journal)
+        print(f'retired drained candidate {target}')
+        return 0
+
+
 def main() -> int:
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
-    if len(sys.argv) != 2 or sys.argv[1] != 'deploy':
-        print('usage: qaap-blue-green.py deploy', file=sys.stderr)
+    if len(sys.argv) != 2 or sys.argv[1] not in ('deploy', 'retire'):
+        print('usage: qaap-blue-green.py deploy|retire', file=sys.stderr)
         return 2
+    if sys.argv[1] == 'retire':
+        return retire_committed_candidate()
     candidate_image = required('QAAP_BG_IMAGE')
     expected_version = required('QAAP_BG_VERSION')
     candidate_port = int(os.environ.get('QAAP_BG_CONTAINER_PORT', '4874'))
@@ -146,7 +336,8 @@ def main() -> int:
 
         name = f"qaap-bg-{uuid.uuid4().hex[:12]}"
         network = f"qaap-bg-{uuid.uuid4().hex[:12]}"
-        run('docker', 'network', 'create', '--internal', network)
+        run('docker', 'network', 'create', '--internal', '--label',
+            'com.qaap.blue-green.network=true', network)
         started = False
         route_exposed = False
         rollback_failed = False
@@ -157,6 +348,8 @@ def main() -> int:
         atomic_json(state, pending)
         try:
             run('docker', 'run', '-d', '--name', name, '--network', network,
+                '--label', 'com.qaap.blue-green.candidate=true',
+                '--label', f'com.qaap.blue-green.version={expected_version}',
                 '--read-only', '--cap-drop', 'ALL',
                 '--security-opt', 'no-new-privileges', '--pids-limit', '256',
                 '--memory', '2g', '--restart', 'no',
@@ -165,6 +358,7 @@ def main() -> int:
                 '--tmpfs', '/workspace:rw,nosuid,nodev,size=512m,uid=1000,gid=1000,mode=0700',
                 '--tmpfs', '/tmp:rw,nosuid,nodev,size=256m,uid=1000,gid=1000,mode=0700',
                 '--env', f'PORT={candidate_port}',
+                '--env', 'QAAP_BG_ENABLE_DRAIN_STATUS=1',
                 '--env', 'QAAP_AUTO_RESUME_TURNS=0',
                 '--env', 'QAAP_TENANT_REAPER_ENABLED=0',
                 '--env', 'QAAP_TASK_FANOUT=off',

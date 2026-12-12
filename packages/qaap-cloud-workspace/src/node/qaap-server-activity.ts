@@ -7,6 +7,11 @@ import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { injectable } from '@theia/core/shared/inversify';
 import type { Server } from 'node:http';
 import type { Socket } from 'node:net';
+import { inject, optional } from '@theia/core/shared/inversify';
+import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+
+export type QaapServerActivityScope = 'local' | 'tenant';
 
 export interface QaapServerActivitySnapshot {
     readonly connectionCoverage: 'observed' | 'unknown';
@@ -14,12 +19,18 @@ export interface QaapServerActivitySnapshot {
     readonly activeRequests: number | undefined;
     readonly turnCoverage: 'unknown';
     readonly activeTurns: undefined;
+    readonly turnScope: QaapServerActivityScope;
+    readonly turnSourceCoverage: 'observed' | 'unknown';
+    readonly observedActiveTurns: number | undefined;
     readonly safeToRetire: false;
 }
 
 /** Internal process-local counters for drain decisions; this deliberately exposes no HTTP API. */
 @injectable()
 export class QaapServerActivity implements BackendApplicationContribution {
+
+    @inject(QaapAgentTaskRunner) @optional()
+    protected readonly taskRunner: QaapAgentTaskRunner | undefined;
 
     protected readonly sockets = new Set<Socket>();
     protected activeRequests = 0;
@@ -47,16 +58,24 @@ export class QaapServerActivity implements BackendApplicationContribution {
         });
     }
 
-    snapshot(): QaapServerActivitySnapshot {
+    snapshot(excludedSocket?: Socket): QaapServerActivitySnapshot {
         const observed = this.attached;
+        const excludedConnection = excludedSocket && this.sockets.has(excludedSocket) ? 1 : 0;
+        const observedActiveTurns = this.taskRunner
+            ? [...this.taskRunner.tasks.values()].filter(task => task.state === 'running' || task.state === 'queued').length
+            : undefined;
         return {
             connectionCoverage: observed ? 'observed' : 'unknown',
-            activeConnections: observed ? this.sockets.size : undefined,
-            activeRequests: observed ? this.activeRequests : undefined,
+            // A loopback drain-status request excludes its own socket/request from the witness.
+            activeConnections: observed ? Math.max(0, this.sockets.size - excludedConnection) : undefined,
+            activeRequests: observed ? Math.max(0, this.activeRequests - (excludedSocket ? 1 : 0)) : undefined,
             // Task runner coverage is not a complete witness for every provider/background turn.
-            // Keep this explicitly unknown until the runner lifecycle has a proven global hook.
+            // Report the runner's local count separately, without treating it as complete coverage.
             turnCoverage: 'unknown',
             activeTurns: undefined,
+            turnScope: isQaapTenantBackendMode() ? 'tenant' : 'local',
+            turnSourceCoverage: this.taskRunner ? 'observed' : 'unknown',
+            observedActiveTurns,
             safeToRetire: false,
         };
     }

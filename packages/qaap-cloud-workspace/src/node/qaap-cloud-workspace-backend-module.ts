@@ -195,6 +195,7 @@ import { QaapTenantContainerReaper } from './qaap-tenant-container-reaper';
 import { QaapTenantRuntimeEndpoint } from './qaap-tenant-runtime-endpoint';
 import { QaapTenantUpdateEndpoint } from './qaap-tenant-update-endpoint';
 import { QaapFrontendConnectionReleaseEndpoint } from './qaap-frontend-connection-release-endpoint';
+import { QaapBlueGreenDrainStatusEndpoint } from './qaap-blue-green-drain-status-endpoint';
 import { QaapWebsocketFrontendConnectionService } from './qaap-websocket-frontend-connection-service';
 import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
 import { QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
@@ -277,6 +278,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     rebind(WebsocketFrontendConnectionService).to(QaapWebsocketFrontendConnectionService).inSingletonScope();
     bind(QaapFrontendConnectionReleaseEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapFrontendConnectionReleaseEndpoint);
+    bind(QaapBlueGreenDrainStatusEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapBlueGreenDrainStatusEndpoint);
     bind(QaapTenantEgressAllowlist).toSelf().inSingletonScope();
     bind(QaapTenantEgressHostValidator).toSelf().inSingletonScope();
     bind(QaapTenantEgressEndpoint).toSelf().inSingletonScope();

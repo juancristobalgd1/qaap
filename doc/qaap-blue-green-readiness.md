@@ -30,7 +30,30 @@ the previous upstream on failure. A nonterminal journal is recovered on the
 next invocation. Candidate image/container is retained after successful
 commit. Candidates removed before any route exposure are cleaned up after rollback;
 once Caddy may have routed streams to a candidate, both it and its private network
-are retained after rollback because the runner cannot observe backend socket counts.
+are retained after rollback. The runner-created image opts into a loopback-only drain
+evidence route only when `QAAP_BG_ENABLE_DRAIN_STATUS=1` is set. It reports tracked
+frontend connection contexts (including disconnected contexts held for reconnect
+grace), running agent tasks, aggregate HTTP activity, and the baked build identity;
+it exposes no session/task identifiers or user data. The route is not registered
+by default and answers 404 off loopback.
+
+Retirement is a separate, operator-invoked `retire` command and only accepts a
+previous upstream whose container has the runner-owned candidate and build-version
+labels. It checks the committed Caddyfile route, exact expected old build version,
+and explicit old network name; waits up to `QAAP_BG_DRAIN_TIMEOUT_SECONDS` for two
+empty samples and a final empty sample; then sends a graceful stop and removes only
+that container and its private network. Missing evidence, a new connection/task,
+timeout, route drift, or any Docker error leaves the resources in place. The journal
+records `retiring` before stop so a later invocation can safely finish an interrupted
+cleanup. To invoke it, set `QAAP_BG_RETIRE_CONTAINER`, `QAAP_BG_RETIRE_VERSION`,
+`QAAP_BG_RETIRE_NETWORK`, and the common state/Caddy variables, then run
+`python3 scripts/qaap-blue-green.py retire`. This command is not called by the
+updater or deploy flow. The current backend reports its task-turn coverage as
+`observed` (local runner only) and sets `retirementAuthorized:false`; therefore the
+retirement command correctly times out and preserves the candidate until all turn
+sources have complete coverage. This branch adds real session/socket/request and
+local task measurements, but it does not claim that incomplete evidence authorizes
+removal.
 Configure
 `QAAP_BG_CADDYFILE` as a dedicated Caddyfile with a mounted path at
 `/etc/caddy/Caddyfile`, and use a Caddy instance dedicated to this isolated
@@ -65,11 +88,17 @@ and task fanout off. This is a local startup/readiness rehearsal only. It also
 runs `scripts/qaap-vps-deploy-strategy.test.sh` to verify the production gate remains closed.
 
 The WebSocket test uses simulated upstream servers; the real Qaap image is only started and queried for readiness.
-It does not prove real Qaap browser-session survival, OAuth/API behavior, a production hostname/TLS path,
-container resource/load behavior, or a Linux/VPS copy of production-shaped data. The harness also does not
-implement session counting, a bounded drain policy, or safe automatic retirement of old real instances. Those are prerequisites before any production
-integration. Boot-time control and recovery contributors may inspect the empty
-disposable state, but no live state is mounted and network access is blocked.
+Python fake-Docker tests cover the retirement state machine, including zero-count close,
+new-session recheck, timeout, wrong target, and idempotent retry. These tests do not
+exercise Docker stop/removal or the real backend counter on Linux. The count covers
+Theia frontend contexts and Qaap agent tasks only; it is not evidence about every
+possible long-lived HTTP stream, tenant lifecycle operation, scheduler lease, or
+provider-side turn. It does not prove real Qaap browser-session survival, OAuth/API
+behavior, a production hostname/TLS path, container resource/load behavior, or a
+Linux/VPS copy of production-shaped data. A real Linux/Caddy/WebSocket retirement
+rehearsal is still required before considering production integration. Boot-time
+control and recovery contributors may inspect the empty disposable state, but no
+live state is mounted and network access is blocked.
 
 ## Coexistence assessment at `8cc93399710d`
 
