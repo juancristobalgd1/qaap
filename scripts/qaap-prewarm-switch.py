@@ -199,8 +199,9 @@ class Switch:
         """A is stopped: route B, restore the restart policy on B, verify publicly, clean up."""
         c = j['config']; ready_timeout = self.ready_timeout(c)
         args = self.route_args(c, ready_timeout)
-        self.helper(ROUTE, 'attach', *args)
         self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], ready_timeout)
+        # Prove the exact image locally before Caddy can send it any writes.
+        self.helper(ROUTE, 'attach', *args)
         # B holds the writer lock and answers locally: it is restartable from this moment on.
         self.docker.run('update', '--restart=' + self.final_restart(j), c['candidate'])
         self.helper(ROUTE, 'verify', *args, '--version-url', c['url'], '--sha', c['new_sha'])
@@ -342,11 +343,22 @@ class Switch:
         if a['State'].get('Running') is True:
             try:
                 self.docker.local_ready(c['active'], self.port_from(a), c['old_sha'], 2)
-            except SwitchError:
-                pass
+            except Exception as probe_error:
+                # A failed readiness probe alone does not prove that A is blocked on
+                # B's lock. Require the lock helper to prove the inverse handoff:
+                # B owns the same inode while A waits with its listener closed.
+                try:
+                    self.helper(LOCK, 'handoff', c['candidate'], c['active'],
+                                '--timeout', str(min(15, c['timeout'])))
+                except Exception as handoff_error:
+                    raise ManualReviewError(
+                        'A readiness failed and inverse lock handoff was not proven; '
+                        'containers and journal retained for manual review '
+                        f'(probe: {probe_error}; handoff: {handoff_error})'
+                    ) from handoff_error
             else:
                 raise ManualReviewError('A and B both answer as ready; manual review required')
-            # A is blocked waiting for the lock B holds: it serves nothing, so a plain stop is safe.
+            # A's closed listener and wait on B's lock were proven above.
             self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
         self.require_stopped(c['active'])
         j['phase'] = 'active-stopped'; self.write(path, j)
@@ -468,7 +480,9 @@ class Switch:
             raise SwitchError('A drain response is invalid or inconsistent')
 
     def undrain(self, cid: str, port: int) -> None:
-        deadline = time.monotonic() + 1.5
+        # A may just have been docker-started by route rollback; allow its backend,
+        # deploy token mount, and drain endpoint to come up before retaining evidence.
+        deadline = time.monotonic() + 15
         last_error: Exception | None = None
         while time.monotonic() < deadline:
             try:
@@ -549,6 +563,8 @@ class Switch:
                 self.docker.local_ready(cid, port, sha, min(2, timeout))
                 return
             except SwitchError as exc:
+                if 'local serving build SHA mismatch' in str(exc):
+                    raise
                 if self.clock() >= deadline:
                     raise SwitchError(f'local readiness/build SHA deadline exceeded: {exc}') from exc
                 time.sleep(min(0.25, max(0.01, (deadline-self.clock())/1_000_000_000)))
@@ -581,6 +597,11 @@ class Switch:
 
 
 class Docker:
+    @staticmethod
+    def local_probe_script(port: int, sha: str, timeout: int) -> str:
+        return ("const end=Date.now()+%d; (async()=>{while(Date.now()<end){try{const r=await fetch('http://127.0.0.1:%d/qaap/api/health?probe=ready',{signal:AbortSignal.timeout(1500)});if(r.status===200&&!r.redirected){const d=await r.json();if(d.ok===true&&d.state==='serving'){if(d.build===%s)process.exit(0);process.exit(3)}}}catch{} await new Promise(r=>setTimeout(r,200))}process.exit(1)})()"
+                % (timeout * 1000, port, json.dumps(sha)))
+
     def run(self, *args: str) -> str:
         try:
             timeout = 30
@@ -605,9 +626,16 @@ class Docker:
         except Exception as exc: raise SwitchError('network identity could not be inspected') from exc
 
     def local_ready(self, cid: str, port: int, sha: str, timeout: int) -> None:
-        code = "const end=Date.now()+%d; (async()=>{while(Date.now()<end){try{const r=await fetch('http://127.0.0.1:%d/qaap/api/health?probe=ready',{signal:AbortSignal.timeout(1500)});if(r.status===200&&!r.redirected){const d=await r.json();if(d.ok===true&&d.state==='serving'&&d.build===%s)process.exit(0)}}catch{} await new Promise(r=>setTimeout(r,200))}process.exit(1)})()" % (timeout * 1000, port, json.dumps(sha))
-        try: self.run('exec', '-e', 'QAAP_READY_TIMEOUT=' + str(timeout), cid, 'node', '-e', code)
-        except SwitchError as exc: raise SwitchError('local readiness/build SHA verification failed') from exc
+        code = self.local_probe_script(port, sha, timeout)
+        try:
+            result = subprocess.run(['docker', 'exec', cid, 'node', '-e', code], capture_output=True, text=True,
+                                    timeout=timeout + 5, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise SwitchError('local readiness probe could not run') from exc
+        if result.returncode == 3:
+            raise SwitchError('local serving build SHA mismatch')
+        if result.returncode != 0:
+            raise SwitchError('local readiness/build SHA verification failed')
 
     def drain(self, cid: str, port: int, method: str, path: str,
               body: dict[str, Any] | None = None) -> dict[str, Any]:

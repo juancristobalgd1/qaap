@@ -2,8 +2,11 @@
 import importlib.util
 import json
 import pathlib
+import subprocess
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone
 
 SOURCE = pathlib.Path(__file__).with_name('qaap-prewarm-switch.py')
@@ -65,6 +68,7 @@ class FakeDocker:
 
     def local_ready(self, cid, port, sha, timeout):
         self.calls.append(('local-ready', cid, port, sha))
+        self.events.append(('local-ready', cid, sha))
         if getattr(self, 'refuse_once', False):
             self.refuse_once = False
             raise switch_module.SwitchError('ECONNREFUSED')
@@ -360,8 +364,9 @@ class SwitchTest(unittest.TestCase):
         original = self.h.docker.drain
         failures = {'count': 0}
         def delayed(*args, **kwargs):
-            if args[2:5] == ('POST', 'drain', {'draining': False}) and failures['count'] == 0:
-                failures['count'] += 1
+            if (args[2:5] == ('POST', 'drain', {'draining': False})
+                    and failures['count'] < 8):
+                failures['count'] += 1  # backend/token endpoint still starting after docker start
                 raise switch_module.SwitchError('ECONNREFUSED')
             return original(*args, **kwargs)
         self.h.docker.drain = delayed
@@ -371,7 +376,7 @@ class SwitchTest(unittest.TestCase):
             {'busy': False, 'runningTasks': 0, 'draining': False}
         )
         with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
-        self.assertEqual(failures['count'], 1)
+        self.assertEqual(failures['count'], 8)
         self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
         self.assertFalse(self.h.switch.read(self.path)['drain_pending'])
 
@@ -456,6 +461,56 @@ class HandoffHardeningTest(unittest.TestCase):
         post = [s for s in self.h.steps if s[0].endswith('route.py') and s[1] in ('attach', 'verify')]
         self.assertEqual(len(post), 2)
         for step in post: self.assertEqual(opt(step, '--timeout'), '45')
+
+    def test_candidate_sha_is_proven_before_route_attach(self):
+        self.prepare()
+        self.h.switch.commit(self.path)
+        local = next(i for i, event in enumerate(self.h.events)
+                     if event == ('local-ready', IDS['candidate'], NEW))
+        attach = next(i for i, event in enumerate(self.h.events)
+                      if event[0] == 'helper' and event[1] == 'qaap-prewarm-route.py'
+                      and event[2][0] == 'attach')
+        self.assertLess(local, attach)
+
+    def test_wrong_local_sha_aborts_immediately_without_attaching_candidate(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        calls = []
+        def wrong_sha(cid, port, sha, timeout):
+            calls.append((cid, sha))
+            if cid == IDS['candidate'] and sha == NEW:
+                raise switch_module.SwitchError('local serving build SHA mismatch')
+        self.h.switch.local_ready = wrong_sha
+        with self.assertRaisesRegex(switch_module.SwitchError, 'SHA mismatch'):
+            self.h.switch.commit(self.path)
+        self.assertEqual(calls.count((IDS['candidate'], NEW)), 1)
+        self.assertFalse(any(event[0] == 'helper' and event[1] == 'qaap-prewarm-route.py'
+                             and event[2][0] == 'attach' for event in self.h.events))
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_real_node_local_probe_retries_transient_then_distinguishes_wrong_sha(self):
+        responses = iter([
+            (503, {'ok': False, 'state': 'warming', 'build': OLD}),
+            (200, {'ok': True, 'state': 'serving', 'build': 'f' * 12}),
+        ])
+        seen = []
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                seen.append(inner.path)
+                status, payload = next(responses)
+                data = json.dumps(payload).encode()
+                inner.send_response(status); inner.send_header('Content-Type', 'application/json')
+                inner.send_header('Content-Length', str(len(data))); inner.end_headers(); inner.wfile.write(data)
+            def log_message(inner, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        def stop_server():
+            server.shutdown(); server.server_close(); thread.join(timeout=2)
+        self.addCleanup(stop_server)
+        code = switch_module.Docker.local_probe_script(server.server_port, NEW, 3)
+        result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(len(seen), 2)
 
     def test_ready_timeout_must_stay_below_caddy_hold(self):
         for bad in (0, 60, 181):
@@ -588,6 +643,56 @@ class HandoffHardeningTest(unittest.TestCase):
         attach = next(i for i, step in enumerate(self.h.steps) if step[1] == 'attach')
         self.assertTrue(stop >= 0 and attach >= 0)
         self.assertNotIn(IDS['active'], self.d.rows)
+
+    def test_recover_requires_inverse_handoff_before_stopping_unready_a(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)
+        self.d.set_running(IDS['active'], True)
+        original_local_ready = self.d.local_ready
+        def uncertain_a(cid, port, sha, timeout):
+            if cid == IDS['active']:
+                raise switch_module.SwitchError('probe failed without lock evidence')
+            return original_local_ready(cid, port, sha, timeout)
+        self.d.local_ready = uncertain_a
+        original_helper = self.h.switch.helper
+        def reject_inverse(script, *args):
+            if script == switch_module.LOCK and args[:3] == ('handoff', IDS['candidate'], IDS['active']):
+                self.h.steps.append((script.name, *args))
+                raise switch_module.SwitchError('inverse handoff could not prove closed listener')
+            return original_helper(script, *args)
+        self.h.switch.helper = reject_inverse
+        mutations = [call for call in self.d.calls if call[0] in ('stop', 'rm', 'update')]
+        with self.assertRaises(switch_module.ManualReviewError):
+            self.h.switch.recover(self.path)
+        self.assertEqual([call for call in self.d.calls if call[0] in ('stop', 'rm', 'update')], mutations)
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+        self.assertTrue(self.d.rows[IDS['candidate']]['State']['Running'])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'handoff-proven')
+
+    def test_recover_proves_inverse_handoff_with_b_owner_before_stopping_a(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)
+        self.d.set_running(IDS['active'], True)
+        original_local_ready = self.d.local_ready
+        def waiting_a(cid, port, sha, timeout):
+            if cid == IDS['active']:
+                raise switch_module.SwitchError('listener closed while waiting for lock')
+            return original_local_ready(cid, port, sha, timeout)
+        self.d.local_ready = waiting_a
+        self.h.switch.recover(self.path)
+        handoffs = [(i, step) for i, step in enumerate(self.h.steps)
+                    if step[0] == 'qaap-prewarm-lock.py' and step[1] == 'handoff']
+        inverse = [(i, step) for i, step in handoffs
+                   if step[2:4] == (IDS['candidate'], IDS['active'])]
+        self.assertEqual(len(inverse), 1)
+        self.assertEqual(inverse[0][1][4:], ('--timeout', '3'))
+        stop = self.d.calls.index(('stop', '--time', '20', IDS['active']))
+        stop_event = next(i for i, event in enumerate(self.h.events)
+                          if event == ('docker', ('stop', '--time', '20', IDS['active'])))
+        handoff_event = next(i for i, event in enumerate(self.h.events)
+                             if event == ('helper', 'qaap-prewarm-lock.py', inverse[0][1][1:]))
+        self.assertLess(handoff_event, stop_event)
+        self.assertGreaterEqual(stop, 0)
 
     def test_recover_when_b_is_not_ready_stops_b_and_lets_a_acquire(self):
         self.prepare()
