@@ -4,10 +4,14 @@
 Contract: prepare validates A/B/Caddy/network identities, immutable image
 compatibility and route preflight, writes a mode-0600 journal, starts B and
 proves its writer-lock wait. commit rechecks identities and lock handoff,
-drains A, stops A (docker stop -t 20, aligned with the compose
-stop_grace_period), attaches B, gives B A's restart policy as soon as it holds
-the writer lock and answers locally, and requires public build-SHA readiness
-(bounded by --ready-timeout, 45 s by default, below Caddy's 60 s hold).
+drains A, requests A's stop (docker stop -t 20, aligned with the compose
+stop_grace_period) and waits for B's local readiness while Docker tears A down.
+B answering locally with the new SHA proves it holds the writer lock (so A's
+backend process is gone): B then gets A's restart policy at once, overlapped
+with the end of A's teardown and with the route attach. The attach itself waits
+for the confirmed, orderly stop of A (the route helper requires A exited with no
+live endpoint). Public build-SHA readiness is bounded by --ready-timeout (45 s
+by default, counted from the stop request, below Caddy's 60 s hold).
 A keeps its own restart policy until it is removed: `docker stop` is never
 undone by the daemon, and A (or B) is restartable at every instant. After the
 commit the previous color's stopped container is removed (its image stays tagged
@@ -30,7 +34,8 @@ import os
 import re
 import signal
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 import sys
 import time
 from datetime import datetime, timezone
@@ -44,6 +49,10 @@ LOCK = ROOT / 'qaap-prewarm-lock.py'
 ID_RE = re.compile(r'[0-9a-f]{64}')
 SHA_RE = re.compile(r'(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{40})')
 STOP_GRACE_SECONDS = 20  # keep equal to stop_grace_period in docker-compose.yml
+# Upper bound for A's concurrent stop request: the Engine/CLI stop deadline (grace + 20 s), then the late
+# confirmation of a lost response (grace + 5 s, see confirm_late_stop), plus a margin. Past it the stop is
+# treated as uncertain: nothing is rolled back while it could still be landing.
+STOP_JOIN_SECONDS = (STOP_GRACE_SECONDS + 20) + (STOP_GRACE_SECONDS + 5) + 5
 DEFAULT_READY_TIMEOUT = 45  # Caddy holds requests for 60 s (lb_try_duration)
 MAX_READY_TIMEOUT = 55
 MAX_LOCK_HELPER_TIMEOUT = 120  # qaap-prewarm-lock.py CLI contract
@@ -231,6 +240,8 @@ class Switch:
             raise SwitchError('candidate B must still be running at commit')
         probe = None
         route_helpers: dict[str, subprocess.Popen[str]] = {}
+        stop_pool: ThreadPoolExecutor | None = None
+        stop_future: Future[None] | None = None
         try:
             self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             # Revalidate the route immediately before changing A.
@@ -274,32 +285,15 @@ class Switch:
             # safe outcome (recover reconciles it). B gets the policy once it holds the lock.
             j['phase'] = 'stopping-active'; self.write(path, j)
             start = self.clock()
-            steps: dict[str, int] = {}
-            marks = [start]
-
-            def mark(name: str) -> None:
-                # Per-step durations (ms) of the outage window, kept in the journal evidence and printed as METRIC.
-                now = self.clock()
-                steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
-            stop_active = getattr(self.docker, 'stop_active', None)
-            try:
-                if stop_active is None:
-                    self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
-                else:
-                    stop_active(c['active'])
-            except StopResultUncertain:
-                # The POST may still be draining A. Never undo that drain or remove B
-                # until Engine has had the complete stop grace plus a short margin.
-                if not self.confirm_late_stop(c['active']):
-                    raise StopResultUncertain('active stop result remains uncertain; journal retained for timer recovery')
-            mark('stop_active')
-            self.stopped_snapshot(c['active'])
-            mark('verify_stopped')
-            j['phase'] = 'active-stopped'; self.write(path, j)
-            mark('journal_stopped')
+            overlap: dict[str, int] = {}
+            # A's stop request runs on its own thread while this (journal-owning) thread waits for B's local
+            # readiness: B's lock acquisition and boot overlap Docker's teardown of A instead of following it.
+            stop_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='qaap-stop-active')
+            stop_future = stop_pool.submit(self.request_active_stop, c['active'], overlap)
             prepared_probe = probe
             probe = None
-            self.finish_switch(path, j, start, steps, marks, prepared_probe=prepared_probe, route_helpers=route_helpers)
+            self.finish_switch(path, j, start, prepared_probe=prepared_probe, route_helpers=route_helpers,
+                               active_stop=stop_future, overlap=overlap)
             route_helpers = {}
         except Exception as exc:
             if probe is not None:
@@ -309,8 +303,27 @@ class Switch:
             for process in route_helpers.values():
                 try: self.cancel_route_helper(process)
                 except Exception: pass
-            if isinstance(exc, StopResultUncertain):
-                raise SwitchError(f'{exc}; journal retained at {path}') from exc
+            uncertain: BaseException | None = exc if isinstance(exc, StopResultUncertain) else None
+            if stop_future is not None and uncertain is None:
+                # Never let rollback (stop B, restart A, undrain A) race a stop request that may still be
+                # landing on A: wait for it, bounded. A stop that cannot be settled is handled as uncertain.
+                try:
+                    self.join_active_stop(stop_future)
+                except StopResultUncertain as stop_error:
+                    uncertain = stop_error
+                except Exception:
+                    pass  # a definite stop failure: Engine knows A's state, rollback reconciles it
+            if uncertain is not None:
+                # Uncertain stop, possibly after B proved readiness. B cannot have been attached: the attach
+                # waits for A's confirmed, orderly stop and the route helper refuses a running A. If B holds the
+                # lock, A's backend is dead, but its container (and its live endpoint on the route) may not be,
+                # and a late SIGKILL may still land. Rolling back now would stop the only writer and restart A
+                # under that in-flight stop; finishing would need a stop of A whose outcome is unknown. So
+                # mutate nothing more: B keeps running (and keeps the restart policy it may already have, so a
+                # reboot still brings up a writer) and the journal stays at stopping-active for the recovery
+                # timer, whose recover() proves the route first and, through recover_lock_holder, promotes B
+                # only after proving A exited or is blocked behind B's lock — otherwise it rolls back.
+                raise SwitchError(f'{uncertain}; journal retained at {path}') from exc
             # Once the journal is durable, every incomplete commit attempts one rollback.
             try:
                 latest = self.read(path)
@@ -319,20 +332,71 @@ class Switch:
             except Exception as recovery_error:
                 raise SwitchError(f'commit failed ({exc}); automatic recovery failed ({recovery_error}); journal retained at {path}') from exc
             raise
+        finally:
+            if stop_pool is not None:
+                stop_pool.shutdown(wait=False)
+
+    def request_active_stop(self, cid: str, overlap: dict[str, int]) -> None:
+        """Stop A (runs on the stop thread; never touches the journal)."""
+        started = self.clock()
+        try:
+            stop_active = getattr(self.docker, 'stop_active', None)
+            try:
+                if stop_active is None:
+                    self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), cid)
+                else:
+                    stop_active(cid)
+            except StopResultUncertain:
+                # The POST may still be draining A. Never undo that drain or remove B
+                # until Engine has had the complete stop grace plus a short margin.
+                if not self.confirm_late_stop(cid):
+                    raise StopResultUncertain('active stop result remains uncertain; journal retained for timer recovery')
+        finally:
+            overlap['stop_active'] = max(0, (self.clock() - started) // 1_000_000)
+
+    @staticmethod
+    def join_active_stop(stop: Future[None]) -> None:
+        """Wait for A's stop request; its errors are re-raised here, on the journal-owning thread."""
+        try:
+            stop.result(timeout=STOP_JOIN_SECONDS)
+        except FutureTimeoutError as exc:
+            if stop.done():
+                raise
+            raise StopResultUncertain(f'active stop did not settle within {STOP_JOIN_SECONDS} seconds') from exc
 
     def finish_switch(self, path: Path, j: dict[str, Any], start: int | None,
-                      steps: dict[str, int] | None = None, marks: list[int] | None = None,
                       prepared_probe: Any = None,
-                      route_helpers: dict[str, subprocess.Popen[str]] | None = None) -> None:
-        """A is stopped: route B, restore the restart policy on B, verify publicly, clean up."""
+                      route_helpers: dict[str, subprocess.Popen[str]] | None = None,
+                      active_stop: Future[None] | None = None,
+                      overlap: dict[str, int] | None = None) -> None:
+        """Route B once it holds the lock, give it the restart policy, verify publicly, clean up.
+
+        active_stop is A's in-flight stop request (commit). Without it A is already confirmed stopped and
+        journaled active-stopped (recover_lock_holder).
+
+        switch_steps_ms is the critical path, in order, and sums to stop_to_ready_ms: b_lock_and_local_ready
+        (from the stop request), a_stop_join (A's teardown still pending once B was ready, normally ~0),
+        verify_stopped, route_attach, restart_policy_join (policy update still pending once attached, normally
+        ~0), public_verify. switch_overlap_ms keeps the full durations of the overlapped operations
+        (stop_active, restart_policy_update) and journal_stopped, written after public readiness.
+        """
         c = j['config']; ready_timeout = self.ready_timeout(c)
         args = self.route_args(c, ready_timeout)
-        steps = {} if steps is None else steps
-        marks = [start if start is not None else self.clock()] if marks is None else marks
+        steps: dict[str, int] = {}
+        overlap = {} if overlap is None else overlap
+        marks = [start if start is not None else self.clock()]
 
         def mark(name: str) -> None:
+            # Per-step durations (ms) of the outage window, kept in the journal evidence and printed as METRIC.
             now = self.clock()
             steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
+
+        def restart_policy() -> None:
+            started = self.clock()
+            try:
+                self.update_candidate_restart(j)
+            finally:
+                overlap['restart_policy_update'] = max(0, (self.clock() - started) // 1_000_000)
         # B's writer-lock acquisition and its first serving answer are both inside this local readiness wait.
         try:
             if prepared_probe is not None:
@@ -351,23 +415,50 @@ class Switch:
                 self.docker.cancel_local_probe(prepared_probe)
                 prepared_probe = None
         mark('b_lock_and_local_ready')
-        # Prove the exact image locally before Caddy can send it any writes.
-        self.run_route_helper(route_helpers, 'attach', ['attach', *args])
-        mark('route_attach')
-        # B holds the writer lock and answers locally: it is restartable from this moment on.
-        self.update_candidate_restart(j)
-        mark('restart_policy_update')
+        # B holds the writer lock and answers locally with the new SHA, so A's backend is gone and B is the
+        # single writer: it is restartable from this moment on. Its policy update (Engine round trips) runs
+        # beside the rest of A's teardown and the route attach; both must succeed before public verify.
+        restart_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='qaap-restart-policy')
+        restart_future = restart_pool.submit(restart_policy)
+        try:
+            try:
+                if active_stop is not None:
+                    # The route helper only attaches B once A is exited with no live endpoint, and an
+                    # unorderly exit of A must reject B before Caddy can send it any writes.
+                    self.join_active_stop(active_stop)
+                    mark('a_stop_join')
+                    self.stopped_snapshot(c['active'])
+                    mark('verify_stopped')
+                # B proved the exact image locally (above) before Caddy can send it any writes.
+                self.run_route_helper(route_helpers, 'attach', ['attach', *args])
+                mark('route_attach')
+            except BaseException:
+                # Never leave an Engine mutation running behind the caller's rollback.
+                restart_future.exception()
+                raise
+            restart_error = restart_future.exception()
+            if restart_error is not None:
+                raise restart_error
+            mark('restart_policy_join')
+        finally:
+            restart_pool.shutdown(wait=False)
         self.run_route_helper(route_helpers, 'verify', ['verify', *args, '--version-url', c['url'], '--sha', c['new_sha']])
         mark('public_verify')
-        ready = self.clock()
+        ready = marks[0]  # the steps above sum exactly to stop_to_ready_ms
+        if active_stop is not None:
+            # Evidence only: recover() treats stopping-active and active-stopped alike and proves the route first.
+            j['phase'] = 'active-stopped'; self.write(path, j)
+            overlap['journal_stopped'] = max(0, (self.clock() - ready) // 1_000_000)
         j['phase'] = 'committed'; j['drain_pending'] = False
         if start is not None:
             j['stop_to_ready_ms'] = max(0, (ready-start)//1_000_000)
             j['switch_steps_ms'] = steps
+            j['switch_overlap_ms'] = overlap
         self.write(path, j)
         if start is not None:
             print(f"OK: committed stop_to_ready_ms={j['stop_to_ready_ms']}")
             print('METRIC switch_steps_ms ' + ' '.join(f'{k}={v}' for k, v in steps.items()))
+            print('METRIC switch_overlap_ms ' + ' '.join(f'{k}={v}' for k, v in overlap.items()))
         self.remove_container(path, j, 'active', keep_image=True)
 
     def remove_container(self, path: Path, j: dict[str, Any], key: str, keep_image: bool = False) -> None:
@@ -936,7 +1027,8 @@ function probe() {
             process.exit(result.build === expected ? 0 : 3);
         }
         const elapsed = %d - (end - Date.now());
-        await new Promise((resolve) => setTimeout(resolve, Math.min(elapsed < 1000 ? 40 : 150, Math.max(0, end - Date.now()))));
+        // Released at the stop request: A's exit plus B's lock and boot take about a second, so poll fast for 3 s.
+        await new Promise((resolve) => setTimeout(resolve, Math.min(elapsed < 3000 ? 40 : 150, Math.max(0, end - Date.now()))));
     }
 })().then(() => process.exit(process.exitCode || 1), () => process.exit(1));
 """ % (timeout * 1000, json.dumps(sha), port, gate, timeout * 1000))

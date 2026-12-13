@@ -28,7 +28,10 @@ class FakeTime:
     def __init__(self): self.now = 1000.0
     def monotonic(self): return self.now
     def monotonic_ns(self): return int(self.now * 1e9)
-    def sleep(self, seconds): self.now += max(0.0, seconds)
+    def sleep(self, seconds):
+        import time as real_time
+        self.now += max(0.0, seconds)
+        real_time.sleep(0.0005)  # yield to the coordinator's stop/restart-policy threads
     def __getattr__(self, name):
         import time as real_time
         return getattr(real_time, name)
@@ -171,6 +174,8 @@ class SwitchTest(unittest.TestCase):
 
     def test_uncertain_stop_waits_for_exited_before_continuing(self):
         self.prepare()
+        # B's readiness budget and A's late stop confirmation run concurrently: share one virtual clock.
+        self.h.switch.clock = self.fake_time.monotonic_ns
         self.h.switch.public_ready = lambda url, sha, timeout=20: None
         def uncertain_stop(cid):
             self.h.docker.stop_pending_at = self.fake_time.now
@@ -373,7 +378,7 @@ class SwitchTest(unittest.TestCase):
         state.update(ExitCode=0)
         self.h.switch.stopped_snapshot(IDS['active'])
 
-    def test_bad_stopped_snapshot_rejects_before_candidate_probe_or_attach(self):
+    def test_bad_stopped_snapshot_rejects_before_attach(self):
         self.prepare()
         self.h.switch.public_ready = lambda url, sha, timeout=20: None
         original_run = self.h.docker.run
@@ -385,8 +390,9 @@ class SwitchTest(unittest.TestCase):
         self.h.docker.run = sigkill_active
         with self.assertRaisesRegex(switch_module.SwitchError, 'orderly A shutdown'):
             self.h.switch.commit(self.path)
-        self.assertFalse(any(call[0] == 'local-ready' and call[1] == IDS['candidate'] for call in self.h.docker.calls))
+        # B may have proven readiness while A was torn down, but it is never routed.
         self.assertFalse(any(step[1] == 'attach' for step in self.h.steps))
+        self.assertNotIn(IDS['candidate'], self.h.docker.rows)
         self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
         self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
 
@@ -791,7 +797,7 @@ class HandoffHardeningTest(unittest.TestCase):
                     switch_module.Docker.cancel_local_probe(process)
         self.assertEqual(seen, [])
 
-    def test_prepared_probe_only_runs_after_stopped_journal_and_metrics_are_separate(self):
+    def test_prepared_probe_is_released_at_the_stop_request_and_metrics_are_separate(self):
         self.prepare()
         self.h.switch.public_ready = lambda url, sha, timeout=20: None
         calls = []
@@ -799,15 +805,18 @@ class HandoffHardeningTest(unittest.TestCase):
         probe = Probe()
         self.h.docker.start_local_probe = lambda *args: (calls.append(('start', self.h.switch.read(self.path)['phase'])), probe)[1]
         def finish(handle, timeout):
-            calls.append(('finish', self.h.switch.read(self.path)['phase'], self.h.docker.inspect(IDS['active'])['State']['Running']))
+            calls.append(('finish', self.h.switch.read(self.path)['phase']))
         self.h.docker.finish_local_probe = finish
         self.h.docker.cancel_local_probe = lambda handle: calls.append(('cancel',))
         self.h.switch.commit(self.path)
-        self.assertEqual(calls[:2], [('start', 'handoff-proven'), ('finish', 'active-stopped', False)])
+        # Released as soon as A's stop is requested: B's lock wait and boot overlap A's teardown.
+        self.assertEqual(calls[:2], [('start', 'handoff-proven'), ('finish', 'stopping-active')])
         journal = self.h.switch.read(self.path)
-        self.assertIn('verify_stopped', journal['switch_steps_ms'])
-        self.assertIn('b_lock_and_local_ready', journal['switch_steps_ms'])
-        self.assertNotIn('verify_stopped_and_b_ready', journal['switch_steps_ms'])
+        steps = journal['switch_steps_ms']
+        self.assertEqual(set(steps), {'b_lock_and_local_ready', 'a_stop_join', 'verify_stopped', 'route_attach',
+                                      'restart_policy_join', 'public_verify'})
+        self.assertEqual(sum(steps.values()), journal['stop_to_ready_ms'])
+        self.assertEqual(set(journal['switch_overlap_ms']), {'stop_active', 'restart_policy_update', 'journal_stopped'})
 
     def test_dead_prepared_probe_falls_back_with_remaining_budget(self):
         self.prepare()
@@ -1118,6 +1127,233 @@ class HandoffHardeningTest(unittest.TestCase):
         self.h.switch.local_ready = lambda *a, **k: None
         rc = switch_module.main(['recover', '--journal', str(self.path), '--lock-file', str(lock), '--archive', str(archive)], self.h.switch)
         self.assertEqual(rc, 0); self.assertFalse(self.path.exists()); self.assertTrue(archive.exists())
+
+
+
+class ConcurrentStopTest(unittest.TestCase):
+    """A's stop runs beside B's readiness wait; B's restart policy update runs beside the route attach."""
+
+    def setUp(self):
+        self.fake_time = FakeTime(); real_time = switch_module.time
+        switch_module.time = self.fake_time; self.addCleanup(setattr, switch_module, 'time', real_time)
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.path = pathlib.Path(self.tmp.name) / 'journal.json'; self.h = Harness()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.d = self.h.docker
+        self.h.switch.prepare(self.h.config(self.path))
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)  # never leave a stop thread blocked behind a failed test
+
+    def blocking_stop(self, before=None, outcome=None):
+        """A's backend dies at once (B may take the lock) but the stop call returns only on self.release."""
+        def stop_active(cid):
+            self.h.events.append(('stop-requested',))
+            if before is not None: before()
+            if not self.release.wait(10): raise AssertionError('stop never released')
+            if outcome is not None: return outcome(cid)
+            self.d.set_running(cid, False)
+            self.h.events.append(('stop-returned',))
+        self.d.stop_active = stop_active
+
+    def index(self, predicate):
+        return next(i for i, event in enumerate(self.h.events) if predicate(event))
+
+    def is_attach(self, event):
+        return event[0] == 'helper' and event[1] == 'qaap-prewarm-route.py' and event[2][0] == 'attach'
+
+    def is_b_policy(self, event):
+        return event[0] == 'docker' and event[1][:2] == ('update', '--restart=always') and event[1][-1] == IDS['candidate']
+
+    def is_b_ready(self, event):
+        return event == ('local-ready', IDS['candidate'], NEW)
+
+    def count_rollbacks(self):
+        calls = []
+        original = self.h.switch.rollback
+        def rollback(path):
+            calls.append(path); return original(path)
+        self.h.switch.rollback = rollback
+        return calls
+
+    # (a)
+    def test_b_readiness_and_restart_policy_overlap_a_stop_and_attach_follows_it_at_once(self):
+        original_run = self.d.run
+        def run(*args):
+            result = original_run(*args)
+            if args[:2] == ('update', '--restart=always'): self.release.set()  # only now may A's stop return
+            return result
+        self.d.run = run
+        self.blocking_stop(before=lambda: self.d.force_ready.add(IDS['candidate']))
+        self.h.switch.commit(self.path)
+        stop_returned = self.index(lambda e: e == ('stop-returned',))
+        self.assertLess(self.index(self.is_b_ready), stop_returned)
+        self.assertLess(self.index(self.is_b_policy), stop_returned)
+        # The attach needs A exited (route helper contract) and follows the stop with no journal write between.
+        attach = self.index(self.is_attach)
+        self.assertLess(stop_returned, attach)
+        journal = self.h.switch.read(self.path)
+        self.assertEqual(journal['phase'], 'committed')
+        self.assertEqual(sum(journal['switch_steps_ms'].values()), journal['stop_to_ready_ms'])
+
+    # (b)
+    def test_attach_never_happens_when_b_is_not_ready(self):
+        self.d.unready.add(IDS['candidate'])
+        self.blocking_stop()
+        self.release.set()
+        rollbacks = self.count_rollbacks()
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertFalse(any(self.is_attach(e) for e in self.h.events))
+        self.assertFalse(any(self.is_b_policy(e) for e in self.h.events))
+        self.assertEqual(len(rollbacks), 1)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+
+    # (c)
+    def test_restart_policy_update_and_route_attach_overlap(self):
+        barrier = threading.Barrier(2, timeout=5)  # a serial implementation breaks it
+        original_run = self.d.run
+        def run(*args):
+            if args[:2] == ('update', '--restart=always'): barrier.wait()
+            return original_run(*args)
+        self.d.run = run
+        helper = self.h.switch.helper
+        def overlapping_helper(script, *args):
+            if script == switch_module.ROUTE and args[0] == 'attach': barrier.wait()
+            return helper(script, *args)
+        self.h.switch.helper = overlapping_helper
+        self.blocking_stop(); self.release.set()
+        self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.assertLess(self.index(self.is_b_policy), self.index(lambda e: e[0] == 'helper' and e[2][0] == 'verify'))
+
+    # (d)
+    def test_attach_failure_waits_for_the_restart_policy_update_then_rolls_back_once(self):
+        update_release = threading.Event(); self.addCleanup(update_release.set)
+        original_run = self.d.run
+        def run(*args):
+            if args[:2] == ('update', '--restart=always'):
+                if not update_release.wait(10): raise AssertionError('update never released')
+                result = original_run(*args)
+                self.h.events.append(('policy-finished',))
+                return result
+            return original_run(*args)
+        self.d.run = run
+        helper = self.h.switch.helper
+        def failing_attach(script, *args):
+            if script == switch_module.ROUTE and args[0] == 'attach':
+                threading.Timer(0.2, update_release.set).start()
+                raise switch_module.SwitchError('mock attach failure')
+            return helper(script, *args)
+        self.h.switch.helper = failing_attach
+        rollbacks = self.count_rollbacks()
+        self.blocking_stop(); self.release.set()
+        with self.assertRaisesRegex(switch_module.SwitchError, 'mock attach failure'): self.h.switch.commit(self.path)
+        self.assertEqual(len(rollbacks), 1)
+        first_rollback_mutation = self.index(lambda e: e == ('docker', ('update', '--restart=no', IDS['candidate'])))
+        self.assertLess(self.index(lambda e: e == ('policy-finished',)), first_rollback_mutation)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+        self.assertNotIn(IDS['candidate'], self.d.rows)
+
+    def test_restart_policy_failure_waits_for_the_attach_then_rolls_back_once(self):
+        original_run = self.d.run
+        def run(*args):
+            if args[:2] == ('update', '--restart=always') and args[-1] == IDS['candidate']:
+                raise switch_module.SwitchError('mock policy failure')
+            return original_run(*args)
+        self.d.run = run
+        helper = self.h.switch.helper
+        def slow_attach(script, *args):
+            if script == switch_module.ROUTE and args[0] == 'attach':
+                time.sleep(0.2)  # real time: the policy update has already failed by now
+                result = helper(script, *args)
+                self.h.events.append(('attach-finished',))
+                return result
+            return helper(script, *args)
+        self.h.switch.helper = slow_attach
+        rollbacks = self.count_rollbacks()
+        self.blocking_stop(); self.release.set()
+        with self.assertRaisesRegex(switch_module.SwitchError, 'mock policy failure'): self.h.switch.commit(self.path)
+        self.assertEqual(len(rollbacks), 1)
+        first_rollback_mutation = self.index(lambda e: e == ('docker', ('update', '--restart=no', IDS['candidate'])))
+        self.assertLess(self.index(lambda e: e == ('attach-finished',)), first_rollback_mutation)
+        self.assertFalse(any(e[0] == 'helper' and e[2][0] == 'verify' for e in self.h.events))
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+
+    # (e)
+    def test_uncertain_stop_after_b_ready_retains_journal_and_recovery_promotes_b(self):
+        b_ready = threading.Event()
+        original_local_ready = self.d.local_ready
+        def local_ready(cid, port, sha, timeout):
+            original_local_ready(cid, port, sha, timeout)
+            if cid == IDS['candidate']: b_ready.set()
+        self.d.local_ready = local_ready
+        def lost_response(cid):
+            raise switch_module.StopResultUncertain('response lost')
+        self.blocking_stop(before=lambda: (self.d.force_ready.add(IDS['candidate']),
+                                           threading.Thread(target=lambda: (b_ready.wait(5), self.release.set())).start()),
+                           outcome=lost_response)
+        self.h.switch.confirm_late_stop = lambda cid: False  # A's container still reports running
+        rollbacks = self.count_rollbacks()
+        with self.assertRaisesRegex(switch_module.SwitchError, 'journal retained'): self.h.switch.commit(self.path)
+        self.assertTrue(b_ready.is_set())
+        self.assertEqual(rollbacks, [])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'stopping-active')
+        self.assertFalse(any(self.is_attach(e) for e in self.h.events))
+        self.assertFalse(any(e[0] == 'docker' and e[1][0] == 'stop' for e in self.h.events))
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+        self.assertTrue(self.d.rows[IDS['candidate']]['State']['Running'])
+        self.assertEqual(self.d.rows[IDS['candidate']]['HostConfig']['RestartPolicy']['Name'], 'always')
+        # The late stop lands; the recovery timer finishes the promotion from the retained journal.
+        self.d.force_ready.discard(IDS['candidate']); self.d.set_running(IDS['active'], False)
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.assertTrue(self.d.rows[IDS['candidate']]['attached'])
+
+    # (f)
+    def test_rollback_never_starts_while_the_stop_is_in_flight(self):
+        self.d.unready.add(IDS['candidate'])
+        self.blocking_stop(before=lambda: threading.Timer(0.3, self.release.set).start())
+        rollbacks = self.count_rollbacks()
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertEqual(len(rollbacks), 1)
+        stop_requested = self.index(lambda e: e == ('stop-requested',))
+        stop_returned = self.index(lambda e: e == ('stop-returned',))
+        rollback_mutations = [i for i, e in enumerate(self.h.events) if i > stop_requested
+                              and ((e[0] == 'docker' and e[1][0] in ('update', 'stop', 'start'))
+                                   or (e[0] == 'helper' and e[2][0] == 'rollback'))]
+        self.assertTrue(rollback_mutations)
+        self.assertLess(stop_returned, min(rollback_mutations))
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_stop_that_never_settles_is_uncertain_and_nothing_is_rolled_back(self):
+        self.d.unready.add(IDS['candidate'])
+        self.blocking_stop()
+        rollbacks = self.count_rollbacks()
+        with patch.object(switch_module, 'STOP_JOIN_SECONDS', 0.2):
+            with self.assertRaisesRegex(switch_module.SwitchError, 'did not settle.*journal retained'):
+                self.h.switch.commit(self.path)
+        self.assertEqual(rollbacks, [])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'stopping-active')
+        self.assertTrue(self.d.rows[IDS['candidate']]['State']['Running'])
+
+    def test_crash_after_attach_with_stopping_active_journal_recovers_to_committed(self):
+        helper = self.h.switch.helper
+        def die_in_verify(script, *args):
+            if script == switch_module.ROUTE and args[0] == 'verify': raise Killed()
+            return helper(script, *args)
+        self.h.switch.helper = die_in_verify
+        self.blocking_stop(); self.release.set()
+        with self.assertRaises(Killed): self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'stopping-active')
+        self.assertTrue(self.d.rows[IDS['candidate']]['attached'])
+        fresh = switch_module.Switch(self.d, helper, self.h.clock)
+        fresh.public_ready = lambda url, sha, timeout=20: None
+        fresh.recover(self.path)
+        self.assertEqual(fresh.read(self.path)['phase'], 'committed')
+        self.assertNotIn(IDS['active'], self.d.rows)
+        self.assertEqual(self.d.rows[IDS['candidate']]['HostConfig']['RestartPolicy']['Name'], 'always')
 
 
 WORKER = r"""
