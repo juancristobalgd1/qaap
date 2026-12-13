@@ -1,21 +1,36 @@
 #!/usr/bin/env bash
-# Mirror production's feature flags into the generated staging env (run on the VPS by
-# .github/workflows/qaap-staging-deploy.yml, after staging.env is rewritten and staging.extra.env is appended).
+# Mirror production's EFFECTIVE feature flags into the generated staging env (run on the VPS by
+# .github/workflows/qaap-staging-deploy.yml, as root with host docker access, after staging.env is
+# rewritten and staging.extra.env is appended).
 #
 # Rule: staging mirrors prod feature flags (allowlist), never secrets/self-repair.
+#
+# Source of the values, in order:
+#   1. The environment of the running production theia container (`docker inspect`). Production's
+#      compose file fills many flags from `${VAR:-default}` interpolation defaults that are not in
+#      /opt/qaap/.env, so only the container shows the values production actually runs with.
+#      The container is found with `docker compose ps` in the production project, then by the
+#      com.docker.compose.project=qaap / service=theia labels.
+#   2. Fallback: /opt/qaap/.env (warning printed). Used when docker inspect fails.
+#   3. An explicit dump file passed as the second argument (used by the test).
 #
 # - Only names matching the allowlist are copied. The denylist is checked first and always wins.
 # - A name staging already sets in staging.env (including operator overrides from staging.extra.env,
 #   appended before this runs) is left alone, so staging-specific overrides win.
-# - /opt/qaap/.env is parsed as data, never sourced. KEY=VALUE lines only; CR and matching quotes are
-#   stripped; the last occurrence of a key wins.
+# - Dumps and env files are parsed as data, never sourced. KEY=VALUE lines only; CR and matching
+#   quotes are stripped; the last occurrence of a key wins.
 # - Only NAMES are logged, never values.
 #
-# Usage: qaap-staging-mirror-prod-flags.sh [prod-env] [staging-env]
+# Usage: qaap-staging-mirror-prod-flags.sh <staging-env> [prod-env-dump]
+# Test seams (environment): QAAP_DOCKER_BIN (default docker), QAAP_PROD_COMPOSE_FILE
+# (default /opt/qaap/docker-compose.yml), QAAP_PROD_FALLBACK_ENV (default /opt/qaap/.env).
 set -euo pipefail
 
-PROD_ENV="${1:-/opt/qaap/.env}"
-STAGING_ENV="${2:-/opt/qaap-staging/staging.env}"
+STAGING_ENV="${1:?usage: qaap-staging-mirror-prod-flags.sh <staging-env> [prod-env-dump]}"
+DUMP_ARG="${2:-}"
+DOCKER_BIN="${QAAP_DOCKER_BIN:-docker}"
+COMPOSE_FILE="${QAAP_PROD_COMPOSE_FILE:-/opt/qaap/docker-compose.yml}"
+FALLBACK_ENV="${QAAP_PROD_FALLBACK_ENV:-/opt/qaap/.env}"
 
 # Allowlist: exact names and glob patterns. Every candidate is still checked against is_denied first.
 is_allowed() {
@@ -45,13 +60,45 @@ is_denied() {
     return 1
 }
 
-if [ ! -f "$PROD_ENV" ]; then
-    echo "warning: $PROD_ENV not found; staging feature flags were not mirrored from production" >&2
-    exit 0
-fi
 if [ ! -f "$STAGING_ENV" ]; then
     echo "error: $STAGING_ENV not found; write the staging env before mirroring flags" >&2
     exit 1
+fi
+
+WORK_DIR="$(mktemp -d -t qaap-staging-mirror.XXXXXXXX)"
+cleanup() { case "$WORK_DIR" in */qaap-staging-mirror.*) rm -rf -- "$WORK_DIR" ;; esac; }
+trap cleanup EXIT
+DUMP="$WORK_DIR/prod-env"
+
+# Container of the running production theia service, or nothing.
+find_prod_theia() {
+    local id=""
+    id="$("$DOCKER_BIN" compose -f "$COMPOSE_FILE" ps -q --status running theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    if [ -z "$id" ]; then
+        id="$("$DOCKER_BIN" ps -q --no-trunc \
+            --filter label=com.docker.compose.project=qaap \
+            --filter label=com.docker.compose.service=theia \
+            --filter status=running 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    fi
+    printf '%s' "$id"
+}
+
+source_label=""
+if [ -n "$DUMP_ARG" ]; then
+    cp "$DUMP_ARG" "$DUMP"
+    source_label="dump $DUMP_ARG"
+else
+    container_id="$(find_prod_theia)"
+    if [ -n "$container_id" ] && "$DOCKER_BIN" inspect "$container_id" --format '{{range .Config.Env}}{{println .}}{{end}}' > "$DUMP" 2>/dev/null && [ -s "$DUMP" ]; then
+        source_label="effective environment of production theia container"
+    elif [ -f "$FALLBACK_ENV" ]; then
+        echo "warning: docker inspect of the production theia container failed; mirroring from $FALLBACK_ENV (interpolation defaults in the compose file are not included)" >&2
+        cp "$FALLBACK_ENV" "$DUMP"
+        source_label="$FALLBACK_ENV (fallback)"
+    else
+        echo "warning: no production theia container and no $FALLBACK_ENV; staging feature flags were not mirrored from production" >&2
+        exit 0
+    fi
 fi
 
 # Emits name<TAB>value per key, first-seen order, last occurrence wins. Read as data, never sourced.
@@ -79,7 +126,7 @@ parsed="$(awk '
             printf "%s\t%s\n", order[i], values[order[i]]
         }
     }
-' "$PROD_ENV")"
+' "$DUMP")"
 
 mirrored=""
 mirrored_count=0
@@ -106,4 +153,4 @@ while IFS=$'\t' read -r name value; do
     mirrored_count=$((mirrored_count + 1))
 done <<< "$parsed"
 
-echo "mirrored $mirrored_count production feature flag(s) into staging env: ${mirrored:-none}"
+echo "mirrored $mirrored_count production feature flag(s) from $source_label into staging env: ${mirrored:-none}"
