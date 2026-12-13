@@ -17,12 +17,21 @@ set -eu
 case "$*" in
   'compose config --format json') printf '{"name":"qaaptest"}\n' ;;
   'inspect '*)
+    [[ "${MOCK_INSPECT_FAIL:-}" != 1 ]] || { echo 'inspect failed' >&2; exit 32; }
     id="${*: -1}"
-    env="\"QAAP_BUILD_SHA=${MOCK_SHA:-aaaaaaaaaaaa}\",\"SECRET_MARKER=supersecret\""
+    if [[ "$id" == "$(printf '%064d' 4)" ]]; then
+      env="\"QAAP_BUILD_SHA=${MOCK_CANDIDATE_SHA:-bbbbbbbbbbbb}\",\"SECRET_MARKER=supersecret\""
+      status=created image="sha256:$(printf '%064d' 0)" running=false service="${MOCK_IDLE_SERVICE:-theia-green}"
+    else
+      env="\"QAAP_BUILD_SHA=${MOCK_SHA:-aaaaaaaaaaaa}\",\"SECRET_MARKER=supersecret\""
+      status=running image="sha256:$(printf '%064d' 0)" running=true service="${MOCK_SERVICE:-theia}"
+    fi
     [[ -z "${MOCK_LOCK:-}" ]] || env="$env,\"QAAP_WRITER_LOCK_FILE=$MOCK_LOCK\""
-    printf '[{"Id":"%s","State":{"Running":true},"Config":{"Labels":{"com.docker.compose.project":"qaaptest","com.docker.compose.service":"%s"},"Env":[%s]}}]\n' \
-      "$id" "${MOCK_SERVICE:-theia}" "$env"
+    [[ "${MOCK_DUPLICATE_SHA:-}" != 1 ]] || env="$env,\"QAAP_BUILD_SHA=bbbbbbbbbbbb\""
+    printf '[{"Id":"%s","Image":"%s","State":{"Running":%s,"Status":"%s"},"Config":{"Labels":{"com.docker.compose.project":"qaaptest","com.docker.compose.service":"%s"},"Env":[%s]}}]\n' \
+      "$id" "$image" "$running" "$status" "$service" "$env"
     ;;
+  'rm '*) [[ "${*: -1}" == "$(printf '%064d' 4)" ]] || { echo 'unexpected container removal' >&2; exit 91; }; [[ -z "${MOCK_LOG:-}" ]] || echo "docker rm ${*: -1}" >> "$MOCK_LOG" ;;
   'image inspect --format {{.Id}} '* ) [[ "${MOCK_IMAGE_FAIL:-}" != 1 ]] || exit 31; printf 'sha256:%064d\n' 0 ;;
   'compose --profile green ps -q caddy') printf '%064d\n' 2 ;;
   'network inspect '* ) printf '[{"Id":"%064d","Name":"qaaptest_default","Labels":{"com.docker.compose.project":"qaaptest"}}]\n' 3 ;;
@@ -106,6 +115,26 @@ export MOCK_LOCK=/home/theia/.qaap/deploy/writer.lock MOCK_SERVICE=theia MOCK_SH
 qaap_prewarm_plan "$(printf '%064d' 1)" bbbbbbbbbbbb
 qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test
 [[ "$QAAP_PREWARM_NEW_ID" == "$(printf '%064d' 4)" && -f "$QAAP_PREWARM_EVIDENCE" && ! -e "$QAAP_PREWARM_JOURNAL" ]]
+
+# The real inspect validation rejects a wrong build before the switch can prepare/drain A.
+qaap_prewarm_plan "$(printf '%064d' 1)" bbbbbbbbbbbb
+export MOCK_CANDIDATE_SHA=cccccccccccc MOCK_LOG="$TMP/wrong-sha.log"; : > "$MOCK_LOG"
+if qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test; then echo 'wrong candidate SHA was accepted' >&2; exit 1; fi
+if grep -q '^switch prepare ' "$MOCK_LOG"; then echo 'prepare ran for wrong candidate SHA' >&2; exit 1; fi
+grep -q '^docker rm ' "$MOCK_LOG"
+unset MOCK_CANDIDATE_SHA
+
+# Inspection must be successful and structurally unambiguous even with Python optimizations.
+for failure in inspect duplicate; do
+  : > "$MOCK_LOG"
+  if [[ "$failure" == inspect ]]; then export MOCK_INSPECT_FAIL=1 PYTHONOPTIMIZE=1; else export MOCK_DUPLICATE_SHA=1 PYTHONOPTIMIZE=1; fi
+  if qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test; then echo "$failure candidate inspect was accepted" >&2; exit 1; fi
+  if grep -q '^switch prepare ' "$MOCK_LOG"; then echo "prepare ran after $failure candidate inspect" >&2; exit 1; fi
+  if grep -q '^docker rm ' "$MOCK_LOG"; then echo "candidate was removed after uncertain $failure inspect" >&2; exit 1; fi
+  unset MOCK_INSPECT_FAIL MOCK_DUPLICATE_SHA PYTHONOPTIMIZE
+done
+unset MOCK_LOG
+
 export MOCK_SWITCH_FAIL=prepare MOCK_RECOVER_FAIL=1
 if qaap_prewarm_run "$(printf '%064d' 1)" registry/qaap:verified bbbbbbbbbbbb qaap.example.test; then echo 'prepare failure was ignored' >&2; exit 1; fi
 [[ -f "$QAAP_PREWARM_JOURNAL" ]]

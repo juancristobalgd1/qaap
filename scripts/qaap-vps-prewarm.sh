@@ -146,6 +146,61 @@ qaap_prewarm_run() {
     network="${QAAP_PREWARM_PROJECT}_default"
     candidate_id="$(python3 "$REPO_DIR/scripts/qaap-prewarm-candidate.py" --active-id "$active_id" --project "$QAAP_PREWARM_PROJECT" --idle-service "$QAAP_PREWARM_IDLE_SERVICE" --image-id "$image_id")" || { qaap_prewarm_error 'candidate creation failed'; return 1; }
     [[ "$candidate_id" =~ ^[0-9a-f]{64}$ ]] || { qaap_prewarm_error 'candidate ID is invalid'; return 1; }
+    # Verify the exact stopped candidate before prepare is allowed to drain A. Keep
+    # inspect JSON in a private file: Config.Env can contain secrets and must never print.
+    local inspect_status inspect_json
+    inspect_json="$(mktemp "${TMPDIR:-/tmp}/qaap-prewarm-inspect.XXXXXX")" || { qaap_prewarm_error 'could not create private inspect file'; return 1; }
+    chmod 600 "$inspect_json"
+    if ! docker inspect "$candidate_id" > "$inspect_json"; then
+        rm -f "$inspect_json"
+        qaap_prewarm_error 'candidate inspect failed before prepare'
+        return 1
+    fi
+    if python3 - "$candidate_id" "$active_id" "$QAAP_PREWARM_PROJECT" "$QAAP_PREWARM_IDLE_SERVICE" "$image_id" "$new_sha" "$inspect_json" <<'PY'
+import json
+import sys
+
+try:
+    ident, active, project, service, image, sha, inspect_path = sys.argv[1:]
+    with open(inspect_path, encoding='utf-8') as inspect_file:
+        rows = json.load(inspect_file)
+    if not isinstance(rows, list) or len(rows) != 1:
+        sys.exit(1)
+    candidate = rows[0]
+    state = candidate.get('State') or {}
+    config = candidate.get('Config') or {}
+    labels = config.get('Labels') or {}
+    env = config.get('Env')
+    values = ([value.partition('=')[2] for value in env
+               if isinstance(value, str) and value.partition('=')[0] == 'QAAP_BUILD_SHA']
+              if isinstance(env, list) else [])
+    valid_identity = (ident != active and candidate.get('Id') == ident
+                      and candidate.get('Image') == image
+                      and labels.get('com.docker.compose.project') == project
+                      and labels.get('com.docker.compose.service') == service
+                      and state.get('Status') == 'created'
+                      and state.get('Running') is False
+                      and isinstance(env, list) and all(isinstance(value, str) for value in env)
+                      and len(values) == 1)
+    if not valid_identity:
+        sys.exit(1)
+    if values[0] != sha:
+        sys.exit(3)
+except Exception:
+    sys.exit(1)
+PY
+    then
+        :
+    else
+        inspect_status=$?
+        rm -f "$inspect_json"
+        # A wrong SHA is safe to clean only after the pipeline proved candidate
+        # identity, image and created state. Remove by its full ID alone.
+        if [[ "$inspect_status" == 3 ]]; then docker rm "$candidate_id" >/dev/null 2>&1 || true; fi
+        qaap_prewarm_error 'candidate build SHA or identity validation failed before prepare'
+        return 1
+    fi
+    rm -f "$inspect_json"
     url="https://${public_host}/qaap/api/health?probe=ready"
     local -a common=(--active "$active_id" --candidate "$candidate_id" --caddy "$caddy_id" --network "$network" --network-id "$network_id" --project "$QAAP_PREWARM_PROJECT" --old-sha "$QAAP_PREWARM_OLD_SHA" --new-sha "$new_sha" --url "$url" --timeout "$QAAP_PREWARM_TIMEOUT_SECONDS" --journal "$QAAP_PREWARM_JOURNAL")
     local switch="$REPO_DIR/scripts/qaap-prewarm-switch.py" candidate="$REPO_DIR/scripts/qaap-prewarm-candidate.py"

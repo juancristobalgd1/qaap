@@ -512,6 +512,42 @@ class HandoffHardeningTest(unittest.TestCase):
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(len(seen), 2)
 
+    def test_real_node_local_probe_accepts_complete_valid_response(self):
+        payload = json.dumps({'ok': True, 'state': 'serving', 'build': NEW}).encode()
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                inner.send_response(200)
+                inner.send_header('Content-Length', str(len(payload)))
+                inner.end_headers()
+                inner.wfile.write(payload)
+            def log_message(inner, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        self.addCleanup(server.shutdown); self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        code = switch_module.Docker.local_probe_script(server.server_port, NEW, 2)
+        result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_real_node_local_probe_rejects_truncated_response(self):
+        payload = b'{"ok":true,"state":"serving","build":"' + NEW.encode() + b'"}'
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                inner.send_response(200)
+                inner.send_header('Content-Length', str(len(payload) + 32))
+                inner.end_headers()
+                inner.wfile.write(payload)
+                inner.wfile.flush()
+                inner.connection.shutdown(1)
+            def log_message(inner, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        self.addCleanup(server.shutdown); self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        code = switch_module.Docker.local_probe_script(server.server_port, NEW, 1)
+        result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 1, result.stderr)
+
     def test_ready_timeout_must_stay_below_caddy_hold(self):
         for bad in (0, 60, 181):
             with self.assertRaises(switch_module.SwitchError):

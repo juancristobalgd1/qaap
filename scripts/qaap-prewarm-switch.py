@@ -599,8 +599,66 @@ class Switch:
 class Docker:
     @staticmethod
     def local_probe_script(port: int, sha: str, timeout: int) -> str:
-        return ("const end=Date.now()+%d; (async()=>{while(Date.now()<end){try{const r=await fetch('http://127.0.0.1:%d/qaap/api/health?probe=ready',{signal:AbortSignal.timeout(1500)});if(r.status===200&&!r.redirected){const d=await r.json();if(d.ok===true&&d.state==='serving'){if(d.build===%s)process.exit(0);process.exit(3)}}}catch{} await new Promise(r=>setTimeout(r,200))}process.exit(1)})()"
-                % (timeout * 1000, port, json.dumps(sha)))
+        return """const http = require('node:http');
+const end = Date.now() + %d;
+const expected = %s;
+const url = { host: '127.0.0.1', port: %d, path: '/qaap/api/health?probe=ready', method: 'GET', headers: { accept: 'application/json' } };
+process.exitCode = 1;
+
+function probe() {
+    return new Promise((resolve) => {
+        let settled = false;
+        let size = 0;
+        let data = '';
+        const finish = (value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+        };
+        let timer;
+        const req = http.request(url, (res) => {
+            if (res.statusCode !== 200 || res.headers.location) {
+                res.resume();
+                finish(null);
+                return;
+            }
+            res.on('data', (chunk) => {
+                size += chunk.length;
+                if (size > 4096) {
+                    req.destroy();
+                    finish(null);
+                    return;
+                }
+                data += chunk.toString('utf8');
+            });
+            res.on('aborted', () => finish(null));
+            res.on('error', () => finish(null));
+            res.on('close', () => { if (!res.complete) finish(null); });
+            res.on('end', () => {
+                if (!res.complete) return finish(null);
+                try { finish(JSON.parse(data)); } catch { finish(null); }
+            });
+        });
+        const remaining = Math.max(1, end - Date.now());
+        timer = setTimeout(() => req.destroy(), Math.min(1500, remaining));
+        req.on('error', () => finish(null));
+        req.end();
+    });
+}
+
+(async () => {
+    while (Date.now() < end) {
+        const result = await probe();
+        if (result && result.ok === true && result.state === 'serving') {
+            process.exitCode = result.build === expected ? 0 : 3;
+            return;
+        }
+        const elapsed = %d - (end - Date.now());
+        await new Promise((resolve) => setTimeout(resolve, Math.min(elapsed < 1000 ? 40 : 150, Math.max(0, end - Date.now()))));
+    }
+})().catch(() => { process.exitCode = 1; });
+""" % (timeout * 1000, json.dumps(sha), port, timeout * 1000)
 
     def run(self, *args: str) -> str:
         try:
