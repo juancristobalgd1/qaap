@@ -93,6 +93,10 @@ jobs:
         run: bash scripts/qaap-ci-apt-install.test.sh
       # Fails if the VPS deploy goes back to streaming the whole image into the rootless tenant
       # daemon with `docker save | docker load` instead of pulling the pinned digest.
+      # Fails if staging stops mirroring production's feature flags (allowlist), or copies a secret,
+      # self-repair, Docker or billing setting, or lets a mirrored value override a staging one.
+      - name: Staging feature flag mirror regression
+        run: bash scripts/qaap-staging-mirror-prod-flags.test.sh
       - name: Tenant image seed regression
         run: bash scripts/qaap-vps-tenant-image.test.sh
       # Fails if the optional read-only GHCR login leaks the token into argv or logs, or stops logging out.

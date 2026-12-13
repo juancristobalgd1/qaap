@@ -214,6 +214,16 @@ jobs:
             if [ -s "$STAGE/staging.extra.env" ]; then
               grep -E '^[A-Z][A-Z0-9_]*=' "$STAGE/staging.extra.env" | grep -vE '^(QAAP_GITHUB_CLIENT_ID|QAAP_GITHUB_CLIENT_SECRET|QAAP_SECRETS_KEYS|QAAP_TENANT_CONTAINER_[UG]ID)=' >> "$STAGE/staging.env" || true
             fi
+            # Staging mirrors production's EFFECTIVE feature flags (allowlist, never secrets or self-repair): the
+            # environment of the running production theia container (compose interpolation defaults included),
+            # falling back to /opt/qaap/.env with a warning. Runs as root with host docker access (the deploy user,
+            # see doc/qaap-ci-invariants.md), after the operator overrides above so they win, on every deploy.
+            # Only a missing script is tolerated (checkout older than this change): a script that runs and fails still fails the deploy.
+            if [ -f scripts/qaap-staging-mirror-prod-flags.sh ]; then
+              bash scripts/qaap-staging-mirror-prod-flags.sh "$STAGE/staging.env"
+            else
+              echo "::warning::staging feature-flag mirror skipped: script not in checkout yet"
+            fi
             # Staging tenants live on the rootless daemon; drop them so they are recreated with that uid.
             docker -H unix:///run/user/1000/docker.sock ps -aq --filter label=com.qaap.namespace=stg | xargs -r docker -H unix:///run/user/1000/docker.sock rm -f
             if [ "$COPY_DATA" = "true" ]; then
