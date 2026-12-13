@@ -9,6 +9,7 @@ import * as path from 'path';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { CliContribution, CliManager } from '@theia/core/lib/node/cli';
 import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
+import { QaapWriterLockTiming } from './qaap-writer-lock-timing';
 
 /** Exit code (EX_TEMPFAIL) used when the writer lock cannot be taken. The updater treats it as "roll back". */
 export const QAAP_WRITER_LOCK_EXIT_CODE = 75;
@@ -74,6 +75,7 @@ export class QaapWriterLockCliManager extends CliManager {
         if (outcome.code !== 0) {
             this.fail(`could not acquire ${file} within ${timeoutSec}s (flock exit ${outcome.code})`);
         }
+        QaapWriterLockTiming.markAcquired();
         this.log(`acquired after ${Date.now() - started} ms`);
     }
 

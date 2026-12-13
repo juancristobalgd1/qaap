@@ -175,6 +175,8 @@ export interface QaapAgentTaskRunnerContext {
     cachedCodexHelp(): string | undefined;
     /** Probes the codex help text without blocking; resolves `''` when the probe fails. */
     probeCodexHelp(): Promise<string>;
+    /** Runs a boot-time CLI probe once the backend serves; absent in plain test contexts, where the probe runs at once. */
+    runAfterServing?(task: () => void): void;
     isQaiqRunner(agentId: string | undefined, command: string): boolean;
     resolveTaskAgentId(task: QaapAgentTask): string;
     readCustomAgents(): AgentCandidate[];

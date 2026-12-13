@@ -5,7 +5,8 @@
 
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution, BackendApplicationServer } from '@theia/core/lib/node';
-import { LocalizationContribution } from '@theia/core/lib/node/i18n/localization-contribution';
+import { LocalizationContribution, LocalizationRegistry } from '@theia/core/lib/node/i18n/localization-contribution';
+import { QaapLocalizationRegistry } from './qaap-localization-registry';
 import {
     PluginDeployerParticipant,
     PluginHostEnvironmentVariable,
@@ -28,6 +29,10 @@ import { QaapTenantPluginHostEnvironment } from './qaap-tenant-plugin-host-envir
 export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     bind(QaapLocalizationContribution).toSelf().inSingletonScope();
     bind(LocalizationContribution).toService(QaapLocalizationContribution);
+    // Lazy flattening of the bundled nls packs (upstream flattens them all during boot).
+    if (isBound(LocalizationRegistry)) {
+        rebind(LocalizationRegistry).to(QaapLocalizationRegistry).inSingletonScope();
+    }
     bind(QaapBackendStartupLogFilterContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapBackendStartupLogFilterContribution);
     bind(QaapTerminalEnvironmentContribution).toSelf().inSingletonScope();

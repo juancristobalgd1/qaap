@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
+import { QaapWriterLockTiming } from './qaap-writer-lock-timing';
 
 describe('QaapBackendLifecycle', () => {
 
@@ -90,6 +91,64 @@ describe('QaapBackendLifecycle', () => {
         const lifecycle = new QaapBackendLifecycle();
         expect(() => lifecycle.onStop()).to.not.throw();
         expect(lifecycle.state).to.equal('stopping');
+    });
+
+    it('reports the time from the writer lock to serving, once the lock was taken', () => {
+        const lines: string[] = [];
+        const originalInfo = console.info;
+        console.info = (...args: unknown[]): void => { lines.push(args.map(String).join(' ')); };
+        try {
+            QaapWriterLockTiming.clear();
+            new QaapBackendLifecycle().onStart(fakeServer().server);
+            expect(lines.some(line => line.includes('after writer lock'))).to.equal(false);
+
+            QaapWriterLockTiming.markAcquired();
+            new QaapBackendLifecycle().onStart(fakeServer().server);
+            const timed = lines.filter(line => /^\[qaap-lifecycle\] serving \d+ ms after writer lock$/.test(line));
+            expect(timed).to.have.length(1);
+            expect(lines.some(line => line.startsWith('[qaap-lifecycle] serving at '))).to.equal(true);
+        } finally {
+            QaapWriterLockTiming.clear();
+            console.info = originalInfo;
+        }
+    });
+
+    it('fires onDidServe once, after the state is serving', () => {
+        const lifecycle = new QaapBackendLifecycle();
+        const seen: string[] = [];
+        lifecycle.onDidServe(() => seen.push(lifecycle.state));
+        expect(seen).to.deep.equal([]);
+        lifecycle.onStart(fakeServer().server);
+        expect(seen).to.deep.equal(['serving']);
+    });
+
+    it('runWhenServing defers the task until onDidServe, then on a later tick', async () => {
+        const lifecycle = new QaapBackendLifecycle();
+        const ran: string[] = [];
+        lifecycle.runWhenServing(() => ran.push('probe'));
+        lifecycle.onStart(fakeServer().server);
+        expect(ran).to.deep.equal([]);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(ran).to.deep.equal(['probe']);
+    });
+
+    it('runWhenServing runs the task on a later tick when already serving', async () => {
+        const lifecycle = new QaapBackendLifecycle();
+        lifecycle.onStart(fakeServer().server);
+        const ran: string[] = [];
+        lifecycle.runWhenServing(() => ran.push('probe'));
+        expect(ran).to.deep.equal([]);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(ran).to.deep.equal(['probe']);
+    });
+
+    it('runWhenServing never runs the task when the backend stops before serving', async () => {
+        const lifecycle = new QaapBackendLifecycle();
+        const ran: string[] = [];
+        lifecycle.runWhenServing(() => ran.push('probe'));
+        lifecycle.onStop();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(ran).to.deep.equal([]);
     });
 
     it('swallows a throwing server.close', () => {

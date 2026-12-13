@@ -225,25 +225,39 @@ export function logDetectedAgentsExtracted(
             return;
         }
         // Log the version only of a qaiq the backend uid trusts; a tenant-installed one never runs here.
-        const qaiq = resolveQaiq();
-        if (!qaiq) {
-            return;
-        }
-        // Asynchronous: this runs from the task runner's @postConstruct, before the backend listens.
-        // `qaiq --version` boots a Node CLI (2-3.5 s on a tenant), and spawnSync held the whole
-        // backend startup for it just to print this line.
-        try {
-            execFile(qaiq, ['--version'], { encoding: 'utf8', timeout: QAIQ_VERSION_PROBE_TIMEOUT_MS, env: childProcessEnv() }, (error, stdout, stderr) => {
-                if (error) {
-                    console.warn(`[qaap-agent-tasks] qaiq --version probe failed: ${error.message}`);
-                }
-                const line = (stdout || stderr || '').trim().split('\n')[0];
-                if (line) {
-                    console.log(`[qaap-agent-tasks] qaiq: ${line}`);
-                }
-            });
-        } catch {
-            /* ignore */
+        // The probe waits until the backend serves: it boots a Node CLI and must not hold the handoff window.
+        runBootProbe(ctx, () => {
+            const qaiq = resolveQaiq();
+            if (!qaiq) {
+                return;
+            }
+            // Asynchronous: `qaiq --version` boots a Node CLI (2-3.5 s on a tenant), and spawnSync held the whole
+            // backend startup for it just to print this line.
+            try {
+                execFile(qaiq, ['--version'], { encoding: 'utf8', timeout: QAIQ_VERSION_PROBE_TIMEOUT_MS, env: childProcessEnv() }, (error, stdout, stderr) => {
+                    if (error) {
+                        console.warn(`[qaap-agent-tasks] qaiq --version probe failed: ${error.message}`);
+                    }
+                    const line = (stdout || stderr || '').trim().split('\n')[0];
+                    if (line) {
+                        console.log(`[qaap-agent-tasks] qaiq: ${line}`);
+                    }
+                });
+            } catch {
+                /* ignore */
+            }
+        });
+}
+
+/**
+ * Runs a boot-time CLI probe once the backend serves, so it does not hold the blue-green handoff window open. A
+ * context without the deferral (plain test contexts) runs it at once.
+ */
+function runBootProbe(ctx: QaapAgentTaskRunnerContext, probe: () => void): void {
+        if (ctx.runAfterServing) {
+            ctx.runAfterServing(probe);
+        } else {
+            probe();
         }
 }
 
@@ -327,12 +341,17 @@ export function detectCodexAgentExtracted(ctx: QaapAgentTaskRunnerContext): Prom
             return undefined;
         }
         registerCodexAgent(ctx, '', false);
-        return ctx.probeCodexHelp().then(help => {
-            // A later detection may have found codex gone; never bring it back from a stale probe.
-            if (ctx.detectedAgents.has('codex')) {
-                registerCodexAgent(ctx, help, true);
-            }
-        }, () => undefined);
+        // The probe spawns codex, so it waits until the backend serves; until then the unknown-CLI defaults stand.
+        return new Promise<void>(resolve => {
+            runBootProbe(ctx, () => {
+                ctx.probeCodexHelp().then(help => {
+                    // A later detection may have found codex gone; never bring it back from a stale probe.
+                    if (ctx.detectedAgents.has('codex')) {
+                        registerCodexAgent(ctx, help, true);
+                    }
+                }, () => undefined).then(() => resolve());
+            });
+        });
 }
 
 function registerCodexAgent(ctx: QaapAgentTaskRunnerContext, help: string, probeSettled: boolean): void {
