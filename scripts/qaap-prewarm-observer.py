@@ -26,6 +26,8 @@ def main() -> int:
     parser.add_argument('--phase-file')
     parser.add_argument('--max-samples', type=int)
     parser.add_argument('--stop-after-phase')
+    parser.add_argument('--rollback-request-timeout', type=int, default=5,
+                        help='seconds one request may wait during the negative rollback phase (documented Caddy budget)')
     args = parser.parse_args()
     if args.interval_ms < 20:
         parser.error('interval must be at least 20 milliseconds')
@@ -74,7 +76,7 @@ def main() -> int:
             'max_latency_ms': 0.0, 'max_success_gap_ms': 0.0,
         })
         started = time.monotonic()
-        request_timeout = 5 if active_phase == 'negative-rollback-green-only' else 2
+        request_timeout = args.rollback_request_timeout if active_phase == 'negative-rollback-green-only' else 2
         if active_phase == 'phase-file-error':
             failures += 1
             phase['failures'] = int(phase['failures']) + 1

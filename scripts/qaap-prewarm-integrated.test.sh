@@ -16,6 +16,10 @@ for tool in docker python3 openssl sha256sum; do command -v "$tool" >/dev/null |
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WARM_WAIT_SEC="${WARM_WAIT_SEC:-120}"
 SWITCH_TIMEOUT_SEC="${SWITCH_TIMEOUT_SEC:-40}"
+# Budget for the negative-rollback phase only: A is cold-started again there, so it scales with the host's backend boot
+# time (CI ~3 s, the production VPS ~7 s). The handoff phases keep the strict 5000 ms budget regardless.
+ROLLBACK_BUDGET_MS="${ROLLBACK_BUDGET_MS:-5000}"
+[[ "$ROLLBACK_BUDGET_MS" =~ ^[1-9][0-9]*$ ]] || { echo 'ROLLBACK_BUDGET_MS must be a positive integer' >&2; exit 2; }
 [[ "$WARM_WAIT_SEC" =~ ^[1-9][0-9]*$ && "$SWITCH_TIMEOUT_SEC" =~ ^[1-9][0-9]*$ ]] || { echo 'timeouts must be positive integer seconds' >&2; exit 2; }
 RUN="qaap-prewarm-integrated-${GITHUB_RUN_ID:-local}-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 PROJECT="$RUN"
@@ -260,7 +264,7 @@ echo "image_build_sha=${EXPECTED_BUILD_SHA} blue_identity=${BLUE_SHA} green_iden
 
 STEP='starting independent HTTPS observer'
 set_observer_phase handoffs
-SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-observer.py" --url "$HEALTH_URL" --phase-file "$OBSERVER_PHASE" --stop-after-phase return-to-blue >"$OBSERVER_LOG" 2>/dev/null &
+SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-observer.py" --url "$HEALTH_URL" --phase-file "$OBSERVER_PHASE" --stop-after-phase return-to-blue --rollback-request-timeout "$(( (ROLLBACK_BUDGET_MS + 999) / 1000 ))" >"$OBSERVER_LOG" 2>/dev/null &
 OBSERVER_PID=$!
 sleep 0.5
 
@@ -316,11 +320,12 @@ if ! timeout 10s tail --pid="$OBSERVER_PID" -f /dev/null; then
 fi
 wait "$OBSERVER_PID" || fail 'observer did not finish cleanly'
 OBSERVER_PID=''
-python3 - "$OBSERVER_LOG" "$BLUE_SHA" "$GREEN_SHA" <<'PY' || fail 'observer saw failures, an excessive latency/gap, or the wrong identity during rollback'
+python3 - "$OBSERVER_LOG" "$ROLLBACK_BUDGET_MS" "$BLUE_SHA" "$GREEN_SHA" <<'PY' || fail 'observer saw failures, an excessive latency/gap, or the wrong identity during rollback'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as stream:
     result = json.load(stream)
-expected = set(sys.argv[2:])
+budget = int(sys.argv[2])
+expected = set(sys.argv[3:])
 print('observer_samples=%d observer_failures=%d max_request_latency_ms=%s max_success_gap_ms=%s observed_versions=%s' %
       (result['samples'], result['failures'], result['max_latency_ms'],
        result['max_success_gap_ms'], ','.join(result['versions'])))
@@ -334,18 +339,20 @@ for name, phase in sorted(result['phases'].items()):
 raise SystemExit(0 if result['samples'] > 0 and result['failures'] == 0
                  and result['timeouts'] == 0 and result['http_errors'] == 0
                  and result['transport_errors'] == 0
-                 and result['max_latency_ms'] <= 5000
-                 and result['max_success_gap_ms'] <= 5000
+                 and result['max_latency_ms'] <= budget
+                 and result['max_success_gap_ms'] <= budget
+                 and result['phases'].get('handoffs', {}).get('max_latency_ms', 0) <= 5000
+                 and result['phases'].get('handoffs', {}).get('max_success_gap_ms', 0) <= 5000
                  and set(result['versions']) == expected
                  and rollback.get('samples', 0) > 0 and rollback.get('failures') == 0
                  and rollback.get('timeouts') == 0 and rollback.get('http_errors') == 0
                  and rollback.get('transport_errors') == 0
-                 and rollback.get('max_latency_ms', 0) <= 5000
-                 and rollback.get('max_success_gap_ms', 0) <= 5000
-                 and set(rollback.get('versions', [])) == {sys.argv[3]}
+                 and rollback.get('max_latency_ms', 0) <= budget
+                 and rollback.get('max_success_gap_ms', 0) <= budget
+                 and set(rollback.get('versions', [])) == {sys.argv[4]}
                  and result['phases'].get('return-to-blue', {}).get('samples', 0) > 0
                  and result['phases']['return-to-blue'].get('failures', 0) == 0
-                 and set(result['phases']['return-to-blue'].get('versions', [])) == {sys.argv[2]} else 1)
+                 and set(result['phases']['return-to-blue'].get('versions', [])) == {sys.argv[3]} else 1)
 PY
 
 echo 'OK: real same-image Compose blue -> green -> blue, automatic wrong-SHA rollback, trusted localhost TLS, observer failures=0 and readiness gap <= 5000 ms'

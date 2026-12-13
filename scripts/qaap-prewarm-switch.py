@@ -29,6 +29,7 @@ import os
 import re
 import signal
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import time
 from datetime import datetime, timezone
@@ -299,17 +300,27 @@ class Switch:
             self.helper(ROUTE, 'rollback', *self.route_args(c))
             mark('route_rollback_start_active')
         self.require_running(c['active'])
-        if j.get('drain_pending'):
-            self.undrain(c['active'], int(self.port_from(self.docker.inspect(c['active']))))
-            status = self.docker.drain(c['active'], int(self.port_from(self.docker.inspect(c['active']))), 'GET', 'drain-status')
-            self.validate_drain_status(status, False)
+        was_draining = bool(j.get('drain_pending'))
+        port = int(self.port_from(self.docker.inspect(c['active']))) if was_draining else 0
+        if was_draining:
+            self.undrain(c['active'], port)
+        mark('undrain')
+
+        def check_drain_cleared() -> None:
+            if was_draining:
+                self.validate_drain_status(self.docker.drain(c['active'], port, 'GET', 'drain-status'), False)
+        # The three proofs are independent reads of A (each costs a docker exec or an HTTPS call), and the site is
+        # down until they all pass: overlap them instead of paying their latencies in sequence.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            futures = [pool.submit(check_drain_cleared),
+                       pool.submit(self.local_ready, c['active'], j['lock_port'], c['old_sha'], c['timeout']),
+                       pool.submit(self.public_ready, c['url'], c['old_sha'], c['timeout'])]
+            for future in futures:
+                future.result()
+        mark('active_ready_proofs')
+        if was_draining:
             j['drain_pending'] = False
             self.write(path, j)
-        mark('undrain')
-        self.local_ready(c['active'], j['lock_port'], c['old_sha'], c['timeout'])
-        mark('active_local_ready')
-        self.public_ready(c['url'], c['old_sha'], c['timeout'])
-        mark('active_public_ready')
         self.docker.run('update', '--restart=' + self.restart_name(j['active_restart']), c['active'])
         self.docker.run('update', '--restart=' + self.restart_name(j['candidate_restart']), c['candidate'])
         j['phase'] = 'aborted'; j['rollback_steps_ms'] = steps; self.write(path, j)
