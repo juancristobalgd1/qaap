@@ -15,10 +15,15 @@ export const QAAP_EXTERNAL_TASK_INTAKE_SIGNATURE_TTL_MS = 60_000;
  * traffic (QaapTenantBackendProxyContribution.forwardHeaders).
  */
 
-function signatureDigest(secret: string, login: string, deliveryId: string, issuedAt: number, body: string): string {
+/** Domain labels: a signature minted for one call can never be replayed as the other. */
+const INTAKE_LABEL = 'external-task';
+const OUTBOX_LABEL = 'external-task-outbox';
+const OUTBOX_SUBJECT = 'outbox';
+
+function signatureDigest(secret: string, login: string, deliveryId: string, issuedAt: number, body: string, label: string = INTAKE_LABEL): string {
     const bodyHash = createHash('sha256').update(body, 'utf8').digest('hex');
     return createHmac('sha256', secret)
-        .update(`external-task\0${login.toLowerCase()}|${deliveryId}|${issuedAt}|${bodyHash}`)
+        .update(`${label}\0${login.toLowerCase()}|${deliveryId}|${issuedAt}|${bodyHash}`)
         .digest('hex');
 }
 
@@ -35,6 +40,7 @@ export function verifyQaapExternalTaskIntake(
     deliveryId: string,
     body: string,
     now: number = Date.now(),
+    label: string = INTAKE_LABEL,
 ): boolean {
     if (!secret || !header || !login || !deliveryId) {
         return false;
@@ -47,7 +53,19 @@ export function verifyQaapExternalTaskIntake(
     if (!Number.isSafeInteger(issuedAt) || Math.abs(now - issuedAt) > QAAP_EXTERNAL_TASK_INTAKE_SIGNATURE_TTL_MS) {
         return false;
     }
-    const expected = Buffer.from(signatureDigest(secret, login, deliveryId, issuedAt, body), 'hex');
+    const expected = Buffer.from(signatureDigest(secret, login, deliveryId, issuedAt, body, label), 'hex');
     const received = Buffer.from(match[2], 'hex');
     return received.length === expected.length && timingSafeEqual(received, expected);
+}
+
+/**
+ * The control plane's outbox poll and acknowledgement (`QAAP_EXTERNAL_TASK_OUTBOX_SIGNATURE_HEADER`): same scheme as
+ * the intake under its own label. A replay inside the TTL only re-reads the queue or re-acknowledges what is gone.
+ */
+export function signQaapExternalTaskOutbox(secret: string, login: string, body: string, issuedAt: number = Date.now()): string {
+    return `v1.${issuedAt}.${signatureDigest(secret, login, OUTBOX_SUBJECT, issuedAt, body, OUTBOX_LABEL)}`;
+}
+
+export function verifyQaapExternalTaskOutbox(secret: string | undefined, header: string | undefined, login: string, body: string, now: number = Date.now()): boolean {
+    return verifyQaapExternalTaskIntake(secret, header, login, OUTBOX_SUBJECT, body, now, OUTBOX_LABEL);
 }

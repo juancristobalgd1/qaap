@@ -5,10 +5,10 @@
 
 import { expect } from 'chai';
 import { GithubApiError } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
-import { QAAP_EXTERNAL_TASK_COMMENT_MARKER, type QaapExternalTaskTriggerEvent } from '../common/qaap-external-task';
+import { QAAP_EXTERNAL_TASK_COMMENT_MARKER, type QaapGithubExternalTaskTriggerEvent } from '../common/qaap-external-task';
 import { QaapGithubExternalTaskSource } from './qaap-github-external-task-source';
 
-function event(overrides: Partial<QaapExternalTaskTriggerEvent> = {}): QaapExternalTaskTriggerEvent {
+function event(overrides: Partial<QaapGithubExternalTaskTriggerEvent> = {}): QaapGithubExternalTaskTriggerEvent {
     return {
         source: 'github',
         trigger: 'label',
@@ -91,7 +91,7 @@ describe('QaapGithubExternalTaskSource', () => {
     });
 
     describe('comment path', () => {
-        const commentEvent = (): QaapExternalTaskTriggerEvent => event({ trigger: 'comment', comment: { id: 55, body: '@qaap go' } });
+        const commentEvent = (): QaapGithubExternalTaskTriggerEvent => event({ trigger: 'comment', comment: { id: 55, body: '@qaap go' } });
 
         it('confirms an untouched comment by the requester', async () => {
             expect(await source.verify(commentEvent(), 'tok')).to.deep.equal({ ok: true });

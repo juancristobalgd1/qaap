@@ -4,11 +4,10 @@
 // *****************************************************************************
 
 import type {
-    QaapExternalTaskOrigin,
     QaapExternalTaskRefusal,
-    QaapExternalTaskSourceId,
     QaapExternalTaskStatus,
-    QaapExternalTaskTriggerEvent,
+    QaapGithubExternalTaskOrigin,
+    QaapGithubExternalTaskTriggerEvent,
 } from '../common/qaap-external-task';
 
 /** The outcome of confirming a trigger against the source's own API with the requester's credentials. */
@@ -29,12 +28,12 @@ export const QaapExternalTaskSource = Symbol('QaapExternalTaskSource');
  * notifier only talk to this interface (doc/qaap-external-task-inputs.md).
  */
 export interface QaapExternalTaskSource {
-    readonly id: QaapExternalTaskSourceId;
+    readonly id: 'github';
     /**
      * Confirms with the source's API, as the requester, that the requester really made this request and that
      * the quoted text is what the event says. A signed delivery is only a trigger, never the source of truth.
      */
-    verify(event: QaapExternalTaskTriggerEvent, token: string): Promise<QaapExternalTaskVerification>;
+    verify(event: QaapGithubExternalTaskTriggerEvent, token: string): Promise<QaapExternalTaskVerification>;
     /** Tells the origin (issue comment, thread reply) how the task is going. Never carries agent output. */
-    postStatus(origin: QaapExternalTaskOrigin, token: string, status: QaapExternalTaskStatus): Promise<void>;
+    postStatus(origin: QaapGithubExternalTaskOrigin, token: string, status: QaapExternalTaskStatus): Promise<void>;
 }

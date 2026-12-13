@@ -10,6 +10,7 @@ import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { QaapTenantRuntimeStore, type QaapTenantRuntimeRecord } from './qaap-tenant-runtime-store';
 import { QaapBillingStore } from './qaap-billing-store';
+import { QaapTenantIdleListener } from './qaap-external-task-relay';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_PAUSE_AFTER_MS = 30 * 60 * 1000;
@@ -44,6 +45,10 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
 
     @inject(QaapTenantRuntimeMetrics)
     protected readonly metrics: QaapTenantRuntimeMetrics;
+
+    /** Collects a tenant's relayed statuses (Linear, Slack) before it is paused or stopped; absent in harnesses. */
+    @inject(QaapTenantIdleListener) @optional()
+    protected readonly idleListener: QaapTenantIdleListener | undefined;
 
     /** Owner plans (`idlePauseMinutes`); absent in harnesses, where the env fallback applies. */
     @inject(QaapBillingStore) @optional()
@@ -325,6 +330,7 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
         if (turns === 'unanswered') {
             return;
         }
+        await this.beforeIdle(tenantLogin);
         try {
             await this.docker.stopTenantRuntime(tenantLogin);
             this.store.setState(tenantLogin, 'stopped', {
@@ -364,6 +370,7 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
         if (turns === 'unanswered') {
             return;
         }
+        await this.beforeIdle(tenantLogin);
         try {
             if (!await this.docker.pauseTenantBackend(tenantLogin)) {
                 return;
@@ -377,6 +384,21 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
             console.info(`[qaap-runtime] paused idle tenant backend ${tenantLogin}`);
         } catch (error) {
             console.warn(`[qaap-runtime] could not pause tenant ${tenantLogin}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** At most 15 s: a slow source must never keep a tenant from going idle. */
+    protected async beforeIdle(tenantLogin: string): Promise<void> {
+        if (!this.idleListener) {
+            return;
+        }
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+            this.idleListener.beforeTenantIdle(tenantLogin).catch(() => undefined),
+            new Promise<void>(resolve => { timer = setTimeout(resolve, 15_000); }),
+        ]);
+        if (timer) {
+            clearTimeout(timer);
         }
     }
 

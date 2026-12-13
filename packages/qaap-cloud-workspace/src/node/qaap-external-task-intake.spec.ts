@@ -4,14 +4,14 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { QaapExternalTaskIntakeRequest, QaapExternalTaskTriggerEvent } from '../common/qaap-external-task';
+import type { QaapExternalTaskIntakeRequest, QaapGithubExternalTaskTriggerEvent } from '../common/qaap-external-task';
 import {
     isExternalTaskRepositoryAllowed,
     isQaapExternalTasksGithubEnabled,
     QaapExternalTaskIntake,
 } from './qaap-external-task-intake';
 
-function event(overrides: Partial<QaapExternalTaskTriggerEvent> = {}): QaapExternalTaskTriggerEvent {
+function event(overrides: Partial<QaapGithubExternalTaskTriggerEvent> = {}): QaapGithubExternalTaskTriggerEvent {
     return {
         source: 'github',
         trigger: 'label',
@@ -61,15 +61,16 @@ describe('QaapExternalTaskIntake', () => {
             markTokenRejected: (token: string) => { rejectedTokens.push(token); },
         };
         fields.github = {
-            verify: async (_event: QaapExternalTaskTriggerEvent, token: string) => {
+            verify: async (_event: QaapGithubExternalTaskTriggerEvent, token: string) => {
                 verifyCalls++;
                 verifiedTokens.push(token);
                 return typeof verifyResult === 'function' ? verifyResult(token) : verifyResult;
             },
         };
-        fields.launcher = { launch: async (request: QaapExternalTaskIntakeRequest) => { launched.push(request); return { status: 'started', conversationId: 'c1' }; } };
+        fields.dispatcher = {
+            dispatch: async (_requester: unknown, request: QaapExternalTaskIntakeRequest) => { launched.push(request); return { status: 'started', conversationId: 'c1' }; },
+        };
         fields.pullRequests = { isTestMode: () => false, resolveOwnerToken: () => undefined };
-        fields.docker = undefined;
     });
 
     afterEach(() => {

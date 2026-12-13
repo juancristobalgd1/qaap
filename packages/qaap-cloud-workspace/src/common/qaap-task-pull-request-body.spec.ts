@@ -148,6 +148,13 @@ describe('qaap-task-pull-request-body', () => {
         expect(buildTaskPullRequestEvidenceSection({})).not.to.contain('Closes #');
     });
 
+    it('links a Linear issue by its identifier only, and never anything that is not one', () => {
+        expect(buildTaskPullRequestEvidenceSection({ fixesLinearIssue: 'ENG-123' })).to.contain('Fixes ENG-123');
+        for (const bad of ['eng-123', 'ENG-0', 'ENG-1\n@everyone', 'Fixes ENG-1', 'ENG-1 [x](https://evil)']) {
+            expect(buildTaskPullRequestEvidenceSection({ fixesLinearIssue: bad })).not.to.contain('Fixes');
+        }
+    });
+
     it('turns red with a base conflict or a stopped autofix loop, and lists them as blockers', () => {
         expect(isTaskPullRequestRed({ baseConflict: true })).to.equal(true);
         expect(isTaskPullRequestRed({ autofixStopped: 'Qaap tried 3 times.' })).to.equal(true);

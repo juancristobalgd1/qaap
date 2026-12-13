@@ -137,6 +137,8 @@ import { activateMainPreviewWidgetExtracted, bootstrapMobilePreviewInBackgroundE
 import { ensureWorkHubSurfaceMountedAfterReadyExtracted, initBottomBarControllerExtracted, initLandingControllerExtracted, initHubNavigationControllerExtracted, initIdeFallbackControllerExtracted, initOverlayControllerExtracted, initProjectsPanelFactoryExtracted, initPullRequestPanelControllerExtracted, initSideSheetControllerExtracted, initTranscriptChromeControllerExtracted, initWorkHubBootstrapControllerExtracted, onStartExtracted, patchWorkHubBootstrapLandingHostExtracted, setTrackedProjectsPanelExtracted, syncOverlayEdgeSwipeZonesExtracted } from './mobile-one-column-shell-contribution-render';
 import { armAgentsSurfaceWatchdogExtracted, armBootGuardSafetyTimeoutExtracted, armLayoutRecoveryGuardExtracted, ensureDesktopSidePanelSizesExtracted, ensureDesktopWorkHubSessionsSidebarOpenExtracted, ensureMainContentAfterWorkspaceReloadExtracted, ensureOverlayElementsExtracted, enterMobileLayoutExtracted, forceCenterColumnFullWidthExtracted, hasLayoutRecoveryBeenAttemptedExtracted, hideProjectsPanelExtracted, isWorkHubSurfacePresentInDomExtracted, leaveMobileLayoutExtracted, markLayoutRecoveryAttemptedExtracted, onDidInitializeLayoutExtracted, onStopExtracted, recoverEmptyAgentsSurfaceExtracted, refreshProjectsCountExtracted, requestFullShellRelayoutExtracted, restoreDesktopSplitLayoutExtracted, runLayoutRecoveryGuardExtracted, setSidePanelSizeExtracted, shouldActivateMobileLayoutExtracted, teardownMobileUiExtracted } from './mobile-one-column-shell-contribution-streaming';
 import { activateMobileIdeHeaderViewExtracted, closeStaleMainPreviewWidgetExtracted, enforceWorkHubSurfaceIsolationExtracted, executeAndDismissExtracted, findPreviewWidgetExtracted, getActivePreviewWidgetExtracted, isMobileExploreSheetVisibleExtracted, mountSideSheetWidgetExtracted, onCurrentProjectActivatedExtracted, onProjectsPanelOpenExtracted, onProjectsPanelOpenInIdeExtracted, openAgentTaskComposerExtracted, openConversationInWorkHubExtracted, openDesktopIdeExtracted, openWorkHubAiConfigurationSheetExtracted, openWorkHubBillingSheetExtracted, openWorkHubPreferencesSheetExtracted, prepareDesktopIdeWorkspaceFromHubExtracted, prepareSideSheetOpenExtracted, refreshWorkbenchTopBarExtracted, registerCommandsExtracted, relayoutMainPreviewWidgetsExtracted, resolveCurrentProjectForAgentExtracted, resolveMobileIdeHeaderViewIdExtracted, toggleMobileAgentSheetExtracted, toggleMobileExploreSheetExtracted, toggleProjectsPanelExtracted } from './mobile-one-column-shell-contribution-timeline';
+import { captureLinearIntegrationResultFromLocation } from './mobile-work-hub-integrations-section';
+import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
 
 export const GETTING_STARTED_WIDGET_COMMAND = 'getting.started.widget';
 
@@ -581,6 +583,14 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     public onFrontendReadyEnsureWorkHub(): void {
         this.ensureWorkHubSurfaceMountedAfterReady();
         this.armLayoutRecoveryGuard();
+        this.openIntegrationsAfterOAuth();
+    }
+
+    /** Back from Linear's consent page (`?qaap_integration=linear&result=…`): Settings opens on Integrations with the result. */
+    protected openIntegrationsAfterOAuth(): void {
+        if (captureLinearIntegrationResultFromLocation()) {
+            void this.openWorkHubPreferencesSheet(workHubSettingsSectionQuery('integrations'));
+        }
     }
 
     protected ensureWorkHubSurfaceMountedAfterReady(): void {

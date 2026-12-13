@@ -429,6 +429,23 @@ describe('QaapDockerOrchestrator', () => {
             expect(externalTaskEnv({ QAAP_EXTERNAL_TASKS_GITHUB: '1', QAAP_EXTERNAL_TASKS_AGENT: 'qaiq\nNODE_OPTIONS=--inspect' }))
                 .to.deep.equal(['QAAP_EXTERNAL_TASKS_GITHUB=1']);
         });
+
+        it('passes the Linear flag on its own, never the Linear client secret, webhook secret or tokens', () => {
+            const env = externalTaskEnv({
+                QAAP_EXTERNAL_TASKS_LINEAR: '1', QAAP_LINEAR_CLIENT_ID: 'id', QAAP_LINEAR_CLIENT_SECRET: 'secret', QAAP_LINEAR_WEBHOOK_SECRET: 'hook',
+            });
+            expect(env).to.deep.equal(['QAAP_EXTERNAL_TASKS_LINEAR=1']);
+        });
+
+        it('recreates a backend that still runs a source the control plane turned off', () => {
+            const orchestrator = new QaapDockerOrchestrator() as unknown as {
+                tenantBackendExternalTaskEnvIsCurrent(env: ReadonlySet<string>, expected: string[]): boolean;
+            };
+            const expected = ['QAAP_EXTERNAL_TASKS_GITHUB=1'];
+            expect(orchestrator.tenantBackendExternalTaskEnvIsCurrent(new Set(['QAAP_EXTERNAL_TASKS_GITHUB=1', 'PATH=/bin']), expected)).to.equal(true);
+            expect(orchestrator.tenantBackendExternalTaskEnvIsCurrent(new Set(['QAAP_EXTERNAL_TASKS_GITHUB=1', 'QAAP_EXTERNAL_TASKS_LINEAR=1']), expected)).to.equal(false);
+            expect(orchestrator.tenantBackendExternalTaskEnvIsCurrent(new Set(['QAAP_EXTERNAL_TASKS_LINEAR=1']), [])).to.equal(false);
+        });
     });
 
     describe('tenantBackendPrAutofixEnv', () => {

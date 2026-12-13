@@ -7,7 +7,9 @@ import { expect } from 'chai';
 import {
     QAAP_EXTERNAL_TASK_INTAKE_SIGNATURE_TTL_MS,
     signQaapExternalTaskIntake,
+    signQaapExternalTaskOutbox,
     verifyQaapExternalTaskIntake,
+    verifyQaapExternalTaskOutbox,
 } from './qaap-external-task-intake-signature';
 
 describe('qaap-external-task-intake-signature', () => {
@@ -46,5 +48,16 @@ describe('qaap-external-task-intake-signature', () => {
         const header = signQaapExternalTaskIntake(secret, 'alice', 'd1', body, now);
         const forged = header.replace(`v1.${now}.`, `v1.${now + 1}.`);
         expect(verifyQaapExternalTaskIntake(secret, forged, 'alice', 'd1', body, now)).to.equal(false);
+    });
+
+    it('signs outbox calls under their own label: neither signature works as the other', () => {
+        const body = '{"limit":100}';
+        const outbox = signQaapExternalTaskOutbox(secret, 'Alice', body, now);
+        expect(verifyQaapExternalTaskOutbox(secret, outbox, 'alice', body, now)).to.equal(true);
+        expect(verifyQaapExternalTaskOutbox(secret, outbox, 'bob', body, now)).to.equal(false);
+        expect(verifyQaapExternalTaskOutbox(secret, outbox, 'alice', '{"limit":1}', now)).to.equal(false);
+        expect(verifyQaapExternalTaskIntake(secret, outbox, 'alice', 'outbox', body, now)).to.equal(false);
+        const intake = signQaapExternalTaskIntake(secret, 'alice', 'outbox', body, now);
+        expect(verifyQaapExternalTaskOutbox(secret, intake, 'alice', body, now)).to.equal(false);
     });
 });

@@ -101,6 +101,18 @@ describe('QaapTenantBackendProxyContribution', () => {
         expect(headers['x-request-id']).to.equal('request-1');
     });
 
+    it('never lets a browser carry the control plane\'s external-task signatures to a tenant', () => {
+        const proxy = createProxy() as unknown as {
+            forwardHeaders(headers: Record<string, string>, target: typeof TARGET, assertion: string): Record<string, string | string[]>;
+        };
+        const headers = proxy.forwardHeaders({
+            'x-qaap-external-task-signature': 'v1.1.forged',
+            'x-qaap-external-task-outbox-signature': 'v1.1.forged',
+        }, TARGET, 'tenant-assertion');
+        expect(headers['x-qaap-external-task-signature']).to.equal(undefined);
+        expect(headers['x-qaap-external-task-outbox-signature']).to.equal(undefined);
+    });
+
     it('serves API-token management from the control plane and keeps the token out of tenants', () => {
         const proxy = createProxy() as unknown as {
             isControlPlanePath(url: string): boolean;

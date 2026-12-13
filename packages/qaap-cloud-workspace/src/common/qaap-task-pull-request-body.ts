@@ -5,6 +5,7 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentTaskReview, QaapAgentTaskState, QaapAgentTaskVerification } from './qaap-agent-task';
+import { QAAP_LINEAR_ISSUE_IDENTIFIER_PATTERN } from './qaap-external-task';
 import { redactQaapSecrets } from './qaap-secret-redaction';
 
 /** Opening marker of the section the backend owns in a task pull request body. */
@@ -59,6 +60,11 @@ export interface QaapTaskPullRequestBodyInput {
     readonly builtOnForeignPush?: boolean;
     /** The task came from this issue of the same repository (doc/qaap-external-task-inputs.md): `Closes #N`. */
     readonly closesIssue?: number;
+    /**
+     * The task came from this Linear issue (doc/qaap-external-task-linear.md): `Fixes ENG-123`, which Linear's GitHub
+     * integration links. Only the identifier, never the issue's title or text (the repository may be public).
+     */
+    readonly fixesLinearIssue?: string;
     /** GitHub reports a merge conflict with the base branch (seen by the PR autofix loop, doc/qaap-pr-autofix.md). */
     readonly baseConflict?: boolean;
     /** The autofix loop stopped and handed the pull request back: why, in Qaap's words (never the agent's). */
@@ -103,6 +109,9 @@ export function buildTaskPullRequestEvidenceSection(input: QaapTaskPullRequestBo
     if (input.closesIssue && Number.isInteger(input.closesIssue) && input.closesIssue > 0) {
         // GitHub's closing keyword stays English whatever the UI language.
         parts.push(`Closes #${input.closesIssue}`);
+    }
+    if (input.fixesLinearIssue && QAAP_LINEAR_ISSUE_IDENTIFIER_PATTERN.test(input.fixesLinearIssue)) {
+        parts.push(`Fixes ${input.fixesLinearIssue}`);
     }
     parts.push(`### ${nls.localizeByDefault('Summary')}`);
     parts.push(describeSummary(input));

@@ -50,6 +50,8 @@ import type {
 } from './mobile-work-hub-sessions-sidebar';
 import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
 import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
+import { MobileWorkHubIntegrationsSection } from './mobile-work-hub-integrations-section';
+import { QaapLinearIntegrationClient } from '@theia/qaap-shared-core/lib/common/qaap-linear-integration-client';
 import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOptions } from './mobile-work-hub-cloud-link-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
@@ -91,11 +93,14 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'mcp',
     'skills',
     'servers',
+    'integrations',
     'keybindings',
 ]);
 
 /** The section that exists only where the server enables remote SSH servers. */
 const REMOTE_SERVERS_SECTION_ID = 'servers';
+/** The section that exists only where the server enables tasks from Linear. */
+const INTEGRATIONS_SECTION_ID = 'integrations';
 /** How long opening Settings waits for the Servers probe before showing the sheet without it. */
 const REMOTE_SERVERS_PROBE_WAIT_MS = 1500;
 
@@ -134,6 +139,8 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
     { id: 'skills', label: nls.localize('qaap/workHubSettings/skills', 'Skills'), icon: 'lightbulb', query: 'Skills' },
     // Only offered while the server answers for QAAP_REMOTE_SSH (see `remoteServersAvailable`).
     { id: 'servers', label: nls.localize('qaap/workHubSettings/servers', 'Servers'), icon: 'remote', query: '' },
+    // Only offered while the server has tasks from Linear on (see `linearIntegrationsAvailable`).
+    { id: INTEGRATIONS_SECTION_ID, label: nls.localize('qaap/workHubSettings/integrations', 'Integrations'), icon: 'link', query: '' },
     {
         id: 'profile', label: nls.localize('qaap/workHubSettings/profile', 'Profile'), icon: 'account', query: '',
         group: nls.localize('qaap/workHubSettings/groupAccount', 'Account'),
@@ -249,6 +256,10 @@ export class MobileWorkHubPreferencesSheet {
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
     protected remoteServersAvailable = false;
     protected remoteServersProbe: Promise<void> | undefined;
+    protected integrationsSection: MobileWorkHubIntegrationsSection | undefined;
+    /** `true` once the server said tasks from Linear are on (the Integrations section is then listed). */
+    protected linearIntegrationsAvailable = false;
+    protected linearIntegrationsProbe: Promise<void> | undefined;
     /** Profile → "Qaaq cloud account" (desktop only, `QAAP_CLOUD_HANDOFF`). */
     protected cloudLinkSection: MobileWorkHubCloudLinkSection | undefined;
     protected settingsSidebarController: MobileWorkHubSessionsSidebar | undefined;
@@ -423,6 +434,7 @@ export class MobileWorkHubPreferencesSheet {
         settingsSectionLabel.hidden = true;
         this.populateSettingsNav();
         void this.probeRemoteServers();
+        void this.probeLinearIntegrations();
 
         sidebar.append(sidebarHeader, searchLabel, settingsSectionLabel, settingsNav);
 
@@ -511,7 +523,7 @@ export class MobileWorkHubPreferencesSheet {
         // Give the Servers probe a short head start (it normally settled when the sheet was built), but never let a
         // slow control plane hold Settings: the Servers entry is added later if the answer arrives after this.
         await Promise.race([
-            this.probeRemoteServers(),
+            Promise.all([this.probeRemoteServers(), this.probeLinearIntegrations()]),
             new Promise<void>(resolve => setTimeout(resolve, REMOTE_SERVERS_PROBE_WAIT_MS)),
         ]);
         const widget = await this.widgetManager.getOrCreateWidget<PreferencesWidget>(PreferencesWidget.ID);
@@ -614,6 +626,8 @@ export class MobileWorkHubPreferencesSheet {
         this.userMcpSection = undefined;
         this.remoteServersSection?.dispose();
         this.remoteServersSection = undefined;
+        this.integrationsSection?.dispose();
+        this.integrationsSection = undefined;
         this.disposeCloudLinkSection();
         this.hide();
         this.node.remove();
@@ -729,15 +743,42 @@ export class MobileWorkHubPreferencesSheet {
         return new QaapRemoteSshClient();
     }
 
+    /** Asks the control plane once whether tasks from Linear are on; the answer adds the Integrations section. */
+    protected probeLinearIntegrations(): Promise<void> {
+        this.linearIntegrationsProbe ??= this.createLinearIntegrationClient().status().then(status => {
+            if (status.available && !this.linearIntegrationsAvailable) {
+                this.linearIntegrationsAvailable = true;
+                this.populateSettingsNav();
+                this.updateSettingsNavigation();
+            }
+        });
+        return this.linearIntegrationsProbe;
+    }
+
+    protected createLinearIntegrationClient(): QaapLinearIntegrationClient {
+        return new QaapLinearIntegrationClient();
+    }
+
+    /** Sections that the server can switch off for this user; every other section is always available. */
+    protected isSettingsSectionAvailable(sectionId: string): boolean {
+        if (sectionId === REMOTE_SERVERS_SECTION_ID) {
+            return this.remoteServersAvailable;
+        }
+        if (sectionId === INTEGRATIONS_SECTION_ID) {
+            return this.linearIntegrationsAvailable;
+        }
+        return true;
+    }
+
     protected getVisibleSettingsSections(): readonly WorkHubSettingsSection[] {
         const desktop = this.isDesktopSettingsRuntime();
         return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop)
-            && (section.id !== REMOTE_SERVERS_SECTION_ID || this.remoteServersAvailable));
+            && this.isSettingsSectionAvailable(section.id));
     }
 
     protected getSettingsSection(id: string): WorkHubSettingsSection {
         const resolved = resolveWorkHubSettingsSectionId(id, this.isDesktopSettingsRuntime());
-        const sectionId = resolved === REMOTE_SERVERS_SECTION_ID && !this.remoteServersAvailable ? WORK_HUB_SETTINGS_DEFAULT_SECTION_ID : resolved;
+        const sectionId = this.isSettingsSectionAvailable(resolved) ? resolved : WORK_HUB_SETTINGS_DEFAULT_SECTION_ID;
         return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === sectionId)
             ?? WORK_HUB_SETTINGS_SECTIONS[0];
     }
@@ -1000,6 +1041,9 @@ export class MobileWorkHubPreferencesSheet {
             case REMOTE_SERVERS_SECTION_ID:
                 this.renderRemoteServersSection();
                 break;
+            case INTEGRATIONS_SECTION_ID:
+                this.renderIntegrationsSection();
+                break;
             case 'keybindings':
                 this.renderKeybindingsSection();
                 break;
@@ -1043,6 +1087,17 @@ export class MobileWorkHubPreferencesSheet {
         panel.append(this.remoteServersSection.node);
         this.customContentHost.replaceChildren(panel);
         void this.remoteServersSection.show();
+    }
+
+    protected renderIntegrationsSection(): void {
+        const panel = this.createCustomPanel();
+        // The whole panel scrolls, like the Servers one: the workspace rows and the repository form can be taller than the screen.
+        panel.classList.add('theia-mod-mcp');
+        this.integrationsSection?.dispose();
+        this.integrationsSection = new MobileWorkHubIntegrationsSection({ client: this.createLinearIntegrationClient() });
+        panel.append(this.integrationsSection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.integrationsSection.show();
     }
 
     protected renderGeneralSection(): void {

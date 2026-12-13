@@ -8,7 +8,13 @@ import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-githu
 import {
     buildExternalTaskFollowUp,
     buildExternalTaskPrompt,
+    buildRelayedExternalTaskFollowUp,
+    buildRelayedExternalTaskPrompt,
     describeExternalTaskRefusal,
+    externalTaskSubjectKey,
+    externalTaskSubjectLabel,
+    isRelayedExternalTaskEvent,
+    isRelayedExternalTaskOrigin,
     type QaapExternalTaskIntakeRequest,
     type QaapExternalTaskOrigin,
     type QaapExternalTaskRefusal,
@@ -80,16 +86,21 @@ export class QaapExternalTaskLauncher {
         if (request.kind === 'refused') {
             return this.refuse(login, event, request.reason);
         }
-        if (!this.consents.isExternalGithubAllowed(login, event.owner, event.repo)) {
+        // GitHub: the per-repository opt-in (a shared webhook secret could forge a trigger). Linear and Slack: linking the
+        // account is the opt-in and the control plane checked it (doc/qaap-external-task-linear.md, "Opt-in").
+        if (event.source === 'github' && !this.consents.isExternalGithubAllowed(login, event.owner, event.repo)) {
             return this.refuse(login, event, 'not-opted-in');
         }
-        const existingId = this.tasks.conversationForIssue(event.source, event.repositoryId, event.issueNumber);
+        const subjectKey = externalTaskSubjectKey(event);
+        const existingId = this.tasks.conversationForSubject(event.source, subjectKey);
         const existing = existingId ? this.store.get(existingId) : undefined;
-        if (existing && !existing.archived && existing.ownerLogin?.toLowerCase() === login.toLowerCase()) {
+        // A relayed trigger naming another repository (a new `repo:` hint) is a new task: its PR lives elsewhere.
+        const sameRepository = !existing?.externalTask || existing.externalTask.repositoryId === event.repositoryId;
+        if (existing && !existing.archived && existing.ownerLogin?.toLowerCase() === login.toLowerCase() && sameRepository) {
             return this.followUp(existing.id, login, event);
         }
         if (existingId) {
-            this.tasks.unbindIssue(event.source, event.repositoryId, event.issueNumber);
+            this.tasks.unbindSubject(event.source, subjectKey);
         }
         if (this.activeExternalTasks(login) >= resolveExternalTaskMaxActive()) {
             return this.refuse(login, event, 'too-many-active');
@@ -98,18 +109,7 @@ export class QaapExternalTaskLauncher {
         if (resolved.kind !== 'ok') {
             return this.refuse(login, event, 'no-clone');
         }
-        const origin: QaapExternalTaskOrigin = {
-            source: event.source,
-            owner: event.owner,
-            repo: event.repo,
-            repositoryId: event.repositoryId,
-            issueNumber: event.issueNumber,
-            issueUrl: event.issueUrl,
-            requester: login,
-            issueAuthor: event.issueAuthor,
-            deliveryId: event.deliveryId,
-            requestedAt: Date.now(),
-        };
+        const origin = this.originFor(login, event);
         try {
             // Always its own worktree: an issue must never edit the checkout the user may be working in.
             let cwd = resolved.cwd;
@@ -123,7 +123,7 @@ export class QaapExternalTaskLauncher {
             } catch (error) {
                 console.warn(`[qaap-external-task] worktree unavailable for ${event.owner}/${event.repo}, sharing the checkout:`, error);
             }
-            const message = buildExternalTaskPrompt(event);
+            const message = isRelayedExternalTaskEvent(event) ? buildRelayedExternalTaskPrompt(event) : buildExternalTaskPrompt(event);
             const planTask = !!this.taskPlans && this.taskPlans.shouldPlan({ message }, undefined, cwd);
             // `QAAP_EXTERNAL_TASKS_AGENT` pins the agent of issue tasks; otherwise the user's default agent runs.
             const agent = process.env.QAAP_EXTERNAL_TASKS_AGENT?.trim() || undefined;
@@ -132,32 +132,85 @@ export class QaapExternalTaskLauncher {
                 ...(agent ? { agent } : {}),
                 ...(parallelBaseCwd ? { parallelBaseCwd } : {}),
                 ...(worktreeBranch ? { worktreeBranch } : {}),
-                title: `#${event.issueNumber} ${event.issueTitle}`.slice(0, 200),
+                title: this.titleFor(event),
                 message,
                 interactionModeId: 'agent',
                 ...(planTask ? { interactionModeId: 'plan', taskPlan: this.taskPlans!.createDraftPlan() } : {}),
                 externalTask: origin,
             }, login);
-            this.tasks.bindIssue(event.source, event.repositoryId, event.issueNumber, conversation.id);
+            this.tasks.bindSubject(event.source, subjectKey, conversation.id);
             this.tasks.markNotified(conversation.id, 'started');
             await this.postStatus(origin, { kind: 'started' });
-            console.info(`[qaap-external-task] delivery ${event.deliveryId}: ${event.owner}/${event.repo}#${event.issueNumber} → conversation ${conversation.id}`);
+            console.info(`[qaap-external-task] delivery ${event.deliveryId}: ${externalTaskSubjectLabel(event)} → conversation ${conversation.id}`);
             return { status: 'started', conversationId: conversation.id };
         } catch (error) {
-            console.warn(`[qaap-external-task] could not start ${event.owner}/${event.repo}#${event.issueNumber}:`, error);
+            console.warn(`[qaap-external-task] could not start ${externalTaskSubjectLabel(event)}:`, error);
             return this.refuse(login, event, 'failed');
         }
     }
 
+    protected originFor(login: string, event: QaapExternalTaskTriggerEvent): QaapExternalTaskOrigin {
+        const requestedAt = Date.now();
+        if (isRelayedExternalTaskEvent(event)) {
+            return {
+                source: event.source,
+                owner: event.owner,
+                repo: event.repo,
+                repositoryId: event.repositoryId,
+                subjectKey: event.subjectKey,
+                subjectLabel: event.subjectLabel,
+                ...(event.linearIdentifier ? { linearIdentifier: event.linearIdentifier } : {}),
+                handle: event.handle,
+                requester: login,
+                deliveryId: event.deliveryId,
+                requestedAt,
+            };
+        }
+        return {
+            source: 'github',
+            owner: event.owner,
+            repo: event.repo,
+            repositoryId: event.repositoryId,
+            issueNumber: event.issueNumber,
+            issueUrl: event.issueUrl,
+            requester: login,
+            issueAuthor: event.issueAuthor,
+            deliveryId: event.deliveryId,
+            requestedAt,
+        };
+    }
+
+    protected titleFor(event: QaapExternalTaskTriggerEvent): string {
+        if (event.source === 'github') {
+            return `#${event.issueNumber} ${event.issueTitle}`.slice(0, 200);
+        }
+        const text = (event.title || event.request).replace(/\s+/g, ' ').trim();
+        return `${event.subjectLabel} ${text}`.trim().slice(0, 200);
+    }
+
     protected async followUp(conversationId: string, login: string, event: QaapExternalTaskTriggerEvent): Promise<QaapExternalTaskLaunchResult> {
-        const content = event.trigger === 'comment' ? buildExternalTaskFollowUp(event) : buildExternalTaskPrompt(event);
+        const content = isRelayedExternalTaskEvent(event)
+            ? buildRelayedExternalTaskFollowUp(event)
+            : event.trigger === 'comment' ? buildExternalTaskFollowUp(event) : buildExternalTaskPrompt(event);
+        let conv = this.store.get(conversationId);
+        const previousOrigin = conv?.externalTask;
+        if (previousOrigin && isRelayedExternalTaskEvent(event) && isRelayedExternalTaskOrigin(previousOrigin)) {
+            // Before the message: this trigger is answered under its own handle (a second Linear session would hang
+            // otherwise), and only by what happens after it (QaapExternalTaskNotifier keys on delivery and time).
+            conv = this.store.setExternalTask(conversationId, {
+                ...previousOrigin, handle: event.handle, deliveryId: event.deliveryId, requestedAt: Date.now(),
+            }) ?? conv;
+        }
         try {
             this.store.postUserMessage(conversationId, content, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'queue');
         } catch (error) {
             console.warn(`[qaap-external-task] follow-up on ${conversationId} failed:`, error);
+            if (previousOrigin && conv?.externalTask !== previousOrigin) {
+                this.store.setExternalTask(conversationId, previousOrigin);
+            }
             return this.refuse(login, event, 'failed');
         }
-        const conv = this.store.get(conversationId);
+        conv = this.store.get(conversationId);
         if (conv?.externalTask) {
             await this.postStatus(conv.externalTask, { kind: 'follow-up' });
         }
@@ -174,12 +227,13 @@ export class QaapExternalTaskLauncher {
 
     /** Refusals go to the requester only (web push), never to the issue: a comment would tell anyone they use Qaap. */
     protected async refuse(login: string, event: QaapExternalTaskTriggerEvent, reason: QaapExternalTaskRefusal): Promise<QaapExternalTaskLaunchResult> {
-        console.info(`[qaap-external-task] delivery ${event.deliveryId} for ${event.owner}/${event.repo}#${event.issueNumber} refused: ${reason}`);
+        const subject = externalTaskSubjectLabel(event);
+        console.info(`[qaap-external-task] delivery ${event.deliveryId} for ${subject} refused: ${reason}`);
         try {
             await this.push?.notify({
-                title: `Qaap: ${event.owner}/${event.repo}#${event.issueNumber}`,
+                title: `Qaap: ${subject}`,
                 body: describeExternalTaskRefusal(reason, `${event.owner}/${event.repo}`),
-                tag: `qaap-external-task:${event.owner}/${event.repo}#${event.issueNumber}`,
+                tag: `qaap-external-task:${subject}`,
                 userLogin: login,
             });
         } catch (error) {
@@ -188,8 +242,15 @@ export class QaapExternalTaskLauncher {
         return { status: 'refused', reason };
     }
 
-    /** Posts a status back to the issue with the requester's token; a failure is logged, never fatal. */
+    /**
+     * Posts a status back to the issue with the requester's token; a failure is logged, never fatal. Relayed sources
+     * are answered by the control plane: it tells `started` / `follow-up` from the intake answer itself, and the
+     * later statuses travel through the outbox (QaapExternalTaskNotifier).
+     */
     async postStatus(origin: QaapExternalTaskOrigin, status: QaapExternalTaskStatus): Promise<boolean> {
+        if (isRelayedExternalTaskOrigin(origin)) {
+            return true;
+        }
         const token = this.pullRequests.resolveOwnerToken(origin.requester);
         if (!token) {
             console.warn(`[qaap-external-task] no GitHub token for ${origin.requester}: ${status.kind} not posted to ${origin.owner}/${origin.repo}#${origin.issueNumber}`);
