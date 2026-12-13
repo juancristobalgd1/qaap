@@ -25,6 +25,18 @@ export class QaapHostedWorkspaceServer extends DefaultWorkspaceServer {
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
 
+    /**
+     * Removing stale untitled workspaces is housekeeping, not a precondition for serving: upstream awaits it inside
+     * `onStart`, which holds the blue-green handoff window open. It runs in the background here, and a failure is
+     * logged instead of failing the boot.
+     */
+    override onStart(): Promise<void> {
+        this.removeOldUntitledWorkspaces().catch(error => {
+            console.warn('[qaap-workspace] removing old untitled workspaces failed:', error instanceof Error ? error.message : String(error));
+        });
+        return Promise.resolve();
+    }
+
     protected override async getRoot(): Promise<string | undefined> {
         const root = await super.getRoot();
         if (!root) {

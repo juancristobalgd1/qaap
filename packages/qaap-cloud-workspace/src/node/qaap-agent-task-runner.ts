@@ -90,6 +90,7 @@ type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | '
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import { QaapProjectFolderTrustStore, resolveProjectFolderTrustRoot } from './qaap-project-folder-trust-store';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
+import { QaapBackendLifecycle } from '@theia/qaap-shared-core/lib/node/qaap-backend-lifecycle';
 import { resolveTrustedSystemExecutable } from './qaap-trusted-executable';
 import {
     antigravityBinFor, clearNativeAgentModelCache, expireNativeAgentModels, invalidateNativeAgentModels, prepareNativeAgentModels,
@@ -576,6 +577,22 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     public detectCodexAgent(): void {
         detectCodexAgentExtracted(this);
     }
+
+    /**
+     * Runs a boot-time CLI probe once the backend serves (see QaapBackendLifecycle.runWhenServing). Without the
+     * lifecycle contribution the probe runs at once, as before.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    public runAfterServing(task: () => void): void {
+        if (this.backendLifecycle) {
+            this.backendLifecycle.runWhenServing(task);
+        } else {
+            task();
+        }
+    }
+
+    @inject(QaapBackendLifecycle) @optional()
+    protected readonly backendLifecycle: QaapBackendLifecycle | undefined;
 
     /** Help text of the trusted codex, probed off the event loop and kept per binary (see QaapCodexHelpProbe). */
     protected readonly codexHelpProbe = new QaapCodexHelpProbe();

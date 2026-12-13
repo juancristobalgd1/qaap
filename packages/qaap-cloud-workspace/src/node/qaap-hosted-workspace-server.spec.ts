@@ -47,6 +47,55 @@ describe('QaapHostedWorkspaceServer.getMostRecentlyUsedWorkspace', () => {
         expect(await server.getMostRecentlyUsedWorkspace()).to.equal(undefined);
     });
 
+    describe('onStart', () => {
+        class CleanupWorkspaceServer extends QaapHostedWorkspaceServer {
+            cleanupCalls = 0;
+            cleanupFactory: () => Promise<void> = () => Promise.resolve();
+
+            protected override removeOldUntitledWorkspaces(): Promise<void> {
+                this.cleanupCalls++;
+                return this.cleanupFactory();
+            }
+        }
+
+        let savedWarn: typeof console.warn;
+        beforeEach(() => {
+            savedWarn = console.warn;
+        });
+        afterEach(() => {
+            console.warn = savedWarn;
+        });
+
+        it('resolves before the untitled-workspace cleanup finishes, and still starts the cleanup', async () => {
+            const server = new CleanupWorkspaceServer();
+            let finish: () => void = () => undefined;
+            const cleanup = new Promise<void>(resolve => { finish = resolve; });
+            let cleanupDone = false;
+            server.cleanupFactory = () => cleanup.then(() => { cleanupDone = true; });
+
+            await server.onStart();
+            expect(server.cleanupCalls).to.equal(1);
+            expect(cleanupDone).to.equal(false);
+
+            finish();
+            await cleanup;
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(cleanupDone).to.equal(true);
+        });
+
+        it('logs a failing cleanup instead of rejecting onStart', async () => {
+            const server = new CleanupWorkspaceServer();
+            server.cleanupFactory = () => Promise.reject(new Error('boom'));
+            const warnings: string[] = [];
+            console.warn = (...args: unknown[]): void => { warnings.push(args.map(String).join(' ')); };
+
+            await server.onStart();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.contain('boom');
+        });
+    });
+
     it('never suggests the workspace container', async () => {
         const server = new TestWorkspaceServer('file:///workspace');
         expect(await server.getMostRecentlyUsedWorkspace()).to.equal(undefined);

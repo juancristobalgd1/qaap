@@ -5,8 +5,11 @@
 
 import * as http from 'http';
 import * as https from 'https';
+import { performance } from 'perf_hooks';
 import { injectable } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
+import { Emitter, Event } from '@theia/core/lib/common/event';
+import { QaapWriterLockTiming } from './qaap-writer-lock-timing';
 
 export type QaapBackendLifecycleState = 'starting' | 'serving' | 'stopping';
 
@@ -24,6 +27,10 @@ export class QaapBackendLifecycle implements BackendApplicationContribution {
     protected currentState: QaapBackendLifecycleState = 'starting';
     protected server: http.Server | https.Server | undefined;
 
+    protected readonly servingEmitter = new Emitter<void>();
+    /** Fires once, right after the state becomes `serving`. */
+    readonly onDidServe: Event<void> = this.servingEmitter.event;
+
     get state(): QaapBackendLifecycleState {
         return this.currentState;
     }
@@ -32,6 +39,29 @@ export class QaapBackendLifecycle implements BackendApplicationContribution {
         this.server = server;
         this.currentState = 'serving';
         console.info(`[qaap-lifecycle] serving at ${new Date().toISOString()} after ${Math.round(process.uptime() * 1000)} ms`);
+        const acquiredAt = QaapWriterLockTiming.acquiredAt;
+        if (acquiredAt !== undefined) {
+            console.info(`[qaap-lifecycle] serving ${Math.round(performance.now() - acquiredAt)} ms after writer lock`);
+        }
+        this.servingEmitter.fire();
+    }
+
+    /**
+     * Runs `task` on a later tick once the backend serves: at once (still asynchronously) if it already does,
+     * otherwise after `onDidServe`. Nothing runs when the backend stops before it ever serves.
+     */
+    runWhenServing(task: () => void): void {
+        if (this.currentState === 'serving') {
+            setTimeout(task, 0);
+            return;
+        }
+        if (this.currentState !== 'starting') {
+            return;
+        }
+        const subscription = this.onDidServe(() => {
+            subscription.dispose();
+            setTimeout(task, 0);
+        });
     }
 
     onStop(): void {

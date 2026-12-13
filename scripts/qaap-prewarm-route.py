@@ -26,12 +26,17 @@ hexadecimal characters; longer 40-character test SHAs are also accepted.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import os
 import re
+import socket
 import ssl
 import subprocess
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import sys
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -40,9 +45,172 @@ class RouteError(Exception):
     pass
 
 
+class MutationUncertain(RouteError):
+    """A mutation may have reached Engine but its response was not confirmed."""
+
+
 class Docker:
+    INSPECT_BATCH_SIZE = 64
+    LOCAL_SOCKET = '/var/run/docker.sock'
+    MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+    uncertain_error_type = MutationUncertain
+
     def __init__(self, timeout: int = 15) -> None:
         self.timeout = timeout
+        self.socket_path, self.api_version = self._local_socket_api()
+        # Resolve the transport before callers fan out read-only inspections.
+        # A failed or ambiguous version probe pins this instance to the CLI.
+        self._initialize_socket_api()
+
+    @staticmethod
+    def _local_socket_api() -> tuple[str | None, str | None]:
+        """Use the local Engine only when standard CLI selection is unambiguous.
+
+        Context metadata other than the built-in default, custom Docker config
+        directories, TLS settings and non-local hosts are intentionally left to
+        the CLI. This avoids changing contexts or guessing which daemon CLI uses.
+        """
+        env = os.environ
+        if not sys.platform.startswith('linux'):
+            return None, None
+        if 'DOCKER_API_VERSION' in env:
+            return None, None
+        if env.get('DOCKER_CONFIG') or any(env.get(name) for name in (
+                'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH')):
+            return None, None
+        context = env.get('DOCKER_CONTEXT')
+        if context and context != 'default':
+            return None, None
+        host = env.get('DOCKER_HOST')
+        config_path = Path.home() / '.docker' / 'config.json'
+        if config_path.exists():
+            try:
+                config = json.loads(config_path.read_text(encoding='utf-8'))
+                if not isinstance(config, dict):
+                    return None, None
+                configured_context = config.get('currentContext', 'default')
+            except (OSError, ValueError, AttributeError):
+                return None, None
+            if configured_context not in ('', 'default'):
+                return None, None
+        if host is not None and host != 'unix:///var/run/docker.sock':
+            return None, None
+        if host is not None and context:
+            # Docker gives DOCKER_CONTEXT precedence; only the recognized
+            # built-in context is safe to map without invoking CLI discovery.
+            return None, None
+        return Docker.LOCAL_SOCKET, env.get('DOCKER_API_VERSION')
+
+    def _socket_get(self, path: str, timeout: float | None = None) -> Any:
+        if not self.socket_path or (path != '/version' and not self.api_version):
+            raise RouteError('Docker Engine socket is not available')
+        request_timeout = self.timeout if timeout is None else max(0.001, timeout)
+        connection = http.client.HTTPConnection('localhost', timeout=request_timeout)
+        try:
+            connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            connection.sock.settimeout(request_timeout)
+            connection.sock.connect(self.socket_path)
+            api_path = path if path == '/version' else f'/v{self.api_version}{path}'
+            connection.request('GET', api_path)
+            response = connection.getresponse()
+            body = response.read(self.MAX_RESPONSE_BYTES + 1)
+            if len(body) > self.MAX_RESPONSE_BYTES:
+                raise RouteError('Docker Engine response is too large')
+            if response.status != 200:
+                raise RouteError('Docker Engine read failed')
+            return json.loads(body)
+        except RouteError:
+            raise
+        except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
+            raise RouteError('Docker Engine read failed or timed out') from exc
+        finally:
+            connection.close()
+
+    def _socket_mutation(self, path: str, payload: dict[str, Any] | None,
+                         expected_status: int) -> bytes:
+        """Issue one Engine mutation. An uncertain result is never retried."""
+        if not self.socket_path or not self.api_version:
+            raise RouteError('Docker Engine socket is not available')
+        connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
+        body = None if payload is None else json.dumps(payload, separators=(',', ':'))
+        headers = {} if body is None else {'Content-Type': 'application/json'}
+        try:
+            connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            connection.sock.settimeout(self.timeout)
+            connection.sock.connect(self.socket_path)
+            connection.request('POST', f'/v{self.api_version}{path}', body=body, headers=headers)
+            response = connection.getresponse()
+            if response.status != expected_status:
+                raise RouteError('Docker Engine mutation was not confirmed')
+            if expected_status == 204:
+                # RFC 9110 forbids a body for 204. Do not wait for or parse one.
+                return b''
+            length = response.getheader('Content-Length')
+            if length is None or not re.fullmatch(r'\d+', length):
+                raise MutationUncertain('Docker Engine mutation response length is uncertain')
+            size = int(length)
+            if size > self.MAX_RESPONSE_BYTES:
+                raise RouteError('Docker Engine mutation response is too large')
+            response_body = response.read(size)
+            if len(response_body) != size:
+                raise MutationUncertain('Docker Engine mutation response was truncated')
+            return response_body
+        except MutationUncertain:
+            raise
+        except RouteError:
+            raise
+        except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
+            raise MutationUncertain('Docker Engine mutation result is uncertain') from exc
+        finally:
+            connection.close()
+
+    def stop_container(self, ident: str, grace_seconds: int) -> None:
+        if not re.fullmatch(r'[0-9a-f]{64}', ident) or grace_seconds != 20:
+            raise RouteError('Docker Engine stop arguments are invalid')
+        self._socket_mutation(f'/containers/{ident}/stop?t=20', None, 204)
+
+    def connect_container(self, network_id: str, ident: str, alias: str) -> None:
+        if (not re.fullmatch(r'[0-9a-f]{64}', network_id)
+                or not re.fullmatch(r'[0-9a-f]{64}', ident) or alias != 'theia'):
+            raise RouteError('Docker Engine network arguments are invalid')
+        self._socket_mutation(f'/networks/{network_id}/connect',
+                              {'Container': ident, 'EndpointConfig': {'Aliases': ['theia']}}, 200)
+
+    def update_restart_policy(self, ident: str, name: str, retry_count: int) -> None:
+        """Set only RestartPolicy through one bounded Engine API request."""
+        if (not re.fullmatch(r'[0-9a-f]{64}', ident)
+                or name not in ('always', 'unless-stopped', 'on-failure')
+                or type(retry_count) is not int or retry_count < 0
+                or (name != 'on-failure' and retry_count != 0)):
+            raise RouteError('Docker Engine restart policy arguments are invalid')
+        payload = {'RestartPolicy': {'Name': name, 'MaximumRetryCount': retry_count}}
+        response_body = self._socket_mutation(f'/containers/{ident}/update', payload, 200)
+        try:
+            result = json.loads(response_body)
+            if (not isinstance(result, dict) or set(result) != {'Warnings'}
+                    or result['Warnings'] not in (None, [])):
+                raise RouteError('Docker Engine mutation response was not clean')
+        except MutationUncertain:
+            raise
+        except RouteError:
+            raise
+        except (ValueError, TypeError) as exc:
+            raise MutationUncertain('Docker Engine mutation result is uncertain') from exc
+
+    def _initialize_socket_api(self) -> None:
+        if not self.socket_path or self.api_version:
+            return
+        try:
+            version = self._socket_get('/version')
+            api = version.get('ApiVersion') if isinstance(version, dict) else None
+            if not isinstance(api, str) or not re.fullmatch(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', api):
+                raise ValueError('invalid Engine API version')
+            self.api_version = api
+        except (RouteError, ValueError, AttributeError):
+            # A local socket that cannot be positively identified does not
+            # receive reads; use the normal CLI path instead.
+            self.socket_path = None
+            self.api_version = None
 
     def run(self, *args: str) -> str:
         try:
@@ -52,19 +220,65 @@ class Docker:
             raise RouteError('Docker command failed or timed out') from exc
         return result.stdout.strip()
 
-    def container(self, ident: str) -> dict[str, Any]:
+    def container(self, ident: str, timeout: float | None = None) -> dict[str, Any]:
+        if not re.fullmatch(r'[0-9a-f]{64}', ident):
+            raise RouteError('Container ID must be the exact full ID requested')
+        if self.socket_path:
+            result = self._socket_get(f'/containers/{ident}/json', timeout)
+            if not isinstance(result, dict) or result.get('Id') != ident:
+                raise RouteError('Could not inspect requested container')
+            return result
         try:
             result = json.loads(self.run('inspect', ident))
-            if len(result) != 1:
+            if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict) or result[0].get('Id') != ident:
                 raise ValueError('ambiguous container inspect')
             return result[0]
         except (ValueError, IndexError, KeyError, TypeError) as exc:
             raise RouteError('Could not inspect requested container') from exc
 
+    def containers(self, identities: list[str]) -> dict[str, dict[str, Any]]:
+        """Freshly inspect containers in bounded CLI batches, keyed by immutable ID."""
+        if len(identities) != len(set(identities)):
+            raise RouteError('Container inspect request is ambiguous')
+        if self.socket_path:
+            if any(not re.fullmatch(r'[0-9a-f]{64}', ident) for ident in identities):
+                raise RouteError('Container ID must be the exact full ID requested')
+            result: dict[str, dict[str, Any]] = {}
+            for ident in identities:
+                container = self._socket_get(f'/containers/{ident}/json')
+                if not isinstance(container, dict) or container.get('Id') != ident:
+                    raise RouteError('Could not inspect requested containers')
+                result[ident] = container
+            return result
+        result: dict[str, dict[str, Any]] = {}
+        for offset in range(0, len(identities), self.INSPECT_BATCH_SIZE):
+            batch = identities[offset:offset + self.INSPECT_BATCH_SIZE]
+            try:
+                inspected = json.loads(self.run('inspect', *batch))
+                if not isinstance(inspected, list) or len(inspected) != len(batch):
+                    raise ValueError('ambiguous container inspect batch')
+                for container in inspected:
+                    ident = container.get('Id') if isinstance(container, dict) else None
+                    if ident not in batch or ident in result:
+                        raise ValueError('unexpected container identity in inspect batch')
+                    result[ident] = container
+                if any(ident not in result for ident in batch):
+                    raise ValueError('missing container identity in inspect batch')
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise RouteError('Could not inspect requested containers') from exc
+        return result
+
     def network(self, name: str) -> dict[str, Any]:
+        if not isinstance(name, str) or not name or '\x00' in name:
+            raise RouteError('Could not inspect requested network')
+        if self.socket_path:
+            result = self._socket_get(f'/networks/{urllib.parse.quote(name, safe="")}')
+            if not isinstance(result, dict) or (result.get('Name') != name and result.get('Id') != name):
+                raise RouteError('Could not inspect requested network')
+            return result
         try:
             result = json.loads(self.run('network', 'inspect', name))
-            if len(result) != 1:
+            if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict) or (result[0].get('Name') != name and result[0].get('Id') != name):
                 raise ValueError('ambiguous network inspect')
             return result[0]
         except (ValueError, IndexError, KeyError, TypeError) as exc:
@@ -170,8 +384,14 @@ def inspect_endpoints(net: dict[str, Any], docker: Docker, project: str) -> tupl
     for endpoint_id, metadata in raw.items():
         if not isinstance(endpoint_id, str) or not re.fullmatch(r'[0-9a-f]{64}', endpoint_id) or not isinstance(metadata, dict):
             raise RouteError('Network endpoint identity is ambiguous')
-    inspected = fetch_all(*[(lambda ident=ident: docker.container(ident)) for ident in raw]) if raw else []
-    for (endpoint_id, metadata), container in zip(raw.items(), inspected):
+    if raw:
+        batch_inspect = getattr(docker, 'containers', None)
+        inspected = (batch_inspect(list(raw)) if callable(batch_inspect) else
+                     {ident: docker.container(ident) for ident in raw})
+    else:
+        inspected = {}
+    for endpoint_id, metadata in raw.items():
+        container = inspected[endpoint_id]
         if container.get('Id') != endpoint_id:
             raise RouteError('Network endpoint inspect returned a different container')
         names = endpoint_names(metadata)
@@ -245,9 +465,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def role_containers(args: argparse.Namespace, docker: Docker) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     if args.active == args.candidate:
         raise RouteError('Active and candidate container IDs must differ')
-    caddy, active, candidate, net = fetch_all(
-        lambda: docker.container(args.caddy), lambda: docker.container(args.active),
-        lambda: docker.container(args.candidate), lambda: docker.network(args.network))
+    batch_inspect = getattr(docker, 'containers', None)
+    if callable(batch_inspect):
+        containers, net = fetch_all(lambda: batch_inspect([args.caddy, args.active, args.candidate]),
+                                    lambda: docker.network(args.network))
+        caddy, active, candidate = (containers[ident] for ident in (args.caddy, args.active, args.candidate))
+    else:
+        caddy, active, candidate, net = fetch_all(
+            lambda: docker.container(args.caddy), lambda: docker.container(args.active),
+            lambda: docker.container(args.candidate), lambda: docker.network(args.network))
     check_container(caddy, args.project, 'caddy', args.caddy)
     active_service = labels(active).get('com.docker.compose.service')
     candidate_service = labels(candidate).get('com.docker.compose.service')
@@ -296,7 +522,10 @@ def attach(args: argparse.Namespace, docker: Docker) -> None:
         raise RouteError('Stopped previous service still has a live network endpoint')
     require_unique_owner(net, docker, args.project, None)
     assert_inventory_unchanged(args, docker, net, inventory_snapshot)
-    docker.run('network', 'connect', '--alias', 'theia', net['Id'], args.candidate)
+    if getattr(docker, 'socket_path', None):
+        docker.connect_container(net['Id'], args.candidate, 'theia')
+    else:
+        docker.run('network', 'connect', '--alias', 'theia', net['Id'], args.candidate)
     after = assert_inventory(args, docker, net)
     endpoint = container_network(docker.container(args.candidate), after)
     require_unique_owner(after, docker, args.project, args.candidate)
@@ -371,6 +600,7 @@ def parser() -> argparse.ArgumentParser:
         q.add_argument('--timeout', type=int, default=15, help='Docker/HTTPS command timeout seconds')
         q.add_argument('--version-url', help='public HTTPS readiness URL')
         q.add_argument('--sha', help='expected build SHA (12 or 40 hexadecimal characters)')
+        q.add_argument('--_wait-for-switch', action='store_true', help=argparse.SUPPRESS)
     return p
 
 
@@ -382,6 +612,12 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     if args.command == 'verify' and (not args.version_url or not args.sha or not re.fullmatch(r'[0-9a-fA-F]{12}|[0-9a-fA-F]{40}', args.sha)):
         print('ERROR: verify requires --version-url and a 12- or 40-character hexadecimal --sha', file=sys.stderr)
         return 2
+    if args._wait_for_switch:
+        import select
+        print('QAAP_ROUTE_ARMED', flush=True)
+        ready, _, _ = select.select([sys.stdin], [], [], 180)
+        if not ready or sys.stdin.readline(32) != 'QAAP_ROUTE_GO\n':
+            return 2
     docker = docker or Docker(args.timeout)
     try:
         {'preflight': preflight, 'attach': attach, 'verify': verify, 'rollback': rollback}[args.command](args, docker)
