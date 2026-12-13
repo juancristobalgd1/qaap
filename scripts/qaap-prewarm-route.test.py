@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 import pathlib
+import subprocess
 import unittest
 from unittest import mock
 
@@ -97,6 +98,41 @@ def args(command, old=IDS['old'], new=IDS['new']):
 
 
 class RouteTest(unittest.TestCase):
+    def test_docker_cli_inspect_batches_are_bounded_and_identity_checked(self):
+        client = route.Docker()
+        identities = [f'{index:064x}' for index in range(130)]
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append(command)
+            batch = command[2:]
+            return subprocess.CompletedProcess(command, 0, json.dumps([{'Id': ident} for ident in batch]), '')
+
+        with mock.patch.object(route.subprocess, 'run', side_effect=run):
+            inspected = client.containers(identities)
+        self.assertEqual(list(inspected), identities)
+        self.assertEqual([len(call) - 2 for call in calls], [64, 64, 2])
+        self.assertTrue(all(call[:2] == ['docker', 'inspect'] for call in calls))
+
+    def test_docker_cli_inspect_batch_rejects_ambiguous_results_without_leaking_output(self):
+        client = route.Docker()
+        ids = ['a' * 64, 'b' * 64]
+        for payload in ([{'Id': ids[0]}, {'Id': ids[0]}], [{'Id': ids[0]}], [{'Id': 'c' * 64}, {'Id': ids[1]}]):
+            with self.subTest(payload=payload), mock.patch.object(
+                    route.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                        ['docker', 'inspect'], 0, json.dumps(payload), '')):
+                with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested containers$'):
+                    client.containers(ids)
+
+    def test_docker_cli_inspect_batch_rejects_duplicate_request_and_cli_failure(self):
+        client = route.Docker()
+        with self.assertRaises(route.RouteError):
+            client.containers(['a' * 64, 'a' * 64])
+        failure = subprocess.CalledProcessError(1, ['docker', 'inspect'], stderr='secret daemon detail')
+        with mock.patch.object(route.subprocess, 'run', side_effect=failure):
+            with self.assertRaisesRegex(route.RouteError, '^Docker command failed or timed out$'):
+                client.containers(['a' * 64])
+
     def test_preflight_has_caddy_searxng_neighbor_and_waiting_candidate(self):
         docker = FakeDocker()
         route.preflight(args('preflight'), docker)

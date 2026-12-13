@@ -41,6 +41,8 @@ class RouteError(Exception):
 
 
 class Docker:
+    INSPECT_BATCH_SIZE = 64
+
     def __init__(self, timeout: int = 15) -> None:
         self.timeout = timeout
 
@@ -60,6 +62,28 @@ class Docker:
             return result[0]
         except (ValueError, IndexError, KeyError, TypeError) as exc:
             raise RouteError('Could not inspect requested container') from exc
+
+    def containers(self, identities: list[str]) -> dict[str, dict[str, Any]]:
+        """Freshly inspect containers in bounded CLI batches, keyed by immutable ID."""
+        if len(identities) != len(set(identities)):
+            raise RouteError('Container inspect request is ambiguous')
+        result: dict[str, dict[str, Any]] = {}
+        for offset in range(0, len(identities), self.INSPECT_BATCH_SIZE):
+            batch = identities[offset:offset + self.INSPECT_BATCH_SIZE]
+            try:
+                inspected = json.loads(self.run('inspect', *batch))
+                if not isinstance(inspected, list) or len(inspected) != len(batch):
+                    raise ValueError('ambiguous container inspect batch')
+                for container in inspected:
+                    ident = container.get('Id') if isinstance(container, dict) else None
+                    if ident not in batch or ident in result:
+                        raise ValueError('unexpected container identity in inspect batch')
+                    result[ident] = container
+                if any(ident not in result for ident in batch):
+                    raise ValueError('missing container identity in inspect batch')
+            except (ValueError, TypeError, AttributeError) as exc:
+                raise RouteError('Could not inspect requested containers') from exc
+        return result
 
     def network(self, name: str) -> dict[str, Any]:
         try:
@@ -170,8 +194,14 @@ def inspect_endpoints(net: dict[str, Any], docker: Docker, project: str) -> tupl
     for endpoint_id, metadata in raw.items():
         if not isinstance(endpoint_id, str) or not re.fullmatch(r'[0-9a-f]{64}', endpoint_id) or not isinstance(metadata, dict):
             raise RouteError('Network endpoint identity is ambiguous')
-    inspected = fetch_all(*[(lambda ident=ident: docker.container(ident)) for ident in raw]) if raw else []
-    for (endpoint_id, metadata), container in zip(raw.items(), inspected):
+    if raw:
+        batch_inspect = getattr(docker, 'containers', None)
+        inspected = (batch_inspect(list(raw)) if callable(batch_inspect) else
+                     {ident: docker.container(ident) for ident in raw})
+    else:
+        inspected = {}
+    for endpoint_id, metadata in raw.items():
+        container = inspected[endpoint_id]
         if container.get('Id') != endpoint_id:
             raise RouteError('Network endpoint inspect returned a different container')
         names = endpoint_names(metadata)
@@ -245,9 +275,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def role_containers(args: argparse.Namespace, docker: Docker) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     if args.active == args.candidate:
         raise RouteError('Active and candidate container IDs must differ')
-    caddy, active, candidate, net = fetch_all(
-        lambda: docker.container(args.caddy), lambda: docker.container(args.active),
-        lambda: docker.container(args.candidate), lambda: docker.network(args.network))
+    batch_inspect = getattr(docker, 'containers', None)
+    if callable(batch_inspect):
+        containers, net = fetch_all(lambda: batch_inspect([args.caddy, args.active, args.candidate]),
+                                    lambda: docker.network(args.network))
+        caddy, active, candidate = (containers[ident] for ident in (args.caddy, args.active, args.candidate))
+    else:
+        caddy, active, candidate, net = fetch_all(
+            lambda: docker.container(args.caddy), lambda: docker.container(args.active),
+            lambda: docker.container(args.candidate), lambda: docker.network(args.network))
     check_container(caddy, args.project, 'caddy', args.caddy)
     active_service = labels(active).get('com.docker.compose.service')
     candidate_service = labels(candidate).get('com.docker.compose.service')
