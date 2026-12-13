@@ -4,6 +4,10 @@ import copy
 import importlib.util
 import json
 import pathlib
+import socket
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import subprocess
 import unittest
 from unittest import mock
@@ -98,6 +102,80 @@ def args(command, old=IDS['old'], new=IDS['new']):
 
 
 class RouteTest(unittest.TestCase):
+    def test_local_socket_selection_is_conservative(self):
+        cases = [
+            ({'DOCKER_HOST': 'tcp://remote:2376'}, False),
+            ({'DOCKER_CONTEXT': 'production'}, False),
+            ({'DOCKER_CONFIG': '/custom/docker'}, False),
+            ({'DOCKER_TLS_VERIFY': '1'}, False),
+            ({'DOCKER_HOST': 'unix:///var/run/docker.sock'}, True),
+            ({}, True),
+        ]
+        with tempfile.TemporaryDirectory() as home:
+            docker_dir = pathlib.Path(home) / '.docker'
+            docker_dir.mkdir()
+            with mock.patch.object(route.Path, 'home', return_value=pathlib.Path(home)):
+                for env, expected in cases:
+                    with self.subTest(env=env), mock.patch.dict(route.os.environ, env, clear=True):
+                        if expected:
+                            self.assertEqual(route.Docker._local_socket_api(), ('/var/run/docker.sock', None))
+                        else:
+                            self.assertEqual(route.Docker._local_socket_api(), (None, None))
+                (docker_dir / 'config.json').write_text('{"currentContext":"remote"}', encoding='utf-8')
+                with mock.patch.dict(route.os.environ, {}, clear=True):
+                    self.assertEqual(route.Docker._local_socket_api(), (None, None))
+
+    def test_socket_reads_use_temporary_unix_engine_and_validate_identity(self):
+        calls = []
+        ident = 'a' * 64
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                calls.append(self.path)
+                if self.path == '/version':
+                    payload = {'ApiVersion': '1.46'}
+                elif self.path == f'/v1.46/containers/{ident}/json':
+                    payload = {'Id': ident, 'State': {'Running': True}}
+                else:
+                    payload = {'Id': 'b' * 64}
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        class UnixHTTPServer(HTTPServer):
+            address_family = socket.AF_UNIX
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / 'docker.sock')
+            server = UnixHTTPServer(path, Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = route.Docker()
+                client.socket_path = path
+                self.assertEqual(client.containers([ident])[ident]['Id'], ident)
+                self.assertEqual(calls, ['/version', f'/v1.46/containers/{ident}/json'])
+                with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested containers$'):
+                    client.containers(['c' * 64])
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
+    def test_socket_http_error_is_closed_and_does_not_fall_back_to_cli(self):
+        client = route.Docker()
+        client.socket_path = '/tmp/not-a-docker-socket'
+        client.api_version = '1.46'
+        with mock.patch.object(client, 'run') as cli:
+            with self.assertRaisesRegex(route.RouteError, '^Docker Engine read failed or timed out$'):
+                client.container('a' * 64)
+            cli.assert_not_called()
+
     def test_docker_cli_inspect_batches_are_bounded_and_identity_checked(self):
         client = route.Docker()
         identities = [f'{index:064x}' for index in range(130)]

@@ -26,12 +26,17 @@ hexadecimal characters; longer 40-character test SHAs are also accepted.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import os
 import re
+import socket
 import ssl
 import subprocess
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import sys
+import urllib.parse
 import urllib.request
 from typing import Any
 
@@ -42,9 +47,81 @@ class RouteError(Exception):
 
 class Docker:
     INSPECT_BATCH_SIZE = 64
+    LOCAL_SOCKET = '/var/run/docker.sock'
 
     def __init__(self, timeout: int = 15) -> None:
         self.timeout = timeout
+        self.socket_path, self.api_version = self._local_socket_api()
+
+    @staticmethod
+    def _local_socket_api() -> tuple[str | None, str | None]:
+        """Use the local Engine only when standard CLI selection is unambiguous.
+
+        Context metadata other than the built-in default, custom Docker config
+        directories, TLS settings and non-local hosts are intentionally left to
+        the CLI. This avoids changing contexts or guessing which daemon CLI uses.
+        """
+        env = os.environ
+        if env.get('DOCKER_CONFIG') or any(env.get(name) for name in (
+                'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH')):
+            return None, None
+        context = env.get('DOCKER_CONTEXT')
+        if context and context != 'default':
+            return None, None
+        host = env.get('DOCKER_HOST')
+        config_path = Path.home() / '.docker' / 'config.json'
+        if config_path.exists():
+            try:
+                config = json.loads(config_path.read_text(encoding='utf-8'))
+                configured_context = config.get('currentContext', 'default')
+            except (OSError, ValueError, AttributeError):
+                return None, None
+            if configured_context not in ('', 'default'):
+                return None, None
+        if host is not None and host != 'unix:///var/run/docker.sock':
+            return None, None
+        if host is not None and context:
+            # Docker gives DOCKER_CONTEXT precedence; only the recognized
+            # built-in context is safe to map without invoking CLI discovery.
+            return None, None
+        return Docker.LOCAL_SOCKET, env.get('DOCKER_API_VERSION')
+
+    def _socket_get(self, path: str) -> Any:
+        if not self.socket_path or (path != '/version' and not self.api_version):
+            raise RouteError('Docker Engine socket is not available')
+        connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
+        try:
+            connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            connection.sock.settimeout(self.timeout)
+            connection.sock.connect(self.socket_path)
+            api_path = path if path == '/version' else f'/v{self.api_version}{path}'
+            connection.request('GET', api_path)
+            response = connection.getresponse()
+            body = response.read()
+            if response.status != 200:
+                raise RouteError('Docker Engine read failed')
+            return json.loads(body)
+        except RouteError:
+            raise
+        except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
+            raise RouteError('Docker Engine read failed or timed out') from exc
+        finally:
+            connection.close()
+
+    def _initialize_socket_api(self) -> None:
+        if not self.socket_path or self.api_version:
+            return
+        try:
+            version = self._socket_get('/version')
+            api = version.get('ApiVersion') if isinstance(version, dict) else None
+            if not isinstance(api, str) or not re.fullmatch(r'\d+\.\d+', api):
+                raise ValueError('invalid Engine API version')
+            self.api_version = api
+        except (RouteError, ValueError, AttributeError):
+            # A local socket that cannot be positively identified does not
+            # receive reads; use the normal CLI path instead.
+            self.socket_path = None
+            self.api_version = None
 
     def run(self, *args: str) -> str:
         try:
@@ -55,6 +132,14 @@ class Docker:
         return result.stdout.strip()
 
     def container(self, ident: str) -> dict[str, Any]:
+        self._initialize_socket_api()
+        if self.socket_path:
+            if not re.fullmatch(r'[0-9a-f]{64}', ident):
+                raise RouteError('Container ID must be the exact full ID requested')
+            result = self._socket_get(f'/containers/{ident}/json')
+            if not isinstance(result, dict):
+                raise RouteError('Could not inspect requested container')
+            return result
         try:
             result = json.loads(self.run('inspect', ident))
             if len(result) != 1:
@@ -67,6 +152,17 @@ class Docker:
         """Freshly inspect containers in bounded CLI batches, keyed by immutable ID."""
         if len(identities) != len(set(identities)):
             raise RouteError('Container inspect request is ambiguous')
+        self._initialize_socket_api()
+        if self.socket_path:
+            if any(not re.fullmatch(r'[0-9a-f]{64}', ident) for ident in identities):
+                raise RouteError('Container ID must be the exact full ID requested')
+            result: dict[str, dict[str, Any]] = {}
+            for ident in identities:
+                container = self._socket_get(f'/containers/{ident}/json')
+                if not isinstance(container, dict) or container.get('Id') != ident:
+                    raise RouteError('Could not inspect requested containers')
+                result[ident] = container
+            return result
         result: dict[str, dict[str, Any]] = {}
         for offset in range(0, len(identities), self.INSPECT_BATCH_SIZE):
             batch = identities[offset:offset + self.INSPECT_BATCH_SIZE]
@@ -86,6 +182,12 @@ class Docker:
         return result
 
     def network(self, name: str) -> dict[str, Any]:
+        self._initialize_socket_api()
+        if self.socket_path:
+            result = self._socket_get(f'/networks/{urllib.parse.quote(name, safe="")}')
+            if not isinstance(result, dict):
+                raise RouteError('Could not inspect requested network')
+            return result
         try:
             result = json.loads(self.run('network', 'inspect', name))
             if len(result) != 1:
