@@ -117,6 +117,11 @@ export interface StickyComposerActivityStackOptions {
      * turn runs. Once it moves, the handoff banner above the transcript owns Bring back / Try again.
      */
     cloudMove?: StickyComposerCloudMoveAction;
+    /**
+     * "Push & create PR" for a clean branch that is ahead of the default branch (GitHub projects only). It
+     * stays available after the commit menu is gone, so commits made elsewhere can still reach GitHub.
+     */
+    pushCreatePr?: () => void;
 }
 
 /** The composer's "Move to cloud" chip. */
@@ -177,7 +182,7 @@ function stickyComposerHasChangesToReview(options: StickyComposerActivityStackOp
  * the git snapshot to become non-empty, which then satisfies `stickyComposerHasChangesToReview`
  * and naturally shows the row again.
  */
-function stickyComposerHasWorkRow(options: StickyComposerActivityStackOptions): boolean {
+function stickyComposerHasPostEditWork(options: StickyComposerActivityStackOptions): boolean {
     return stickyComposerHasChangesToReview(options)
         || !!options.hasCommittableChanges
         // A preview/run action belongs to the post-edit state. A stale preview URL must not
@@ -187,14 +192,22 @@ function stickyComposerHasWorkRow(options: StickyComposerActivityStackOptions): 
         || !!(options.previewRequested && !!options.onRunApp);
 }
 
+/** A clean branch that is ahead of the default branch keeps the row with Push & create PR alone. */
+function stickyComposerHasWorkRow(options: StickyComposerActivityStackOptions): boolean {
+    return stickyComposerHasPostEditWork(options) || !!options.pushCreatePr;
+}
+
 /** The row also carries "Move to cloud", so it renders for any open conversation that can move. */
 function stickyComposerHasActivityRow(options: StickyComposerActivityStackOptions): boolean {
     return stickyComposerHasWorkRow(options) || !!options.cloudMove;
 }
 
-/** Run app / Starting preview… / View Preview belong to the post-edit row, never to a row kept only for the cloud move. */
+/**
+ * Run app / Starting preview… / View Preview belong to the post-edit row, never to a row kept only for the
+ * cloud move or for Push & create PR (a clean task must not gain a Run app chip).
+ */
 function stickyComposerShowsRunPreview(options: StickyComposerActivityStackOptions): boolean {
-    return stickyComposerHasWorkRow(options) && (!!options.onRunApp || !!options.onOpenPreview);
+    return stickyComposerHasPostEditWork(options) && (!!options.onRunApp || !!options.onOpenPreview);
 }
 
 /**
@@ -242,6 +255,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.onUndoAll ? 1 : 0,
         options.changedFilesBulkBusy ? 1 : 0,
         options.cloudMove ? (options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
+        options.pushCreatePr ? 1 : 0,
     ].join('|');
 }
 
@@ -265,7 +279,7 @@ export function patchStickyComposerChangesPillHost(
         : ((stats?.added ?? 0) > 0 || (stats?.removed ?? 0) > 0 ? 1 : 0));
     const hasCommitAction = !!options.onCommitAction && !!options.hasCommittableChanges;
     const showApproveCommit = hasCommitAction && !options.hideApproveCommit;
-    const hasNextActions = stickyComposerShowsRunPreview(options) || !!options.cloudMove;
+    const hasNextActions = stickyComposerShowsRunPreview(options) || !!options.cloudMove || !!options.pushCreatePr;
     const hasChangesMenu = buildChangesMenuItems(options).length > 0;
     const existingCommitGroup = row.querySelector(':scope > .theia-mobile-sticky-composer-commit-group');
     if (!!existingCommitGroup !== hasCommitAction) {
@@ -549,7 +563,7 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
 }
 
 function renderChangesNextActions(options: StickyComposerActivityStackOptions): HTMLElement | undefined {
-    if (!stickyComposerShowsRunPreview(options) && !options.cloudMove) {
+    if (!stickyComposerShowsRunPreview(options) && !options.cloudMove && !options.pushCreatePr) {
         return undefined;
     }
     const group = document.createElement('div');
@@ -561,6 +575,14 @@ function renderChangesNextActions(options: StickyComposerActivityStackOptions): 
 function patchChangesNextActions(group: HTMLElement, options: StickyComposerActivityStackOptions): void {
     group.replaceChildren();
     appendRunPreviewNextAction(group, options);
+    if (options.pushCreatePr) {
+        group.append(createChangesNextActionButton({
+            className: 'theia-mod-push-create-pr',
+            label: nls.localize('qaap/mobileProjects/stickyComposerPushCreatePr', 'Push & create PR'),
+            iconClass: 'codicon-git-pull-request',
+            onClick: options.pushCreatePr,
+        }));
+    }
     if (options.cloudMove) {
         group.append(createCloudMoveNextActionButton(options.cloudMove));
     }

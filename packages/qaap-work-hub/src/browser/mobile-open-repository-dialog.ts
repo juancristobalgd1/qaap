@@ -585,7 +585,7 @@ export class MobileOpenRepositoryDialog {
         this.progressDetail.hidden = !this.progressDetail.textContent;
         const planLimited = job.state === 'failed' && QaapPlanLimit.isPlanLimitCode(job.errorCode);
         this.progressError.textContent = planLimited
-            ? QaapPlanLimit.describe('repo_limit')
+            ? QaapPlanLimit.describe('repo_limit', { limit: job.limit, activeRepositories: job.activeRepositories })
             : job.state === 'failed' ? job.error ?? '' : '';
         this.progressError.hidden = !this.progressError.textContent;
         this.progressUpgrade.hidden = !(planLimited && this.delegate.openBillingSheet);

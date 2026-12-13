@@ -204,6 +204,10 @@ export interface QaapGithubWorkspaceJob {
     readonly error?: string;
     /** Machine readable failure code, e.g. `plan_limit` (see qaap-plan-limit.ts; legacy `plan_repo_limit`). */
     readonly errorCode?: string;
+    /** Plan repo cap behind a `plan_limit` failure; absent from older servers. */
+    readonly limit?: number;
+    /** Display names of the active repositories counted against the cap; absent from older servers. */
+    readonly activeRepositories?: string[];
     readonly result?: QaapGithubOpenRepositoryResponse;
     readonly startedAt: number;
     readonly updatedAt: number;

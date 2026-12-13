@@ -191,6 +191,7 @@ import { QaapDockerControlPlaneContribution } from './qaap-docker-control-plane-
 import { QaapTenantActivityContribution } from './qaap-tenant-activity-contribution';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapTenantContainerReaper } from './qaap-tenant-container-reaper';
+import { QaapTenantBackendImageRefresher } from './qaap-tenant-backend-refresher';
 import { QaapTenantRuntimeEndpoint } from './qaap-tenant-runtime-endpoint';
 import { QaapTenantUpdateEndpoint } from './qaap-tenant-update-endpoint';
 import { QaapFrontendConnectionReleaseEndpoint } from './qaap-frontend-connection-release-endpoint';
@@ -263,6 +264,7 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapTenantActivityTracker).toSelf().inSingletonScope();
     bind(QaapTenantActivityContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTenantActivityContribution);
+    bind(QaapTenantBackendImageRefresher).toSelf().inSingletonScope();
     bind(QaapTenantContainerReaper).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTenantContainerReaper);
     bind(QaapTenantRuntimeEndpoint).toSelf().inSingletonScope();

@@ -88,6 +88,7 @@ describe('mobile-projects-transcript-sticky-composer commit root for a worktree 
             markPendingGitActionFailed: () => undefined,
             composerChangesResolvedByConversationId: new Set(),
             composerCleanTreeByConversationId: new Set(),
+            composerPushCreatePrStateByConversationId: new Map(),
             appendRunningGitActionToTranscript: () => 'pending-1',
             settleGitActionInTranscript: () => undefined,
             host: {

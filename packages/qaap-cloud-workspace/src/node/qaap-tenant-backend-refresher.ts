@@ -1,0 +1,308 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { inject, injectable } from '@theia/core/shared/inversify';
+import {
+    QaapDockerOrchestrator,
+    type QaapManagedTenantContainer,
+    type QaapTenantBackendRefreshResult,
+} from './qaap-docker-orchestrator';
+import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
+import { QaapTenantRuntimeStore, type QaapTenantRuntimeRecord } from './qaap-tenant-runtime-store';
+
+/** A tenant backend must have been quiet at least this long before it is refreshed (30 min). */
+const DEFAULT_QUIET_MS = 30 * 60 * 1000;
+/** A tenant idle longer than this is not worth waking a backend for (24 h). */
+const DEFAULT_ACTIVE_WITHIN_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_CONCURRENCY = 1;
+const MAX_CONCURRENCY = 2;
+/** Failures of one tenant on one serving image before it is left alone until the image changes. */
+const BACKOFF_FAILURES = 2;
+/** Consecutive failed refreshes, across tenants, that open the circuit until the process restarts. */
+const CIRCUIT_FAILURES = 3;
+
+interface RefreshCandidate {
+    readonly tenantLogin: string;
+    readonly record: QaapTenantRuntimeRecord;
+    readonly paused: boolean;
+    readonly lastActivityMs: number;
+    /** Why a cheap check excluded it; logged only if its image turns out to be stale, so current tenants stay silent. */
+    readonly skipReason?: 'protected' | 'expiring' | 'backoff';
+}
+
+interface RefreshRunCounters {
+    refreshed: number;
+    current: number;
+    skipped: number;
+    deferred: number;
+    failed: number;
+}
+
+/**
+ * Recreates stale tenant backends (an older image than the serving one) in the background, so the next user
+ * visit finds them on the current image instead of paying the recreation. Off unless
+ * `QAAP_TENANT_BACKEND_REFRESH` is set. Started by the reaper after each sweep, never awaited by it.
+ *
+ * It only touches backends that are running or frozen, quiet for a while, used within a day and not busy, and it
+ * never interrupts a turn. A backend that was frozen is frozen again afterwards, unless somebody used the tenant
+ * meanwhile or the refresh was deferred or failed. The store and the metrics are read, never written.
+ */
+@injectable()
+export class QaapTenantBackendImageRefresher {
+
+    @inject(QaapDockerOrchestrator)
+    protected readonly docker: QaapDockerOrchestrator;
+
+    @inject(QaapTenantActivityTracker)
+    protected readonly activity: QaapTenantActivityTracker;
+
+    @inject(QaapTenantRuntimeStore)
+    protected readonly store: QaapTenantRuntimeStore;
+
+    /** The one run in flight; a kick while it runs does nothing. */
+    protected running: Promise<void> | undefined;
+    /** Tenants whose backend a refresh is currently recreating (the reaper must not stop or freeze them). */
+    protected readonly inFlight = new Set<string>();
+    /** Failed refreshes per tenant, for the per-image backoff. */
+    protected readonly failures = new Map<string, { readonly image: string; count: number }>();
+    protected consecutiveFailures = 0;
+    protected circuitOpen = false;
+
+    /** `QAAP_TENANT_BACKEND_REFRESH`: off by default; read on every kick so an operator can toggle it. */
+    isEnabled(): boolean {
+        return /^(1|true|yes)$/i.test(process.env.QAAP_TENANT_BACKEND_REFRESH?.trim() ?? '');
+    }
+
+    /**
+     * Starts one refresh run unless one is already running. Returns at once: the run, its errors and its logs
+     * stay inside this class. `now` is the sweep time the idle thresholds are measured from.
+     */
+    kick(now = Date.now()): void {
+        if (this.running || !this.isEnabled()) {
+            return;
+        }
+        this.running = this.runSweep(now)
+            .catch(error => {
+                console.warn(`[qaap-tenant] backend refresh run failed: ${errorMessage(error)}`);
+            })
+            .finally(() => {
+                this.running = undefined;
+            });
+    }
+
+    /** Resolves when the run in flight, if any, has finished. */
+    async whenIdle(): Promise<void> {
+        await this.running;
+    }
+
+    /** True while a refresh is recreating this tenant's backend. The reaper then neither stops nor freezes it. */
+    isRefreshing(ownerLogin: string): boolean {
+        return this.inFlight.has(ownerLogin.trim().toLowerCase());
+    }
+
+    /** `QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY`: how many backends are refreshed at once, 1 or 2 (default 1). */
+    protected concurrency(): number {
+        const configured = parseNonNegativeInteger(process.env.QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY, DEFAULT_CONCURRENCY);
+        return Math.min(MAX_CONCURRENCY, Math.max(1, configured));
+    }
+
+    /** `QAAP_TENANT_BACKEND_REFRESH_QUIET_MS`: minimum time since the tenant's last activity (default 30 min). */
+    protected quietMs(): number {
+        return parseNonNegativeInteger(process.env.QAAP_TENANT_BACKEND_REFRESH_QUIET_MS, DEFAULT_QUIET_MS);
+    }
+
+    /** `QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS`: maximum time since the last activity (default 24 h). */
+    protected activeWithinMs(): number {
+        return parseNonNegativeInteger(process.env.QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS, DEFAULT_ACTIVE_WITHIN_MS);
+    }
+
+    protected async runSweep(now: number): Promise<void> {
+        if (this.circuitOpen || !this.docker.isBackendPerTenantEnabled()) {
+            return;
+        }
+        const started = Date.now();
+        const concurrency = this.concurrency();
+        const serving = await this.docker.describeTenantServingImage();
+        const image = serving.id ?? serving.reference;
+        const considered = await this.candidates(now, image);
+        const stale: RefreshCandidate[] = [];
+        let skippedBeforeRun = 0;
+        for (const candidate of considered) {
+            if (await this.docker.isTenantBackendImageStale(candidate.tenantLogin) !== true) {
+                continue;
+            }
+            if (candidate.skipReason) {
+                skippedBeforeRun += 1;
+                this.logSkipped(candidate.tenantLogin, candidate.skipReason);
+                continue;
+            }
+            stale.push(candidate);
+        }
+        if (stale.length === 0) {
+            // The reaper kicks every few minutes; a run with nothing to refresh stays out of the logs.
+            return;
+        }
+        console.info(`[qaap-tenant] backend refresh run start stale=${stale.length} candidates=${considered.length} `
+            + `concurrency=${concurrency} image=${serving.reference} id=${serving.id ?? 'unknown'}`);
+        const counters: RefreshRunCounters = { refreshed: 0, current: 0, skipped: skippedBeforeRun, deferred: 0, failed: 0 };
+        const queue = [...stale];
+        await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => this.drain(queue, image, counters)));
+        if (this.circuitOpen) {
+            console.warn(`[qaap-tenant] backend refresh run aborted: circuit open after ${CIRCUIT_FAILURES} consecutive failures; `
+                + 'no further refreshes until the control plane restarts');
+            return;
+        }
+        console.info(`[qaap-tenant] backend refresh run done refreshed=${counters.refreshed} current=${counters.current} `
+            + `skipped=${counters.skipped} deferred=${counters.deferred} failed=${counters.failed} ms=${Date.now() - started}`);
+    }
+
+    /**
+     * Running or frozen managed backends that pass the cheap checks, most recently used first. The image is
+     * only needed for the per-image backoff.
+     */
+    protected async candidates(now: number, image: string): Promise<RefreshCandidate[]> {
+        const backends = new Map<string, QaapManagedTenantContainer>();
+        for (const container of await this.docker.listManagedTenantContainers()) {
+            const login = container.tenantLogin?.trim().toLowerCase();
+            if (login && container.kind === 'backend' && (container.running || container.paused)) {
+                backends.set(login, container);
+            }
+        }
+        const quietMs = this.quietMs();
+        const activeWithinMs = this.activeWithinMs();
+        const result: RefreshCandidate[] = [];
+        for (const [login, container] of backends) {
+            const record = this.store.get(login);
+            if (!record) {
+                continue;
+            }
+            const lastActivityMs = Date.parse(record.lastActivityAt ?? '');
+            if (!Number.isFinite(lastActivityMs)) {
+                continue;
+            }
+            const idleMs = now - lastActivityMs;
+            if (idleMs < quietMs || idleMs > activeWithinMs) {
+                continue;
+            }
+            const destroyAt = Date.parse(record.destroyAfter ?? '');
+            const failure = this.failures.get(login);
+            const skipReason = this.activity.isProtected(login, now) ? 'protected'
+                : Number.isFinite(destroyAt) && destroyAt - now < quietMs ? 'expiring'
+                    : failure && failure.image === image && failure.count >= BACKOFF_FAILURES ? 'backoff'
+                        : undefined;
+            result.push({ tenantLogin: login, record, paused: container.paused === true, lastActivityMs, skipReason });
+        }
+        return result.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+    }
+
+    /** One worker of the pool: takes candidates from the shared queue until it is empty or the circuit opens. */
+    protected async drain(queue: RefreshCandidate[], image: string, counters: RefreshRunCounters): Promise<void> {
+        for (let next = queue.shift(); next && !this.circuitOpen; next = queue.shift()) {
+            await this.refreshOne(next, image, counters);
+        }
+    }
+
+    protected async refreshOne(candidate: RefreshCandidate, image: string, counters: RefreshRunCounters): Promise<void> {
+        const login = candidate.tenantLogin;
+        if (this.activity.isProtected(login)) {
+            counters.skipped += 1;
+            this.logSkipped(login, 'protected');
+            return;
+        }
+        const started = Date.now();
+        this.inFlight.add(login);
+        try {
+            let result: QaapTenantBackendRefreshResult;
+            try {
+                result = await this.docker.refreshStaleTenantBackendInBackground(login);
+            } catch (error) {
+                result = { outcome: 'failed', wasPaused: candidate.paused, phases: {}, error: errorMessage(error) };
+            }
+            const ms = Date.now() - started;
+            const phases = formatPhases(result.phases);
+            switch (result.outcome) {
+                case 'refreshed': {
+                    const frozenAgain = result.wasPaused && await this.repause(candidate);
+                    counters.refreshed += 1;
+                    this.recordSuccess(login);
+                    console.info(`[qaap-tenant] backend refresh ${login} refreshed ${ms}ms ${phases} restored=${frozenAgain ? 'paused' : 'running'}`);
+                    break;
+                }
+                case 'current':
+                    counters.current += 1;
+                    break;
+                case 'busy':
+                case 'unanswered':
+                case 'in-flight':
+                    counters.skipped += 1;
+                    this.logSkipped(login, result.outcome);
+                    break;
+                case 'deferred':
+                    // Turns started meanwhile: the stale backend keeps serving and is never frozen.
+                    counters.deferred += 1;
+                    this.consecutiveFailures = 0;
+                    console.info(`[qaap-tenant] backend refresh ${login} deferred ${ms}ms ${phases}: agent turns are running; restored=running`);
+                    break;
+                case 'failed':
+                    counters.failed += 1;
+                    this.recordFailure(login, image);
+                    console.warn(`[qaap-tenant] backend refresh ${login} failed ${ms}ms ${phases}: ${result.error ?? 'unknown error'}`);
+                    break;
+            }
+        } finally {
+            this.inFlight.delete(login);
+        }
+    }
+
+    /**
+     * Freezes a refreshed backend again, as the reaper had it, unless somebody used the tenant since the run
+     * selected it or the protection window opened. Otherwise the backend stays running.
+     */
+    protected async repause(candidate: RefreshCandidate): Promise<boolean> {
+        const login = candidate.tenantLogin;
+        const latest = this.store.get(login);
+        if (this.activity.isProtected(login) || (latest?.lastActivityAt ?? '') !== (candidate.record.lastActivityAt ?? '')) {
+            return false;
+        }
+        try {
+            return await this.docker.pauseTenantBackend(login);
+        } catch (error) {
+            console.warn(`[qaap-tenant] backend refresh ${login} could not be frozen again: ${errorMessage(error)}`);
+            return false;
+        }
+    }
+
+    protected recordSuccess(login: string): void {
+        this.failures.delete(login);
+        this.consecutiveFailures = 0;
+    }
+
+    protected recordFailure(login: string, image: string): void {
+        const previous = this.failures.get(login);
+        this.failures.set(login, { image, count: previous?.image === image ? previous.count + 1 : 1 });
+        this.consecutiveFailures += 1;
+        if (this.consecutiveFailures >= CIRCUIT_FAILURES) {
+            this.circuitOpen = true;
+        }
+    }
+
+    protected logSkipped(login: string, reason: string): void {
+        console.info(`[qaap-tenant] backend refresh ${login} skipped ${reason}`);
+    }
+}
+
+function parseNonNegativeInteger(raw: string | undefined, fallback: number): number {
+    const value = Number.parseInt(raw?.trim() || '', 10);
+    return Number.isInteger(value) && value >= 0 ? value : fallback;
+}
+
+function formatPhases(phases: Readonly<Record<string, number>>): string {
+    const entries = Object.entries(phases).map(([phase, ms]) => `${phase}=${ms}ms`);
+    return `phases=${entries.length > 0 ? entries.join(',') : '-'}`;
+}
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}

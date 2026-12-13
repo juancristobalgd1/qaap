@@ -81,6 +81,10 @@ activity; the next request (normally the `GET /` that loads the page) starts the
 | `QAAP_TENANT_PAUSE_AFTER_MS` | `1800000` (30 min) | Idle time before the reaper freezes a tenant backend with `docker pause`. A frozen backend keeps its memory but gets no CPU; the next request resumes it in well under a second (wake `action=resumed`) instead of a cold boot. It is stopped on the idle timeout as before. `0`, or a value not below the idle timeout, disables freezing. |
 | `QAAP_TENANT_DESTROY_AFTER_MS` | `86400000` (24 h) | Retention of stopped containers before they are removed. Tenant data is never removed. |
 | `QAAP_TENANT_REAPER_INTERVAL_MS` | `300000` (5 min) | Sweep interval, so a runtime stops up to one interval after its idle timeout. |
+| `QAAP_TENANT_BACKEND_REFRESH` | `0` (off) | Set to `1` to recreate stale tenant backends (older image than the serving one) in the background after each reaper sweep. Only running or frozen backends are refreshed; a busy backend is skipped, and a recreation that Docker defers because a turn started meanwhile keeps the old backend. A frozen backend is frozen again afterwards unless somebody used the tenant meanwhile. Logs `[qaap-tenant] backend refresh …`. |
+| `QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY` | `1` | Backends refreshed at once, 1 or 2 (other values fall back to 1). Keep 1 on a small VPS: each recreation is a CPU burst. |
+| `QAAP_TENANT_BACKEND_REFRESH_QUIET_MS` | `1800000` (30 min) | A tenant must have had no activity for this long before its backend is refreshed. |
+| `QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS` | `86400000` (24 h) | A tenant idle for longer than this is not refreshed. A tenant whose record is due to be destroyed within the quiet window is skipped as well. |
 | `QAAP_TENANT_BACKEND_READY_TIMEOUT_MS` | `30000` | How long a wake waits for the tenant backend's `/qaap/api/health`. |
 
 The production `docker-compose.yml` passes an explicit environment list to the `theia` service.

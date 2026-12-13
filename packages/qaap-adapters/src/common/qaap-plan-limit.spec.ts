@@ -49,6 +49,24 @@ describe('QaapPlanLimit', () => {
             .to.equal('Your workspace is over its storage limit. Free some space or upgrade to Pro.');
     });
 
+    it('names the limit and the active repositories when the backend sent them', () => {
+        expect(QaapPlanLimit.describe('repo_limit', { limit: 3, activeRepositories: ['qaap', 'DOMINIQ', 'vyyq'] }))
+            .to.equal('Your plan allows 3 active repositories and you are using 3: qaap, DOMINIQ, vyyq. Remove one from Projects or upgrade your plan to open another.');
+    });
+
+    it('falls back to the plain repo sentence without a list (older backends) or without a limit', () => {
+        const plain = 'You have reached the number of active repositories your plan allows. Upgrade your plan or remove a clone to open another.';
+        expect(QaapPlanLimit.describe('repo_limit')).to.equal(plain);
+        expect(QaapPlanLimit.describe('repo_limit', {})).to.equal(plain);
+        expect(QaapPlanLimit.describe('repo_limit', { limit: 3, activeRepositories: [] })).to.equal(plain);
+        expect(QaapPlanLimit.describe('repo_limit', { activeRepositories: ['qaap'] })).to.equal(plain);
+    });
+
+    it('ignores the repo detail for the storage limit', () => {
+        expect(QaapPlanLimit.describe('storage_limit', { limit: 3, activeRepositories: ['qaap'] }))
+            .to.equal('Your workspace is over its storage limit. Free some space or upgrade to Pro.');
+    });
+
     it('describes every reason without a plan name or raw code', () => {
         for (const reason of reasons) {
             const message = QaapPlanLimit.describe(reason);

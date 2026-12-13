@@ -307,6 +307,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     acl \
     util-linux \
     ripgrep \
+    # Git pages log/diff/show through `less`; without it the terminal prints "cannot run less" (QA 13 Dec).
+    less \
     # Pi (pi-coding-agent) finds `fd` only as `fd` or `fdfind` on PATH; otherwise it downloads fd from GitHub on first start.
     fd-find \
     # Headless Chromium for server-side visual evidence (QaapHeadlessVisualCaptureService).
@@ -461,6 +463,8 @@ RUN groupadd --gid 1001 qaap-agent \
     # real passwd record per tenant at spawn; this is the fallback.
     && git config --system user.name 'Qaap Agent' \
     && git config --system user.email 'agent@qaap.local' \
+    # No GitHub credential in a terminal or an agent, by design: this helper returns none and only explains where to push.
+    && git config --system credential.helper '!f() { [ "$1" = get ] && echo "qaap: this terminal has no GitHub credentials, by design (your token never leaves the Qaaq backend). To push, use \"Push & create PR\" in the Work Hub; agents use qaaq-git push." >&2; return 0; }; f' \
     && (id -u node >/dev/null 2>&1 && usermod -l theia -d /home/theia -m node || useradd -u 1000 -m -s /bin/bash theia) \
     && (getent group node >/dev/null 2>&1 && groupmod -n theia node || true) \
     && mkdir -p /home/theia/.theia /home/theia/.qaap \

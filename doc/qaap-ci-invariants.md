@@ -208,7 +208,9 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   writable wrapper; the plugin host then runs git as root with hooks and fsmonitor off and without the system
   `safe.directory`, so repositories the agent owns show no Git state). The IDE's Source Control errors with
   `refusing to run git as the tenant backend` when the backend has no agent uid. An IDE push or fetch that needs a
-  credential prompt fails with `terminal prompts disabled` by design (see `doc/qaap-github-token-boundary.md`).
+  credential prompt fails with `terminal prompts disabled` by design (see `doc/qaap-github-token-boundary.md`). An IDE
+  push to a remote is refused by the wrapper first, with a `qaap: pushing from the IDE is not available on Qaaq` message
+  (not a git auth error, so vscode.git shows it as text); the spec `qaap-tenant-plugin-host-environment.spec.ts` pins it.
 - **Guard:** `qaap-tenant-plugin-host-environment.spec.ts` (env, gating, wrapper fail-closed and argv) and the
   Dockerfile's build-time check of the wrapper's owner, mode and refusal.
 

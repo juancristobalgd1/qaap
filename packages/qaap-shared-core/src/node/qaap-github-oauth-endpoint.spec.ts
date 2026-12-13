@@ -345,6 +345,26 @@ describe('QaapGithubOauthEndpoint plan repo limit', () => {
             planId: 'starter',
             limit: 3,
         });
+        expect(res.body).not.to.have.property('activeRepositories');
+    });
+
+    it('carries the active repositories in the 403 body when the refusal has them', () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const res: {
+            statusCode?: number;
+            body?: unknown;
+            status: (code: number) => { json: (b: unknown) => void };
+        } = {
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: unknown) => { res.body = b; } };
+            },
+        };
+        (endpoint as unknown as {
+            respondBillingQuotaError(err: unknown, response: typeof res): boolean;
+        }).respondBillingQuotaError(new QaapPlanRepoLimitError('starter', 3, undefined, ['qaap', 'vyyq']), res);
+        expect(res.statusCode).to.equal(403);
+        expect(res.body).to.deep.include({ error: 'plan_repo_limit', limit: 3, activeRepositories: ['qaap', 'vyyq'] });
     });
 });
 
@@ -409,6 +429,42 @@ describe('QaapGithubOauthEndpoint active repository count', () => {
         });
         await (endpoint as unknown as { assertBillingAllowsNewRepo(login: string): Promise<void> }).assertBillingAllowsNewRepo('alice');
         expect(seen).to.deep.equal([0]);
+    });
+
+    it('lists the owner/repo names counted toward the limit, sorted and without local projects', async () => {
+        makeRepo('octocat', 'vyyq');
+        makeRepo('acme', 'qaap');
+        makeRepo('local', 'notes');
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, { reposRoot });
+        const names = await (endpoint as unknown as { listActiveRepos(login: string): Promise<string[]> }).listActiveRepos('alice');
+        expect(names).to.deep.equal(['acme/qaap', 'octocat/vyyq']);
+    });
+
+    it('attaches the display names to the repo-limit refusal, with owner/ only where the name is shared', async () => {
+        makeRepo('acme', 'qaap');
+        makeRepo('octocat', 'qaap');
+        makeRepo('octocat', 'vyyq');
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            reposRoot,
+            billingQuota: {
+                assertCanAddActiveRepo: async (_login: string, active: number) => {
+                    if (active >= 3) {
+                        throw new QaapPlanRepoLimitError('starter', 3);
+                    }
+                },
+            },
+        });
+        let caught: unknown;
+        try {
+            await (endpoint as unknown as { assertBillingAllowsNewRepo(login: string): Promise<void> }).assertBillingAllowsNewRepo('alice');
+        } catch (err) {
+            caught = err;
+        }
+        expect(caught).to.be.instanceOf(QaapPlanRepoLimitError);
+        expect((caught as QaapPlanRepoLimitError).limit).to.equal(3);
+        expect((caught as QaapPlanRepoLimitError).activeRepositories).to.deep.equal(['acme/qaap', 'octocat/qaap', 'vyyq']);
     });
 });
 

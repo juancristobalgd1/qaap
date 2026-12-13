@@ -10,7 +10,7 @@ import { resolve } from 'path';
 const stylesheet = readFileSync(resolve(__dirname, '../../src/office/viewer.css'), 'utf8');
 
 function declarations(selector: string): Map<string, string> {
-    const lines = stylesheet.split('\n');
+    const lines = stylesheet.split(/\r?\n/);
     const start = lines.findIndex((line, index) => line.trim() === `${selector} {` && lines[index - 1]?.trim().endsWith(',') !== true);
     const end = lines.indexOf('}', start);
     const block = start >= 0 && end > start ? lines.slice(start + 1, end).join('\n') : undefined;

@@ -20,6 +20,14 @@ export const QAAP_PLAN_REPO_LIMIT_CODE = 'plan_repo_limit';
 
 export type QaapPlanLimitReason = 'repo_limit' | 'storage_limit';
 
+/** Optional facts behind a plan boundary, sent by newer backends; every field may be absent. */
+export interface QaapPlanLimitDetail {
+    /** The plan's cap, e.g. the active repositories allowed. */
+    readonly limit?: number;
+    /** Names of what is counted against the cap (display names, e.g. `qaap` or `owner/qaap` when two share a name). */
+    readonly activeRepositories?: readonly string[];
+}
+
 /** Command that opens the billing (plan) sheet; registered by the Work Hub, executed by lower layers by id. */
 export const QAAP_OPEN_BILLING_COMMAND_ID = 'qaap.workHub.openBilling';
 
@@ -80,10 +88,22 @@ export class QaapPlanLimit {
         return nls.localize('qaap/planLimit/ctaUpgrade', 'Upgrade plan');
     }
 
-    /** Localized, plan-name-free sentence the UI shows for each boundary. */
-    static describe(reason: QaapPlanLimitReason): string {
+    /**
+     * Localized, plan-name-free sentence the UI shows for each boundary. The repo cap names the limit and the
+     * active repositories when the backend sent them (`detail`); otherwise the plain sentence is shown.
+     */
+    static describe(reason: QaapPlanLimitReason, detail?: QaapPlanLimitDetail): string {
         switch (reason) {
             case 'repo_limit':
+                if (detail?.limit !== undefined && detail.activeRepositories && detail.activeRepositories.length > 0) {
+                    return nls.localize(
+                        'qaap/planLimit/repoLimitDetailed',
+                        'Your plan allows {0} active repositories and you are using {1}: {2}. Remove one from Projects or upgrade your plan to open another.',
+                        detail.limit,
+                        detail.activeRepositories.length,
+                        detail.activeRepositories.join(', ')
+                    );
+                }
                 return nls.localize('qaap/planLimit/repoLimit', 'You have reached the number of active repositories your plan allows. Upgrade your plan or remove a clone to open another.');
             case 'storage_limit':
                 return nls.localize('qaap/planLimit/storageLimit', 'Your workspace is over its storage limit. Free some space or upgrade to Pro.');

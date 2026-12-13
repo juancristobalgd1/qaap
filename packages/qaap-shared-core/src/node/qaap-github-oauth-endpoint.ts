@@ -2184,7 +2184,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             });
         } catch (err) {
             if (err instanceof QaapPlanRepoLimitError || err instanceof QaapPlanStorageLimitError) {
-                throw new QaapGithubWorkspaceJobError(err.message, QAAP_PLAN_LIMIT_CODE);
+                const details = err instanceof QaapPlanRepoLimitError
+                    ? { limit: err.limit, activeRepositories: err.activeRepositories }
+                    : undefined;
+                throw new QaapGithubWorkspaceJobError(err.message, QAAP_PLAN_LIMIT_CODE, details);
             }
             throw err;
         }
@@ -2642,14 +2645,22 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
      * count toward the limit (product decision): only `{owner}/{repo}` clones do.
      */
     protected async countActiveRepos(userLogin: string): Promise<number> {
+        return (await this.listActiveRepos(userLogin)).length;
+    }
+
+    /**
+     * The `owner/repo` names of the clones counted by {@link countActiveRepos}, sorted. Same rules: local projects,
+     * dot-dirs, staging/trashed clones and linked worktrees never appear.
+     */
+    protected async listActiveRepos(userLogin: string): Promise<string[]> {
         const userRoot = resolveUserReposRoot(this.reposRoot, userLogin);
         let owners: string[] = [];
         try {
             owners = await fs.readdir(userRoot);
         } catch {
-            return 0;
+            return [];
         }
-        let count = 0;
+        const active: string[] = [];
         for (const owner of owners) {
             if (owner.startsWith('.') || owner === QAAP_LOCAL_PROJECTS_SEGMENT) {
                 continue;
@@ -2670,19 +2681,43 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 // (a `.git` file, e.g. made by the IDE's "Git: Create Worktree" next to it): same repository.
                 const repoPath = path.join(ownerPath, repo);
                 if (!repo.startsWith('.') && !this.isLinkedWorktreeFolder(repoPath) && await this.isGitRepository(repoPath)) {
-                    count += 1;
+                    active.push(`${owner}/${repo}`);
                 }
             }
         }
-        return count;
+        return active.sort();
+    }
+
+    /**
+     * Display names for the repositories listed in a plan-limit refusal: the bare repo name, or `owner/repo` for
+     * the ones whose name is shared by another active repository (so the user can tell them apart).
+     */
+    protected activeRepositoryDisplayNames(fullNames: readonly string[]): string[] {
+        const repoNameCounts = new Map<string, number>();
+        for (const fullName of fullNames) {
+            const repoName = fullName.slice(fullName.indexOf('/') + 1);
+            repoNameCounts.set(repoName, (repoNameCounts.get(repoName) ?? 0) + 1);
+        }
+        return fullNames.map(fullName => {
+            const repoName = fullName.slice(fullName.indexOf('/') + 1);
+            return (repoNameCounts.get(repoName) ?? 0) > 1 ? fullName : repoName;
+        });
     }
 
     protected async assertBillingAllowsNewRepo(userLogin: string): Promise<void> {
         if (!this.billingQuota) {
             return;
         }
-        const active = await this.countActiveRepos(userLogin);
-        await this.billingQuota.assertCanAddActiveRepo(userLogin, active);
+        const activeRepositories = await this.listActiveRepos(userLogin);
+        try {
+            await this.billingQuota.assertCanAddActiveRepo(userLogin, activeRepositories.length);
+        } catch (err) {
+            if (err instanceof QaapPlanRepoLimitError) {
+                // Attach what is counted so the refusal can name the repositories the user should remove.
+                throw new QaapPlanRepoLimitError(err.planId, err.limit, err.message, this.activeRepositoryDisplayNames(activeRepositories));
+            }
+            throw err;
+        }
     }
 
     protected respondBillingQuotaError(err: unknown, res: Response): boolean {
@@ -2707,6 +2742,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             reason: 'repo_limit',
             planId: err.planId,
             limit: err.limit,
+            ...(err.activeRepositories !== undefined ? { activeRepositories: err.activeRepositories } : {}),
             message: err.message,
         });
         return true;

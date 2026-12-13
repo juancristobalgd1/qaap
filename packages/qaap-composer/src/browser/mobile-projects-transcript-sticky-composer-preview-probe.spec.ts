@@ -222,6 +222,8 @@ describe('mobile-projects-transcript-sticky-composer preview probe gating', () =
         });
         harness.ctx.resolveComposerActivityFilesForStack = () => ({ files: [] });
         harness.ctx.refreshComposerActivityGitFilesIfNeeded = async () => undefined;
+        harness.ctx.refreshComposerPushCreatePrStateIfNeeded = async () => undefined;
+        (harness.ctx as unknown as Record<string, unknown>).composerPushCreatePrStateByConversationId = new Map();
         harness.ctx.hasComposerFileActivity = () => true;
         harness.ctx.hasComposerCommittableChangesFromGit = () => false;
         harness.ctx.peekTranscriptComposerChangedFilesExpanded = () => false;

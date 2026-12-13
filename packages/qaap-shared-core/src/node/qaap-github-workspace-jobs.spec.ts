@@ -64,6 +64,23 @@ describe('QaapGithubWorkspaceJobRegistry', () => {
         expect(snapshot.state).to.equal('failed');
         expect(snapshot.error).to.equal('friendly message');
         expect(snapshot.errorCode).to.equal('plan_repo_limit');
+        expect(snapshot.limit).to.equal(undefined);
+        expect(snapshot.activeRepositories).to.equal(undefined);
+    });
+
+    it('carries the plan limit and the active repositories of a failed job', async () => {
+        const registry = new QaapGithubWorkspaceJobRegistry();
+        const job = registry.start(options, async () => {
+            throw new QaapGithubWorkspaceJobError('Your plan allows 3 active repositories.', 'plan_limit', {
+                limit: 3,
+                activeRepositories: ['qaap', 'vyyq'],
+            });
+        });
+        await registry.whenSettled(job.id);
+        const snapshot = registry.get('alice', job.id)!;
+        expect(snapshot.errorCode).to.equal('plan_limit');
+        expect(snapshot.limit).to.equal(3);
+        expect(snapshot.activeRepositories).to.deep.equal(['qaap', 'vyyq']);
     });
 
     it('cancels through the abort signal and ignores later progress', async () => {
