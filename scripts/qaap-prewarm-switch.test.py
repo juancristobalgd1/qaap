@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.server import HTTPServer
 from datetime import datetime, timezone
@@ -225,9 +226,9 @@ class SwitchTest(unittest.TestCase):
             spec = importlib.util.spec_from_file_location('switch_test_route_transport', switch_module.ROUTE)
             route = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(route)
-            engine = route.Docker(timeout=1)
-            engine.socket_path = str(server_path)
-            engine.api_version = '1.46'
+            with patch.object(route.Docker, '_local_socket_api',
+                              return_value=(str(server_path), '1.46')):
+                engine = route.Docker(timeout=1)
 
             class EngineAdapter:
                 uncertain_error_type = route.MutationUncertain
@@ -1139,6 +1140,13 @@ sys.exit(switch.commit_detached(pathlib.Path(sys.argv[3]), poll=0.05))
 
 
 class RoutePrewarmProcessTest(unittest.TestCase):
+    def test_route_helper_cleanup_errors_are_suppressed(self):
+        class BrokenProcess:
+            def poll(self): return None
+            def kill(self): raise OSError('already exited')
+            def communicate(self, **_kwargs): raise OSError('pipe closed')
+        switch_module.Switch.cancel_route_helper(BrokenProcess())
+
     def test_temporary_helper_signal_diagnostic_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             script = pathlib.Path(directory) / 'helper.py'
@@ -1159,10 +1167,22 @@ class RoutePrewarmProcessTest(unittest.TestCase):
             process = switch_module.Switch.start_route_helper([], script)
             fallback = []
             switch = switch_module.Switch(docker=FakeDocker(), helper=lambda *_args: fallback.append(_args))
-            time.sleep(.2)
+            process.wait(timeout=2)
             switch.run_route_helper({'attach': process}, 'attach', ['attach'])
             self.assertEqual(len(fallback), 1)
             self.assertIsNotNone(process.poll())
+
+    def test_prewarmed_helper_timeout_after_go_reaps_without_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = pathlib.Path(directory) / 'helper.py'
+            script.write_text("import sys,time\nprint('QAAP_ROUTE_ARMED', flush=True)\nsys.stdin.readline()\ntime.sleep(30)\n")
+            process = switch_module.Switch.start_route_helper([], script)
+            fallback = []
+            switch = switch_module.Switch(docker=FakeDocker(), helper=lambda *_args: fallback.append(_args))
+            with self.assertRaisesRegex(switch_module.SwitchError, 'timed out after 0.05 seconds'):
+                switch.run_route_helper({'attach': process}, 'attach', ['attach'], timeout=0.05)
+            self.assertIsNotNone(process.poll())
+            self.assertEqual(fallback, [])
 
 
 class DetachedCommitTest(unittest.TestCase):

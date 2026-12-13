@@ -93,16 +93,27 @@ class Switch:
 
     @staticmethod
     def cancel_route_helper(process: subprocess.Popen[str]) -> None:
-        if process.poll() is None:
-            process.kill()
+        try:
+            if process.poll() is None:
+                process.kill()
+        except OSError:
+            pass
         try:
             process.communicate(timeout=1)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.communicate()
+            except (OSError, subprocess.SubprocessError):
+                pass
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def run_route_helper(self, processes: dict[str, subprocess.Popen[str]] | None,
-                         key: str, args: list[str]) -> None:
+                         key: str, args: list[str], timeout: float = 180) -> None:
         process = processes.pop(key, None) if processes is not None else None
         if process is None:
             self.helper(ROUTE, *args)
@@ -112,16 +123,20 @@ class Switch:
             self.helper(ROUTE, *args)
             return
         try:
-            stdout, stderr = process.communicate('QAAP_ROUTE_GO\n', timeout=180)
+            stdout, stderr = process.communicate('QAAP_ROUTE_GO\n', timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             self.cancel_route_helper(process)
-            raise SwitchError(f'qaap-prewarm-route.py {key} timed out after 180 seconds') from exc
+            raise SwitchError(f'qaap-prewarm-route.py {key} timed out after {timeout:g} seconds') from exc
         except OSError as exc:
             self.cancel_route_helper(process)
             raise SwitchError(f'qaap-prewarm-route.py {key} could not be released') from exc
         finally:
             for stream in (process.stdin, process.stdout, process.stderr):
-                if stream is not None and not stream.closed: stream.close()
+                if stream is not None and not stream.closed:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
         if process.returncode:
             raise SwitchError(f'qaap-prewarm-route.py {key} refused operation: {stderr.strip()}')
 
@@ -238,7 +253,9 @@ class Switch:
                     route_helpers['attach'] = self.start_route_helper(['attach', *self.route_args(c, self.ready_timeout(c))])
                     route_helpers['verify'] = self.start_route_helper(['verify', *self.route_args(c, self.ready_timeout(c)), '--version-url', c['url'], '--sha', c['new_sha']])
                 except Exception:
-                    for process in route_helpers.values(): self.cancel_route_helper(process)
+                    for process in route_helpers.values():
+                        try: self.cancel_route_helper(process)
+                        except Exception: pass
                     route_helpers.clear()
             # Pay docker exec + Node startup while B is still confirmed waiting.
             # The child is only armed here; it cannot issue HTTP until released below.
@@ -289,7 +306,9 @@ class Switch:
                 try: self.docker.cancel_local_probe(probe)
                 except Exception: pass
                 probe = None
-            for process in route_helpers.values(): self.cancel_route_helper(process)
+            for process in route_helpers.values():
+                try: self.cancel_route_helper(process)
+                except Exception: pass
             if isinstance(exc, StopResultUncertain):
                 raise SwitchError(f'{exc}; journal retained at {path}') from exc
             # Once the journal is durable, every incomplete commit attempts one rollback.
