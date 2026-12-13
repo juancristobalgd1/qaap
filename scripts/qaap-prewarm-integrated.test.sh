@@ -51,6 +51,10 @@ cleanup() {
     if (( COMPOSE_STARTED )); then
         docker compose -p "$PROJECT" -f "$COMPOSE" --profile green down --volumes --remove-orphans >/dev/null 2>&1 || true
     fi
+    # The per-color prewarm networks come from the candidate CLI's Compose override, not from this file, so `down` keeps them.
+    docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | xargs -r docker network rm >/dev/null 2>&1 || true
+    # The per-color prewarm networks come from the candidate CLI's Compose override, not from this file, so `down` keeps them.
+    docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | xargs -r docker network rm >/dev/null 2>&1 || true
     docker image rm "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true
     rm -rf -- "$WORK"
     return "$status"

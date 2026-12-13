@@ -23,7 +23,9 @@ def run(args, timeout=10, input_text=None):
         return subprocess.run(args, input=input_text, text=True, capture_output=True,
                               timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise GateError('command failed or timed out') from exc
+        # Name the command (never its output) so a loaded host's timeout can be told apart from a missing binary.
+        raise GateError(f"command failed or timed out after {timeout}s: {' '.join(str(a) for a in args[:2])} "
+                        f"{type(exc).__name__}") from exc
 
 
 def docker_inspect(cid):
