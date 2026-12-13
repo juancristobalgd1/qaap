@@ -21,11 +21,17 @@ import { showWorkHubInputDialog } from '@theia/qaap-mobile-shell/lib/browser/qaa
 import {
     QAAP_GIT_REVIEW_API_PATH,
     type QaapGitChangedFile,
+    type QaapGitChangesResponse,
     type QaapGitCommitWorkflowAction,
     type QaapGitPushDestination,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { conversationEverRequestedDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { buildStickyComposerChangesPillFingerprint, type StickyComposerActivityStackOptions } from './qaap-sticky-composer-activity-stack';
+import {
+    isStickyComposerPushCreatePrOffered,
+    isStickyComposerPushCreatePrStateStale,
+    readStickyComposerPushCreatePrState,
+} from './qaap-sticky-composer-push-create-pr';
 import { resolveTranscriptComposerCloudMoveExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import {
     composerConversationInvolvesPreview,
@@ -204,6 +210,7 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
     const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
     const activityFiles = ctx.resolveComposerActivityFilesForStack(project, summary, conv);
     void ctx.refreshComposerActivityGitFilesIfNeeded(project, summary, conv, activityFiles);
+    void ctx.refreshComposerPushCreatePrStateIfNeeded(project, summary);
     const agentWorking = ctx.isTranscriptStickyComposerAgentWorking();
     if (agentWorking) {
         ctx.composerAgentWorkingSince ??= Date.now();
@@ -284,7 +291,63 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
             : undefined,
         commitBusy: ctx.composerCommitBusy || ctx.composerChangedFilesBulkBusy,
         cloudMove: resolveTranscriptComposerCloudMoveExtracted(ctx, agentWorking),
+        pushCreatePr: resolveComposerPushCreatePrHandlerExtracted(ctx, project, summary, agentWorking),
     };
+}
+
+/**
+ * The "Push & create PR" handler for the activity row, or `undefined` while the action must stay hidden: a
+ * running turn may still commit, and a dirty tree or a non-GitHub project keeps the existing commit menu.
+ */
+export function resolveComposerPushCreatePrHandlerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): (() => void) | undefined {
+    if (agentWorking || !isStickyComposerPushCreatePrOffered(!!project.github, ctx.composerPushCreatePrStateByConversationId.get(summary.id))) {
+        return undefined;
+    }
+    const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
+    if (!cwd) {
+        return undefined;
+    }
+    return () => { void pushAndCreateQaapPullRequest(cwd, summary.id); };
+}
+
+/**
+ * A `/changes` read per conversation of a GitHub project, reused for a minute, so "Push & create PR" can show for
+ * a clean branch that is ahead of the default branch even when the agent edited no files in this conversation.
+ * A failed read caches a hidden state for the same minute instead of retrying on every render.
+ */
+export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO,): Promise<void> {
+    if (!project.github || !ctx.isComposerBackgroundWorkAllowed()) {
+        return;
+    }
+    const now = Date.now();
+    if (!isStickyComposerPushCreatePrStateStale(ctx.composerPushCreatePrStateByConversationId.get(summary.id), now)
+        || ctx.composerPushCreatePrRequestsInFlight.has(summary.id)) {
+        return;
+    }
+    const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
+    if (!cwd) {
+        return;
+    }
+    ctx.composerPushCreatePrRequestsInFlight.add(summary.id);
+    try {
+        const response = await fetch(
+            `${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}`,
+            { credentials: 'include' },
+        );
+        const state = response.ok
+            ? readStickyComposerPushCreatePrState(await response.json() as QaapGitChangesResponse, now)
+            : { clean: false, canCreatePr: false, readAt: now };
+        ctx.composerPushCreatePrStateByConversationId.set(summary.id, state);
+        if (ctx.host.transcriptComposerSummary?.id === summary.id) {
+            ctx.refreshComposerActivityStack();
+        }
+    } catch {
+        ctx.composerPushCreatePrStateByConversationId.set(summary.id, { clean: false, canCreatePr: false, readAt: now });
+    } finally {
+        ctx.composerPushCreatePrRequestsInFlight.delete(summary.id);
+    }
 }
 
 export async function launchComposerDevPreviewExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
@@ -481,6 +544,8 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         ctx.composerActivityGitFilesByConversationId.set(summary.id, []);
         ctx.composerChangesResolvedByConversationId.add(summary.id);
         ctx.composerCleanTreeByConversationId.add(summary.id);
+        // The branch moved (committed, maybe ahead of the default branch now): re-read Push & create PR state.
+        ctx.composerPushCreatePrStateByConversationId.delete(summary.id);
         void ctx.syncComposerGitSnapshot(project, summary)
             .then(() => ctx.refreshComposerActivityStack())
             .catch(() => undefined);
