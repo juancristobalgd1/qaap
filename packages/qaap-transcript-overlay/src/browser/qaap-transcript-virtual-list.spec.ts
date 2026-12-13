@@ -396,17 +396,16 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         flushRaf();
         const windowEl = host.querySelector<HTMLElement>('.theia-transcript-virtual-window')!;
         const originalRows = [...windowEl.children];
-        let appendCalls = 0;
-        const append = windowEl.append.bind(windowEl);
-        windowEl.append = (...nodes: (Node | string)[]): void => {
-            appendCalls++;
-            append(...nodes);
-        };
+        const mutations: MutationRecord[] = [];
+        const observer = new MutationObserver(records => mutations.push(...records));
+        observer.observe(windowEl, { childList: true });
 
         list.setItemCount(20);
         flushRaf();
 
-        expect(appendCalls).to.equal(0);
+        mutations.push(...observer.takeRecords());
+        observer.disconnect();
+        expect(mutations, 'an unchanged window update must not mutate childList').to.have.length(0);
         expect([...windowEl.children]).to.deep.equal(originalRows);
         list.dispose();
     });
