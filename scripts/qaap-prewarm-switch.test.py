@@ -461,6 +461,28 @@ class HandoffHardeningTest(unittest.TestCase):
         post = [s for s in self.h.steps if s[0].endswith('route.py') and s[1] in ('attach', 'verify')]
         self.assertEqual(len(post), 2)
         for step in post: self.assertEqual(opt(step, '--timeout'), '45')
+        lock_steps = [step for step in self.h.steps if step[0].endswith('lock.py')]
+        self.assertEqual(len(lock_steps), 4)
+        self.assertTrue(all(opt(step, '--timeout') == '120' for step in lock_steps))
+
+    def test_production_timeout_is_capped_only_for_lock_helper(self):
+        cfg = self.h.config(self.path, timeout=180)
+        self.h.switch.prepare(cfg)
+        lock_steps = [step for step in self.h.steps if step[0].endswith('lock.py')]
+        self.assertEqual([opt(step, '--timeout') for step in lock_steps], ['120', '120'])
+        self.assertEqual(opt(next(step for step in self.h.steps if step[0].endswith('route.py')), '--timeout'), '180')
+
+    def test_minimum_and_maximum_readiness_timeouts_keep_lock_contract(self):
+        for timeout in (1, 1200):
+            with self.subTest(timeout=timeout):
+                h = Harness()
+                path = pathlib.Path(self.tmp.name) / f'journal-{timeout}.json'
+                h.switch.prepare(h.config(path, timeout=timeout))
+                lock_steps = [step for step in h.steps if step[0].endswith('lock.py')]
+                lock_timeout = str(min(timeout, 120))
+                self.assertEqual([opt(step, '--timeout') for step in lock_steps], [lock_timeout, lock_timeout])
+                route_step = next(step for step in h.steps if step[0].endswith('route.py'))
+                self.assertEqual(opt(route_step, '--timeout'), str(timeout))
 
     def test_candidate_sha_is_proven_before_route_attach(self):
         self.prepare()

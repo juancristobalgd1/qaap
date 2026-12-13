@@ -45,6 +45,7 @@ SHA_RE = re.compile(r'(?:[0-9a-fA-F]{12}|[0-9a-fA-F]{40})')
 STOP_GRACE_SECONDS = 20  # keep equal to stop_grace_period in docker-compose.yml
 DEFAULT_READY_TIMEOUT = 45  # Caddy holds requests for 60 s (lb_try_duration)
 MAX_READY_TIMEOUT = 55
+MAX_LOCK_HELPER_TIMEOUT = 120  # qaap-prewarm-lock.py CLI contract
 ROLLBACK_IMAGE_TAG = 'qaap-theia-rollback:previous'
 EX_BUSY = 75
 
@@ -103,6 +104,11 @@ class Switch:
             except OSError: pass
             raise SwitchError('could not atomically persist protected journal') from exc
 
+    @staticmethod
+    def lock_timeout(timeout: int) -> int:
+        """Bound lock-helper calls by that helper's 1..120 second CLI contract."""
+        return min(timeout, MAX_LOCK_HELPER_TIMEOUT)
+
     def prepare(self, cfg: dict[str, Any]) -> None:
         path = Path(cfg['journal']).resolve()
         try: path.relative_to(ROOT.parent.resolve())
@@ -112,7 +118,7 @@ class Switch:
         self.validate_cfg(cfg)
         args = self.route_args(cfg)
         self.helper(ROUTE, 'preflight', *args)
-        self.helper(LOCK, 'compatible', cfg['active'], cfg['candidate'], '--timeout', str(cfg['timeout']))
+        self.helper(LOCK, 'compatible', cfg['active'], cfg['candidate'], '--timeout', str(self.lock_timeout(cfg['timeout'])))
         a = self.docker.inspect(cfg['active']); b = self.docker.inspect(cfg['candidate'])
         if b.get('HostConfig', {}).get('RestartPolicy', {}).get('Name') != 'no':
             raise SwitchError('prewarmed candidate must have restart policy no')
@@ -132,7 +138,7 @@ class Switch:
         self.write(path, journal)
         try:
             self.docker.run('start', cfg['candidate'])
-            self.helper(LOCK, 'handoff', cfg['active'], cfg['candidate'], '--timeout', str(cfg['timeout']))
+            self.helper(LOCK, 'handoff', cfg['active'], cfg['candidate'], '--timeout', str(self.lock_timeout(cfg['timeout'])))
             self.helper(ROUTE, 'preflight', *args)
             self.require_running(cfg['active']); self.require_running(cfg['candidate'])
             journal['phase'] = 'handoff-proven'; self.write(path, journal)
@@ -156,7 +162,7 @@ class Switch:
         if b['State'].get('Running') is not True:
             raise SwitchError('candidate B must still be running at commit')
         try:
-            self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(c['timeout']))
+            self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             # Revalidate the route immediately before changing A.
             self.helper(ROUTE, 'preflight', *self.route_args(c))
             a, b = self.docker.inspect(c['active']), self.docker.inspect(c['candidate'])
@@ -170,7 +176,7 @@ class Switch:
             a, b = self.docker.inspect(c['active']), self.docker.inspect(c['candidate'])
             if a['State'].get('Running') is not True or b['State'].get('Running') is not True:
                 raise SwitchError('A or B stopped during drain')
-            self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(c['timeout']))
+            self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             self.helper(ROUTE, 'preflight', *self.route_args(c))
             final_drain = self.docker.drain(c['active'], int(self.port_from(a)), 'GET', 'drain-status')
             self.validate_drain_status(final_drain, True)
