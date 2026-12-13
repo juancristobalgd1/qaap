@@ -5,6 +5,7 @@ import importlib.util
 import json
 import pathlib
 import socket
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -103,6 +104,16 @@ def args(command, old=IDS['old'], new=IDS['new']):
 
 
 class RouteTest(unittest.TestCase):
+    def test_private_wait_mode_eof_and_invalid_signal_exit_before_docker(self):
+        command = [sys.executable, str(route.__file__), 'attach', '--project', 'prod', '--network', NETWORK,
+                   '--caddy', IDS['caddy'], '--active', IDS['old'], '--candidate', IDS['new'], '--_wait-for-switch']
+        for signal in ('', 'wrong\n'):
+            with self.subTest(signal=signal):
+                result = subprocess.run(command, input=signal, text=True, capture_output=True, timeout=3)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout.strip(), 'QAAP_ROUTE_ARMED')
+                self.assertNotIn('Docker', result.stderr)
+
     def setUp(self):
         # All ordinary Docker() instances are CLI-only; tests can never touch
         # the machine's Docker socket even when one is installed and running.
@@ -240,6 +251,133 @@ class RouteTest(unittest.TestCase):
         with mock.patch.object(client, '_socket_get', return_value={'Name': 'other', 'Id': 'a' * 64}):
             with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested network$'):
                 client.network('qaap/prod')
+
+    def test_engine_mutations_require_exact_success_status_and_payload(self):
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            status = 200
+            drop = False
+
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                payload = self.rfile.read(length) if length else b''
+                calls.append((self.path, payload))
+                if self.drop:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    self.connection.close()
+                    return
+                self.send_response(self.status)
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        class UnixHTTPServer(HTTPServer):
+            address_family = socket.AF_UNIX
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / 'docker.sock')
+            server = UnixHTTPServer(path, Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = route.Docker(timeout=1)
+                client.socket_path = path
+                client.api_version = '1.46'
+                Handler.status = 204
+                client.stop_container('a' * 64, 20)
+                self.assertEqual(calls[-1], ('/v1.46/containers/' + 'a' * 64 + '/stop?t=20', b''))
+
+                Handler.status = 200
+                client.connect_container('b' * 64, 'c' * 64, 'theia')
+                self.assertEqual(calls[-1], ('/v1.46/networks/' + 'b' * 64 + '/connect',
+                                             b'{"Container":"' + b'c' * 64 + b'","EndpointConfig":{"Aliases":["theia"]}}'))
+
+                for status, operation in ((304, lambda: client.stop_container('a' * 64, 20)),
+                                          (500, lambda: client.connect_container('b' * 64, 'c' * 64, 'theia'))):
+                    Handler.status = status
+                    with self.subTest(status=status), self.assertRaisesRegex(route.RouteError, '^Docker Engine mutation was not confirmed$'):
+                        operation()
+
+                Handler.drop = True
+                with self.assertRaisesRegex(route.MutationUncertain, '^Docker Engine mutation result is uncertain$'):
+                    client.stop_container('a' * 64, 20)
+
+                with mock.patch.object(client, '_socket_mutation') as request:
+                    for operation in (lambda: client.stop_container('abbreviated', 20),
+                                      lambda: client.stop_container('a' * 64, 19),
+                                      lambda: client.connect_container('b' * 64, 'c' * 64, 'wrong')):
+                        with self.assertRaises(route.RouteError):
+                            operation()
+                    request.assert_not_called()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
+    def test_restart_policy_update_posts_only_policy_and_requires_clean_complete_response(self):
+        calls = []
+
+        class Handler(BaseHTTPRequestHandler):
+            status = 200
+            response_body = b'{"Warnings":null}'
+            truncated = False
+
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                payload = self.rfile.read(length)
+                calls.append((self.command, self.path, json.loads(payload)))
+                self.send_response(self.status)
+                self.send_header('Content-Length', str(len(self.response_body) + int(self.truncated)))
+                if self.truncated:
+                    self.send_header('Connection', 'close')
+                self.end_headers()
+                self.wfile.write(self.response_body)
+
+            def log_message(self, *_args):
+                pass
+
+        class UnixHTTPServer(HTTPServer):
+            address_family = socket.AF_UNIX
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / 'docker.sock')
+            server = UnixHTTPServer(path, Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                client = route.Docker(timeout=1)
+                client.socket_path = path
+                client.api_version = '1.46'
+                ident = 'a' * 64
+                client.update_restart_policy(ident, 'on-failure', 3)
+                self.assertEqual(calls[-1], ('POST', f'/v1.46/containers/{ident}/update',
+                                             {'RestartPolicy': {'Name': 'on-failure', 'MaximumRetryCount': 3}}))
+                for status, body, truncated, uncertain in (
+                        (500, b'{}', False, False),
+                        (200, b'{"Warnings":["warning"]}', False, False),
+                        (200, b'{broken', False, True),
+                        (200, b'{"Warnings":', False, True),
+                        # The bytes form valid JSON, but the advertised entity is incomplete.
+                        (200, b'{"Warnings":null}', True, True)):
+                    Handler.status, Handler.response_body, Handler.truncated = status, body, truncated
+                    count = len(calls)
+                    with self.subTest(status=status, body=body, truncated=truncated):
+                        error = route.MutationUncertain if uncertain else route.RouteError
+                        with self.assertRaises(error):
+                            client.update_restart_policy(ident, 'always', 0)
+                    self.assertEqual(len(calls), count + 1)
+                count = len(calls)
+                for name, retries in [('no', 0), ('always', -1), ('on-failure', True), ('always', 1)]:
+                    with self.assertRaises(route.RouteError):
+                        client.update_restart_policy(ident, name, retries)
+                self.assertEqual(len(calls), count)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
 
     def test_api_version_override_and_non_linux_always_select_cli(self):
         for env in ({'DOCKER_API_VERSION': '1.46'}, {'DOCKER_API_VERSION': 'https://evil'}):

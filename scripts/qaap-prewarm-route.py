@@ -45,10 +45,15 @@ class RouteError(Exception):
     pass
 
 
+class MutationUncertain(RouteError):
+    """A mutation may have reached Engine but its response was not confirmed."""
+
+
 class Docker:
     INSPECT_BATCH_SIZE = 64
     LOCAL_SOCKET = '/var/run/docker.sock'
     MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+    uncertain_error_type = MutationUncertain
 
     def __init__(self, timeout: int = 15) -> None:
         self.timeout = timeout
@@ -96,13 +101,14 @@ class Docker:
             return None, None
         return Docker.LOCAL_SOCKET, env.get('DOCKER_API_VERSION')
 
-    def _socket_get(self, path: str) -> Any:
+    def _socket_get(self, path: str, timeout: float | None = None) -> Any:
         if not self.socket_path or (path != '/version' and not self.api_version):
             raise RouteError('Docker Engine socket is not available')
-        connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
+        request_timeout = self.timeout if timeout is None else max(0.001, timeout)
+        connection = http.client.HTTPConnection('localhost', timeout=request_timeout)
         try:
             connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            connection.sock.settimeout(self.timeout)
+            connection.sock.settimeout(request_timeout)
             connection.sock.connect(self.socket_path)
             api_path = path if path == '/version' else f'/v{self.api_version}{path}'
             connection.request('GET', api_path)
@@ -119,6 +125,77 @@ class Docker:
             raise RouteError('Docker Engine read failed or timed out') from exc
         finally:
             connection.close()
+
+    def _socket_mutation(self, path: str, payload: dict[str, Any] | None,
+                         expected_status: int) -> bytes:
+        """Issue one Engine mutation. An uncertain result is never retried."""
+        if not self.socket_path or not self.api_version:
+            raise RouteError('Docker Engine socket is not available')
+        connection = http.client.HTTPConnection('localhost', timeout=self.timeout)
+        body = None if payload is None else json.dumps(payload, separators=(',', ':'))
+        headers = {} if body is None else {'Content-Type': 'application/json'}
+        try:
+            connection.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            connection.sock.settimeout(self.timeout)
+            connection.sock.connect(self.socket_path)
+            connection.request('POST', f'/v{self.api_version}{path}', body=body, headers=headers)
+            response = connection.getresponse()
+            if response.status != expected_status:
+                raise RouteError('Docker Engine mutation was not confirmed')
+            if expected_status == 204:
+                # RFC 9110 forbids a body for 204. Do not wait for or parse one.
+                return b''
+            length = response.getheader('Content-Length')
+            if length is None or not re.fullmatch(r'\d+', length):
+                raise MutationUncertain('Docker Engine mutation response length is uncertain')
+            size = int(length)
+            if size > self.MAX_RESPONSE_BYTES:
+                raise RouteError('Docker Engine mutation response is too large')
+            response_body = response.read(size)
+            if len(response_body) != size:
+                raise MutationUncertain('Docker Engine mutation response was truncated')
+            return response_body
+        except MutationUncertain:
+            raise
+        except RouteError:
+            raise
+        except (OSError, http.client.HTTPException, ValueError, TypeError) as exc:
+            raise MutationUncertain('Docker Engine mutation result is uncertain') from exc
+        finally:
+            connection.close()
+
+    def stop_container(self, ident: str, grace_seconds: int) -> None:
+        if not re.fullmatch(r'[0-9a-f]{64}', ident) or grace_seconds != 20:
+            raise RouteError('Docker Engine stop arguments are invalid')
+        self._socket_mutation(f'/containers/{ident}/stop?t=20', None, 204)
+
+    def connect_container(self, network_id: str, ident: str, alias: str) -> None:
+        if (not re.fullmatch(r'[0-9a-f]{64}', network_id)
+                or not re.fullmatch(r'[0-9a-f]{64}', ident) or alias != 'theia'):
+            raise RouteError('Docker Engine network arguments are invalid')
+        self._socket_mutation(f'/networks/{network_id}/connect',
+                              {'Container': ident, 'EndpointConfig': {'Aliases': ['theia']}}, 200)
+
+    def update_restart_policy(self, ident: str, name: str, retry_count: int) -> None:
+        """Set only RestartPolicy through one bounded Engine API request."""
+        if (not re.fullmatch(r'[0-9a-f]{64}', ident)
+                or name not in ('always', 'unless-stopped', 'on-failure')
+                or type(retry_count) is not int or retry_count < 0
+                or (name != 'on-failure' and retry_count != 0)):
+            raise RouteError('Docker Engine restart policy arguments are invalid')
+        payload = {'RestartPolicy': {'Name': name, 'MaximumRetryCount': retry_count}}
+        response_body = self._socket_mutation(f'/containers/{ident}/update', payload, 200)
+        try:
+            result = json.loads(response_body)
+            if (not isinstance(result, dict) or set(result) != {'Warnings'}
+                    or result['Warnings'] not in (None, [])):
+                raise RouteError('Docker Engine mutation response was not clean')
+        except MutationUncertain:
+            raise
+        except RouteError:
+            raise
+        except (ValueError, TypeError) as exc:
+            raise MutationUncertain('Docker Engine mutation result is uncertain') from exc
 
     def _initialize_socket_api(self) -> None:
         if not self.socket_path or self.api_version:
@@ -143,11 +220,11 @@ class Docker:
             raise RouteError('Docker command failed or timed out') from exc
         return result.stdout.strip()
 
-    def container(self, ident: str) -> dict[str, Any]:
+    def container(self, ident: str, timeout: float | None = None) -> dict[str, Any]:
         if not re.fullmatch(r'[0-9a-f]{64}', ident):
             raise RouteError('Container ID must be the exact full ID requested')
         if self.socket_path:
-            result = self._socket_get(f'/containers/{ident}/json')
+            result = self._socket_get(f'/containers/{ident}/json', timeout)
             if not isinstance(result, dict) or result.get('Id') != ident:
                 raise RouteError('Could not inspect requested container')
             return result
@@ -445,7 +522,10 @@ def attach(args: argparse.Namespace, docker: Docker) -> None:
         raise RouteError('Stopped previous service still has a live network endpoint')
     require_unique_owner(net, docker, args.project, None)
     assert_inventory_unchanged(args, docker, net, inventory_snapshot)
-    docker.run('network', 'connect', '--alias', 'theia', net['Id'], args.candidate)
+    if getattr(docker, 'socket_path', None):
+        docker.connect_container(net['Id'], args.candidate, 'theia')
+    else:
+        docker.run('network', 'connect', '--alias', 'theia', net['Id'], args.candidate)
     after = assert_inventory(args, docker, net)
     endpoint = container_network(docker.container(args.candidate), after)
     require_unique_owner(after, docker, args.project, args.candidate)
@@ -520,6 +600,7 @@ def parser() -> argparse.ArgumentParser:
         q.add_argument('--timeout', type=int, default=15, help='Docker/HTTPS command timeout seconds')
         q.add_argument('--version-url', help='public HTTPS readiness URL')
         q.add_argument('--sha', help='expected build SHA (12 or 40 hexadecimal characters)')
+        q.add_argument('--_wait-for-switch', action='store_true', help=argparse.SUPPRESS)
     return p
 
 
@@ -531,6 +612,12 @@ def main(argv: list[str] | None = None, docker: Docker | None = None) -> int:
     if args.command == 'verify' and (not args.version_url or not args.sha or not re.fullmatch(r'[0-9a-fA-F]{12}|[0-9a-fA-F]{40}', args.sha)):
         print('ERROR: verify requires --version-url and a 12- or 40-character hexadecimal --sha', file=sys.stderr)
         return 2
+    if args._wait_for_switch:
+        import select
+        print('QAAP_ROUTE_ARMED', flush=True)
+        ready, _, _ = select.select([sys.stdin], [], [], 180)
+        if not ready or sys.stdin.readline(32) != 'QAAP_ROUTE_GO\n':
+            return 2
     docker = docker or Docker(args.timeout)
     try:
         {'preflight': preflight, 'attach': attach, 'verify': verify, 'rollback': rollback}[args.command](args, docker)

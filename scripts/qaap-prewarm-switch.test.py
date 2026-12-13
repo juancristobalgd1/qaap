@@ -2,11 +2,14 @@
 import importlib.util
 import json
 import pathlib
+import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import HTTPServer
 from datetime import datetime, timezone
 
 SOURCE = pathlib.Path(__file__).with_name('qaap-prewarm-switch.py')
@@ -149,6 +152,120 @@ class SwitchTest(unittest.TestCase):
         self.path = pathlib.Path(self.tmp.name) / 'journal.json'; self.h = Harness()
 
     def prepare(self): self.h.switch.prepare(self.h.config(self.path))
+
+    def test_switch_docker_inspect_uses_injected_engine_and_wraps_errors(self):
+        class Engine:
+            socket_path = '/fake/docker.sock'
+            def __init__(self): self.calls = []
+            def container(self, cid):
+                self.calls.append(cid)
+                return {'Id': cid, 'State': {'Running': False}}
+        engine = Engine()
+        docker = switch_module.Docker(engine=engine)
+        self.assertEqual(docker.inspect(IDS['active'])['Id'], IDS['active'])
+        self.assertEqual(engine.calls, [IDS['active']])
+        engine.container = lambda cid: (_ for _ in ()).throw(RuntimeError('raw engine detail'))
+        with self.assertRaisesRegex(switch_module.SwitchError, '^container identity could not be inspected$'):
+            docker.inspect(IDS['active'])
+
+    def test_uncertain_stop_waits_for_exited_before_continuing(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        def uncertain_stop(cid):
+            self.h.docker.stop_pending_at = self.fake_time.now
+            raise switch_module.StopResultUncertain('response lost')
+        self.h.docker.stop_active = uncertain_stop
+        original_inspect = self.h.docker.inspect
+        def delayed_inspect(cid):
+            if (cid == IDS['active'] and hasattr(self.h.docker, 'stop_pending_at')
+                    and self.fake_time.now - self.h.docker.stop_pending_at >= 21):
+                self.h.docker.set_running(cid, False)
+            return original_inspect(cid)
+        self.h.docker.inspect = delayed_inspect
+        self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.assertFalse(self.h.docker.peek(IDS['active'])['State']['Running'])
+        self.assertFalse(any(call[0] == 'stop' and call[-1] == IDS['active'] for call in self.h.docker.calls))
+
+    def test_uncertain_stop_still_running_retains_journal_without_rollback(self):
+        self.prepare()
+        def uncertain_stop(cid):
+            raise switch_module.StopResultUncertain('response lost')
+        self.h.docker.stop_active = uncertain_stop
+        with self.assertRaisesRegex(switch_module.SwitchError, 'journal retained'):
+            self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'stopping-active')
+        self.assertTrue(self.h.docker.rows[IDS['active']]['State']['Running'])
+        self.assertIn(IDS['candidate'], self.h.docker.rows)
+        self.assertFalse(any(step[1] == 'rollback' for step in self.h.steps if step[0].endswith('route.py')))
+
+    def test_real_engine_socket_lost_stop_enters_late_confirmation_and_retains_journal(self):
+        posts = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get('Content-Length', '0'))
+                self.rfile.read(length)
+                posts.append((self.command, self.path))
+                self.connection.shutdown(socket.SHUT_RDWR)
+                self.connection.close()
+
+            def log_message(self, *_args):
+                pass
+
+        class UnixHTTPServer(HTTPServer):
+            address_family = socket.AF_UNIX
+
+        self.prepare()
+        server_path = pathlib.Path(self.tmp.name) / 'engine.sock'
+        server = UnixHTTPServer(str(server_path), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            spec = importlib.util.spec_from_file_location('switch_test_route_transport', switch_module.ROUTE)
+            route = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(route)
+            engine = route.Docker(timeout=1)
+            engine.socket_path = str(server_path)
+            engine.api_version = '1.46'
+
+            class EngineAdapter:
+                uncertain_error_type = route.MutationUncertain
+                def stop_container(self, cid, grace): return engine.stop_container(cid, grace)
+                def container(self, cid, timeout=None): return self_outer.h.docker.inspect(cid)
+
+            self_outer = self
+            adapter = EngineAdapter()
+            adapter.socket_path = str(server_path)
+            engine_docker = switch_module.Docker(engine=adapter)
+            self.h.docker.stop_active = engine_docker.stop_active
+            late_checks = []
+            original_confirm = self.h.switch.confirm_late_stop
+            def confirm(cid):
+                late_checks.append(cid)
+                return original_confirm(cid)
+            self.h.switch.confirm_late_stop = confirm
+            with self.assertRaisesRegex(switch_module.SwitchError, 'journal retained'):
+                self.h.switch.commit(self.path)
+            self.assertEqual(posts, [('POST', f'/v1.46/containers/{IDS["active"]}/stop?t=20')],
+                             f'late checks={late_checks}; phase={self.h.switch.read(self.path)["phase"]}')
+            self.assertEqual(late_checks, [IDS['active']])
+            self.assertEqual(self.h.switch.read(self.path)['phase'], 'stopping-active')
+            self.assertTrue(self.h.docker.rows[IDS['active']]['State']['Running'])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+    def test_late_stop_inspect_that_finishes_after_deadline_is_not_accepted(self):
+        calls = []
+        def delayed_inspect(cid, timeout):
+            calls.append((cid, timeout))
+            self.fake_time.now += timeout + 1
+            return {'Id': cid, 'State': {'Running': False, 'Status': 'exited'}}
+        self.h.docker.inspect_with_timeout = delayed_inspect
+        self.assertFalse(self.h.switch.confirm_late_stop(IDS['active']))
+        self.assertEqual(calls, [(IDS['active'], 25)])
 
     def test_prepare_commit_records_protected_journal_and_policy(self):
         self.prepare()
@@ -752,6 +869,30 @@ class HandoffHardeningTest(unittest.TestCase):
         verify = next(i for i, e in enumerate(self.h.events) if e[0] == 'helper' and e[2][0] == 'verify')
         self.assertLess(update_b, verify)
 
+    def test_candidate_restart_is_reinspected_with_resource_limits_before_verify(self):
+        candidate = self.d.rows[IDS['candidate']]
+        candidate['State'].update(Running=True, Status='running')
+        candidate['HostConfig'].update(Memory=512 * 1024 * 1024, PidsLimit=512)
+        journal = {'config': {'candidate': IDS['candidate']},
+                   'active_restart': {'Name': 'on-failure', 'MaximumRetryCount': 4}}
+        class Engine:
+            socket_path = '/temporary/docker.sock'
+            class uncertain_error_type(Exception): pass
+            def __init__(self): self.calls = []
+            def update_restart_policy(self, cid, name, retry_count):
+                self.calls.append((cid, name, retry_count))
+                candidate['HostConfig']['RestartPolicy'] = {'Name': name, 'MaximumRetryCount': retry_count}
+        engine = Engine()
+        self.d.engine = engine
+        self.d.inspect = lambda cid: candidate if cid == IDS['candidate'] else self.d.rows[cid]
+        self.h.switch.update_candidate_restart(journal)
+        self.assertEqual(engine.calls, [(IDS['candidate'], 'on-failure', 4)])
+        def mutate_limit(*_args):
+            candidate['HostConfig']['PidsLimit'] = 1000
+        engine.update_restart_policy = mutate_limit
+        with self.assertRaisesRegex(switch_module.SwitchError, 'resource limits'):
+            self.h.switch.update_candidate_restart(journal)
+
     def test_a_or_b_is_restartable_at_every_step_of_a_rollback(self):
         self.prepare(); self.h.fail = ('qaap-prewarm-route.py', 'attach')
         with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
@@ -995,6 +1136,33 @@ switch = sw.Switch(docker=object(), helper=lambda *a: None)
 switch.worker_command = lambda journal, result: [sys.executable, '-c', sys.argv[2], str(journal), str(result)]
 sys.exit(switch.commit_detached(pathlib.Path(sys.argv[3]), poll=0.05))
 """
+
+
+class RoutePrewarmProcessTest(unittest.TestCase):
+    def test_temporary_helper_signal_diagnostic_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = pathlib.Path(directory) / 'helper.py'
+            script.write_text("import sys\nprint('QAAP_ROUTE_ARMED', flush=True)\nline=sys.stdin.readline()\nif line != 'QAAP_ROUTE_GO\\n': sys.exit(2)\nprint('simulated route error', file=sys.stderr)\nsys.exit(7)\n")
+            process = switch_module.Switch.start_route_helper([], script)
+            switch = switch_module.Switch(docker=FakeDocker(), helper=lambda *_: None)
+            with self.assertRaisesRegex(switch_module.SwitchError, 'simulated route error'):
+                switch.run_route_helper({'attach': process}, 'attach', [])
+            self.assertIsNotNone(process.poll())
+            waiting = switch_module.Switch.start_route_helper([], script)
+            switch_module.Switch.cancel_route_helper(waiting)
+            self.assertIsNotNone(waiting.poll())
+
+    def test_expired_prewarm_falls_back_without_repeating_a_sent_signal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = pathlib.Path(directory) / 'helper.py'
+            script.write_text("import sys,time\nprint('QAAP_ROUTE_ARMED', flush=True)\ntime.sleep(.1)\n")
+            process = switch_module.Switch.start_route_helper([], script)
+            fallback = []
+            switch = switch_module.Switch(docker=FakeDocker(), helper=lambda *_args: fallback.append(_args))
+            time.sleep(.2)
+            switch.run_route_helper({'attach': process}, 'attach', ['attach'])
+            self.assertEqual(len(fallback), 1)
+            self.assertIsNotNone(process.poll())
 
 
 class DetachedCommitTest(unittest.TestCase):

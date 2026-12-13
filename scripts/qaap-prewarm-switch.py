@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import importlib.util
 import json
 import os
 import re
@@ -58,6 +59,10 @@ class ManualReviewError(SwitchError):
     """State is contradictory; recovery must not mutate anything further."""
 
 
+class StopResultUncertain(SwitchError):
+    """The stop request may have reached Engine, but its response was lost."""
+
+
 class Switch:
     def __init__(self, docker: Any = None, helper: Callable[..., None] | None = None,
                  clock: Callable[[], int] = time.monotonic_ns):
@@ -74,6 +79,51 @@ class Switch:
             raise SwitchError(f'{script.name} timed out after 180 seconds') from exc
         if result.returncode:
             raise SwitchError(f'{script.name} refused operation: {result.stderr.strip()}')
+
+    @staticmethod
+    def start_route_helper(args: list[str], script: Path = ROUTE) -> subprocess.Popen[str]:
+        import select
+        process = subprocess.Popen([sys.executable, str(script), *args, '--_wait-for-switch'],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, close_fds=True)
+        if process.stdout is None or not select.select([process.stdout], [], [], 5)[0] or process.stdout.readline() != 'QAAP_ROUTE_ARMED\n':
+            Switch.cancel_route_helper(process)
+            raise SwitchError('route helper did not arm')
+        return process
+
+    @staticmethod
+    def cancel_route_helper(process: subprocess.Popen[str]) -> None:
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+
+    def run_route_helper(self, processes: dict[str, subprocess.Popen[str]] | None,
+                         key: str, args: list[str]) -> None:
+        process = processes.pop(key, None) if processes is not None else None
+        if process is None:
+            self.helper(ROUTE, *args)
+            return
+        if process.poll() is not None:
+            self.cancel_route_helper(process)
+            self.helper(ROUTE, *args)
+            return
+        try:
+            stdout, stderr = process.communicate('QAAP_ROUTE_GO\n', timeout=180)
+        except subprocess.TimeoutExpired as exc:
+            self.cancel_route_helper(process)
+            raise SwitchError(f'qaap-prewarm-route.py {key} timed out after 180 seconds') from exc
+        except OSError as exc:
+            self.cancel_route_helper(process)
+            raise SwitchError(f'qaap-prewarm-route.py {key} could not be released') from exc
+        finally:
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None and not stream.closed: stream.close()
+        if process.returncode:
+            raise SwitchError(f'qaap-prewarm-route.py {key} refused operation: {stderr.strip()}')
 
     def read(self, path: Path) -> dict[str, Any]:
         try:
@@ -165,6 +215,7 @@ class Switch:
         if b['State'].get('Running') is not True:
             raise SwitchError('candidate B must still be running at commit')
         probe = None
+        route_helpers: dict[str, subprocess.Popen[str]] = {}
         try:
             self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             # Revalidate the route immediately before changing A.
@@ -182,6 +233,13 @@ class Switch:
                 raise SwitchError('A or B stopped during drain')
             self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             self.helper(ROUTE, 'preflight', *self.route_args(c))
+            if self.helper == self.run_helper:
+                try:
+                    route_helpers['attach'] = self.start_route_helper(['attach', *self.route_args(c, self.ready_timeout(c))])
+                    route_helpers['verify'] = self.start_route_helper(['verify', *self.route_args(c, self.ready_timeout(c)), '--version-url', c['url'], '--sha', c['new_sha']])
+                except Exception:
+                    for process in route_helpers.values(): self.cancel_route_helper(process)
+                    route_helpers.clear()
             # Pay docker exec + Node startup while B is still confirmed waiting.
             # The child is only armed here; it cannot issue HTTP until released below.
             start_probe = getattr(self.docker, 'start_local_probe', None)
@@ -206,7 +264,17 @@ class Switch:
                 # Per-step durations (ms) of the outage window, kept in the journal evidence and printed as METRIC.
                 now = self.clock()
                 steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
-            self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
+            stop_active = getattr(self.docker, 'stop_active', None)
+            try:
+                if stop_active is None:
+                    self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
+                else:
+                    stop_active(c['active'])
+            except StopResultUncertain:
+                # The POST may still be draining A. Never undo that drain or remove B
+                # until Engine has had the complete stop grace plus a short margin.
+                if not self.confirm_late_stop(c['active']):
+                    raise StopResultUncertain('active stop result remains uncertain; journal retained for timer recovery')
             mark('stop_active')
             self.stopped_snapshot(c['active'])
             mark('verify_stopped')
@@ -214,12 +282,16 @@ class Switch:
             mark('journal_stopped')
             prepared_probe = probe
             probe = None
-            self.finish_switch(path, j, start, steps, marks, prepared_probe=prepared_probe)
+            self.finish_switch(path, j, start, steps, marks, prepared_probe=prepared_probe, route_helpers=route_helpers)
+            route_helpers = {}
         except Exception as exc:
             if probe is not None:
                 try: self.docker.cancel_local_probe(probe)
                 except Exception: pass
                 probe = None
+            for process in route_helpers.values(): self.cancel_route_helper(process)
+            if isinstance(exc, StopResultUncertain):
+                raise SwitchError(f'{exc}; journal retained at {path}') from exc
             # Once the journal is durable, every incomplete commit attempts one rollback.
             try:
                 latest = self.read(path)
@@ -231,7 +303,8 @@ class Switch:
 
     def finish_switch(self, path: Path, j: dict[str, Any], start: int | None,
                       steps: dict[str, int] | None = None, marks: list[int] | None = None,
-                      prepared_probe: Any = None) -> None:
+                      prepared_probe: Any = None,
+                      route_helpers: dict[str, subprocess.Popen[str]] | None = None) -> None:
         """A is stopped: route B, restore the restart policy on B, verify publicly, clean up."""
         c = j['config']; ready_timeout = self.ready_timeout(c)
         args = self.route_args(c, ready_timeout)
@@ -260,12 +333,12 @@ class Switch:
                 prepared_probe = None
         mark('b_lock_and_local_ready')
         # Prove the exact image locally before Caddy can send it any writes.
-        self.helper(ROUTE, 'attach', *args)
+        self.run_route_helper(route_helpers, 'attach', ['attach', *args])
         mark('route_attach')
         # B holds the writer lock and answers locally: it is restartable from this moment on.
-        self.docker.run('update', '--restart=' + self.final_restart(j), c['candidate'])
+        self.update_candidate_restart(j)
         mark('restart_policy_update')
-        self.helper(ROUTE, 'verify', *args, '--version-url', c['url'], '--sha', c['new_sha'])
+        self.run_route_helper(route_helpers, 'verify', ['verify', *args, '--version-url', c['url'], '--sha', c['new_sha']])
         mark('public_verify')
         ready = self.clock()
         j['phase'] = 'committed'; j['drain_pending'] = False
@@ -307,6 +380,43 @@ class Switch:
         if policy.get('Name') in ('always', 'unless-stopped', 'on-failure'):
             return self.restart_name(policy)
         return 'unless-stopped'
+
+    def update_candidate_restart(self, j: dict[str, Any]) -> None:
+        """Restore B's policy, confirming Engine state before public verify."""
+        cid = j['config']['candidate']
+        source_policy = j.get('active_restart')
+        if (not isinstance(source_policy, dict)
+                or type(source_policy.get('MaximumRetryCount', 0)) is not int
+                or source_policy.get('MaximumRetryCount', 0) < 0):
+            raise SwitchError('candidate restart policy is ambiguous')
+        restart = self.final_restart(j)
+        name, _, count_text = restart.partition(':')
+        retry_count = int(count_text or 0)
+        if (name not in ('always', 'unless-stopped', 'on-failure') or retry_count < 0
+                or (name != 'on-failure' and retry_count != 0)):
+            raise SwitchError('candidate restart policy is ambiguous')
+        before = self.docker.inspect(cid)
+        host_config = before.get('HostConfig')
+        if not isinstance(host_config, dict):
+            raise SwitchError('candidate limits could not be confirmed')
+        limits = {key: host_config.get(key) for key in ('Memory', 'PidsLimit')}
+        if getattr(getattr(self.docker, 'engine', None), 'socket_path', None):
+            try:
+                self.docker.engine.update_restart_policy(cid, name, retry_count)
+            except Exception as exc:
+                uncertain_type = getattr(self.docker.engine, 'uncertain_error_type', ())
+                if uncertain_type and isinstance(exc, uncertain_type):
+                    raise SwitchError('Docker Engine restart policy result is uncertain') from exc
+                raise SwitchError('Docker Engine restart policy update failed') from exc
+        else:
+            self.docker.run('update', '--restart=' + restart, cid)
+        after = self.docker.inspect(cid)
+        expected_policy = {'Name': name, 'MaximumRetryCount': retry_count}
+        after_host = after.get('HostConfig', {})
+        if (after.get('Id') != cid or after.get('State', {}).get('Running') is not True
+                or after_host.get('RestartPolicy') != expected_policy
+                or any(after_host.get(key) != value for key, value in limits.items())):
+            raise SwitchError('candidate restart policy or resource limits could not be confirmed')
 
     @staticmethod
     def ready_timeout(c: dict[str, Any]) -> int:
@@ -366,6 +476,30 @@ class Switch:
         print('METRIC rollback_steps_ms ' + ' '.join(f'{k}={v}' for k, v in steps.items()))
         # B never served (or is stopped and detached): drop it so the idle color keeps no container.
         self.remove_container(path, j, 'candidate')
+
+    def confirm_late_stop(self, cid: str) -> bool:
+        deadline = time.monotonic() + STOP_GRACE_SECONDS + 5
+        while True:
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                inspect = getattr(self.docker, 'inspect_with_timeout', None)
+                state = (inspect(cid, remaining) if inspect is not None else self.docker.inspect(cid))['State']
+                now = time.monotonic()
+                if now <= deadline and state.get('Running') is False and state.get('Status') == 'exited':
+                    return True
+                if state.get('Running') is True and time.monotonic() >= deadline:
+                    return False
+            except Exception:
+                if time.monotonic() >= deadline:
+                    return False
+            if time.monotonic() >= deadline:
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.25, remaining))
 
     def recover(self, path: Path) -> None:
         j = self.read(path); c = j['config']; self.assert_identity(j)
@@ -685,6 +819,33 @@ class Switch:
 
 
 class Docker:
+    def __init__(self, engine: Any = None) -> None:
+        # Share the route helper's conservative local Engine selection and Unix
+        # socket transport. The commit window uses this only for A's stop.
+        if engine is not None:
+            self.engine = engine
+            return
+        spec = importlib.util.spec_from_file_location('qaap_prewarm_route_transport', ROUTE)
+        if spec is None or spec.loader is None:
+            raise SwitchError('Docker Engine transport could not be loaded')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.engine = module.Docker(timeout=STOP_GRACE_SECONDS + 20)
+
+    def stop_active(self, cid: str) -> None:
+        if self.engine.socket_path:
+            try:
+                self.engine.stop_container(cid, STOP_GRACE_SECONDS)
+            except Exception as exc:
+                uncertain_type = getattr(self.engine, 'uncertain_error_type', ())
+                if not uncertain_type:
+                    uncertain_type = getattr(type(self.engine), 'MutationUncertain', ())
+                if uncertain_type and isinstance(exc, uncertain_type):
+                    raise StopResultUncertain('Docker Engine stop response was lost') from exc
+                raise SwitchError('Docker Engine stop failed') from exc
+            return
+        self.run('stop', '--time', str(STOP_GRACE_SECONDS), cid)
+
     @staticmethod
     def local_probe_script(port: int, sha: str, timeout: int, armed: bool = False) -> str:
         gate = """const readline = require('node:readline');
@@ -823,11 +984,31 @@ function probe() {
         except (OSError, subprocess.SubprocessError) as exc: raise SwitchError('Docker operation failed') from exc
 
     def inspect(self, cid: str) -> dict[str, Any]:
+        if getattr(self.engine, 'socket_path', None):
+            try:
+                return self.engine.container(cid)
+            except Exception as exc:
+                raise SwitchError('container identity could not be inspected') from exc
         try:
             rows = json.loads(self.run('inspect', cid))
             if len(rows) != 1 or rows[0].get('Id') != cid: raise ValueError()
             return rows[0]
         except Exception as exc: raise SwitchError('container identity could not be inspected') from exc
+
+    def inspect_with_timeout(self, cid: str, timeout: float) -> dict[str, Any]:
+        if getattr(self.engine, 'socket_path', None):
+            try:
+                return self.engine.container(cid, timeout=timeout)
+            except Exception as exc:
+                raise SwitchError('container identity could not be inspected') from exc
+        try:
+            result = subprocess.run(['docker', 'inspect', cid], check=True, capture_output=True,
+                                    text=True, timeout=max(0.001, timeout))
+            rows = json.loads(result.stdout)
+            if len(rows) != 1 or rows[0].get('Id') != cid: raise ValueError()
+            return rows[0]
+        except Exception as exc:
+            raise SwitchError('container identity could not be inspected') from exc
 
     def network(self, name: str) -> dict[str, Any]:
         try:

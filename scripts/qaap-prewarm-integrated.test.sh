@@ -47,15 +47,15 @@ cleanup() {
         wait "$OBSERVER_PID" >/dev/null 2>&1 || true
     fi
     if (( status != 0 )); then echo "FAIL: integrated prewarm rehearsal at stage: $STEP (exit $status)" >&2; fi
+    if (( status != 0 )); then report_failure_metrics; fi
     # Compose project and explicit label uniquely identify this run's objects.
+    # CONFIG_ONLY exits before daemon interaction, so cleanup must stay local too.
     if (( COMPOSE_STARTED )); then
         docker compose -p "$PROJECT" -f "$COMPOSE" --profile green down --volumes --remove-orphans >/dev/null 2>&1 || true
+        # The per-color prewarm networks come from the candidate CLI's Compose override, not from this file, so `down` keeps them.
+        docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | xargs -r docker network rm >/dev/null 2>&1 || true
+        docker image rm "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true
     fi
-    # The per-color prewarm networks come from the candidate CLI's Compose override, not from this file, so `down` keeps them.
-    docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | xargs -r docker network rm >/dev/null 2>&1 || true
-    # The per-color prewarm networks come from the candidate CLI's Compose override, not from this file, so `down` keeps them.
-    docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | xargs -r docker network rm >/dev/null 2>&1 || true
-    docker image rm "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true
     rm -rf -- "$WORK"
     return "$status"
 }
@@ -117,7 +117,7 @@ import json, sys
 with open(sys.argv[1], encoding='utf-8') as stream:
     j = json.load(stream)
 steps = j.get('switch_steps_ms') or {}
-print('METRIC handoff=%s stop_to_ready_ms=%s %s' % (sys.argv[2], j.get('stop_to_ready_ms'),
+print('METRIC switch_steps_ms handoff=%s stop_to_ready_ms=%s %s' % (sys.argv[2], j.get('stop_to_ready_ms'),
       ' '.join('%s=%s' % item for item in steps.items())))
 PY
 }
@@ -150,6 +150,43 @@ if len(events["acquired"]) == 1 and len(events["serving"]) == 1:
 else:
     print(f"METRIC backend_lock_to_serving phase={sys.argv[1]} ms=n/a")
 ' "$phase" || printf 'METRIC backend_lock_to_serving phase=%s ms=n/a\n' "$phase"
+}
+report_failure_metrics() {
+    local journal="$WORK/blue-green.journal" return_journal="$WORK/green-blue.journal" bad_journal="$WORK/bad-sha.journal"
+    if [[ -s "$journal" ]]; then print_switch_metric "$journal" blue-to-green
+    else echo 'METRIC switch_steps_ms handoff=blue-to-green stop_to_ready_ms=n/a steps=n/a'; fi
+    if [[ -n "${GREEN_ID:-}" ]]; then print_backend_lock_to_serving_metric "$GREEN_ID" blue-to-green
+    else echo 'METRIC backend_lock_to_serving phase=blue-to-green ms=n/a'; fi
+    if [[ -s "$return_journal" ]]; then print_switch_metric "$return_journal" green-to-blue
+    else echo 'METRIC switch_steps_ms handoff=green-to-blue stop_to_ready_ms=n/a steps=n/a'; fi
+    if [[ -n "${BLUE_RETURN_ID:-}" ]]; then print_backend_lock_to_serving_metric "$BLUE_RETURN_ID" green-to-blue
+    else echo 'METRIC backend_lock_to_serving phase=green-to-blue ms=n/a'; fi
+    if [[ -s "$bad_journal.log" ]]; then
+        grep -h '^METRIC rollback_steps_ms' "$bad_journal.log" || true
+    elif [[ -s "$bad_journal" ]]; then
+        echo 'METRIC rollback_steps_ms handoff=negative-rollback steps=n/a'
+    else
+        echo 'METRIC rollback_steps_ms handoff=negative-rollback steps=n/a'
+    fi
+    python3 - "$OBSERVER_LOG" <<'PY'
+import json, sys
+phases = ('handoffs', 'negative-rollback-green-only', 'return-to-blue')
+try:
+    with open(sys.argv[1], encoding='utf-8') as stream:
+        result = json.load(stream)
+except (OSError, ValueError):
+    result = {}
+for name in phases:
+    phase = result.get('phases', {}).get(name)
+    if phase is None:
+        print('observer_phase=%s metrics=n/a' % name)
+    else:
+        print('observer_phase=%s samples=%s failures=%s timeouts=%s http_errors=%s transport_errors=%s slow_over_2s=%s max_request_latency_ms=%s max_success_gap_ms=%s versions=%s' %
+              (name, phase.get('samples', 0), phase.get('failures', 0), phase.get('timeouts', 0),
+               phase.get('http_errors', 0), phase.get('transport_errors', 0), phase.get('slow_over_2s', 0),
+               phase.get('max_latency_ms', 0), phase.get('max_success_gap_ms', 0),
+               ','.join(phase.get('versions', []))))
+PY
 }
 assert_production_limits() {
     local container_id="$1" memory pids
@@ -292,8 +329,8 @@ STEP='checking image and starting the real blue backend and Caddy'
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail 'Theia image is unavailable locally'
 IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)"
 [[ "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'image ID is ambiguous'
-compose --profile green up -d theia caddy || fail 'initial backend/Caddy startup failed'
 COMPOSE_STARTED=1
+compose --profile green up -d theia caddy || fail 'initial backend/Caddy startup failed'
 BLUE_ID="$(container_id theia)"
 assert_production_limits "$BLUE_ID"
 CADDY_ID="$(container_id caddy)"
