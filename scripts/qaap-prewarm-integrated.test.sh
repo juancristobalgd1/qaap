@@ -284,6 +284,8 @@ BAD_JOURNAL="$WORK/bad-sha.journal"
 run_prepare "$GREEN_ID" "$BLUE_BAD_ID" "$GREEN_SHA" "$BAD_SHA" "$BAD_JOURNAL" || fail 'prepare for expected-SHA failure failed'
 if run_commit "$BAD_JOURNAL" 2>"$BAD_JOURNAL.commit-output"; then fail 'wrong expected SHA unexpectedly committed'; fi
 if ! grep -Fq 'local serving build SHA mismatch' "$BAD_JOURNAL.log"; then
+    echo '--- negative commit log (tail) ---' >&2; tail -n 30 "$BAD_JOURNAL.log" >&2 || true
+    echo '--- negative commit stderr (tail) ---' >&2; tail -n 30 "$BAD_JOURNAL.commit-output" >&2 || true
     fail 'negative commit did not fail specifically for local serving build SHA mismatch'
 fi
 verify_route "$GREEN_SHA"
