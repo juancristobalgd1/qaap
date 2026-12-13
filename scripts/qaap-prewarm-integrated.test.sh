@@ -309,9 +309,12 @@ print('observer_samples=%d observer_failures=%d max_request_latency_ms=%s max_su
       (result['samples'], result['failures'], result['max_latency_ms'],
        result['max_success_gap_ms'], ','.join(result['versions'])))
 rollback = result['phases'].get('negative-rollback-green-only', {})
-print('observer_timeouts=%d observer_http_errors=%d rollback_samples=%d rollback_failures=%d rollback_versions=%s' %
-      (result['timeouts'], result['http_errors'], rollback.get('samples', 0), rollback.get('failures', 0),
-       ','.join(rollback.get('versions', []))))
+for name, phase in sorted(result['phases'].items()):
+    print('observer_phase=%s samples=%d failures=%d timeouts=%d http_errors=%d transport_errors=%d slow_over_2s=%d max_request_latency_ms=%s max_success_gap_ms=%s versions=%s' %
+          (name, phase.get('samples', 0), phase.get('failures', 0), phase.get('timeouts', 0),
+           phase.get('http_errors', 0), phase.get('transport_errors', 0), phase.get('slow_over_2s', 0),
+           phase.get('max_latency_ms', 0), phase.get('max_success_gap_ms', 0),
+           ','.join(phase.get('versions', []))))
 raise SystemExit(0 if result['samples'] > 0 and result['failures'] == 0
                  and result['timeouts'] == 0 and result['http_errors'] == 0
                  and result['transport_errors'] == 0
@@ -319,6 +322,10 @@ raise SystemExit(0 if result['samples'] > 0 and result['failures'] == 0
                  and result['max_success_gap_ms'] <= 5000
                  and set(result['versions']) == expected
                  and rollback.get('samples', 0) > 0 and rollback.get('failures') == 0
+                 and rollback.get('timeouts') == 0 and rollback.get('http_errors') == 0
+                 and rollback.get('transport_errors') == 0
+                 and rollback.get('max_latency_ms', 0) <= 5000
+                 and rollback.get('max_success_gap_ms', 0) <= 5000
                  and set(rollback.get('versions', [])) == {sys.argv[3]}
                  and result['phases'].get('return-to-blue', {}).get('samples', 0) > 0
                  and result['phases']['return-to-blue'].get('failures', 0) == 0

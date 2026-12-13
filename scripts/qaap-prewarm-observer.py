@@ -68,15 +68,20 @@ def main() -> int:
                 active_phase = phase_value
             except (OSError, ValueError, KeyError, TypeError):
                 active_phase = 'phase-file-error'
-        phase = phase_stats.setdefault(active_phase, {'samples': 0, 'failures': 0, 'versions': set()})
+        phase = phase_stats.setdefault(active_phase, {
+            'samples': 0, 'failures': 0, 'versions': set(), 'timeouts': 0,
+            'http_errors': 0, 'transport_errors': 0, 'slow_over_2s': 0,
+            'max_latency_ms': 0.0, 'max_success_gap_ms': 0.0,
+        })
         started = time.monotonic()
+        request_timeout = 5 if active_phase == 'negative-rollback-green-only' else 2
         if active_phase == 'phase-file-error':
             failures += 1
             phase['failures'] = int(phase['failures']) + 1
         else:
             try:
                 request = urllib.request.Request(args.url, headers={'Accept': 'application/json'})
-                with opener.open(request, timeout=2) as response:
+                with opener.open(request, timeout=request_timeout) as response:
                     payload = json.loads(response.read(4097).decode('utf-8'))
                     if (response.status != 200 or not isinstance(payload, dict) or
                             payload.get('ok') is not True or payload.get('state') != 'serving' or
@@ -88,12 +93,14 @@ def main() -> int:
                         phase['versions'].add(payload['build'])  # type: ignore[union-attr]
                         now = time.monotonic()
                         if previous_success is not None:
-                            maximum_success_gap_ms = max(maximum_success_gap_ms,
-                                                         (now - previous_success) * 1000)
+                            gap_ms = (now - previous_success) * 1000
+                            maximum_success_gap_ms = max(maximum_success_gap_ms, gap_ms)
+                            phase['max_success_gap_ms'] = max(float(phase['max_success_gap_ms']), gap_ms)
                         previous_success = now
             except urllib.error.HTTPError:
                 failures += 1
                 http_errors += 1
+                phase['http_errors'] = int(phase['http_errors']) + 1
                 phase['failures'] = int(phase['failures']) + 1
             except (TimeoutError, urllib.error.URLError) as exc:
                 failures += 1
@@ -101,13 +108,21 @@ def main() -> int:
                     timeouts += 1
                 else:
                     transport_errors += 1
+                    phase['transport_errors'] = int(phase['transport_errors']) + 1
+                if isinstance(exc, TimeoutError) or isinstance(getattr(exc, 'reason', None), TimeoutError):
+                    phase['timeouts'] = int(phase['timeouts']) + 1
                 phase['failures'] = int(phase['failures']) + 1
             except Exception:
                 failures += 1
+                transport_errors += 1
+                phase['transport_errors'] = int(phase['transport_errors']) + 1
                 phase['failures'] = int(phase['failures']) + 1
         phase['samples'] = int(phase['samples']) + 1
         elapsed_ms = (time.monotonic() - started) * 1000
         maximum_ms = max(maximum_ms, elapsed_ms)
+        phase['max_latency_ms'] = max(float(phase['max_latency_ms']), elapsed_ms)
+        if elapsed_ms > 2000:
+            phase['slow_over_2s'] = int(phase['slow_over_2s']) + 1
         samples += 1
         if active_phase == args.stop_after_phase:
             break
@@ -115,12 +130,12 @@ def main() -> int:
         time.sleep(max(0.0, next_at - time.monotonic()))
 
     print(json.dumps({'samples': samples, 'failures': failures,
-                      'max_latency_ms': round(maximum_ms, 2),
-                      'max_success_gap_ms': round(maximum_success_gap_ms, 2),
+                      'max_latency_ms': maximum_ms,
+                      'max_success_gap_ms': maximum_success_gap_ms,
                       'timeouts': timeouts, 'http_errors': http_errors,
                       'transport_errors': transport_errors,
                       'versions': sorted(versions),
-                      'phases': {name: {'samples': values['samples'], 'failures': values['failures'],
+                      'phases': {name: {**{key: value for key, value in values.items() if key != 'versions'},
                                         'versions': sorted(values['versions'])}
                                  for name, values in phase_stats.items()}}, sort_keys=True))
     return 0 if samples else 1

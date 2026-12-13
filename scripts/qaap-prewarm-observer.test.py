@@ -20,9 +20,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     response_mode = 'good'
     build = BLUE
     requests = 0
+    delay = 0.0
 
     def do_GET(self) -> None:
         type(self).requests += 1
+        if self.delay:
+            time.sleep(self.delay)
         if self.response_mode == 'redirect':
             self.send_response(302)
             self.send_header('Location', '/ready')
@@ -43,10 +46,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, _format: str, *_args: object) -> None:
         return
 
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            return
 
-def run_observer(mode: str, build: str = BLUE, phase: str = 'handoffs', samples: int = 3) -> dict:
+
+def run_observer(mode: str, build: str = BLUE, phase: str = 'handoffs', samples: int = 3,
+                 delay: float = 0.0) -> dict:
     Handler.response_mode = mode
     Handler.build = build
+    Handler.delay = delay
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -59,7 +70,7 @@ def run_observer(mode: str, build: str = BLUE, phase: str = 'handoffs', samples:
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
-            stdout, stderr = process.communicate(timeout=3)
+            stdout, stderr = process.communicate(timeout=9)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -73,7 +84,11 @@ def run_observer(mode: str, build: str = BLUE, phase: str = 'handoffs', samples:
 def negative_phase_accepts(result: dict, expected_build: str) -> bool:
     negative = result['phases'].get('negative-rollback-green-only', {})
     return (negative.get('samples', 0) > 0 and negative.get('failures') == 0
-            and negative.get('versions') == [expected_build])
+            and negative.get('versions') == [expected_build]
+            and negative.get('max_latency_ms', 0) <= 5000
+            and negative.get('max_success_gap_ms', 0) <= 5000
+            and negative.get('timeouts') == 0 and negative.get('http_errors') == 0
+            and negative.get('transport_errors') == 0)
 
 
 def run_phase_transition() -> dict:
@@ -136,6 +151,20 @@ def main() -> None:
     assert negative['versions'] == [GREEN]
     assert negative_phase_accepts(negative_green, GREEN)
 
+    delayed_green = run_observer('good', GREEN, 'negative-rollback-green-only', samples=1, delay=2.15)
+    delayed_phase = delayed_green['phases']['negative-rollback-green-only']
+    assert negative_phase_accepts(delayed_green, GREEN), delayed_phase
+    assert delayed_phase['slow_over_2s'] == 1 and delayed_phase['max_latency_ms'] > 2000
+
+    delayed_normal = run_observer('good', GREEN, 'handoffs', samples=1, delay=2.3)
+    normal_phase = delayed_normal['phases']['handoffs']
+    assert normal_phase['timeouts'] == 1 and normal_phase['failures'] == 1
+
+    over_budget = run_observer('good', GREEN, 'negative-rollback-green-only', samples=1, delay=5.2)
+    over_phase = over_budget['phases']['negative-rollback-green-only']
+    assert not negative_phase_accepts(over_budget, GREEN)
+    assert over_phase['timeouts'] == 1 and over_phase['failures'] == 1
+
     return_blue = run_observer('good', BLUE, 'return-to-blue')
     returned = return_blue['phases']['return-to-blue']
     assert returned['samples'] > 0 and returned['failures'] == 0
@@ -150,7 +179,7 @@ def main() -> None:
     invalid_phase = run_observer('good', BLUE, 'partially-written')
     phase_error = invalid_phase['phases']['phase-file-error']
     assert phase_error['samples'] > 0 and phase_error['failures'] == phase_error['samples']
-    print('OK: observer rejects redirects/errors, checks rollback and return identities, stops after a live final-phase measurement, and reports empty samples')
+    print('OK: observer rejects redirects/errors, enforces phase-specific timeouts and strict 5 s budgets, checks identities, and reports per-phase latency/errors')
 
 
 if __name__ == '__main__':

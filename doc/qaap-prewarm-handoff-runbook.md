@@ -58,6 +58,18 @@ deploy of blue with the lock enabled (about 16 s of outage, like any serial depl
 
 Then do green to blue, then five clean deploys before relying on it.
 
+## CI rehearsal observer budget
+
+The Linux integrated rehearsal measures readiness through trusted local HTTPS and Caddy. Its observer allows each
+ordinary request 2 seconds. Only during `negative-rollback-green-only`, where the rehearsal confirms that an expected-SHA
+failure rolled back to green, the observer waits up to 5 seconds for that same request, matching the documented Caddy
+readiness budget. It does not retry, discard, or replace a request. Responses over 2 seconds are counted in
+`slow_over_2s`; request timeouts, HTTP errors, transport errors, maximum request latency, and maximum successful-read
+gap are reported per phase in the CI log. Approval requires zero failures and errors, the green identity throughout
+rollback, the blue identity in the final return phase, no redirects, and unrounded request latency and successful-read
+gap each at or below 5000 ms. This observer exception applies only to the negative rollback phase of this isolated
+rehearsal; it does not change production timeouts or health-check behavior.
+
 ## Log lines to read
 
 | Line | Meaning |
