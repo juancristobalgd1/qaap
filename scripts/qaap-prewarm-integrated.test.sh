@@ -290,6 +290,7 @@ if ! grep -Fq 'local serving build SHA mismatch' "$BAD_JOURNAL.log"; then
 fi
 verify_route "$GREEN_SHA"
 assert_clean_colors theia-green theia
+grep -h '^METRIC' "$BAD_JOURNAL.log" | sed 's/^METRIC /METRIC negative-rollback /' || true
 python3 - "$BAD_JOURNAL" <<'PY' || fail 'failed commit did not persist automatic aborted rollback'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as stream:

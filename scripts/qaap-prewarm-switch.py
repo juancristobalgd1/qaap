@@ -279,9 +279,16 @@ class Switch:
         if j.get('phase') in ('committed', 'aborted'):
             raise SwitchError(f"cannot roll back terminal phase {j['phase']}")
         a, b = self.docker.inspect(c['active']), self.docker.inspect(c['candidate'])
+        steps: dict[str, int] = {}
+        last = [self.clock()]
+
+        def mark(name: str) -> None:
+            now = self.clock()
+            steps[name] = max(0, (now - last[0]) // 1_000_000); last[0] = now
         if b['State']['Running']:
             self.docker.run('update', '--restart=no', c['candidate'])
             self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['candidate'])
+        mark('stop_candidate')
         self.require_stopped(c['candidate'], allow_created=True)
         # A created B never started or attached, so the preflighted route is unchanged.
         if b['State'].get('Status') == 'created':
@@ -290,6 +297,7 @@ class Switch:
         elif a['State'].get('Running') is not True:
             # The route helper checks B is stopped before starting A.
             self.helper(ROUTE, 'rollback', *self.route_args(c))
+            mark('route_rollback_start_active')
         self.require_running(c['active'])
         if j.get('drain_pending'):
             self.undrain(c['active'], int(self.port_from(self.docker.inspect(c['active']))))
@@ -297,11 +305,15 @@ class Switch:
             self.validate_drain_status(status, False)
             j['drain_pending'] = False
             self.write(path, j)
+        mark('undrain')
         self.local_ready(c['active'], j['lock_port'], c['old_sha'], c['timeout'])
+        mark('active_local_ready')
         self.public_ready(c['url'], c['old_sha'], c['timeout'])
+        mark('active_public_ready')
         self.docker.run('update', '--restart=' + self.restart_name(j['active_restart']), c['active'])
         self.docker.run('update', '--restart=' + self.restart_name(j['candidate_restart']), c['candidate'])
-        j['phase'] = 'aborted'; self.write(path, j)
+        j['phase'] = 'aborted'; j['rollback_steps_ms'] = steps; self.write(path, j)
+        print('METRIC rollback_steps_ms ' + ' '.join(f'{k}={v}' for k, v in steps.items()))
         # B never served (or is stopped and detached): drop it so the idle color keeps no container.
         self.remove_container(path, j, 'candidate')
 
