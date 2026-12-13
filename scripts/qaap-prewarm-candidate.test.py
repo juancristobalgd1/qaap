@@ -56,12 +56,16 @@ class FakeDocker:
             return json.dumps([{'Id': IMAGE_ID, 'Config': {'Labels': {
                 'org.qaap.writer-lock': '1'}}}])
         if args[:2] == ['network', 'inspect']:
-            return json.dumps([{'Id': 'f' * 64, 'Name': f'{PROJECT}-qaap-prewarm-{self.shared["idle_service"]}', 'Internal': True, 'Labels': {
+            ident = args[2]
+            network = self.shared.get('networks', {}).get(ident)
+            if network is None:
+                network = {'Id': 'f' * 64, 'Name': f'{PROJECT}-qaap-prewarm-{self.shared["idle_service"]}', 'Internal': True, 'Labels': {
                 'com.docker.compose.project': PROJECT,
                 'com.docker.compose.network': 'qaap-prewarm',
-            }, 'Containers': {CANDIDATE_ID: {}}}])
+                }, 'Containers': {CANDIDATE_ID: {}}}
+            return json.dumps([network])
         if args[:3] == ['network', 'ls', '-q']:
-            return 'f' * 64
+            return '\n'.join(self.shared.get('network_ids', ['f' * 64]))
         if args[0] == 'inspect':
             ident = args[1]
             if ident not in self.shared['containers']:
@@ -165,6 +169,62 @@ class PrewarmCandidateTests(unittest.TestCase):
                 ])
                 self.assertIn('--profile', args)
                 self.assertIn('green', args)
+
+    def test_empty_network_id_resolves_exact_association_with_both_colors_present(self):
+        state = self.setup_state('theia-green', 'theia')
+        state['network_ids'] = ['1' * 64, '2' * 64]
+        state['networks'] = {
+            '1' * 64: {'Id': '1' * 64, 'Name': f'{PROJECT}-qaap-prewarm-theia',
+                       'Internal': True, 'Labels': {
+                           'com.docker.compose.project': PROJECT,
+                           'com.docker.compose.network': 'qaap-prewarm'},
+                       'Containers': {CANDIDATE_ID: {}}},
+            '2' * 64: {'Id': '2' * 64, 'Name': f'{PROJECT}-qaap-prewarm-theia-green',
+                       'Internal': True, 'Labels': {
+                           'com.docker.compose.project': PROJECT,
+                           'com.docker.compose.network': 'qaap-prewarm'},
+                       'Containers': {}},
+        }
+        self.assertEqual(self.invoke(state, 'theia'), CANDIDATE_ID)
+
+    def test_empty_network_id_rejects_missing_or_ambiguous_exact_network(self):
+        for network_names in ([], [f'{PROJECT}-qaap-prewarm-theia-green'],
+                              [f'{PROJECT}-qaap-prewarm-theia'] * 2):
+            with self.subTest(network_names=network_names):
+                state = self.setup_state('theia-green', 'theia')
+                ids = [str(index) * 64 for index in range(1, len(network_names) + 1)]
+                state['network_ids'] = ids
+                state['networks'] = {
+                    ident: {'Id': ident, 'Name': name, 'Internal': True, 'Labels': {
+                        'com.docker.compose.project': PROJECT,
+                        'com.docker.compose.network': 'qaap-prewarm'},
+                        'Containers': {CANDIDATE_ID: {}}}
+                    for ident, name in zip(ids, network_names)
+                }
+                with self.assertRaises(module.PrewarmError):
+                    self.invoke(state, 'theia')
+                self.assertNotIn(CANDIDATE_ID, state['containers'])
+
+    def test_empty_network_id_rejects_wrong_network_association_key(self):
+        state = self.setup_state('theia-green', 'theia')
+        original_compose = FakeDocker.compose
+
+        def wrong_association(fake, args):
+            result = original_compose(fake, args)
+            if 'up' in args:
+                row = fake.shared['containers'][CANDIDATE_ID]['NetworkSettings']['Networks'].pop(
+                    f'{PROJECT}-qaap-prewarm-theia')
+                fake.shared['containers'][CANDIDATE_ID]['NetworkSettings']['Networks'][
+                    f'{PROJECT}-qaap-prewarm-theia-green'] = row
+            return result
+
+        class WrongAssociationDocker(FakeDocker):
+            compose = wrong_association
+
+        with self.assertRaises(module.PrewarmError):
+            module.run_candidate(ACTIVE_ID, PROJECT, 'theia', IMAGE_ID,
+                                 docker_factory=lambda env=None: WrongAssociationDocker(state, env))
+        self.assertNotIn(CANDIDATE_ID, state['containers'])
 
     def test_orphans_of_failed_runs_are_all_removed_before_creating(self):
         orphans = [(ROLLBACK_ID, 'exited'), ('9' * 64, 'created'), ('8' * 64, 'dead')]

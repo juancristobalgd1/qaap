@@ -376,13 +376,23 @@ def run_candidate(active_id: str, project: str, idle_service: str, image_id: str
             if network_row.get('NetworkID'):
                 network = docker.inspect_network(network_row['NetworkID'])
             else:
-                # NetworkID can be empty for containers left in created state. Resolve
-                # the dedicated network by its exact name, then verify its labels.
-                network_ids_found = docker.run(['network', 'ls', '-q', '--no-trunc',
-                                                '--filter', f'name={network_name}']).splitlines()
-                if len(network_ids_found) != 1:
+                # Docker's name filter is substring based, so inspect every result
+                # and resolve only the exact network name.
+                if list(candidate_networks) != [network_name]:
+                    raise PrewarmError('candidate prewarm network association is missing or ambiguous')
+                listed_ids = docker.run(['network', 'ls', '-q', '--no-trunc',
+                                         '--filter', f'name={network_name}']).splitlines()
+                if (not listed_ids or any(not CONTAINER_ID.fullmatch(ident) for ident in listed_ids) or
+                        len(listed_ids) != len(set(listed_ids))):
                     raise PrewarmError('candidate prewarm network name is missing or ambiguous')
-                network = docker.inspect_network(network_ids_found[0])
+                exact_networks = []
+                for ident in listed_ids:
+                    inspected = docker.inspect_network(ident)
+                    if inspected.get('Name') == network_name:
+                        exact_networks.append(inspected)
+                if len(exact_networks) != 1:
+                    raise PrewarmError('candidate prewarm network name is missing or ambiguous')
+                network = exact_networks[0]
             network_labels = network.get('Labels') or {}
             endpoints = network.get('Containers') or {}
             if (network.get('Name') != network_name or network.get('Internal') is not True or
