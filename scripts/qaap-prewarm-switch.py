@@ -649,7 +649,7 @@ class Docker:
         return """const http = require('node:http');
 const end = Date.now() + %d;
 const expected = %s;
-const url = { host: '127.0.0.1', port: %d, path: '/qaap/api/health?probe=ready', method: 'GET', headers: { accept: 'application/json' } };
+const url = { host: '127.0.0.1', port: %d, path: '/qaap/api/health?probe=ready', method: 'GET', agent: false, headers: { accept: 'application/json', connection: 'close' } };
 process.exitCode = 1;
 
 function probe() {
@@ -698,13 +698,12 @@ function probe() {
     while (Date.now() < end) {
         const result = await probe();
         if (result && result.ok === true && result.state === 'serving') {
-            process.exitCode = result.build === expected ? 0 : 3;
-            return;
+            process.exit(result.build === expected ? 0 : 3);
         }
         const elapsed = %d - (end - Date.now());
         await new Promise((resolve) => setTimeout(resolve, Math.min(elapsed < 1000 ? 40 : 150, Math.max(0, end - Date.now()))));
     }
-})().catch(() => { process.exitCode = 1; });
+})().then(() => process.exit(process.exitCode || 1), () => process.exit(1));
 """ % (timeout * 1000, json.dumps(sha), port, timeout * 1000)
 
     def run(self, *args: str) -> str:
