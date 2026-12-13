@@ -159,6 +159,9 @@ or under `XDG_RUNTIME_DIR`). Connecting needs write permission on it, which the 
 purpose: with it, any agent process could open credential prompts in the IDE and read the answers, and a credential typed
 for git running as the agent uid is exposed to that uid anyway (previous section). An IDE push or fetch that needs a
 credential therefore fails (`terminal prompts disabled`). Pushes go through the sealed path (`qaaq-git`, Push & create PR).
+The wrapper refuses an IDE push to a remote before git runs, with a `qaap: pushing from the IDE is not available on Qaaq …` message
+that names Push & create PR (exit 128). A terminal's git gets the same explanation from the system `credential.helper` in the
+runtime image, which returns no credential and only prints it on `get`.
 
 ## Not covered (by design)
 

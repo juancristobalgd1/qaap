@@ -39,6 +39,32 @@ fi
 [ -x "$setpriv" ] || refuse "$setpriv is missing"
 [ -x "$git" ] || refuse 'no git executable'
 
+# A push to a remote needs a GitHub credential, and the IDE never has one (doc/qaap-github-token-boundary.md). Say so
+# here, instead of letting vscode.git turn the failure into its generic authentication dialog. Global options come
+# before the subcommand: `-c` and `-C` take a value, any other option stands alone.
+is_remote_push() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -c | -C) [ $# -ge 2 ] || return 1; shift 2 ;;
+            -*) shift ;;
+            *) break ;;
+        esac
+    done
+    [ "${1:-}" = push ] || return 1
+    shift
+    for destination do
+        case "$destination" in
+            /* | ./* | ../* | file://*) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+if is_remote_push "$@"; then
+    echo 'qaap: pushing from the IDE is not available on Qaaq: your GitHub token never reaches the IDE or terminals. Use "Push & create PR" in the Work Hub to push this branch (agents: qaaq-git push).' >&2
+    exit 128
+fi
+
 # Defense in depth: the plugin host env is already stripped of these.
 unset QAAP_TENANT_BACKEND_SECRET QAAP_SECRETS_KEYS QAAP_GITHUB_CLIENT_SECRET QAAP_VAPID_PRIVATE_KEY QAAP_VAPID_SUBJECT
 GIT_TERMINAL_PROMPT=0

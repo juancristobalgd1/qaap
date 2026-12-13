@@ -216,5 +216,55 @@ describe('QaapTenantPluginHostEnvironment', () => {
             expect(run(script, { QAAP_AGENT_UID: '1001' }).status).to.equal(0);
             expect(fs.readFileSync(record, 'utf8').split('\n').slice(0, 4)).to.deep.equal(['--reuid', '1001', '--regid', '1001']);
         });
+
+        describe('IDE push guidance', () => {
+            const pushMessage = 'pushing from the IDE is not available on Qaaq';
+
+            /** A wrapper whose setpriv records that it was asked to run git; a refused push never reaches it. */
+            const recordingWrapper = (): { script: string; record: string } => {
+                const record = path.join(dir, 'record');
+                const fakeSetpriv = path.join(dir, 'setpriv');
+                const fakeGit = path.join(dir, 'git');
+                fs.writeFileSync(fakeSetpriv, `#!/bin/sh\nprintf '%s\\n' "$@" > '${record}'\n`, { mode: 0o755 });
+                fs.writeFileSync(fakeGit, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+                const script = path.join(dir, 'wrapper.sh');
+                fs.writeFileSync(script, fs.readFileSync(WRAPPER, 'utf8')
+                    .replace('setpriv=/usr/bin/setpriv', `setpriv='${fakeSetpriv}'`)
+                    .replace('git=/usr/local/bin/git', `git='${fakeGit}'`));
+                return { script, record };
+            };
+
+            it('refuses a push to a remote with the Qaaq message, without running git', () => {
+                for (const args of [['push', 'origin', 'main'], ['-c', 'core.quotepath=false', 'push', '--set-upstream', 'origin', 'x'], ['push']]) {
+                    const { script, record } = recordingWrapper();
+                    const result = run(script, { QAAP_AGENT_UID: '1001' }, args);
+                    expect(result.status, args.join(' ')).to.equal(128);
+                    expect(result.stderr, args.join(' ')).to.include(pushMessage).and.to.include('"Push & create PR"').and.to.include('qaaq-git push');
+                    // Not a git failure that vscode.git would map to its generic authentication dialog.
+                    expect(result.stderr, args.join(' ')).not.to.match(/Authentication failed|could not read Username|terminal prompts disabled|^(fatal|error):/m);
+                    expect(result.stdout, args.join(' ')).to.equal('');
+                    expect(fs.existsSync(record), args.join(' ')).to.equal(false);
+                    fs.rmSync(record, { force: true });
+                }
+            });
+
+            it('passes a push to a local destination through to git', () => {
+                for (const args of [['push', '/tmp/some-local-remote', 'main'], ['push', './remote', 'main'], ['push', '../remote', 'main'], ['push', 'file:///tmp/r', 'main']]) {
+                    const { script, record } = recordingWrapper();
+                    const result = run(script, { QAAP_AGENT_UID: '1001' }, args);
+                    expect(result.status, args.join(' ')).to.equal(0);
+                    expect(fs.readFileSync(record, 'utf8'), args.join(' ')).to.include(args[1]);
+                }
+            });
+
+            it('passes other subcommands through to git, including a directory named push after -C', () => {
+                for (const args of [['status'], ['fetch', 'origin'], ['-C', 'push', 'status']]) {
+                    const { script, record } = recordingWrapper();
+                    const result = run(script, { QAAP_AGENT_UID: '1001' }, args);
+                    expect(result.status, args.join(' ')).to.equal(0);
+                    expect(fs.existsSync(record), args.join(' ')).to.equal(true);
+                }
+            });
+        });
     });
 });
