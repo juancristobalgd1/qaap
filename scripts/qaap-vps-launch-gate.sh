@@ -11,7 +11,9 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_DIR"
-SVC="${QAAP_THEIA_SERVICE:-theia}"
+# The control plane is whichever Theia color is running (blue `theia` or green `theia-green`).
+# shellcheck source=scripts/qaap-theia-service.sh
+source "$REPO_DIR/scripts/qaap-theia-service.sh"
 
 pass=0
 fail=0
@@ -45,7 +47,7 @@ else
     warn "no ${OFFSITE_ENV} — local tars do not survive disk loss (see doc/qaap-vps-deployment.md)"
 fi
 
-dexec() { docker compose exec -T "$SVC" sh -c "$1"; }
+dexec() { qaap_theia_exec sh -c "$1"; }
 
 CONTAINER_ISOLATION="$(dexec 'printf %s "${QAAP_TENANT_CONTAINER_ISOLATION:-}"')"
 if [[ "$CONTAINER_ISOLATION" == "1" || "$CONTAINER_ISOLATION" == "true" ]]; then
@@ -163,7 +165,7 @@ if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|
         DAEMON_MODE=rootful
         [[ "$DAEMON_SECURITY" == *'name=rootless'* ]] && DAEMON_MODE=rootless
         if dexec "docker inspect '${BACKEND_BY_LOGIN[$LOGIN_A]}' '${BACKEND_BY_LOGIN[$LOGIN_B]}'" \
-            | docker compose exec -T "$SVC" node -e "$CHECK_JS" "$LOGIN_A" "$LOGIN_B" "$DAEMON_MODE"; then
+            | qaap_theia_exec node -e "$CHECK_JS" "$LOGIN_A" "$LOGIN_B" "$DAEMON_MODE"; then
             ok "backend-per-tenant isolation PASSED"
         else
             bad "backend-per-tenant isolation failed for ${LOGIN_A} / ${LOGIN_B} — release blocked"
@@ -175,7 +177,7 @@ if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|
         # `test -w` (no file is created) covers the state the uid-0 backend trusts: Theia loads
         # ~/.theia/extensions/*.vsix and deployedPlugins into a uid-0 plugin host, so an agent-writable
         # ~/.theia, or a ~/.qaap root it could rename entries in, is privilege escalation, however the mode got there.
-        PROBE_SCRIPT='echo "PROBE:uid:$(id -u)"; n=0; for d in /proc/[0-9]*; do p="${d#/proc/}"; [ "$p" = "$$" ] && continue; if tr "\0" " " < "$d/cmdline" 2>/dev/null | grep -q "src-gen/backend/mai[n][.]js"; then n=$((n+1)); cat "$d/environ" >/dev/null 2>&1 && echo "LEAK:environ:$p"; elif [ "$p" = 1 ]; then cat "$d/environ" >/dev/null 2>&1 && echo "LEAK:environ:$p"; fi; done; echo "PROBE:backend-procs:$n"; ls /home/theia/.qaap >/dev/null 2>&1 && echo LEAK:config; cat /home/theia/.qaap/tenant.sqlite >/dev/null 2>&1 && echo LEAK:sqlite; for s in /home/theia/.theia /home/theia/.qaap; do test -w "$s" && echo "LEAK:writable:$s"; done; echo PROBE:done'
+        PROBE_SCRIPT='echo "PROBE:uid:$(id -u)"; n=0; for d in /proc/[0-9]*; do p="${d#/proc/}"; [ "$p" = "$$" ] && continue; if tr "\0" " " < "$d/cmdline" 2>/dev/null | grep -Eq "(src-gen|lib)/backend/mai[n][.]js"; then n=$((n+1)); cat "$d/environ" >/dev/null 2>&1 && echo "LEAK:environ:$p"; elif [ "$p" = 1 ]; then cat "$d/environ" >/dev/null 2>&1 && echo "LEAK:environ:$p"; fi; done; echo "PROBE:backend-procs:$n"; ls /home/theia/.qaap >/dev/null 2>&1 && echo LEAK:config; cat /home/theia/.qaap/tenant.sqlite >/dev/null 2>&1 && echo LEAK:sqlite; for s in /home/theia/.theia /home/theia/.qaap; do test -w "$s" && echo "LEAK:writable:$s"; done; echo PROBE:done'
         # Probe targets: every running, unpaused backend. The reaper pauses idle backends and a paused
         # container cannot be exec'd, so when only paused ones exist ONE is unpaused and probed (a real
         # docker exec in its own context, not a weaker sidecar). It is deliberately NOT re-paused: a

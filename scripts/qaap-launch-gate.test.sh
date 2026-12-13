@@ -10,6 +10,7 @@ trap cleanup EXIT
 mkdir -p "$TEST_ROOT/scripts" "$TEST_ROOT/bin" "$TEST_ROOT/backups"
 sed 's/\r$//' "$SOURCE/qaap-vps-launch-gate.sh" > "$TEST_ROOT/scripts/qaap-vps-launch-gate.sh"
 sed 's/\r$//' "$SOURCE/qaap-verify-launch-readiness.sh" > "$TEST_ROOT/scripts/qaap-verify-launch-readiness.sh"
+cp "$SOURCE/qaap-theia-service.sh" "$TEST_ROOT/scripts/qaap-theia-service.sh"
 cp "$SOURCE/qaap-release-config-check.js" "$TEST_ROOT/scripts/qaap-release-config-check.js"
 cp "$SOURCE/qaap-tenant-backend-isolation-check.js" "$TEST_ROOT/scripts/qaap-tenant-backend-isolation-check.js"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$TEST_ROOT/scripts/qaap-vps-ensure-backup-cron.sh"
@@ -17,8 +18,13 @@ printf '#!/usr/bin/env bash\nexit "${TEST_ISOLATION_EXIT:-0}"\n' > "$TEST_ROOT/s
 cat > "$TEST_ROOT/bin/docker" <<'MOCK'
 #!/usr/bin/env bash
 # The per-tenant isolation check really runs (node -e <source> A B) against fixture inspect JSON.
-if [[ "$1 $2 $3 $5 $6" == 'compose exec -T node -e' ]]; then
-    shift 6
+# The gate execs into the ACTIVE Theia color (scripts/qaap-theia-service.sh): blue is the running one here.
+if [[ "$1 $2 $3 $4" == 'compose --profile green ps' ]]; then
+    [[ "$*" == *'--status running theia' && "$*" != *theia-green* ]] && echo 'cafe00000001'
+    exit 0
+fi
+if [[ "$1 $2 $3 $4" == 'exec -i cafe00000001 node' && "$5" == -e ]]; then
+    shift 5
     exec node -e "$@"
 fi
 case "$*" in

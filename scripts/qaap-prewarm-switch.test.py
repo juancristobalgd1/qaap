@@ -1,0 +1,894 @@
+"""Deterministic orchestration tests; Docker and both CLI helpers are mocked."""
+import importlib.util
+import json
+import pathlib
+import subprocess
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime, timezone
+
+SOURCE = pathlib.Path(__file__).with_name('qaap-prewarm-switch.py')
+SPEC = importlib.util.spec_from_file_location('prewarm_switch', SOURCE)
+switch_module = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(switch_module)
+
+IDS = {'active': 'a' * 64, 'candidate': 'b' * 64, 'caddy': 'c' * 64, 'network_id': 'd' * 64}
+OLD = '1' * 12
+NEW = '2' * 12
+
+
+class FakeTime:
+    """Virtual clock so drain/readiness loops run instantly and deterministically."""
+    def __init__(self): self.now = 1000.0
+    def monotonic(self): return self.now
+    def monotonic_ns(self): return int(self.now * 1e9)
+    def sleep(self, seconds): self.now += max(0.0, seconds)
+    def __getattr__(self, name):
+        import time as real_time
+        return getattr(real_time, name)
+
+
+class FakeDocker:
+    def __init__(self):
+        self.draining = False
+        self.calls = []
+        self.removed = {}
+        self.unready = set(); self.force_ready = set()
+        self.restartable_log = []  # after every docker call: is A or B restartable?
+        self.watch = (IDS['active'], IDS['candidate'])
+        self.rows = {IDS['active']: self.row(IDS['active'], 'theia', True, 'always'),
+                     IDS['candidate']: self.row(IDS['candidate'], 'theia-green', False, 'no'),
+                     IDS['caddy']: self.row(IDS['caddy'], 'caddy', True, 'unless-stopped')}
+        # The writer lock is taken in start order: only the first running container is ready.
+        self.start_order = [IDS['active']]
+        self.net = {'Id': IDS['network_id'], 'Labels': {'com.docker.compose.project': 'prod'}}
+
+    @staticmethod
+    def row(cid, service, running, restart):
+        return {'Id': cid, 'Image': 'sha256:' + cid[0] * 64,
+                'Config': {'Labels': {'com.docker.compose.project': 'prod', 'com.docker.compose.service': service},
+                'Env': ['PORT=3000', 'QAAP_WRITER_LOCK_TIMEOUT_SEC=300']},
+                'HostConfig': {'RestartPolicy': {'Name': restart, 'MaximumRetryCount': 0}},
+                'State': {'Running': running, 'Status': 'running' if running else 'created', 'ExitCode': 0, 'OOMKilled': False,
+                          'StartedAt': datetime.now(timezone.utc).isoformat()}}
+
+    def add(self, cid, service, running, restart):
+        self.rows[cid] = self.row(cid, service, running, restart)
+        if running: self.start_order.append(cid)
+
+    def inspect(self, cid):
+        if cid not in self.rows: raise switch_module.SwitchError('container identity could not be inspected')
+        return self.rows[cid]
+    def peek(self, cid): return self.rows.get(cid) or self.removed[cid]
+    def network(self, name): return self.net
+    def holder(self):
+        return next((cid for cid in self.start_order if cid in self.rows and self.rows[cid]['State']['Running']), None)
+
+    def local_ready(self, cid, port, sha, timeout):
+        self.calls.append(('local-ready', cid, port, sha))
+        self.events.append(('local-ready', cid, sha))
+        if getattr(self, 'refuse_once', False):
+            self.refuse_once = False
+            raise switch_module.SwitchError('ECONNREFUSED')
+        if cid in self.force_ready: return
+        row = self.rows.get(cid)
+        if row is None or not row['State']['Running'] or cid in self.unready or self.holder() != cid:
+            raise switch_module.SwitchError('not ready (stopped, or waiting for the writer lock)')
+
+    def drain(self, cid, port, method, path, body=None):
+        self.calls.append(('drain', cid, port, method, path, body))
+        response = getattr(self, 'drain_response', None)
+        if response is None:
+            if method == 'POST' and body is not None: self.draining = bool(body.get('draining'))
+            response = {'busy': False, 'runningTasks': 0, 'draining': self.draining}
+        if callable(response): response = response(method, path, body)
+        return response
+
+    def run(self, *args):
+        self.calls.append(args); self.events.append(('docker', args))
+        if args[0] == 'start': self.set_running(args[1], True)
+        if args[0] == 'stop': self.set_running(args[-1], False)
+        if args[0] == 'update':
+            name, _, count = args[1].removeprefix('--restart=').partition(':')
+            self.rows[args[-1]]['HostConfig']['RestartPolicy'] = {'Name': name, 'MaximumRetryCount': int(count or 0)}
+        if args[0] == 'tag': self.tags = getattr(self, 'tags', {}) | {args[2]: args[1]}
+        if args[0] == 'rm': self.removed[args[-1]] = self.rows.pop(args[-1])
+        live = [self.rows[c]['HostConfig']['RestartPolicy']['Name'] != 'no' for c in self.watch if c in self.rows]
+        self.restartable_log.append((args, any(live)))
+        return ''
+
+    def set_running(self, cid, yes):
+        was = self.rows[cid]['State']['Running']
+        self.rows[cid]['State'].update(Running=yes, Status='running' if yes else 'exited')
+        if yes and not was:
+            if cid in self.start_order: self.start_order.remove(cid)
+            self.start_order.append(cid)
+
+    def containers(self, service):
+        return [c for c, r in self.rows.items() if r['Config']['Labels']['com.docker.compose.service'] == service]
+
+
+def opt(args, name): return args[args.index(name) + 1]
+
+
+class Harness:
+    def __init__(self):
+        self.docker = FakeDocker(); self.fail = None; self.steps = []; self.events = []; self.now = 0
+        self.docker.events = self.events
+        def helper(script, *args):
+            self.steps.append((script.name, *args))
+            self.events.append(('helper', script.name, args))
+            if self.fail == (script.name, args[0]): raise switch_module.SwitchError('mock helper failure')
+            if script.name.endswith('route.py') and args[0] == 'attach':
+                if self.docker.rows[opt(args, '--active')]['State']['Running']: raise switch_module.SwitchError('A still running')
+                self.docker.rows[opt(args, '--candidate')]['attached'] = True
+            if script.name.endswith('route.py') and args[0] == 'verify':
+                if self.docker.rows[opt(args, '--active')]['State']['Running'] or not self.docker.rows[opt(args, '--candidate')].get('attached'):
+                    raise switch_module.SwitchError('B is not the routed owner')
+            if script.name.endswith('route.py') and args[0] == 'rollback':
+                self.docker.rows[opt(args, '--active')]['attached'] = True
+                self.docker.set_running(opt(args, '--active'), True)
+        self.switch = switch_module.Switch(self.docker, helper, self.clock)
+    def clock(self): self.now += 1_000_000_000; return self.now
+
+    def config(self, path, active=IDS['active'], candidate=IDS['candidate'], old=OLD, new=NEW, **extra):
+        self.docker.net['Name'] = 'prod_default'
+        return {'active': active, 'candidate': candidate, 'caddy': IDS['caddy'],
+                'network': 'prod_default', 'network_id': IDS['network_id'], 'project': 'prod',
+                'old_sha': old, 'new_sha': new, 'url': 'https://qaap.example/health',
+                'journal': str(path), 'timeout': 3, **extra}
+
+
+class SwitchTest(unittest.TestCase):
+    def setUp(self):
+        self.fake_time = FakeTime(); real_time = switch_module.time
+        switch_module.time = self.fake_time; self.addCleanup(setattr, switch_module, 'time', real_time)
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.path = pathlib.Path(self.tmp.name) / 'journal.json'; self.h = Harness()
+
+    def prepare(self): self.h.switch.prepare(self.h.config(self.path))
+
+    def test_prepare_commit_records_protected_journal_and_policy(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'handoff-proven')
+        self.h.switch.commit(self.path)
+        journal = self.h.switch.read(self.path)
+        self.assertEqual(journal['phase'], 'committed')
+        self.assertGreater(journal['stop_to_ready_ms'], 0)
+        self.assertIn(('update', '--restart=always', IDS['candidate']), self.h.docker.calls)
+
+    def test_prepare_helper_failure_keeps_journal_for_recovery(self):
+        self.h.fail = ('qaap-prewarm-lock.py', 'handoff')
+        with self.assertRaises(switch_module.SwitchError): self.prepare()
+        self.assertTrue(self.path.exists())
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+
+    def test_commit_failure_then_abort_restores_A_after_stopping_B(self):
+        self.prepare()
+        self.h.fail = ('qaap-prewarm-route.py', 'attach')
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.h.fail = None
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        # A is stopped, B runs; route rollback is called only after stop B.
+        self.h.switch.rollback(self.path)
+        self.assertFalse(self.h.docker.peek(IDS['candidate'])['State']['Running'])
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        stop_b = self.h.docker.calls.index(('stop', '--time', '20', IDS['candidate']))
+        self.assertLess(stop_b, next(i for i, step in enumerate(self.h.steps) if step[1] == 'rollback'))
+
+    def test_abort_before_commit_stops_candidate_then_restores_active(self):
+        self.prepare(); self.h.switch.public_ready = lambda url, sha, timeout=20: None; self.h.switch.rollback(self.path)
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(self.h.docker.peek(IDS['candidate'])['State']['Running'])
+
+    def test_recover_rolls_back_when_new_route_not_proven(self):
+        self.prepare(); self.h.fail = ('qaap-prewarm-route.py', 'verify')
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_recover_promotes_only_when_new_route_proven(self):
+        self.prepare()
+        self.h.docker.set_running(IDS['active'], False)
+        self.h.docker.rows[IDS['candidate']]['attached'] = True
+        # The helper's verify succeeds in this scenario; public probe is mocked.
+        old = self.h.switch.public_ready
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.assertIn(('update', '--restart=always', IDS['candidate']), self.h.docker.calls)
+        self.h.switch.public_ready = old
+
+    def test_invalid_or_permissive_journal_fails_closed(self):
+        self.path.write_text(json.dumps({'schema': 1}), encoding='utf-8')
+        self.path.chmod(0o644)
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.read(self.path)
+
+    def test_commit_requires_handoff_proven_and_live_A(self):
+        self.prepare(); journal = self.h.switch.read(self.path); journal['phase'] = 'prepared'; self.h.switch.write(self.path, journal)
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        journal['phase'] = 'handoff-proven'; self.h.switch.write(self.path, journal)
+        self.h.docker.set_running(IDS['active'], False)
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+
+    def test_preflight_is_last_helper_before_active_stop(self):
+        self.prepare(); self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.switch.commit(self.path)
+        stop_at = next(i for i, event in enumerate(self.h.events) if event[0] == 'docker' and event[1][0] == 'stop' and event[1][-1] == IDS['active'])
+        preflights = [i for i, event in enumerate(self.h.events[:stop_at])
+                      if event[0] == 'helper' and event[1] == 'qaap-prewarm-route.py' and event[2][0] == 'preflight']
+        self.assertTrue(preflights)
+        self.assertEqual(self.h.events[preflights[-1]][2][0], 'preflight')
+
+    def test_readiness_retries_connection_refused(self):
+        self.prepare(); self.h.docker.refuse_once = True
+        self.h.docker.set_running(IDS['active'], False)  # B only answers once it holds the lock
+        self.h.switch.local_ready(IDS['candidate'], 3000, NEW, 2)
+        attempts = [call for call in self.h.docker.calls if call[0] == 'local-ready' and call[1] == IDS['candidate']]
+        self.assertGreaterEqual(len(attempts), 2)
+
+    def test_candidate_created_start_failure_leaves_A_running(self):
+        original = self.h.docker.run
+        def fail_start(*args):
+            if args[0] == 'start': raise switch_module.SwitchError('start failed')
+            return original(*args)
+        self.h.docker.run = fail_start
+        with self.assertRaises(switch_module.SwitchError): self.prepare()
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(self.h.docker.inspect(IDS['candidate'])['State']['Running'])
+        self.assertEqual(self.h.docker.inspect(IDS['candidate'])['State']['Status'], 'created')
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.switch.rollback(self.path)
+        self.assertNotIn(IDS['candidate'], self.h.docker.rows)  # a never-started candidate is removed too
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_commit_attach_failure_automatically_restores_A_idempotently(self):
+        self.prepare(); self.h.fail = ('qaap-prewarm-route.py', 'attach')
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.rollback(self.path)
+
+    def test_commit_rejects_sigkill_even_when_docker_stop_returns(self):
+        self.prepare(); self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        original = self.h.docker.run
+        def killed(*args):
+            result = original(*args)
+            if args[0] == 'stop': self.h.docker.rows[IDS['active']]['State']['ExitCode'] = 137
+            return result
+        self.h.docker.run = killed
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_green_to_blue_promotes_blue_and_keeps_stable_identities(self):
+        self.h.docker.rows[IDS['active']]['Config']['Labels']['com.docker.compose.service'] = 'theia-green'
+        self.h.docker.rows[IDS['candidate']]['Config']['Labels']['com.docker.compose.service'] = 'theia-blue'
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.switch.commit(self.path)
+        self.assertIn(('update', '--restart=always', IDS['candidate']), self.h.docker.calls)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.assertEqual(self.h.docker.network('prod_default')['Id'], IDS['network_id'])
+
+    def test_recover_does_not_repeat_terminal_transition(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.switch.commit(self.path)
+        before = list(self.h.docker.calls)
+        self.h.switch.local_ready = lambda cid, port, sha, timeout: None
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.docker.calls, before)
+
+    def test_commit_journals_drain_before_post_and_clears_on_rollback(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        state = {'draining': False}
+        def busy_until_undrained(method, path, body):
+            if body is not None: state['draining'] = bool(body.get('draining'))
+            busy = state['draining']
+            return {'busy': busy, 'runningTasks': 1 if busy else 0, 'draining': state['draining']}
+        self.h.docker.drain_response = busy_until_undrained
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertFalse(self.h.switch.read(self.path)['drain_pending'])
+        drain_call = next(i for i, call in enumerate(self.h.docker.calls) if call[0] == 'drain')
+        journal_write = self.path.read_text(encoding='utf-8')
+        self.assertIn('"drain_pending": false', journal_write)
+        self.assertEqual(self.h.docker.calls[drain_call][3:5], ('POST', 'drain'))
+
+    def test_bad_drain_payload_aborts_before_stopping_A(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.docker.drain_response = lambda method, path, body: (
+            {'busy': False, 'runningTasks': 1, 'draining': True} if body and body.get('draining') is True
+            else {'busy': False, 'runningTasks': 0, 'draining': False}
+        )
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(any(call[0] == 'stop' and call[-1] == IDS['active'] for call in self.h.docker.calls))
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertFalse(self.h.switch.read(self.path)['drain_pending'])
+
+    def test_docker_nanosecond_start_time_is_parsed(self):
+        self.prepare()
+        self.h.docker.inspect(IDS['candidate'])['State']['StartedAt'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.123456789Z')
+        self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+
+    def test_drain_timeout_is_configurable_and_capped_by_lock_timeout(self):
+        import os
+        old = os.environ.get('QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS')
+        self.addCleanup(lambda: os.environ.pop('QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS', None)
+                        if old is None else os.environ.__setitem__('QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS', old))
+        os.environ['QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS'] = '40'
+        self.assertEqual(switch_module.Switch.drain_timeout_seconds(80, 0), 40)
+        self.assertEqual(switch_module.Switch.drain_timeout_seconds(20, 0), 5)
+        self.assertEqual(switch_module.Switch.drain_timeout_seconds(80, 70), 0)
+
+    def test_candidate_exit_during_drain_aborts_and_undrains_A(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        state = {'draining': False}
+        def terminate_candidate(method, path, body):
+            if body is not None: state['draining'] = bool(body.get('draining'))
+            if state['draining']:
+                self.h.docker.set_running(IDS['candidate'], False)
+                return {'busy': True, 'runningTasks': 1, 'draining': True}
+            return {'busy': False, 'runningTasks': 0, 'draining': False}
+        self.h.docker.drain_response = terminate_candidate
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(self.h.switch.read(self.path)['drain_pending'])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_drain_request_failure_keeps_journal_and_never_stops_A(self):
+        self.prepare()
+        self.h.docker.drain = lambda *args, **kwargs: (_ for _ in ()).throw(
+            switch_module.SwitchError('mock drain request failed'))
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        journal = self.h.switch.read(self.path)
+        self.assertTrue(journal['drain_pending'])
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(any(call[0] == 'stop' and call[-1] == IDS['active'] for call in self.h.docker.calls))
+
+    def test_undrain_retries_startup_connection_refused_then_confirms_false(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        original = self.h.docker.drain
+        failures = {'count': 0}
+        def delayed(*args, **kwargs):
+            if (args[2:5] == ('POST', 'drain', {'draining': False})
+                    and failures['count'] < 8):
+                failures['count'] += 1  # backend/token endpoint still starting after docker start
+                raise switch_module.SwitchError('ECONNREFUSED')
+            return original(*args, **kwargs)
+        self.h.docker.drain = delayed
+        self.h.docker.drain_response = lambda method, path, body: (
+            {'busy': True, 'runningTasks': 1, 'draining': True}
+            if body and body.get('draining') is True else
+            {'busy': False, 'runningTasks': 0, 'draining': False}
+        )
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertEqual(failures['count'], 8)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertFalse(self.h.switch.read(self.path)['drain_pending'])
+
+    def test_undrain_continuous_failure_retains_pending_evidence(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        def draining(method, path, body):
+            if body and body.get('draining') is True:
+                return {'busy': True, 'runningTasks': 1, 'draining': True}
+            raise switch_module.SwitchError('ECONNREFUSED')
+        self.h.docker.drain_response = draining
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        journal = self.h.switch.read(self.path)
+        self.assertTrue(journal['drain_pending'])
+        self.assertEqual(journal['phase'], 'handoff-proven')
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+
+    def test_drain_budget_uses_lock_deadline_instead_of_readiness_timeout(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        captured = {}
+        original = self.h.switch.drain_until_idle
+        def capture(cid, candidate, port, lock_timeout):
+            captured['budget'] = self.h.switch.drain_timeout_seconds(300, 0)
+            return original(cid, candidate, port, lock_timeout)
+        self.h.switch.drain_until_idle = capture
+        self.h.switch.commit(self.path)
+        self.assertEqual(captured['budget'], 285)  # min(drain timeout, lock 300 s - 15 s margin)
+
+    @staticmethod
+    def _drain_limit_at_least(value):
+        import os
+        return int(os.environ.get('QAAP_DEPLOY_DRAIN_TIMEOUT_SECONDS', '900')) >= value
+
+    def test_expired_lock_budget_aborts_before_drain_or_stopping_A(self):
+        self.prepare()
+        b = self.h.docker.inspect(IDS['candidate'])
+        b['Config']['Env'] = ['PORT=3000', 'QAAP_WRITER_LOCK_TIMEOUT_SEC=1']
+        b['State']['StartedAt'] = '2000-01-01T00:00:00+00:00'
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(any(call[0] == 'drain' and call[5] == {'draining': True} for call in self.h.docker.calls))
+
+    def test_failed_pre_cut_rollback_never_stops_A_or_calls_route_rollback(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        journal = self.h.switch.read(self.path); journal['drain_pending'] = True
+        self.h.switch.write(self.path, journal)
+        self.h.docker.drain = lambda *args, **kwargs: (_ for _ in ()).throw(
+            switch_module.SwitchError('endpoint unavailable'))
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.rollback(self.path)
+        self.assertTrue(self.h.docker.inspect(IDS['active'])['State']['Running'])
+        self.assertFalse(any(step[1] == 'rollback' for step in self.h.steps if step[0].endswith('route.py')))
+        self.assertTrue(self.h.switch.read(self.path)['drain_pending'])
+
+
+
+
+class Killed(BaseException):
+    """Simulates the coordinator process dying (never caught by `except Exception`)."""
+
+
+class HandoffHardeningTest(unittest.TestCase):
+    def setUp(self):
+        self.fake_time = FakeTime(); real_time = switch_module.time
+        switch_module.time = self.fake_time; self.addCleanup(setattr, switch_module, 'time', real_time)
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.path = pathlib.Path(self.tmp.name) / 'journal.json'; self.h = Harness()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        self.d = self.h.docker
+
+    def prepare(self, **extra): self.h.switch.prepare(self.h.config(self.path, **extra))
+
+    # --- timeouts -------------------------------------------------------------------------------
+    def test_stop_uses_compose_grace_and_route_steps_use_ready_timeout(self):
+        self.h.config(self.path)
+        cfg = self.h.config(self.path, timeout=180)
+        self.h.switch.prepare(cfg)
+        self.h.switch.commit(self.path)
+        stops = [c for c in self.d.calls if c[0] == 'stop']
+        self.assertEqual(stops, [('stop', '--time', '20', IDS['active'])])
+        post = [s for s in self.h.steps if s[0].endswith('route.py') and s[1] in ('attach', 'verify')]
+        self.assertEqual(len(post), 2)
+        for step in post: self.assertEqual(opt(step, '--timeout'), '45')
+
+    def test_candidate_sha_is_proven_before_route_attach(self):
+        self.prepare()
+        self.h.switch.commit(self.path)
+        local = next(i for i, event in enumerate(self.h.events)
+                     if event == ('local-ready', IDS['candidate'], NEW))
+        attach = next(i for i, event in enumerate(self.h.events)
+                      if event[0] == 'helper' and event[1] == 'qaap-prewarm-route.py'
+                      and event[2][0] == 'attach')
+        self.assertLess(local, attach)
+
+    def test_wrong_local_sha_aborts_immediately_without_attaching_candidate(self):
+        self.prepare()
+        self.h.switch.public_ready = lambda url, sha, timeout=20: None
+        calls = []
+        def wrong_sha(cid, port, sha, timeout):
+            calls.append((cid, sha))
+            if cid == IDS['candidate'] and sha == NEW:
+                raise switch_module.SwitchError('local serving build SHA mismatch')
+        self.h.switch.local_ready = wrong_sha
+        with self.assertRaisesRegex(switch_module.SwitchError, 'SHA mismatch'):
+            self.h.switch.commit(self.path)
+        self.assertEqual(calls.count((IDS['candidate'], NEW)), 1)
+        self.assertFalse(any(event[0] == 'helper' and event[1] == 'qaap-prewarm-route.py'
+                             and event[2][0] == 'attach' for event in self.h.events))
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_real_node_local_probe_retries_transient_then_distinguishes_wrong_sha(self):
+        responses = iter([
+            (503, {'ok': False, 'state': 'warming', 'build': OLD}),
+            (200, {'ok': True, 'state': 'serving', 'build': 'f' * 12}),
+        ])
+        seen = []
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                seen.append(inner.path)
+                status, payload = next(responses)
+                data = json.dumps(payload).encode()
+                inner.send_response(status); inner.send_header('Content-Type', 'application/json')
+                inner.send_header('Content-Length', str(len(data))); inner.end_headers(); inner.wfile.write(data)
+            def log_message(inner, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        def stop_server():
+            server.shutdown(); server.server_close(); thread.join(timeout=2)
+        self.addCleanup(stop_server)
+        code = switch_module.Docker.local_probe_script(server.server_port, NEW, 3)
+        result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(len(seen), 2)
+
+    def test_real_node_local_probe_accepts_complete_valid_response(self):
+        payload = json.dumps({'ok': True, 'state': 'serving', 'build': NEW}).encode()
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                inner.send_response(200)
+                inner.send_header('Content-Length', str(len(payload)))
+                inner.end_headers()
+                inner.wfile.write(payload)
+            def log_message(inner, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        self.addCleanup(server.shutdown); self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        code = switch_module.Docker.local_probe_script(server.server_port, NEW, 2)
+        result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_real_node_local_probe_rejects_truncated_response(self):
+        payload = b'{"ok":true,"state":"serving","build":"' + NEW.encode() + b'"}'
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(inner):
+                inner.send_response(200)
+                inner.send_header('Content-Length', str(len(payload) + 32))
+                inner.end_headers()
+                inner.wfile.write(payload)
+                inner.wfile.flush()
+                inner.connection.shutdown(1)
+            def log_message(inner, *args): pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        self.addCleanup(server.shutdown); self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 2)
+        code = switch_module.Docker.local_probe_script(server.server_port, NEW, 1)
+        result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 1, result.stderr)
+
+    def test_ready_timeout_must_stay_below_caddy_hold(self):
+        for bad in (0, 60, 181):
+            with self.assertRaises(switch_module.SwitchError):
+                self.prepare(ready_timeout=bad)
+            self.assertFalse(self.path.exists())
+        self.h.switch.prepare(self.h.config(self.path, ready_timeout=30))
+        self.assertEqual(self.h.switch.read(self.path)['config']['ready_timeout'], 30)
+
+    def test_cli_default_ready_timeout_is_45(self):
+        args = switch_module.parser().parse_args(['prepare', '--active', 'a', '--candidate', 'b', '--caddy', 'c', '--network', 'n',
+                                                  '--network-id', 'i', '--project', 'p', '--old-sha', 'o', '--new-sha', 'n',
+                                                  '--url', 'https://x', '--journal', 'j'])
+        self.assertEqual(args.ready_timeout, 45)
+
+    # --- restart window -------------------------------------------------------------------------
+    def assert_always_restartable(self):
+        bad = [call for call, ok in self.d.restartable_log if not ok]
+        self.assertEqual(bad, [], 'neither A nor B was restartable after: %s' % bad)
+
+    def test_a_or_b_is_restartable_at_every_step_of_a_commit(self):
+        self.prepare(); self.h.switch.commit(self.path)
+        self.assert_always_restartable()
+        self.assertFalse(any(c[:2] == ('update', '--restart=no') and c[-1] == IDS['active'] for c in self.d.calls))
+        self.assertEqual(self.d.peek(IDS['candidate'])['HostConfig']['RestartPolicy']['Name'], 'always')
+
+    def test_b_is_restartable_before_the_public_verification(self):
+        self.prepare(); self.h.switch.commit(self.path)
+        update_b = next(i for i, e in enumerate(self.h.events) if e[0] == 'docker' and e[1][0] == 'update' and e[1][-1] == IDS['candidate'])
+        verify = next(i for i, e in enumerate(self.h.events) if e[0] == 'helper' and e[2][0] == 'verify')
+        self.assertLess(update_b, verify)
+
+    def test_a_or_b_is_restartable_at_every_step_of_a_rollback(self):
+        self.prepare(); self.h.fail = ('qaap-prewarm-route.py', 'attach')
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assert_always_restartable()
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+
+    def test_restart_no_active_still_gives_b_a_real_policy(self):
+        self.d.rows[IDS['active']]['HostConfig']['RestartPolicy']['Name'] = 'no'  # recreated by safe-restart
+        self.prepare(); self.h.switch.commit(self.path)
+        self.assertEqual(self.d.peek(IDS['candidate'])['HostConfig']['RestartPolicy']['Name'], 'unless-stopped')
+
+    # --- cleanup --------------------------------------------------------------------------------
+    def test_commit_removes_previous_color_and_keeps_its_image_tagged(self):
+        self.prepare(); self.h.switch.commit(self.path)
+        self.assertNotIn(IDS['active'], self.d.rows)
+        self.assertIn(IDS['candidate'], self.d.rows)
+        tag = self.d.calls.index(('tag', 'sha256:' + 'a' * 64, switch_module.ROLLBACK_IMAGE_TAG))
+        self.assertLess(tag, self.d.calls.index(('rm', IDS['active'])))
+        self.assertEqual(self.h.switch.read(self.path)['removed'], ['active'])
+
+    def test_failed_commit_removes_the_candidate_and_keeps_a(self):
+        self.prepare(); self.h.fail = ('qaap-prewarm-route.py', 'attach')
+        with self.assertRaises(switch_module.SwitchError): self.h.switch.commit(self.path)
+        self.assertNotIn(IDS['candidate'], self.d.rows)
+        self.assertIn(IDS['active'], self.d.rows)
+        self.assertEqual(self.d.containers('theia-green'), [])
+        self.assertFalse(any(c[0] == 'tag' for c in self.d.calls))  # the rejected image is not a rollback image
+
+    def test_abort_before_commit_removes_candidate(self):
+        self.prepare(); self.h.switch.rollback(self.path)
+        self.assertNotIn(IDS['candidate'], self.d.rows)
+
+    def test_cleanup_failure_never_fails_a_decided_commit(self):
+        self.prepare()
+        original = self.d.run
+        def rm_fails(*args):
+            if args[0] == 'rm': raise switch_module.SwitchError('daemon busy')
+            return original(*args)
+        self.d.run = rm_fails
+        self.h.switch.commit(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.d.run = original
+        self.h.switch.local_ready = lambda *a, **k: None
+        self.h.switch.recover(self.path)  # committed + stale A: recover finishes the cleanup
+        self.assertNotIn(IDS['active'], self.d.rows)
+
+    def test_recover_of_terminal_journal_after_cleanup_does_not_inspect_removed_ids(self):
+        self.prepare(); self.h.switch.commit(self.path)
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+
+    def test_three_consecutive_handoffs_leave_one_container_per_running_color(self):
+        colors = ('theia', 'theia-green')
+        active, active_color, sha = IDS['active'], 'theia', OLD
+        history = []
+        del self.d.rows[IDS['candidate']]  # the harness pre-creates a green; start from blue only
+        for n in range(3):
+            other = colors[1] if active_color == colors[0] else colors[0]
+            candidate = 'efa'[n] * 64
+            new = ('%x' % (3 + n)) * 12
+            self.d.add(candidate, other, False, 'no')
+            self.d.watch = (active, candidate)
+            path = pathlib.Path(self.tmp.name) / ('j%d.json' % n)
+            self.h.switch.prepare(self.h.config(path, active=active, candidate=candidate, old=sha, new=new))
+            self.h.switch.commit(path)
+            history.append((active_color, other))
+            for color in colors:
+                rows = self.d.containers(color)
+                running = [c for c in rows if self.d.rows[c]['State']['Running']]
+                self.assertLessEqual(len(rows), 1, f'handoff {n}: {color} has {len(rows)} containers')
+                self.assertEqual(rows, running, f'handoff {n}: stopped {color} container left behind')
+            self.assertEqual(self.d.containers(other), [candidate])
+            self.assertEqual(self.d.containers(active_color), [])
+            active, active_color, sha = candidate, other, new
+        self.assert_always_restartable()
+        self.assertEqual(len([c for c in self.d.calls if c[0] == 'rm']), 3)
+
+    # --- A dies mid-way (blocker 5) -------------------------------------------------------------
+    def test_recover_when_a_died_and_b_holds_the_lock_attaches_and_commits(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)  # A crashed, restart policy had not fired yet
+        self.h.switch.recover(self.path)
+        j = self.h.switch.read(self.path)
+        self.assertEqual(j['phase'], 'committed')
+        self.assertTrue(self.d.rows[IDS['candidate']]['attached'])
+        self.assertEqual(self.d.rows[IDS['candidate']]['HostConfig']['RestartPolicy']['Name'], 'always')
+        self.assertNotIn(IDS['active'], self.d.rows)
+        self.assertFalse(any(c[0] == 'stop' for c in self.d.calls))  # nothing left to stop
+
+    def test_recover_when_a_restarted_and_blocks_on_the_lock_retires_a(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)
+        self.d.set_running(IDS['active'], True)  # restart policy brought A back behind B
+        self.assertEqual(self.d.holder(), IDS['candidate'])
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        stop = self.d.calls.index(('stop', '--time', '20', IDS['active']))
+        attach = next(i for i, step in enumerate(self.h.steps) if step[1] == 'attach')
+        self.assertTrue(stop >= 0 and attach >= 0)
+        self.assertNotIn(IDS['active'], self.d.rows)
+
+    def test_recover_requires_inverse_handoff_before_stopping_unready_a(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)
+        self.d.set_running(IDS['active'], True)
+        original_local_ready = self.d.local_ready
+        def uncertain_a(cid, port, sha, timeout):
+            if cid == IDS['active']:
+                raise switch_module.SwitchError('probe failed without lock evidence')
+            return original_local_ready(cid, port, sha, timeout)
+        self.d.local_ready = uncertain_a
+        original_helper = self.h.switch.helper
+        def reject_inverse(script, *args):
+            if script == switch_module.LOCK and args[:3] == ('handoff', IDS['candidate'], IDS['active']):
+                self.h.steps.append((script.name, *args))
+                raise switch_module.SwitchError('inverse handoff could not prove closed listener')
+            return original_helper(script, *args)
+        self.h.switch.helper = reject_inverse
+        mutations = [call for call in self.d.calls if call[0] in ('stop', 'rm', 'update')]
+        with self.assertRaises(switch_module.ManualReviewError):
+            self.h.switch.recover(self.path)
+        self.assertEqual([call for call in self.d.calls if call[0] in ('stop', 'rm', 'update')], mutations)
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+        self.assertTrue(self.d.rows[IDS['candidate']]['State']['Running'])
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'handoff-proven')
+
+    def test_recover_proves_inverse_handoff_with_b_owner_before_stopping_a(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)
+        self.d.set_running(IDS['active'], True)
+        original_local_ready = self.d.local_ready
+        def waiting_a(cid, port, sha, timeout):
+            if cid == IDS['active']:
+                raise switch_module.SwitchError('listener closed while waiting for lock')
+            return original_local_ready(cid, port, sha, timeout)
+        self.d.local_ready = waiting_a
+        self.h.switch.recover(self.path)
+        handoffs = [(i, step) for i, step in enumerate(self.h.steps)
+                    if step[0] == 'qaap-prewarm-lock.py' and step[1] == 'handoff']
+        inverse = [(i, step) for i, step in handoffs
+                   if step[2:4] == (IDS['candidate'], IDS['active'])]
+        self.assertEqual(len(inverse), 1)
+        self.assertEqual(inverse[0][1][4:], ('--timeout', '3'))
+        stop = self.d.calls.index(('stop', '--time', '20', IDS['active']))
+        stop_event = next(i for i, event in enumerate(self.h.events)
+                          if event == ('docker', ('stop', '--time', '20', IDS['active'])))
+        handoff_event = next(i for i, event in enumerate(self.h.events)
+                             if event == ('helper', 'qaap-prewarm-lock.py', inverse[0][1][1:]))
+        self.assertLess(handoff_event, stop_event)
+        self.assertGreaterEqual(stop, 0)
+
+    def test_recover_when_b_is_not_ready_stops_b_and_lets_a_acquire(self):
+        self.prepare()
+        self.d.set_running(IDS['active'], False)
+        self.d.unready.add(IDS['candidate'])  # B never got through boot
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'aborted')
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+        self.assertNotIn(IDS['candidate'], self.d.rows)
+        self.assertTrue(any(s[1] == 'rollback' for s in self.h.steps if s[0].endswith('route.py')))
+
+    def test_recover_with_both_ready_demands_manual_review_and_changes_nothing(self):
+        self.prepare()
+        self.d.force_ready |= {IDS['active'], IDS['candidate']}
+        self.d.set_running(IDS['active'], False); self.d.set_running(IDS['active'], True)
+        before = [c for c in self.d.calls if c[0] in ('stop', 'rm', 'update')]
+        with self.assertRaises(switch_module.ManualReviewError): self.h.switch.recover(self.path)
+        self.assertEqual([c for c in self.d.calls if c[0] in ('stop', 'rm', 'update')], before)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'handoff-proven')
+
+    def test_recover_after_a_stopped_but_before_attach_finishes_the_switch(self):
+        self.prepare(); self.h.fail = ('qaap-prewarm-route.py', 'attach')
+        # Killed right after docker stop A: journal says stopping-active/active-stopped.
+        original = self.d.run
+        def kill_after_stop(*args):
+            result = original(*args)
+            if args[0] == 'stop': raise Killed()
+            return result
+        self.d.run = kill_after_stop; self.h.fail = None
+        with self.assertRaises(Killed): self.h.switch.commit(self.path)
+        self.d.run = original
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'stopping-active')
+        self.h.switch.recover(self.path)
+        self.assertEqual(self.h.switch.read(self.path)['phase'], 'committed')
+        self.assertTrue(self.d.rows[IDS['candidate']]['attached'])
+
+    # --- coordinator killed -> drain undone (blocker 4) -----------------------------------------
+    def test_killed_during_drain_is_undone_by_recover_without_the_updater(self):
+        self.prepare()
+        def kill_when_draining(method, path, body):
+            if body is not None and body.get('draining') is True:
+                self.d.draining = True
+                raise Killed()
+            if body is not None: self.d.draining = bool(body.get('draining'))
+            return {'busy': False, 'runningTasks': 0, 'draining': self.d.draining}
+        self.d.drain_response = kill_when_draining
+        with self.assertRaises(Killed): self.h.switch.commit(self.path)
+        self.assertTrue(self.d.draining)
+        self.assertTrue(self.h.switch.read(self.path)['drain_pending'])
+        # A fresh process (systemd recovery unit) reconciles from the journal alone.
+        fresh = Harness(); fresh.docker = self.d; fresh.switch = switch_module.Switch(self.d, self.h.switch.helper, self.h.clock)
+        fresh.switch.public_ready = lambda url, sha, timeout=20: None
+        self.h.fail = ('qaap-prewarm-route.py', 'verify')
+        fresh.switch.recover(self.path)
+        j = fresh.switch.read(self.path)
+        self.assertEqual(j['phase'], 'aborted'); self.assertFalse(j['drain_pending'])
+        self.assertFalse(self.d.draining)
+        self.assertTrue(self.d.rows[IDS['active']]['State']['Running'])
+        self.assertNotIn(IDS['candidate'], self.d.rows)
+
+    # --- recover CLI: host lock, archive --------------------------------------------------------
+    def test_recover_cli_skips_while_the_host_lock_is_held_and_archives_after(self):
+        import fcntl, os
+        self.prepare(); self.h.switch.commit(self.path)
+        lock = pathlib.Path(self.tmp.name) / 'host.lock'; archive = pathlib.Path(self.tmp.name) / 'last.json'
+        holder = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(holder, fcntl.LOCK_EX)
+        self.addCleanup(os.close, holder)
+        calls = len(self.d.calls)
+        rc = switch_module.main(['recover', '--journal', str(self.path), '--lock-file', str(lock), '--archive', str(archive)], self.h.switch)
+        self.assertEqual(rc, switch_module.EX_BUSY); self.assertEqual(len(self.d.calls), calls); self.assertTrue(self.path.exists())
+        fcntl.flock(holder, fcntl.LOCK_UN)
+        self.h.switch.local_ready = lambda *a, **k: None
+        rc = switch_module.main(['recover', '--journal', str(self.path), '--lock-file', str(lock), '--archive', str(archive)], self.h.switch)
+        self.assertEqual(rc, 0); self.assertFalse(self.path.exists()); self.assertTrue(archive.exists())
+
+
+WORKER = r"""
+import os, sys, time
+journal, result = sys.argv[1], sys.argv[2]
+print('worker-started sid=%d' % os.getsid(0), flush=True)
+time.sleep(float(os.environ.get('WORKER_SLEEP', '0.6')))
+print('worker-finished', flush=True)
+tmp = result + '.tmp'
+open(tmp, 'w').write(os.environ.get('WORKER_CODE', '0') + '\n'); os.replace(tmp, result)
+"""
+
+PARENT = r"""
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location('sw', sys.argv[1]); sw = importlib.util.module_from_spec(spec); spec.loader.exec_module(sw)
+switch = sw.Switch(docker=object(), helper=lambda *a: None)
+switch.worker_command = lambda journal, result: [sys.executable, '-c', sys.argv[2], str(journal), str(result)]
+sys.exit(switch.commit_detached(pathlib.Path(sys.argv[3]), poll=0.05))
+"""
+
+
+class DetachedCommitTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.journal = pathlib.Path(self.tmp.name) / 'j.json'
+
+    def spawn_parent(self, **env):
+        import os, subprocess, sys
+        return subprocess.Popen([sys.executable, '-c', PARENT, str(SOURCE), WORKER, str(self.journal)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**os.environ, **env}, **env.pop('_kw', {}))
+
+    def test_caller_returns_the_workers_status_and_streams_its_log(self):
+        proc = self.spawn_parent(WORKER_CODE='0'); out, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 0, err); self.assertIn('worker-finished', out)
+        proc = self.spawn_parent(WORKER_CODE='1', WORKER_SLEEP='0.1'); proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 1)
+
+    def test_worker_survives_the_caller_being_killed_and_runs_in_its_own_session(self):
+        import os, signal, time
+        proc = self.spawn_parent(WORKER_SLEEP='1.0')
+        log = self.journal.with_name(self.journal.name + '.log'); result = self.journal.with_name(self.journal.name + '.result')
+        deadline = time.time() + 10
+        while time.time() < deadline and not (log.exists() and 'worker-started' in log.read_text()): time.sleep(0.05)
+        sid = int(log.read_text().split('sid=')[1].split()[0])
+        self.assertNotEqual(sid, os.getsid(proc.pid)); self.assertNotEqual(sid, os.getsid(0))
+        os.kill(proc.pid, signal.SIGKILL); proc.wait(timeout=5)
+        self.assertFalse(result.exists())
+        deadline = time.time() + 10
+        while time.time() < deadline and not result.exists(): time.sleep(0.05)
+        self.assertEqual(result.read_text().strip(), '0')
+        self.assertIn('worker-finished', log.read_text())
+
+    def test_worker_keeps_the_host_lock_after_the_caller_dies(self):
+        import fcntl, os, signal, time
+        lock = pathlib.Path(self.tmp.name) / 'host.lock'
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(fd, fcntl.LOCK_EX)
+        import subprocess, sys
+        proc = subprocess.Popen([sys.executable, '-c', PARENT, str(SOURCE), WORKER, str(self.journal)], pass_fds=(fd,),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env={**os.environ, 'QAAP_PREWARM_LOCK_FD': str(fd), 'WORKER_SLEEP': '1.2'})
+        log = self.journal.with_name(self.journal.name + '.log'); result = self.journal.with_name(self.journal.name + '.result')
+        deadline = time.time() + 10
+        while time.time() < deadline and not (log.exists() and 'worker-started' in log.read_text()): time.sleep(0.05)
+        os.close(fd)  # the caller's own copy goes away with the caller
+        os.kill(proc.pid, signal.SIGKILL); proc.wait(timeout=5)
+        probe = os.open(lock, os.O_RDWR)
+        self.addCleanup(os.close, probe)
+        with self.assertRaises(BlockingIOError): fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # worker still holds it
+        deadline = time.time() + 10
+        while time.time() < deadline and not result.exists(): time.sleep(0.05)
+        time.sleep(0.3)
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # released once the worker exits
+
+    def test_worker_dying_without_a_result_is_reported_as_failure(self):
+        import os, subprocess, sys
+        crash = 'import sys; sys.exit(3)'
+        parent = PARENT.replace('sys.argv[2], str(journal)', 'sys.argv[2], str(journal)')
+        proc = subprocess.run([sys.executable, '-c', parent, str(SOURCE), crash, str(self.journal)], capture_output=True, text=True, timeout=20)
+        self.assertEqual(proc.returncode, 1); self.assertIn('died without a result', proc.stderr)
+
+    def test_worker_entrypoint_records_the_commit_exit_status(self):
+        harness = Harness(); result = pathlib.Path(self.tmp.name) / 'result'
+        harness.switch.commit = lambda path: (_ for _ in ()).throw(switch_module.SwitchError('boom'))
+        self.assertEqual(harness.switch.worker(self.journal, result), 1); self.assertEqual(result.read_text().strip(), '1')
+        harness.switch.commit = lambda path: None
+        self.assertEqual(harness.switch.worker(self.journal, result), 0); self.assertEqual(result.read_text().strip(), '0')
+
+
+if __name__ == '__main__': unittest.main()

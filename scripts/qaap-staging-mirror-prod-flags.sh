@@ -72,13 +72,20 @@ DUMP="$WORK_DIR/prod-env"
 
 # Container of the running production theia service, or nothing.
 find_prod_theia() {
-    local id=""
-    id="$("$DOCKER_BIN" compose -f "$COMPOSE_FILE" ps -q --status running theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    # Production serves from one of two Compose colors (pre-warmed handoff): blue `theia` or `theia-green`.
+    local id="" service
+    for service in theia theia-green; do
+        id="$("$DOCKER_BIN" compose -f "$COMPOSE_FILE" ps -q --status running "$service" 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+        [ -n "$id" ] && break
+    done
     if [ -z "$id" ]; then
-        id="$("$DOCKER_BIN" ps -q --no-trunc \
-            --filter label=com.docker.compose.project=qaap \
-            --filter label=com.docker.compose.service=theia \
-            --filter status=running 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+        for service in theia theia-green; do
+            id="$("$DOCKER_BIN" ps -q --no-trunc \
+                --filter label=com.docker.compose.project=qaap \
+                --filter "label=com.docker.compose.service=$service" \
+                --filter status=running 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+            [ -n "$id" ] && break
+        done
     fi
     printf '%s' "$id"
 }

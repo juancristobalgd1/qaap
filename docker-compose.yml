@@ -16,8 +16,18 @@ x-qaap-logging: &qaap-logging
     max-size: ${QAAP_LOG_MAX_SIZE:-50m}
     max-file: "${QAAP_LOG_MAX_FILE:-5}"
 
-services:
-  theia:
+# Everything the two Theia colors share. `theia` (blue) is the default color; `theia-green` (profile `green`) is the
+# second color used only by the updater's pre-warmed handoff (scripts/qaap-vps-update.sh, QAAP_PREWARM_HANDOFF=1).
+# The handoff creates the idle color from this definition on an isolated, internal prewarm network (scripts/
+# qaap-prewarm-candidate.py), where its backend loads its modules and then blocks on the writer lock. Only the lock
+# holder listens. The DNS alias `theia` that Caddy dials belongs to blue through its service name; green is attached
+# to the Caddy network, with that alias, only after blue has stopped (scripts/qaap-prewarm-route.py), so the waiting
+# color is never routable. Consequence: a plain `docker compose up -d` or `--force-recreate theia-green` while green
+# serves would create a green WITHOUT the alias (and start blue next to it). Use scripts/qaap-vps-update.sh or
+# scripts/qaap-vps-safe-restart.sh, which end on blue. QAAP_WRITER_LOCK_FILE comes from .env for BOTH colors.
+# Never publish ports from this anchor: only blue keeps its loopback publish (host-side probes exec into the active
+# color through scripts/qaap-theia-service.sh instead of curling 127.0.0.1:4873).
+x-theia: &theia-service
     # The backend is PID 1 and launches terminal/dev-server process trees for previews.
     # Use Docker's tiny init so exited grandchildren are reaped after stop/restart/kill.
     init: true
@@ -40,9 +50,6 @@ services:
         GEMINI_CLI_VERSION: ${GEMINI_CLI_VERSION:-0.62.0}
         OPENCODE_CLI_VERSION: ${OPENCODE_CLI_VERSION:-1.18.28}
         PI_CLI_VERSION: ${PI_CLI_VERSION:-1.4.0}
-    ports:
-      # Not world-reachable. Public traffic should hit Caddy on :443.
-      - "127.0.0.1:${THEIA_PORT:-4873}:${THEIA_PORT:-4873}"
     extra_hosts:
       # Lets the control plane reach tenant backends published by the rootless host daemon.
       - "host.docker.internal:host-gateway"
@@ -54,6 +61,11 @@ services:
       NODE_OPTIONS: ${QAAP_NODE_OPTIONS:---max-old-space-size=1536}
       HOST: 0.0.0.0
       PORT: "${THEIA_PORT:-4873}"
+      # Pre-warmed handoff is opt-in. Empty by default, so serial deployments retain existing behavior and do not
+      # create/activate a writer lock. Set it in .env (QAAP_WRITER_LOCK_FILE=/home/theia/.qaap/deploy/writer.lock) together
+      # with QAAP_PREWARM_HANDOFF=1, so every recreate of either color carries the lock; the updater also exports it.
+      QAAP_WRITER_LOCK_FILE: ${QAAP_WRITER_LOCK_FILE:-}
+      QAAP_WRITER_LOCK_TIMEOUT_SEC: ${QAAP_WRITER_LOCK_TIMEOUT_SEC:-}
       # Theia's PTY fallback reads THEIA_SHELL, then SHELL. Docker does not populate either
       # automatically, so leaving both empty creates a process id that disappears immediately.
       SHELL: /bin/bash
@@ -276,6 +288,8 @@ services:
       QAAP_TENANT_NETWORK_MODE: ${QAAP_TENANT_NETWORK_MODE:-isolated-bridge}
       # Empty (default) = direct tenant egress. Set to qaap-tenant-egress:current to route tenant egress through the Squid allowlist proxy.
       QAAP_TENANT_EGRESS_PROXY_IMAGE: ${QAAP_TENANT_EGRESS_PROXY_IMAGE:-}
+      # Default boots tenant backends from the unbundled src-gen entry. `bundle` opts into lib/backend/main.js (disabled by default; see doc/qaap-bundled-backend.md).
+      QAAP_TENANT_BACKEND_ENTRY: ${QAAP_TENANT_BACKEND_ENTRY:-}
       # gVisor (deploy/rootless/gvisor/README.md): runc by default. QAAP_TENANT_RUNSC_LOGINS moves single logins to runsc.
       QAAP_TENANT_RUNTIME: ${QAAP_TENANT_RUNTIME:-runc}
       QAAP_TENANT_RUNSC_LOGINS: ${QAAP_TENANT_RUNSC_LOGINS:-}
@@ -377,6 +391,23 @@ services:
           memory: 4G
           # A runaway agent/process tree must fail locally instead of exhausting the host.
           pids: ${QAAP_THEIA_PIDS_LIMIT:-512}
+
+services:
+  theia:
+    <<: *theia-service
+    ports:
+      # Not world-reachable. Public traffic should hit Caddy on :443. Only blue publishes: no probe may depend on it.
+      - "127.0.0.1:${THEIA_PORT:-4873}:${THEIA_PORT:-4873}"
+
+  # Second color for the pre-warmed handoff. Profile `green`: a plain `docker compose up -d` never starts it. It publishes
+  # nothing and it does NOT carry the `theia` alias in Compose (see the anchor comment above): the handoff attaches the alias
+  # after the previous color has stopped. `restart: 'no'` is the waiting state; the coordinator gives it the active color's
+  # restart policy once it holds the lock, and a later restart converges to blue (scripts/qaap-vps-safe-restart.sh).
+  theia-green:
+    <<: *theia-service
+    profiles:
+      - green
+    restart: 'no'
 
   # Free, self-hosted web search for @qaiq — no API key, only Docker. Reachable ONLY from
   caddy:

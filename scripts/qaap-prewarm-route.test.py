@@ -1,0 +1,367 @@
+#!/usr/bin/env python3
+"""Faithful deterministic tests: no Docker daemon and no network access."""
+import copy
+import importlib.util
+import json
+import pathlib
+import unittest
+from unittest import mock
+
+SOURCE = pathlib.Path(__file__).with_name('qaap-prewarm-route.py')
+SPEC = importlib.util.spec_from_file_location('prewarm_route', SOURCE)
+route = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(route)
+
+PROJECT = 'qaap-prod'
+NETWORK = 'qaap-prod_default'
+NET_ID = 'f' * 64
+SHA = 'a' * 12
+IDS = {name: char * 64 for name, char in [('caddy', '1'), ('old', '2'), ('new', '3'), ('search', '4')]}
+
+
+def container(ident, service, running=True, networks=None, project=PROJECT):
+    return {'Id': ident,
+            'Config': {'Labels': {'com.docker.compose.project': project, 'com.docker.compose.service': service}},
+            'State': {'Running': running, 'Paused': False, 'Restarting': False,
+                      'Status': 'running' if running else 'exited'},
+            'NetworkSettings': {'Networks': networks or {}}}
+
+
+def endpoint(name, aliases=(), dns=()):
+    return {'NetworkID': NET_ID, 'EndpointID': name + '-endpoint', 'Name': '/' + name,
+            'Aliases': list(aliases), 'DNSNames': list(dns)}
+
+
+class FakeDocker:
+    def __init__(self, active_service='theia', candidate_service='theia-green', running_candidate=False):
+        self.auto_restore_on_start = True
+        self.containers = {
+            IDS['caddy']: container(IDS['caddy'], 'caddy', networks={NETWORK: endpoint('caddy')}),
+            IDS['old']: container(IDS['old'], active_service, networks={NETWORK: endpoint('theia', ('theia',), ('theia',))}),
+            IDS['new']: container(IDS['new'], candidate_service, running=running_candidate,
+                                  networks={'qaap-prod_prewarm': {'NetworkID': 'e' * 64, 'Aliases': ['candidate']}}),
+            IDS['search']: container(IDS['search'], 'searxng', networks={NETWORK: endpoint('searxng', ('searxng',))}),
+        }
+        self.net = {'Id': NET_ID, 'Name': NETWORK,
+                    'Labels': {'com.docker.compose.project': PROJECT},
+                    'Containers': {IDS['caddy']: {'Name': 'caddy', 'Aliases': ['caddy'], 'DNSNames': ['caddy']},
+                                   IDS['old']: {'Name': 'theia', 'Aliases': ['theia'], 'DNSNames': ['theia']},
+                                   IDS['search']: {'Name': 'searxng', 'Aliases': ['searxng'], 'DNSNames': ['searxng']}}}
+        self.calls = []
+
+    def container(self, ident):
+        if ident not in self.containers:
+            raise route.RouteError('unknown container')
+        return self.containers[ident]
+
+    def network(self, name):
+        if name != NETWORK:
+            raise route.RouteError('unknown network')
+        return self.net
+
+    def run(self, *args):
+        self.calls.append(args)
+        if args[:2] == ('network', 'connect'):
+            alias_args = []
+            index = 2
+            while args[index] == '--alias':
+                alias_args.append(args[index + 1])
+                index += 2
+            network, ident = args[index:index + 2]
+            network = NETWORK if network == NET_ID else network
+            names = alias_args or [ident]
+            service_name = self.containers[ident]['Config']['Labels']['com.docker.compose.service']
+            self.net['Containers'][ident] = {'Name': service_name, 'Aliases': names, 'DNSNames': names}
+            self.containers[ident]['NetworkSettings']['Networks'][network] = endpoint(service_name, names, names)
+        elif args[:2] == ('network', 'disconnect'):
+            _, _, network, ident = args
+            self.net['Containers'].pop(ident, None)
+            self.containers[ident]['NetworkSettings']['Networks'].pop(network, None)
+        elif args[0] == 'start':
+            ident = args[1]
+            self.containers[ident]['State']['Running'] = True
+            self.containers[ident]['State']['Status'] = 'running'
+            saved = self.containers[ident]['NetworkSettings']['Networks'].get(NETWORK)
+            if saved is not None and self.auto_restore_on_start:
+                names = saved.get('Aliases', [])
+                self.net['Containers'][ident] = {'Name': saved.get('Name', 'theia'), 'Aliases': names,
+                                                 'DNSNames': saved.get('DNSNames', [])}
+                saved['EndpointID'] = ident[:12] + '-reopened'
+        return ''
+
+
+def args(command, old=IDS['old'], new=IDS['new']):
+    return route.parser().parse_args([command, '--project', PROJECT, '--network', NETWORK,
+                                      '--caddy', IDS['caddy'], '--active', old, '--candidate', new,
+                                      '--version-url', 'https://qaap.example/qaap/api/health?probe=ready', '--sha', SHA])
+
+
+class RouteTest(unittest.TestCase):
+    def test_preflight_has_caddy_searxng_neighbor_and_waiting_candidate(self):
+        docker = FakeDocker()
+        route.preflight(args('preflight'), docker)
+        self.assertEqual(docker.calls, [])
+        self.assertEqual(set(docker.net['Containers']), {IDS['caddy'], IDS['old'], IDS['search']})
+
+    def test_both_service_directions_complete_handoff_and_idempotency(self):
+        for old_service, new_service in [('theia', 'theia-green'), ('theia-green', 'theia')]:
+            with self.subTest(old=old_service):
+                d = FakeDocker(old_service, new_service, running_candidate=True)
+                d.containers[IDS['old']]['State']['Running'] = False
+                d.containers[IDS['old']]['State']['Status'] = 'exited'
+                d.net['Containers'].pop(IDS['old'])
+                d.containers[IDS['old']]['NetworkSettings']['Networks'].pop(NETWORK)
+                route.attach(args('attach'), d)
+                before = len(d.calls)
+                route.attach(args('attach'), d)
+                self.assertEqual(len(d.calls), before)
+                self.assertEqual(len([v for v in d.net['Containers'].values() if 'theia' in route.endpoint_names(v)]), 1)
+                self.assertIn(('network', 'connect', '--alias', 'theia', NET_ID, IDS['new']), d.calls)
+
+    def test_attach_rejects_stopped_endpoint_without_mutating(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertEqual(d.calls, [])
+
+    def test_rollback_stops_candidate_restores_active_and_is_idempotent(self):
+        d = FakeDocker(running_candidate=False)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        d.net['Containers'][IDS['new']] = {'Name': 'theia-green', 'Aliases': ['theia'], 'DNSNames': ['theia']}
+        d.containers[IDS['new']]['NetworkSettings']['Networks'][NETWORK] = endpoint('theia-green', ('theia',), ('theia',))
+        d.containers[IDS['new']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        d.net['Containers'].pop(IDS['new'])
+        route.rollback(args('rollback'), d)
+        self.assertEqual(d.calls[0], ('start', IDS['old']))
+        self.assertEqual(len(d.calls), 1)
+        self.assertTrue(d.containers[IDS['old']]['State']['Running'])
+        count = len(d.calls)
+        route.rollback(args('rollback'), d)
+        self.assertEqual(len(d.calls), count)
+
+    def test_rollback_connects_by_network_id_when_start_does_not_restore_saved_attachment(self):
+        d = FakeDocker(running_candidate=False)
+        d.auto_restore_on_start = False
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        d.net['Containers'][IDS['new']] = {'Name': 'theia-green', 'Aliases': ['theia'], 'DNSNames': ['theia']}
+        d.containers[IDS['new']]['NetworkSettings']['Networks'][NETWORK] = endpoint('theia-green', ('theia',), ('theia',))
+        d.containers[IDS['new']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        d.net['Containers'].pop(IDS['new'])
+        route.rollback(args('rollback'), d)
+        self.assertEqual(d.calls, [('start', IDS['old']), ('network', 'connect', '--alias', 'theia', NET_ID, IDS['old'])])
+
+    def test_rollback_rejects_running_candidate_before_mutation(self):
+        d = FakeDocker(running_candidate=True)
+        with self.assertRaises(route.RouteError):
+            route.rollback(args('rollback'), d)
+        self.assertEqual(d.calls, [])
+
+    def test_identity_state_and_network_checks_apply_to_all_modes(self):
+        for command in ('preflight', 'attach', 'verify', 'rollback'):
+            for mutate in (
+                lambda d: d.containers[IDS['old']].__setitem__('Id', '2' * 63),
+                lambda d: d.containers[IDS['caddy']]['State'].pop('Running'),
+                lambda d: d.containers[IDS['new']]['Config']['Labels'].__setitem__('com.docker.compose.project', 'other'),
+                lambda d: d.net['Labels'].__setitem__('com.docker.compose.project', 'other'),
+            ):
+                d = FakeDocker(running_candidate=False)
+                mutate(d)
+                with self.subTest(command=command, mutate=mutate), self.assertRaises(route.RouteError):
+                    {'preflight': route.preflight, 'attach': route.attach, 'verify': route.verify, 'rollback': route.rollback}[command](args(command), d)
+                self.assertEqual(d.calls, [])
+
+    def test_rejects_duplicate_alias_and_competitor_even_if_foreign(self):
+        d = FakeDocker()
+        d.net['Containers'][IDS['search']]['Aliases'].append('theia')
+        with self.assertRaises(route.RouteError):
+            route.preflight(args('preflight'), d)
+        d = FakeDocker()
+        foreign = '5' * 64
+        d.containers[foreign] = container(foreign, 'intruder', networks={NETWORK: endpoint('intruder')}, project='other')
+        d.net['Containers'][foreign] = {'Name': 'intruder', 'Aliases': ['theia'], 'DNSNames': []}
+        with self.assertRaises(route.RouteError):
+            route.preflight(args('preflight'), d)
+
+    def test_rejects_ambiguous_endpoint_metadata_before_mutation(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'][IDS['search']]['DNSNames'] = None
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertEqual(d.calls, [])
+
+    def test_foreign_container_inspect_alias_is_checked_when_network_inspect_only_has_name(self):
+        d = FakeDocker()
+        foreign = '5' * 64
+        d.containers[foreign] = container(foreign, 'intruder', networks={NETWORK: endpoint('intruder', ('TheIa',))}, project='other')
+        d.net['Containers'][foreign] = {'Name': 'intruder'}
+        with self.assertRaises(route.RouteError):
+            route.preflight(args('preflight'), d)
+
+    def test_saved_stopped_attachment_is_reconnected_once_without_disconnect(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        old_ep = d.containers[IDS['old']]['NetworkSettings']['Networks'][NETWORK]
+        old_ep['EndpointID'] = ''
+        route.attach(args('attach'), d)
+        self.assertEqual([call for call in d.calls if call[:2] == ('network', 'connect')],
+                         [('network', 'connect', '--alias', 'theia', NET_ID, IDS['new'])])
+        self.assertFalse(any(call[:2] == ('network', 'disconnect') for call in d.calls))
+
+    def test_case_variant_alias_in_live_inventory_is_rejected(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        d.net['Containers'][IDS['search']]['Aliases'] = ['TheIa']
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertEqual(d.calls, [])
+
+    def test_inactive_saved_attachment_is_allowed_but_inventory_membership_is_not(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.containers[IDS['old']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        d.net['Containers'].pop(IDS['old'])
+        route.attach(args('attach'), d)
+        self.assertEqual(len([call for call in d.calls if call[:2] == ('network', 'connect')]), 1)
+
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.containers[IDS['old']]['NetworkSettings']['Networks'][NETWORK]['EndpointID'] = ''
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertEqual(d.calls, [])
+
+    def test_endpoint_id_alone_is_live_even_when_network_inventory_omits_container(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertEqual(d.calls, [])
+
+    def test_inventory_change_before_connect_is_rejected(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'].pop(NETWORK)
+        original_network = d.network
+        calls = 0
+
+        def changing_inventory(name):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                d.net['Containers'][IDS['old']] = {'Name': 'theia', 'Aliases': ['theia'], 'DNSNames': ['theia']}
+            return original_network(name)
+
+        d.network = changing_inventory
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertFalse(any(call[:2] == ('network', 'connect') for call in d.calls))
+
+    def test_attach_rejects_paused_or_restarting_containers_and_accepts_exited_old(self):
+        for role, field in [('old', 'Paused'), ('old', 'Restarting'), ('new', 'Paused'), ('new', 'Restarting')]:
+            d = FakeDocker(running_candidate=True)
+            d.containers[IDS['old']]['State']['Running'] = False
+            d.containers[IDS['old']]['State']['Status'] = 'exited'
+            d.net['Containers'].pop(IDS['old'])
+            d.containers[IDS['old']]['NetworkSettings']['Networks'].pop(NETWORK)
+            d.containers[IDS[role]]['State'][field] = True
+            with self.subTest(role=role, state=field), self.assertRaises(route.RouteError):
+                route.attach(args('attach'), d)
+            self.assertEqual(d.calls, [])
+
+    def test_network_id_change_before_connect_is_rejected(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'].pop(NETWORK)
+        original_network = d.network
+        calls = 0
+        def changing_network(name):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                d.net['Id'] = 'a' * 64
+            return original_network(name)
+        d.network = changing_network
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+
+    def test_network_id_change_after_connect_is_rejected(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'].pop(NETWORK)
+        original_run = d.run
+
+        def changing_network_id(*command):
+            result = original_run(*command)
+            if command[:2] == ('network', 'connect'):
+                d.net['Id'] = 'a' * 64
+            return result
+
+        d.run = changing_network_id
+        with self.assertRaises(route.RouteError):
+            route.attach(args('attach'), d)
+        self.assertEqual(len([call for call in d.calls if call[:2] == ('network', 'connect')]), 1)
+
+    def test_verify_requires_expected_topology_and_exact_ready_json(self):
+        d = FakeDocker(running_candidate=True)
+        d.containers[IDS['old']]['State']['Running'] = False
+        d.containers[IDS['old']]['State']['Status'] = 'exited'
+        d.net['Containers'].pop(IDS['old'])
+        d.containers[IDS['old']]['NetworkSettings']['Networks'].pop(NETWORK)
+        d.net['Containers'][IDS['new']] = {'Name': 'theia-green', 'Aliases': ['theia'], 'DNSNames': ['theia']}
+        d.containers[IDS['new']]['NetworkSettings']['Networks'][NETWORK] = endpoint('theia-green', ('theia',), ('theia',))
+        with mock.patch.object(route, 'tls_ready') as check:
+            route.verify(args('verify'), d)
+            check.assert_called_once_with('https://qaap.example/qaap/api/health?probe=ready', SHA, 15)
+
+    def test_tls_ready_checks_tls_redirect_status_and_json(self):
+        class Response:
+            status = 200
+            def __init__(self, payload, status=200): self.payload, self.status = payload, status
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def read(self, _): return json.dumps(self.payload).encode()
+        class Opener:
+            def __init__(self, response): self.response = response
+            def open(self, *_args, **_kwargs): return self.response
+        good = {'ok': True, 'state': 'serving', 'build': SHA}
+        with mock.patch.object(route.urllib.request, 'build_opener', return_value=Opener(Response(good))):
+            route.tls_ready('https://qaap.example/health', SHA, 2)
+        for response in (Response({'ok': True, 'state': 'serving', 'build': 'b' * 12}),
+                         Response({'ok': True, 'state': 'starting', 'build': SHA}),
+                         Response(good, status=503)):
+            with mock.patch.object(route.urllib.request, 'build_opener', return_value=Opener(response)), self.assertRaises(route.RouteError):
+                route.tls_ready('https://qaap.example/health', SHA, 2)
+        with self.assertRaises(route.RouteError):
+            route.tls_ready('http://qaap.example/health', SHA, 2)
+        with mock.patch.object(route.urllib.request, 'build_opener', side_effect=route.RouteError('redirect')):
+            with self.assertRaises(route.RouteError):
+                route.tls_ready('https://qaap.example/health', SHA, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

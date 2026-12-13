@@ -124,7 +124,7 @@ pull_tenant_image_digest() {
 preload_tenant_image() {
     local container_id="${1:-}" tenant_image="${2:-}" source_ref="${3:-${QAAP_TENANT_IMAGE_SOURCE_REF:-}}" rootless
     if [[ -z "$container_id" ]]; then
-        container_id="$(docker compose ps -q theia | tr -d '\r' | sed -n '1p')"
+        container_id="$(qaap_active_theia 2>/dev/null || true)"
     fi
     if [[ -z "$container_id" ]]; then
         echo '[qaap-vps-update] no Theia container available to preload the tenant image' >&2
@@ -209,7 +209,7 @@ preload_tenant_image() {
 build_tenant_egress_proxy_image() {
     local image="${QAAP_TENANT_EGRESS_PROXY_IMAGE:-}" container_id="${1:-}" context="${2:-}" socket
     if [[ -z "$container_id" ]]; then
-        container_id="$(docker compose ps -q --status running theia | tr -d '\r' | sed -n '1p')"
+        container_id="$(qaap_active_theia 2>/dev/null || true)"
     fi
     if [[ -z "${image//[[:space:]]/}" && -n "$container_id" ]]; then
         image="$(docker inspect "$container_id" --format '{{range .Config.Env}}{{println .}}{{end}}' \

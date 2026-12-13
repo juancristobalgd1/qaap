@@ -78,6 +78,15 @@ const WORKSPACE_MOUNT = '/workspace';
 const WORKTREES_MOUNT = `${WORKSPACE_MOUNT}/.qaap-worktrees`;
 const PARALLEL_MOUNT = `${WORKSPACE_MOUNT}/.qaap-parallel`;
 const TENANT_BACKEND_PORT = 4873;
+/**
+ * Entry point of a tenant backend, relative to its working directory `/app/examples/browser`. The unbundled
+ * `src-gen` entry is the default: the bundled `lib/backend/main.js` breaks node-pty terminals and SCM status in
+ * tenant backends (staging, Dec 13; see doc/qaap-bundled-backend.md). `QAAP_TENANT_BACKEND_ENTRY=bundle` is the
+ * explicit opt-in. Recreating a backend with another entry is automatic (the command is part of `tenantBackendMatches`).
+ */
+function tenantBackendEntry(): string {
+    return process.env.QAAP_TENANT_BACKEND_ENTRY?.trim() === 'bundle' ? 'lib/backend/main.js' : 'src-gen/backend/main.js';
+}
 const TENANT_BACKEND_INGRESS_RELAY_MEMORY_CAP = 256 * 1024 ** 2;
 const TENANT_BACKEND_INGRESS_RELAY_CPU_CAP = 500_000_000;
 const TENANT_BACKEND_INGRESS_RELAY_PIDS_CAP = 64;
@@ -1821,7 +1830,7 @@ export class QaapDockerOrchestrator {
                 WorkingDir: '/app/examples/browser',
                 Cmd: [
                     'node',
-                    'src-gen/backend/main.js',
+                    tenantBackendEntry(),
                     '--hostname=0.0.0.0',
                     `--port=${TENANT_BACKEND_PORT}`,
                     '--no-cluster',
@@ -2556,7 +2565,7 @@ export class QaapDockerOrchestrator {
             && raw.Config?.Image === this.getTenantImage()
             && raw.Config?.WorkingDir === '/app/examples/browser'
             && raw.Config?.Cmd?.join('\u0000') === [
-                'node', 'src-gen/backend/main.js', '--hostname=0.0.0.0', `--port=${TENANT_BACKEND_PORT}`,
+                'node', tenantBackendEntry(), '--hostname=0.0.0.0', `--port=${TENANT_BACKEND_PORT}`,
                 '--no-cluster', '--plugins=local-dir:/app/plugins', '--ovsx-router-config=/app/examples/ovsx-router-config.json',
             ].join('\u0000')
             && expectedEnv.every(entry => env.has(entry))

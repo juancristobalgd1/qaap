@@ -439,6 +439,24 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   keeping the first four on different providers. Update `scripts/qaap-openrouter-free-model-health.test.mjs` if it pins the head.
   Tests: `node --test scripts/qaap-openrouter-free-model-health.test.mjs`.
 
+## Deploy: pre-warmed backend handoff
+
+### 18. Blue/green handoff (`QAAP_PREWARM_HANDOFF`, `qaap-writer-lock-prewarm.yml`)
+
+- **Rule:** the control plane has two Compose colors (`theia`, `theia-green`) and one writer lock. A plain `compose up -d`
+  must never run while green serves; `qaap-vps-update.sh` (serial path: drain, stop green, start blue) and
+  `qaap-vps-safe-restart.sh` (green converges to blue) are the only supported restarts, and a serial deploy or rollback
+  always ends on blue. The `unchanged` plan still applies `.env` changes to the other services.
+- **Guards:** `qaap-prewarm-*.test.py`, `qaap-theia-service.test.sh`, `qaap-vps-update-prewarm.test.sh`,
+  `qaap-vps-prewarm.test.sh` and `qaap-vps-safe-restart.test.sh` run in `qaap-guards`. The workflow
+  `qaap-writer-lock-prewarm.yml` (PRs touching the deploy scripts, Dockerfile, compose or the writer-lock package, and
+  master) builds the real image once and runs the two-backend test and `qaap-prewarm-integrated.test.sh`
+  (blue to green to blue, wrong-SHA rollback, zero observer failures, hold of at most 5 s).
+- **Symptoms if broken:** Caddy 502 after a deploy or restart (green without the `theia` alias), a backend that never
+  becomes ready (waiting on a lock held by a stale color), or `more than one Theia color is running` from
+  `qaap-theia-service.sh`.
+- **Operator guide:** `doc/qaap-prewarm-handoff-runbook.md` (enable, disable, success criteria, recovery, what not to do).
+
 ## Staging (`qaap-staging-deploy.yml`)
 
 ### Staging mirrors prod feature flags (allowlist), never secrets/self-repair

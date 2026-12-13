@@ -45,8 +45,17 @@ qaap_vps_rollback_main() {
     # shellcheck source=scripts/qaap-vps-image-prune.sh
     source "$repo_dir/scripts/qaap-vps-image-prune.sh"
 
-    local serving_container serving_id=''
-    serving_container="$(docker compose ps -aq theia 2>/dev/null | tr -d '\r' | sed -n '1p' || true)"
+    # Which Theia color serves (blue `theia` or green `theia-green`).
+    # shellcheck source=scripts/qaap-theia-service.sh
+    source "$repo_dir/scripts/qaap-theia-service.sh"
+
+    local serving_container serving_id='' serving_service=''
+    serving_container="$(qaap_active_theia 2>/dev/null || true)"
+    if [[ -z "$serving_container" ]]; then
+        serving_container="$(qaap_theia_containers 2>/dev/null | sed -n '1p' || true)"
+    else
+        serving_service="$(qaap_active_theia_service 2>/dev/null || true)"
+    fi
     if [[ -n "$serving_container" ]]; then
         serving_id="$(docker inspect -f '{{.Image}}' "$serving_container" 2>/dev/null || true)"
     fi
@@ -61,10 +70,23 @@ qaap_vps_rollback_main() {
         done < <(tac "$QAAP_IMAGE_HISTORY_FILE" 2>/dev/null || tail -r "$QAAP_IMAGE_HISTORY_FILE")
     fi
 
+    # A prewarm handoff tags the image it retired (QAAP_ROLLBACK_IMAGE_TAG, default qaap-theia-rollback:previous); it is
+    # also in the history, but the tag survives a lost history file. Offer it first (it is the release before this one).
+    local rollback_tag="${QAAP_ROLLBACK_IMAGE_TAG:-qaap-theia-rollback:previous}" rollback_id='' known
+    rollback_id="$(docker image inspect "$rollback_tag" --format '{{.Id}}' 2>/dev/null || true)"
+    if [[ "$rollback_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        known=0
+        for id in ${candidates[@]+"${candidates[@]}"}; do [[ "$id" == "$rollback_id" ]] && known=1; done
+        (( known == 1 )) || candidates=("$rollback_id" ${candidates[@]+"${candidates[@]}"})
+    else
+        rollback_id=''
+    fi
+
     if (( list == 1 )); then
         for id in ${candidates[@]+"${candidates[@]}"}; do
-            printf '%s  %s%s\n' "${id:7:12}" "$(qaap_rollback_image_revision "$id")" \
-                "$([[ "$id" == "$serving_id" ]] && echo '  (serving)')"
+            printf '%s  %s%s%s\n' "${id:7:12}" "$(qaap_rollback_image_revision "$id")" \
+                "$([[ "$id" == "$serving_id" ]] && echo '  (serving)')" \
+                "$([[ "$id" == "$rollback_id" ]] && echo "  (tagged $rollback_tag)")"
         done
         return 0
     fi
@@ -106,6 +128,24 @@ qaap_vps_rollback_main() {
     fi
 
     git fetch origin
+    # The target commit's update script runs the deploy. With green serving it must know how to end on blue
+    # (serial_leave_green: drain green, stop it, `up -d theia`); an older script would start a blue that waits for
+    # green's writer lock forever. Refuse before any checkout and print a command that works with the CURRENT script.
+    if [[ "$serving_service" == theia-green ]] && ! git show "${revision}:scripts/qaap-vps-update.sh" 2>/dev/null | grep -q 'serial_leave_green'; then
+        local serving_revision serving_ref
+        serving_revision="$(qaap_rollback_image_revision "$serving_id")"
+        serving_ref=''
+        [[ ! "$serving_revision" =~ ^[0-9a-f]{40}$ ]] || serving_ref="$(qaap_rollback_image_ref "$serving_id" "$serving_revision")"
+        echo "[qaap-vps-rollback] the green color is serving and $revision predates the green-aware deploy;" \
+            "move the stack back to blue first with the current release:" >&2
+        if [[ -n "$serving_ref" ]]; then
+            echo "[qaap-vps-rollback]   QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh --revision $serving_revision --image $serving_ref" >&2
+        else
+            echo "[qaap-vps-rollback]   QAAP_PREWARM_HANDOFF=0 ./scripts/qaap-vps-update.sh --revision <serving commit> --image <serving image digest ref>" >&2
+        fi
+        echo "[qaap-vps-rollback] then run this rollback again (see doc/qaap-prewarm-handoff-runbook.md)" >&2
+        return 1
+    fi
     if [[ -n "$(git status --porcelain)" ]]; then
         # Same rule as the deploy workflow: never force a checkout over an operator's edits.
         local stash_name

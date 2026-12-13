@@ -182,6 +182,12 @@ RUN node scripts/qaap-archive-security-check.js \
 WORKDIR /app/examples/browser
 RUN npm run build:production && node scripts/copy-frontend-static.mjs
 
+# Pre-warmed handoff compatibility (scripts/qaap-vps-update.sh): the SQLite schema version this build writes, baked as a file
+# (a LABEL cannot be computed from build output). The updater reads it from the serving and the candidate image and only
+# overlaps two backends when both agree. The file ends up at /app/qaap-sqlite-schema-version through /app-out.
+RUN node --no-warnings -e "process.stdout.write(String(require('/app/packages/qaap-persistence/lib/node/qaap-sqlite-store').QAAP_SQLITE_SCHEMA_VERSION))" > /app/qaap-sqlite-schema-version \
+    && grep -Eq '^[0-9]+$' /app/qaap-sqlite-schema-version
+
 # Everything the runtime needs from this stage except the npm dependency trees (from `deps`),
 # the plugins (from `plugins`), and build/test-only files. Non-TS assets inside packages/*/src
 # (keyboard layouts, shell integrations, webview/pre) and everything under packages/*/resources
@@ -262,6 +268,9 @@ COPY --from=python-runtime /usr/local /usr/local
 
 # Connect the GHCR package to this repository and make the image provenance discoverable.
 LABEL org.opencontainers.image.source="https://github.com/juancristobalgd1/qaap"
+# The backend of this image takes the writer lock (QAAP_WRITER_LOCK_FILE) before opening any store, so it can be started
+# next to the serving one and wait: the updater's pre-warmed handoff requires this label on both images.
+LABEL org.qaap.writer-lock="1"
 
 # Agent upgrades are explicit release changes. QAIQ_COMMIT below is also read by CI.
 ARG QAIQ_REPO=https://github.com/juancristobalgd1/qaiq.git
@@ -492,6 +501,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 
 USER theia
 
+# the bundled lib/backend/main.js breaks node-pty terminals and SCM in tenant backends (staging, Dec 13); see doc/qaap-bundled-backend.md
 CMD ["sh", "-c", "exec node src-gen/backend/main.js \
     --hostname=${HOST} \
     --port=${PORT} \

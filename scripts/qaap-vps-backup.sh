@@ -34,7 +34,10 @@ KEEP="${QAAP_BACKUP_KEEP:-7}"
 [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || { echo '[qaap-backup] KEEP must be a positive integer' >&2; exit 2; }
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 
-THEIA_CONTAINER="$(docker compose ps -q theia)"
+# shellcheck source=scripts/qaap-theia-service.sh
+source "$REPO_DIR/scripts/qaap-theia-service.sh"
+# Either color mounts the same volumes, so during a handoff (both running) any running one will do.
+THEIA_CONTAINER="$(qaap_theia_running | sed -n '1p' | cut -d' ' -f2)"
 if [[ -z "$THEIA_CONTAINER" ]]; then
     echo "[qaap-backup] theia container not running — nothing to back up" >&2
     exit 1

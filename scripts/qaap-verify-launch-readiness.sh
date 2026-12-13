@@ -7,8 +7,18 @@
 # Exit 1 = do not launch (skip-auth on, OAuth missing, placeholder client id, etc.).
 set -euo pipefail
 
-BASE="${QAAP_BASE_URL:-http://127.0.0.1:4873}"
-BASE="${BASE%/}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Without QAAP_BASE_URL the probe runs inside the ACTIVE Theia container (blue or green, see
+# scripts/qaap-theia-service.sh): the host's 127.0.0.1:4873 is only published by blue.
+if [[ -n "${QAAP_BASE_URL:-}" ]]; then
+    BASE="${QAAP_BASE_URL%/}"
+    fetch_page() { curl -fsS --max-time 8 "${BASE}$1"; }
+else
+    # shellcheck source=scripts/qaap-theia-service.sh
+    source "$SCRIPT_DIR/qaap-theia-service.sh"
+    BASE='the active Theia container (loopback)'
+    fetch_page() { qaap_theia_http GET "$1" body; }
+fi
 ENV_FILE="${QAAP_ENV_FILE:-.env}"
 
 pass=0
@@ -21,17 +31,16 @@ echo "Qaap launch readiness — ${BASE}"
 TMP="$(mktemp)"
 HEALTH_TMP="$(mktemp)"
 trap 'rm -f "$TMP" "$HEALTH_TMP"' EXIT
-if curl -fsS --max-time 8 "${BASE}/qaap/api/health" >"$HEALTH_TMP" 2>/dev/null; then
+if fetch_page /qaap/api/health >"$HEALTH_TMP" 2>/dev/null; then
     ok "GET /qaap/api/health"
 else
     bad "GET /qaap/api/health failed — a release must expose health"
 fi
-if ! curl -fsS --max-time 8 "${BASE}/qaap/api/auth/config" >"$TMP"; then
+if ! fetch_page /qaap/api/auth/config >"$TMP"; then
     echo "  FAIL cannot GET ${BASE}/qaap/api/auth/config" >&2
     exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if node "$SCRIPT_DIR/qaap-release-config-check.js" "$TMP" "$HEALTH_TMP"; then
     ok "production configuration and health payloads"
 else
@@ -43,7 +52,7 @@ fi
 legal_page_ok() {
     local page="$1" attempt
     for attempt in 1 2 3 4 5; do
-        if curl -fsS --max-time 8 "${BASE}/legal/${page}.html" | grep -q '<h1>'; then
+        if fetch_page "/legal/${page}.html" | grep -q '<h1>'; then
             return 0
         fi
         sleep 3

@@ -105,6 +105,21 @@ jobs:
       # Fails if the one-command VPS rollback stops pinning the retained release by digest and commit.
       - name: VPS rollback regression
         run: bash scripts/qaap-vps-rollback.test.sh
+      # Pre-warmed handoff host tooling: color selector, updater switch/serial/unchanged paths, coordinator, safe restart.
+      - name: Theia color selector regression
+        run: bash scripts/qaap-theia-service.test.sh
+      - name: Updater prewarm switch regression
+        run: bash scripts/qaap-vps-update-prewarm.test.sh
+      - name: Prewarm coordinator regression
+        run: bash scripts/qaap-vps-prewarm.test.sh
+      - name: VPS safe restart regression
+        run: bash scripts/qaap-vps-safe-restart.test.sh
+      - name: Prewarm python unit tests (candidate, lock, route, shutdown, switch)
+        run: |
+          for t in scripts/qaap-prewarm-*.test.py; do
+            echo "== $t"
+            python3 "$t"
+          done
       # Fails if the Caddy refresh stops being hash-gated, or runs after the drain/switch instead of before.
       - name: Caddy refresh regression
         run: bash scripts/qaap-vps-caddy-refresh.test.sh

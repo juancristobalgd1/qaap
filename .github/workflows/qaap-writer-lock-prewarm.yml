@@ -1,0 +1,177 @@
+name: Qaap writer-lock prewarm handoff
+
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - 'scripts/qaap-prewarm-*'
+      - 'scripts/qaap-vps-*'
+      - 'scripts/qaap-theia-service*'
+      - 'scripts/qaap-writer-lock-prewarm.test.sh'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'deploy/caddy/**'
+      - 'packages/qaap-shared-core/src/node/qaap-writer-lock-*'
+      - 'packages/qaap-shared-core/src/node/qaap-shared-core-backend-module.ts'
+      - '.github/workflows/qaap-writer-lock-prewarm.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'scripts/qaap-prewarm-*'
+      - 'scripts/qaap-vps-*'
+      - 'scripts/qaap-theia-service*'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - 'packages/qaap-shared-core/src/node/qaap-writer-lock-*'
+      - '.github/workflows/qaap-writer-lock-prewarm.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: qaap-writer-lock-prewarm-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  vps-shell-regressions:
+    name: VPS shell regressions (Linux, Node 22.22.2)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Node.js 22.22.2
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.2
+
+      - name: Verify runtime and Bash
+        run: |
+          node --version
+          bash --version | head -n 1
+
+      - name: VPS backup regression
+        run: bash scripts/qaap-vps-backup.test.sh
+
+      - name: Launch gate regression
+        run: bash scripts/qaap-launch-gate.test.sh
+
+      - name: Safe restart regression
+        run: bash scripts/qaap-vps-safe-restart.test.sh
+
+      - name: Rollback regression
+        run: bash scripts/qaap-vps-rollback.test.sh
+
+      - name: Theia color selector regression
+        run: bash scripts/qaap-theia-service.test.sh
+
+      - name: Updater prewarm switch regression
+        run: bash scripts/qaap-vps-update-prewarm.test.sh
+
+      - name: Prewarm coordinator regression
+        run: bash scripts/qaap-vps-prewarm.test.sh
+
+  prewarm-route-python:
+    name: Prewarm route network regressions (Linux, Python)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Python prewarm regressions (route, candidate, lock, shutdown, switch)
+        run: |
+          for t in scripts/qaap-prewarm-*.test.py; do
+            echo "== $t"
+            python3 "$t"
+          done
+
+      - name: Real Docker route smoke (Caddy private network)
+        run: bash scripts/qaap-prewarm-route.smoke.sh
+
+  # One job, one image: the runtime image is built once (BuildKit cache, `load: true`) and both real-image rehearsals below
+  # reuse that local tag, so the expensive build is never repeated.
+  prewarm-handoff:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Resolve image identity
+        id: image
+        shell: bash
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=qaap-theia:prewarm-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
+
+      # Follow the deploy workflow's proven staged BuildKit cache pattern; the final image stays local to this job.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4
+
+      - name: Build cached dependency stage
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          file: Dockerfile
+          target: deps
+          outputs: type=cacheonly
+          cache-from: type=gha,scope=qaap-deps
+          cache-to: type=gha,mode=min,scope=qaap-deps,ignore-error=true
+
+      - name: Build cached upstream compile stage
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          file: Dockerfile
+          target: upstream-build
+          outputs: type=cacheonly
+          cache-from: |
+            type=gha,scope=qaap-deps
+            type=gha,scope=qaap-upstream
+          cache-to: type=gha,mode=min,scope=qaap-upstream,ignore-error=true
+
+      - name: Build cached plugins stage
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          file: Dockerfile
+          target: plugins
+          outputs: type=cacheonly
+          cache-from: |
+            type=gha,scope=qaap-deps
+            type=gha,scope=qaap-upstream
+            type=gha,scope=qaap-plugins
+          cache-to: type=gha,mode=min,scope=qaap-plugins,ignore-error=true
+
+      - name: Build the real runtime image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: ${{ steps.image.outputs.tag }}
+          build-args: |
+            QAAP_BUILD_SHA=${{ steps.image.outputs.sha }}
+          cache-from: |
+            type=gha,scope=qaap-deps
+            type=gha,scope=qaap-upstream
+            type=gha,scope=qaap-plugins
+
+      - name: Exercise pre-warmed handoff
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+          EXPECTED_BUILD_SHA: ${{ steps.image.outputs.sha }}
+          QAAP_IDE_PORT: '4873'
+          HANDOFF_BUDGET_SEC: '5'
+        run: bash scripts/qaap-prewarm-two-backends.test.sh
+
+      - name: Exercise blue to green to blue with Caddy (observer, wrong-SHA rollback)
+        env:
+          IMAGE: ${{ steps.image.outputs.tag }}
+          EXPECTED_BUILD_SHA: ${{ steps.image.outputs.sha }}
+        run: bash scripts/qaap-prewarm-integrated.test.sh
