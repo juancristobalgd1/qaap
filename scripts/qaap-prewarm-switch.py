@@ -64,11 +64,14 @@ class Switch:
         self.docker = docker or Docker()
         self.helper = helper or self.run_helper
         self.clock = clock
-
-    @staticmethod
-    def run_helper(script: Path, *args: str) -> None:
-        result = subprocess.run([sys.executable, str(script), *args], capture_output=True,
-                                text=True, timeout=180, check=False)
+    def run_helper(self, script: Path, *args: str) -> None:
+        try:
+            result = subprocess.run([sys.executable, str(script), *args], capture_output=True,
+                                    text=True, timeout=180, check=False)
+        except subprocess.TimeoutExpired as exc:
+            # subprocess.run kills and reaps the helper before raising. Keep one
+            # effective deadline for DNS, imports and any accumulated CLI calls.
+            raise SwitchError(f'{script.name} timed out after 180 seconds') from exc
         if result.returncode:
             raise SwitchError(f'{script.name} refused operation: {result.stderr.strip()}')
 
@@ -161,6 +164,7 @@ class Switch:
             raise SwitchError('candidate B must retain restart=no at commit')
         if b['State'].get('Running') is not True:
             raise SwitchError('candidate B must still be running at commit')
+        probe = None
         try:
             self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             # Revalidate the route immediately before changing A.
@@ -178,6 +182,14 @@ class Switch:
                 raise SwitchError('A or B stopped during drain')
             self.helper(LOCK, 'handoff', c['active'], c['candidate'], '--timeout', str(self.lock_timeout(c['timeout'])))
             self.helper(ROUTE, 'preflight', *self.route_args(c))
+            # Pay docker exec + Node startup while B is still confirmed waiting.
+            # The child is only armed here; it cannot issue HTTP until released below.
+            start_probe = getattr(self.docker, 'start_local_probe', None)
+            if start_probe is not None:
+                try:
+                    probe = start_probe(c['candidate'], j['lock_port'], c['new_sha'], self.ready_timeout(c))
+                except Exception:
+                    probe = None  # optional optimization; ordinary bounded probe remains authoritative
             final_drain = self.docker.drain(c['active'], int(self.port_from(a)), 'GET', 'drain-status')
             self.validate_drain_status(final_drain, True)
             if final_drain['runningTasks'] != 0:
@@ -196,13 +208,18 @@ class Switch:
                 steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
             self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
             mark('stop_active')
-            self.require_stopped(c['active'])
-            self.assert_orderly_stop(c['active'])
+            self.stopped_snapshot(c['active'])
             mark('verify_stopped')
             j['phase'] = 'active-stopped'; self.write(path, j)
             mark('journal_stopped')
-            self.finish_switch(path, j, start, steps, marks)
+            prepared_probe = probe
+            probe = None
+            self.finish_switch(path, j, start, steps, marks, prepared_probe=prepared_probe)
         except Exception as exc:
+            if probe is not None:
+                try: self.docker.cancel_local_probe(probe)
+                except Exception: pass
+                probe = None
             # Once the journal is durable, every incomplete commit attempts one rollback.
             try:
                 latest = self.read(path)
@@ -213,7 +230,8 @@ class Switch:
             raise
 
     def finish_switch(self, path: Path, j: dict[str, Any], start: int | None,
-                      steps: dict[str, int] | None = None, marks: list[int] | None = None) -> None:
+                      steps: dict[str, int] | None = None, marks: list[int] | None = None,
+                      prepared_probe: Any = None) -> None:
         """A is stopped: route B, restore the restart policy on B, verify publicly, clean up."""
         c = j['config']; ready_timeout = self.ready_timeout(c)
         args = self.route_args(c, ready_timeout)
@@ -224,7 +242,22 @@ class Switch:
             now = self.clock()
             steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
         # B's writer-lock acquisition and its first serving answer are both inside this local readiness wait.
-        self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], ready_timeout)
+        try:
+            if prepared_probe is not None:
+                probe_started = time.monotonic()
+                try:
+                    self.docker.finish_local_probe(prepared_probe, ready_timeout)
+                except SwitchError as exc:
+                    if 'SHA mismatch' in str(exc): raise
+                    remaining = ready_timeout - (time.monotonic() - probe_started)
+                    if remaining <= 0: raise
+                    self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], remaining)
+            else:
+                self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], ready_timeout)
+        finally:
+            if prepared_probe is not None:
+                self.docker.cancel_local_probe(prepared_probe)
+                prepared_probe = None
         mark('b_lock_and_local_ready')
         # Prove the exact image locally before Caddy can send it any writes.
         self.helper(ROUTE, 'attach', *args)
@@ -603,13 +636,15 @@ class Switch:
         allowed_status = ('exited', 'created') if allow_created else ('exited',)
         if state.get('Running') is not False or state.get('Status') not in allowed_status: raise SwitchError('expected container is not confirmed stopped')
 
-    def assert_orderly_stop(self, cid: str) -> None:
+    def stopped_snapshot(self, cid: str) -> None:
         state = self.docker.inspect(cid)['State']
+        if state.get('Running') is not False or state.get('Status') != 'exited':
+            raise SwitchError('expected container is not confirmed stopped')
         if (state.get('ExitCode') not in (0, 1) or state.get('OOMKilled') is not False
-                or state.get('Error') is not None and state.get('Error') != ''):
+                or state.get('Error') not in (None, '')):
             raise SwitchError('docker stop did not produce an orderly A shutdown (OOM, SIGKILL, or runtime error)')
 
-    def local_ready(self, cid: str, port: int, sha: str, timeout: int) -> None:
+    def local_ready(self, cid: str, port: int, sha: str, timeout: float) -> None:
         deadline = self.clock() + timeout * 1_000_000_000
         while True:
             try:
@@ -651,9 +686,20 @@ class Switch:
 
 class Docker:
     @staticmethod
-    def local_probe_script(port: int, sha: str, timeout: int) -> str:
-        return """const http = require('node:http');
-const end = Date.now() + %d;
+    def local_probe_script(port: int, sha: str, timeout: int, armed: bool = False) -> str:
+        gate = """const readline = require('node:readline');
+process.stdout.write('QAAP_PROBE_ARMED\\n');
+await new Promise((resolve) => {
+    const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+    let released = false;
+    input.once('line', (line) => { if (line !== 'go') process.exit(1); released = true; input.close(); resolve(); });
+    input.once('close', () => { if (!released) process.exit(1); });
+});
+""" if armed else ''
+        return ("""const http = require('node:http');
+const duration = %d;
+let end = 0;
+const watchdog = setTimeout(() => process.exit(1), duration);
 const expected = %s;
 const url = { host: '127.0.0.1', port: %d, path: '/qaap/api/health?probe=ready', method: 'GET', agent: false, headers: { accept: 'application/json', connection: 'close' } };
 process.exitCode = 1;
@@ -701,6 +747,9 @@ function probe() {
 }
 
 (async () => {
+    %s
+    clearTimeout(watchdog);
+    end = Date.now() + duration;
     while (Date.now() < end) {
         const result = await probe();
         if (result && result.ok === true && result.state === 'serving') {
@@ -710,7 +759,59 @@ function probe() {
         await new Promise((resolve) => setTimeout(resolve, Math.min(elapsed < 1000 ? 40 : 150, Math.max(0, end - Date.now()))));
     }
 })().then(() => process.exit(process.exitCode || 1), () => process.exit(1));
-""" % (timeout * 1000, json.dumps(sha), port, timeout * 1000)
+""" % (timeout * 1000, json.dumps(sha), port, gate, timeout * 1000))
+
+    def start_local_probe(self, cid: str, port: int, sha: str, timeout: int) -> subprocess.Popen[str]:
+        import select
+        code = self.local_probe_script(port, sha, timeout, armed=True)
+        try:
+            process = subprocess.Popen(['docker', 'exec', '-i', cid, 'node', '-e', code], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, close_fds=True,
+                                        start_new_session=True)
+            if process.stdout is None or not select.select([process.stdout], [], [], min(timeout, 5))[0]:
+                self.cancel_local_probe(process)
+                raise SwitchError('local readiness probe did not arm before deadline')
+            if process.stdout.readline() != 'QAAP_PROBE_ARMED\n':
+                self.cancel_local_probe(process)
+                raise SwitchError('local readiness probe did not arm')
+            return process
+        except OSError as exc:
+            raise SwitchError('local readiness probe could not be prewarmed') from exc
+
+    @staticmethod
+    def cancel_local_probe(process: subprocess.Popen[str]) -> None:
+        if getattr(process, '_qaap_reaped', False):
+            return
+        import os
+        import signal
+        if process.stdin is not None and process.stdin.closed:
+            process.stdin = None
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            try: process.wait(timeout=1)
+            except subprocess.TimeoutExpired: pass
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None and not stream.closed: stream.close()
+        process._qaap_reaped = True
+
+    def finish_local_probe(self, process: subprocess.Popen[str], timeout: int) -> None:
+        try:
+            stdout, stderr = process.communicate('go\n', timeout=timeout)
+            process._qaap_reaped = True
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None and not stream.closed: stream.close()
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.cancel_local_probe(process)
+            raise SwitchError('prewarmed local readiness probe failed') from exc
+        if process.returncode == 3:
+            raise SwitchError('local serving build SHA mismatch')
+        if process.returncode != 0:
+            raise SwitchError('prewarmed local readiness probe failed')
 
     def run(self, *args: str) -> str:
         try:
@@ -735,7 +836,7 @@ function probe() {
             return rows[0]
         except Exception as exc: raise SwitchError('network identity could not be inspected') from exc
 
-    def local_ready(self, cid: str, port: int, sha: str, timeout: int) -> None:
+    def local_ready(self, cid: str, port: int, sha: str, timeout: float) -> None:
         code = self.local_probe_script(port, sha, timeout)
         try:
             result = subprocess.run(['docker', 'exec', cid, 'node', '-e', code], capture_output=True, text=True,
