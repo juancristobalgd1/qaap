@@ -438,3 +438,16 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   then replace the dead head (or the dead entries thinning the first 4) in `OPENROUTER_DEFAULT_FREE_MODELS` with healthy tool-capable models,
   keeping the first four on different providers. Update `scripts/qaap-openrouter-free-model-health.test.mjs` if it pins the head.
   Tests: `node --test scripts/qaap-openrouter-free-model-health.test.mjs`.
+
+## Staging (`qaap-staging-deploy.yml`)
+
+### Staging mirrors prod feature flags (allowlist), never secrets/self-repair
+
+- **Rule:** staging mirrors prod feature flags (allowlist), never secrets/self-repair. On every staging deploy the VPS copies the allowlisted
+  behaviour flags from the environment of the running production theia container (`docker inspect`, so compose interpolation defaults are
+  included) into the generated `/opt/qaap-staging/staging.env` (`scripts/qaap-staging-mirror-prod-flags.sh`), after the operator overrides in
+  `staging.extra.env` are appended, so a value staging sets itself wins. If docker inspect fails, it falls back to `/opt/qaap/.env` with a warning.
+- **Never copied:** secrets and credentials (SECRET, TOKEN, KEY, PASSWORD, PRIVATE, CLIENT, WEBHOOK, DSN), `QAAP_SELF_REPAIR_*` (staging never
+  files issues in the real repo), `QAAP_VAPID_*`, `QAAP_EXTERNAL_TASKS_*`, `QAAP_DOCKER_*` (paths, roots, hosts, URLs, images, SHAs, logins,
+  allowlists), billing, `QAAP_PREWARM_*` and `QAAP_WRITER_LOCK_*`.
+- **Test:** `scripts/qaap-staging-mirror-prod-flags.test.sh` (required in `qaap-guards`). Flags are read as data, never sourced; only names are logged.
