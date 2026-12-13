@@ -43,7 +43,10 @@ class RowTestStore extends QaapAgentConversationStore {
 
     constructor(readonly databasePath: string) {
         super();
-        (this as unknown as { taskRunner: unknown }).taskRunner = { whenRecovered: async (): Promise<void> => undefined };
+        (this as unknown as { taskRunner: unknown }).taskRunner = {
+            whenRecovered: async (): Promise<void> => undefined,
+            isAdmissionClosedForDeploy: (): boolean => false,
+        };
         (this as unknown as { sseBatcher: QaapAgentConversationSseBatcher }).sseBatcher =
             new QaapAgentConversationSseBatcher(() => { /* ignore SSE */ });
     }
@@ -675,6 +678,7 @@ describe('QaapAgentConversationStore row-per-conversation persistence', () => {
             let nextTask = 1;
             (store as unknown as { taskRunner: unknown }).taskRunner = {
                 whenRecovered: async (): Promise<void> => undefined,
+                isAdmissionClosedForDeploy: (): boolean => false,
                 normalizeAgentId: (token: string | undefined): string | undefined => token?.trim().toLowerCase() === 'shell' ? 'shell' : undefined,
                 create: (): QaapAgentTask => {
                     const id = `task-${nextTask++}`;

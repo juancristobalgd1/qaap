@@ -48,6 +48,32 @@ describe('GET /qaap/api/health', () => {
         check: () => ({ healthy, detail: { recovery: healthy ? 'ready' : 'failed' } }),
     });
 
+    function deployReadiness(checks: QaapHealthCheckContribution[], lifecycleState?: QaapBackendLifecycleState): { status: number; body: Record<string, unknown> } {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            healthChecks: { getContributions: () => checks },
+            lifecycle: lifecycleState ? { state: lifecycleState } as QaapBackendLifecycle : undefined,
+        });
+        const reply = { status: 200, body: {} as Record<string, unknown> };
+        interface FakeResponse { status(code: number): FakeResponse; json(body: Record<string, unknown>): void }
+        const res: FakeResponse = {
+            status(code: number): typeof res { reply.status = code; return res; },
+            json(body: Record<string, unknown>): void { reply.body = body; },
+        };
+        const previousBuild = process.env.QAAP_BUILD_SHA;
+        process.env.QAAP_BUILD_SHA = 'b123abc';
+        try {
+            (endpoint as unknown as { handleDeployReadiness(req: object, response: typeof res): void }).handleDeployReadiness({}, res);
+        } finally {
+            if (previousBuild === undefined) {
+                delete process.env.QAAP_BUILD_SHA;
+            } else {
+                process.env.QAAP_BUILD_SHA = previousBuild;
+            }
+        }
+        return reply;
+    }
+
     it('answers 200 with every check while dependencies are healthy', () => {
         const reply = health([storage(true)]);
         expect(reply.status).to.equal(200);
@@ -127,6 +153,29 @@ describe('GET /qaap/api/health', () => {
             expect(live.status).to.equal(200);
             expect(live.body.checks).to.equal(undefined);
             expect(live.headers).to.deep.equal({});
+        });
+    });
+
+    describe('/qaap/api/deploy/readiness', () => {
+        it('returns a prepared candidate with compatible version/build fields and never claims traffic service', () => {
+            const reply = deployReadiness([storage(true)], 'serving');
+            expect(reply.status).to.equal(200);
+            expect(reply.body.ready).to.equal(true);
+            expect(reply.body.prepared).to.equal(true);
+            expect(reply.body.status).to.equal('candidate-prepared');
+            expect(reply.body.servesTraffic).to.equal(false);
+            expect(reply.body.version).to.equal(reply.body.build);
+        });
+
+        it('fails closed for unhealthy stores and non-serving lifecycle states', () => {
+            const unhealthy = deployReadiness([storage(false)], 'serving');
+            expect(unhealthy.status).to.equal(503);
+            expect(unhealthy.body.ready).to.equal(false);
+            expect(unhealthy.body.status).to.equal('unready');
+            const starting = deployReadiness([storage(true)], 'starting');
+            expect(starting.status).to.equal(503);
+            expect(starting.body.status).to.equal('starting');
+            expect(starting.body.servesTraffic).to.equal(false);
         });
     });
 });

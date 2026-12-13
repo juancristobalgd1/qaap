@@ -38,9 +38,11 @@ function contextWith(tokens: QaapToolGateTokenService): QaapAgentTaskRunnerConte
 
 describe('buildChildEnv and the tool gate credentials', () => {
 
-    const saved = { token: process.env.QAAP_GATE_TOKEN, url: process.env.QAAP_GATE_URL };
+    const saved = { token: process.env.QAAP_GATE_TOKEN, url: process.env.QAAP_GATE_URL, admission: process.env.QAAP_BG_ADMISSION_TOKEN };
     afterEach(() => {
-        for (const [key, value] of [['QAAP_GATE_TOKEN', saved.token], ['QAAP_GATE_URL', saved.url]] as const) {
+        for (const [key, value] of [
+            ['QAAP_GATE_TOKEN', saved.token], ['QAAP_GATE_URL', saved.url], ['QAAP_BG_ADMISSION_TOKEN', saved.admission],
+        ] as const) {
             if (value === undefined) {
                 delete process.env[key];
             } else {
@@ -56,6 +58,12 @@ describe('buildChildEnv and the tool gate credentials', () => {
         expect(env.QAAP_GATE_TOKEN).to.equal(undefined);
         expect(env.QAAP_GATE_URL).to.equal(undefined);
         expect(Object.keys(env).filter(key => key.startsWith('QAAP_GATE_'))).to.deep.equal([]);
+    });
+
+    it('never leaks the private Blue-Green admission token to agent or repository child processes', () => {
+        process.env.QAAP_BG_ADMISSION_TOKEN = 'private-rehearsal-token';
+        const env = buildChildEnvExtracted(contextWith(new QaapToolGateTokenService()), task);
+        expect(env.QAAP_BG_ADMISSION_TOKEN).to.equal(undefined);
     });
 
     it('building child envs for non-harness processes does not revoke the live harness token', () => {

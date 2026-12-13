@@ -196,6 +196,52 @@ describe('QaapAgentConversationStore in-session parallel runs', () => {
             .to.equal('pending-user-123');
     });
 
+    it('rejects a new submission on an already-open session while preserving an accepted idempotent retry', () => {
+        const { store, runner } = createStore();
+        const accepted = store.postUserMessage(
+            'c1', 'accepted before drain', undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            { clientMessageId: 'accepted-1' },
+        );
+
+        runner.setAdmissionClosedForDeploy(true);
+        const retry = store.postUserMessage(
+            'c1', 'accepted before drain', undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            { clientMessageId: 'accepted-1' },
+        );
+        expect(retry).to.equal(accepted);
+        expect(() => store.postUserMessage(
+            'c1', 'new write over existing connection', undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            { clientMessageId: 'new-write-2' },
+        )).to.throw('did not accept the request');
+        expect(store.get('c1')!.messages.filter(message => message.role === 'user').map(message => message.content))
+            .to.deep.equal(['accepted before drain']);
+        expect(runner.createdIds).to.deep.equal(['task-1']);
+    });
+
+    it('keeps already-accepted queued messages counted during a fence and resumes them once after rollback', async () => {
+        const { store, runner } = createStore();
+        const conversation = store.get('c1')!;
+        store.seed({
+            ...conversation,
+            pendingUserMessages: [{ id: 'queued-1', content: 'already accepted', createdAt: Date.now(), clientMessageId: 'queued-client-1' }],
+        });
+        expect(store.countPendingUserMessagesForDeploy()).to.equal(1);
+
+        runner.setAdmissionClosedForDeploy(true);
+        store.drainPendingMessages('c1');
+        expect(() => store.dispatchQueuedMessage('c1', 'queued-1', 'parallel')).to.throw('did not accept the request');
+        expect(store.countPendingUserMessagesForDeploy()).to.equal(1);
+
+        runner.setAdmissionClosedForDeploy(false);
+        store.resumePendingMessagesAfterDeployRollback();
+        store.resumePendingMessagesAfterDeployRollback();
+        await waitForPendingDrain();
+        expect(runner.createdIds).to.deep.equal(['task-1']);
+        expect(store.countPendingUserMessagesForDeploy()).to.equal(0);
+        expect(store.get('c1')!.messages.filter(message => message.role === 'user').map(message => message.content))
+            .to.deep.equal(['already accepted']);
+    });
+
     it('keeps parallel follow-ups in the same conversation and queues above the run cap', () => {
         const { store } = createStore();
         store.postUserMessage('c1', 'first');

@@ -23,6 +23,8 @@
 	}
 	# Close idle keep-alive sockets before Node's 65s keepAliveTimeout so Caddy never writes a
 	# POST onto a socket Node just closed (which causes TCP RST -> HTTP 502).
+	# Unique ownership seam for the isolated Blue-Green runner; production updater remains serial.
+	# QAAP_BLUE_GREEN_MANAGED_UPSTREAM
 	reverse_proxy theia:{$THEIA_PORT:4873} {
 		# Restarts (deploy/OOM): hold requests, Socket.IO handshakes and WS upgrades instead of 502.
 		# Dial errors (container gone -> Docker DNS NXDOMAIN; listener closed -> ECONNREFUSED) are retried

@@ -41,4 +41,9 @@ export class QaapWebsocketFrontendConnectionService extends WebsocketFrontendCon
     hasConnection(frontEndId: string): boolean {
         return this.connectionsByFrontend.has(frontEndId);
     }
+
+    /** Includes disconnected contexts still held for the reconnect grace; safe drain must wait for these too. */
+    getTrackedConnectionCount(): number {
+        return this.connectionsByFrontend.size;
+    }
 }

@@ -298,6 +298,7 @@ linux_only_step "guards: Dockerfile base image pin regression" bash scripts/qaap
 run_step "guards: CI apt installer regression" bash scripts/qaap-ci-apt-install.test.sh
 run_step "guards: tenant image seed regression" bash scripts/qaap-vps-tenant-image.test.sh
 run_step "guards: VPS rollback regression" bash scripts/qaap-vps-rollback.test.sh
+run_step "guards: VPS deploy strategy gate regression" bash scripts/qaap-vps-deploy-strategy.test.sh
 run_step "guards: required mobile E2E workflow regression" node --test scripts/qaap-mobile-required-ci.test.js
 run_step "guards: post-deploy agent smoke regression" node --test scripts/qaap-post-deploy-agent-smoke.test.mjs
 run_step "guards: mobile bundle guard regression" node --test scripts/qaap-mobile-bundle-guard.test.js

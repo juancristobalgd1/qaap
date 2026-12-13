@@ -32,6 +32,7 @@ import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapTenantContainerReaper } from './qaap-tenant-container-reaper';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
+import { QaapServerActivity } from './qaap-server-activity';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 
 const ACTIVITY_REASONS = new Set<QaapTenantActivityReason>([
@@ -64,6 +65,9 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
 
     @inject(QaapTenantActivityTracker)
     protected readonly activity: QaapTenantActivityTracker;
+
+    @inject(QaapServerActivity) @optional()
+    protected readonly serverActivity: QaapServerActivity | undefined;
 
     @inject(QaapTenantContainerReaper)
     protected readonly reaper: QaapTenantContainerReaper;
@@ -171,7 +175,17 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
             )) {
                 // A running `qaaq-bg` job is work in flight too: the reaper and a runtime migration must not stop
                 // the backend (and with it the job) just because no agent turn is streaming.
-                res.json(this.busyStatus(this.taskRunner.countRunningTasks() + (this.backgroundJobs?.runningJobCount() ?? 0)));
+                const activity = this.serverActivity?.snapshot(req.socket);
+                res.json({
+                    ...this.busyStatus(this.taskRunner.countRunningTasks() + (this.backgroundJobs?.runningJobCount() ?? 0)),
+                    ...(activity ? {
+                        connectionCoverage: activity.connectionCoverage,
+                        activeConnections: activity.activeConnections,
+                        activeRequests: activity.activeRequests,
+                        observedActiveTurns: activity.observedActiveTurns,
+                        turnSourceCoverage: activity.turnSourceCoverage,
+                    } : {}),
+                });
                 return;
             }
         }
@@ -216,7 +230,17 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
             res.status(404).end();
             return;
         }
-        res.json(this.busyStatus(this.taskRunner.countRunningTasks()));
+        const activity = this.serverActivity?.snapshot(req.socket);
+        res.json({
+            ...this.busyStatus(this.taskRunner.countRunningTasks()),
+            ...(activity ? {
+                connectionCoverage: activity.connectionCoverage,
+                activeConnections: activity.activeConnections,
+                activeRequests: activity.activeRequests,
+                observedActiveTurns: activity.observedActiveTurns,
+                turnSourceCoverage: activity.turnSourceCoverage,
+            } : {}),
+        });
     }
 
     /** `{ draining: true }` queues (and persists) new turns until restart or `{ draining: false }`. */

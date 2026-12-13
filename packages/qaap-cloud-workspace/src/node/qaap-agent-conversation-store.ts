@@ -134,6 +134,17 @@ import { qaapGitReadEnv } from './qaap-child-process-env';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { seedWorktreeTurnAttachments } from './qaap-agent-conversation-store-attachment-seed';
 
+export interface QaapConversationDrainPersistenceState {
+    readonly rowsReady: boolean;
+    readonly storageUnavailable: boolean;
+    readonly writeFailed: boolean;
+    readonly debouncePending: boolean;
+    readonly queuedWrites: number;
+    readonly unsavedRows: number;
+    readonly streamingConversations: number;
+    readonly pending: boolean;
+}
+
 /**
  * Persistent multi-turn conversations with the coding agent. Each user message spawns a one-shot
  * task on {@link QaapAgentTaskRunner} with the full transcript embedded in the prompt; when the
@@ -198,6 +209,24 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly conversations = new QaapTrackedConversationMap();
+
+    /** Accepted follow-up messages remain real work while a deploy fence pauses their delivery. */
+    public countPendingUserMessagesForDeploy(): number {
+        let count = 0;
+        for (const conversation of this.conversations.values()) {
+            count += conversation.pendingUserMessages?.length ?? 0;
+        }
+        return count;
+    }
+
+    /** Resume previously accepted conversation messages after the owning deploy fence rolls back. */
+    public resumePendingMessagesAfterDeployRollback(): void {
+        for (const conversation of this.conversations.values()) {
+            if (conversation.pendingUserMessages?.length && !conversation.pendingUserMessagesPaused) {
+                this.drainPendingMessages(conversation.id);
+            }
+        }
+    }
     /** Highest worktree ordinal handed out per (owner, source repo) — see qaap-worktree-ordinal-allocator. */
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly worktreeOrdinalHighWater = new Map<string, number>();
@@ -1152,11 +1181,44 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public persistFailureLoggedAtMs = 0;
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
-    public persistChain: Promise<void> = Promise.resolve();
+    private persistChainValue: Promise<void> = Promise.resolve();
+    /** Includes persist calls and row sweeps queued on the serialized chain. */
+    private persistChainPendingCount = 0;
+    public get persistChain(): Promise<void> {
+        return this.persistChainValue;
+    }
+    public set persistChain(value: Promise<void>) {
+        this.persistChainPendingCount++;
+        this.persistChainValue = value;
+        void value.then(() => {
+            this.persistChainPendingCount = Math.max(0, this.persistChainPendingCount - 1);
+        }, () => {
+            this.persistChainPendingCount = Math.max(0, this.persistChainPendingCount - 1);
+        });
+    }
+
+    public getDeployDrainPersistenceState(): QaapConversationDrainPersistenceState {
+        const writes = this.conversations.pendingWrites();
+        const unsavedRows = writes.upserts.length + writes.deletes.length;
+        const streamingConversations = [...this.conversations.values()].filter(conversation => conversation.status === 'streaming').length;
+        const debouncePending = this.persistTimer !== undefined;
+        const queuedWrites = this.persistChainPendingCount;
+        return {
+            rowsReady: this.conversationRowsReady,
+            storageUnavailable: this.conversationStorageFailure !== undefined,
+            writeFailed: this.conversationWriteFailed,
+            debouncePending,
+            queuedWrites,
+            unsavedRows,
+            streamingConversations,
+            pending: debouncePending || queuedWrites > 0 || unsavedRows > 0 || !this.conversationRowsReady
+                || this.conversationStorageFailure !== undefined || this.conversationWriteFailed,
+        };
+    }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public async persist(): Promise<void> {
-        return persistExtracted(this);
+        await persistExtracted(this);
     }
 
     /**

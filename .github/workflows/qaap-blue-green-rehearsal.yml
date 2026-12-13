@@ -1,0 +1,31 @@
+name: Blue-Green isolated rehearsal
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/blue-green-safe-gate
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qaap-blue-green-rehearsal-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-rehearsal:
+    name: isolated-rehearsal
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Node.js 22.22.2
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.2
+
+      - name: Run isolated Blue-Green rehearsal
+        run: bash scripts/qaap-blue-green-smoke-test.sh

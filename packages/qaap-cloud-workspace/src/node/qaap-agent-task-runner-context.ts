@@ -199,6 +199,7 @@ export interface QaapAgentTaskRunnerContext {
     countRunningTasks(): number;
     /** True while a deploy drains this backend: new turns queue (persisted) instead of starting. */
     isDrainingForDeploy?(): boolean;
+    isAdmissionClosedForDeploy?(): boolean;
     maxConcurrentAgentsPerUser(): number;
     runningTaskCountForOwner(ownerLogin: string): number;
     ownerAtConcurrencyCap(ownerLogin: string | undefined): boolean;
