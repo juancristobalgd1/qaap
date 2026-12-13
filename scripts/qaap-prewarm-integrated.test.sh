@@ -121,6 +121,42 @@ print('METRIC handoff=%s stop_to_ready_ms=%s %s' % (sys.argv[2], j.get('stop_to_
       ' '.join('%s=%s' % item for item in steps.items())))
 PY
 }
+# Report only the timestamp distance between the writer-lock acquisition and serving markers.
+# Ambiguous or absent markers are diagnostic only and never affect the handoff result.
+print_backend_lock_to_serving_metric() {
+    local container_id="$1" phase="$2"
+    docker logs --timestamps "$container_id" 2>/dev/null | python3 -c '
+import datetime, re, sys
+events = {"acquired": [], "serving": []}
+for line in sys.stdin:
+    match = re.match(r"^(\S+) (.*)$", line.rstrip("\n"))
+    if not match:
+        continue
+    try:
+        stamp = datetime.datetime.fromisoformat(match.group(1).replace("Z", "+00:00"))
+    except ValueError:
+        continue
+    message = match.group(2)
+    if "[qaap-writer-lock] acquired after" in message:
+        events["acquired"].append(stamp)
+    if "[qaap-lifecycle] serving at" in message:
+        events["serving"].append(stamp)
+if len(events["acquired"]) == 1 and len(events["serving"]) == 1:
+    value = (events["serving"][0] - events["acquired"][0]).total_seconds() * 1000
+    if value >= 0:
+        print(f"METRIC backend_lock_to_serving phase={sys.argv[1]} ms={value:.3f}")
+    else:
+        print(f"METRIC backend_lock_to_serving phase={sys.argv[1]} ms=n/a")
+else:
+    print(f"METRIC backend_lock_to_serving phase={sys.argv[1]} ms=n/a")
+' "$phase" || printf 'METRIC backend_lock_to_serving phase=%s ms=n/a\n' "$phase"
+}
+assert_production_limits() {
+    local container_id="$1" memory pids
+    memory="$(docker inspect -f '{{.HostConfig.Memory}}' "$container_id" 2>/dev/null || true)"
+    pids="$(docker inspect -f '{{.HostConfig.PidsLimit}}' "$container_id" 2>/dev/null || true)"
+    [[ "$memory" == 4294967296 && "$pids" == 512 ]] || fail 'Theia container resource limits do not match production'
+}
 count_service() {
     docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" | wc -l | tr -d ' '
 }
@@ -162,6 +198,8 @@ services:
   theia:
     image: "${IMAGE}"
     restart: "no"
+    mem_limit: 4g
+    pids_limit: 512
     environment:
       QAAP_BUILD_SHA: "${BLUE_SHA}"
       QAAP_WRITER_LOCK_FILE: /home/theia/.qaap/deploy/writer.lock
@@ -184,6 +222,8 @@ services:
     image: "${IMAGE}"
     profiles: [green]
     restart: "no"
+    mem_limit: 4g
+    pids_limit: 512
     environment:
       QAAP_BUILD_SHA: "${GREEN_SHA}"
       QAAP_WRITER_LOCK_FILE: /home/theia/.qaap/deploy/writer.lock
@@ -255,6 +295,7 @@ IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)"
 compose --profile green up -d theia caddy || fail 'initial backend/Caddy startup failed'
 COMPOSE_STARTED=1
 BLUE_ID="$(container_id theia)"
+assert_production_limits "$BLUE_ID"
 CADDY_ID="$(container_id caddy)"
 NETWORK="${PROJECT}_default"
 NETWORK_ID="$(docker network inspect -f '{{.Id}}' "$NETWORK" 2>/dev/null || true)"
@@ -279,8 +320,10 @@ JOURNAL="$WORK/blue-green.journal"
 run_prepare "$BLUE_ID" "$GREEN_ID" "$BLUE_SHA" "$GREEN_SHA" "$JOURNAL" || fail 'prepare blue-to-green failed'
 run_commit "$JOURNAL" || fail 'commit blue-to-green failed'
 print_switch_metric "$JOURNAL" blue-to-green
+print_backend_lock_to_serving_metric "$GREEN_ID" blue-to-green
 verify_route "$GREEN_SHA"
 assert_clean_colors theia-green theia
+assert_production_limits "$GREEN_ID"
 [[ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$GREEN_ID")" == unless-stopped ]] || fail 'promoted green did not receive a restart policy'
 docker image inspect "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || fail 'retired blue image was not kept tagged for rollback'
 
@@ -298,6 +341,7 @@ if ! grep -Fq 'local serving build SHA mismatch' "$BAD_JOURNAL.log"; then
 fi
 verify_route "$GREEN_SHA"
 assert_clean_colors theia-green theia
+assert_production_limits "$GREEN_ID"
 grep -h '^METRIC' "$BAD_JOURNAL.log" | sed 's/^METRIC /METRIC negative-rollback /' || true
 python3 - "$BAD_JOURNAL" <<'PY' || fail 'failed commit did not persist automatic aborted rollback'
 import json, sys
@@ -313,8 +357,10 @@ RETURN_JOURNAL="$WORK/green-blue.journal"
 run_prepare "$GREEN_ID" "$BLUE_RETURN_ID" "$GREEN_SHA" "$BLUE_SHA" "$RETURN_JOURNAL" || fail 'prepare green-to-blue failed'
 run_commit "$RETURN_JOURNAL" || fail 'commit green-to-blue failed'
 print_switch_metric "$RETURN_JOURNAL" green-to-blue
+print_backend_lock_to_serving_metric "$BLUE_RETURN_ID" green-to-blue
 verify_route "$BLUE_SHA"
 assert_clean_colors theia theia-green
+assert_production_limits "$BLUE_RETURN_ID"
 check_caddy
 set_observer_phase return-to-blue
 
