@@ -184,6 +184,21 @@ fi
 if grep -q 'warning' "$TEST_ROOT/err6"; then pass 'no production source prints a warning'; else fail 'no production source prints a warning'; fi
 if [ "$(cat "$STG")" = 'QAAP_PUBLIC_HOST=staging.example' ]; then pass 'no production source leaves staging env unchanged'; else fail 'no production source leaves staging env unchanged'; fi
 
+# ---- 6b. The deploy workflow keeps the guard: a missing script warns, a failing script fails the deploy ----
+WF="$ROOT/.github/workflows/qaap-staging-deploy.yml"
+if grep -qF 'if [ -f scripts/qaap-staging-mirror-prod-flags.sh ]; then' "$WF" \
+    && grep -qF 'bash scripts/qaap-staging-mirror-prod-flags.sh "$STAGE/staging.env"' "$WF" \
+    && grep -qF '::warning::staging feature-flag mirror skipped: script not in checkout yet' "$WF"; then
+    pass 'deploy workflow skips the mirror with a warning only when the script is absent'
+else
+    fail 'deploy workflow skips the mirror with a warning only when the script is absent'
+fi
+if grep -q 'qaap-staging-mirror-prod-flags.sh.*||' "$WF"; then
+    fail 'deploy workflow never swallows a mirror failure (|| on the script call)'
+else
+    pass 'deploy workflow never swallows a mirror failure (|| on the script call)'
+fi
+
 # ---- 7. Missing staging env is an error ----
 if FAKE_MODE=ok bash "$SCRIPT" "$TEST_ROOT/absent-staging.env" "$FAKE_DUMP" > /dev/null 2>&1; then
     fail 'missing staging env fails'
