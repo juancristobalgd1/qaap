@@ -419,6 +419,7 @@ export class TranscriptVirtualList implements Disposable {
 
         let mountedNew = false;
         const nextMounted = new Set<number>();
+        let previousRow: HTMLElement | undefined;
         for (let index = range.startIndex; index <= range.endIndex; index++) {
             nextMounted.add(index);
             let row = this.mounted.get(index);
@@ -428,10 +429,12 @@ export class TranscriptVirtualList implements Disposable {
                 this.mounted.set(index, row);
                 mountedNew = true;
             }
-            if (!row.parentElement) {
-                this.window.append(row);
+            if (row.parentElement !== this.window) {
+                const nextSibling = previousRow ? previousRow.nextSibling : this.window.firstChild;
+                this.window.insertBefore(row, nextSibling);
                 mountedNew = true;
             }
+            previousRow = row;
         }
 
         for (const [index, row] of this.mounted) {

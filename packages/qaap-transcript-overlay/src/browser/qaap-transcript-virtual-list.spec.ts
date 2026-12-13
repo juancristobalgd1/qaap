@@ -245,6 +245,172 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         list.dispose();
     });
 
+    it('keeps rows in index order when the window overlaps above and below', () => {
+        const list = new TranscriptVirtualList({
+            scrollHost: host,
+            defaultItemHeight: 100,
+            overscanPx: 0,
+            renderItem: index => {
+                const row = document.createElement('div');
+                row.setAttribute('data-row', String(index));
+                if (index === 5) {
+                    const button = document.createElement('button');
+                    button.textContent = 'focus';
+                    row.append(button);
+                }
+                return row;
+            },
+        });
+        list.setItemCount(40);
+        flushRaf();
+        host.scrollTop = 500;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+
+        const retainedRow = host.querySelector<HTMLElement>('[data-row="5"]');
+        const retainedButton = retainedRow?.querySelector('button');
+        expect(retainedRow).to.not.equal(null);
+        retainedButton?.focus();
+
+        const assertSorted = (): void => {
+            const indices = [...host.querySelectorAll<HTMLElement>('.theia-transcript-virtual-window [data-virtual-index]')]
+                .map(row => Number(row.getAttribute('data-virtual-index')));
+            expect(indices).to.deep.equal([...indices].sort((a, b) => a - b));
+        };
+
+        host.scrollTop = 400;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+        assertSorted();
+        expect(host.querySelector('[data-row="5"]')).to.equal(retainedRow);
+        expect(document.activeElement).to.equal(retainedButton);
+
+        host.scrollTop = 500;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+        assertSorted();
+        expect(host.querySelector('[data-row="5"]')).to.equal(retainedRow);
+        expect(document.activeElement).to.equal(retainedButton);
+        list.dispose();
+    });
+
+    it('keeps row order after a non-overlapping window jump', () => {
+        const list = new TranscriptVirtualList({
+            scrollHost: host,
+            defaultItemHeight: 100,
+            overscanPx: 0,
+            renderItem: index => {
+                const row = document.createElement('div');
+                row.textContent = `row-${index}`;
+                return row;
+            },
+        });
+        list.setItemCount(120);
+        flushRaf();
+        host.scrollTop = 5000;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+
+        const indices = [...host.querySelectorAll<HTMLElement>('.theia-transcript-virtual-window [data-virtual-index]')]
+            .map(row => Number(row.getAttribute('data-virtual-index')));
+        expect(indices.length).to.be.greaterThan(0);
+        expect(indices).to.deep.equal([...indices].sort((a, b) => a - b));
+        expect(indices[0]).to.be.greaterThan(40);
+        list.dispose();
+    });
+
+    it('keeps mounted nodes ordered and preserves the viewport when prepending', () => {
+        const list = new TranscriptVirtualList({
+            scrollHost: host,
+            defaultItemHeight: 100,
+            overscanPx: 0,
+            renderItem: index => {
+                const row = document.createElement('div');
+                row.textContent = `row-${index}`;
+                return row;
+            },
+        });
+        list.setItemCount(60);
+        flushRaf();
+        host.scrollTop = 1200;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+        const retainedRow = host.querySelector<HTMLElement>('[data-virtual-index="12"]');
+        expect(retainedRow).to.not.equal(null);
+
+        list.prependItems(3);
+
+        const indices = [...host.querySelectorAll<HTMLElement>('.theia-transcript-virtual-window [data-virtual-index]')]
+            .map(row => Number(row.getAttribute('data-virtual-index')));
+        expect(indices).to.deep.equal([...indices].sort((a, b) => a - b));
+        expect(host.querySelector('[data-virtual-index="15"]')).to.equal(retainedRow);
+        expect(host.scrollTop).to.equal(1500);
+        list.dispose();
+    });
+
+    it('does not move the reader anchor on an upward window update during streaming', () => {
+        const list = new TranscriptVirtualList({
+            scrollHost: host,
+            defaultItemHeight: 100,
+            overscanPx: 0,
+            renderItem: index => {
+                const row = document.createElement('div');
+                row.classList.toggle('theia-mod-streaming', index === 79);
+                row.textContent = `row-${index}`;
+                return row;
+            },
+        });
+        const scroll = ensureTranscriptScrollController(host);
+        list.setItemCount(80);
+        flushRaf();
+        scroll.notifyUserDetach('reading-history');
+        host.scrollTop = 3000;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+        const anchorTop = host.scrollTop;
+
+        host.scrollTop = 2900;
+        host.dispatchEvent(new window.Event('scroll'));
+        flushRaf();
+
+        const indices = [...host.querySelectorAll<HTMLElement>('.theia-transcript-virtual-window [data-virtual-index]')]
+            .map(row => Number(row.getAttribute('data-virtual-index')));
+        expect(indices).to.deep.equal([...indices].sort((a, b) => a - b));
+        expect(host.scrollTop).to.equal(anchorTop - 100);
+        expect(scroll.shouldFollowTail()).to.equal(false);
+        list.dispose();
+    });
+
+    it('does not reappend rows for an unchanged window update', () => {
+        const list = new TranscriptVirtualList({
+            scrollHost: host,
+            defaultItemHeight: 100,
+            overscanPx: 0,
+            renderItem: index => {
+                const row = document.createElement('div');
+                row.textContent = `row-${index}`;
+                return row;
+            },
+        });
+        list.setItemCount(20);
+        flushRaf();
+        const windowEl = host.querySelector<HTMLElement>('.theia-transcript-virtual-window')!;
+        const originalRows = [...windowEl.children];
+        let appendCalls = 0;
+        const append = windowEl.append.bind(windowEl);
+        windowEl.append = (...nodes: (Node | string)[]): void => {
+            appendCalls++;
+            append(...nodes);
+        };
+
+        list.setItemCount(20);
+        flushRaf();
+
+        expect(appendCalls).to.equal(0);
+        expect([...windowEl.children]).to.deep.equal(originalRows);
+        list.dispose();
+    });
+
     it('requestMeasureImmediate schedules an update without waiting for the throttle window', () => {
         const list = new TranscriptVirtualList({
             scrollHost: host,
