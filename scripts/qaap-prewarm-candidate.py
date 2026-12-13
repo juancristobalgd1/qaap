@@ -199,8 +199,17 @@ def discard_created(docker: Docker, project: str, idle_service: str) -> None:
         pass
 
 
+def network_key_for(service: str) -> str:
+    # Compose matches an existing network by its project + network-key labels, NOT by its name. Both colors used to
+    # share the key `qaap-prewarm` with a different `name`, so preparing one color made Compose "recreate" (remove)
+    # the other color's network, which fails with "has active endpoints" while the daemon still lists the stopped
+    # container's endpoint. One key per color keeps the two networks unrelated to each other.
+    return f'qaap-prewarm-{service}'
+
+
 def safe_config(docker: Docker, service: str, project: str, image_ref: str,
                 network_name: str) -> None:
+    network_key = network_key_for(service)
     # Compose's resolved config stays in-process and is never printed or logged.
     try:
         value = json.loads(docker.compose(['-p', project, '--profile', 'green',
@@ -220,9 +229,9 @@ def safe_config(docker: Docker, service: str, project: str, image_ref: str,
         if target.get('container_name'):
             raise ValueError()
         networks = target.get('networks')
-        if not isinstance(networks, dict) or set(networks) != {'qaap-prewarm'}:
+        if not isinstance(networks, dict) or set(networks) != {network_key}:
             raise ValueError()
-        network = value.get('networks', {}).get('qaap-prewarm', {})
+        network = value.get('networks', {}).get(network_key, {})
         if network.get('internal') is not True or network.get('name') != network_name:
             raise ValueError()
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
@@ -240,9 +249,9 @@ def override_text(service: str, image_ref: str, network_name: str) -> str:
             f'    ports: !reset []\n'
             f'    depends_on: !reset []\n'
             f'    networks: !override\n'
-            f'      qaap-prewarm: {{}}\n'
+            f'      {network_key_for(service)}: {{}}\n'
             f'networks:\n'
-            f'  qaap-prewarm:\n'
+            f'  {network_key_for(service)}:\n'
             f'    internal: true\n'
             f'    name: {network_name}\n'
             f'    labels:\n'
@@ -410,7 +419,7 @@ def run_candidate(active_id: str, project: str, idle_service: str, image_id: str
             endpoints = network.get('Containers') or {}
             if (network.get('Name') != network_name or network.get('Internal') is not True or
                     network_labels.get('com.docker.compose.project') != project or
-                    network_labels.get('com.docker.compose.network') != 'qaap-prewarm' or
+                    network_labels.get('com.docker.compose.network') != network_key_for(idle_service) or
                     not isinstance(endpoints, dict) or not set(endpoints).issubset(after_ids)):
                 raise PrewarmError('candidate network is not an isolated project prewarm network')
             current_active = active_docker.inspect(active_id)

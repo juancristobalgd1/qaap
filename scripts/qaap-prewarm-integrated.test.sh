@@ -102,6 +102,17 @@ run_commit() {
     # Detached, like the updater: the worker survives its caller and only the exit status comes back.
     SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit-detached --journal "$journal" >&2
 }
+# Prints the per-step outage breakdown that qaap-prewarm-switch.py recorded in a committed journal.
+print_switch_metric() {
+    python3 - "$1" "$2" <<'PY' || true
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as stream:
+    j = json.load(stream)
+steps = j.get('switch_steps_ms') or {}
+print('METRIC handoff=%s stop_to_ready_ms=%s %s' % (sys.argv[2], j.get('stop_to_ready_ms'),
+      ' '.join('%s=%s' % item for item in steps.items())))
+PY
+}
 count_service() {
     docker ps -aq --no-trunc --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" | wc -l | tr -d ' '
 }
@@ -259,6 +270,7 @@ GREEN_ID="$(prepare_candidate "$BLUE_ID" theia-green)" || fail 'candidate CLI co
 JOURNAL="$WORK/blue-green.journal"
 run_prepare "$BLUE_ID" "$GREEN_ID" "$BLUE_SHA" "$GREEN_SHA" "$JOURNAL" || fail 'prepare blue-to-green failed'
 run_commit "$JOURNAL" || fail 'commit blue-to-green failed'
+print_switch_metric "$JOURNAL" blue-to-green
 verify_route "$GREEN_SHA"
 assert_clean_colors theia-green theia
 [[ "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}}' "$GREEN_ID")" == unless-stopped ]] || fail 'promoted green did not receive a restart policy'
@@ -289,6 +301,7 @@ BLUE_RETURN_ID="$(prepare_candidate "$GREEN_ID" theia)" || fail 'candidate CLI c
 RETURN_JOURNAL="$WORK/green-blue.journal"
 run_prepare "$GREEN_ID" "$BLUE_RETURN_ID" "$GREEN_SHA" "$BLUE_SHA" "$RETURN_JOURNAL" || fail 'prepare green-to-blue failed'
 run_commit "$RETURN_JOURNAL" || fail 'commit green-to-blue failed'
+print_switch_metric "$RETURN_JOURNAL" green-to-blue
 verify_route "$BLUE_SHA"
 assert_clean_colors theia theia-green
 check_caddy

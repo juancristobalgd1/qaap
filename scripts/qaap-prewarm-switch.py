@@ -180,11 +180,21 @@ class Switch:
             # safe outcome (recover reconciles it). B gets the policy once it holds the lock.
             j['phase'] = 'stopping-active'; self.write(path, j)
             start = self.clock()
+            steps: dict[str, int] = {}
+            marks = [start]
+
+            def mark(name: str) -> None:
+                # Per-step durations (ms) of the outage window, kept in the journal evidence and printed as METRIC.
+                now = self.clock()
+                steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
             self.docker.run('stop', '--time', str(STOP_GRACE_SECONDS), c['active'])
+            mark('stop_active')
             self.require_stopped(c['active'])
             self.assert_orderly_stop(c['active'])
+            mark('verify_stopped')
             j['phase'] = 'active-stopped'; self.write(path, j)
-            self.finish_switch(path, j, start)
+            mark('journal_stopped')
+            self.finish_switch(path, j, start, steps, marks)
         except Exception as exc:
             # Once the journal is durable, every incomplete commit attempts one rollback.
             try:
@@ -195,23 +205,37 @@ class Switch:
                 raise SwitchError(f'commit failed ({exc}); automatic recovery failed ({recovery_error}); journal retained at {path}') from exc
             raise
 
-    def finish_switch(self, path: Path, j: dict[str, Any], start: int | None) -> None:
+    def finish_switch(self, path: Path, j: dict[str, Any], start: int | None,
+                      steps: dict[str, int] | None = None, marks: list[int] | None = None) -> None:
         """A is stopped: route B, restore the restart policy on B, verify publicly, clean up."""
         c = j['config']; ready_timeout = self.ready_timeout(c)
         args = self.route_args(c, ready_timeout)
+        steps = {} if steps is None else steps
+        marks = [start if start is not None else self.clock()] if marks is None else marks
+
+        def mark(name: str) -> None:
+            now = self.clock()
+            steps[name] = max(0, (now - marks[0]) // 1_000_000); marks[0] = now
+        # B's writer-lock acquisition and its first serving answer are both inside this local readiness wait.
         self.local_ready(c['candidate'], j['lock_port'], c['new_sha'], ready_timeout)
+        mark('b_lock_and_local_ready')
         # Prove the exact image locally before Caddy can send it any writes.
         self.helper(ROUTE, 'attach', *args)
+        mark('route_attach')
         # B holds the writer lock and answers locally: it is restartable from this moment on.
         self.docker.run('update', '--restart=' + self.final_restart(j), c['candidate'])
+        mark('restart_policy_update')
         self.helper(ROUTE, 'verify', *args, '--version-url', c['url'], '--sha', c['new_sha'])
+        mark('public_verify')
         ready = self.clock()
         j['phase'] = 'committed'; j['drain_pending'] = False
         if start is not None:
             j['stop_to_ready_ms'] = max(0, (ready-start)//1_000_000)
+            j['switch_steps_ms'] = steps
         self.write(path, j)
         if start is not None:
             print(f"OK: committed stop_to_ready_ms={j['stop_to_ready_ms']}")
+            print('METRIC switch_steps_ms ' + ' '.join(f'{k}={v}' for k, v in steps.items()))
         self.remove_container(path, j, 'active', keep_image=True)
 
     def remove_container(self, path: Path, j: dict[str, Any], key: str, keep_image: bool = False) -> None:

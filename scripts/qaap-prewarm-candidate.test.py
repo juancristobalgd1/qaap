@@ -61,7 +61,7 @@ class FakeDocker:
             if network is None:
                 network = {'Id': 'f' * 64, 'Name': f'{PROJECT}-qaap-prewarm-{self.shared["idle_service"]}', 'Internal': True, 'Labels': {
                 'com.docker.compose.project': PROJECT,
-                'com.docker.compose.network': 'qaap-prewarm',
+                'com.docker.compose.network': f'qaap-prewarm-{self.shared["idle_service"]}',
                 }, 'Containers': {CANDIDATE_ID: {}}}
             return json.dumps([network])
         if args[:3] == ['network', 'ls', '-q']:
@@ -95,8 +95,8 @@ class FakeDocker:
             config = {'name': PROJECT, 'services': {service: {
                 'image': self.shared.get('image_ref', IMAGE_ID), 'restart': 'no', 'ports': [], 'depends_on': {},
                 'environment': {module.LOCK_ENV: self.shared['candidate_lock']},
-                'networks': {'qaap-prewarm': {}},
-            }}, 'networks': {'qaap-prewarm': {'internal': True, 'name': f'{PROJECT}-qaap-prewarm-{service}'}}}
+                'networks': {f'qaap-prewarm-{service}': {}},
+            }}, 'networks': {f'qaap-prewarm-{service}': {'internal': True, 'name': f'{PROJECT}-qaap-prewarm-{service}'}}}
             return json.dumps(config)
         if 'up' in args:
             self.shared['create_args'] = args
@@ -177,12 +177,12 @@ class PrewarmCandidateTests(unittest.TestCase):
             '1' * 64: {'Id': '1' * 64, 'Name': f'{PROJECT}-qaap-prewarm-theia',
                        'Internal': True, 'Labels': {
                            'com.docker.compose.project': PROJECT,
-                           'com.docker.compose.network': 'qaap-prewarm'},
+                           'com.docker.compose.network': 'qaap-prewarm-theia'},
                        'Containers': {CANDIDATE_ID: {}}},
             '2' * 64: {'Id': '2' * 64, 'Name': f'{PROJECT}-qaap-prewarm-theia-green',
                        'Internal': True, 'Labels': {
                            'com.docker.compose.project': PROJECT,
-                           'com.docker.compose.network': 'qaap-prewarm'},
+                           'com.docker.compose.network': 'qaap-prewarm-theia-green'},
                        'Containers': {}},
         }
         self.assertEqual(self.invoke(state, 'theia'), CANDIDATE_ID)
@@ -197,7 +197,7 @@ class PrewarmCandidateTests(unittest.TestCase):
                 state['networks'] = {
                     ident: {'Id': ident, 'Name': name, 'Internal': True, 'Labels': {
                         'com.docker.compose.project': PROJECT,
-                        'com.docker.compose.network': 'qaap-prewarm'},
+                        'com.docker.compose.network': 'qaap-prewarm-theia'},
                         'Containers': {CANDIDATE_ID: {}}}
                     for ident, name in zip(ids, network_names)
                 }
