@@ -288,7 +288,7 @@ x-theia: &theia-service
       QAAP_TENANT_NETWORK_MODE: ${QAAP_TENANT_NETWORK_MODE:-isolated-bridge}
       # Empty (default) = direct tenant egress. Set to qaap-tenant-egress:current to route tenant egress through the Squid allowlist proxy.
       QAAP_TENANT_EGRESS_PROXY_IMAGE: ${QAAP_TENANT_EGRESS_PROXY_IMAGE:-}
-      # Rollback lever: `src-gen` boots tenant backends from the unbundled entry (default: bundled lib/backend/main.js).
+      # Default boots tenant backends from the unbundled src-gen entry. `bundle` opts into lib/backend/main.js (disabled by default; see doc/qaap-bundled-backend.md).
       QAAP_TENANT_BACKEND_ENTRY: ${QAAP_TENANT_BACKEND_ENTRY:-}
       # gVisor (deploy/rootless/gvisor/README.md): runc by default. QAAP_TENANT_RUNSC_LOGINS moves single logins to runsc.
       QAAP_TENANT_RUNTIME: ${QAAP_TENANT_RUNTIME:-runc}

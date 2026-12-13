@@ -94,7 +94,7 @@ inspect() {
             [ -r "$p/comm" ] || continue
             [ "$(cat "$p/comm")" = node ] || continue
             cmdline=$(tr "\\000" " " < "$p/cmdline")
-            case "$cmdline" in *"lib/backend/main.js"*) node_pid="${p##*/}"; node_count=$((node_count + 1));; esac
+            case "$cmdline" in *"src-gen/backend/main.js"*|*"lib/backend/main.js"*) node_pid="${p##*/}"; node_count=$((node_count + 1));; esac
         done
         [ "$node_count" -eq 1 ] && [ -n "$node_pid" ] || { echo "EXPECTED_ONE_BACKEND_NODE:$node_count" >&2; exit 31; }
         echo "node_pid=$node_pid"

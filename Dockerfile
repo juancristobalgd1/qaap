@@ -501,9 +501,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 
 USER theia
 
-# The BUNDLED backend (esbuild, built by `npm run build:production` above): boots about 1 s faster warm and 3-5 s faster cold than
-# src-gen/backend/main.js. Assets and helper scripts are located through qaap-package-file.ts (see doc/qaap-bundled-backend.md).
-CMD ["sh", "-c", "exec node lib/backend/main.js \
+# the bundled lib/backend/main.js breaks node-pty terminals and SCM in tenant backends (staging, Dec 13); see doc/qaap-bundled-backend.md
+CMD ["sh", "-c", "exec node src-gen/backend/main.js \
     --hostname=${HOST} \
     --port=${PORT} \
     --no-cluster \

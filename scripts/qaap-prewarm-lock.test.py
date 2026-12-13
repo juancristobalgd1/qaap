@@ -97,7 +97,7 @@ def invoke_cli(fake, mode, candidate_state=None):
 
 
 class PrewarmLockTests(unittest.TestCase):
-    def run_proc_fixture(self, *, child_target=None, parent_target=None, parent_fd='19', args=None, parent_pid='100'):
+    def run_proc_fixture(self, *, child_target=None, parent_target=None, parent_fd='19', args=None, parent_pid='100', backend=None):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             lock = root / 'writer.lock'
@@ -106,7 +106,7 @@ class PrewarmLockTests(unittest.TestCase):
             other.write_text('other')
             proc = root / 'proc'
             for pid, cmd, ppid in (
-                    ('100', ['node', gate.BACKEND, '--port=4873'], '1'),
+                    ('100', ['node', backend or gate.BACKEND, '--port=4873'], '1'),
                     ('101', args or ['flock', '-x', '-w', '5', '3'], parent_pid)):
                 process = proc / pid
                 (process / 'fd').mkdir(parents=True)
@@ -130,6 +130,11 @@ class PrewarmLockTests(unittest.TestCase):
     def test_real_proc_probe_accepts_different_parent_and_child_fd_numbers(self):
         rows = self.run_proc_fixture()
         self.assertTrue(any(r['direct_flock_waiter'] and r['fd'] == '19' for r in rows))
+
+    def test_real_proc_probe_accepts_bundled_and_unbundled_backend_entries(self):
+        for backend in ('src-gen/backend/main.js', 'lib/backend/main.js'):
+            rows = self.run_proc_fixture(backend=backend)
+            self.assertTrue(any(r['direct_flock_waiter'] and r['fd'] == '19' for r in rows), backend)
 
     def test_real_proc_probe_rejects_mismatched_inode_parent_and_bad_argv(self):
         self.assertFalse(any(r['direct_flock_waiter'] for r in self.run_proc_fixture(child_target='other.lock')))
@@ -183,7 +188,7 @@ class PrewarmLockTests(unittest.TestCase):
         for cid in (ACTIVE_ID, CANDIDATE_ID):
             fake.containers[cid]['Config']['Env'][1] = 'PORT=14873'
         fake.active_rows = [row(cmdline=['node', gate.BACKEND, '--port=14873'], direct_flock_waiter=False)]
-        fake.candidate_rows = [row(cmdline=['node', gate.BACKEND, '--port=14873'])]
+        fake.candidate_rows = [row(cmdline=['node', 'lib/backend/main.js', '--port=14873'])]
         code, _, errors = invoke_cli(fake, 'handoff')
         self.assertEqual(code, 0, errors)
         listen_calls = [call for call in fake.calls if call[:2] == ['docker', 'exec'] and '/proc/net/tcp' in call[-2]]

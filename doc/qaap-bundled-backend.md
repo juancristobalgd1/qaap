@@ -1,7 +1,34 @@
 # Bundled backend in production
 
-Production (the root `Dockerfile` `CMD`) and per-tenant backends (`qaap-docker-orchestrator.ts`, `tenantBackendEntry()`)
-boot the **bundled** backend `examples/browser/lib/backend/main.js` (esbuild, production mode, minified, no source maps,
+> **Status (Dec 13): disabled by default.** The image `CMD` and per-tenant backends boot the unbundled
+> `src-gen/backend/main.js` again. The bundle is opt-in only: `QAAP_TENANT_BACKEND_ENTRY=bundle` (tenant backends,
+> `tenantBackendEntry()`). The bundled `lib/backend/main.js` is the same build described below.
+
+## Status (Dec 13): disabled by default
+
+Evidence, staging, Dec 13: tenant backends booted with the bundled `lib/backend/main.js` had a broken terminal (no shell
+prompt, no output) and broken git/SCM status. Switching only the tenant entry back to `src-gen/backend/main.js` fixed both
+immediately, verified live. The pre-warmed writer-lock handoff does not need the bundle: module loading happens before the
+writer lock is taken, so the unbundled entry costs nothing there.
+
+Revert: the `Dockerfile` `CMD` boots `src-gen/backend/main.js` again; `tenantBackendEntry()` returns `src-gen/backend/main.js`
+unless `QAAP_TENANT_BACKEND_ENTRY=bundle`; the launch gate, the runsc probe and the prewarm lock accept either entry.
+The usage-limits version fix (`resolveQaapPackageFile`) stays.
+
+Before re-enabling the bundle, fix and prove on staging:
+
+1. Native module resolution for node-pty: `pty.node` must load from `lib/prebuilds/linux-x64/` in the bundle (check the
+   `@theia/bundle-plugin` copy and the path the bundled `node-pty` resolves at runtime, not only `require` in the build).
+2. Git/SCM paths under the bundle: `git status`, diff and commit from the Work Hub and the IDE SCM view in a tenant backend
+   (the git wrapper and the paths it resolves via `qaap-package-file.ts`).
+3. Then the staging checklist below, items 3 and 4 included, on a tenant booted with `QAAP_TENANT_BACKEND_ENTRY=bundle`.
+
+Boots on the VPS, for reference: warm 4.1-4.5 s vs 5.1 s, cold 5.7-10.4 s vs 11-13.5 s (not worth the breakage).
+
+## Original design (bundle, currently opt-in)
+
+The root `Dockerfile` `CMD` and per-tenant backends (`qaap-docker-orchestrator.ts`, `tenantBackendEntry()`)
+used to boot the **bundled** backend `examples/browser/lib/backend/main.js` (esbuild, production mode, minified, no source maps,
 built by `npm run build:production` in the image) instead of the unbundled `src-gen/backend/main.js`.
 Measured on the VPS: warm 4.1-4.5 s vs 5.1 s, cold 5.7-10.4 s vs 11-13.5 s.
 
@@ -15,8 +42,9 @@ Measured on the VPS: warm 4.1-4.5 s vs 5.1 s, cold 5.7-10.4 s vs 11-13.5 s.
 - Natives are copied next to the bundle by `@theia/bundle-plugin` (`lib/backend/native/{rg,*.node}`, `lib/prebuilds/<platform>-<arch>`).
   `lib/backend/{plugin-host,ipc-bootstrap,parcel-watcher,backend-init-theia,plugin-vscode-init}.js` are separate bundle entries.
 - Process detection by command line must accept both entries: `(src-gen|lib)/backend/main.js` (`qaap-vps-launch-gate.sh`).
-- Rollback for tenants without a rebuild: `QAAP_TENANT_BACKEND_ENTRY=src-gen` in the control-plane env (compose passes it through);
-  tenant backends are recreated on the next spawn because the command is part of `tenantBackendMatches`. Control plane: revert the `CMD`.
+- Opt-in for tenants without a rebuild: `QAAP_TENANT_BACKEND_ENTRY=bundle` in the control-plane env (compose passes it through);
+  tenant backends are recreated on the next spawn because the command is part of `tenantBackendMatches`. Control plane: the `CMD`
+  boots `src-gen` by default.
 
 ## Staging validation checklist (cannot be proven locally)
 

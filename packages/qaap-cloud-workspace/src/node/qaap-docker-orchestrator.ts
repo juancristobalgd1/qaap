@@ -79,13 +79,13 @@ const WORKTREES_MOUNT = `${WORKSPACE_MOUNT}/.qaap-worktrees`;
 const PARALLEL_MOUNT = `${WORKSPACE_MOUNT}/.qaap-parallel`;
 const TENANT_BACKEND_PORT = 4873;
 /**
- * Entry point of a tenant backend, relative to its working directory `/app/examples/browser`. The bundled backend
- * boots about 1 s faster warm and 3-5 s faster cold than the unbundled `src-gen` one (same image, same assets).
- * `QAAP_TENANT_BACKEND_ENTRY=src-gen` is the rollback lever; recreating a backend with another entry is automatic
- * (the command is part of `tenantBackendMatches`).
+ * Entry point of a tenant backend, relative to its working directory `/app/examples/browser`. The unbundled
+ * `src-gen` entry is the default: the bundled `lib/backend/main.js` breaks node-pty terminals and SCM status in
+ * tenant backends (staging, Dec 13; see doc/qaap-bundled-backend.md). `QAAP_TENANT_BACKEND_ENTRY=bundle` is the
+ * explicit opt-in. Recreating a backend with another entry is automatic (the command is part of `tenantBackendMatches`).
  */
 function tenantBackendEntry(): string {
-    return process.env.QAAP_TENANT_BACKEND_ENTRY?.trim() === 'src-gen' ? 'src-gen/backend/main.js' : 'lib/backend/main.js';
+    return process.env.QAAP_TENANT_BACKEND_ENTRY?.trim() === 'bundle' ? 'lib/backend/main.js' : 'src-gen/backend/main.js';
 }
 const TENANT_BACKEND_INGRESS_RELAY_MEMORY_CAP = 256 * 1024 ** 2;
 const TENANT_BACKEND_INGRESS_RELAY_CPU_CAP = 500_000_000;

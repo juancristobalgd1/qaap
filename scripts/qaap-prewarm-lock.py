@@ -11,7 +11,9 @@ import time
 
 LOCK_ROOT = '/home/theia/.qaap'
 LOCK_PREFIX = LOCK_ROOT + '/'
-BACKEND = 'lib/backend/main.js'
+BACKEND = 'src-gen/backend/main.js'
+# Tenant backends boot the unbundled entry; the bundle (lib/backend/main.js) is accepted for QAAP_TENANT_BACKEND_ENTRY=bundle.
+BACKEND_ENTRIES = (BACKEND, 'lib/backend/main.js')
 
 
 class GateError(Exception):
@@ -121,7 +123,7 @@ def validate_process_rows(rows, inode, waiter=False, port=None):
         if row.get('inode') != inode or row.get('regular') is not True:
             continue
         cmd = row.get('cmdline', [])
-        if not cmd or os.path.basename(cmd[0]) != 'node' or BACKEND not in cmd:
+        if not cmd or os.path.basename(cmd[0]) != 'node' or not any(entry in cmd for entry in BACKEND_ENTRIES):
             continue
         if port is not None and '--port=' + str(port) not in cmd:
             continue
@@ -155,7 +157,7 @@ def lock_fd(proc, fd, lock_path):
 for p in glob.glob(root+'/[0-9]*'):
  try:
   pid=p.rsplit('/',1)[1]; cmd=read_cmd(p)
-  if not cmd or os.path.basename(cmd[0])!='node' or 'lib/backend/main.js' not in cmd: continue
+  if not cmd or os.path.basename(cmd[0])!='node' or ('src-gen/backend/main.js' not in cmd and 'lib/backend/main.js' not in cmd): continue
   # Only descriptors whose symlink target is this exact configured lock are inspected.
   ppid=read_ppid(p)
   parent_fds=[]

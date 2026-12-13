@@ -468,9 +468,11 @@ run_group() {
     [ "$pulled" = 1 ] || { say 'could not pull the boot image'; return 0; }
     boot_row() {
         local label=$1 runtime=$2 cpus=$3 cache=$4 id i line
-        local extra=()
+        local extra=() entry=src-gen/backend/main.js
+        # Same entry the tenant backends boot: unbundled by default, the bundle only on QAAP_TENANT_BACKEND_ENTRY=bundle.
+        [ "${QAAP_TENANT_BACKEND_ENTRY:-}" = bundle ] && entry=lib/backend/main.js
         [ "$cache" = none ] || extra=(-e "NODE_COMPILE_CACHE=/w/$cache" -v "$SCRATCH/bind:/w:rw")
-        id="$(dk run -d --runtime "$runtime" "${HARD[@]}" --cpus "$cpus" --memory 1610612736 --tmpfs /home/theia --tmpfs /app/examples/browser/logs -e HOME=/home/theia -e NODE_ENV=development -w /app/examples/browser "${extra[@]}" "$QAAP_PROBE_BOOT_IMAGE" node lib/backend/main.js --hostname=0.0.0.0 --port=4873 --no-cluster --plugins=local-dir:/app/plugins 2>&1 | tail -1)"
+        id="$(dk run -d --runtime "$runtime" "${HARD[@]}" --cpus "$cpus" --memory 1610612736 --tmpfs /home/theia --tmpfs /app/examples/browser/logs -e HOME=/home/theia -e NODE_ENV=development -w /app/examples/browser "${extra[@]}" "$QAAP_PROBE_BOOT_IMAGE" node "$entry" --hostname=0.0.0.0 --port=4873 --no-cluster --plugins=local-dir:/app/plugins 2>&1 | tail -1)"
         line=''
         for i in $(seq 1 110); do
             line="$(dk logs "$id" 2>&1 | grep -E 'Backend server: modules loaded' | tail -1)"
