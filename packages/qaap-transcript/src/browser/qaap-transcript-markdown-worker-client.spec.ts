@@ -123,6 +123,43 @@ describe('qaap-transcript-markdown-worker-client', () => {
         }
     });
 
+    it('does not apply an old long parse after newer synchronous short or empty content', () => {
+        const runtime = globalThis as unknown as { Worker?: typeof Worker; location?: { href: string } };
+        const previousWorker = runtime.Worker;
+        const previousLocation = runtime.location;
+        runtime.Worker = TestWorker as unknown as typeof Worker;
+        runtime.location = { href: 'http://localhost/' };
+        try {
+            for (const newerContent of ['short answer', '']) {
+                QaapTranscriptMarkdownWorkerClient.resetForTests();
+                const client = QaapTranscriptMarkdownWorkerClient.get();
+                const host = {} as HTMLElement;
+                const applied: string[] = [];
+                client.requestParse(host, 'x'.repeat(5000), (_target, html) => applied.push(html), () => undefined);
+                const oldRequest = TestWorker.latest!.posted[0];
+                client.invalidatePendingResult(host);
+                applied.push(newerContent);
+                TestWorker.latest!.emit({
+                    type: 'result', requestId: oldRequest.requestId, generation: oldRequest.generation,
+                    html: '<p>late old answer</p>', cleanLength: 5000,
+                });
+                expect(applied).to.deep.equal([newerContent]);
+            }
+        } finally {
+            QaapTranscriptMarkdownWorkerClient.resetForTests();
+            if (previousWorker) {
+                runtime.Worker = previousWorker;
+            } else {
+                delete runtime.Worker;
+            }
+            if (previousLocation) {
+                runtime.location = previousLocation;
+            } else {
+                delete runtime.location;
+            }
+        }
+    });
+
     it('paints superseded stream results instead of starving the host while the reveal ticks every frame', async () => {
         const runtime = globalThis as unknown as { Worker?: typeof Worker; location?: { href: string } };
         const previousWorker = runtime.Worker;
@@ -163,6 +200,53 @@ describe('qaap-transcript-markdown-worker-client', () => {
             const next = TestWorker.latest!.posted[3];
             expect(next.type === 'parse_stream' ? next.previousTotalLength : undefined,
                 'the queued request diffs against what was painted, not what was shown at enqueue').to.equal(30);
+        } finally {
+            QaapTranscriptMarkdownWorkerClient.resetForTests();
+            if (previousWorker) {
+                runtime.Worker = previousWorker;
+            } else {
+                delete runtime.Worker;
+            }
+            if (previousLocation) {
+                runtime.location = previousLocation;
+            } else {
+                delete runtime.location;
+            }
+        }
+    });
+
+    it('does not paint an invalidated stream result and paints the next stream result', () => {
+        const runtime = globalThis as unknown as { Worker?: typeof Worker; location?: { href: string } };
+        const previousWorker = runtime.Worker;
+        const previousLocation = runtime.location;
+        runtime.Worker = TestWorker as unknown as typeof Worker;
+        runtime.location = { href: 'http://localhost/' };
+        try {
+            QaapTranscriptMarkdownWorkerClient.resetForTests();
+            const client = QaapTranscriptMarkdownWorkerClient.get();
+            const host = { dataset: {} as DOMStringMap } as HTMLElement;
+            const painted: number[] = [];
+            const apply = (_target: HTMLElement, patch: { totalLength: number }): void => {
+                painted.push(patch.totalLength);
+            };
+            const request = (content: string): void => client.requestStreamingPatch(
+                host, content, -1, -1, apply, () => undefined);
+            const respond = (index: number, totalLength: number): void => {
+                const posted = TestWorker.latest!.posted[index];
+                TestWorker.latest!.emit({
+                    type: 'stream_result', requestId: posted.requestId, generation: posted.generation,
+                    stableLength: 0, totalLength, tailHtml: `<p>${totalLength}</p>`, cleanLength: totalLength,
+                });
+            };
+
+            request('first snapshot');
+            client.invalidatePendingResult(host);
+            respond(0, 14);
+            expect(painted).to.deep.equal([]);
+
+            request('new snapshot');
+            respond(1, 11);
+            expect(painted).to.deep.equal([11]);
         } finally {
             QaapTranscriptMarkdownWorkerClient.resetForTests();
             if (previousWorker) {

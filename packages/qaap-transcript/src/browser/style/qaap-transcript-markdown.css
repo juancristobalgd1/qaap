@@ -19,8 +19,8 @@
   white-space: pre-wrap;
 }
 
-.theia-mobile-agent-transcript-content.theia-mod-streaming-incremental-markdown .theia-transcript-stream-frozen,
-.theia-mobile-agent-transcript-content.theia-mod-streaming-incremental-markdown .theia-transcript-stream-tail {
+.theia-mod-markdown > .theia-transcript-stream-frozen,
+.theia-mod-markdown > .theia-transcript-stream-tail {
   display: contents;
 }
 

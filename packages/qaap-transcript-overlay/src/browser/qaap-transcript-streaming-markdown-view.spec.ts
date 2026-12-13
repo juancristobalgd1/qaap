@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import { parseHTML } from 'linkedom';
 import {
     applyStreamingMarkdownHtmlPatch,
+    settleStreamingMarkdownBlocks,
     TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS,
     updateStreamingPlainPreview,
     patchStreamingMarkdownContent,
@@ -86,6 +87,98 @@ describe('qaap-transcript-streaming-markdown-view', () => {
         });
         expect(frozen.firstChild).to.equal(firstNode);
         expect(frozen.innerHTML).to.equal('<p>one</p><p>two</p>');
+    });
+
+    it('retains identical frozen and tail block nodes when the final render settles', () => {
+        const host = document.createElement('div');
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 10,
+            totalLength: 20,
+            frozenHtml: '<p>finished</p>',
+            tailHtml: '<p>answer</p>',
+        });
+        const frozen = host.querySelector<HTMLElement>(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)!;
+        const tail = host.querySelector<HTMLElement>(`.${TRANSCRIPT_STREAM_TAIL_CLASS}`)!;
+        const firstBlock = frozen.firstElementChild;
+        const finalBlock = tail.firstElementChild;
+        const preview = host.querySelector(`.${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`);
+        preview?.remove();
+        let mutations = 0;
+        for (const container of [frozen, tail]) {
+            for (const method of ['append', 'appendChild', 'insertAdjacentHTML', 'insertBefore', 'replaceChildren', 'replaceChild', 'removeChild'] as const) {
+                const original = container[method].bind(container) as (...args: never[]) => unknown;
+                Object.defineProperty(container, method, {
+                    configurable: true,
+                    value: (...args: never[]) => {
+                        mutations++;
+                        return original(...args);
+                    },
+                });
+            }
+        }
+
+        const retained = settleStreamingMarkdownBlocks(host, '<p>finished</p><p>answer</p>');
+        expect(retained).to.equal(true);
+        expect(frozen.firstElementChild).to.equal(firstBlock);
+        expect(tail.firstElementChild).to.equal(finalBlock);
+        expect(host.textContent).to.equal('finishedanswer');
+        expect(mutations).to.equal(0);
+    });
+
+    it('does not retain a streaming block when the settled HTML changes it', () => {
+        const host = document.createElement('div');
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 10,
+            totalLength: 14,
+            frozenHtml: '<p>finished</p>',
+            tailHtml: '<p>open</p>',
+        });
+        expect(settleStreamingMarkdownBlocks(host, '<p>finished</p><h2>open</h2>')).to.equal(false);
+        expect(host.querySelector('h2')?.textContent).to.equal('open');
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)).to.equal(null);
+    });
+
+    it('does not retain corrected text nodes between otherwise identical inline links', () => {
+        const host = document.createElement('div');
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 10,
+            totalLength: 20,
+            frozenHtml: '<p><a href="/one">one</a> old <a href="/two">two</a></p>',
+            tailHtml: '',
+        });
+        expect(settleStreamingMarkdownBlocks(host, '<p><a href="/one">one</a> corrected <a href="/two">two</a></p>')).to.equal(false);
+        expect(host.textContent).to.equal('one corrected two');
+    });
+
+    it('retains identical text nodes and removes only the stream preview', () => {
+        const host = document.createElement('div');
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 10,
+            totalLength: 20,
+            frozenHtml: '<p>same <a href="/one">one</a></p>',
+            tailHtml: '<p>answer</p>',
+        });
+        updateStreamingPlainPreview(host, 'unformatted suffix', 0);
+        const frozen = host.querySelector<HTMLElement>(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)!;
+        const textNode = frozen.querySelector('p')?.childNodes[0];
+        expect(settleStreamingMarkdownBlocks(host, '<p>same <a href="/one">one</a></p><p>answer</p>')).to.equal(true);
+        expect(frozen.querySelector('p')?.childNodes[0]).to.equal(textNode);
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`)).to.equal(null);
+    });
+
+    it('rejects unexpected direct nodes and stale preview metadata', () => {
+        const host = document.createElement('div');
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 10,
+            totalLength: 20,
+            frozenHtml: '<p>same</p>',
+            tailHtml: '<p>answer</p>',
+        });
+        const obsolete = document.createElement('aside');
+        obsolete.textContent = 'obsolete metadata';
+        host.append(obsolete);
+        expect(settleStreamingMarkdownBlocks(host, '<p>same</p><p>answer</p>')).to.equal(false);
+        expect(host.textContent).to.equal('sameanswer');
     });
 
     it('updateStreamingPlainPreview shows full text before worker paint then only the suffix', () => {

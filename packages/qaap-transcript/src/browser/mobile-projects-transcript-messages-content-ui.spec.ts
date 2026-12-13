@@ -29,11 +29,13 @@ import {
     TRANSCRIPT_STREAMING_PLAIN_TEXT_CLASS,
     transcriptContentNeedsStreamingMarkdown,
 } from './mobile-projects-transcript-messages-content-ui';
+import { resolveMarkdownStreamStablePrefixLength } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-streaming-markdown';
 import { QaapTranscriptMarkdownWorkerClient } from './qaap-transcript-markdown-worker-client';
 import { registerDeferredTranscriptMarkdown } from './qaap-transcript-row-defer';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { registerTranscriptIntegratedBrowserOpener } from './qaap-transcript-link-opener';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS } from './qaap-transcript-capture-pending-ui';
 
 disableImportJSDOM();
 
@@ -111,6 +113,105 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
         expect(host.querySelector('strong')?.textContent).to.equal('Agent response');
         expect(host.textContent).to.not.contain('**');
         expect(workerCalls).to.equal(0);
+    });
+
+    it('keeps the same message streaming blocks visible until its settled worker result arrives', () => {
+        const host = document.createElement('div');
+        const row = document.createElement('div');
+        row.append(host);
+        document.body.append(row);
+        const ui = new MobileProjectsTranscriptMessagesContentUi({ transcriptMarkdownIt: markdownit() } as never);
+        const content = `${'Long settled answer '.repeat(1200)}**complete**`;
+        ui.renderTranscriptStreamingMarkdown(host, content);
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 12,
+            totalLength: 16,
+            frozenHtml: '<p>Already shown</p>',
+            tailHtml: '<p>live tail</p>',
+        });
+        const frozenBlock = host.querySelector(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)?.firstElementChild;
+        const tailBlock = host.querySelector(`.${TRANSCRIPT_STREAM_TAIL_CLASS}`)?.firstElementChild;
+        const streamSource = host.textContent;
+        let settle: ((target: HTMLElement, html: string, cleanLength: number) => void) | undefined;
+        const client = QaapTranscriptMarkdownWorkerClient.get();
+        (client as unknown as { requestParse: unknown }).requestParse = (
+            _target: HTMLElement,
+            _content: string,
+            apply: (target: HTMLElement, html: string, cleanLength: number) => void,
+        ) => { settle = apply; };
+
+        ui.settleTranscriptStreamingContent(row);
+
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)?.firstElementChild).to.equal(frozenBlock);
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_TAIL_CLASS}`)?.firstElementChild).to.equal(tailBlock);
+        expect(frozenBlock?.isConnected).to.equal(true);
+        expect(tailBlock?.isConnected).to.equal(true);
+        expect(settle).to.be.a('function');
+        expect(host.textContent).to.equal(streamSource);
+        settle!(host, '<p>final result</p>', 40);
+        expect(host.innerHTML).to.contain('final result');
+        expect(frozenBlock?.isConnected).to.equal(false);
+        row.remove();
+    });
+
+    it('decorates deferred long capture directives against their connected row state', () => {
+        const ui = new MobileProjectsTranscriptMessagesContentUi({ transcriptMarkdownIt: markdownit() } as never);
+        const client = QaapTranscriptMarkdownWorkerClient.get();
+        let apply: ((target: HTMLElement, html: string, cleanLength: number) => void) | undefined;
+        (client as unknown as { requestParse: unknown }).requestParse = (
+            _target: HTMLElement,
+            _content: string,
+            callback: (target: HTMLElement, html: string, cleanLength: number) => void,
+        ) => { apply = callback; };
+
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-agent-transcript-msg';
+        row.dataset.qaapCaptureExpiresAt = String(Date.now() - 1);
+        const host = document.createElement('div');
+        row.append(host);
+        document.body.append(row);
+        const longParagraph = 'Long answer. '.repeat(1800);
+        const source = `${longParagraph}\n\n[QAAP capture: /]`;
+        ui.renderTranscriptMarkdown(host, source);
+        apply!(host, `<p>${longParagraph}</p><p>[QAAP capture: /]</p>`, source.length);
+
+        const chip = host.querySelector<HTMLElement>(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`);
+        expect(chip?.classList.contains('theia-mod-unavailable')).to.equal(true);
+        expect(chip?.textContent).to.contain('Screenshot not available');
+        expect(chip?.textContent).to.not.contain('Processing screenshot');
+        row.remove();
+
+        const evidenceRow = document.createElement('div');
+        evidenceRow.className = 'theia-mobile-agent-transcript-msg';
+        const evidenceHost = document.createElement('div');
+        const evidence = document.createElement('img');
+        evidence.src = '/qaap/api/agent-conversations/c1/visual-verifications/image-1';
+        evidenceRow.append(evidenceHost, evidence);
+        document.body.append(evidenceRow);
+        ui.renderTranscriptMarkdown(evidenceHost, source);
+        apply!(evidenceHost, `<p>${longParagraph}</p><p>[QAAP capture: /]</p>`, source.length);
+        expect(evidenceRow.querySelector(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`)).to.equal(null);
+        evidenceRow.remove();
+    });
+
+    it('shows long settled content immediately on new or recycled hosts', () => {
+        const ui = new MobileProjectsTranscriptMessagesContentUi({ transcriptMarkdownIt: markdownit() } as never);
+        const client = QaapTranscriptMarkdownWorkerClient.get();
+        const pending: Array<(target: HTMLElement, html: string, cleanLength: number) => void> = [];
+        (client as unknown as { requestParse: unknown }).requestParse = (
+            _target: HTMLElement,
+            _content: string,
+            apply: (target: HTMLElement, html: string, cleanLength: number) => void,
+        ) => { pending.push(apply); };
+        const long = `${'Current response '.repeat(1200)}end`;
+        const fresh = document.createElement('div');
+        ui.renderTranscriptMarkdown(fresh, long);
+        expect(fresh.textContent).to.equal(long);
+        const recycled = document.createElement('div');
+        recycled.textContent = 'Old row content';
+        ui.renderTranscriptMarkdown(recycled, long);
+        expect(recycled.textContent).to.equal(long);
+        expect(pending).to.have.length(2);
     });
 
     it('renderTranscriptMarkdown paints a short historical (deferred) row in full, formatted', () => {
@@ -541,6 +642,71 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
 
         expect(host.querySelector('strong')?.textContent).to.equal('bold');
         expect(host.textContent).to.not.contain('**');
+    });
+
+    it('settles a worker-rendered answer without replacing blocks that already match final markdown', () => {
+        const content = `Finished paragraph.\n\n${'**answer**'}`;
+        const stableLength = resolveMarkdownStreamStablePrefixLength(content);
+        const host = document.createElement('div');
+        const row = document.createElement('div');
+        row.append(host);
+        const ui = new MobileProjectsTranscriptMessagesContentUi({
+            transcriptMarkdownIt: markdownit(),
+        } as never);
+        const client = QaapTranscriptMarkdownWorkerClient.get();
+        (client as unknown as { requestParse: unknown }).requestParse = (
+            target: HTMLElement,
+            linkedContent: string,
+            _apply: unknown,
+            fallbackSync: (target: HTMLElement, linkedContent: string) => void,
+        ) => fallbackSync(target, linkedContent);
+
+        ui.renderTranscriptStreamingMarkdown(host, content);
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength,
+            totalLength: content.length,
+            frozenHtml: markdownit().render(content.slice(0, stableLength)),
+            tailHtml: markdownit().render(content.slice(stableLength)),
+        });
+        const frozenBlock = host.querySelector(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)?.firstElementChild;
+        const tailBlock = host.querySelector(`.${TRANSCRIPT_STREAM_TAIL_CLASS}`)?.firstElementChild;
+
+        ui.settleTranscriptStreamingContent(row);
+
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_FROZEN_CLASS}`)?.firstElementChild).to.equal(frozenBlock);
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_TAIL_CLASS}`)?.firstElementChild).to.equal(tailBlock);
+        expect(host.querySelector('strong')?.textContent).to.equal('answer');
+        expect(host.querySelector(`.${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`)).to.equal(null);
+    });
+
+    it('replaces a stale streaming tail with the final markdown when its block changed', () => {
+        const content = '**final answer**';
+        const host = document.createElement('div');
+        const row = document.createElement('div');
+        row.append(host);
+        const ui = new MobileProjectsTranscriptMessagesContentUi({
+            transcriptMarkdownIt: markdownit(),
+        } as never);
+        const client = QaapTranscriptMarkdownWorkerClient.get();
+        (client as unknown as { requestParse: unknown }).requestParse = (
+            target: HTMLElement,
+            linkedContent: string,
+            _apply: unknown,
+            fallbackSync: (target: HTMLElement, linkedContent: string) => void,
+        ) => fallbackSync(target, linkedContent);
+
+        ui.renderTranscriptStreamingMarkdown(host, content);
+        applyStreamingMarkdownHtmlPatch(host, {
+            stableLength: 0,
+            totalLength: content.length,
+            frozenHtml: '',
+            tailHtml: '<p>stale partial</p>',
+        });
+
+        ui.settleTranscriptStreamingContent(row);
+
+        expect(host.querySelector('strong')?.textContent).to.equal('final answer');
+        expect(host.textContent).to.not.contain('stale partial');
     });
 
     it('settleTranscriptStreamingContent hydrates deferred markdown excerpts it finds', () => {

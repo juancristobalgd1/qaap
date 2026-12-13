@@ -721,6 +721,102 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         expect(ensureTranscriptScrollController(messageHost).phase).to.equal('detached');
     });
 
+    it('does not resolve or build offscreen virtual agent rows across streaming deltas', () => {
+        const { renderUi, host } = createRenderUi();
+        const messageHost = document.createElement('div');
+        const previous = conversationWithMessages(Array.from({ length: 60 }, (_, index) => ({
+            id: `message-${index}`,
+            role: index % 2 === 0 ? 'user' as const : 'agent' as const,
+            content: index === 59 ? 'answer' : `message ${index}`,
+            createdAt: index,
+        })));
+        host.transcriptLastConv = previous;
+
+        let findCalls = 0;
+        let replaceCalls = 0;
+        let rowBuilds = 0;
+        let segmentResolutions = 0;
+        let footerUpdates = 0;
+        let itemCount = 0;
+        let renderItem: ((index: number) => HTMLElement) | undefined;
+        const transcriptUi = host.transcriptUi;
+        const mount = transcriptUi.mount.bind(transcriptUi);
+        transcriptUi.mount = (scrollHost, conv, callback) => {
+            renderItem = callback;
+            return mount(scrollHost, conv, callback);
+        };
+
+        const internals = renderUi as unknown as {
+            resolveTranscriptMessageHost: () => HTMLElement;
+            shouldFollowTranscriptTail: () => boolean;
+            buildTranscriptVirtualFooter: () => HTMLElement[];
+            resolveTranscriptAgentSegments: () => undefined;
+            createTranscriptMessageRowAtIndex: () => HTMLElement;
+        };
+        const createTranscriptMessageRowAtIndex = internals.createTranscriptMessageRowAtIndex;
+        internals.resolveTranscriptMessageHost = () => messageHost;
+        internals.shouldFollowTranscriptTail = () => false;
+        internals.buildTranscriptVirtualFooter = () => [document.createElement('div')];
+        internals.resolveTranscriptAgentSegments = () => {
+            segmentResolutions++;
+            return undefined;
+        };
+        internals.createTranscriptMessageRowAtIndex = () => {
+            rowBuilds++;
+            return document.createElement('div');
+        };
+        renderUi.artifactsUi.ensurePinnedTranscriptLiveStatus = () => undefined;
+        renderUi.renderTranscriptMessagesVirtual(messageHost, previous);
+        const list = transcriptUi.activeList!;
+        rowBuilds = 0;
+        segmentResolutions = 0;
+        const findRowByAttribute = list.findRowByAttribute.bind(list);
+        const replaceRowByAttribute = list.replaceRowByAttribute.bind(list);
+        const setItemCount = list.setItemCount.bind(list);
+        const setFooter = list.setFooter.bind(list);
+        list.findRowByAttribute = (...args) => {
+            findCalls++;
+            return findRowByAttribute(...args);
+        };
+        list.replaceRowByAttribute = (...args) => {
+            replaceCalls++;
+            return replaceRowByAttribute(...args);
+        };
+        list.setItemCount = (count, resetSizes) => {
+            itemCount = count;
+            setItemCount(count, resetSizes);
+        };
+        list.setFooter = children => {
+            footerUpdates++;
+            setFooter(children);
+        };
+
+        let latest = previous;
+        for (let delta = 0; delta < 32; delta++) {
+            const lastMessage = latest.messages[59];
+            latest = {
+                ...latest,
+                messages: latest.messages.map((message, index) => index === 59
+                    ? { ...message, content: `${lastMessage.content}!` }
+                    : message),
+            };
+            expect(renderUi.tryPatchStreamingTranscriptVirtual(messageHost, latest, 'last-agent')).to.equal(true);
+        }
+
+        expect(findCalls).to.equal(32);
+        expect(replaceCalls).to.equal(0);
+        expect(segmentResolutions).to.equal(0);
+        expect(rowBuilds).to.equal(0);
+        expect(footerUpdates).to.equal(32);
+        expect(itemCount).to.equal(60);
+        expect(host.transcriptLastConv).to.equal(latest);
+        expect(host.transcriptLastRenderedMessageId).to.equal('message-59');
+
+        internals.createTranscriptMessageRowAtIndex = createTranscriptMessageRowAtIndex;
+        const remountedRow = renderItem!(59);
+        expect(remountedRow.textContent).to.contain(latest.messages[59].content);
+    });
+
     it('opens an existing conversation at the latest user turn instead of the absolute bottom', () => {
         const { renderUi } = createRenderUi();
         const chatHost = document.createElement('div');

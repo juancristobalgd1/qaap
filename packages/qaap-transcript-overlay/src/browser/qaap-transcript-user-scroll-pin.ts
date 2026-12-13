@@ -64,17 +64,18 @@ function elementHasLegacyStickyClass(el: Element): boolean {
  */
 export function attachTranscriptUserScrollPin(scroller: HTMLElement): Disposable {
     stripTranscriptUserScrollPinVisuals(scroller);
+    const ElementConstructor = scroller.ownerDocument.defaultView?.Element;
     const observer = new MutationObserver(mutations => {
         let needsStrip = false;
         for (const mutation of mutations) {
             if (mutation.type === 'attributes') {
-                if (mutation.target instanceof Element && elementHasLegacyStickyClass(mutation.target)) {
+                if (ElementConstructor && mutation.target instanceof ElementConstructor && elementHasLegacyStickyClass(mutation.target)) {
                     needsStrip = true;
                     break;
                 }
             } else if (mutation.type === 'childList') {
                 for (const node of mutation.addedNodes) {
-                    if (node instanceof Element && (
+                    if (ElementConstructor && node instanceof ElementConstructor && (
                         elementHasLegacyStickyClass(node)
                         || node.classList.contains('theia-mobile-agent-transcript-user-wrap')
                     )) {

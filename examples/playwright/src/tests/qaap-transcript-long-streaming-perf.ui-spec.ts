@@ -28,6 +28,13 @@ interface TranscriptPerfSample {
     readonly initialTranscriptRenderMetrics?: Record<string, number | boolean>;
     readonly transcriptRenderMetrics: Record<string, number | boolean>;
     readonly usedJsHeapSize?: number;
+    readonly lastMessageVisible: boolean;
+    readonly lastMessageContainsLatestDelta: boolean;
+}
+
+interface TranscriptViewportSample {
+    readonly scrollTop: number;
+    readonly rows: readonly { readonly index: number; readonly id: string; readonly top: number; readonly visible: boolean }[];
 }
 
 async function dismissMobileTutorial(page: Page): Promise<void> {
@@ -58,6 +65,49 @@ async function flushAnimationFrames(page: Page, frames = 3): Promise<void> {
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
         }
     }, frames);
+}
+
+async function waitForStableTranscriptLayout(page: Page): Promise<TranscriptViewportSample> {
+    return page.evaluate(async () => {
+        const scroller = document.querySelector<HTMLElement>(
+            '.theia-mobile-agent-transcript.theia-mod-virtual-scroll',
+        );
+        if (!scroller) {
+            throw new Error('Virtual transcript scroller is unavailable');
+        }
+        const read = (): TranscriptViewportSample => {
+            const bounds = scroller.getBoundingClientRect();
+            const rows = [...scroller.querySelectorAll<HTMLElement>('[data-virtual-index][data-transcript-message-id]')];
+            return {
+                scrollTop: Math.round(scroller.scrollTop * 100) / 100,
+                rows: rows.map(row => {
+                    const rect = row.getBoundingClientRect();
+                    return {
+                        index: Number(row.getAttribute('data-virtual-index')),
+                        id: row.getAttribute('data-transcript-message-id') ?? '',
+                        top: Math.round(rect.top * 100) / 100,
+                        visible: rect.bottom > bounds.top && rect.top < bounds.bottom,
+                    };
+                }),
+            };
+        };
+
+        let previous = '';
+        let stableFrames = 0;
+        let sample = read();
+        // Wait on actual layout frames so ResizeObserver and virtual row measurements can settle.
+        for (let frame = 0; frame < 240 && stableFrames < 3; frame++) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            sample = read();
+            const signature = JSON.stringify(sample);
+            stableFrames = signature === previous ? stableFrames + 1 : 0;
+            previous = signature;
+        }
+        if (stableFrames < 3) {
+            throw new Error('Virtual transcript layout did not stabilize');
+        }
+        return sample;
+    });
 }
 
 async function measureTranscriptStreaming(page: Page, ticks: number, intervalMs: number): Promise<TranscriptPerfSample> {
@@ -110,6 +160,10 @@ async function measureTranscriptStreaming(page: Page, ticks: number, intervalMs:
         longTaskObserver?.disconnect();
 
         const metrics = api?.getMetrics();
+        const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+        const lastMessage = scroller?.querySelector<HTMLElement>('[data-transcript-message-id="transcript-probe-message-159"]');
+        const scrollerBounds = scroller?.getBoundingClientRect();
+        const lastMessageBounds = lastMessage?.getBoundingClientRect();
         const memory = (performance as Performance & {
             memory?: { readonly usedJSHeapSize?: number };
         }).memory;
@@ -130,6 +184,9 @@ async function measureTranscriptStreaming(page: Page, ticks: number, intervalMs:
             virtualized: document.querySelector('.theia-mobile-agent-transcript.theia-mod-virtual-scroll') !== null,
             transcriptRenderMetrics: metrics?.transcriptRenderMetrics ?? {},
             usedJsHeapSize: memory?.usedJSHeapSize,
+            lastMessageVisible: !!scrollerBounds && !!lastMessageBounds
+                && lastMessageBounds.bottom > scrollerBounds.top && lastMessageBounds.top < scrollerBounds.bottom,
+            lastMessageContainsLatestDelta: lastMessage?.textContent.includes('Stream chunk 160') ?? false,
         };
     }, { ticks, interval: intervalMs });
 }
@@ -160,6 +217,127 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
         const initialTranscriptRenderMetrics = await app.page.evaluate(() =>
             window.__qaapWorkHubPerfProbe?.getMetrics().transcriptRenderMetrics ?? {},
         );
+        // Exercise real upward scrolling on a moderate transcript before the long final
+        // streaming row is created by the benchmark.
+        await app.page.evaluate(() => {
+            window.__qaapWorkHubPerfProbe?.renderLongTranscriptForProbe({ messageCount: 160, charsPerMessage: 180 });
+        });
+        await flushAnimationFrames(app.page, 5);
+        const transcriptScroller = app.page.locator('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+        await expect(transcriptScroller).toHaveCount(1);
+        const initialPosition = await waitForStableTranscriptLayout(app.page);
+        const scrollerBox = await transcriptScroller.boundingBox();
+        expect(scrollerBox, 'virtual transcript scroller must have visible geometry').not.toBeNull();
+        expect(scrollerBox!.width).toBeGreaterThan(0);
+        expect(scrollerBox!.height).toBeGreaterThan(0);
+        const wheelPoint = { x: scrollerBox!.x + scrollerBox!.width / 2, y: scrollerBox!.y + scrollerBox!.height / 2 };
+        const wheelHitsScroller = await app.page.evaluate(({ x, y }) => {
+            const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+            return !!scroller && scroller.contains(document.elementFromPoint(x, y));
+        }, wheelPoint);
+        expect(wheelHitsScroller, 'native wheel target must be inside the transcript scroller').toBe(true);
+        await app.page.mouse.move(wheelPoint.x, wheelPoint.y);
+        // The probe may open at the beginning of history. Scroll down natively first to
+        // detach follow-tail, then verify the reader can move back up through the window.
+        await app.page.mouse.wheel(0, 3600);
+        const detachedPosition = await waitForStableTranscriptLayout(app.page);
+        expect(detachedPosition.scrollTop).toBeGreaterThan(initialPosition.scrollTop + 1);
+        await app.page.mouse.wheel(0, -360);
+        const readingPosition = await waitForStableTranscriptLayout(app.page);
+        expect(readingPosition.scrollTop).toBeLessThan(detachedPosition.scrollTop - 1);
+        const initiallyMountedIndexes = detachedPosition.rows.map(row => row.index);
+        const readingIndexes = readingPosition.rows.map(row => row.index);
+        expect(initiallyMountedIndexes.every(Number.isFinite)).toBe(true);
+        expect(readingIndexes.every(Number.isFinite)).toBe(true);
+        expect(initiallyMountedIndexes.length).toBeGreaterThan(0);
+        expect(readingIndexes.length).toBeGreaterThan(0);
+        expect(readingIndexes).toEqual([...readingIndexes].sort((a, b) => a - b));
+        expect(new Set(readingIndexes).size).toBe(readingIndexes.length);
+        expect(readingIndexes[0]).toBeLessThan(initiallyMountedIndexes[0]!);
+        expect(readingIndexes.filter(index => initiallyMountedIndexes.includes(index)).length, 'the two virtual windows must overlap').toBeGreaterThan(0);
+
+        const historicalRow = readingPosition.rows.find(row => row.visible && row.index < readingIndexes.at(-1)!);
+        expect(historicalRow, 'a visible historical transcript row must be mounted').toBeDefined();
+        const historicalNode = await app.page.evaluateHandle((index: number) =>
+            document.querySelector<HTMLElement>(`.theia-mobile-agent-transcript.theia-mod-virtual-scroll [data-virtual-index="${index}"]`),
+        historicalRow!.index);
+        expect(await historicalNode.evaluate(element => element instanceof HTMLElement),
+            'the selected historical row must still be mounted when its node is captured').toBe(true);
+        const historicalTop = historicalRow!.top;
+        await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.resetMetrics());
+        const stabilityDeltas: { readonly scrollTop: number; readonly top: number; readonly indexes: readonly number[] }[] = [];
+        let historicalIdentityPreserved = true;
+        for (let delta = 0; delta < 4; delta++) {
+            await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.tickLongTranscriptForProbe({ charsPerTick: 180 }));
+            const position = await waitForStableTranscriptLayout(app.page);
+            const renderPatchCount = await app.page.evaluate(() =>
+                window.__qaapWorkHubPerfProbe?.getMetrics().transcriptRenderMetrics.render_patch_last_agent ?? 0,
+            );
+            expect(renderPatchCount, `streaming delta ${delta + 1} must patch the live transcript`).toBeGreaterThan(delta);
+            const evidence = await historicalNode.evaluate(element => ({
+                sameNode: element instanceof HTMLElement && element.isConnected,
+                top: element instanceof HTMLElement ? element.getBoundingClientRect().top : Number.NaN,
+            }));
+            historicalIdentityPreserved = historicalIdentityPreserved && evidence.sameNode;
+            expect(evidence.sameNode, `historical row ${historicalRow!.id} must remain mounted`).toBe(true);
+            expect(Math.abs(evidence.top - historicalTop), 'historical row must stay within one pixel').toBeLessThanOrEqual(1);
+            expect(position.rows.map(row => row.index)).toEqual([...position.rows.map(row => row.index)].sort((a, b) => a - b));
+            expect(new Set(position.rows.map(row => row.index)).size).toBe(position.rows.length);
+            stabilityDeltas.push({ scrollTop: position.scrollTop, top: Math.round(evidence.top * 100) / 100, indexes: position.rows.map(row => row.index) });
+        }
+        const historyMetrics = await app.page.evaluate(() =>
+            window.__qaapWorkHubPerfProbe?.getMetrics().transcriptRenderMetrics ?? {},
+        );
+        expect(historyMetrics.render_patch_last_agent_append_missing_row ?? 0).toBeGreaterThan(0);
+        const sameHistoricalNode = historicalIdentityPreserved;
+        expect(sameHistoricalNode, 'historical row DOM identity must survive every streaming delta').toBe(true);
+        await historicalNode.dispose();
+        await app.page.evaluate(() => {
+            const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+            if (!scroller) {
+                throw new Error('Virtual transcript scroller is unavailable at the end of the history deltas');
+            }
+            scroller.scrollTop = scroller.scrollHeight;
+        });
+        const tailPosition = await waitForStableTranscriptLayout(app.page);
+        const latestHistorical = await app.page.evaluate(() => {
+            const element = document.querySelector<HTMLElement>('[data-transcript-message-id="transcript-probe-message-159"]');
+            const scroller = element?.closest<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+            const bounds = scroller?.getBoundingClientRect();
+            const row = element?.getBoundingClientRect();
+            return {
+                text: element?.textContent ?? '',
+                visible: !!bounds && !!row && row.bottom > bounds.top && row.top < bounds.bottom,
+            };
+        });
+        expect(latestHistorical.text).toContain('Stream chunk 4');
+        expect(latestHistorical.visible, 'the remounted latest message must be visible at the tail').toBe(true);
+        expect(tailPosition.rows.some(row => row.id === 'transcript-probe-message-159' && row.visible)).toBe(true);
+        await test.info().attach('qaap-transcript-scroll-stability.json', {
+            body: JSON.stringify({
+                initialPosition,
+                detachedPosition,
+                readingPosition,
+                historicalRow: { index: historicalRow!.index, id: historicalRow!.id, top: historicalTop },
+                deltas: stabilityDeltas,
+                historyMetrics,
+                sameHistoricalNode,
+            }, undefined, 2),
+            contentType: 'application/json',
+        });
+
+        await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.renderLongTranscriptForProbe({ messageCount: 160, charsPerMessage: 1000 }));
+        await flushAnimationFrames(app.page, 5);
+        await app.page.evaluate(() => {
+            const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+            if (!scroller) {
+                throw new Error('Virtual transcript scroller is unavailable before the streaming benchmark');
+            }
+            scroller.scrollTop = scroller.scrollHeight;
+        });
+        const benchmarkTail = await waitForStableTranscriptLayout(app.page);
+        expect(benchmarkTail.rows.some(row => row.id === 'transcript-probe-message-159' && row.visible),
+            'the benchmark must start with the final streaming message visible').toBe(true);
         const sample = await measureTranscriptStreaming(app.page, 160, 8);
         const report = { ...sample, initialTranscriptRenderMetrics };
         console.log(`[qaap-perf] transcript long-streaming ${JSON.stringify(report)}`);
@@ -171,7 +349,53 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
         expect(sample.virtualized).toBe(true);
         expect(sample.renderedRowCount).toBeGreaterThan(0);
         expect(sample.transcriptRenderMetrics.render_patch_last_agent ?? 0).toBeGreaterThan(0);
+        expect(sample.lastMessageVisible, 'the final message must remain visible during streaming measurement').toBe(true);
+        expect(sample.lastMessageContainsLatestDelta).toBe(true);
+        expect(
+            Number(sample.transcriptRenderMetrics.render_patch_last_agent_in_place ?? 0)
+            + Number(sample.transcriptRenderMetrics.render_patch_last_agent_replace ?? 0),
+            'visible streaming deltas must patch or replace the mounted final row',
+        ).toBeGreaterThan(0);
         expect(initialTranscriptRenderMetrics.render_full ?? 0).toBeGreaterThan(0);
+
+        // Plain text should keep patching the already mounted row. Capture its identity
+        // across every synchronous delta so a replace-and-remount regression is visible.
+        await app.page.evaluate(() => {
+            window.__qaapWorkHubPerfProbe?.renderLongTranscriptForProbe({
+                messageCount: 160,
+                charsPerMessage: 1000,
+                plainText: true,
+            });
+            const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+            if (scroller) {
+                scroller.scrollTop = scroller.scrollHeight;
+            }
+        });
+        await expect(app.page.locator('[data-transcript-message-id="transcript-probe-message-159"]')).toBeVisible();
+        const plainTextTail = await waitForStableTranscriptLayout(app.page);
+        expect(plainTextTail.rows.some(row => row.id === 'transcript-probe-message-159' && row.visible),
+            'the plain text streaming row must be visible before deltas begin').toBe(true);
+        await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.resetMetrics());
+        const plainTextStreaming = await app.page.evaluate(() => {
+            const api = window.__qaapWorkHubPerfProbe;
+            const row = document.querySelector('[data-transcript-message-id="transcript-probe-message-159"]');
+            if (!api || !row) {
+                throw new Error('Plain text transcript row is unavailable');
+            }
+            let identityPreserved = true;
+            for (let tick = 0; tick < 20; tick++) {
+                api.tickLongTranscriptForProbe({ charsPerTick: 180 });
+                identityPreserved = identityPreserved && row.isConnected
+                    && document.querySelector('[data-transcript-message-id="transcript-probe-message-159"]') === row;
+            }
+            return { identityPreserved, metrics: api.getMetrics().transcriptRenderMetrics };
+        });
+        console.log(`[qaap-perf] transcript plain-text-streaming ${JSON.stringify(plainTextStreaming)}`);
+        expect(plainTextStreaming.identityPreserved, 'plain text streaming must preserve the visible row node').toBe(true);
+        expect(plainTextStreaming.metrics.render_patch_last_agent_in_place ?? 0).toBeGreaterThan(0);
+        expect(plainTextStreaming.metrics.render_patch_last_agent_replace ?? 0).toBe(0);
+        await expect.poll(async () => app.page.locator('[data-transcript-message-id="transcript-probe-message-159"]')
+            .textContent(), { timeout: 15_000 }).toContain('Stream chunk 20');
 
         await app.page.close();
     });

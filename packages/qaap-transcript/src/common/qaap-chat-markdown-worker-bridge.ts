@@ -5,6 +5,10 @@
 
 import {
     applyStreamingMarkdownHtmlPatch,
+    settleStreamingMarkdownBlocks,
+    TRANSCRIPT_STREAM_FROZEN_CLASS,
+    TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS,
+    TRANSCRIPT_STREAM_TAIL_CLASS,
     updateStreamingPlainPreview,
     type StreamingMarkdownHtmlPatch,
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-streaming-markdown-view';
@@ -20,12 +24,24 @@ export function applySyncChatMarkdownHost(
     markdown: string,
     skipSurroundingParagraph = false,
 ): void {
+    QaapTranscriptMarkdownWorkerClient.invalidatePendingResultIfPresent(host);
+    applyChatMarkdownHtml(host, renderChatMarkdownHtml(markdown, skipSurroundingParagraph));
+}
+
+function applyChatMarkdownHtml(host: HTMLElement, html: string): void {
     host.classList.remove(QAAP_CHAT_MARKDOWN_PLAIN_STREAM_CLASS);
     host.classList.add('theia-mod-markdown');
     delete host.dataset.qaapStreamStableLength;
     delete host.dataset.qaapStreamTotalLength;
-    const htmlHost = document.createElement('div');
-    htmlHost.innerHTML = renderChatMarkdownHtml(markdown, skipSurroundingParagraph);
+    const hasStreamingStructure = host.querySelector(
+        `:scope > .${TRANSCRIPT_STREAM_FROZEN_CLASS}, :scope > .${TRANSCRIPT_STREAM_TAIL_CLASS}, :scope > .${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`,
+    );
+    if (hasStreamingStructure) {
+        settleStreamingMarkdownBlocks(host, html);
+        return;
+    }
+    const htmlHost = host.ownerDocument.createElement('div');
+    htmlHost.innerHTML = html;
     host.replaceChildren(htmlHost);
 }
 
@@ -75,11 +91,7 @@ export function scheduleChatMarkdownWorkerRender(
         host,
         markdown,
         (target, html) => {
-            target.classList.remove(QAAP_CHAT_MARKDOWN_PLAIN_STREAM_CLASS);
-            target.classList.add('theia-mod-markdown');
-            delete target.dataset.qaapStreamStableLength;
-            delete target.dataset.qaapStreamTotalLength;
-            target.innerHTML = html;
+            applyChatMarkdownHtml(target, html);
         },
         syncFallback,
     );

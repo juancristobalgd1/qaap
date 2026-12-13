@@ -340,10 +340,12 @@ export function tryPatchStreamingTranscriptVirtualExtracted(ctx: MobileProjectsT
             return false;
         }
         const prevLast = ctx.host.transcriptLastConv?.messages[ctx.host.transcriptLastConv.messages.length - 1];
-        const segments = ctx.resolveTranscriptAgentSegments(conv, lastAgent);
         const existingVirtualRow = patchKind === 'last-agent'
             ? list.findRowByAttribute(TRANSCRIPT_MESSAGE_ID_ATTR, lastAgent.id)
             : undefined;
+        const rowIsOffscreen = patchKind === 'last-agent' && !existingVirtualRow;
+
+        const segments = rowIsOffscreen ? undefined : ctx.resolveTranscriptAgentSegments(conv, lastAgent);
 
         if (patchKind === 'last-agent') {
             if (existingVirtualRow && ctx.tryPatchStreamingAgentTextContent(existingVirtualRow, prevLast, lastAgent, segments, conv)) {
@@ -365,30 +367,35 @@ export function tryPatchStreamingTranscriptVirtualExtracted(ctx: MobileProjectsT
             }
         }
 
-        ctx.host.transcriptLastConv = conv;
-        const row = segments?.length
-            ? ctx.artifactsUi.createTranscriptAgentSegmentsRow(segments, lastAgent.error, conv, { streaming: true, message: lastAgent })
-            : ctx.createTranscriptMessageRowAtIndex(conv, conv.messages.length - 1);
-        ctx.markTranscriptMessageRow(row, lastAgent.id, isTranscriptAgentTailStreaming(conv));
-
         if (patchKind === 'last-agent') {
             recordTranscriptRenderMetric('render_patch_last_agent');
-            if (existingVirtualRow) {
+            if (rowIsOffscreen) {
+                recordTranscriptRenderMetric('render_patch_last_agent_append_missing_row');
+            } else if (existingVirtualRow) {
                 recordTranscriptRenderMetric('render_patch_last_agent_replace');
                 recordTranscriptRenderMetric(AGENT_REPLACE_REASON_METRIC[ctx.lastAgentPatchRejectReason ?? 'predicates']);
-            } else {
-                recordTranscriptRenderMetric('render_patch_last_agent_append_missing_row');
             }
-            list.replaceRowByAttribute(TRANSCRIPT_MESSAGE_ID_ATTR, lastAgent.id, row);
         } else {
             recordTranscriptRenderMetric('render_patch_append');
+        }
+        ctx.host.transcriptLastConv = conv;
+        if (!rowIsOffscreen) {
+            const row = segments?.length
+                ? ctx.artifactsUi.createTranscriptAgentSegmentsRow(segments, lastAgent.error, conv, { streaming: true, message: lastAgent })
+                : ctx.createTranscriptMessageRowAtIndex(conv, conv.messages.length - 1);
+            ctx.markTranscriptMessageRow(row, lastAgent.id, isTranscriptAgentTailStreaming(conv));
+            if (patchKind === 'last-agent') {
+                list.replaceRowByAttribute(TRANSCRIPT_MESSAGE_ID_ATTR, lastAgent.id, row);
+            }
         }
         list.setItemCount(conv.messages.length);
         list.setFooter(ctx.buildTranscriptVirtualFooter(conv));
         ctx.host.transcriptLastRenderedConversationId = conv.id;
         ctx.host.transcriptLastRenderedMessageId = lastAgent.id;
         ctx.artifactsUi.ensurePinnedTranscriptLiveStatus(conv);
-        list.requestMeasureImmediate();
+        if (!rowIsOffscreen) {
+            list.requestMeasureImmediate();
+        }
         if (appendedUserMessageIndex >= 0) {
             ctx.positionTranscriptVirtualListAtUserTurn(messageHost, list, appendedUserMessageIndex);
         } else if (wasFollowingTail) {

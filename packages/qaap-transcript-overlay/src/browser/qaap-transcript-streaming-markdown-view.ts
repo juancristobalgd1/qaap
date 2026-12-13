@@ -121,6 +121,47 @@ export function applyStreamingMarkdownHtmlPatch(
     return true;
 }
 
+/**
+ * Finalize a streaming render without replacing its blocks when the settled HTML is
+ * already what the frozen and tail containers display. `prepare` must apply the same
+ * rich-content decorations to the detached final HTML that the live host received.
+ * Returns true when every visible block matched and its DOM identity was retained.
+ */
+export function settleStreamingMarkdownBlocks(
+    contentEl: HTMLElement,
+    html: string,
+    prepare?: (container: HTMLElement) => void,
+): boolean {
+    const frozen = contentEl.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_STREAM_FROZEN_CLASS}`);
+    const tail = contentEl.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_STREAM_TAIL_CLASS}`);
+    const expected = contentEl.ownerDocument.createElement('div');
+    expected.innerHTML = html;
+    prepare?.(expected);
+    if (!frozen || !tail) {
+        contentEl.replaceChildren(...Array.from(expected.childNodes));
+        return false;
+    }
+    const preview = contentEl.querySelector(`:scope > .${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`);
+    const unexpectedChildren = Array.from(contentEl.childNodes).some(node => node !== frozen && node !== tail && node !== preview);
+    const currentNodes = [...Array.from(frozen.childNodes), ...Array.from(tail.childNodes)];
+    const expectedNodes = Array.from(expected.childNodes);
+    if (unexpectedChildren
+        || currentNodes.length !== expectedNodes.length
+        || currentNodes.some((node, index) => !node.isEqualNode(expectedNodes[index]))) {
+        contentEl.replaceChildren(...expectedNodes);
+        delete contentEl.dataset[STREAM_STABLE_LENGTH_DATA];
+        delete contentEl.dataset[STREAM_TOTAL_LENGTH_DATA];
+        return false;
+    }
+
+    // The preview contains only the unformatted suffix, so it is safe to remove once
+    // the final worker render confirms the mounted blocks already represent the answer.
+    preview?.remove();
+    delete contentEl.dataset[STREAM_STABLE_LENGTH_DATA];
+    delete contentEl.dataset[STREAM_TOTAL_LENGTH_DATA];
+    return true;
+}
+
 function replaceStreamingTailHtml(tail: HTMLElement, tailHtml: string): void {
     tail.innerHTML = tailHtml;
 }

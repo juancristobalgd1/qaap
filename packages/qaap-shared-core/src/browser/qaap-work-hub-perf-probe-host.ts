@@ -20,6 +20,7 @@ export const QAAP_PROBE_TRANSCRIPT_CONVERSATION_ID = '__qaap_transcript_perf_pro
 export interface TranscriptPerfProbeOptions {
     readonly messageCount?: number;
     readonly charsPerMessage?: number;
+    readonly plainText?: boolean;
 }
 
 function repeatToLength(value: string, targetLength: number): string {
@@ -29,12 +30,15 @@ function repeatToLength(value: string, targetLength: number): string {
     return value.repeat(Math.ceil(targetLength / value.length)).slice(0, targetLength);
 }
 
-function buildProbeMessageContent(index: number, role: QaapAgentMessageDTO['role'], charsPerMessage: number): string {
+function buildProbeMessageContent(index: number, role: QaapAgentMessageDTO['role'], charsPerMessage: number, plainText: boolean): string {
     if (role === 'user') {
         return repeatToLength(
             `## User turn ${index / 2 + 1}\n\nPlease inspect the workspace state and explain the next safe step. `,
             Math.max(120, Math.round(charsPerMessage * 0.28)),
         );
+    }
+    if (plainText) {
+        return repeatToLength(`Agent response ${index}: plain text streaming remains in one visible row. `, charsPerMessage);
     }
     const markdown = `## Result ${Math.ceil(index / 2)}\n\n` +
         'The agent is streaming a realistic markdown response with enough structure to exercise the transcript renderer.\n\n' +
@@ -60,7 +64,7 @@ export function buildLongTranscriptProbeConversation(
     const now = Date.now();
     const messages: QaapAgentMessageDTO[] = Array.from({ length: messageCount }, (_, index) => {
         const role: QaapAgentMessageDTO['role'] = index % 2 === 0 ? 'user' : 'agent';
-        const content = buildProbeMessageContent(index, role, charsPerMessage);
+        const content = buildProbeMessageContent(index, role, charsPerMessage, options.plainText === true);
         return {
             id: `transcript-probe-message-${index}`,
             role,
