@@ -25,6 +25,8 @@ COMPOSE="$WORK/compose.yaml"
 JOURNAL="$WORK/switch.journal"
 CA_FILE="$WORK/ca.crt"
 OBSERVER_LOG="$WORK/observer.json"
+OBSERVER_PHASE="$WORK/observer-phase.json"
+OBSERVER_PHASE_TMP="$WORK/observer-phase.tmp"
 OBSERVER_PID=''
 COMPOSE_STARTED=0
 STEP='initialization'
@@ -51,6 +53,11 @@ cleanup() {
 }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+set_observer_phase() {
+    local phase="$1"
+    printf '{"phase":"%s"}\n' "$phase" > "$OBSERVER_PHASE_TMP"
+    mv -f -- "$OBSERVER_PHASE_TMP" "$OBSERVER_PHASE"
+}
 compose() { docker compose -p "$PROJECT" -f "$COMPOSE" "$@" >/dev/null 2>&1; }
 container_id() {
     local service="$1" id
@@ -62,8 +69,11 @@ is_running() { [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2>/dev/null || 
 probe_tls() {
     SSL_CERT_FILE="$CA_FILE" python3 - "$1" "$2" <<'PY'
 import json, sys, urllib.request
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl): return None
+opener = urllib.request.build_opener(NoRedirect())
 try:
-    with urllib.request.urlopen(sys.argv[1], timeout=2) as response:
+    with opener.open(sys.argv[1], timeout=2) as response:
         value = json.loads(response.read(4097).decode())
     raise SystemExit(0 if response.status == 200 and value.get('ok') is True
                      and value.get('state') == 'serving' and value.get('build') == sys.argv[2] else 1)
@@ -117,7 +127,7 @@ verify_route() {
 BLUE_SHA="$(printf 'qaap-synthetic-blue:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -c1-40)"
 GREEN_SHA="$(printf 'qaap-synthetic-green:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -c1-40)"
 BAD_SHA="$(printf 'qaap-synthetic-invalid:%s' "$EXPECTED_BUILD_SHA" | sha256sum | cut -c1-40)"
-[[ "$BLUE_SHA" != "$GREEN_SHA" && "$BAD_SHA" != "$GREEN_SHA" ]] || fail 'synthetic SHA collision'
+[[ "$BLUE_SHA" != "$GREEN_SHA" && "$BAD_SHA" != "$GREEN_SHA" && "$BAD_SHA" != "$BLUE_SHA" ]] || fail 'synthetic SHA collision'
 
 STEP='creating disposable TLS CA and localhost certificate'
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$WORK/ca.key" -out "$CA_FILE" -subj '/CN=Qaap ephemeral integration CA' >/dev/null 2>&1 || fail 'ephemeral CA generation failed'
@@ -238,7 +248,8 @@ echo 'runtime identities are synthetic overrides; both backends use the same imm
 echo "image_build_sha=${EXPECTED_BUILD_SHA} blue_identity=${BLUE_SHA} green_identity=${GREEN_SHA}"
 
 STEP='starting independent HTTPS observer'
-SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-observer.py" --url "$HEALTH_URL" >"$OBSERVER_LOG" 2>/dev/null &
+set_observer_phase handoffs
+SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-observer.py" --url "$HEALTH_URL" --phase-file "$OBSERVER_PHASE" --stop-after-phase return-to-blue >"$OBSERVER_LOG" 2>/dev/null &
 OBSERVER_PID=$!
 sleep 0.5
 
@@ -254,11 +265,15 @@ assert_clean_colors theia-green theia
 docker image inspect "$QAAP_ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || fail 'retired blue image was not kept tagged for rollback'
 
 STEP='proving expected-SHA failure triggers automatic rollback'
+set_observer_phase negative-rollback-green-only
 BLUE_BAD_ID="$(prepare_candidate "$GREEN_ID" theia)" || fail 'candidate CLI could not prepare rollback probe'
 [[ "$BLUE_BAD_ID" =~ ^[0-9a-f]{64}$ ]] || fail 'candidate CLI returned an ambiguous rollback-probe ID'
 BAD_JOURNAL="$WORK/bad-sha.journal"
 run_prepare "$GREEN_ID" "$BLUE_BAD_ID" "$GREEN_SHA" "$BAD_SHA" "$BAD_JOURNAL" || fail 'prepare for expected-SHA failure failed'
-if run_commit "$BAD_JOURNAL"; then fail 'wrong expected SHA unexpectedly committed'; fi
+if run_commit "$BAD_JOURNAL" 2>"$BAD_JOURNAL.commit-output"; then fail 'wrong expected SHA unexpectedly committed'; fi
+if ! grep -Fq 'local serving build SHA mismatch' "$BAD_JOURNAL.log"; then
+    fail 'negative commit did not fail specifically for local serving build SHA mismatch'
+fi
 verify_route "$GREEN_SHA"
 assert_clean_colors theia-green theia
 python3 - "$BAD_JOURNAL" <<'PY' || fail 'failed commit did not persist automatic aborted rollback'
@@ -266,6 +281,7 @@ import json, sys
 with open(sys.argv[1], encoding='utf-8') as stream:
     raise SystemExit(0 if json.load(stream).get('phase') == 'aborted' else 1)
 PY
+set_observer_phase handoffs
 
 STEP='prewarming blue and completing green-to-blue return'
 BLUE_RETURN_ID="$(prepare_candidate "$GREEN_ID" theia)" || fail 'candidate CLI could not prepare blue return'
@@ -276,12 +292,15 @@ run_commit "$RETURN_JOURNAL" || fail 'commit green-to-blue failed'
 verify_route "$BLUE_SHA"
 assert_clean_colors theia theia-green
 check_caddy
+set_observer_phase return-to-blue
 
 STEP='collecting independent observer measurements'
-kill "$OBSERVER_PID" >/dev/null 2>&1 || true
+if ! timeout 10s tail --pid="$OBSERVER_PID" -f /dev/null; then
+    fail 'observer did not stop after its final return-to-blue measurement'
+fi
 wait "$OBSERVER_PID" || fail 'observer did not finish cleanly'
 OBSERVER_PID=''
-python3 - "$OBSERVER_LOG" "$BLUE_SHA" "$GREEN_SHA" <<'PY' || fail 'observer saw failures or an excessive readiness gap'
+python3 - "$OBSERVER_LOG" "$BLUE_SHA" "$GREEN_SHA" <<'PY' || fail 'observer saw failures, an excessive latency/gap, or the wrong identity during rollback'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as stream:
     result = json.load(stream)
@@ -289,9 +308,21 @@ expected = set(sys.argv[2:])
 print('observer_samples=%d observer_failures=%d max_request_latency_ms=%s max_success_gap_ms=%s observed_versions=%s' %
       (result['samples'], result['failures'], result['max_latency_ms'],
        result['max_success_gap_ms'], ','.join(result['versions'])))
+rollback = result['phases'].get('negative-rollback-green-only', {})
+print('observer_timeouts=%d observer_http_errors=%d rollback_samples=%d rollback_failures=%d rollback_versions=%s' %
+      (result['timeouts'], result['http_errors'], rollback.get('samples', 0), rollback.get('failures', 0),
+       ','.join(rollback.get('versions', []))))
 raise SystemExit(0 if result['samples'] > 0 and result['failures'] == 0
+                 and result['timeouts'] == 0 and result['http_errors'] == 0
+                 and result['transport_errors'] == 0
+                 and result['max_latency_ms'] <= 5000
                  and result['max_success_gap_ms'] <= 5000
-                 and set(result['versions']) == expected else 1)
+                 and set(result['versions']) == expected
+                 and rollback.get('samples', 0) > 0 and rollback.get('failures') == 0
+                 and set(rollback.get('versions', [])) == {sys.argv[3]}
+                 and result['phases'].get('return-to-blue', {}).get('samples', 0) > 0
+                 and result['phases']['return-to-blue'].get('failures', 0) == 0
+                 and set(result['phases']['return-to-blue'].get('versions', [])) == {sys.argv[2]} else 1)
 PY
 
 echo 'OK: real same-image Compose blue -> green -> blue, automatic wrong-SHA rollback, trusted localhost TLS, observer failures=0 and readiness gap <= 5000 ms'
