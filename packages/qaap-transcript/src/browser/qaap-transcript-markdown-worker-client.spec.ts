@@ -147,10 +147,16 @@ describe('qaap-transcript-markdown-worker-client', () => {
             }
         } finally {
             QaapTranscriptMarkdownWorkerClient.resetForTests();
-            if (previousWorker) runtime.Worker = previousWorker;
-            else delete runtime.Worker;
-            if (previousLocation) runtime.location = previousLocation;
-            else delete runtime.location;
+            if (previousWorker) {
+                runtime.Worker = previousWorker;
+            } else {
+                delete runtime.Worker;
+            }
+            if (previousLocation) {
+                runtime.location = previousLocation;
+            } else {
+                delete runtime.location;
+            }
         }
     });
 
@@ -243,10 +249,16 @@ describe('qaap-transcript-markdown-worker-client', () => {
             expect(painted).to.deep.equal([11]);
         } finally {
             QaapTranscriptMarkdownWorkerClient.resetForTests();
-            if (previousWorker) runtime.Worker = previousWorker;
-            else delete runtime.Worker;
-            if (previousLocation) runtime.location = previousLocation;
-            else delete runtime.location;
+            if (previousWorker) {
+                runtime.Worker = previousWorker;
+            } else {
+                delete runtime.Worker;
+            }
+            if (previousLocation) {
+                runtime.location = previousLocation;
+            } else {
+                delete runtime.location;
+            }
         }
     });
 

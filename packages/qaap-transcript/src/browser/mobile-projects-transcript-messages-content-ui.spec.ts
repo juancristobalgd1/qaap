@@ -35,6 +35,7 @@ import { registerDeferredTranscriptMarkdown } from './qaap-transcript-row-defer'
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { registerTranscriptIntegratedBrowserOpener } from './qaap-transcript-link-opener';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS } from './qaap-transcript-capture-pending-ui';
 
 disableImportJSDOM();
 
@@ -151,6 +152,46 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
         expect(host.innerHTML).to.contain('final result');
         expect(frozenBlock?.isConnected).to.equal(false);
         row.remove();
+    });
+
+    it('decorates deferred long capture directives against their connected row state', () => {
+        const ui = new MobileProjectsTranscriptMessagesContentUi({ transcriptMarkdownIt: markdownit() } as never);
+        const client = QaapTranscriptMarkdownWorkerClient.get();
+        let apply: ((target: HTMLElement, html: string, cleanLength: number) => void) | undefined;
+        (client as unknown as { requestParse: unknown }).requestParse = (
+            _target: HTMLElement,
+            _content: string,
+            callback: (target: HTMLElement, html: string, cleanLength: number) => void,
+        ) => { apply = callback; };
+
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-agent-transcript-msg';
+        row.dataset.qaapCaptureExpiresAt = String(Date.now() - 1);
+        const host = document.createElement('div');
+        row.append(host);
+        document.body.append(row);
+        const longParagraph = 'Long answer. '.repeat(1800);
+        const source = `${longParagraph}\n\n[QAAP capture: /]`;
+        ui.renderTranscriptMarkdown(host, source);
+        apply!(host, `<p>${longParagraph}</p><p>[QAAP capture: /]</p>`, source.length);
+
+        const chip = host.querySelector<HTMLElement>(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`);
+        expect(chip?.classList.contains('theia-mod-unavailable')).to.equal(true);
+        expect(chip?.textContent).to.contain('Screenshot not available');
+        expect(chip?.textContent).to.not.contain('Processing screenshot');
+        row.remove();
+
+        const evidenceRow = document.createElement('div');
+        evidenceRow.className = 'theia-mobile-agent-transcript-msg';
+        const evidenceHost = document.createElement('div');
+        const evidence = document.createElement('img');
+        evidence.src = '/qaap/api/agent-conversations/c1/visual-verifications/image-1';
+        evidenceRow.append(evidenceHost, evidence);
+        document.body.append(evidenceRow);
+        ui.renderTranscriptMarkdown(evidenceHost, source);
+        apply!(evidenceHost, `<p>${longParagraph}</p><p>[QAAP capture: /]</p>`, source.length);
+        expect(evidenceRow.querySelector(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`)).to.equal(null);
+        evidenceRow.remove();
     });
 
     it('shows long settled content immediately on new or recycled hosts', () => {

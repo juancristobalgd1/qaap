@@ -438,7 +438,17 @@ export class MobileProjectsTranscriptMessagesContentUi {
                 decorateTranscriptPullRequestChips(container, this.resolveTranscriptGithubRepo());
             }
         };
-        settleStreamingMarkdownBlocks(host, html, decorate);
+        // Capture directives depend on their connected message row (closed/awaiting
+        // state and sibling evidence). Comparing against a decorated detached tree
+        // loses that context and can reintroduce a stale processing chip. Keep the
+        // block reconciliation fast path for ordinary markdown, and mount directive
+        // messages before applying their row-aware enhancement.
+        if (textContainsQaapCaptureDirective(html)) {
+            host.innerHTML = html;
+            decorate(host);
+        } else {
+            settleStreamingMarkdownBlocks(host, html, decorate);
+        }
         delete host.dataset[STREAM_STABLE_LENGTH_DATA];
         delete host.dataset[STREAM_TOTAL_LENGTH_DATA];
         host.dataset.transcriptStreamParsedLen = String(cleanLength);
