@@ -30,6 +30,7 @@ import json
 import re
 import ssl
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import sys
 import urllib.request
 from typing import Any
@@ -68,6 +69,19 @@ class Docker:
             return result[0]
         except (ValueError, IndexError, KeyError, TypeError) as exc:
             raise RouteError('Could not inspect requested network') from exc
+
+
+def fetch_all(*calls: Any) -> list[Any]:
+    """Run independent read-only Docker inspections concurrently; results keep call order, the first error wins.
+
+    Each `docker inspect` costs one CLI exec (tens of ms on a busy VPS) and the attach/verify path issues about twenty
+    of them while the site is down, so overlapping them shortens the outage without skipping any check.
+    """
+    if len(calls) == 1:
+        return [calls[0]()]
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        futures = [pool.submit(call) for call in calls]
+        return [future.result() for future in futures]
 
 
 def labels(container: dict[str, Any]) -> dict[str, str]:
@@ -156,7 +170,8 @@ def inspect_endpoints(net: dict[str, Any], docker: Docker, project: str) -> tupl
     for endpoint_id, metadata in raw.items():
         if not isinstance(endpoint_id, str) or not re.fullmatch(r'[0-9a-f]{64}', endpoint_id) or not isinstance(metadata, dict):
             raise RouteError('Network endpoint identity is ambiguous')
-        container = docker.container(endpoint_id)
+    inspected = fetch_all(*[(lambda ident=ident: docker.container(ident)) for ident in raw]) if raw else []
+    for (endpoint_id, metadata), container in zip(raw.items(), inspected):
         if container.get('Id') != endpoint_id:
             raise RouteError('Network endpoint inspect returned a different container')
         names = endpoint_names(metadata)
@@ -181,11 +196,10 @@ def require_unique_owner(net: dict[str, Any], docker: Docker, project: str, owne
 
 
 def assert_inventory(args: argparse.Namespace, docker: Docker, before: dict[str, Any]) -> dict[str, Any]:
-    after = docker.network(args.network)
+    after, caddy = fetch_all(lambda: docker.network(args.network), lambda: docker.container(args.caddy))
     assert_network(after, args.project)
     if after['Id'] != before['Id']:
         raise RouteError('Network ID changed during route operation')
-    caddy = docker.container(args.caddy)
     check_container(caddy, args.project, 'caddy', args.caddy)
     caddy_ep = container_network(caddy, after)
     try:
@@ -231,9 +245,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def role_containers(args: argparse.Namespace, docker: Docker) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     if args.active == args.candidate:
         raise RouteError('Active and candidate container IDs must differ')
-    caddy = docker.container(args.caddy)
-    active = docker.container(args.active)
-    candidate = docker.container(args.candidate)
+    caddy, active, candidate, net = fetch_all(
+        lambda: docker.container(args.caddy), lambda: docker.container(args.active),
+        lambda: docker.container(args.candidate), lambda: docker.network(args.network))
     check_container(caddy, args.project, 'caddy', args.caddy)
     active_service = labels(active).get('com.docker.compose.service')
     candidate_service = labels(candidate).get('com.docker.compose.service')
@@ -241,7 +255,6 @@ def role_containers(args: argparse.Namespace, docker: Docker) -> tuple[dict[str,
         raise RouteError('Active and candidate must be distinct theia/theia-green services')
     check_container(active, args.project, active_service, args.active)
     check_container(candidate, args.project, candidate_service, args.candidate)
-    net = docker.network(args.network)
     assert_network(net, args.project)
     caddy_ep = container_network(caddy, net)
     try:
