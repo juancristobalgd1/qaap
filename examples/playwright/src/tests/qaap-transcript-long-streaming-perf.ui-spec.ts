@@ -358,6 +358,45 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
         ).toBeGreaterThan(0);
         expect(initialTranscriptRenderMetrics.render_full ?? 0).toBeGreaterThan(0);
 
+        // Plain text should keep patching the already mounted row. Capture its identity
+        // across every synchronous delta so a replace-and-remount regression is visible.
+        await app.page.evaluate(() => {
+            window.__qaapWorkHubPerfProbe?.renderLongTranscriptForProbe({
+                messageCount: 160,
+                charsPerMessage: 1000,
+                plainText: true,
+            });
+            const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
+            if (scroller) {
+                scroller.scrollTop = scroller.scrollHeight;
+            }
+        });
+        await expect(app.page.locator('[data-transcript-message-id="transcript-probe-message-159"]')).toBeVisible();
+        const plainTextTail = await waitForStableTranscriptLayout(app.page);
+        expect(plainTextTail.rows.some(row => row.id === 'transcript-probe-message-159' && row.visible),
+            'the plain text streaming row must be visible before deltas begin').toBe(true);
+        await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.resetMetrics());
+        const plainTextStreaming = await app.page.evaluate(() => {
+            const api = window.__qaapWorkHubPerfProbe;
+            const row = document.querySelector('[data-transcript-message-id="transcript-probe-message-159"]');
+            if (!api || !row) {
+                throw new Error('Plain text transcript row is unavailable');
+            }
+            let identityPreserved = true;
+            for (let tick = 0; tick < 20; tick++) {
+                api.tickLongTranscriptForProbe({ charsPerTick: 180 });
+                identityPreserved = identityPreserved && row.isConnected
+                    && document.querySelector('[data-transcript-message-id="transcript-probe-message-159"]') === row;
+            }
+            return { identityPreserved, metrics: api.getMetrics().transcriptRenderMetrics };
+        });
+        console.log(`[qaap-perf] transcript plain-text-streaming ${JSON.stringify(plainTextStreaming)}`);
+        expect(plainTextStreaming.identityPreserved, 'plain text streaming must preserve the visible row node').toBe(true);
+        expect(plainTextStreaming.metrics.render_patch_last_agent_in_place ?? 0).toBeGreaterThan(0);
+        expect(plainTextStreaming.metrics.render_patch_last_agent_replace ?? 0).toBe(0);
+        await expect.poll(async () => app.page.locator('[data-transcript-message-id="transcript-probe-message-159"]')
+            .textContent(), { timeout: 15_000 }).toContain('Stream chunk 20');
+
         await app.page.close();
     });
 });

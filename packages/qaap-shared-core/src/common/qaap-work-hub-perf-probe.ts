@@ -28,7 +28,7 @@ export interface QaapWorkHubPerfProbeApi {
     showTasksInboxWithTeamForProbe(): void;
     seedMultiAgentProbeConversations(): void;
     tickProbeStreamingConversations(): void;
-    renderLongTranscriptForProbe(options?: { readonly messageCount?: number; readonly charsPerMessage?: number }): void;
+    renderLongTranscriptForProbe(options?: { readonly messageCount?: number; readonly charsPerMessage?: number; readonly plainText?: boolean }): void;
     tickLongTranscriptForProbe(options?: { readonly charsPerTick?: number }): void;
     hasProjectsForProbe(): boolean;
     hasWorkspaceForProbe(): boolean;

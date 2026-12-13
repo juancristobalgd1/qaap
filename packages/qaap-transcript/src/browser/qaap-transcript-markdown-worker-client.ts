@@ -112,6 +112,11 @@ export class QaapTranscriptMarkdownWorkerClient {
         return QaapTranscriptMarkdownWorkerClient.instance;
     }
 
+    /** Avoid initializing the worker client on the ordinary synchronous markdown path. */
+    static invalidatePendingResultIfPresent(host: HTMLElement): void {
+        QaapTranscriptMarkdownWorkerClient.instance?.invalidatePendingResult(host);
+    }
+
     /** Visible for unit tests. */
     static resetForTests(): void {
         QaapTranscriptMarkdownWorkerClient.instance?.dispose();
@@ -144,6 +149,16 @@ export class QaapTranscriptMarkdownWorkerClient {
         }
 
         this.enqueueLatestRequest({ kind: 'parse', host, generation, content, apply, fallbackSync });
+    }
+
+    /** Invalidate an outstanding worker result when newer content is rendered synchronously. */
+    invalidatePendingResult(host: HTMLElement): void {
+        const hasInFlight = this.inFlightRequestIds.has(host);
+        const hasQueued = this.latestRequests.has(host);
+        if (hasInFlight || hasQueued) {
+            this.appliedGenerations.set(host, this.bumpHostGeneration(host));
+            this.latestRequests.delete(host);
+        }
     }
 
     requestStreamingPatch(

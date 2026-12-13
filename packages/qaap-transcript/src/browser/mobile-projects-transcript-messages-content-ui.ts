@@ -7,6 +7,7 @@ import * as DOMPurify from '@theia/core/shared/dompurify';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     applyStreamingMarkdownHtmlPatch,
+    settleStreamingMarkdownBlocks,
     TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS,
     updateStreamingPlainPreview,
     type StreamingMarkdownHtmlPatch,
@@ -373,9 +374,10 @@ export class MobileProjectsTranscriptMessagesContentUi {
         return true;
     }
 
-    renderTranscriptMarkdown(host: HTMLElement, content: string, options?: { readonly defer?: boolean }): void {
+    renderTranscriptMarkdown(host: HTMLElement, content: string, options?: { readonly defer?: boolean; readonly preserveStreamingDom?: boolean }): void {
         const clean = this.cleanTranscriptDisplayText(content).trim();
         if (!clean) {
+            QaapTranscriptMarkdownWorkerClient.invalidatePendingResultIfPresent(host);
             host.replaceChildren();
             host.classList.remove('theia-mod-markdown');
             return;
@@ -395,10 +397,15 @@ export class MobileProjectsTranscriptMessagesContentUi {
             // Settled text of ordinary size parses on the main thread in well under a frame. The
             // worker round trip painted the raw source first (`**`, `#`, backticks) and swapped in
             // the formatted HTML a beat later — visible on every conversation switch.
+            QaapTranscriptMarkdownWorkerClient.invalidatePendingResultIfPresent(host);
             this.renderTranscriptMarkdownSync(host, linked);
             return;
         }
-        host.textContent = clean;
+        // Only a real stream settlement can keep its own already-visible blocks during
+        // the worker round trip. Historical loads and recycled rows retain immediate text.
+        if (!options?.preserveStreamingDom) {
+            host.textContent = clean;
+        }
         QaapTranscriptMarkdownWorkerClient.get().requestParse(
             host,
             linked,
@@ -425,15 +432,17 @@ export class MobileProjectsTranscriptMessagesContentUi {
         );
         host.classList.add('theia-mod-markdown');
         transcriptStreamSourceCache.delete(host);
-        host.innerHTML = html;
+        const decorate = (container: HTMLElement): void => {
+            enhanceTranscriptMarkdownRichContent(container);
+            if (html.includes('#') || html.includes('github.com/')) {
+                decorateTranscriptPullRequestChips(container, this.resolveTranscriptGithubRepo());
+            }
+        };
+        settleStreamingMarkdownBlocks(host, html, decorate);
+        delete host.dataset[STREAM_STABLE_LENGTH_DATA];
+        delete host.dataset[STREAM_TOTAL_LENGTH_DATA];
         host.dataset.transcriptStreamParsedLen = String(cleanLength);
         host.dataset.transcriptStreamParsedAt = String(Date.now());
-        enhanceTranscriptMarkdownRichContent(host);
-        // Settled block only (the streaming patch path never gets here): one cheap string check
-        // gates the DOM walk.
-        if (html.includes('#') || html.includes('github.com/')) {
-            decorateTranscriptPullRequestChips(host, this.resolveTranscriptGithubRepo());
-        }
         this.attachTranscriptMarkdownLinkHandler(host);
     }
 
@@ -694,7 +703,7 @@ export class MobileProjectsTranscriptMessagesContentUi {
             const pendingFullText = this.streamSmoothEntries.get(host)?.target;
             this.cancelStreamSmoothing(host);
             const content = pendingFullText ?? transcriptStreamSourceCache.get(host) ?? host.textContent ?? '';
-            this.renderTranscriptMarkdown(host, content);
+            this.renderTranscriptMarkdown(host, content, { preserveStreamingDom: true });
         }
         // Deferred rows still show a plain excerpt until the IntersectionObserver hydrates them. A
         // settled row must end as rendered markdown, so hydrate its pending hosts now.

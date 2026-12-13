@@ -25,7 +25,7 @@ export interface WorkHubPerfProbeApi {
     showTasksInboxWithTeamForProbe(): void;
     seedMultiAgentProbeConversations(): void;
     tickProbeStreamingConversations(): void;
-    renderLongTranscriptForProbe(options?: { messageCount?: number; charsPerMessage?: number }): void;
+    renderLongTranscriptForProbe(options?: { messageCount?: number; charsPerMessage?: number; plainText?: boolean }): void;
     tickLongTranscriptForProbe(options?: { charsPerTick?: number }): void;
     hasProjectsForProbe(): boolean;
     hasWorkspaceForProbe(): boolean;

@@ -26,6 +26,7 @@ import {
     applySyncChatMarkdownHost,
     scheduleChatMarkdownWorkerRender,
 } from '../common/qaap-chat-markdown-worker-bridge';
+import { QaapTranscriptMarkdownWorkerClient } from './qaap-transcript-markdown-worker-client';
 
 export { QAAP_CHAT_MARKDOWN_PLAIN_STREAM_CLASS };
 
@@ -128,6 +129,7 @@ export const useQaapMarkdownRendering = (
                 lastModeRef.current,
             );
             if (mode === 'plain') {
+                QaapTranscriptMarkdownWorkerClient.invalidatePendingResultIfPresent(host);
                 host.classList.add(QAAP_CHAT_MARKDOWN_PLAIN_STREAM_CLASS);
                 host.classList.remove('theia-mod-markdown');
                 host.replaceChildren();
