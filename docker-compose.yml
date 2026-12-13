@@ -255,6 +255,12 @@ x-theia: &theia-service
       # Before that stop, idle tenant backends are frozen (docker pause) after this long: no CPU, memory kept,
       # and the next request resumes them in well under a second instead of a cold wake. 0 disables it.
       QAAP_TENANT_PAUSE_AFTER_MS: ${QAAP_TENANT_PAUSE_AFTER_MS:-1800000}
+      # Background refresh of stale tenant backends (an older image than the serving one): off by default. When on,
+      # quiet running or frozen backends are recreated on the serving image between sweeps, never mid-turn.
+      QAAP_TENANT_BACKEND_REFRESH: ${QAAP_TENANT_BACKEND_REFRESH:-0}
+      QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY: ${QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY:-1}
+      QAAP_TENANT_BACKEND_REFRESH_QUIET_MS: ${QAAP_TENANT_BACKEND_REFRESH_QUIET_MS:-1800000}
+      QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS: ${QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS:-86400000}
       # Bytes per tenant container (backend + its agents, verification builds, dev servers and /tmp
       # tmpfs). 3 GiB fits 3 agents + 1 verification pass; Node sizes the tenant backend heap to half
       # of it on its own. Changing it recreates idle tenant backends (busy ones once their turns end).

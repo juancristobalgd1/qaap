@@ -361,4 +361,53 @@ describe('Qaap tenant container reaper', () => {
             expect(harness.calls.pause).to.equal(1);
         });
     });
+
+    describe('background refresher hook', () => {
+        const idleBackend = (now: number): { containers: any[]; record: QaapTenantRuntimeRecord } => ({
+            containers: [
+                { tenantLogin: 'alice', kind: 'backend', containerId: 'backend-1', containerName: 'backend', running: true },
+            ],
+            record: {
+                tenantLogin: 'alice',
+                state: 'active',
+                lastActivityAt: new Date(now - 200).toISOString(),
+                reaperEnabled: true,
+                updatedAt: new Date(now - 200).toISOString(),
+            },
+        });
+
+        it('kicks the refresher once per sweep, after reconciling the runtimes', async () => {
+            const now = 10_000;
+            const harness = createHarness([], idleBackend(now).record);
+            const kicks: number[] = [];
+            (harness.reaper as any).refresher = { kick: (at: number): void => { kicks.push(at); }, isRefreshing: (): boolean => false };
+
+            await harness.reaper.sweep(now);
+
+            expect(kicks).to.deep.equal([now]);
+        });
+
+        it('stops an idle backend when the refresher is not recreating it', async () => {
+            const now = 10_000;
+            const { containers, record } = idleBackend(now);
+            const harness = createHarness(containers, record);
+            (harness.reaper as any).refresher = { kick: (): void => undefined, isRefreshing: (): boolean => false };
+
+            await harness.reaper.sweep(now);
+
+            expect(harness.calls.stop).to.equal(1);
+        });
+
+        it('neither stops nor freezes a tenant the refresher is recreating', async () => {
+            const now = 10_000;
+            const { containers, record } = idleBackend(now);
+            const harness = createHarness(containers, record);
+            (harness.reaper as any).refresher = { kick: (): void => undefined, isRefreshing: (login: string): boolean => login === 'alice' };
+
+            await harness.reaper.sweep(now);
+
+            expect(harness.calls.stop).to.equal(0);
+            expect(harness.calls.pause).to.equal(0);
+        });
+    });
 });

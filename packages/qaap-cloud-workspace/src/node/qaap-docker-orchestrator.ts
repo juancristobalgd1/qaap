@@ -240,6 +240,28 @@ export interface QaapTenantBackendEnsureOptions {
     readonly interruptRunningTurns?: boolean;
 }
 
+/**
+ * Result of {@link QaapDockerOrchestrator.refreshStaleTenantBackendInBackground}. `deferred` and `failed` mean the
+ * stale backend was kept or left in an unknown state, so the caller must not freeze it again.
+ */
+export type QaapTenantBackendRefreshOutcome = 'refreshed' | 'current' | 'busy' | 'unanswered' | 'in-flight' | 'deferred' | 'failed';
+
+/** Outcome of one background refresh of a tenant backend, with the phase timings of the attempt. */
+export interface QaapTenantBackendRefreshResult {
+    readonly outcome: QaapTenantBackendRefreshOutcome;
+    /** The backend was frozen (`docker pause`) when the refresh started. */
+    readonly wasPaused: boolean;
+    /** Milliseconds per phase (`inspect`, `busy`, `ensure`, `verify`) of this attempt. */
+    readonly phases: Readonly<Record<string, number>>;
+    readonly error?: string;
+}
+
+/** The image the serving tag resolves to; `id` is `undefined` when Docker cannot inspect it. */
+export interface QaapTenantServingImage {
+    readonly reference: string;
+    readonly id: string | undefined;
+}
+
 /** How long the "running container uses the serving image" answer is reused before Docker is inspected again. */
 const TENANT_IMAGE_STALE_CACHE_MS = 5_000;
 
@@ -576,6 +598,146 @@ export class QaapDockerOrchestrator {
         }
         this.tenantImageStaleCache.set(tenant, { stale, at: Date.now() });
         return stale;
+    }
+
+    /**
+     * Whether the managed backend of a tenant runs an image other than the serving one. `undefined` when there is
+     * no managed backend or Docker cannot answer, so the caller leaves the tenant alone.
+     */
+    async isTenantBackendImageStale(ownerLogin: string): Promise<boolean | undefined> {
+        try {
+            const docker = await this.getDocker(ownerLogin);
+            const inspect = await docker.getContainer(this.backendContainerNameForTenant(ownerLogin)).inspect();
+            if (!this.isManagedTenantBackendFor(inspect, ownerLogin)) {
+                return undefined;
+            }
+            return !(await this.runsCurrentTenantImage(docker, inspect));
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** The serving image reference and its id, for the refresher's logs and per-image backoff. Never throws. */
+    async describeTenantServingImage(): Promise<QaapTenantServingImage> {
+        let reference = 'unknown';
+        try {
+            reference = this.getTenantImage();
+            const docker = await this.getDocker();
+            return { reference, id: (await docker.getImage(reference).inspect()).Id };
+        } catch {
+            return { reference, id: undefined };
+        }
+    }
+
+    /**
+     * Recreate a stale managed backend on the serving image without a user waiting for it (the reaper's
+     * `QaapTenantBackendImageRefresher`). Never interrupts a turn: a busy backend is left as it is and reported as
+     * `busy`, and a recreation that Docker defers because a turn started meanwhile is reported as `deferred`.
+     *
+     * Unlike {@link ensureTenantBackend} it writes no runtime state, caches no target and records no wake. It
+     * registers its ensure in {@link tenantBackendEnsurePromises}, so a user who arrives meanwhile joins it,
+     * and {@link pauseTenantBackend} is refused while it runs. The caller decides whether to freeze the backend
+     * again, and must not do so after `deferred` or `failed`.
+     */
+    async refreshStaleTenantBackendInBackground(ownerLogin: string): Promise<QaapTenantBackendRefreshResult> {
+        const tenant = ownerLogin.trim();
+        const key = tenant.toLowerCase();
+        const phases: Record<string, number> = {};
+        if (!tenant || !this.isBackendPerTenantEnabled()) {
+            return { outcome: 'failed', wasPaused: false, phases, error: 'Backend-per-tenant mode is not enabled or the owner login is empty.' };
+        }
+        if (this.isTenantBackendEnsureInFlight(key)) {
+            return { outcome: 'in-flight', wasPaused: false, phases };
+        }
+        let wasPaused = false;
+        let mark = Date.now();
+        const lap = (phase: string): void => {
+            const now = Date.now();
+            phases[phase] = now - mark;
+            mark = now;
+        };
+        try {
+            const docker = await this.getDocker(tenant);
+            const name = this.backendContainerNameForTenant(tenant);
+            const container = docker.getContainer(name);
+            let inspect: Dockerode.ContainerInspectInfo;
+            try {
+                inspect = await container.inspect();
+            } catch (error) {
+                if (this.isDockerNotFound(error)) {
+                    return { outcome: 'current', wasPaused, phases };
+                }
+                throw error;
+            }
+            if (!this.isManagedTenantBackendFor(inspect, tenant)) {
+                throw new Error(`Refusing to refresh ${name}: it is not the managed backend of ${tenant}.`);
+            }
+            wasPaused = inspect.State.Paused === true;
+            lap('inspect');
+            if (await this.runsCurrentTenantImage(docker, inspect)) {
+                return { outcome: 'current', wasPaused, phases };
+            }
+            if (!wasPaused && !inspect.State.Running) {
+                // A stopped backend is never started by a background refresh: nobody asked for it.
+                return { outcome: 'current', wasPaused, phases };
+            }
+            if (!wasPaused) {
+                // A frozen backend cannot answer and cannot run a turn, so it is not probed.
+                const status = await this.probeTenantBackendBusy(tenant);
+                lap('busy');
+                if (!status) {
+                    return { outcome: 'unanswered', wasPaused, phases };
+                }
+                if (status.busy || status.unattended) {
+                    return { outcome: 'busy', wasPaused, phases };
+                }
+            }
+            // Re-checked synchronously before registering: a user visit may have started an ensure while we probed.
+            if (this.isTenantBackendEnsureInFlight(key)) {
+                return { outcome: 'in-flight', wasPaused, phases };
+            }
+            // The cached target points at the container about to be removed; forget it, as "Update now" does.
+            this.invalidateTenantBackendTarget(tenant);
+            const operation = (): Promise<QaapTenantBackendTarget> => this.createOrValidateTenantBackend(
+                tenant, this.tenantRootForLogin(tenant), { interruptRunningTurns: false },
+            );
+            const promise = this.boundTenantEnsure(this.shareTenantEnsureOperation(`backend:${key}`, operation), `backend refresh for ${tenant}`);
+            this.tenantBackendEnsurePromises.set(key, promise);
+            try {
+                await promise;
+            } finally {
+                if (this.tenantBackendEnsurePromises.get(key) === promise) {
+                    this.tenantBackendEnsurePromises.delete(key);
+                }
+            }
+            lap('ensure');
+            const after = await docker.getContainer(name).inspect();
+            lap('verify');
+            if (!(await this.runsCurrentTenantImage(docker, after))) {
+                // Only a recreation deferred for running turns is expected here; anything else is a failure.
+                if (this.deferredTenantBackendRecreations.has(key)) {
+                    return { outcome: 'deferred', wasPaused, phases };
+                }
+                return { outcome: 'failed', wasPaused, phases, error: `${name} still runs a stale image after the recreation.` };
+            }
+            this.tenantImageStaleCache.delete(key);
+            this.deferredTenantBackendRecreations.delete(key);
+            return { outcome: 'refreshed', wasPaused, phases };
+        } catch (error) {
+            return {
+                outcome: 'failed',
+                wasPaused,
+                phases,
+                error: error instanceof Error ? error.message : String(error),
+            };
+        }
+    }
+
+    /** True while a wake, a recreation or an "Update now" run holds this tenant's backend. */
+    protected isTenantBackendEnsureInFlight(key: string): boolean {
+        return this.tenantBackendEnsurePromises.has(key)
+            || this.tenantUpdateOperations.has(key)
+            || this.tenantEnsureOperations.has(`backend:${key}`);
     }
 
     protected async tenantRunningTaskCount(ownerLogin: string): Promise<number> {

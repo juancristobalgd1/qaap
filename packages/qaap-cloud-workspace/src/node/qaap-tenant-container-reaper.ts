@@ -10,6 +10,7 @@ import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { QaapTenantRuntimeStore, type QaapTenantRuntimeRecord } from './qaap-tenant-runtime-store';
 import { QaapBillingStore } from './qaap-billing-store';
+import { QaapTenantBackendImageRefresher } from './qaap-tenant-backend-refresher';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_PAUSE_AFTER_MS = 30 * 60 * 1000;
@@ -48,6 +49,10 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
     /** Owner plans (`idlePauseMinutes`); absent in harnesses, where the env fallback applies. */
     @inject(QaapBillingStore) @optional()
     protected readonly billing: QaapBillingStore | undefined;
+
+    /** Refreshes stale tenant backends in the background; absent in harnesses, where nothing is refreshed. */
+    @inject(QaapTenantBackendImageRefresher) @optional()
+    protected readonly refresher: QaapTenantBackendImageRefresher | undefined;
 
     protected timer: NodeJS.Timeout | undefined;
     protected firstSweepTimer: NodeJS.Timeout | undefined;
@@ -193,6 +198,8 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
             }
             await this.docker.retryDeferredTenantBackendRecreations();
             await this.docker.reconcileTenantRuntimes();
+            // Not awaited: a refresh can take minutes and must not delay the next sweep. It is a no-op unless its flag is on.
+            this.refresher?.kick(now);
         } catch (error) {
             console.warn(`[qaap-runtime] reaper scan failed: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
@@ -234,6 +241,10 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
         now: number,
     ): Promise<void> {
         if (this.activity.isProtected(candidate.tenantLogin, now)) {
+            return;
+        }
+        // A background refresh is recreating this backend: stopping or freezing it now would race the recreation.
+        if (this.refresher?.isRefreshing(candidate.tenantLogin)) {
             return;
         }
         const latest = this.store.get(candidate.tenantLogin) ?? candidate;
