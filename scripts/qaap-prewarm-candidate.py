@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,18 @@ class PrewarmError(Exception):
     """An invariant could not be proven safely."""
 
 
+SECRET_ASSIGNMENT = re.compile(r'(?i)([\w.-]*(?:secret|token|passw(?:or)?d|key|credential|auth)[\w.-]*)\s*[=:]\s*\S+')
+URL_CREDENTIALS = re.compile(r'(://[^\s/:@]+):[^\s/@]+@')
+
+
+def failure_detail(command: Sequence[str], returncode: int, stderr: str) -> str:
+    """Build a failure message with the failing command and the redacted last 20 stderr lines."""
+    tail = [line for line in stderr.splitlines() if line.strip()][-20:]
+    lines = [SECRET_ASSIGNMENT.sub(r'\1=<redacted>', URL_CREDENTIALS.sub(r'\1:<redacted>@', line)) for line in tail]
+    detail = '\n'.join(lines) if lines else '(no stderr)'
+    return f'Docker command failed (exit {returncode}): {shlex.join(command)}\n{detail}'
+
+
 class Docker:
     def __init__(self, env: dict[str, str] | None = None):
         self.env = env
@@ -59,8 +72,8 @@ class Docker:
         except (OSError, subprocess.SubprocessError) as exc:
             raise PrewarmError('Docker command failed or timed out') from exc
         if check and result.returncode:
-            # Never include Compose output: config/inspect errors can contain secrets.
-            raise PrewarmError('Docker command failed')
+            # Stdout is never included. Stderr is limited to its last lines and redacted, because Compose errors can echo env values.
+            raise PrewarmError(failure_detail(['docker', *args], result.returncode, result.stderr))
         return result.stdout.strip()
 
     def inspect(self, ident: str) -> dict[str, Any]:
