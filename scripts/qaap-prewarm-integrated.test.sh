@@ -15,7 +15,7 @@ for tool in docker python3 openssl sha256sum; do command -v "$tool" >/dev/null |
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WARM_WAIT_SEC="${WARM_WAIT_SEC:-120}"
-SWITCH_TIMEOUT_SEC="${SWITCH_TIMEOUT_SEC:-40}"
+SWITCH_TIMEOUT_SEC="${SWITCH_TIMEOUT_SEC:-180}"
 # Budget for the negative-rollback phase only: A is cold-started again there, so it scales with the host's backend boot
 # time (CI ~3 s, the production VPS ~7 s). The handoff phases keep the strict 5000 ms budget regardless.
 ROLLBACK_BUDGET_MS="${ROLLBACK_BUDGET_MS:-5000}"

@@ -85,18 +85,36 @@ class DockerBoundary:
         raise AssertionError('unexpected Docker command: ' + repr(args))
 
 
-def invoke_cli(fake, mode, candidate_state=None):
+def invoke_cli(fake, mode, candidate_state=None, timeout='1'):
     if candidate_state is not None:
         fake.containers[CANDIDATE_ID]['State'] = candidate_state
     output, errors = io.StringIO(), io.StringIO()
     with mock.patch.object(gate, 'run', side_effect=fake), \
-         mock.patch.object(sys, 'argv', [str(SCRIPT), mode, ACTIVE_ID, CANDIDATE_ID, '--timeout', '1']), \
+         mock.patch.object(sys, 'argv', [str(SCRIPT), mode, ACTIVE_ID, CANDIDATE_ID] +
+                           ([] if timeout is None else ['--timeout', str(timeout)])), \
          contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
         code = gate.main()
     return code, output.getvalue(), errors.getvalue()
 
 
 class PrewarmLockTests(unittest.TestCase):
+    def test_real_cli_accepts_switch_capped_and_contract_boundary_timeouts(self):
+        for timeout in ('1', '120', None):
+            with self.subTest(timeout=timeout):
+                fake = DockerBoundary()
+                fake.active_rows = [row(direct_flock_waiter=False)]
+                code, _, error = invoke_cli(fake, 'compatible', timeout=timeout)
+                self.assertEqual((code, error), (0, ''))
+        fake = DockerBoundary()
+        output, error = io.StringIO(), io.StringIO()
+        with mock.patch.object(gate, 'run', side_effect=fake), \
+             mock.patch.object(sys, 'argv', [str(SCRIPT), 'compatible', ACTIVE_ID, CANDIDATE_ID, '--timeout', '121']), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(error), \
+             self.assertRaises(SystemExit) as raised:
+            gate.main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('between 1 and 120', error.getvalue())
+
     def run_proc_fixture(self, *, child_target=None, parent_target=None, parent_fd='19', args=None, parent_pid='100', backend=None):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
