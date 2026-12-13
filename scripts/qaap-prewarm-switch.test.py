@@ -762,6 +762,7 @@ class HandoffHardeningTest(unittest.TestCase):
         stdout, stderr = process.communicate('go\n', timeout=4)
         process._qaap_reaped = True
         self.assertEqual(process.returncode, 0, stderr or stdout)
+        self.assertIn('QAAP_PROBE_RESULT 0\n', stdout)
         self.assertEqual(seen, ['/qaap/api/health?probe=ready'])
 
     def test_armed_probe_eof_and_wrong_signal_never_issue_http(self):
@@ -1486,6 +1487,74 @@ class DetachedCommitTest(unittest.TestCase):
         self.assertEqual(harness.switch.worker(self.journal, result), 1); self.assertEqual(result.read_text().strip(), '1')
         harness.switch.commit = lambda path: None
         self.assertEqual(harness.switch.worker(self.journal, result), 0); self.assertEqual(result.read_text().strip(), '0')
+
+
+class LocalProbeVerdictTest(unittest.TestCase):
+    """finish_local_probe against python stand-ins for the docker exec client; no docker, no node."""
+    def spawn(self, body):
+        import sys
+        script = "import sys, time\nprint('QAAP_PROBE_ARMED', flush=True)\nsys.stdin.readline()\n" + body
+        process = subprocess.Popen([sys.executable, '-I', '-c', script], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True, close_fds=True, start_new_session=True)
+        self.addCleanup(switch_module.Docker.cancel_local_probe, process)
+        self.assertEqual(process.stdout.readline(), 'QAAP_PROBE_ARMED\n')
+        return process
+
+    @staticmethod
+    def docker():
+        return switch_module.Docker(engine=object())
+
+    @staticmethod
+    def wait_exited(process, seconds=5):
+        deadline = time.monotonic() + seconds
+        while process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return process.poll()
+
+    def test_result_zero_returns_promptly_and_reaps_in_background(self):
+        process = self.spawn("print('QAAP_PROBE_RESULT 0', flush=True)\ntime.sleep(8)\n")
+        started = time.monotonic()
+        self.docker().finish_local_probe(process, 5)
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertIsNotNone(self.wait_exited(process), 'probe process was not reaped')
+        started = time.monotonic()
+        self.docker().cancel_local_probe(process)  # caller's finally: must be a no-op after success
+        self.assertLess(time.monotonic() - started, 0.5)
+
+    def test_result_three_raises_mismatch_and_reaps_synchronously(self):
+        process = self.spawn("print('QAAP_PROBE_RESULT 3', flush=True)\ntime.sleep(8)\n")
+        with self.assertRaisesRegex(switch_module.SwitchError, 'local serving build SHA mismatch'):
+            self.docker().finish_local_probe(process, 5)
+        self.assertIsNotNone(process.poll())
+
+    def test_no_result_line_exit_zero_falls_back_to_success(self):
+        process = self.spawn('')
+        self.docker().finish_local_probe(process, 5)
+        self.assertEqual(process.returncode, 0)
+
+    def test_no_result_line_exit_one_fails(self):
+        process = self.spawn('sys.exit(1)\n')
+        with self.assertRaisesRegex(switch_module.SwitchError, 'prewarmed local readiness probe failed'):
+            self.docker().finish_local_probe(process, 5)
+
+    def test_deadline_without_result_fails_and_kills_the_process(self):
+        process = self.spawn('time.sleep(30)\n')
+        started = time.monotonic()
+        with self.assertRaisesRegex(switch_module.SwitchError, 'prewarmed local readiness probe failed'):
+            self.docker().finish_local_probe(process, 1)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertIsNotNone(process.poll())
+
+    def test_ignores_few_unrelated_lines_before_the_verdict(self):
+        process = self.spawn("print('warming', flush=True)\nprint('QAAP_PROBE_RESULT 0', flush=True)\ntime.sleep(8)\n")
+        self.docker().finish_local_probe(process, 5)
+
+    def test_output_flood_without_verdict_fails(self):
+        process = self.spawn("for _ in range(100): print('noise', flush=True)\n"
+                             "print('QAAP_PROBE_RESULT 0', flush=True)\ntime.sleep(8)\n")
+        with self.assertRaisesRegex(switch_module.SwitchError, 'prewarmed local readiness probe failed'):
+            self.docker().finish_local_probe(process, 5)
+        self.assertIsNotNone(process.poll())
 
 
 if __name__ == '__main__': unittest.main()

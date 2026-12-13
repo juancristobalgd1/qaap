@@ -285,6 +285,8 @@ class Switch:
             # safe outcome (recover reconciles it). B gets the policy once it holds the lock.
             j['phase'] = 'stopping-active'; self.write(path, j)
             start = self.clock()
+            # Wall-clock anchors (diagnostic evidence only) to place backend log markers on the handoff timeline.
+            j['stop_requested_unix_ms'] = int(time.time() * 1000)
             overlap: dict[str, int] = {}
             # A's stop request runs on its own thread while this (journal-owning) thread waits for B's local
             # readiness: B's lock acquisition and boot overlap Docker's teardown of A instead of following it.
@@ -415,6 +417,7 @@ class Switch:
                 self.docker.cancel_local_probe(prepared_probe)
                 prepared_probe = None
         mark('b_lock_and_local_ready')
+        j['b_ready_unix_ms'] = int(time.time() * 1000)
         # B holds the writer lock and answers locally with the new SHA, so A's backend is gone and B is the
         # single writer: it is restartable from this moment on. Its policy update (Engine round trips) runs
         # beside the rest of A's teardown and the route attach; both must succeed before public verify.
@@ -967,11 +970,15 @@ await new Promise((resolve) => {
     input.once('close', () => { if (!released) process.exit(1); });
 });
 """ if armed else ''
+        # Armed probes report the definitive result on stdout so the coordinator need not wait for docker exec teardown.
+        exit_with = ("process.stdout.write('QAAP_PROBE_RESULT ' + code + '\\n', () => process.exit(code))"
+                     if armed else 'process.exit(code)')
         return ("""const http = require('node:http');
 const duration = %d;
 let end = 0;
 const watchdog = setTimeout(() => process.exit(1), duration);
 const expected = %s;
+const exitWith = (code) => %s;
 const url = { host: '127.0.0.1', port: %d, path: '/qaap/api/health?probe=ready', method: 'GET', agent: false, headers: { accept: 'application/json', connection: 'close' } };
 process.exitCode = 1;
 
@@ -1024,14 +1031,14 @@ function probe() {
     while (Date.now() < end) {
         const result = await probe();
         if (result && result.ok === true && result.state === 'serving') {
-            process.exit(result.build === expected ? 0 : 3);
+            exitWith(result.build === expected ? 0 : 3);
         }
         const elapsed = %d - (end - Date.now());
         // Released at the stop request: A's exit plus B's lock and boot take about a second, so poll fast for 3 s.
         await new Promise((resolve) => setTimeout(resolve, Math.min(elapsed < 3000 ? 40 : 150, Math.max(0, end - Date.now()))));
     }
 })().then(() => process.exit(process.exitCode || 1), () => process.exit(1));
-""" % (timeout * 1000, json.dumps(sha), port, gate, timeout * 1000))
+""" % (timeout * 1000, json.dumps(sha), exit_with, port, gate, timeout * 1000))
 
     def start_local_probe(self, cid: str, port: int, sha: str, timeout: int) -> subprocess.Popen[str]:
         import select
@@ -1054,6 +1061,10 @@ function probe() {
     def cancel_local_probe(process: subprocess.Popen[str]) -> None:
         if getattr(process, '_qaap_reaped', False):
             return
+        Docker.reap_local_probe(process)
+
+    @staticmethod
+    def reap_local_probe(process: subprocess.Popen[str]) -> None:
         import os
         import signal
         if process.stdin is not None and process.stdin.closed:
@@ -1072,14 +1083,60 @@ function probe() {
         process._qaap_reaped = True
 
     def finish_local_probe(self, process: subprocess.Popen[str], timeout: int) -> None:
+        import select
+        import threading
+        deadline = time.monotonic() + timeout
+        result: int | None = None
         try:
-            stdout, stderr = process.communicate('go\n', timeout=timeout)
-            process._qaap_reaped = True
-            for stream in (process.stdin, process.stdout, process.stderr):
-                if stream is not None and not stream.closed: stream.close()
-        except (OSError, subprocess.SubprocessError) as exc:
+            if process.stdin is None or process.stdout is None:
+                raise OSError('local readiness probe pipes are missing')
+            process.stdin.write('go\n')
+            process.stdin.flush()
+            # Read the raw fd: a text-mode readline() may already hold the verdict in its buffer, where select() cannot see it.
+            fd = process.stdout.fileno()
+            pending = b''
+            lines = size = 0
+            # The probe prints its verdict as soon as it has one; stop at that line instead of waiting for docker exec to exit.
+            while result is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                    raise subprocess.TimeoutExpired(process.args, timeout)
+                chunk = os.read(fd, 4096)
+                if chunk == b'':
+                    break
+                size += len(chunk)
+                if size > 8192:
+                    raise subprocess.SubprocessError('local readiness probe printed too much output')
+                pending += chunk
+                while result is None and b'\n' in pending:
+                    raw, pending = pending.split(b'\n', 1)
+                    lines += 1
+                    if lines > 64:
+                        raise subprocess.SubprocessError('local readiness probe printed too many lines')
+                    line = raw.decode('utf-8', 'replace') + '\n'
+                    if line in ('QAAP_PROBE_RESULT 0\n', 'QAAP_PROBE_RESULT 3\n'):
+                        result = int(line.split()[1])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             self.cancel_local_probe(process)
             raise SwitchError('prewarmed local readiness probe failed') from exc
+        if result == 3:
+            self.cancel_local_probe(process)
+            raise SwitchError('local serving build SHA mismatch')
+        if result == 0:
+            # Definitive: the probe has answered, so the docker exec client is only noise now. Reap it off the critical path;
+            # the flag makes the caller's later cancel a no-op while the thread kills and collects the process.
+            process._qaap_reaped = True
+            threading.Thread(target=Docker.reap_local_probe, args=(process,), daemon=True).start()
+            return
+        # EOF without a verdict line: fall back to the exit status, exactly as before the verdict line existed.
+        try:
+            process.communicate(timeout=max(0.001, deadline - time.monotonic()))
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.cancel_local_probe(process)
+            raise SwitchError('prewarmed local readiness probe failed') from exc
+        process._qaap_reaped = True
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None and not stream.closed: stream.close()
         if process.returncode == 3:
             raise SwitchError('local serving build SHA mismatch')
         if process.returncode != 0:

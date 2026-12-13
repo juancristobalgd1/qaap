@@ -99,9 +99,15 @@ def main() -> int:
                             maximum_success_gap_ms = max(maximum_success_gap_ms, gap_ms)
                             phase['max_success_gap_ms'] = max(float(phase['max_success_gap_ms']), gap_ms)
                         previous_success = now
-            except urllib.error.HTTPError:
+            except urllib.error.HTTPError as exc:
                 failures += 1
                 http_errors += 1
+                # Keep a bounded trace of the status (never the body) and whether the backend's own not-serving
+                # answer (Retry-After) or the proxy refused it, so a failed rehearsal says which side failed.
+                events = phase.setdefault('http_error_events', [])
+                if isinstance(events, list) and len(events) < 20:
+                    events.append({'status': exc.code, 'at_unix_ms': int(time.time() * 1000),
+                                   'retry_after': exc.headers.get('Retry-After') is not None if exc.headers else False})
                 phase['http_errors'] = int(phase['http_errors']) + 1
                 phase['failures'] = int(phase['failures']) + 1
             except (TimeoutError, urllib.error.URLError) as exc:

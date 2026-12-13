@@ -108,7 +108,12 @@ run_prepare() {
 run_commit() {
     local journal="$1"
     # Detached, like the updater: the worker survives its caller and only the exit status comes back.
-    SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit-detached --journal "$journal" >&2
+    # The wall-clock bounds let observer_http_error timestamps be placed inside or outside a handoff.
+    echo "METRIC commit_window journal=$(basename "$journal") start_unix_ms=$(python3 -c 'import time; print(int(time.time() * 1000))')"
+    local status=0
+    SSL_CERT_FILE="$CA_FILE" python3 "$ROOT/scripts/qaap-prewarm-switch.py" commit-detached --journal "$journal" >&2 || status=$?
+    echo "METRIC commit_window journal=$(basename "$journal") end_unix_ms=$(python3 -c 'import time; print(int(time.time() * 1000))') status=$status"
+    return "$status"
 }
 # Prints the per-step outage breakdown that qaap-prewarm-switch.py recorded in a committed journal.
 print_switch_metric() {
@@ -151,15 +156,48 @@ else:
     print(f"METRIC backend_lock_to_serving phase={sys.argv[1]} ms=n/a")
 ' "$phase" || printf 'METRIC backend_lock_to_serving phase=%s ms=n/a\n' "$phase"
 }
+# Diagnostic timeline of one handoff, in ms after the stop request: B's lock and serving log markers and the
+# moment the coordinator saw B ready. Never affects the result.
+print_handoff_timeline() {
+    local journal="$1" container_id="$2" phase="$3"
+    docker logs --timestamps "$container_id" 2>/dev/null | python3 -c '
+import datetime, json, re, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        j = json.load(stream)
+    stop = int(j["stop_requested_unix_ms"])
+except Exception:
+    print(f"METRIC handoff_timeline phase={sys.argv[2]} n/a"); raise SystemExit(0)
+marks = {}
+for line in sys.stdin:
+    match = re.match(r"^(\S+) (.*)$", line.rstrip("\n"))
+    if not match:
+        continue
+    try:
+        stamp = datetime.datetime.fromisoformat(match.group(1).replace("Z", "+00:00")).timestamp() * 1000
+    except ValueError:
+        continue
+    for key, needle in (("b_lock", "[qaap-writer-lock] acquired after"), ("b_serving", "[qaap-lifecycle] serving at")):
+        if needle in match.group(2):
+            marks.setdefault(key, stamp)
+ready = j.get("b_ready_unix_ms")
+parts = ["%s=%d" % (key, value - stop) for key, value in sorted(marks.items())]
+if ready is not None:
+    parts.append("coordinator_b_ready=%d" % (int(ready) - stop))
+print("METRIC handoff_timeline phase=%s %s" % (sys.argv[2], " ".join(parts)))
+' "$journal" "$phase" || printf 'METRIC handoff_timeline phase=%s n/a\n' "$phase"
+}
 report_failure_metrics() {
     local journal="$WORK/blue-green.journal" return_journal="$WORK/green-blue.journal" bad_journal="$WORK/bad-sha.journal"
     if [[ -s "$journal" ]]; then print_switch_metric "$journal" blue-to-green
     else echo 'METRIC switch_steps_ms handoff=blue-to-green stop_to_ready_ms=n/a steps=n/a'; fi
     if [[ -n "${GREEN_ID:-}" ]]; then print_backend_lock_to_serving_metric "$GREEN_ID" blue-to-green
+        print_handoff_timeline "$journal" "$GREEN_ID" blue-to-green
     else echo 'METRIC backend_lock_to_serving phase=blue-to-green ms=n/a'; fi
     if [[ -s "$return_journal" ]]; then print_switch_metric "$return_journal" green-to-blue
     else echo 'METRIC switch_steps_ms handoff=green-to-blue stop_to_ready_ms=n/a steps=n/a'; fi
     if [[ -n "${BLUE_RETURN_ID:-}" ]]; then print_backend_lock_to_serving_metric "$BLUE_RETURN_ID" green-to-blue
+        print_handoff_timeline "$return_journal" "$BLUE_RETURN_ID" green-to-blue
     else echo 'METRIC backend_lock_to_serving phase=green-to-blue ms=n/a'; fi
     if [[ -s "$bad_journal.log" ]]; then
         grep -h '^METRIC rollback_steps_ms' "$bad_journal.log" || true
@@ -358,6 +396,7 @@ run_prepare "$BLUE_ID" "$GREEN_ID" "$BLUE_SHA" "$GREEN_SHA" "$JOURNAL" || fail '
 run_commit "$JOURNAL" || fail 'commit blue-to-green failed'
 print_switch_metric "$JOURNAL" blue-to-green
 print_backend_lock_to_serving_metric "$GREEN_ID" blue-to-green
+print_handoff_timeline "$JOURNAL" "$GREEN_ID" blue-to-green
 verify_route "$GREEN_SHA"
 assert_clean_colors theia-green theia
 assert_production_limits "$GREEN_ID"
@@ -395,6 +434,7 @@ run_prepare "$GREEN_ID" "$BLUE_RETURN_ID" "$GREEN_SHA" "$BLUE_SHA" "$RETURN_JOUR
 run_commit "$RETURN_JOURNAL" || fail 'commit green-to-blue failed'
 print_switch_metric "$RETURN_JOURNAL" green-to-blue
 print_backend_lock_to_serving_metric "$BLUE_RETURN_ID" green-to-blue
+print_handoff_timeline "$RETURN_JOURNAL" "$BLUE_RETURN_ID" green-to-blue
 verify_route "$BLUE_SHA"
 assert_clean_colors theia theia-green
 assert_production_limits "$BLUE_RETURN_ID"
@@ -423,6 +463,9 @@ for name, phase in sorted(result['phases'].items()):
            phase.get('http_errors', 0), phase.get('transport_errors', 0), phase.get('slow_over_2s', 0),
            phase.get('max_latency_ms', 0), phase.get('max_success_gap_ms', 0),
            ','.join(phase.get('versions', []))))
+    for event in phase.get('http_error_events', []):
+        print('observer_http_error phase=%s status=%s at_unix_ms=%s retry_after=%s' %
+              (name, event.get('status'), event.get('at_unix_ms'), event.get('retry_after')))
 raise SystemExit(0 if result['samples'] > 0 and result['failures'] == 0
                  and result['timeouts'] == 0 and result['http_errors'] == 0
                  and result['transport_errors'] == 0
