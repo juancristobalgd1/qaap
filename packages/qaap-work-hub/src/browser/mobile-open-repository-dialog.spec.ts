@@ -216,6 +216,21 @@ describe('MobileOpenRepositoryDialog clone flow', () => {
         expect(harness.dialog.isVisible()).to.equal(false);
     });
 
+    it('names the repo limit and the active repositories when the failed job carries them', async () => {
+        const harness = createHarness({
+            start: async () => ({
+                id: 'job-1', kind: 'clone', label: 'octocat/one-too-many', startedAt: 0, updatedAt: 0,
+                state: 'failed', phase: 'cloning', error: 'Your Starter plan allows 3 active repositories.',
+                errorCode: 'plan_limit', limit: 3, activeRepositories: ['qaap', 'DOMINIQ', 'vyyq'],
+            }),
+        });
+        await harness.dialog.show();
+        await submitClone(harness.dialog, 'octocat/one-too-many');
+
+        const error = harness.dialog.node.querySelector<HTMLElement>('.theia-mobile-open-repo-progress-error')!;
+        expect(error.textContent).to.equal('Your plan allows 3 active repositories and you are using 3: qaap, DOMINIQ, vyyq. Remove one from Projects or upgrade your plan to open another.');
+    });
+
     it('turns a plan_limit failure of the synchronous open endpoint into the same Upgrade plan CTA', async () => {
         let billingOpened = 0;
         const harness = createHarness({

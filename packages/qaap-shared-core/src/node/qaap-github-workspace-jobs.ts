@@ -22,9 +22,15 @@ export interface QaapGithubWorkspaceJobContext {
     relabel(label: string): void;
 }
 
-/** A failure the job body wants surfaced verbatim, with an optional machine code. */
+/** Optional facts a failed job can carry for its machine code (e.g. the plan's repo cap and the active clones). */
+export interface QaapGithubWorkspaceJobErrorDetails {
+    readonly limit?: number;
+    readonly activeRepositories?: string[];
+}
+
+/** A failure the job body wants surfaced verbatim, with an optional machine code and details. */
 export class QaapGithubWorkspaceJobError extends Error {
-    constructor(message: string, readonly code?: string) {
+    constructor(message: string, readonly code?: string, readonly details?: QaapGithubWorkspaceJobErrorDetails) {
         super(message);
         this.name = 'QaapGithubWorkspaceJobError';
     }
@@ -56,6 +62,8 @@ interface QaapGithubWorkspaceJobRecord {
     detail?: string;
     error?: string;
     errorCode?: string;
+    limit?: number;
+    activeRepositories?: string[];
     result?: QaapGithubOpenRepositoryResponse;
     startedAt: number;
     updatedAt: number;
@@ -164,6 +172,8 @@ export class QaapGithubWorkspaceJobRegistry {
                 record.state = 'failed';
                 record.error = options.describeError ? options.describeError(err) : err instanceof Error ? err.message : String(err);
                 record.errorCode = err instanceof QaapGithubWorkspaceJobError ? err.code : undefined;
+                record.limit = err instanceof QaapGithubWorkspaceJobError ? err.details?.limit : undefined;
+                record.activeRepositories = err instanceof QaapGithubWorkspaceJobError ? err.details?.activeRepositories : undefined;
             }
         }).finally(() => {
             record.updatedAt = this.now();
@@ -242,6 +252,8 @@ export class QaapGithubWorkspaceJobRegistry {
             ...(record.detail !== undefined ? { detail: record.detail } : {}),
             ...(record.error !== undefined ? { error: record.error } : {}),
             ...(record.errorCode !== undefined ? { errorCode: record.errorCode } : {}),
+            ...(record.limit !== undefined ? { limit: record.limit } : {}),
+            ...(record.activeRepositories !== undefined ? { activeRepositories: record.activeRepositories } : {}),
             ...(record.result !== undefined ? { result: record.result } : {}),
             startedAt: record.startedAt,
             updatedAt: record.updatedAt,

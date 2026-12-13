@@ -23,10 +23,15 @@ export interface QaapBillingQuotaSnapshot {
 export class QaapPlanRepoLimitError extends Error {
     readonly code = 'plan_repo_limit' as const;
 
+    /**
+     * @param activeRepositories the repositories counted against the limit (display names). Optional: older
+     * producers omit it and clients then show the plain limit sentence.
+     */
     constructor(
         readonly planId: string,
         readonly limit: number,
         message?: string,
+        readonly activeRepositories?: string[],
     ) {
         const planName = planId.charAt(0).toUpperCase() + planId.slice(1);
         super(message ?? (
