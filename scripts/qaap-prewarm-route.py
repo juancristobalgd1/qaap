@@ -48,10 +48,14 @@ class RouteError(Exception):
 class Docker:
     INSPECT_BATCH_SIZE = 64
     LOCAL_SOCKET = '/var/run/docker.sock'
+    MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
     def __init__(self, timeout: int = 15) -> None:
         self.timeout = timeout
         self.socket_path, self.api_version = self._local_socket_api()
+        # Resolve the transport before callers fan out read-only inspections.
+        # A failed or ambiguous version probe pins this instance to the CLI.
+        self._initialize_socket_api()
 
     @staticmethod
     def _local_socket_api() -> tuple[str | None, str | None]:
@@ -62,6 +66,10 @@ class Docker:
         the CLI. This avoids changing contexts or guessing which daemon CLI uses.
         """
         env = os.environ
+        if not sys.platform.startswith('linux'):
+            return None, None
+        if 'DOCKER_API_VERSION' in env:
+            return None, None
         if env.get('DOCKER_CONFIG') or any(env.get(name) for name in (
                 'DOCKER_TLS', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH')):
             return None, None
@@ -73,6 +81,8 @@ class Docker:
         if config_path.exists():
             try:
                 config = json.loads(config_path.read_text(encoding='utf-8'))
+                if not isinstance(config, dict):
+                    return None, None
                 configured_context = config.get('currentContext', 'default')
             except (OSError, ValueError, AttributeError):
                 return None, None
@@ -97,7 +107,9 @@ class Docker:
             api_path = path if path == '/version' else f'/v{self.api_version}{path}'
             connection.request('GET', api_path)
             response = connection.getresponse()
-            body = response.read()
+            body = response.read(self.MAX_RESPONSE_BYTES + 1)
+            if len(body) > self.MAX_RESPONSE_BYTES:
+                raise RouteError('Docker Engine response is too large')
             if response.status != 200:
                 raise RouteError('Docker Engine read failed')
             return json.loads(body)
@@ -114,7 +126,7 @@ class Docker:
         try:
             version = self._socket_get('/version')
             api = version.get('ApiVersion') if isinstance(version, dict) else None
-            if not isinstance(api, str) or not re.fullmatch(r'\d+\.\d+', api):
+            if not isinstance(api, str) or not re.fullmatch(r'(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)', api):
                 raise ValueError('invalid Engine API version')
             self.api_version = api
         except (RouteError, ValueError, AttributeError):
@@ -132,17 +144,16 @@ class Docker:
         return result.stdout.strip()
 
     def container(self, ident: str) -> dict[str, Any]:
-        self._initialize_socket_api()
+        if not re.fullmatch(r'[0-9a-f]{64}', ident):
+            raise RouteError('Container ID must be the exact full ID requested')
         if self.socket_path:
-            if not re.fullmatch(r'[0-9a-f]{64}', ident):
-                raise RouteError('Container ID must be the exact full ID requested')
             result = self._socket_get(f'/containers/{ident}/json')
-            if not isinstance(result, dict):
+            if not isinstance(result, dict) or result.get('Id') != ident:
                 raise RouteError('Could not inspect requested container')
             return result
         try:
             result = json.loads(self.run('inspect', ident))
-            if len(result) != 1:
+            if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict) or result[0].get('Id') != ident:
                 raise ValueError('ambiguous container inspect')
             return result[0]
         except (ValueError, IndexError, KeyError, TypeError) as exc:
@@ -152,7 +163,6 @@ class Docker:
         """Freshly inspect containers in bounded CLI batches, keyed by immutable ID."""
         if len(identities) != len(set(identities)):
             raise RouteError('Container inspect request is ambiguous')
-        self._initialize_socket_api()
         if self.socket_path:
             if any(not re.fullmatch(r'[0-9a-f]{64}', ident) for ident in identities):
                 raise RouteError('Container ID must be the exact full ID requested')
@@ -182,15 +192,16 @@ class Docker:
         return result
 
     def network(self, name: str) -> dict[str, Any]:
-        self._initialize_socket_api()
+        if not isinstance(name, str) or not name or '\x00' in name:
+            raise RouteError('Could not inspect requested network')
         if self.socket_path:
             result = self._socket_get(f'/networks/{urllib.parse.quote(name, safe="")}')
-            if not isinstance(result, dict):
+            if not isinstance(result, dict) or (result.get('Name') != name and result.get('Id') != name):
                 raise RouteError('Could not inspect requested network')
             return result
         try:
             result = json.loads(self.run('network', 'inspect', name))
-            if len(result) != 1:
+            if not isinstance(result, list) or len(result) != 1 or not isinstance(result[0], dict) or (result[0].get('Name') != name and result[0].get('Id') != name):
                 raise ValueError('ambiguous network inspect')
             return result[0]
         except (ValueError, IndexError, KeyError, TypeError) as exc:

@@ -16,6 +16,7 @@ SOURCE = pathlib.Path(__file__).with_name('qaap-prewarm-route.py')
 SPEC = importlib.util.spec_from_file_location('prewarm_route', SOURCE)
 route = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(route)
+local_socket_api = route.Docker._local_socket_api
 
 PROJECT = 'qaap-prod'
 NETWORK = 'qaap-prod_default'
@@ -102,6 +103,13 @@ def args(command, old=IDS['old'], new=IDS['new']):
 
 
 class RouteTest(unittest.TestCase):
+    def setUp(self):
+        # All ordinary Docker() instances are CLI-only; tests can never touch
+        # the machine's Docker socket even when one is installed and running.
+        patcher = mock.patch.object(route.Docker, '_local_socket_api', return_value=(None, None))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_local_socket_selection_is_conservative(self):
         cases = [
             ({'DOCKER_HOST': 'tcp://remote:2376'}, False),
@@ -114,16 +122,16 @@ class RouteTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             docker_dir = pathlib.Path(home) / '.docker'
             docker_dir.mkdir()
-            with mock.patch.object(route.Path, 'home', return_value=pathlib.Path(home)):
+            with mock.patch.object(route.Path, 'home', return_value=pathlib.Path(home)), mock.patch.object(route.sys, 'platform', 'linux'):
                 for env, expected in cases:
                     with self.subTest(env=env), mock.patch.dict(route.os.environ, env, clear=True):
                         if expected:
-                            self.assertEqual(route.Docker._local_socket_api(), ('/var/run/docker.sock', None))
+                            self.assertEqual(local_socket_api(), ('/var/run/docker.sock', None))
                         else:
-                            self.assertEqual(route.Docker._local_socket_api(), (None, None))
+                            self.assertEqual(local_socket_api(), (None, None))
                 (docker_dir / 'config.json').write_text('{"currentContext":"remote"}', encoding='utf-8')
                 with mock.patch.dict(route.os.environ, {}, clear=True):
-                    self.assertEqual(route.Docker._local_socket_api(), (None, None))
+                    self.assertEqual(local_socket_api(), (None, None))
 
     def test_socket_reads_use_temporary_unix_engine_and_validate_identity(self):
         calls = []
@@ -156,8 +164,8 @@ class RouteTest(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                client = route.Docker()
-                client.socket_path = path
+                with mock.patch.object(route.Docker, '_local_socket_api', return_value=(path, None)):
+                    client = route.Docker()
                 self.assertEqual(client.containers([ident])[ident]['Id'], ident)
                 self.assertEqual(calls, ['/version', f'/v1.46/containers/{ident}/json'])
                 with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested containers$'):
@@ -175,6 +183,70 @@ class RouteTest(unittest.TestCase):
             with self.assertRaisesRegex(route.RouteError, '^Docker Engine read failed or timed out$'):
                 client.container('a' * 64)
             cli.assert_not_called()
+
+    def test_socket_transport_is_selected_once_before_concurrent_reads(self):
+        calls = []
+        first, second = 'a' * 64, 'b' * 64
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                calls.append(self.path)
+                payload = {'ApiVersion': '1.46'} if self.path == '/version' else {'Id': self.path.split('/')[3]}
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        class UnixHTTPServer(HTTPServer):
+            address_family = socket.AF_UNIX
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / 'docker.sock')
+            server = UnixHTTPServer(path, Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with mock.patch.object(route.Docker, '_local_socket_api', return_value=(path, None)):
+                    client = route.Docker()
+                results = route.fetch_all(lambda: client.container(first), lambda: client.container(second))
+                self.assertEqual([item['Id'] for item in results], [first, second])
+                self.assertEqual(calls.count('/version'), 1)
+                self.assertTrue(all(call.startswith('/v1.46/containers/') for call in calls[1:]))
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
+    def test_cli_inspections_require_exact_container_and_network_identity(self):
+        client = route.Docker()
+        with mock.patch.object(client, 'run', return_value=json.dumps([{'Id': 'b' * 64}])):
+            with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested container$'):
+                client.container('a' * 64)
+        with mock.patch.object(client, 'run', return_value=json.dumps([{'Id': 'a' * 64}])):
+            with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested network$'):
+                client.network('qaap_default')
+
+    def test_socket_network_name_is_encoded_and_response_identity_is_exact(self):
+        client = route.Docker()
+        client.socket_path = '/tmp/fake-docker.sock'
+        client.api_version = '1.46'
+        with mock.patch.object(client, '_socket_get', return_value={'Name': 'qaap/prod', 'Id': 'a' * 64}) as get:
+            self.assertEqual(client.network('qaap/prod')['Name'], 'qaap/prod')
+            get.assert_called_once_with('/networks/qaap%2Fprod')
+        with mock.patch.object(client, '_socket_get', return_value={'Name': 'other', 'Id': 'a' * 64}):
+            with self.assertRaisesRegex(route.RouteError, '^Could not inspect requested network$'):
+                client.network('qaap/prod')
+
+    def test_api_version_override_and_non_linux_always_select_cli(self):
+        for env in ({'DOCKER_API_VERSION': '1.46'}, {'DOCKER_API_VERSION': 'https://evil'}):
+            with mock.patch.dict(route.os.environ, env, clear=True):
+                self.assertEqual(local_socket_api(), (None, None))
+        with mock.patch.object(route.sys, 'platform', 'darwin'), mock.patch.dict(route.os.environ, {}, clear=True):
+            self.assertEqual(local_socket_api(), (None, None))
 
     def test_docker_cli_inspect_batches_are_bounded_and_identity_checked(self):
         client = route.Docker()
