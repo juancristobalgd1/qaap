@@ -1214,6 +1214,36 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         return this.positiveInt('QAAP_TASK_SANDBOX_PORT_WATCH_MS', 1_000);
     }
 
+    protected attachmentDirectoryResolver: ((ownerLogin: string | undefined) => string | undefined) | undefined;
+
+    /**
+     * Set by the attachment store (it depends on this service, not the reverse): prepares and returns the owner's
+     * attachment directory, which direct-mode sandboxes bind read-only.
+     */
+    setAgentAttachmentDirectoryResolver(resolver: (ownerLogin: string | undefined) => string | undefined): void {
+        this.attachmentDirectoryResolver = resolver;
+    }
+
+    /**
+     * The owner's attachment directory to bind: its real path as the source, and as the target the path the prompt
+     * names. `undefined` without an owner, a resolver or the directory.
+     */
+    protected agentAttachmentDirectory(ownerLogin: string | undefined): { readonly source: string; readonly target: string } | undefined {
+        if (!ownerLogin?.trim()) {
+            return undefined;
+        }
+        const directory = this.attachmentDirectoryResolver?.(ownerLogin);
+        if (!directory) {
+            return undefined;
+        }
+        try {
+            const stat = fs.lstatSync(directory);
+            return stat.isDirectory() && !stat.isSymbolicLink() ? { source: this.realpath(directory), target: directory } : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
     /** `docker run` argv for a sandbox: hardened like the tenant workers, holding only this worktree. */
     async buildRunArgs(name: string, root: string, plan: QaapTaskSandboxImagePlan, options: QaapTaskSandboxAcquireOptions): Promise<string[]> {
         const uid = options.uid ?? process.getuid?.() ?? 1000;
@@ -1239,6 +1269,11 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         const sharedRoot = this.directSharedRoot();
         if (sharedRoot) {
             binds.push(`${sharedRoot}:${sharedRoot}:rw`);
+        }
+        // The owner's composer attachments, read-only at the same path: the agent's prompt names them by absolute path.
+        const attachmentDirectory = this.agentAttachmentDirectory(options.ownerLogin);
+        if (attachmentDirectory) {
+            binds.push(`${attachmentDirectory.source}:${attachmentDirectory.target}:ro`);
         }
         const devcontainer = plan.kind === 'base' ? undefined : plan.devcontainer;
         const args = [

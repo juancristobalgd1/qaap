@@ -517,7 +517,7 @@ export class MobileProjectsTranscriptSubmitUi {
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_start');
             const followUp = this.resolveFollowUpApproval(summary, options);
             const updated = options.untilDone
-                ? await this.startGoalLoopFromComposer(summary.id, base, content, outbound, options.pluginIds)
+                ? await this.startGoalLoopFromComposer(summary.id, base, content, outbound, options.pluginIds, composerAttachmentBodyRefs(options.variables))
                 : await postConversationMessage(summary.id, outbound, {
                 agent,
                 agentModel,
@@ -585,6 +585,7 @@ export class MobileProjectsTranscriptSubmitUi {
         draft: string,
         outbound: string,
         pluginIds?: readonly string[],
+        attachments?: ReadonlyArray<{ readonly id: string }>,
     ): Promise<QaapAgentConversationDTO> {
         if (base.status === 'streaming') {
             throw new Error(nls.localize(
@@ -592,7 +593,13 @@ export class MobileProjectsTranscriptSubmitUi {
                 'Wait for the current turn to finish before starting a Goal.',
             ));
         }
-        await startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound, pluginIds });
+        // The first loop turn carries the composer's attachments (ids; the backend resolves them for this owner).
+        await startGoalLoop(conversationId, {
+            goal: draft.trim() || outbound,
+            initialPrompt: outbound,
+            pluginIds,
+            ...(attachments?.length ? { attachments } : {}),
+        });
         return getConversation(conversationId);
     }
 

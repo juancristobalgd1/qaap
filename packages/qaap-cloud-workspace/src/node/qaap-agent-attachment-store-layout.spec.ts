@@ -66,4 +66,12 @@ describe('QaapAgentAttachmentStore layout', () => {
             }
         }
     });
+
+    it('prepares the owner directory on demand for sandboxes created before the first attachment', () => {
+        const directory = store.ensureAgentReadDirectory('Alice');
+        expect(directory).to.equal(path.join(dir, 'agent-attachments', 'alice'));
+        expect(fs.lstatSync(directory!).isDirectory()).to.equal(true);
+        expect(store.ensureAgentReadDirectory(undefined)).to.equal(undefined);
+        expect(store.ensureAgentReadDirectory('../etc')).to.equal(undefined);
+    });
 });

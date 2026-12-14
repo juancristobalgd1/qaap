@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -20,6 +20,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { sanitizeComposerAttachmentFileName } from '@theia/qaap-shared-core/lib/common/qaap-composer-attachment-store';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapTaskSandboxService } from './qaap-task-sandbox';
 
 /** Metadata of one stored attachment. The bytes live in `<rootDirectory>/<ownerKey>/<id>.<ext>`, never in a project. */
 export interface QaapAgentAttachmentRecord extends QaapAgentAttachmentRef {
@@ -38,6 +39,8 @@ export interface QaapAgentAttachmentRecord extends QaapAgentAttachmentRef {
 
 export interface QaapAgentAttachmentSaveInput {
     readonly ownerKey: string;
+    /** The owner's login as authenticated (case kept): the agent grant resolves the identity its agents run as from it. */
+    readonly ownerLogin?: string;
     readonly name: string;
     readonly declaredType?: string;
     readonly bytes: Buffer;
@@ -84,6 +87,15 @@ export class QaapAgentAttachmentStore {
 
     @inject(QaapTenantSpawnService) @optional()
     protected readonly tenantSpawn?: QaapTenantSpawnService;
+
+    /** Direct-mode task sandboxes bind the owner's attachment directory read-only; the store prepares it for them. */
+    @inject(QaapTaskSandboxService) @optional()
+    protected readonly taskSandbox?: QaapTaskSandboxService;
+
+    @postConstruct()
+    protected registerTaskSandboxAttachmentDirectory(): void {
+        this.taskSandbox?.setAgentAttachmentDirectoryResolver(ownerLogin => this.ensureAgentReadDirectory(ownerLogin));
+    }
 
     protected sqliteStore: QaapSqliteStore | undefined;
     protected sweepTimer: NodeJS.Timeout | undefined;
@@ -145,7 +157,7 @@ export class QaapAgentAttachmentStore {
         const ownerDirectory = path.join(root, owner);
         let directoryReadable: boolean;
         try {
-            directoryReadable = this.prepareDirectories(root, ownerDirectory);
+            directoryReadable = this.prepareDirectories(root, ownerDirectory, input.ownerLogin);
         } catch (error) {
             console.warn(`[qaap-agent-attachments] storage unavailable: ${error instanceof Error ? error.message : String(error)}`);
             return refusal(500, 'Attachment storage is unavailable.');
@@ -155,7 +167,7 @@ export class QaapAgentAttachmentStore {
         const filePath = path.join(ownerDirectory, `${id}.${ext}`);
         try {
             // The agent grant goes through the same descriptor, before it is closed; the record is persisted after it.
-            const agentReadable = this.writeNewFile(filePath, bytes) && directoryReadable;
+            const agentReadable = this.writeNewFile(filePath, bytes, input.ownerLogin) && directoryReadable;
             const record: QaapAgentAttachmentRecord = {
                 id,
                 name,
@@ -352,6 +364,25 @@ export class QaapAgentAttachmentStore {
      * Absolute path of the owner's attachment directory when it exists as a real directory (not a link); `undefined`
      * otherwise. Harnesses add it as a read-only extra directory.
      */
+    /**
+     * Creates (when missing) and grants the owner's attachment directory, then returns it: a sandbox created before the
+     * owner's first attachment still sees later ones. `undefined` when the login names no owner or preparation fails.
+     */
+    ensureAgentReadDirectory(ownerLogin: string | undefined): string | undefined {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        if (!owner) {
+            return undefined;
+        }
+        const root = this.rootDirectory();
+        const ownerDirectory = path.join(root, owner);
+        try {
+            return this.prepareDirectories(root, ownerDirectory, ownerLogin) ? ownerDirectory : undefined;
+        } catch (error) {
+            console.warn(`[qaap-agent-attachments] owner directory unavailable: ${error instanceof Error ? error.message : String(error)}`);
+            return undefined;
+        }
+    }
+
     agentReadDirectory(ownerKey: string): string | undefined {
         const owner = QaapAgentAttachmentStore.ownerKey(ownerKey);
         if (!owner) {
@@ -431,7 +462,7 @@ export class QaapAgentAttachmentStore {
      * agent group in group mode), and resetting them to 0700 on every save would revoke the agent's access to earlier
      * attachments until the next grant.
      */
-    protected prepareDirectories(root: string, ownerDirectory: string): boolean {
+    protected prepareDirectories(root: string, ownerDirectory: string, ownerLogin?: string): boolean {
         fs.mkdirSync(root, { recursive: true, mode: 0o700 });
         fs.mkdirSync(ownerDirectory, { recursive: true, mode: 0o700 });
         for (const dir of [root, ownerDirectory]) {
@@ -441,15 +472,15 @@ export class QaapAgentAttachmentStore {
                 fs.chmodSync(dir, mode & ~0o007);
             }
         }
-        return this.grantOwnerDirectory(root, ownerDirectory);
+        return this.grantOwnerDirectory(root, ownerDirectory, ownerLogin);
     }
 
     /** The agent's read grant on the owner directory, made once per process; `false` leaves it to the next save. */
-    protected grantOwnerDirectory(root: string, ownerDirectory: string): boolean {
+    protected grantOwnerDirectory(root: string, ownerDirectory: string, ownerLogin?: string): boolean {
         if (this.grantedOwnerDirectories.has(ownerDirectory)) {
             return true;
         }
-        const granted = this.tenantSpawn?.grantAgentAttachmentDirectoryAccess(this.configRoot(), root, ownerDirectory) ?? true;
+        const granted = this.tenantSpawn?.grantAgentAttachmentDirectoryAccess(this.configRoot(), root, ownerDirectory, ownerLogin) ?? true;
         if (granted) {
             this.grantedOwnerDirectories.add(ownerDirectory);
         }
@@ -468,7 +499,7 @@ export class QaapAgentAttachmentStore {
     }
 
     /** Writes a new file, syncs it and grants the agent read access through the same descriptor. `true` when the agent can read it. */
-    protected writeNewFile(filePath: string, bytes: Buffer): boolean {
+    protected writeNewFile(filePath: string, bytes: Buffer, ownerLogin?: string): boolean {
         const fd = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW, 0o600);
         try {
             let offset = 0;
@@ -476,7 +507,7 @@ export class QaapAgentAttachmentStore {
                 offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
             }
             fs.fsyncSync(fd);
-            return this.tenantSpawn?.grantAgentAttachmentFileAccess(fd, filePath) ?? true;
+            return this.tenantSpawn?.grantAgentAttachmentFileAccess(fd, filePath, ownerLogin) ?? true;
         } finally {
             fs.closeSync(fd);
         }

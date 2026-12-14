@@ -80,6 +80,7 @@ export class QaapAgentAttachmentEndpoint implements BackendApplicationContributi
         }
         const result = this.store.save({
             ownerKey: owner,
+            ownerLogin: this.auth.resolveUserLogin(this.auth.authenticate(req)),
             name: this.decodedName(this.header(req, QAAP_AGENT_ATTACHMENT_NAME_HEADER)),
             declaredType: this.header(req, QAAP_AGENT_ATTACHMENT_TYPE_HEADER),
             bytes,

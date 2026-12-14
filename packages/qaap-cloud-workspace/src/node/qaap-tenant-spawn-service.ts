@@ -824,13 +824,47 @@ export class QaapTenantSpawnService {
      * uid is the backend's own, or Windows), `impossible` when the agent differs but this backend is not root and cannot
      * chown or setfacl, otherwise `grant` with the agent uid.
      */
-    protected attachmentGrant(): { readonly kind: 'none' } | { readonly kind: 'impossible' } | { readonly kind: 'grant'; readonly uid: number } {
-        const uid = Number.parseInt(process.env.QAAP_AGENT_UID?.trim() ?? '', 10);
-        const backendUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
-        if (process.platform === 'win32' || !Number.isInteger(uid) || uid <= 0 || uid === backendUid) {
+    protected attachmentGrant(ownerLogin?: string): { readonly kind: 'none' } | { readonly kind: 'impossible' } | { readonly kind: 'grant'; readonly uid: number; readonly gid?: number } {
+        if (this.attachmentPlatform() === 'win32') {
             return { kind: 'none' };
         }
-        return this.isBackendRoot() ? { kind: 'grant', uid } : { kind: 'impossible' };
+        const identity = this.attachmentAgentIdentity(ownerLogin);
+        const uid = identity.uid;
+        if (uid === undefined || !Number.isInteger(uid) || uid <= 0 || uid === this.backendUid()) {
+            return { kind: 'none' };
+        }
+        return this.isBackendRoot() ? { kind: 'grant', uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : { kind: 'impossible' };
+    }
+
+    /**
+     * The identity the owner's agents actually run as: the same resolution as a spawn in the owner's repositories
+     * ({@link resolveSpawnIdentity}: the tenant agent uid, the per-user registry uid in uid-per-user mode, or
+     * QAAP_AGENT_UID). Without a login, or when that resolution refuses, the configured QAAP_AGENT_UID.
+     */
+    protected attachmentAgentIdentity(ownerLogin: string | undefined): { readonly uid?: number; readonly gid?: number } {
+        const configured = (): { uid?: number; gid?: number } => {
+            const uid = Number.parseInt(process.env.QAAP_AGENT_UID?.trim() ?? '', 10);
+            const gid = Number.parseInt(process.env.QAAP_AGENT_GID?.trim() ?? '', 10);
+            return Number.isInteger(uid) ? { uid, ...(Number.isInteger(gid) ? { gid } : {}) } : {};
+        };
+        const login = ownerLogin?.trim();
+        if (!login) {
+            return configured();
+        }
+        try {
+            return this.resolveSpawnIdentity(resolveUserReposRoot(resolveQaapReposRoot(), login));
+        } catch {
+            return configured();
+        }
+    }
+
+    /** The backend's own uid (`undefined` where the platform has none). */
+    protected backendUid(): number | undefined {
+        return typeof process.getuid === 'function' ? process.getuid() : undefined;
+    }
+
+    protected attachmentPlatform(): NodeJS.Platform {
+        return process.platform;
     }
 
     /** A real directory (not a link) owned by the backend. */
@@ -848,8 +882,8 @@ export class QaapTenantSpawnService {
      * root, read on the owner's directory. Called once per owner directory (the store caches it). `true` when granted or
      * when no grant is needed; `false` on any failure, which is logged and never thrown.
      */
-    grantAgentAttachmentDirectoryAccess(configRoot: string, attachmentsRoot: string, ownerDirectory: string): boolean {
-        const grant = this.attachmentGrant();
+    grantAgentAttachmentDirectoryAccess(configRoot: string, attachmentsRoot: string, ownerDirectory: string, ownerLogin?: string): boolean {
+        const grant = this.attachmentGrant(ownerLogin);
         if (grant.kind === 'none') {
             return true;
         }
@@ -886,8 +920,8 @@ export class QaapTenantSpawnService {
      * Group mode works on `fd` alone (`fchown` and `fchmod`); ACL mode grants by path with `setfacl -P` after that check.
      * `true` when granted or when no grant is needed; `false` on any failure, which is logged and never thrown.
      */
-    grantAgentAttachmentFileAccess(fd: number, filePath: string): boolean {
-        const grant = this.attachmentGrant();
+    grantAgentAttachmentFileAccess(fd: number, filePath: string, ownerLogin?: string): boolean {
+        const grant = this.attachmentGrant(ownerLogin);
         if (grant.kind === 'none') {
             return true;
         }
@@ -909,7 +943,7 @@ export class QaapTenantSpawnService {
                 return false;
             }
             if (this.usesAgentGroupAccess()) {
-                fs.fchownSync(fd, -1, Number(this.agentAccessGroup(grant.uid)));
+                fs.fchownSync(fd, -1, grant.gid ?? Number(this.agentAccessGroup(grant.uid)));
                 fs.fchmodSync(fd, 0o640);
                 return true;
             }
