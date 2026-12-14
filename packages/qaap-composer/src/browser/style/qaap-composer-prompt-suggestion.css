@@ -1,0 +1,39 @@
+/* Prompt suggestion: the harness's predicted next prompt as ghost text in the empty composer, plus a Tab hint chip. */
+
+.theia-mobile-projects-sticky-composer-input.theia-mod-prompt-suggestion::placeholder {
+    color: var(--theia-input-placeholderForeground, var(--theia-descriptionForeground));
+    font-style: italic;
+}
+
+.qaap-composer-prompt-suggestion-hint {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-self: center;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border: 1px solid var(--theia-widget-border, var(--theia-input-border));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    font-size: 11px;
+    line-height: 16px;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+}
+
+.qaap-composer-prompt-suggestion-hint[hidden] {
+    display: none;
+}
+
+.qaap-composer-prompt-suggestion-hint:hover,
+.qaap-composer-prompt-suggestion-hint:focus-visible {
+    color: var(--theia-foreground);
+    border-color: var(--theia-focusBorder);
+}
+
+.qaap-composer-prompt-suggestion-hint-key {
+    font-size: 12px;
+}

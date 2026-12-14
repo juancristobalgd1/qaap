@@ -39,6 +39,11 @@ import {
 import {
     createStickyComposerSendIcon,
 } from './mobile-projects-sticky-composer-send-icon';
+import {
+    attachQaapComposerPromptSuggestion,
+    type QaapComposerPromptSuggestionController,
+    type QaapComposerPromptSuggestionSource,
+} from './qaap-composer-prompt-suggestion';
 
 /** Window listeners of composer agent pills, released once their pill leaves the DOM. */
 const modelLabelListeners = new QaapElementBoundDisposables();
@@ -148,6 +153,10 @@ export class MobileProjectsStickyComposerColumnUi {
         onBrowseMcpMarketplace?: () => void | Promise<void>;
         getSkillNames?: () => readonly string[];
         transcriptOverlay?: boolean;
+        /** The harness's predicted next prompt for this conversation, shown as ghost text in the empty input. */
+        getPromptSuggestion?: () => QaapComposerPromptSuggestionSource | undefined;
+        /** Calls `listener` when that suggestion may have changed (released with the input). */
+        subscribePromptSuggestion?: (listener: () => void) => Disposable;
     }): HTMLElement {
         const column = document.createElement('div');
         column.className = 'theia-mobile-projects-sticky-composer-column';
@@ -332,6 +341,7 @@ export class MobileProjectsStickyComposerColumnUi {
         };
 
         let lastSendIcon: 'send' | 'stop' | undefined;
+        let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();
         // Text or attachments: while a turn runs the button sends (queues); only an empty composer stops.
         const hasComposerContent = (): boolean => input.value.trim().length > 0 || options.getContext().length > 0;
@@ -382,6 +392,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 improveBtn.title = improveLabel;
                 improveBtn.setAttribute('aria-label', improveLabel);
             }
+            promptSuggestion?.sync();
         };
         input.addEventListener('input', () => {
             options.setDraft(input.value);
@@ -427,6 +438,25 @@ export class MobileProjectsStickyComposerColumnUi {
                         .map(entry => entry.label)) ?? [],
             })
             : undefined;
+
+        if (options.getPromptSuggestion) {
+            const getPromptSuggestion = options.getPromptSuggestion;
+            promptSuggestion = attachQaapComposerPromptSuggestion({
+                input,
+                hintHost: inputEditor,
+                getSource: getPromptSuggestion,
+                isAvailable: () => options.canSubmit && !(options.isAgentWorking?.() ?? false),
+                insert: text => {
+                    // Exactly what typing does: the input listeners update the draft, highlight, height and Send.
+                    input.value = text;
+                    input.dispatchEvent(new (input.ownerDocument.defaultView ?? window).Event('input', { bubbles: true }));
+                },
+            });
+            const subscription = options.subscribePromptSuggestion?.(() => promptSuggestion?.sync());
+            if (subscription) {
+                modelLabelListeners.add(input, subscription);
+            }
+        }
 
         // Fades go on the editor wrapper so they also mask the highlight mirror; the textarea scrolls.
         const composerEdgeFades = attachStickyComposerInputEdgeFades(input);
@@ -477,6 +507,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 return;
             }
             submitInFlight = true;
+            promptSuggestion?.noteSubmit();
             lastSubmitAt = now;
             stopClickGuard.noteSend(now);
             lastSubmitDraft = draft;
@@ -500,6 +531,9 @@ export class MobileProjectsStickyComposerColumnUi {
             dispatchSubmit(draft => options.onSubmit(draft));
         };
         input.addEventListener('keydown', ev => {
+            if (promptSuggestion?.handleKeydown(ev)) {
+                return;
+            }
             if (handleStickyComposerPromptHistoryKeydown(input, ev, {
                 setDraft: value => { options.setDraft(value); },
                 afterInputChange: options.afterInputChange,
