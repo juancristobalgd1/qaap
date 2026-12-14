@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named, optional } from '@theia/core/shared/inversify';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { json } from 'body-parser';
@@ -142,9 +143,13 @@ const WORKSPACE_PREPARE_TIMEOUT_MS = 150_000;
  * budget, so a large repository gets a longer overall deadline; the user can cancel at any time.
  */
 const WORKSPACE_JOB_TIMEOUT_MS = 15 * 60_000;
-/** Answer to an import (open or clone) from a caller without a session; `github_sign_in_required` is what clients read. */
-const QAAP_IMPORT_SIGN_IN_REQUIRED_MESSAGE = 'Sign in with GitHub to import repositories.';
+/** Code of the answer to an import (open or clone) from a caller without a session; it is what clients read. */
 const QAAP_IMPORT_SIGN_IN_REQUIRED_CODE = 'github_sign_in_required';
+
+/** Message of that answer, localized when it is sent. */
+function importSignInRequiredMessage(): string {
+    return nls.localize('theia/qaap/githubImport/signInRequired', 'Sign in with GitHub to import repositories.');
+}
 /** Staging directories older than this belong to a crashed or abandoned clone and are removed. */
 const STALE_CLONE_STAGING_MS = 30 * 60_000;
 
@@ -2006,7 +2011,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (auth.kind === 'unauthorized') {
             // Importing clones onto this server's disk: never for a caller without a session (it would be an
             // unauthenticated, unlimited way to spend disk, network and GitHub API quota).
-            res.status(401).json({ error: QAAP_IMPORT_SIGN_IN_REQUIRED_MESSAGE, code: QAAP_IMPORT_SIGN_IN_REQUIRED_CODE });
+            res.status(401).json({ error: importSignInRequiredMessage(), code: QAAP_IMPORT_SIGN_IN_REQUIRED_CODE });
             return;
         }
         try {
@@ -2085,7 +2090,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         if (auth.kind === 'unauthorized') {
             // Same rule for opening and for cloning by URL: an import needs a session (see handleCloneGithubRepository).
-            res.status(401).json({ error: QAAP_IMPORT_SIGN_IN_REQUIRED_MESSAGE, code: QAAP_IMPORT_SIGN_IN_REQUIRED_CODE });
+            res.status(401).json({ error: importSignInRequiredMessage(), code: QAAP_IMPORT_SIGN_IN_REQUIRED_CODE });
             return;
         }
         if (kind === 'open' && auth.kind === 'skip') {
@@ -2736,8 +2741,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         const queues = this.repositorySlotQueues ??= new Map<string, Promise<void>>();
         const reservation = (queues.get(key) ?? Promise.resolve()).then(async () => {
             const pending = pendingByOwner.get(key) ?? new Map<string, number>();
-            const otherClones = [...pending.keys()].filter(path => path !== target).length;
-            await this.assertBillingAllowsNewRepo(userLogin, otherClones);
+            // Read when the check runs (after the listing), so a clone that has just moved into place is counted once.
+            await this.assertBillingAllowsNewRepo(userLogin, () => [...pending.keys()]
+                .filter(other => other !== target)
+                .map(other => this.repositoryNameOfWorkspace(userLogin, other)));
             pending.set(target, (pending.get(target) ?? 0) + 1);
             pendingByOwner.set(key, pending);
         });
@@ -2768,15 +2775,23 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         };
     }
 
+    /** `owner/repo` of a repository workspace path of `userLogin`, the form {@link listActiveRepos} returns. */
+    protected repositoryNameOfWorkspace(userLogin: string, workspacePath: string): string {
+        return path.relative(resolveUserReposRoot(this.reposRoot, userLogin), workspacePath).split(path.sep).join('/');
+    }
+
     /**
-     * `pendingClones`: repositories of this user still being cloned, not yet on disk, which count against the plan as
-     * if they were (see {@link reserveNewRepositorySlot}).
+     * `pendingRepositories`: `owner/repo` of this user's clones still in flight (see {@link reserveNewRepositorySlot}),
+     * read after the listing. Each one counts against the plan unless the listing already has it (a clone that has
+     * just moved into place but still holds its slot while it is seeded), so no repository is counted twice.
      */
-    protected async assertBillingAllowsNewRepo(userLogin: string, pendingClones = 0): Promise<void> {
+    protected async assertBillingAllowsNewRepo(userLogin: string, pendingRepositories: () => readonly string[] = () => []): Promise<void> {
         if (!this.billingQuota) {
             return;
         }
         const activeRepositories = await this.listActiveRepos(userLogin);
+        const active = new Set(activeRepositories.map(name => name.toLowerCase()));
+        const pendingClones = new Set(pendingRepositories().map(name => name.toLowerCase()).filter(name => !active.has(name))).size;
         try {
             await this.billingQuota.assertCanAddActiveRepo(userLogin, activeRepositories.length + pendingClones);
         } catch (err) {

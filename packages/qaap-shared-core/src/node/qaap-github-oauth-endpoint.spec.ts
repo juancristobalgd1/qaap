@@ -12,6 +12,7 @@ import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
 import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import type { QaapProjectSessionSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapPlanRepoLimitError, QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
+import { resolveUserReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 
 describe('QaapGithubOauthEndpoint.enrichSessionWithWorkspaceUri', () => {
 
@@ -651,11 +652,15 @@ describe('QaapGithubOauthEndpoint imports need a session', () => {
 
 describe('QaapGithubOauthEndpoint repository slot reservation', () => {
 
-    /** Endpoint whose plan allows `limit` repositories, with `onDisk` already cloned; the listing answers after a tick. */
-    function endpointWithPlan(limit: number, onDisk: string[] = []): { endpoint: QaapGithubOauthEndpoint; checks: number[] } {
+    const reposRoot = path.join(os.tmpdir(), 'qaap-slot-reservation-repos');
+    const workspace = (login: string, name: string): string => path.join(resolveUserReposRoot(reposRoot, login), 'o', name);
+
+    /** Endpoint whose plan allows `limit` repositories; `onDisk` lists the clones on disk (`owner/repo`) when asked. */
+    function endpointWithPlan(limit: number, onDisk: string[] = []): { endpoint: QaapGithubOauthEndpoint; checks: number[]; onDisk: string[] } {
         const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
         const checks: number[] = [];
         Object.assign(endpoint, {
+            reposRoot,
             listActiveRepos: async () => { await new Promise(resolve => setImmediate(resolve)); return [...onDisk]; },
             billingQuota: {
                 assertCanAddActiveRepo: async (_login: string, current: number) => {
@@ -666,7 +671,7 @@ describe('QaapGithubOauthEndpoint repository slot reservation', () => {
                 },
             },
         });
-        return { endpoint, checks };
+        return { endpoint, checks, onDisk };
     }
 
     type Reserve = (login: string, target: string) => Promise<() => void>;
@@ -676,36 +681,45 @@ describe('QaapGithubOauthEndpoint repository slot reservation', () => {
     it('lets only as many concurrent imports through as the plan has room for', async () => {
         const { endpoint, checks } = endpointWithPlan(3, ['acme/one']);
         const reserve = reserveOf(endpoint);
-        const outcomes = await Promise.allSettled(['a', 'b', 'c', 'd'].map(name => reserve('alice', `/repos/alice/o/${name}`)));
+        const outcomes = await Promise.allSettled(['a', 'b', 'c', 'd'].map(name => reserve('alice', workspace('alice', name))));
         expect(outcomes.map(outcome => outcome.status)).to.deep.equal(['fulfilled', 'fulfilled', 'rejected', 'rejected']);
         expect(checks).to.deep.equal([1, 2, 3, 3], 'each check counts the clones still in flight');
         expect((outcomes[2] as PromiseRejectedResult).reason).to.be.instanceOf(QaapPlanRepoLimitError);
     });
 
+    it('counts a clone once when it is already on disk but still holds its slot (seeding)', async () => {
+        const { endpoint, checks, onDisk } = endpointWithPlan(3, ['acme/one']);
+        const reserve = reserveOf(endpoint);
+        await reserve('alice', workspace('alice', 'seeding'));
+        onDisk.push('o/seeding');
+        (await reserve('alice', workspace('alice', 'third')))();
+        expect(checks).to.deep.equal([1, 2], 'o/seeding is active and pending at once, but counted once');
+    });
+
     it('frees the slot when the clone ends, and keeps users apart', async () => {
         const { endpoint } = endpointWithPlan(1);
         const reserve = reserveOf(endpoint);
-        const release = await reserve('alice', '/repos/alice/o/a');
-        await reserve('bob', '/repos/bob/o/b');
+        const release = await reserve('alice', workspace('alice', 'a'));
+        await reserve('bob', workspace('bob', 'b'));
         let refused = false;
-        await reserve('Alice', '/repos/alice/o/c').catch(() => { refused = true; });
+        await reserve('Alice', workspace('alice', 'c')).catch(() => { refused = true; });
         expect(refused, 'the login is compared case-insensitively').to.equal(true);
         release();
         release();
-        (await reserve('alice', '/repos/alice/o/c'))();
+        (await reserve('alice', workspace('alice', 'c')))();
     });
 
     it('lets a second import of the same repository share its slot', async () => {
         const { endpoint } = endpointWithPlan(1);
         const reserve = reserveOf(endpoint);
-        const first = await reserve('alice', '/repos/alice/o/a');
-        const second = await reserve('alice', '/repos/alice/o/a');
+        const first = await reserve('alice', workspace('alice', 'a'));
+        const second = await reserve('alice', workspace('alice', 'a'));
         first();
         let refused = false;
-        await reserve('alice', '/repos/alice/o/b').catch(() => { refused = true; });
+        await reserve('alice', workspace('alice', 'b')).catch(() => { refused = true; });
         expect(refused, 'the slot stays held while one import of it runs').to.equal(true);
         second();
-        (await reserve('alice', '/repos/alice/o/b'))();
+        (await reserve('alice', workspace('alice', 'b')))();
     });
 });
 

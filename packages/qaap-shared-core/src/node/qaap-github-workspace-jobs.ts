@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { injectable } from '@theia/core/shared/inversify';
 import { randomBytes } from 'crypto';
 import type {
@@ -121,13 +122,13 @@ export class QaapGithubWorkspaceJobRegistry {
         const owned = [...this.jobs.values()].filter(job => job.ownerKey === options.ownerKey);
         if (owned.filter(job => job.state === 'running').length >= MAX_RUNNING_JOBS_PER_OWNER) {
             throw new QaapGithubWorkspaceJobError(
-                'Too many repository imports are running. Wait for one to finish and try again.',
+                nls.localize('theia/qaap/githubImport/tooManyImports', 'Too many repository imports are running. Wait for one to finish and try again.'),
                 'too_many_imports',
             );
         }
         if ([...this.jobs.values()].filter(job => job.state === 'running').length >= this.maxRunningJobs) {
             throw new QaapGithubWorkspaceJobError(
-                'The server is busy importing other repositories. Try again in a minute.',
+                nls.localize('theia/qaap/githubImport/serverBusy', 'The server is busy importing other repositories. Try again in a minute.'),
                 'server_busy',
             );
         }
