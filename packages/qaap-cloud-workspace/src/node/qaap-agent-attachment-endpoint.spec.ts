@@ -231,6 +231,7 @@ describe('QaapAgentConversationEndpoint attachment route', () => {
     function routeFor(options: { readonly owns: boolean; readonly references: 'messages' | 'pending' | 'none' }): ConversationRoute {
         const conversation = {
             id: 'conv-1',
+            ownerLogin: OWNER,
             cwd: '/workspace/alice/repo',
             messages: options.references === 'messages' ? [{ id: 'm1', attachments: [{ id: attachmentId }] }] : [{ id: 'm1' }],
             pendingUserMessages: options.references === 'pending' ? [{ id: 'p1', attachments: [{ id: attachmentId }] }] : undefined,

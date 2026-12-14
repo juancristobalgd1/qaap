@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -100,11 +101,19 @@ describe('QaapAgentAttachmentStore', () => {
             expect(store.get(odd.id)!.mimeType).to.equal('application/octet-stream');
         });
 
-        it('refuses SVG and any declared image that is not a sniffed image with 415', () => {
-            const svg = store.save({ ownerKey: OWNER, name: 'x.svg', declaredType: 'image/svg+xml', bytes: Buffer.from('<svg onload="x()"/>') });
-            expect(svg).to.deep.include({ ok: false, status: 415 });
-            const spoofed = store.save({ ownerKey: OWNER, name: 'x.png', declaredType: 'image/png', bytes: Buffer.from('not really a png') });
-            expect(spoofed).to.deep.include({ ok: false, status: 415 });
+        it('stores a declared image that is not PNG, JPEG, GIF or WebP (SVG, HEIC, spoofed PNG) as a plain file', () => {
+            const svg = saveFile(store, 'x.svg', Buffer.from('<svg onload="x()"/>'), undefined, 'image/svg+xml');
+            expect(store.get(svg.id)).to.include({ kind: 'file', mimeType: 'image/svg+xml', ext: 'svg' });
+            const heic = saveFile(store, 'photo.heic', Buffer.from('ftypheic'), undefined, 'image/heic');
+            expect(store.get(heic.id)).to.include({ kind: 'file', mimeType: 'image/heic', ext: 'heic' });
+            const spoofed = saveFile(store, 'x.png', Buffer.from('not really a png'), undefined, 'image/png');
+            expect(store.get(spoofed.id)).to.include({ kind: 'file', ext: 'png' });
+            expect(store.get(spoofed.id)!.mimeType).to.equal('image/png');
+        });
+
+        it('sanitises the declared type of an unsniffable image before storing it', () => {
+            const ref = saveFile(store, 'x.avif', Buffer.from('avif-bytes'), undefined, 'Image/AVIF; charset=x');
+            expect(store.get(ref.id)!.mimeType).to.equal('application/octet-stream');
         });
 
         it('answers 413 for an image over the image cap and for a file over the file cap', () => {
@@ -194,6 +203,36 @@ describe('QaapAgentAttachmentStore', () => {
             fs.unlinkSync(store.absolutePath(store.get(ref.id)!));
             expect(store.readVerified(store.get(ref.id)!)).to.equal(undefined);
         });
+
+        it('refuses everything when the owner directory has been swapped for a symlink', function (): void {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const ref = saveFile(store, 'a.txt', Buffer.from('original'));
+            const ownerDirectory = path.join(dir, 'agent-attachments', OWNER);
+            const moved = path.join(dir, 'moved-owner');
+            fs.renameSync(ownerDirectory, moved);
+            fs.symlinkSync(moved, ownerDirectory);
+            expect(store.readVerified(store.get(ref.id)!)).to.equal(undefined);
+        });
+
+        it('refuses a file replaced by a FIFO without blocking the read', function (): void {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const mkfifo = spawnSync('mkfifo', [path.join(dir, 'probe-fifo')]);
+            if (mkfifo.status !== 0) {
+                this.skip();
+            }
+            fs.unlinkSync(path.join(dir, 'probe-fifo'));
+            const ref = saveFile(store, 'a.txt', Buffer.from('original'));
+            const file = store.absolutePath(store.get(ref.id)!);
+            fs.unlinkSync(file);
+            spawnSync('mkfifo', [file]);
+            const started = Date.now();
+            expect(store.readVerified(store.get(ref.id)!)).to.equal(undefined);
+            expect(Date.now() - started).to.be.lessThan(2000);
+        });
     });
 
     describe('quota', () => {
@@ -271,14 +310,43 @@ describe('QaapAgentAttachmentStore', () => {
             const ref = saveFile(store, 'pic.png', PNG);
             const file = store.absolutePath(store.get(ref.id)!);
 
-            const [line] = store.promptLines([ref]);
+            const [line] = store.promptLines([ref], OWNER);
             expect(line).to.contain('Attached image');
             expect(line).to.contain(file);
-            expect(store.imagePaths([ref])).to.deep.equal([file]);
+            expect(store.imagePaths([ref], OWNER)).to.deep.equal([file]);
 
             fs.unlinkSync(file);
-            expect(store.promptLines([ref])[0]).to.contain('is no longer available');
-            expect(store.imagePaths([ref])).to.deep.equal([]);
+            expect(store.promptLines([ref], OWNER)[0]).to.contain('is no longer available');
+            expect(store.imagePaths([ref], OWNER)).to.deep.equal([]);
+        });
+
+        it('gives a foreign owner no path and no image, exactly like a missing attachment', () => {
+            const ref = saveFile(store, 'pic.png', PNG);
+            const file = store.absolutePath(store.get(ref.id)!);
+
+            const [line] = store.promptLines([ref], 'bob');
+            expect(line).to.contain('is no longer available');
+            expect(line).to.not.contain(file);
+            expect(store.imagePaths([ref], 'bob')).to.deep.equal([]);
+            expect(store.imagePaths([ref], 'not a login!')).to.deep.equal([]);
+        });
+
+        it('excludes an image the agent could not be granted read access to', () => {
+            (store as unknown as { tenantSpawn: unknown }).tenantSpawn = {
+                grantAgentAttachmentDirectoryAccess: (): boolean => true,
+                grantAgentAttachmentFileAccess: (): boolean => false,
+            };
+            const ref = saveFile(store, 'pic.png', PNG);
+            expect(store.get(ref.id)!.agentReadable).to.equal(false);
+            expect(store.imagePaths([ref], OWNER)).to.deep.equal([]);
+            expect(store.promptLines([ref], OWNER)[0]).to.contain('Attached image');
+        });
+
+        it('names the owner directory only when it is a real directory', () => {
+            expect(store.agentReadDirectory(OWNER)).to.equal(undefined);
+            saveFile(store, 'a.txt', Buffer.from('a'));
+            expect(store.agentReadDirectory(OWNER)).to.equal(path.join(dir, 'agent-attachments', OWNER));
+            expect(store.agentReadDirectory('not a login!')).to.equal(undefined);
         });
     });
 });

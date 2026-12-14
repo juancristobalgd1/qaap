@@ -814,32 +814,113 @@ export class QaapTenantSpawnService {
                 : access === 'read-directory' ? `u:${uid}:r-x`
                     : access === 'read-file' ? `u:${uid}:r--`
                         : `u:${uid}:--x`;
-        return this.runTenantAccessCommand('setfacl', ['-m', spec, ...paths]);
+        // The read kinds walk physically (`-P`): a link the agent planted in an attachment path is never followed to a backend file.
+        const physical = access === 'traverse' || access === 'read-directory' || access === 'read-file' ? ['-P'] : [];
+        return this.runTenantAccessCommand('setfacl', [...physical, '-m', spec, ...paths]);
     }
 
     /**
-     * Gives the agent uid READ-ONLY access to one composer attachment: `traverse` on the config root and the attachments
-     * root, read on the owner's directory, read on each file. A no-op unless this is a tenant backend running as root with
-     * a configured agent uid (local browser dev and the desktop app keep their plain 0700/0600 files). Never throws.
+     * Whether an attachment grant is needed and possible: `none` when the agent needs no access (no agent uid, the agent
+     * uid is the backend's own, or Windows), `impossible` when the agent differs but this backend is not root and cannot
+     * chown or setfacl, otherwise `grant` with the agent uid.
      */
-    grantAgentAttachmentReadAccess(configRoot: string, attachmentsRoot: string, ownerDirectory: string, files: readonly string[]): void {
+    protected attachmentGrant(): { readonly kind: 'none' } | { readonly kind: 'impossible' } | { readonly kind: 'grant'; readonly uid: number } {
         const uid = Number.parseInt(process.env.QAAP_AGENT_UID?.trim() ?? '', 10);
-        if (!this.isTenantBackendMode() || !this.isBackendRoot() || !Number.isInteger(uid) || uid <= 0) {
-            return;
+        const backendUid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+        if (process.platform === 'win32' || !Number.isInteger(uid) || uid <= 0 || uid === backendUid) {
+            return { kind: 'none' };
+        }
+        return this.isBackendRoot() ? { kind: 'grant', uid } : { kind: 'impossible' };
+    }
+
+    /** A real directory (not a link) owned by the backend. */
+    protected isPlainBackendDirectory(dir: string): boolean {
+        try {
+            const stat = fs.lstatSync(dir);
+            return stat.isDirectory() && !stat.isSymbolicLink() && (typeof process.getuid !== 'function' || stat.uid === process.getuid());
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Gives the agent uid READ-ONLY access to the attachment directories: `traverse` on the config root and the attachments
+     * root, read on the owner's directory. Called once per owner directory (the store caches it). `true` when granted or
+     * when no grant is needed; `false` on any failure, which is logged and never thrown.
+     */
+    grantAgentAttachmentDirectoryAccess(configRoot: string, attachmentsRoot: string, ownerDirectory: string): boolean {
+        const grant = this.attachmentGrant();
+        if (grant.kind === 'none') {
+            return true;
+        }
+        if (grant.kind === 'impossible') {
+            console.warn('[qaap-security] attachment access not granted: the agent uid differs from the backend and the backend is not root');
+            return false;
         }
         try {
+            if (!this.isPlainBackendDirectory(attachmentsRoot) || !this.isPlainBackendDirectory(ownerDirectory)) {
+                console.warn('[qaap-security] attachment directory is not a plain backend directory; agent read access withheld');
+                return false;
+            }
             const results = [
-                this.grantAgentAccess(uid, 'traverse', [configRoot]),
-                this.grantAgentAccess(uid, 'traverse', [attachmentsRoot]),
-                this.grantAgentAccess(uid, 'read-directory', [ownerDirectory]),
-                this.grantAgentAccess(uid, 'read-file', [...files]),
+                this.grantAgentAccess(grant.uid, 'traverse', [configRoot]),
+                this.grantAgentAccess(grant.uid, 'traverse', [attachmentsRoot]),
+                this.grantAgentAccess(grant.uid, 'read-directory', [ownerDirectory]),
             ];
             const failed = results.find(result => !result.ok);
             if (failed) {
-                console.warn(`[qaap-security] could not grant agent uid ${uid} read access to an attachment: ${failed.reason ?? 'unknown error'}`);
+                console.warn(`[qaap-security] could not grant agent uid ${grant.uid} read access to attachments: ${failed.reason ?? 'unknown error'}`);
+                return false;
             }
+            return true;
         } catch (error) {
-            console.warn(`[qaap-security] attachment read grant failed: ${error instanceof Error ? error.message : String(error)}`);
+            console.warn(`[qaap-security] attachment directory grant failed: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
+        }
+    }
+
+    /**
+     * Gives the agent uid READ-ONLY access to one stored attachment, through the descriptor the store just wrote and
+     * synced (`fd`, still open). Before granting, the owner directory and the attachments root must be the backend's own
+     * real directories and the descriptor must be the very file at `filePath` (same device and inode, a regular file).
+     * Group mode works on `fd` alone (`fchown` and `fchmod`); ACL mode grants by path with `setfacl -P` after that check.
+     * `true` when granted or when no grant is needed; `false` on any failure, which is logged and never thrown.
+     */
+    grantAgentAttachmentFileAccess(fd: number, filePath: string): boolean {
+        const grant = this.attachmentGrant();
+        if (grant.kind === 'none') {
+            return true;
+        }
+        if (grant.kind === 'impossible') {
+            console.warn('[qaap-security] attachment file not granted: the agent uid differs from the backend and the backend is not root');
+            return false;
+        }
+        try {
+            const ownerDirectory = path.dirname(filePath);
+            const attachmentsRoot = path.dirname(ownerDirectory);
+            if (!this.isPlainBackendDirectory(attachmentsRoot) || !this.isPlainBackendDirectory(ownerDirectory)) {
+                console.warn('[qaap-security] attachment directory is not a plain backend directory; file not granted');
+                return false;
+            }
+            const opened = fs.fstatSync(fd);
+            const linked = fs.lstatSync(filePath);
+            if (!opened.isFile() || !linked.isFile() || linked.isSymbolicLink() || opened.dev !== linked.dev || opened.ino !== linked.ino) {
+                console.warn('[qaap-security] attachment file was replaced before its grant; file not granted');
+                return false;
+            }
+            if (this.usesAgentGroupAccess()) {
+                fs.fchownSync(fd, -1, Number(this.agentAccessGroup(grant.uid)));
+                fs.fchmodSync(fd, 0o640);
+                return true;
+            }
+            const result = this.grantAgentAccess(grant.uid, 'read-file', [filePath]);
+            if (!result.ok) {
+                console.warn(`[qaap-security] could not grant agent uid ${grant.uid} read access to an attachment: ${result.reason ?? 'unknown error'}`);
+            }
+            return result.ok;
+        } catch (error) {
+            console.warn(`[qaap-security] attachment file grant failed: ${error instanceof Error ? error.message : String(error)}`);
+            return false;
         }
     }
 

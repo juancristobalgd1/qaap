@@ -1171,6 +1171,7 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 // here would hand the agent (and Codex `--image`) any file the backend can name.
                 attachmentPromptLines: undefined,
                 imagePaths: undefined,
+                attachmentReadDirectory: undefined,
             };
             // A failed write blocks every new task until something persists again. Retry once here
             // so a transient failure (for example a temp-file collision) clears on the next user

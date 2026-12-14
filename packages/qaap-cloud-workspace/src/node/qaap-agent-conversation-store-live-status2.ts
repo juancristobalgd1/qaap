@@ -58,12 +58,12 @@ import { turnSpawnOptions } from './qaap-agent-conversation-store-attachment-see
  * The text the agent reads for one message: its content plus one line per composer attachment (absolute storage
  * path). Earlier turns replay their lines too, since each turn is a fresh process reading a text transcript.
  */
-export function messageContentWithAttachmentLines(ctx: QaapAgentConversationStoreContext, message: QaapAgentMessage): string {
+export function messageContentWithAttachmentLines(ctx: QaapAgentConversationStoreContext, message: QaapAgentMessage, ownerLogin: string | undefined): string {
     const refs = message.role === 'user' ? message.attachments ?? [] : [];
     if (!refs.length) {
         return message.content;
     }
-    const lines = ctx.attachmentPromptLines?.(refs) ?? refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
+    const lines = ctx.attachmentPromptLines?.(refs, ownerLogin) ?? refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
     return message.content.trim() ? `${message.content}\n\n${lines.join('\n')}` : lines.join('\n');
 }
 
@@ -73,7 +73,7 @@ export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sou
         ? {
             ...sourceConv,
             messages: sourceConv.messages.map(message => message.role === 'user' && message.attachments?.length
-                ? { ...message, content: messageContentWithAttachmentLines(ctx, message) }
+                ? { ...message, content: messageContentWithAttachmentLines(ctx, message, sourceConv.ownerLogin) }
                 : message),
         }
         : sourceConv;

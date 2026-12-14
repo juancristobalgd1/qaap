@@ -59,6 +59,7 @@ function conversation(messages: QaapAgentMessage[], extra: Partial<QaapAgentConv
         status: 'idle',
         createdAt: 1,
         updatedAt: 2,
+        ownerLogin: OWNER,
         messages,
         ...extra,
     } as QaapAgentConversation;
@@ -93,7 +94,7 @@ describe('composer attachments in the agent prompt', () => {
         it('appends the path line of the latest user message', () => {
             const ref = savePng(store, 'pic.png');
             const conv = conversation([userMessage('u1', 'Describe it', [ref])]);
-            const prompt = buildPromptExtracted(promptContext(refs => store.promptLines(refs)), conv);
+            const prompt = buildPromptExtracted(promptContext(refs => store.promptLines(refs, OWNER)), conv);
             expect(prompt).to.contain('Describe it\n\nAttached image:');
             expect(prompt).to.contain(store.absolutePath(store.get(ref.id)!));
         });
@@ -101,8 +102,8 @@ describe('composer attachments in the agent prompt', () => {
         it('gives the lines alone when the text is empty', () => {
             const ref = savePng(store, 'pic.png');
             const conv = conversation([userMessage('u1', '', [ref])]);
-            const prompt = buildPromptExtracted(promptContext(refs => store.promptLines(refs)), conv);
-            expect(prompt).to.equal(store.promptLines([ref])[0]);
+            const prompt = buildPromptExtracted(promptContext(refs => store.promptLines(refs, OWNER)), conv);
+            expect(prompt).to.equal(store.promptLines([ref], OWNER)[0]);
         });
 
         it('replays the lines of an earlier user message in the transcript', () => {
@@ -112,7 +113,7 @@ describe('composer attachments in the agent prompt', () => {
                 agentMessage('a1', 'an answer'),
                 userMessage('u2', 'second question'),
             ]);
-            const prompt = buildPromptExtracted(promptContext(refs => store.promptLines(refs)), conv);
+            const prompt = buildPromptExtracted(promptContext(refs => store.promptLines(refs, OWNER)), conv);
             expect(prompt).to.contain('first question');
             expect(prompt).to.contain(store.absolutePath(store.get(ref.id)!));
             expect(prompt).to.contain('second question');
@@ -140,13 +141,15 @@ describe('composer attachments in the agent prompt', () => {
             const deps: BuildTaskCreateRequestDeps = {
                 stripLeadingAgentMention: (content: string): string => content,
                 buildPrompt: (): string => 'prompt',
-                attachmentPromptLines: refs => store.promptLines(refs),
-                attachmentImagePaths: refs => store.imagePaths(refs),
+                attachmentPromptLines: refs => store.promptLines(refs, OWNER),
+                attachmentImagePaths: refs => store.imagePaths(refs, OWNER),
+                attachmentReadDirectory: () => store.agentReadDirectory(OWNER),
             };
             const request = buildTaskCreateRequest(conv, 'codex', undefined, undefined, deps);
             const latestPath = store.absolutePath(store.get(latest.id)!);
-            expect(request.attachmentPromptLines).to.deep.equal(store.promptLines([latest]));
+            expect(request.attachmentPromptLines).to.deep.equal(store.promptLines([latest], OWNER));
             expect(request.imagePaths).to.deep.equal([latestPath]);
+            expect(request.attachmentReadDirectory).to.equal(path.join(dir, 'agent-attachments', OWNER));
             expect(request.attachmentPromptLines?.join('\n')).not.to.contain(store.absolutePath(store.get(older.id)!));
         });
     });

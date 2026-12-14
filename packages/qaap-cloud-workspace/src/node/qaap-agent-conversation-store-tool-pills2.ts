@@ -393,8 +393,9 @@ export function buildTaskCreateRequestExtracted(ctx: QaapAgentConversationStoreC
         const request = buildTaskCreateRequestHelper(conv, turnAgentId, latencyMarks, turnUserMessageId, {
             stripLeadingAgentMention: c => ctx.stripLeadingAgentMention(c),
             buildPrompt: (c, a) => ctx.buildPrompt(c, a),
-            ...(ctx.attachmentPromptLines ? { attachmentPromptLines: refs => ctx.attachmentPromptLines!(refs) } : {}),
-            ...(ctx.attachmentImagePaths ? { attachmentImagePaths: refs => ctx.attachmentImagePaths!(refs) } : {}),
+            ...(ctx.attachmentPromptLines ? { attachmentPromptLines: (refs, ownerLogin) => ctx.attachmentPromptLines!(refs, ownerLogin) } : {}),
+            ...(ctx.attachmentImagePaths ? { attachmentImagePaths: (refs, ownerLogin) => ctx.attachmentImagePaths!(refs, ownerLogin) } : {}),
+            ...(ctx.attachmentReadDirectory ? { attachmentReadDirectory: ownerLogin => ctx.attachmentReadDirectory!(ownerLogin) } : {}),
         });
         return withTaskPlanningInstruction(conv, request, turnUserMessageId);
 }

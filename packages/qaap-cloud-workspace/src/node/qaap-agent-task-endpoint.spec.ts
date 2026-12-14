@@ -4,7 +4,7 @@
 import { expect } from 'chai';
 import type { Request, Response } from '@theia/core/shared/express';
 import { QaapAgentTaskEndpoint, describeImprovePromptFailure } from './qaap-agent-task-endpoint';
-import { QAAP_AGENT_TASK_API_PATH, type QaapAgentTask } from '../common/qaap-agent-task';
+import { QAAP_AGENT_TASK_API_PATH, type QaapAgentTask, type QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import { QAAP_AGENT_CONNECTION_REFRESH_BUDGET_MS } from './qaap-agent-task-runner';
 import { QAAP_AGENT_CONNECTION_PROBE_TIMEOUT_MS } from './qaap-agent-task-runner-utils3';
 import { QaapAgentQueueFullError } from './qaap-agent-queue-policy';
@@ -795,5 +795,59 @@ describe('QaapAgentTaskEndpoint agent session attestation', () => {
     it('uses the skip-auth owner in local mode', async () => {
         const result = await attest({ authContext: { kind: 'skip', userLogin: 'local-dev' } });
         expect(result.attested).to.deep.equal([['copilot', 'local-dev']]);
+    });
+});
+
+describe('QaapAgentTaskEndpoint server-only attachment fields', () => {
+    /** Runs the create route as a signed-in owner and returns the request the runner received. */
+    async function createWithBody(body: Record<string, unknown>): Promise<{ status: number; received: QaapCreateAgentTaskRequest[] }> {
+        const endpoint = Object.create(TestableTaskEndpoint.prototype) as TestableTaskEndpoint;
+        const received: QaapCreateAgentTaskRequest[] = [];
+        Object.assign(endpoint, {
+            auth: {
+                authenticate: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+                resolveOwnedRepositoryCwd: (_ctx: unknown, cwd: string) => ({ kind: 'ok', cwd }),
+                denyForbidden: () => undefined,
+            },
+            runner: {
+                resolveHelperTokenOwner: () => undefined,
+                defaultAgentFresh: async () => undefined,
+                storageHealth: () => ({ writeFailed: false, recovery: 'ready' }),
+                create: (request: QaapCreateAgentTaskRequest) => {
+                    received.push(request);
+                    return { id: 't1' };
+                },
+            },
+        });
+        let status = 0;
+        const response = {
+            status: (code: number) => { status = code; return response; },
+            json: () => response,
+        };
+        const req = { body, header: () => undefined } as unknown as Request;
+        await endpoint.createForTest(req, response as unknown as Response);
+        return { status, received };
+    }
+
+    it('ignores client-sent imagePaths, attachmentPromptLines and attachmentReadDirectory', async () => {
+        const { status, received } = await createWithBody({
+            cwd: '/repo',
+            agent: 'codex',
+            prompt: 'look at this',
+            imagePaths: ['/etc/passwd'],
+            attachmentPromptLines: ['- file: /etc/shadow'],
+            attachmentReadDirectory: '/',
+        });
+        expect(status).to.equal(201);
+        expect(received).to.have.length(1);
+        expect(received[0].imagePaths).to.equal(undefined);
+        expect(received[0].attachmentPromptLines).to.equal(undefined);
+        expect(received[0].attachmentReadDirectory).to.equal(undefined);
+    });
+
+    it('still passes the prompt and the agent through', async () => {
+        const { received } = await createWithBody({ cwd: '/repo', agent: 'codex', prompt: 'hello', imagePaths: ['/x/a.png'] });
+        expect(received[0].prompt).to.equal('hello');
+        expect(received[0].agent).to.equal('codex');
     });
 });

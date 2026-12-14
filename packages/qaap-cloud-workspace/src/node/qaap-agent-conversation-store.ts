@@ -171,15 +171,23 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     protected readonly attachmentStore: QaapAgentAttachmentStore | undefined;
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
-    public attachmentPromptLines(refs: readonly QaapAgentAttachmentRef[]): string[] {
-        return this.attachmentStore
-            ? this.attachmentStore.promptLines(refs)
+    public attachmentPromptLines(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[] {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        return this.attachmentStore && owner
+            ? this.attachmentStore.promptLines(refs, owner)
             : refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
-    public attachmentImagePaths(refs: readonly QaapAgentAttachmentRef[]): string[] {
-        return this.attachmentStore?.imagePaths(refs) ?? [];
+    public attachmentImagePaths(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[] {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        return this.attachmentStore && owner ? this.attachmentStore.imagePaths(refs, owner) : [];
+    }
+
+    /** @internal Owner directory of the attachments of `ownerLogin`, a harness's read-only extra directory. */
+    public attachmentReadDirectory(ownerLogin: string | undefined): string | undefined {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        return this.attachmentStore && owner ? this.attachmentStore.agentReadDirectory(owner) : undefined;
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

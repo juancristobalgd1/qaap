@@ -342,10 +342,12 @@ export interface QaapAgentConversationStoreContext {
      * provide it.
      */
     seedWorktreeTurnAttachments?(conv: QaapAgentConversation): Promise<void> | undefined;
-    /** Prompt lines of composer attachments kept in the attachment store (absent without one). */
-    attachmentPromptLines?(refs: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[]): string[];
-    /** Absolute storage paths of the existing image attachments of `refs`. */
-    attachmentImagePaths?(refs: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[]): string[];
+    /** Prompt lines of composer attachments kept in the attachment store, for the owner `ownerLogin` (absent without one). */
+    attachmentPromptLines?(refs: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[];
+    /** Absolute storage paths of the existing, agent-readable image attachments of `refs`, owned by `ownerLogin`. */
+    attachmentImagePaths?(refs: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[];
+    /** Absolute owner directory of the attachments of `ownerLogin` (a harness's read-only extra directory). */
+    attachmentReadDirectory?(ownerLogin: string | undefined): string | undefined;
     /** Drops a deleted conversation's references to stored attachments (files no conversation references are deleted). */
     releaseConversationAttachments?(conversationId: string): void;
     /** Records that a conversation references stored attachments (idempotent). */

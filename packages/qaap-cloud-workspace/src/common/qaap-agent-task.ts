@@ -304,6 +304,11 @@ export interface QaapCreateAgentTaskRequest {
     readonly attachmentPromptLines?: readonly string[];
     /** Server-only (the HTTP endpoint drops it): absolute storage paths of the turn's image attachments (Codex `--image`). */
     readonly imagePaths?: readonly string[];
+    /**
+     * Server-only (the HTTP endpoint drops it): absolute path of the owner's attachment directory, when the turn's user
+     * message has attachments. A harness adds it as a read-only extra directory so the agent can open the files.
+     */
+    readonly attachmentReadDirectory?: string;
     /** Reused by a client retry so a slow POST cannot start the same task twice. */
     readonly clientRequestId?: string;
     /** True when the task runs in its own git worktree. Omitted or false means the shared working tree of `cwd`. */

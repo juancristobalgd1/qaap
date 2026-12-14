@@ -32,6 +32,8 @@ export interface QaapAgentAttachmentRecord extends QaapAgentAttachmentRef {
     readonly createdAt: number;
     /** Conversations that reference the attachment. Empty while unbound (composer draft). */
     readonly conversationIds: string[];
+    /** Whether the agent uid could read the file: the result of its grant at save time (true when no grant is needed). */
+    readonly agentReadable: boolean;
 }
 
 export interface QaapAgentAttachmentSaveInput {
@@ -54,6 +56,8 @@ const DECLARED_TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9
 const EXTENSION_PATTERN = /^[a-z0-9]{1,10}$/;
 /** `O_NOFOLLOW` does not exist on Windows; there the open follows links and the lstat checks are the only guard. */
 const NO_FOLLOW: number = (fs.constants as { readonly O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+/** A FIFO swapped in for a stored file must not block the open of a read (the fstat check then refuses it). */
+const NON_BLOCK: number = fs.constants.O_NONBLOCK ?? 0;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const refusal = (status: number, error: string): { readonly ok: false; readonly status: number; readonly error: string } => ({ ok: false, status, error });
@@ -83,6 +87,8 @@ export class QaapAgentAttachmentStore {
 
     protected sqliteStore: QaapSqliteStore | undefined;
     protected sweepTimer: NodeJS.Timeout | undefined;
+    /** Owner directories whose agent read grant succeeded in this process (the grant runs once per directory). */
+    protected readonly grantedOwnerDirectories = new Set<string>();
 
     /** Normalised owner directory name for a login, or `undefined` when the login cannot name a directory. */
     static ownerKey(login: string | undefined): string | undefined {
@@ -122,9 +128,7 @@ export class QaapAgentAttachmentStore {
             mimeType = sniffed.mimeType;
             ext = sniffed.ext;
         } else {
-            if (input.declaredType?.trim().toLowerCase().startsWith('image/')) {
-                return refusal(415, 'Only PNG, JPEG, GIF and WebP images are accepted.');
-            }
+            // A declared image whose bytes are not PNG, JPEG, GIF or WebP (SVG, HEIC, AVIF, ...) is stored as a plain file.
             if (bytes.length > QAAP_AGENT_ATTACHMENT_MAX_FILE_BYTES) {
                 return refusal(413, 'File exceeds the size limit.');
             }
@@ -139,8 +143,9 @@ export class QaapAgentAttachmentStore {
         }
         const root = this.rootDirectory();
         const ownerDirectory = path.join(root, owner);
+        let directoryReadable: boolean;
         try {
-            this.prepareDirectories(root, ownerDirectory);
+            directoryReadable = this.prepareDirectories(root, ownerDirectory);
         } catch (error) {
             console.warn(`[qaap-agent-attachments] storage unavailable: ${error instanceof Error ? error.message : String(error)}`);
             return refusal(500, 'Attachment storage is unavailable.');
@@ -148,27 +153,28 @@ export class QaapAgentAttachmentStore {
 
         const id = crypto.randomBytes(16).toString('hex');
         const filePath = path.join(ownerDirectory, `${id}.${ext}`);
-        const record: QaapAgentAttachmentRecord = {
-            id,
-            name,
-            mimeType,
-            size: bytes.length,
-            ownerKey: owner,
-            kind,
-            ext,
-            sha256: sha256(bytes),
-            createdAt: now,
-            conversationIds: [],
-        };
         try {
-            this.writeNewFile(filePath, bytes);
+            // The agent grant goes through the same descriptor, before it is closed; the record is persisted after it.
+            const agentReadable = this.writeNewFile(filePath, bytes) && directoryReadable;
+            const record: QaapAgentAttachmentRecord = {
+                id,
+                name,
+                mimeType,
+                size: bytes.length,
+                ownerKey: owner,
+                kind,
+                ext,
+                sha256: sha256(bytes),
+                createdAt: now,
+                conversationIds: [],
+                agentReadable,
+            };
             this.metadata().set(id, record);
         } catch (error) {
             this.discardFile(filePath);
             console.warn(`[qaap-agent-attachments] could not save attachment: ${error instanceof Error ? error.message : String(error)}`);
             return refusal(500, 'Attachment could not be saved.');
         }
-        this.tenantSpawn?.grantAgentAttachmentReadAccess(this.configRoot(), root, ownerDirectory, [filePath]);
         return { ok: true, ref: { id, name, mimeType, size: bytes.length } };
     }
 
@@ -203,7 +209,7 @@ export class QaapAgentAttachmentStore {
             const root = this.rootDirectory();
             this.assertPrivateDirectory(root);
             this.assertPrivateDirectory(path.join(root, record.ownerKey));
-            fd = fs.openSync(this.absolutePath(record), fs.constants.O_RDONLY | NO_FOLLOW);
+            fd = fs.openSync(this.absolutePath(record), fs.constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
             const stat = fs.fstatSync(fd);
             const uid = currentUid();
             if (!stat.isFile() || stat.size !== record.size || (uid !== undefined && stat.uid !== uid)) {
@@ -322,21 +328,42 @@ export class QaapAgentAttachmentStore {
         }
     }
 
-    /** One prompt line per attachment. A line without a path says the attachment is gone. */
-    promptLines(refs: readonly QaapAgentAttachmentRef[]): string[] {
-        return refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, this.existingPath(ref.id)));
+    /** One prompt line per attachment. A foreign, missing or gone attachment gets a line without a path. */
+    promptLines(refs: readonly QaapAgentAttachmentRef[], ownerKey: string): string[] {
+        return refs.map(ref => {
+            const record = this.getOwned(ref.id, ownerKey);
+            return formatQaapAgentAttachmentPromptLine(ref, record ? this.existingPath(record) : undefined);
+        });
     }
 
-    /** Absolute paths of the image attachments of `refs` whose files exist. */
-    imagePaths(refs: readonly QaapAgentAttachmentRef[]): string[] {
+    /** Absolute paths of the image attachments of `refs` that `ownerKey` owns, whose files exist and that the agent can read. */
+    imagePaths(refs: readonly QaapAgentAttachmentRef[], ownerKey: string): string[] {
         return refs.flatMap(ref => {
-            const record = this.get(ref.id);
-            if (!record || record.kind !== 'image') {
+            const record = this.getOwned(ref.id, ownerKey);
+            if (!record || record.kind !== 'image' || record.agentReadable !== true) {
                 return [];
             }
             const file = this.absolutePath(record);
             return this.isRegularFile(file) ? [file] : [];
         });
+    }
+
+    /**
+     * Absolute path of the owner's attachment directory when it exists as a real directory (not a link); `undefined`
+     * otherwise. Harnesses add it as a read-only extra directory.
+     */
+    agentReadDirectory(ownerKey: string): string | undefined {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerKey);
+        if (!owner) {
+            return undefined;
+        }
+        const directory = path.join(this.rootDirectory(), owner);
+        try {
+            const stat = fs.lstatSync(directory);
+            return stat.isDirectory() && !stat.isSymbolicLink() ? directory : undefined;
+        } catch {
+            return undefined;
+        }
     }
 
     /** Stops the sweep timer and closes the database handle (specs; the process exit hook covers the rest). */
@@ -367,12 +394,8 @@ export class QaapAgentAttachmentStore {
         }
     }
 
-    /** The stored file's path when the record and its file both exist; `undefined` otherwise. */
-    protected existingPath(id: string): string | undefined {
-        const record = this.get(id);
-        if (!record) {
-            return undefined;
-        }
+    /** The stored file's path when the record's file exists; `undefined` otherwise. */
+    protected existingPath(record: QaapAgentAttachmentRecord): string | undefined {
         const file = this.absolutePath(record);
         return this.isRegularFile(file) ? file : undefined;
     }
@@ -408,7 +431,7 @@ export class QaapAgentAttachmentStore {
      * agent group in group mode), and resetting them to 0700 on every save would revoke the agent's access to earlier
      * attachments until the next grant.
      */
-    protected prepareDirectories(root: string, ownerDirectory: string): void {
+    protected prepareDirectories(root: string, ownerDirectory: string): boolean {
         fs.mkdirSync(root, { recursive: true, mode: 0o700 });
         fs.mkdirSync(ownerDirectory, { recursive: true, mode: 0o700 });
         for (const dir of [root, ownerDirectory]) {
@@ -418,6 +441,19 @@ export class QaapAgentAttachmentStore {
                 fs.chmodSync(dir, mode & ~0o007);
             }
         }
+        return this.grantOwnerDirectory(root, ownerDirectory);
+    }
+
+    /** The agent's read grant on the owner directory, made once per process; `false` leaves it to the next save. */
+    protected grantOwnerDirectory(root: string, ownerDirectory: string): boolean {
+        if (this.grantedOwnerDirectories.has(ownerDirectory)) {
+            return true;
+        }
+        const granted = this.tenantSpawn?.grantAgentAttachmentDirectoryAccess(this.configRoot(), root, ownerDirectory) ?? true;
+        if (granted) {
+            this.grantedOwnerDirectories.add(ownerDirectory);
+        }
+        return granted;
     }
 
     protected assertPrivateDirectory(dir: string): void {
@@ -431,7 +467,8 @@ export class QaapAgentAttachmentStore {
         }
     }
 
-    protected writeNewFile(filePath: string, bytes: Buffer): void {
+    /** Writes a new file, syncs it and grants the agent read access through the same descriptor. `true` when the agent can read it. */
+    protected writeNewFile(filePath: string, bytes: Buffer): boolean {
         const fd = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NO_FOLLOW, 0o600);
         try {
             let offset = 0;
@@ -439,6 +476,7 @@ export class QaapAgentAttachmentStore {
                 offset += fs.writeSync(fd, bytes, offset, bytes.length - offset);
             }
             fs.fsyncSync(fd);
+            return this.tenantSpawn?.grantAgentAttachmentFileAccess(fd, filePath) ?? true;
         } finally {
             fs.closeSync(fd);
         }

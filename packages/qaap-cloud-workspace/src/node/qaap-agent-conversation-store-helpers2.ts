@@ -84,9 +84,11 @@ export interface BuildTaskCreateRequestDeps {
     stripLeadingAgentMention(content: string): string;
     buildPrompt(conv: QaapAgentConversation, agentId: string): string;
     /** Prompt lines of composer attachments (absolute storage paths). Absent in harnesses without an attachment store. */
-    attachmentPromptLines?(refs: readonly QaapAgentAttachmentRef[]): string[];
-    /** Absolute storage paths of the image attachments whose files exist. */
-    attachmentImagePaths?(refs: readonly QaapAgentAttachmentRef[]): string[];
+    attachmentPromptLines?(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[];
+    /** Absolute storage paths of the agent-readable image attachments whose files exist. */
+    attachmentImagePaths?(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[];
+    /** Absolute owner directory of the attachments, a harness's read-only extra directory. */
+    attachmentReadDirectory?(ownerLogin: string | undefined): string | undefined;
 }
 
 export function buildTaskCreateRequest(
@@ -136,9 +138,14 @@ export function buildTaskCreateRequest(
             if (!refs.length) {
                 return {};
             }
-            const lines = deps.attachmentPromptLines?.(refs) ?? refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
-            const imagePaths = deps.attachmentImagePaths?.(refs) ?? [];
-            return { attachmentPromptLines: lines, ...(imagePaths.length ? { imagePaths } : {}) };
+            const lines = deps.attachmentPromptLines?.(refs, requestConv.ownerLogin) ?? refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
+            const imagePaths = deps.attachmentImagePaths?.(refs, requestConv.ownerLogin) ?? [];
+            const readDirectory = deps.attachmentReadDirectory?.(requestConv.ownerLogin);
+            return {
+                attachmentPromptLines: lines,
+                ...(imagePaths.length ? { imagePaths } : {}),
+                ...(readDirectory ? { attachmentReadDirectory: readDirectory } : {}),
+            };
         })(),
         ...(requestConv.autoApprove === false && !isExplicitAutoApprovePolicy(requestConv.approvalPolicyId)
             ? { autoApprove: false }
