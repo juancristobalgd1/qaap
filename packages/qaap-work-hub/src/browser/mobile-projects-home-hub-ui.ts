@@ -38,18 +38,20 @@ export class MobileProjectsHomeHubUi {
                 return selected;
             }
         }
-        const fromWorkspace = this.host.projectsService.resolveCurrentWorkspaceProject(this.host.projects);
+        // A project whose folder is known to be gone is never the default for a new chat: the next valid one is.
+        const usable = this.host.projects.filter(project => !this.host.projectsService.isProjectFolderKnownMissing(project));
+        const fromWorkspace = this.host.projectsService.resolveCurrentWorkspaceProject(usable);
         if (fromWorkspace) {
             return fromWorkspace;
         }
-        const pinned = this.host.projects.find(project => project.pinned);
+        const pinned = usable.find(project => project.pinned);
         if (pinned) {
             return pinned;
         }
         const keptIndex = this.homeFallbackProject
-            ? findHubProjectIndex(this.host.projects.map(project => this.toHubProject(project)), this.homeFallbackProject)
+            ? findHubProjectIndex(usable.map(project => this.toHubProject(project)), this.homeFallbackProject)
             : -1;
-        const fallback = this.host.projects[keptIndex >= 0 ? keptIndex : 0];
+        const fallback = usable[keptIndex >= 0 ? keptIndex : 0];
         if (fallback) {
             this.homeFallbackProject = this.toHubProject(fallback);
         }

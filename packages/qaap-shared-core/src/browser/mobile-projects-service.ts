@@ -298,10 +298,31 @@ export class MobileProjectsService {
             return undefined;
         }
         try {
-            return await this.fileService.exists(project.uri);
+            const exists = await this.fileService.exists(project.uri);
+            this.recordProjectFolderExists(project, exists);
+            return exists;
         } catch {
             return undefined;
         }
+    }
+
+    /** Project ids whose folder was last seen missing by {@link projectFolderExists}. Session cache only. */
+    protected readonly projectIdsWithMissingFolder = new Set<string>();
+
+    protected recordProjectFolderExists(project: MobileProjectEntry, exists: boolean): void {
+        if (exists) {
+            this.projectIdsWithMissingFolder.delete(project.id);
+        } else {
+            this.projectIdsWithMissingFolder.add(project.id);
+        }
+    }
+
+    /**
+     * Whether an earlier {@link projectFolderExists} check found the project's folder missing. Cheap and synchronous,
+     * so default-project pickers can skip such projects without a blocking stat on every mount.
+     */
+    isProjectFolderKnownMissing(project: MobileProjectEntry): boolean {
+        return this.projectIdsWithMissingFolder.has(project.id);
     }
 
     /**
