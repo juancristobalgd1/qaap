@@ -256,6 +256,24 @@ else
 fi
 unset FAKE_PREVIEW_SITE
 
+# 2c) A shipped config bundle (CI) wins over the VPS checkout's staging files
+reset_state deploy-config-bundle
+BUNDLE_SRC="$TEST_ROOT/bundle-src"
+mkdir -p "$BUNDLE_SRC/deploy/caddy" "$BUNDLE_SRC/deploy/staging"
+echo "# staging caddy from the release" > "$BUNDLE_SRC/deploy/caddy/staging.caddy"
+echo "# staging previews from the release" > "$BUNDLE_SRC/deploy/caddy/staging-previews.caddy"
+echo "name: qaap-staging" > "$BUNDLE_SRC/deploy/staging/compose.staging.yml"
+export QAAP_STAGING_CONFIG_B64="$(tar -czf - -C "$BUNDLE_SRC" deploy | base64 | tr -d '\n')"
+export FAKE_PREVIEW_SITE=duckdns
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >"$FAKE_STATE/out" 2>&1; then
+    grep -q "from the release" "$ENABLED/staging.caddy" && pass "deploy publishes the shipped staging.caddy" || fail "staging.caddy came from the VPS checkout, not the release"
+    grep -q "from the release" "$ENABLED/staging-previews.caddy" && pass "deploy publishes the shipped staging-previews.caddy" || fail "staging-previews.caddy came from the VPS checkout"
+    grep -q "compose -p qaap-staging -f /.*/deploy/staging/compose.staging.yml up" "$FAKE_STATE/calls" && pass "deploy uses the shipped compose file" || fail "compose file not taken from the bundle"
+else
+    fail "deploy-config-bundle failed: $(cat "$FAKE_STATE/out")"
+fi
+unset QAAP_STAGING_CONFIG_B64 FAKE_PREVIEW_SITE
+
 # 8) Rollback without --op-id and no previous image stops staging
 reset_state rollback-empty
 rm -f "$STAGE/.previous-state" "$STAGE/.current-image"

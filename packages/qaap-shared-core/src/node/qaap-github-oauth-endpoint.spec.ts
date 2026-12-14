@@ -1633,3 +1633,91 @@ describe('QaapGithubOauthEndpoint.handleCreateLocalProject agent access', () => 
         expect(fs.existsSync(path.join(reposRoot, 'users', login, 'local', 'plain-app', '.git'))).to.equal(true);
     });
 });
+
+describe('QaapGithubOauthEndpoint.resolveMergeTargetRepository (Work Hub PR merge guard)', () => {
+
+    let reposRoot: string;
+    let endpoint: QaapGithubOauthEndpoint;
+    let mostRecentWorkspace: string | undefined;
+    let removed: Set<string>;
+    const login = 'alice';
+    const accessible = ['juancristobalgd1/qaaq-tasks-sandbox', 'juancristobalgd1/kalea', 'acme/not-a-project'];
+
+    const summary = (fullName: string) => {
+        const [owner, name] = fullName.split('/');
+        return { id: 1, fullName, owner, name, cloneUrl: '', htmlUrl: '', defaultBranch: 'main', private: true, updatedAt: '' };
+    };
+    const clone = (user: string, owner: string, repo: string): string => {
+        const dir = path.join(reposRoot, 'users', user, owner, repo);
+        fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+        return dir;
+    };
+    const resolve = (owner: string, repo: string) => (endpoint as unknown as {
+        resolveMergeTargetRepository(t: string, l: string, o: string, r: string): Promise<{ fullName: string } | undefined>;
+    }).resolveMergeTargetRepository('token', login, owner, repo);
+
+    beforeEach(() => {
+        reposRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-merge-guard-'));
+        mostRecentWorkspace = undefined;
+        removed = new Set();
+        endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            reposRoot,
+            projectSessions: { isRepositoryRemoved: (_login: string, key: string) => removed.has(key.toLowerCase()) },
+            workspaceServer: { getMostRecentlyUsedWorkspace: async () => mostRecentWorkspace },
+            // Stands in for the GitHub API: the repositories this token can reach.
+            resolveAccessibleRepository: async (_token: string, owner: string, name: string) =>
+                accessible.find(full => full.toLowerCase() === `${owner}/${name}`.toLowerCase()) ? summary(`${owner}/${name}`) : undefined,
+        });
+    });
+
+    afterEach(() => {
+        fs.rmSync(reposRoot, { recursive: true, force: true });
+    });
+
+    it('allows a project repository while the most recently used workspace is another project', async () => {
+        clone(login, 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        mostRecentWorkspace = `file://${clone(login, 'juancristobalgd1', 'kalea')}`;
+        expect((await resolve('juancristobalgd1', 'qaaq-tasks-sandbox'))?.fullName).to.equal('juancristobalgd1/qaaq-tasks-sandbox');
+    });
+
+    it('allows it from a task worktree of that repository (outside the repos root)', async () => {
+        clone(login, 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        mostRecentWorkspace = 'file:///tmp/qaap-worktrees/alice/aef59ea8';
+        expect((await resolve('JuanCristobalGD1', 'QAAQ-tasks-sandbox'))?.fullName).to.equal('JuanCristobalGD1/QAAQ-tasks-sandbox');
+    });
+
+    it('refuses a repository the token reaches but the user has no project for', async () => {
+        clone(login, 'juancristobalgd1', 'kalea');
+        mostRecentWorkspace = `file://${path.join(reposRoot, 'users', login, 'juancristobalgd1', 'kalea')}`;
+        expect(await resolve('acme', 'not-a-project')).to.equal(undefined);
+    });
+
+    it('refuses a repository only another user has cloned', async () => {
+        clone('bob', 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        mostRecentWorkspace = `file://${path.join(reposRoot, 'users', 'bob', 'juancristobalgd1', 'qaaq-tasks-sandbox')}`;
+        expect(await resolve('juancristobalgd1', 'qaaq-tasks-sandbox')).to.equal(undefined);
+    });
+
+    it('refuses a project the user removed, and a linked worktree that is not a clone of its own', async () => {
+        clone(login, 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        removed.add('github:juancristobalgd1/qaaq-tasks-sandbox');
+        expect(await resolve('juancristobalgd1', 'qaaq-tasks-sandbox')).to.equal(undefined);
+        const linked = path.join(reposRoot, 'users', login, 'juancristobalgd1', 'kalea');
+        fs.mkdirSync(linked, { recursive: true });
+        fs.writeFileSync(path.join(linked, '.git'), 'gitdir: /elsewhere/.git/worktrees/kalea\n');
+        expect(await resolve('juancristobalgd1', 'kalea')).to.equal(undefined);
+    });
+
+    it('refuses a project clone the token can no longer reach', async () => {
+        clone(login, 'gone', 'repo');
+        expect(await resolve('gone', 'repo')).to.equal(undefined);
+    });
+
+    it('still allows the open workspace repository (unchanged check), and only that one', async () => {
+        // A project opened as a folder whose origin is the repository, not an owner/repo clone directory.
+        Object.assign(endpoint, { getCurrentWorkspaceRepository: async () => summary('juancristobalgd1/kalea') });
+        expect((await resolve('juancristobalgd1', 'kalea'))?.fullName).to.equal('juancristobalgd1/kalea');
+        expect(await resolve('acme', 'not-a-project')).to.equal(undefined);
+    });
+});

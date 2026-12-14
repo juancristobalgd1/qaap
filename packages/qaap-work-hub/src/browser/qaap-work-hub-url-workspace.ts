@@ -87,6 +87,15 @@ export function shouldFollowQaapUrlWorkspaceChange(fragmentPath: string | undefi
     return !!fragmentPath && fragmentPath !== normalizeQaapWorkspacePath(currentWorkspacePath);
 }
 
+/** The tab's sessionStorage, or undefined where it is unavailable. */
+export function qaapUrlWorkspaceStorage(view: Window | undefined): Storage | undefined {
+    try {
+        return view?.sessionStorage;
+    } catch {
+        return undefined;
+    }
+}
+
 function readLastSeenUrlWorkspacePath(storage: Storage | undefined): string | undefined {
     try {
         return storage?.getItem(QAAP_WORK_HUB_LAST_URL_WORKSPACE_KEY) ?? undefined;
@@ -108,11 +117,55 @@ export function rememberQaapUrlWorkspacePath(storage: Storage | undefined, path:
     }
 }
 
+/** What a `hashchange` to a workspace path does in a loaded Work Hub tab. */
+export type QaapUrlWorkspaceHashChangeAction =
+    /** The fragment names no workspace (message anchor, empty): nothing happens and nothing is remembered. */
+    | 'ignore'
+    /** WorkspaceService wrote the workspace already open: remember it as seen, change nothing. */
+    | 'remember'
+    /** Another workspace whose project the list does not know yet: keep it pending, remember nothing. */
+    | 'pending'
+    /** Select the project; the panel is not showing (or already shows it), so the next render paints it. */
+    | 'select'
+    /** Select the project and open a new chat in it, like the sidebar's New task. */
+    | 'open';
+
+export interface QaapUrlWorkspaceHashChangeInput {
+    readonly fragmentPath: string | undefined;
+    readonly currentWorkspacePath: string | undefined;
+    readonly projectFound: boolean;
+    /** Project the header (and composer chip) shows BEFORE the selection changes. */
+    readonly shownProjectId: string | undefined;
+    readonly targetProjectId: string | undefined;
+    readonly panelShowing: boolean;
+}
+
+/**
+ * Decides a fragment change. The shown project must be read before the URL project is selected: comparing after
+ * the selection made the idle shell report the new project as already shown, so nothing repainted.
+ */
+export function resolveQaapUrlWorkspaceHashChange(input: QaapUrlWorkspaceHashChangeInput): QaapUrlWorkspaceHashChangeAction {
+    if (!input.fragmentPath) {
+        return 'ignore';
+    }
+    if (!shouldFollowQaapUrlWorkspaceChange(input.fragmentPath, input.currentWorkspacePath)) {
+        return 'remember';
+    }
+    if (!input.projectFound) {
+        return 'pending';
+    }
+    if (!input.panelShowing || input.shownProjectId === input.targetProjectId) {
+        return 'select';
+    }
+    return 'open';
+}
+
 const bootPathByWindow = new WeakMap<Window, { readonly path: string | undefined }>();
 
 /**
- * The explicit URL workspace of this page load, computed once per window (several Work Hub panels may ask) and
- * recorded as seen for the next reload.
+ * The explicit URL workspace of this page load, computed once per window (several Work Hub panels may ask). It is
+ * NOT recorded as seen here: the panel records it once its project is selected, so a load that could not switch
+ * does not turn the next F5 into a "plain reload".
  */
 export function captureQaapExplicitUrlWorkspacePath(view: Window | undefined): string | undefined {
     if (!view) {
@@ -122,17 +175,9 @@ export function captureQaapExplicitUrlWorkspacePath(view: Window | undefined): s
     if (cached) {
         return cached.path;
     }
-    let storage: Storage | undefined;
-    try {
-        storage = view.sessionStorage;
-    } catch {
-        storage = undefined;
-    }
+    const storage = qaapUrlWorkspaceStorage(view);
     const fragmentPath = parseQaapUrlWorkspacePath(view.location?.hash);
     const path = resolveQaapExplicitUrlWorkspacePath(fragmentPath, readLastSeenUrlWorkspacePath(storage));
-    if (fragmentPath) {
-        rememberQaapUrlWorkspacePath(storage, fragmentPath);
-    }
     bootPathByWindow.set(view, { path });
     return path;
 }
