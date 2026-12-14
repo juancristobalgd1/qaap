@@ -8,6 +8,7 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser/fronten
 import { nls } from '@theia/core/lib/common/nls';
 import { fetchQaapAuthConfig } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { isQaapStaleChunkLoadError, shouldOfferQaapReloadAfterChunkFailure } from './qaap-stale-chunk-load';
 
 /** Re-check cadence while the tab is visible; visibility changes also trigger a check. */
 const CHECK_INTERVAL_MS = 5 * 60_000;
@@ -26,6 +27,9 @@ const TOAST_DURATION_MS = 15_000;
  * the tab was loaded with and re-compares when the user returns to the tab (visibilitychange)
  * or every few minutes, showing a "Reload" snackbar when they differ.
  *
+ * A lazy chunk that fails to load (the deploy removed the old build's chunks) checks at once, so the tab offers
+ * the reload when a panel breaks instead of failing silently. It never reloads by itself: a turn may be running.
+ *
  * Local dev (no `QAAP_BUILD_SHA`) never shows anything.
  */
 @injectable()
@@ -35,6 +39,15 @@ export class QaapBuildFreshnessContribution implements FrontendApplicationContri
     protected lastCheckAt = 0;
     protected disposed = false;
     protected checkInterval: number | undefined;
+    /** The new build a chunk failure already offered (one prompt per build, however many chunks fail). */
+    protected chunkFailureOfferedBuild: string | undefined;
+    protected chunkFailureCheckInFlight = false;
+    protected onChunkLoadFailure = (event: PromiseRejectionEvent | ErrorEvent): void => {
+        const reason = 'reason' in event ? event.reason : (event.error ?? event.message);
+        if (!this.disposed && isQaapStaleChunkLoadError(reason)) {
+            void this.checkAfterChunkFailure();
+        }
+    };
     protected onVisibilityChange = (): void => {
         if (this.disposed || document.visibilityState !== 'visible') {
             return;
@@ -49,6 +62,8 @@ export class QaapBuildFreshnessContribution implements FrontendApplicationContri
             this.loadedBuild = config.build?.trim() || undefined;
         }).catch(() => undefined);
         document.addEventListener('visibilitychange', this.onVisibilityChange);
+        window.addEventListener('unhandledrejection', this.onChunkLoadFailure);
+        window.addEventListener('error', this.onChunkLoadFailure);
         this.checkInterval = window.setInterval(() => {
             if (!this.disposed && document.visibilityState === 'visible') {
                 void this.checkForNewBuild();
@@ -59,6 +74,8 @@ export class QaapBuildFreshnessContribution implements FrontendApplicationContri
     onStop(): void {
         this.disposed = true;
         document.removeEventListener('visibilitychange', this.onVisibilityChange);
+        window.removeEventListener('unhandledrejection', this.onChunkLoadFailure);
+        window.removeEventListener('error', this.onChunkLoadFailure);
         if (this.checkInterval !== undefined) {
             window.clearInterval(this.checkInterval);
             this.checkInterval = undefined;
@@ -75,12 +92,41 @@ export class QaapBuildFreshnessContribution implements FrontendApplicationContri
         if (!current || current === this.loadedBuild) {
             return;
         }
+        this.offerReload(current);
+    }
+
+    /** A chunk failed to load: compare builds now (no spacing), and offer the reload once for a new build. */
+    protected async checkAfterChunkFailure(): Promise<void> {
+        if (this.chunkFailureCheckInFlight) {
+            return;
+        }
+        this.chunkFailureCheckInFlight = true;
+        try {
+            const current = (await fetchQaapAuthConfig({ fresh: true }).catch(() => undefined))?.build?.trim();
+            if (this.disposed || !shouldOfferQaapReloadAfterChunkFailure(this.loadedBuild, current, this.chunkFailureOfferedBuild)) {
+                return;
+            }
+            this.chunkFailureOfferedBuild = current;
+            this.offerReload(current!, true);
+        } finally {
+            this.chunkFailureCheckInFlight = false;
+        }
+    }
+
+    /** Non-blocking: the user reloads when ready (never automatically, a turn may be running). */
+    protected offerReload(build: string, afterChunkFailure = false): void {
         MobileSnackbar.show(
-            nls.localize(
-                'qaap/mobileProjects/newBuildAvailable',
-                'Qaap was updated ({0}). Reload to get the latest version.',
-                current,
-            ),
+            afterChunkFailure
+                ? nls.localize(
+                    'qaap/mobileProjects/newBuildChunkFailed',
+                    'A new version of Qaap is available ({0}). Reload to finish loading this view.',
+                    build,
+                )
+                : nls.localize(
+                    'qaap/mobileProjects/newBuildAvailable',
+                    'Qaap was updated ({0}). Reload to get the latest version.',
+                    build,
+                ),
             {
                 duration: TOAST_DURATION_MS,
                 actionLabel: nls.localize('qaap/mobileProjects/newBuildReload', 'Reload'),
