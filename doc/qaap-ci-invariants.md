@@ -461,14 +461,16 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 
 ## Staging (`qaap-staging-deploy.yml`)
 
-### Staging mirrors the production image
+### Production requires Linux Node 22/24 CI unit tests and pre-prod staging validation
 
-- **Rule:** staging always runs the image production runs. The last job of `qaap-vps-deploy.yml` (`sync_staging`) dispatches
-  `qaap-staging-deploy.yml` with `action=deploy`, the exact digest production just deployed and `copy_operator_data=false`. It is
-  best effort (`continue-on-error`): a staging failure never turns the production deploy red. Staging a PR image for a test is fine;
-  the next production deploy puts staging back on production's image.
-- **Why:** a failure seen on a staging that lags production says nothing about production (14 Dec 2026: Codex failed on staging
-  and only redeploying the master image on staging showed the failure was not the PR under test).
+- **Rule:** `qaap-vps-deploy.yml` gates production `deploy` on:
+  1. `ci_tests` (`scripts/qaap-verify-ci-unit-tests.mjs`): `CI/CD` (`ci-cd.yml`) must have completed with real `success` on both `Build and Test (ubuntu-22.04, node-22.x)` and `Build and Test (ubuntu-22.04, node-24.x)` for the exact `source_sha` (`push` or `workflow_dispatch` only — `pull_request` runs only test affected packages, and `skipped`/`failure`/`Redundant run` or foreign-repo runs are rejected), without duplicating `build`/`test:theia` inside `qaap-vps-deploy.yml`.
+  2. `stage_and_verify` (`scripts/qaap-staging-update.sh`): deploys the exact immutable GHCR digest (`@sha256:...`) to staging (`copy_operator_data=false`, `environment: Preview`), verifies `https://staging.<host>` with `qaap-verify-launch-readiness.sh` (`QAAP_EXPECTED_BUILD_SHA`), `qaap-verify-auth-api-gate.sh`, `/qaap/api/auth/config` build match (and `qaap-vps-post-deploy-user-smoke.sh` when `QAAP_STAGING_SMOKE_SESSION`/`COOKIE` is set).
+- **Failure & sync guarantees:**
+  - If `stage_and_verify` fails, production `deploy` does not run and `stage_and_verify` rolls staging back to its recorded `.previous-state` (or stops staging if none existed).
+  - If production `deploy` fails or is cancelled after `stage_and_verify` succeeded, `reconcile_staging` re-deploys the active production container's immutable digest (`resolve-prod-image`) to staging so staging stays in sync with production without triggering workflow loops.
+- **Concurrency & manual flows:** `stage_and_verify`, `reconcile_staging`, and manual `qaap-staging-deploy.yml` share `concurrency: group: qaap-staging-deploy` (`cancel-in-progress: false`) and a VPS `flock` on `/opt/qaap-staging/.deploy.lock`, while preserving manual `qaap-staging-deploy.yml` (`deploy`, `build`, `stop`, `copy_operator_data`) and `qaap-vps-rollback.sh`.
+- **Guards:** `qaap-verify-ci-unit-tests.test.mjs`, `qaap-staging-update.test.sh`, and `qaap-promotion-workflows.test.mjs` run in `qaap-guards`.
 
 ### Staging keeps file owners
 

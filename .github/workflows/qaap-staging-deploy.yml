@@ -71,11 +71,13 @@ jobs:
             echo "Dockerfile must pin an exact QAIQ commit" >&2
             exit 1
           fi
-          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${SOURCE_SHA:0:12}" >> "$GITHUB_OUTPUT"
-          echo "qaiq=$QAIQ_SHA" >> "$GITHUB_OUTPUT"
-          # staging- prefix keeps branch images apart from the production tags (<full sha>).
-          echo "tag=${REGISTRY}/${IMAGE_NAME}:staging-${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$SOURCE_SHA"
+            echo "short_sha=${SOURCE_SHA:0:12}"
+            echo "qaiq=$QAIQ_SHA"
+            # staging- prefix keeps branch images apart from the production tags (<full sha>).
+            echo "tag=${REGISTRY}/${IMAGE_NAME}:staging-${SOURCE_SHA}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4
@@ -142,6 +144,24 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout staging updater
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/qaap-staging-update.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Encode staging updater
+        id: staging_script
+        shell: bash
+        run: |
+          {
+            echo -n "b64="
+            base64 < scripts/qaap-staging-update.sh | tr -d '\n'
+            echo
+          } >> "$GITHUB_OUTPUT"
+
       - name: Run on the VPS over SSH
         uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
         env:
@@ -153,6 +173,7 @@ jobs:
           # Separate GitHub OAuth app for https://staging.<host> (Preview environment secrets).
           STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
           STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
+          STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
         with:
           host: ${{ secrets.QAAP_VPS_HOST }}
           # Pins the VPS host key (`ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub` on the VPS: the Go
@@ -163,141 +184,18 @@ jobs:
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
           command_timeout: 25m
-          envs: ACTION,GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,COPY_DATA,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET
+          envs: ACTION,GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,COPY_DATA,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
           script: |
             set -euo pipefail
             REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
-            STAGE=/opt/qaap-staging
-            ENABLED="$REPO_DIR/deploy/caddy/staging-enabled"
-            reload_caddy() { docker exec qaap-caddy-1 caddy reload --config /etc/caddy/Caddyfile; }
+            TMP_SCRIPT="$(mktemp)"
+            trap 'rm -f "$TMP_SCRIPT"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            printf '%s' "$STAGING_SCRIPT_B64" | base64 -d > "$TMP_SCRIPT"
+            chmod +x "$TMP_SCRIPT"
             cd "$REPO_DIR"
-            QAAP_PUBLIC_HOST="$(sed -n 's/^QAAP_PUBLIC_HOST=//p' .env)"
             if [ "$ACTION" = "stop" ]; then
-              rm -f "$ENABLED/staging.caddy"
-              reload_caddy
-              QAAP_STAGING_IMAGE=unused QAAP_PUBLIC_HOST="$QAAP_PUBLIC_HOST" \
-                docker compose -p qaap-staging -f deploy/staging/compose.staging.yml down
-              # Tenant containers/networks staging created (namespace stg only; production has no such label).
-              R="docker -H unix:///run/user/1000/docker.sock"
-              $R ps -aq --filter label=com.qaap.namespace=stg | xargs -r $R rm -f
-              $R network ls -q --filter label=com.qaap.namespace=stg | xargs -r $R network rm || true
-              echo "staging stopped and unpublished"
+              bash "$TMP_SCRIPT" stop
               exit 0
             fi
-            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
-            mkdir -p "$STAGE"/{workspace/repos,worktrees,parallel,auth/users,theia-user,tenant-homes}
-            # Staging's own tenant-backend master secret, created once; production's is never read.
-            if [ ! -s "$STAGE/tenant-secret.env" ]; then
-              ( umask 077; printf 'QAAP_TENANT_BACKEND_MASTER_SECRET=%s\n' "$(openssl rand -hex 32)" > "$STAGE/tenant-secret.env" )
-            fi
-            if [ -n "$STAGING_CLIENT_ID" ] && [ -n "$STAGING_CLIENT_SECRET" ]; then
-              ( umask 077; printf 'QAAP_GITHUB_CLIENT_ID=%s\nQAAP_GITHUB_CLIENT_SECRET=%s\n' "$STAGING_CLIENT_ID" "$STAGING_CLIENT_SECRET" > "$STAGE/staging.env" )
-            fi
-            test -f "$STAGE/staging.env" || { echo "::error::no staging OAuth app: set QAAP_STAGING_GITHUB_CLIENT_ID/SECRET in the Preview environment"; exit 1; }
-            # Same tenant uid as production (/opt/qaap/.env): root inside the rootless daemon maps to the
-            # host account that owns the bind mounts. The image default (1000) maps to a subuid, so the
-            # tenant backend gets EACCES on its own folders and imports fail with "not writable".
-            sed -i '/^QAAP_TENANT_CONTAINER_[UG]ID=/d' "$STAGE/staging.env"
-            printf 'QAAP_TENANT_CONTAINER_UID=0\nQAAP_TENANT_CONTAINER_GID=0\n' >> "$STAGE/staging.env"
-            # Staging's own key for user secrets at rest (QAAP_SECRETS_KEYS), created once; production's is
-            # never read. Its id differs from production's, so a key copied with COPY_DATA reads as "sealed
-            # with another server's key" and the user is asked to enter it again on staging. staging.env is
-            # rewritten above, so the key lives in its own file and is appended on every deploy.
-            if [ ! -s "$STAGE/secrets-key.env" ]; then
-              ( umask 077; printf 'QAAP_SECRETS_KEYS=stg1:%s\n' "$(openssl rand -base64 32)" > "$STAGE/secrets-key.env" )
-            fi
-            sed -i '/^QAAP_SECRETS_KEYS=/d' "$STAGE/staging.env"
-            cat "$STAGE/secrets-key.env" >> "$STAGE/staging.env"
-            # Operator-kept staging settings (feature flags, the GitHub App webhook secret, ...) survive every deploy:
-            # staging.env is rewritten above, so they live in staging.extra.env (0600, never in the repository).
-            if [ -s "$STAGE/staging.extra.env" ]; then
-              grep -E '^[A-Z][A-Z0-9_]*=' "$STAGE/staging.extra.env" | grep -vE '^(QAAP_GITHUB_CLIENT_ID|QAAP_GITHUB_CLIENT_SECRET|QAAP_SECRETS_KEYS|QAAP_TENANT_CONTAINER_[UG]ID)=' >> "$STAGE/staging.env" || true
-            fi
-            # Staging mirrors production's EFFECTIVE feature flags (allowlist, never secrets or self-repair): the
-            # environment of the running production theia container (compose interpolation defaults included),
-            # falling back to /opt/qaap/.env with a warning. Runs as root with host docker access (the deploy user,
-            # see doc/qaap-ci-invariants.md), after the operator overrides above so they win, on every deploy.
-            # Only a missing script is tolerated (checkout older than this change): a script that runs and fails still fails the deploy.
-            if [ -f scripts/qaap-staging-mirror-prod-flags.sh ]; then
-              bash scripts/qaap-staging-mirror-prod-flags.sh "$STAGE/staging.env"
-            else
-              echo "::warning::staging feature-flag mirror skipped: script not in checkout yet"
-            fi
-            # Staging tenants live on the rootless daemon; drop them so they are recreated with that uid.
-            docker -H unix:///run/user/1000/docker.sock ps -aq --filter label=com.qaap.namespace=stg | xargs -r docker -H unix:///run/user/1000/docker.sock rm -f
-            if [ "$COPY_DATA" = "true" ]; then
-              # Consistent online copy with SQLite's backup API, inside the VPS. Never leaves the host.
-              python3 - <<'PY'
-            import os, shutil, sqlite3
-            src_root, dst_root = '/opt/qaap-runtime/auth/users', '/opt/qaap-staging/auth/users'
-            # Everything the sidebar and Work Hub read (tenant state, agent conversations and tasks,
-            # opencode sessions, recent workspaces), so a card seen in production shows up here too.
-            # The agent's package cache and opencode snapshots/logs/mirrors stay behind (gigabytes).
-            SKIP_DIRS = {'.qaap-agent-storage/cache', '.qaap-agent-storage/data/opencode/snapshot',
-                         '.qaap-agent-storage/data/opencode/log', '.qaap-agent-storage/data/opencode/repos'}
-            SIDE_FILES = ('-wal', '-shm', '-journal')
-            for login in ('juancristobalgd1', 'jcristgd'):
-                src_user = os.path.join(src_root, login)
-                if not os.path.isfile(os.path.join(src_user, 'tenant.sqlite')):
-                    continue
-                dst_user = os.path.join(dst_root, login)
-                for dirpath, dirnames, filenames in os.walk(src_user):
-                    rel = os.path.relpath(dirpath, src_user)
-                    dirnames[:] = [d for d in dirnames if os.path.normpath(os.path.join(rel, d)) not in SKIP_DIRS]
-                    os.makedirs(os.path.join(dst_user, rel), exist_ok=True)
-                    # Same mode as production: makedirs leaves 0755, and code that requires a private
-                    # directory (sealed-git must be 0700) fails closed on staging but not in production.
-                    shutil.copymode(dirpath, os.path.join(dst_user, rel))
-                    # Same owner as production too: files the agent owns there (its CLI homes, e.g. Codex's
-                    # auth.json and sqlite) must stay agent-owned, or the CLI fails with EPERM on chmod/rename.
-                    src_stat = os.lstat(dirpath)
-                    os.lchown(os.path.join(dst_user, rel), src_stat.st_uid, src_stat.st_gid)
-                    for name in filenames:
-                        src, dst = os.path.join(dirpath, name), os.path.join(dst_user, rel, name)
-                        if name.endswith(SIDE_FILES) or os.path.islink(src):
-                            continue
-                        if name.endswith(('.sqlite', '.db')):
-                            # SQLite backup API: consistent copy of a live database, WAL included.
-                            with sqlite3.connect(f'file:{src}?mode=ro', uri=True) as s, sqlite3.connect(dst) as d:
-                                s.backup(d)
-                        else:
-                            shutil.copy2(src, dst)
-                        src_stat = os.lstat(src)
-                        os.lchown(dst, src_stat.st_uid, src_stat.st_gid)
-                print('copied', login)
-            PY
-            fi
-            # Same owner as production's /opt/qaap-runtime: the rootless daemon maps it to the
-            # container user. Root-owned binds fail with EACCES on /home/theia/.qaap.
-            # Only what the host's real root created (this script, the copy above) is handed over: a blanket
-            # `chown -R` would also take the agent's own files (its CLI homes) on every deploy, and the agent
-            # CLIs then fail with EPERM (Codex: "failed to initialize in-process app-server client").
-            OWNER="$(stat -c %u:%g /opt/qaap-runtime/auth)"
-            find "$STAGE"/workspace "$STAGE"/worktrees "$STAGE"/parallel "$STAGE"/auth "$STAGE"/theia-user "$STAGE"/tenant-homes \
-              -uid 0 -exec chown -h "$OWNER" {} +
-            docker pull "$QAAP_STAGING_IMAGE"
-            QAAP_STAGING_IMAGE="$QAAP_STAGING_IMAGE" QAAP_PUBLIC_HOST="$QAAP_PUBLIC_HOST" \
-              docker compose -p qaap-staging -f deploy/staging/compose.staging.yml up -d --no-build --force-recreate
-            healthy=0
-            for i in $(seq 1 60); do
-              if curl -fsS -m 5 http://127.0.0.1:4874/qaap/api/health >/dev/null; then healthy=1; break; fi
-              sleep 5
-            done
-            if [ "$healthy" != 1 ]; then
-              echo "::error::staging did not become healthy"; docker logs --tail 80 qaap-staging-theia || true; exit 1
-            fi
-            # Tenant backends run on the rootless daemon mounted into Theia, not on the host daemon
-            # that pulled the serving image above; seed it with the same pinned digest production uses,
-            # or the first login fails with "No such image".
-            . scripts/qaap-vps-tenant-image.sh
-            for _ in $(seq 1 60); do docker exec qaap-staging-theia docker info >/dev/null 2>&1 && break; sleep 1; done
-            host_id="$(docker image inspect "$QAAP_STAGING_IMAGE" --format '{{.Id}}')"
-            pull_tenant_image_digest qaap-staging-theia "${QAAP_STAGING_IMAGE%@*}" "$(tenant_image_digest_ref "$QAAP_STAGING_IMAGE")" "$host_id"
-            if ! docker exec qaap-staging-theia docker image inspect "$QAAP_STAGING_IMAGE" >/dev/null 2>&1; then
-              echo "::error::staging tenant image missing from rootless Docker"; exit 1
-            fi
-            echo "staging tenant image ready in rootless Docker"
-            cp deploy/caddy/staging.caddy "$ENABLED/staging.caddy"
-            reload_caddy
-            echo "staging healthy at https://staging.$QAAP_PUBLIC_HOST"
+            bash "$TMP_SCRIPT" deploy --image "$QAAP_STAGING_IMAGE" --copy-operator-data "$COPY_DATA"
