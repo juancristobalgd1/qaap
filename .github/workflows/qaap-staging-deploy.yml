@@ -249,6 +249,10 @@ jobs:
                     # Same mode as production: makedirs leaves 0755, and code that requires a private
                     # directory (sealed-git must be 0700) fails closed on staging but not in production.
                     shutil.copymode(dirpath, os.path.join(dst_user, rel))
+                    # Same owner as production too: files the agent owns there (its CLI homes, e.g. Codex's
+                    # auth.json and sqlite) must stay agent-owned, or the CLI fails with EPERM on chmod/rename.
+                    src_stat = os.lstat(dirpath)
+                    os.lchown(os.path.join(dst_user, rel), src_stat.st_uid, src_stat.st_gid)
                     for name in filenames:
                         src, dst = os.path.join(dirpath, name), os.path.join(dst_user, rel, name)
                         if name.endswith(SIDE_FILES) or os.path.islink(src):
@@ -259,13 +263,19 @@ jobs:
                                 s.backup(d)
                         else:
                             shutil.copy2(src, dst)
+                        src_stat = os.lstat(src)
+                        os.lchown(dst, src_stat.st_uid, src_stat.st_gid)
                 print('copied', login)
             PY
             fi
             # Same owner as production's /opt/qaap-runtime: the rootless daemon maps it to the
             # container user. Root-owned binds fail with EACCES on /home/theia/.qaap.
+            # Only what the host's real root created (this script, the copy above) is handed over: a blanket
+            # `chown -R` would also take the agent's own files (its CLI homes) on every deploy, and the agent
+            # CLIs then fail with EPERM (Codex: "failed to initialize in-process app-server client").
             OWNER="$(stat -c %u:%g /opt/qaap-runtime/auth)"
-            chown -R "$OWNER" "$STAGE"/workspace "$STAGE"/worktrees "$STAGE"/parallel "$STAGE"/auth "$STAGE"/theia-user "$STAGE"/tenant-homes
+            find "$STAGE"/workspace "$STAGE"/worktrees "$STAGE"/parallel "$STAGE"/auth "$STAGE"/theia-user "$STAGE"/tenant-homes \
+              -uid 0 -exec chown -h "$OWNER" {} +
             docker pull "$QAAP_STAGING_IMAGE"
             QAAP_STAGING_IMAGE="$QAAP_STAGING_IMAGE" QAAP_PUBLIC_HOST="$QAAP_PUBLIC_HOST" \
               docker compose -p qaap-staging -f deploy/staging/compose.staging.yml up -d --no-build --force-recreate
