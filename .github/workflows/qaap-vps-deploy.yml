@@ -847,10 +847,4 @@ jobs:
             chmod +x "$TMP_SCRIPT"
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
             cd "$REPO_DIR"
-            if PROD_IMAGE="$(bash "$TMP_SCRIPT" resolve-prod-image)"; then
-              echo "Reconciling staging to active production image: $PROD_IMAGE"
-              bash "$TMP_SCRIPT" deploy --image "$PROD_IMAGE" --copy-operator-data false
-            else
-              echo "::warning::Could not resolve active production image; rolling staging back to previous state."
-              bash "$TMP_SCRIPT" rollback --op-id "$STAGE_OP_ID"
-            fi
+            bash "$TMP_SCRIPT" reconcile --op-id "$STAGE_OP_ID"

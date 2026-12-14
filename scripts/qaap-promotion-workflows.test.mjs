@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const vpsDeploy = fs.readFileSync(path.join(ROOT, '.github/workflows/qaap-vps-deploy.yml'), 'utf8');
 const stagingDeploy = fs.readFileSync(path.join(ROOT, '.github/workflows/qaap-staging-deploy.yml'), 'utf8');
+const stagingUpdate = fs.readFileSync(path.join(ROOT, 'scripts/qaap-staging-update.sh'), 'utf8');
 const cicd = fs.readFileSync(path.join(ROOT, '.github/workflows/ci-cd.yml'), 'utf8');
 const guards = fs.readFileSync(path.join(ROOT, '.github/workflows/qaap-guards.yml'), 'utf8');
 
@@ -77,8 +78,9 @@ test('qaap-vps-deploy reconciles staging with active production image if product
     assert.match(reconcile, /environment:\s*Preview/);
     assert.match(reconcile, /group:\s*qaap-staging-deploy/);
     assert.match(reconcile, /cancel-in-progress:\s*false/);
-    assert.match(reconcile, /resolve-prod-image/);
-    assert.match(reconcile, /--copy-operator-data false/);
+    assert.match(reconcile, /bash "\$TMP_SCRIPT" reconcile --op-id "\$STAGE_OP_ID"/);
+    assert.match(stagingUpdate, /reconcile\)\s*[\s\S]*with_staging_lock[\s\S]*do_reconcile/);
+    assert.match(stagingUpdate, /do_reconcile\(\)\s*\{[\s\S]*do_resolve_prod_image[\s\S]*do_rollback "\$req_op_id"/);
     assert.doesNotMatch(vpsDeploy, /gh workflow run qaap-staging-deploy\.yml/);
 });
 

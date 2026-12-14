@@ -10,10 +10,13 @@ trap cleanup EXIT
 hex() { printf "$1%.0s" $(seq 1 "$2"); }
 REV_PREV="$(hex 1 40)"
 REV_CAND="$(hex 2 40)"
+REV_MANUAL="$(hex 3 40)"
 DIGEST_PREV="sha256:$(hex a 64)"
 DIGEST_CAND="sha256:$(hex b 64)"
+DIGEST_MANUAL="sha256:$(hex c 64)"
 IMG_PREV="ghcr.io/juancristobalgd1/qaap:${REV_PREV}@${DIGEST_PREV}"
 IMG_CAND="ghcr.io/juancristobalgd1/qaap:${REV_CAND}@${DIGEST_CAND}"
+IMG_MANUAL="ghcr.io/juancristobalgd1/qaap:${REV_MANUAL}@${DIGEST_MANUAL}"
 
 REPO="$TEST_ROOT/repo"
 STAGE="$TEST_ROOT/staging"
@@ -63,7 +66,9 @@ case "$1" in
         ;;
     compose)
         if [[ "${*: -1}" == "theia" ]] || [[ "${*: -1}" == "theia-green" ]]; then
-            [[ "${*: -1}" == "${FAKE_ACTIVE:-theia}" ]] && printf '%s\n' "$(printf 'a%.0s' $(seq 1 64))" || true
+            if [[ -z "${FAKE_NO_PROD:-}" ]] && [[ "${*: -1}" == "${FAKE_ACTIVE:-theia}" ]]; then
+                printf '%s\n' "$(printf 'a%.0s' $(seq 1 64))"
+            fi
             exit 0
         fi
         exit 0
@@ -132,7 +137,7 @@ reset_state() {
     export FAKE_STATE="$TEST_ROOT/state-$1"
     mkdir -p "$FAKE_STATE"
     : > "$FAKE_STATE/calls"
-    unset FAKE_UNHEALTHY FAKE_FAIL_PULL || true
+    unset FAKE_UNHEALTHY FAKE_FAIL_PULL FAKE_NO_PROD || true
 }
 
 # 1) Reject mutable image tag (no @sha256:...)
@@ -249,6 +254,109 @@ if [[ "$resolved" == "$IMG_PREV" ]]; then
     pass "resolve-prod-image returns active production immutable ref"
 else
     fail "resolve-prod-image returned '$resolved' expected '$IMG_PREV'"
+fi
+
+# 10) reconcile normal path: resolves prod image under flock and reconciles staging
+reset_state reconcile-normal
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-reconcile" >/dev/null 2>&1
+if bash "$REPO/scripts/qaap-staging-update.sh" reconcile --op-id "op-reconcile" >"$FAKE_STATE/rec-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "reconcile normal path restores active prod image" || fail "reconcile did not restore IMG_PREV"
+    [[ ! -f "$STAGE/.previous-state" ]] && pass "reconcile normal path clears .previous-state" || fail ".previous-state left behind after reconcile"
+else
+    fail "reconcile normal path failed: $(cat "$FAKE_STATE/rec-out")"
+fi
+
+# 11) reconcile fallback when prod image cannot be resolved -> rolls back to PREV_IMAGE under same flock
+reset_state reconcile-fallback
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-fallback" >/dev/null 2>&1
+export FAKE_NO_PROD=1
+if bash "$REPO/scripts/qaap-staging-update.sh" reconcile --op-id "op-fallback" >"$FAKE_STATE/rec-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "reconcile fallback restores PREV_IMAGE" || fail "reconcile fallback did not restore PREV_IMAGE"
+    [[ ! -f "$STAGE/.previous-state" ]] && pass "reconcile fallback clears .previous-state" || fail ".previous-state left behind after fallback"
+else
+    fail "reconcile fallback failed: $(cat "$FAKE_STATE/rec-out")"
+fi
+
+# 12) Interleaved manual deploy (different digest) protects staging from stale reconcile (including fallback)
+reset_state reconcile-interleaved-deploy
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-interleaved" >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_MANUAL" --copy-operator-data false >/dev/null 2>&1
+: > "$FAKE_STATE/calls"
+export FAKE_NO_PROD=1
+if bash "$REPO/scripts/qaap-staging-update.sh" reconcile --op-id "op-interleaved" >"$FAKE_STATE/rec-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_MANUAL" ]] && pass "interleaved manual deploy preserved on reconcile" || fail "interleaved manual deploy was overwritten"
+    grep -q "reconcile skipped" "$FAKE_STATE/rec-out" && pass "interleaved manual deploy logs reconcile skipped" || fail "missing reconcile skipped log"
+    ! grep -q "docker pull" "$FAKE_STATE/calls" && pass "skipped reconcile does not pull or redeploy" || fail "skipped reconcile pulled an image"
+else
+    fail "interleaved manual deploy reconcile failed: $(cat "$FAKE_STATE/rec-out")"
+fi
+
+# 13) Interleaved manual deploy of the SAME digest protects staging from stale reconcile
+reset_state reconcile-same-digest-manual
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-same-digest" >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false >/dev/null 2>&1
+: > "$FAKE_STATE/calls"
+if bash "$REPO/scripts/qaap-staging-update.sh" reconcile --op-id "op-same-digest" >"$FAKE_STATE/rec-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_CAND" ]] && pass "interleaved manual deploy of same digest preserved on reconcile" || fail "manual same-digest deploy overwritten"
+    grep -q "reconcile skipped" "$FAKE_STATE/rec-out" && pass "manual same-digest deploy invalidates prior op ownership" || fail "missing reconcile skipped for same-digest manual deploy"
+    ! grep -q "docker pull" "$FAKE_STATE/calls" && pass "same-digest manual deploy does not trigger prod reconcile pull" || fail "same-digest reconcile pulled prod image"
+else
+    fail "same-digest manual deploy reconcile failed: $(cat "$FAKE_STATE/rec-out")"
+fi
+
+# 14) Interleaved manual stop invalidates operation; reconcile and rollback leave staging stopped
+reset_state reconcile-interleaved-stop
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-stop" >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" stop >/dev/null 2>&1
+[[ ! -f "$STAGE/.previous-state" ]] && pass "manual stop clears .previous-state" || fail "manual stop left .previous-state behind"
+: > "$FAKE_STATE/calls"
+if bash "$REPO/scripts/qaap-staging-update.sh" reconcile --op-id "op-stop" >"$FAKE_STATE/rec-out" 2>&1; then
+    [[ ! -f "$STAGE/.current-image" ]] && [[ ! -f "$ENABLED/staging.caddy" ]] && pass "reconcile after manual stop leaves staging stopped" || fail "reconcile revived stopped staging"
+    grep -q "reconcile skipped" "$FAKE_STATE/rec-out" && pass "reconcile after manual stop logs skip" || fail "missing skip log after manual stop"
+    ! grep -q "docker pull" "$FAKE_STATE/calls" && pass "reconcile after manual stop does not pull" || fail "reconcile after manual stop pulled image"
+else
+    fail "reconcile after manual stop failed"
+fi
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-stop" >"$FAKE_STATE/rb-out" 2>&1; then
+    [[ ! -f "$STAGE/.current-image" ]] && [[ ! -f "$ENABLED/staging.caddy" ]] && pass "rollback after manual stop leaves staging stopped" || fail "rollback revived stopped staging"
+else
+    fail "rollback after manual stop failed"
+fi
+
+# 15) record_previous_state does not recycle old PREV_IMAGE from another operation when redeploying healthy version
+reset_state no-recycle-prev-image
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-1" >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-2" >/dev/null 2>&1
+if grep -q "^PREV_IMAGE=$IMG_CAND$" "$STAGE/.previous-state" && grep -q "^OP_ID=op-2$" "$STAGE/.previous-state"; then
+    pass "redeploying healthy version under new op-id records current healthy image, not stale PREV_IMAGE"
+else
+    fail "recycled stale PREV_IMAGE across operations: $(cat "$STAGE/.previous-state")"
+fi
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-2" >/dev/null 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_CAND" ]] && pass "rollback of op-2 restores healthy IMG_CAND, not ancient IMG_PREV" || fail "rollback of op-2 restored wrong image"
+else
+    fail "rollback of op-2 failed"
+fi
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-3" >/dev/null 2>&1
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false >/dev/null 2>&1
+if grep -q "^PREV_IMAGE=$IMG_CAND$" "$STAGE/.previous-state" && grep -q "^OP_ID=$" "$STAGE/.previous-state"; then
+    pass "manual redeploy of healthy version records current healthy image and clears OP_ID"
+else
+    fail "manual redeploy recycled stale PREV_IMAGE or kept OP_ID: $(cat "$STAGE/.previous-state")"
+fi
+
+# 16) reconcile requires --op-id
+reset_state reconcile-requires-op-id
+if bash "$REPO/scripts/qaap-staging-update.sh" reconcile >/dev/null 2>&1; then
+    fail "reconcile without --op-id should fail"
+else
+    pass "reconcile rejects missing --op-id"
 fi
 
 echo

@@ -80,8 +80,9 @@ record_previous_state() {
     local target_image="$1"
     local op_id="${2:-}"
     local prev_image prev_published=0
-    local existing_target="" existing_prev="" existing_prev_pub=""
+    local existing_op_id="" existing_target="" existing_prev="" existing_prev_pub=""
     if [[ -f "$STAGE/.previous-state" ]]; then
+        existing_op_id="$(sed -n 's/^OP_ID=//p' "$STAGE/.previous-state" | head -n 1)"
         existing_target="$(sed -n 's/^TARGET_IMAGE=//p' "$STAGE/.previous-state" | head -n 1)"
         existing_prev="$(sed -n 's/^PREV_IMAGE=//p' "$STAGE/.previous-state" | head -n 1)"
         existing_prev_pub="$(sed -n 's/^PREV_PUBLISHED=//p' "$STAGE/.previous-state" | head -n 1)"
@@ -90,8 +91,8 @@ record_previous_state() {
     if [[ -f "$ENABLED_DIR/staging.caddy" ]]; then
         prev_published=1
     fi
-    # Do not overwrite PREV_IMAGE with the same broken candidate if a retry happens mid-failure.
-    if [[ -n "$prev_image" && "$prev_image" == "$target_image" && -f "$STAGE/.previous-state" && "$existing_target" == "$target_image" && -n "$existing_prev" && "$existing_prev" != "$target_image" ]]; then
+    # Do not overwrite PREV_IMAGE with the same broken candidate if the same operation retries mid-failure.
+    if [[ -n "$op_id" && "$existing_op_id" == "$op_id" && -n "$prev_image" && "$prev_image" == "$target_image" && -f "$STAGE/.previous-state" && "$existing_target" == "$target_image" && -n "$existing_prev" && "$existing_prev" != "$target_image" ]]; then
         prev_image="$existing_prev"
         prev_published="${existing_prev_pub:-$prev_published}"
     fi
@@ -112,7 +113,7 @@ do_stop() {
     local r="docker -H unix://$ROOTLESS_SOCK"
     $r ps -aq --filter label=com.qaap.namespace=stg | xargs -r $r rm -f || true
     $r network ls -q --filter label=com.qaap.namespace=stg | xargs -r $r network rm || true
-    rm -f "$STAGE/.current-image"
+    rm -f "$STAGE/.current-image" "$STAGE/.previous-state"
     echo "staging stopped and unpublished"
 }
 
@@ -317,11 +318,39 @@ do_resolve_prod_image() {
     fi
 }
 
+do_reconcile() {
+    local req_op_id="${1:-}"
+    if [[ -z "$req_op_id" ]]; then
+        echo "::error::reconcile requires --op-id" >&2
+        return 2
+    fi
+    if [[ ! -f "$STAGE/.previous-state" ]]; then
+        echo "[qaap-staging] reconcile skipped: no state recorded for operation $req_op_id (staging untouched)"
+        return 0
+    fi
+    local recorded_op_id=""
+    recorded_op_id="$(sed -n 's/^OP_ID=//p' "$STAGE/.previous-state" | head -n 1)"
+    if [[ "$recorded_op_id" != "$req_op_id" ]]; then
+        echo "[qaap-staging] reconcile skipped: state belongs to operation '${recorded_op_id:-none}', not '$req_op_id' (staging untouched)"
+        return 0
+    fi
+
+    local prod_image=""
+    if prod_image="$(do_resolve_prod_image 2>/dev/null)" && [[ -n "$prod_image" ]]; then
+        echo "[qaap-staging] reconciling staging to active production image: $prod_image (op=$req_op_id)"
+        do_deploy "$prod_image" "false" 1 "" "0"
+        rm -f "$STAGE/.previous-state"
+    else
+        echo "::warning::Could not resolve active production image; rolling staging back to previous state."
+        do_rollback "$req_op_id"
+    fi
+}
+
 main() {
     cd "$REPO_DIR"
     local cmd="${1:-}"
     if [[ -z "$cmd" ]]; then
-        echo "Usage: $0 <deploy|rollback|stop|resolve-prod-image> [options]" >&2
+        echo "Usage: $0 <deploy|rollback|reconcile|stop|resolve-prod-image> [options]" >&2
         exit 2
     fi
     shift
@@ -350,6 +379,21 @@ main() {
             done
             with_staging_lock
             do_rollback "$op_id"
+            ;;
+        reconcile)
+            local op_id=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --op-id) op_id="${2:-}"; shift 2 ;;
+                    *) echo "Unknown reconcile option: $1" >&2; exit 2 ;;
+                esac
+            done
+            if [[ -z "$op_id" ]]; then
+                echo "::error::reconcile requires --op-id" >&2
+                exit 2
+            fi
+            with_staging_lock
+            do_reconcile "$op_id"
             ;;
         stop)
             with_staging_lock
