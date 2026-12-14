@@ -444,6 +444,8 @@ export interface QaapAgentGoalLoopStateDTO {
 
 export interface QaapStartGoalLoopBody {
     readonly pluginIds?: readonly string[];
+    /** Ids of the composer attachments of the first loop prompt; never paths. */
+    readonly attachments?: ReadonlyArray<{ readonly id: string }>;
     readonly goal: string;
     readonly budget?: Partial<QaapAgentGoalLoopBudgetDTO>;
     /** First prompt of the loop; the backend posts it (defaults to {@link goal}). */

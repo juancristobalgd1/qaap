@@ -342,6 +342,14 @@ export interface QaapAgentConversationStoreContext {
      * provide it.
      */
     seedWorktreeTurnAttachments?(conv: QaapAgentConversation): Promise<void> | undefined;
+    /** Prompt lines of composer attachments kept in the attachment store (absent without one). */
+    attachmentPromptLines?(refs: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[]): string[];
+    /** Absolute storage paths of the existing image attachments of `refs`. */
+    attachmentImagePaths?(refs: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[]): string[];
+    /** Drops a deleted conversation's references to stored attachments (files no conversation references are deleted). */
+    releaseConversationAttachments?(conversationId: string): void;
+    /** Records that a conversation references stored attachments (idempotent). */
+    bindConversationAttachments?(conversationId: string, attachmentIds: readonly string[]): void;
     stripLeadingAgentMention(content: string): string;
     buildPrompt(conv: QaapAgentConversation, turnAgentId: string): string;
     contextPreambleWithCompaction(contextPreamble: string | undefined, summary: string): string;

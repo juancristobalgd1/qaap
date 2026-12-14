@@ -195,7 +195,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
         const lastTurn = this.latestUserMessage(conv);
         // Taken before posting so the anchor turn counts as started within the loop.
         const now = Date.now();
-        const posted = this.postLoopTurn(conv, prompt, 1, lastTurn, readQaapPluginIds(request.pluginIds));
+        const posted = this.postLoopTurn(conv, prompt, 1, lastTurn, readQaapPluginIds(request.pluginIds), request.resolvedAttachments);
         const anchor = this.latestUserMessage(posted);
         let state = createGoalLoopState({ goal, budget, anchorUserMessageId: anchor?.id ?? '', now });
         if (posted.status !== 'streaming' || !anchor) {
@@ -379,7 +379,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
     }
 
     protected postLoopTurn(conv: QaapAgentConversation, prompt: string, iteration: number, previousTurn: QaapAgentMessage | undefined,
-        pluginIds?: readonly string[]): QaapAgentConversation {
+        pluginIds?: readonly string[], attachments?: QaapStartAgentGoalLoopRequest['resolvedAttachments']): QaapAgentConversation {
         try {
             return this.store.postUserMessage(
                 conv.id,
@@ -392,7 +392,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
                 conv.approvalPolicyId,
                 conv.toolApprovalRules,
                 undefined,
-                { goalLoopIteration: iteration, ...(pluginIds ? { pluginIds } : {}) },
+                { goalLoopIteration: iteration, ...(pluginIds ? { pluginIds } : {}), ...(attachments?.length ? { attachments } : {}) },
             );
         } catch (error) {
             console.warn('[qaap-agent-goal-loop] could not post the loop turn:', error);

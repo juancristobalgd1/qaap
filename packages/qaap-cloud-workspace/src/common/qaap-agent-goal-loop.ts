@@ -82,6 +82,13 @@ export interface QaapAgentGoalLoopState {
 /** POST body for `/agent-conversations/:id/goal-loop/start`. */
 export interface QaapStartAgentGoalLoopRequest {
     readonly pluginIds?: readonly string[];
+    /** Ids of the composer attachments of the first prompt (uploaded to the attachment store beforehand). */
+    readonly attachments?: ReadonlyArray<{ readonly id: string }>;
+    /**
+     * Server-set only (the start route overwrites it): the stored, owner-checked refs of {@link attachments}. The first
+     * loop turn carries them; later loop turns replay them through the transcript.
+     */
+    readonly resolvedAttachments?: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[];
     readonly goal: string;
     readonly budget?: Partial<QaapAgentGoalLoopBudget>;
     /** First prompt of the loop; defaults to {@link goal}. */

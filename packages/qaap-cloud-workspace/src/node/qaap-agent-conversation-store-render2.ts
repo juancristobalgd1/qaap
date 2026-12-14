@@ -335,10 +335,10 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
     ctx.observability?.recordSessionStarted(conversation);
     ctx.fire({ type: 'created', conversation: toConversationSummary(conversation) });
     void ctx.persist();
-    if (request.message?.trim()) {
+    if (request.message?.trim() || request.messageAttachments?.length) {
         ctx.postUserMessage(
             id,
-            request.message.trim(),
+            request.message?.trim() ?? '',
             undefined,
             undefined,
             request.autoApprove === false ? false : request.autoApprove === true ? true : undefined,
@@ -346,8 +346,9 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
             request.approvalPolicyId,
             request.toolApprovalRules,
             request.latencyMarks,
-            (request.messageContextPreamble || request.delegation || request.interactiveQuestions || request.pluginIds?.length)
+            (request.messageContextPreamble || request.delegation || request.interactiveQuestions || request.pluginIds?.length || request.messageAttachments?.length)
                 ? {
+                    ...(request.messageAttachments?.length ? { attachments: request.messageAttachments } : {}),
                     ...(request.messageContextPreamble ? { contextPreamble: request.messageContextPreamble } : {}),
                     ...(request.delegation ? { noMentionRouting: true } : {}),
                     ...(request.interactiveQuestions ? { interactiveQuestions: true } : {}),
@@ -371,6 +372,18 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
 // ─── Delivery mode helpers ────────────────────────────────────────────────────
 
 /**
+ * The attachments of a batch of queued messages, merged in queue order without duplicates, as an options fragment
+ * (empty when none carry attachments).
+ */
+export function mergedQueuedAttachments(
+    batch: ReadonlyArray<Pick<QaapPendingUserMessage, 'attachments'>>,
+): { readonly attachments?: QaapPendingUserMessage['attachments'] } {
+    const seen = new Set<string>();
+    const merged = batch.flatMap(message => message.attachments ?? []).filter(ref => !seen.has(ref.id) && !!seen.add(ref.id));
+    return merged.length ? { attachments: merged } : {};
+}
+
+/**
  * Enqueue a user message into the conversation's `pendingUserMessages` queue (delivery mode
  * `'queue'`). The message is accepted immediately (202) and will be drained when the running
  * agent finishes its turn. Multiple queued messages may be batched into a single agent turn.
@@ -390,6 +403,7 @@ export function enqueuePendingMessageExtracted(
         content: userMessage.content,
         createdAt: userMessage.createdAt,
         ...(userMessage.pluginIds?.length ? { pluginIds: userMessage.pluginIds } : {}),
+        ...(userMessage.attachments?.length ? { attachments: userMessage.attachments } : {}),
         ...(turnAgentId ? { turnAgentId } : {}),
         ...(sealedTurnModel ? { turnAgentModel: sealedTurnModel } : {}),
         ...(clientMessageId ? { clientMessageId } : {}),
@@ -490,7 +504,7 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
             undefined,
             undefined,
             undefined,
-            { clientMessageId: msg.clientMessageId, pluginIds: msg.pluginIds },
+            { clientMessageId: msg.clientMessageId, pluginIds: msg.pluginIds, ...(msg.attachments?.length ? { attachments: msg.attachments } : {}) },
         );
     } else {
         // Multiple messages: batch into a single turn to save tokens.
@@ -512,6 +526,7 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
                 clientMessageId: first.clientMessageId,
                 batchedFromMessageIds: batchedIds,
                 pluginIds: [...new Set(batch.flatMap(message => message.pluginIds ?? []))],
+                ...mergedQueuedAttachments(batch),
             },
         );
     }
@@ -616,7 +631,9 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
     const mergedContent = batch.length === 1
         ? batch[0].content
         : batch.map((message: QaapPendingUserMessage) => message.content).join('\n\n---\n\n');
-    if (batch.some(message => message.pluginIds?.length) || !ctx.taskRunner.injectStdioUserMessage(taskId, mergedContent)) {
+    // Plugins and attachments need a freshly spawned turn (plugin flags, attachment path lines / --image).
+    if (batch.some(message => message.pluginIds?.length || message.attachments?.length)
+        || !ctx.taskRunner.injectStdioUserMessage(taskId, mergedContent)) {
         return;
     }
     const existingTimer = ctx.drainTimers?.get(conversationId);
@@ -693,7 +710,12 @@ export function dispatchQueuedMessageExtracted(ctx: QaapAgentConversationStoreCo
         undefined,
         undefined,
         // Only the user dispatches a queued message explicitly, so they are there to answer questions.
-        { interactiveQuestions: true, pluginIds: pending.pluginIds, ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}) },
+        {
+            interactiveQuestions: true,
+            pluginIds: pending.pluginIds,
+            ...(pending.attachments?.length ? { attachments: pending.attachments } : {}),
+            ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}),
+        },
         deliveryMode,
     );
 }
@@ -721,6 +743,10 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
     }
     // Desktop ↔ cloud handoff: only the side holding the lease starts turns (doc/qaap-cloud-handoff.md).
     assertQaapConversationWritableHere(conv);
+    if (internal?.attachments?.length) {
+        // Before the message exists anywhere (queue or transcript): the conversation now holds a reference.
+        ctx.bindConversationAttachments?.(id, internal.attachments.map(ref => ref.id));
+    }
     if (internal?.clientMessageId) {
         // A queued submission is accepted before it becomes a transcript message. Include the
         // pending queue in the idempotency check so a retry cannot enqueue the same follow-up twice.
@@ -747,6 +773,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                 createdAt: Date.now(),
                 ...(internal.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
                 ...(internal.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
+                ...(internal.attachments?.length ? { attachments: internal.attachments } : {}),
             },
             turnAgentId,
             sealedTurnModel,
@@ -793,6 +820,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                             createdAt: Date.now(),
                             ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
+                    ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                         },
                         ctx.resolveTurnAgent(conv!, content, agentOverride),
                         ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride), agentModelOverride, conv!.ownerLogin),
@@ -811,6 +839,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                             createdAt: Date.now(),
                             ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
+                    ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                         },
                         ctx.resolveTurnAgent(conv, content, agentOverride),
                         ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride), agentModelOverride, conv.ownerLogin),
@@ -832,6 +861,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                         createdAt: Date.now(),
                         ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
+                    ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                     },
                     turnAgentId,
                     sealedTurnModel,
@@ -879,6 +909,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         ...(internal?.clientMessageId ? { clientMessageId: internal.clientMessageId } : {}),
         ...(internal?.contextPreamble ? { contextPreamble: internal.contextPreamble } : {}),
         ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
+        ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
         turnAgentId,
         ...(sealedTurnModel ? { turnAgentModel: sealedTurnModel } : {}),
         ...(internal?.autoContinueRootMessageId
@@ -1111,6 +1142,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
             retryAttempt: nextRetryAttempt(failedMessage),
             ...(failedMessage.contextPreamble ? { contextPreamble: failedMessage.contextPreamble } : {}),
             ...(failedMessage.pluginIds?.length ? { pluginIds: failedMessage.pluginIds } : {}),
+            ...(failedMessage.attachments?.length ? { attachments: failedMessage.attachments } : {}),
         },
     );
 }

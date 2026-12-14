@@ -156,6 +156,8 @@ export interface PostUserMessageInternalOptions {
     /** The authenticated user sent this turn and can answer agent questions mid-turn. */
     readonly interactiveQuestions?: boolean;
     readonly pluginIds?: readonly string[];
+    /** Attachments of this message, already resolved and owner-checked against the attachment store. */
+    readonly attachments?: readonly import('@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract').QaapAgentAttachmentRef[];
     /** Durable visual repair identity; all three fields are written before its task id is sealed. */
     readonly visualRepair?: {
         readonly rootUserMessageId: string;

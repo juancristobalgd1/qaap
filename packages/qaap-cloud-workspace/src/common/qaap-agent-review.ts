@@ -241,12 +241,15 @@ export function buildAgentReviewPrompt(options: {
     readonly diffCapChars?: number;
     /** Qaap's own check result for this turn, passed in as evidence. */
     readonly verification?: QaapAgentTaskVerification;
+    /** One line per file the user attached to the task (absolute storage path); the reviewer may open them read-only. */
+    readonly attachmentPromptLines?: readonly string[];
 }): string {
     const cap = options.diffCapChars ?? DEFAULT_REVIEW_DIFF_CAP_CHARS;
     const diff = options.diff.length > cap ? `${options.diff.slice(0, cap)}\n…(diff truncated)` : options.diff;
     return [
         'You are an INDEPENDENT senior code reviewer with a clean context. Another agent just finished a task in this repository and its uncommitted changes are still in the working tree.',
         `The task that produced the changes was started with: ${options.originalCommand}`,
+        ...(options.attachmentPromptLines?.length ? ['', 'User attachments:', ...options.attachmentPromptLines] : []),
         '',
         describeVerificationEvidence(options.verification),
         '',

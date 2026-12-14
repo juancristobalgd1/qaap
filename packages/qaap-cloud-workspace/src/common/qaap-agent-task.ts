@@ -192,6 +192,11 @@ export interface QaapAgentTask {
      * constraints ("only that text", "do not push").
      */
     readonly userRequest?: string;
+    /**
+     * One line per composer attachment of the turn's user message (absolute storage path, type, size). Repeated in the
+     * verification fix and adversarial review prompts so those turns can open the same files.
+     */
+    readonly attachmentPromptLines?: readonly string[];
     /** Backend self-verification result for QAIQ tasks that edited files. */
     readonly verification?: QaapAgentTaskVerification;
     /** Independent adversarial review verdict for high-risk tasks (second agent, clean context). */
@@ -292,6 +297,13 @@ export type QaapAgentTaskDelegationRole = 'parent' | 'child';
 
 export interface QaapCreateAgentTaskRequest {
     readonly pluginIds?: readonly string[];
+    /**
+     * Server-only (the HTTP endpoint drops it): the attachment lines of the turn's user message, already in
+     * {@link prompt}; kept apart for the verification fix and review prompts.
+     */
+    readonly attachmentPromptLines?: readonly string[];
+    /** Server-only (the HTTP endpoint drops it): absolute storage paths of the turn's image attachments (Codex `--image`). */
+    readonly imagePaths?: readonly string[];
     /** Reused by a client retry so a slow POST cannot start the same task twice. */
     readonly clientRequestId?: string;
     /** True when the task runs in its own git worktree. Omitted or false means the shared working tree of `cwd`. */

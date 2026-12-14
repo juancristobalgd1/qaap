@@ -60,6 +60,7 @@ import {
     type QaapDelegationWiring,
 } from './qaap-agent-delegation-launch';
 import { appendQaapAgentPluginArgs } from './qaap-agent-plugin-injection';
+import { insertQaapCodexImageArgs } from './qaap-codex-image-args';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { formatQaapUserMcpDetachedHintNote } from './user-mcp/qaap-user-mcp-detached-hint-note';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
@@ -774,9 +775,11 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 const commandTask = ctx.tasks.get(task.id) ?? task;
                 const next: QaapAgentTask = {
                     ...commandTask,
-                    command: appendQaapAgentPluginArgs(command, pluginTurn),
+                    // Codex reads the turn's images natively (`--image`); every harness also has their path lines in the prompt.
+                    command: appendQaapAgentPluginArgs(insertQaapCodexImageArgs(command, agentId, request.imagePaths, quoteShellArg), pluginTurn),
                     agentId,
                     ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
+                    ...(request.attachmentPromptLines?.length ? { attachmentPromptLines: request.attachmentPromptLines } : {}),
                     // Resolved here, not by the caller: only now is the concrete backend known (an
                     // unpinned dispatch falls through to the runner's own default agent).
                     ...(task.readOnlyWorkspace

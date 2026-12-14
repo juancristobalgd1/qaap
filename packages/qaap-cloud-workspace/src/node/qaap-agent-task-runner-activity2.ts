@@ -472,6 +472,11 @@ export function buildAgentVerificationFixPromptExtracted(ctx: QaapAgentTaskRunne
                 request,
                 '',
             ] : []),
+            ...(task?.attachmentPromptLines?.length ? [
+                'User attachments:',
+                ...task.attachmentPromptLines,
+                '',
+            ] : []),
             'Scope rules:',
             ...(scopePaths.length > 0 ? [
                 `- Only edit these files, which this task already changed: ${scopePaths.slice(0, 50).join(', ')}.`,

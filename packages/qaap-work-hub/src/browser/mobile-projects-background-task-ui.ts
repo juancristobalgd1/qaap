@@ -654,6 +654,14 @@ export class MobileProjectsBackgroundTaskUi {
         const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
         // Uploaded attachments of the first message go by id; their paths never enter the prompt text.
         const attachments = composerAttachmentBodyRefs(options.variables);
+        if (attachments && options.runInCloud && !options.untilDone) {
+            // The cloud side has its own attachment store: carrying stored attachments across the move is not built yet
+            // (handoff phase), so refuse instead of starting the task without them.
+            throw new Error(nls.localize(
+                'qaap/composer/attachmentsNotInCloudYet',
+                'Attachments cannot be sent with a task started in Qaaq cloud yet. Remove them or run the task here.',
+            ));
+        }
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
             cwd,
@@ -704,7 +712,7 @@ export class MobileProjectsBackgroundTaskUi {
             return { summary: movedSummary, outbound };
         }
         if (options.untilDone) {
-            const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds);
+            const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds, attachments);
             const startedSummary = conversationToSummary(started);
             this.host.conversations?.recordSnapshot(startedSummary);
             return { summary: startedSummary, outbound };
@@ -741,10 +749,16 @@ export class MobileProjectsBackgroundTaskUi {
         draft: string,
         outbound: string,
         pluginIds?: readonly string[],
+        attachments?: ReadonlyArray<{ readonly id: string }>,
     ): Promise<QaapAgentConversationDTO> {
         try {
             await this.boundedSubmitStage(
-                startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound, pluginIds }),
+                startGoalLoop(conversationId, {
+                    goal: draft.trim() || outbound,
+                    initialPrompt: outbound,
+                    pluginIds,
+                    ...(attachments?.length ? { attachments } : {}),
+                }),
                 30_000,
                 'starting the goal loop',
             );

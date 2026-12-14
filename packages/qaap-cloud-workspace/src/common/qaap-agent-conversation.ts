@@ -7,6 +7,7 @@ import type { QaapAgentClosingReport } from './qaap-agent-closing-report';
 import type { QaapExternalTaskOrigin } from './qaap-external-task';
 import type { QaapDelegationIsolation } from './qaap-agent-delegation-protocol';
 import type { QaapTurnUsage } from './qaap-turn-usage';
+import type { QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import type { QaapProviderRetryStatus } from '@theia/qaap-shared-core/lib/common/qaap-pi-json-stream';
 import { buildConversationListMetrics } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
 import { agentActivityField, excerptConversationMessageError, isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -79,6 +80,8 @@ export const QAAP_DEFAULT_DELIVERY_MODE: QaapMessageDeliveryMode = 'queue';
  */
 export interface QaapPendingUserMessage {
     readonly pluginIds?: readonly string[];
+    /** Composer attachments kept in the attachment store (never in the project); refs come from the store, not the client. */
+    readonly attachments?: readonly QaapAgentAttachmentRef[];
     readonly id: string;
     readonly content: string;
     readonly createdAt: number;
@@ -121,6 +124,8 @@ export type QaapAgentMessageSegment =
 
 export interface QaapAgentMessage {
     readonly pluginIds?: readonly string[];
+    /** Composer attachments kept in the attachment store (never in the project); refs come from the store, not the client. */
+    readonly attachments?: readonly QaapAgentAttachmentRef[];
     readonly id: string;
     readonly role: QaapAgentMessageRole;
     readonly content: string;
@@ -636,6 +641,8 @@ export interface QaapAgentConversationAllResponse {
 
 export interface QaapCreateAgentConversationRequest {
     readonly pluginIds?: readonly string[];
+    /** Ids of attachments uploaded to the attachment store; resolved and owner-checked server-side. */
+    readonly attachments?: ReadonlyArray<{ readonly id: string }>;
     readonly cwd: string;
     readonly agent?: string;
     readonly title?: string;
@@ -643,6 +650,8 @@ export interface QaapCreateAgentConversationRequest {
     readonly message?: string;
     /** Server-set only (the create endpoint): the first turn may ask the user questions mid-turn. */
     readonly interactiveQuestions?: boolean;
+    /** Server-set only (the create endpoint): the first message's attachments, resolved and owner-checked against the store. */
+    readonly messageAttachments?: readonly QaapAgentAttachmentRef[];
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     /** @deprecated Use {@link agentModel}. */
     readonly qaiqModel?: QaapCreateAgentTaskQaiqModel;
@@ -702,6 +711,8 @@ export interface QaapCreateAgentConversationRequest {
 
 export interface QaapPostAgentMessageRequest {
     readonly pluginIds?: readonly string[];
+    /** Ids of attachments uploaded to the attachment store; resolved and owner-checked server-side. */
+    readonly attachments?: ReadonlyArray<{ readonly id: string }>;
     readonly content: string;
     /** ID of the optimistic user row that this request confirms. */
     readonly clientMessageId?: string;

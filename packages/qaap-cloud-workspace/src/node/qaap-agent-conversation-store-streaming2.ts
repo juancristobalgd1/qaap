@@ -170,6 +170,12 @@ export function forkExtracted(ctx: QaapAgentConversationStoreContext, id: string
             })),
         };
         ctx.conversations.set(forked.id, forked);
+        // The fork shares the stored attachments of its messages (many-to-many; each conversation holds a reference).
+        const attachmentIds = [...new Set([...forked.messages, ...(forked.pendingUserMessages ?? [])]
+            .flatMap(message => (message.attachments ?? []).map(ref => ref.id)))];
+        if (attachmentIds.length) {
+            ctx.bindConversationAttachments?.(forked.id, attachmentIds);
+        }
         ctx.fire({ type: 'created', conversation: toConversationSummary(forked) });
         void ctx.persist();
         return forked;
@@ -188,6 +194,7 @@ export function deleteExtracted(ctx: QaapAgentConversationStoreContext, id: stri
         }
         ctx.fire({ type: 'deleted', conversationId: id, cwd: conv.cwd });
         void fsp.rm(ctx.visualEvidenceDirectory(id), { recursive: true, force: true }).catch(() => undefined);
+        ctx.releaseConversationAttachments?.(id);
         void ctx.persist();
         return true;
 }

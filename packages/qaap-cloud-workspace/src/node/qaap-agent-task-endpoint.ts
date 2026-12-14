@@ -1167,6 +1167,10 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 // Server-only: decided from the conversation (buildTaskCreateRequest). A client claiming `parent`
                 // would ask for the delegation tools; one claiming `child` would skip the shared-tree queue.
                 delegationRole: undefined,
+                // Server-only: resolved from stored, owner-checked attachments (buildTaskCreateRequest). A client path
+                // here would hand the agent (and Codex `--image`) any file the backend can name.
+                attachmentPromptLines: undefined,
+                imagePaths: undefined,
             };
             // A failed write blocks every new task until something persists again. Retry once here
             // so a transient failure (for example a temp-file collision) clears on the next user

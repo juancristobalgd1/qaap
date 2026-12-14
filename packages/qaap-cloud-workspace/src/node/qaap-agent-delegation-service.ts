@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
+import type { QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -870,12 +871,31 @@ export class QaapAgentDelegationService {
                 this.store.rename(queuedChild.id, { title });
                 return queuedChild.id;
             }
-            const started = this.store.create({ ...common, message: this.childPrompt(request.prompt, isolation) }, parent.ownerLogin);
+            const parentAttachments = this.parentTurnAttachments(parent.id);
+            const started = this.store.create({
+                ...common,
+                message: this.childPrompt(request.prompt, isolation),
+                ...(parentAttachments.length ? { messageAttachments: parentAttachments } : {}),
+            }, parent.ownerLogin);
             this.store.rename(started.id, { title });
             return started.id;
         } catch (error) {
             throw new QaapAgentDelegationError('internal', `Could not start the child: ${this.describe(error)}`);
         }
+    }
+
+    /**
+     * The attachments of the parent's latest user message (the turn that delegates). A child gets the same path lines,
+     * so it can open the files the user attached; the child conversation takes its own reference on them.
+     */
+    protected parentTurnAttachments(parentId: string): readonly QaapAgentAttachmentRef[] {
+        const messages = this.store.get(parentId)?.messages ?? [];
+        for (let index = messages.length - 1; index >= 0; index--) {
+            if (messages[index].role === 'user') {
+                return messages[index].attachments ?? [];
+            }
+        }
+        return [];
     }
 
     /** Posts the first message of queued children while the parent has free slots, in creation order. */
@@ -913,8 +933,9 @@ export class QaapAgentDelegationService {
             this.patchChild(child.id, { pendingPrompt: undefined });
             try {
                 // Pinned to the child's harness: the prompt is model-written, its `@mentions` never route the turn.
+                const parentAttachments = this.parentTurnAttachments(parentId);
                 this.store.postUserMessage(child.id, prompt, child.agentId, undefined, undefined, child.interactionModeId ?? 'agent',
-                    undefined, undefined, undefined, { noMentionRouting: true });
+                    undefined, undefined, undefined, { noMentionRouting: true, ...(parentAttachments.length ? { attachments: parentAttachments } : {}) });
             } catch (error) {
                 this.patchChild(child.id, { startFailure: this.describe(error) });
             }
