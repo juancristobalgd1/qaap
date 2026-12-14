@@ -353,7 +353,6 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     // Missing project folder: a banner above the composer, checked after the mount so it never delays it.
     void showMissingProjectFolderBanner({
         project,
-        folderPath: cwd,
         anchor: column,
         folderExists: target => ctx.host.projectsService.projectFolderExists(target),
         stillMounted: () => ctx.host.transcriptComposerHost === host && ctx.host.transcriptComposerMountKey === mountKey,
