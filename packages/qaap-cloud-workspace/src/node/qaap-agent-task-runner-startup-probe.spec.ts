@@ -24,7 +24,7 @@ describe('qaap agent task runner startup probes', function (): void {
     beforeEach(() => {
         sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-qaiq-probe-'));
         qaiq = path.join(sandbox, 'qaiq');
-        fs.writeFileSync(qaiq, '#!/bin/sh\nsleep 1.5\necho "0.0.0-test (QAIQ)"\n');
+        fs.writeFileSync(qaiq, '#!/bin/sh\nsleep 0.2\necho "0.0.0-test (QAIQ)"\n');
         fs.chmodSync(qaiq, 0o755);
         logged = [];
         originalLog = console.log;
@@ -45,7 +45,7 @@ describe('qaap agent task runner startup probes', function (): void {
         logDetectedAgentsExtracted(ctx, () => qaiq);
         const blockedMs = Date.now() - started;
 
-        expect(blockedMs, 'qaiq --version must not run synchronously at startup').to.be.lessThan(750);
+        expect(blockedMs, 'qaiq --version must not run synchronously at startup').to.be.lessThan(150);
         expect(logged.some(line => line.includes('detected agents: qaiq'))).to.equal(true);
 
         const deadline = Date.now() + 5_000;

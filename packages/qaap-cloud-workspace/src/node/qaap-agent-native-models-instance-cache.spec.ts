@@ -19,11 +19,12 @@ import {
 describe('qaap-agent-native-models per harness instance cache', () => {
     let sandbox: string;
     let originalPath: string | undefined;
+    let previousStoreDir: string | undefined;
 
     beforeEach(() => {
         sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-native-instance-'));
         // Persisted catalogs must never reach the real ~/.qaap from a test.
-        setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
+        previousStoreDir = setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
         clearNativeAgentModelCache();
         originalPath = process.env.PATH;
         fs.writeFileSync(path.join(sandbox, 'cursor-agent'), '#!/bin/sh\necho auto\necho cursor-private-model\n', { mode: 0o755 });
@@ -31,8 +32,13 @@ describe('qaap-agent-native-models per harness instance cache', () => {
     });
 
     afterEach(() => {
-        process.env.PATH = originalPath;
+        if (originalPath === undefined) {
+            delete process.env.PATH;
+        } else {
+            process.env.PATH = originalPath;
+        }
         clearNativeAgentModelCache();
+        setNativeModelCatalogStoreDirForTests(previousStoreDir);
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
 

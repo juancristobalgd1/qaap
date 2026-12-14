@@ -14,6 +14,7 @@ import { buildQaapOwnerlessAgentInvocation, type QaapOwnerlessAgentRunAs } from 
 import {
     clearNativeAgentModelCache,
     prepareNativeAgentModels,
+    setNativeModelCatalogStoreDirForTests,
     setOwnerlessNativeModelDiscoveryPolicy,
     type NativeModelDiscoverySpawn,
 } from './qaap-agent-native-models';
@@ -100,10 +101,18 @@ describe('owner-less agent CLI runs never use the backend uid where agents drop 
 
     describe('cold-cache refresh without a spawner (native models policy)', () => {
         let restore: () => void = () => undefined;
-        beforeEach(() => clearNativeAgentModelCache());
+        let sandbox: string;
+        let previousStoreDir: string | undefined;
+        beforeEach(() => {
+            sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-ownerless-catalog-'));
+            previousStoreDir = setNativeModelCatalogStoreDirForTests(sandbox);
+            clearNativeAgentModelCache();
+        });
         afterEach(() => {
             restore();
             clearNativeAgentModelCache();
+            setNativeModelCatalogStoreDirForTests(previousStoreDir);
+            fs.rmSync(sandbox, { recursive: true, force: true });
         });
 
         it('runs each owner-less listing through the runner policy, and its skip answers the curated catalog', async () => {

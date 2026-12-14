@@ -95,7 +95,8 @@
   },
   "mocha": {
     "require": [
-      "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root"
+      "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root",
+      "./lib/node/test/qaap-cloud-workspace-spec-isolation"
     ]
   }
 }

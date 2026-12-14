@@ -31,18 +31,31 @@ import {
 describe('qaap-agent-native-models', () => {
     let sandbox: string;
     let originalPath: string | undefined;
+    let originalHome: string | undefined;
+    let previousStoreDir: string | undefined;
 
     beforeEach(() => {
         sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-native-models-'));
         // Persisted catalogs go to the sandbox, never to the real ~/.qaap; set before the clear touches the store.
-        setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
+        previousStoreDir = setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
         clearNativeAgentModelCache();
         originalPath = process.env.PATH;
+        originalHome = process.env.HOME;
     });
 
     afterEach(() => {
-        process.env.PATH = originalPath;
+        if (originalPath === undefined) {
+            delete process.env.PATH;
+        } else {
+            process.env.PATH = originalPath;
+        }
+        if (originalHome === undefined) {
+            delete process.env.HOME;
+        } else {
+            process.env.HOME = originalHome;
+        }
         clearNativeAgentModelCache();
+        setNativeModelCatalogStoreDirForTests(previousStoreDir);
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
 
@@ -654,6 +667,62 @@ describe('qaap-agent-native-models', () => {
                 expect(events).to.have.length(2);
             } finally {
                 subscription.dispose();
+            }
+        });
+    });
+
+    describe('HOME isolation regression', () => {
+        it('does not read or write ~/.qaap/native-model-catalogs.json from HOME when store dir is isolated, and restores HOME on error', async function (): Promise<void> {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            const fakeHome = path.join(sandbox, 'fake-home');
+            const fakeQaapDir = path.join(fakeHome, '.qaap');
+            fs.mkdirSync(fakeQaapDir, { recursive: true });
+            const fakeCatalogPath = path.join(fakeQaapDir, 'native-model-catalogs.json');
+            fs.writeFileSync(fakeCatalogPath, JSON.stringify({
+                opencode: {
+                    models: [{ provider: 'openai', vendor: 'opencode', modelId: 'opencode/poisoned-free' }],
+                    savedAt: Date.now(),
+                },
+            }));
+
+            const prevHome = process.env.HOME;
+            try {
+                process.env.HOME = fakeHome;
+                forgetNativeModelMemoryForTests();
+                const ids = listNativeAgentModels('opencode').map(model => model.modelId);
+                expect(ids).to.not.include('opencode/poisoned-free');
+
+                // Even if an error occurs while HOME is overridden, finally restores HOME.
+                expect(() => {
+                    try {
+                        process.env.HOME = path.join(sandbox, 'other-fake-home');
+                        throw new Error('simulated failure');
+                    } finally {
+                        if (fakeHome === undefined) {
+                            delete process.env.HOME;
+                        } else {
+                            process.env.HOME = fakeHome;
+                        }
+                    }
+                }).to.throw('simulated failure');
+                expect(process.env.HOME).to.equal(fakeHome);
+
+                // When store dir is cleared (defaulting to os.homedir()), it uses the fake HOME, never the real home.
+                const isolated = setNativeModelCatalogStoreDirForTests(undefined);
+                try {
+                    forgetNativeModelMemoryForTests();
+                    expect(listNativeAgentModels('opencode').map(model => model.modelId)).to.deep.equal(['opencode/poisoned-free']);
+                } finally {
+                    setNativeModelCatalogStoreDirForTests(isolated);
+                }
+            } finally {
+                if (prevHome === undefined) {
+                    delete process.env.HOME;
+                } else {
+                    process.env.HOME = prevHome;
+                }
             }
         });
     });

@@ -21,7 +21,7 @@ class TestHasStateClasses extends QaapHasStateClasses {
     }
 }
 
-const flushMutations = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+const flushMutations = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 describe('QaapHasStateClasses', () => {
     let disableSuiteJSDOM: () => void;

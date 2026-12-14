@@ -79,9 +79,11 @@ let persistedNativeModelCatalogs: Map<string, PersistedNativeModelCatalog> | und
  * Points the persisted catalog store at another directory and forgets what was loaded from the previous one.
  * Tests only: production always uses `~/.qaap`, which survives backend restarts.
  */
-export function setNativeModelCatalogStoreDirForTests(dir: string | undefined): void {
+export function setNativeModelCatalogStoreDirForTests(dir: string | undefined): string | undefined {
+    const previous = nativeModelCatalogStoreDir;
     nativeModelCatalogStoreDir = dir;
     persistedNativeModelCatalogs = undefined;
+    return previous;
 }
 
 /**
