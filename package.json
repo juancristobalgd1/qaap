@@ -12,12 +12,12 @@
     "react-dom": "^18.3.1",
     "@types/react": "^18.3.28",
     "@types/react-dom": "^18.3.7",
-    "multer": "^2.4.0",
-    "axios": "^1.16.0",
+    "multer": "^2.5.0",
+    "axios": "^1.20.0",
     "form-data": "^4.0.6",
     "tmp": "^0.2.6",
     "serialize-javascript": "^7.0.5",
-    "dompurify": "^3.4.15",
+    "dompurify": "^3.5.0",
     "adm-zip": "0.6.1",
     "baseline-browser-mapping": "^2.11.24",
     "browserslist": "^4.29.0",
@@ -30,19 +30,19 @@
     "@ai-sdk/openai": "^4.0.32",
     "@ai-sdk/provider": "^4.0.6",
     "@vscode/proxy-agent": "^0.44.0",
-    "@hono/node-server": "2.1.1",
+    "@hono/node-server": "^2.1.6",
     "@modelcontextprotocol/sdk": {
-      "@hono/node-server": "2.1.1"
+      "@hono/node-server": "^2.1.6"
     },
-    "follow-redirects": "^1.16.0",
+    "follow-redirects": "^1.16.2",
     "js-yaml": "^4.3.2",
     "qs": "^6.16.0",
     "stream-json": "3.6.0",
-    "tar": "7.5.22",
+    "tar": "^8.1.8",
     "uuid": "^11.1.1",
     "yaml": "^2.9.0",
     "nx": {
-      "brace-expansion": "5.0.9",
+      "brace-expansion": "^5.0.12",
       "smol-toml": "1.8.0"
     },
     "electron-mocha": {
@@ -59,12 +59,16 @@
     },
     "scanoss": {
       "adm-zip": "0.6.1",
+      "proxy-agent": "^8.0.3",
       "stream-json": "3.6.0",
-      "tar": "7.5.22",
+      "tar": "^8.1.8",
       "uuid": "11.1.1"
     },
     "scanoss@0.40.2": {
-      "tar": "7.5.22"
+      "tar": "^8.1.8"
+    },
+    "@electron/rebuild": {
+      "node-gyp": "^13.2.0"
     },
     "open-collaboration-protocol": {
       "fflate": "0.8.3"
@@ -73,7 +77,7 @@
   },
   "devDependencies": {
     "@eclipse-dash/nodejs-wrapper": "^0.0.1",
-    "@hono/node-server": "2.1.1",
+    "@hono/node-server": "^2.1.6",
     "@types/chai": "4.3.0",
     "@types/chai-spies": "1.0.3",
     "@types/chai-string": "^1.4.0",
@@ -111,12 +115,12 @@
     "nan": "2.28.0",
     "nanoid": "^3.3.19",
     "node-abi": "^4.26.0",
-    "node-gyp": "^11.5.0",
+    "node-gyp": "^13.2.0",
     "nyc": "^17.1.0",
     "postcss-selector-parser": "^7.1.6",
     "proxy-agent": "^8.0.2",
-    "puppeteer": "25.11.0",
-    "puppeteer-core": "25.11.0",
+    "puppeteer": "25.19.0",
+    "puppeteer-core": "25.19.0",
     "puppeteer-to-istanbul": "1.4.0",
     "rimraf": "^5.0.0",
     "sinon": "^12.0.0",

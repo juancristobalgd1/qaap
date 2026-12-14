@@ -159,6 +159,11 @@ const ALLOWED = [
     /^packages\/file-search\/src\/browser\/quick-file-open\.ts$/,
     // Regression coverage for the Qaap keybinding bootstrap seam above.
     /^packages\/file-search\/src\/browser\/quick-file-open\.spec\.ts$/,
+    // Security dependency bumps that cannot be overridden from root package.json
+    // because npm ignores overrides that cross a workspace's direct dependency semver boundary.
+    /^packages\/ai-ide\/package\.json$/,
+    /^packages\/electron\/package\.json$/,
+    /^dev-packages\/ffmpeg\/package\.json$/,
     // Archive extraction seam: route plugin, VSIX, and remote-native archives through
     // @theia/qaap-archive so the unmaintained decompress package is removed from runtime.
     /^packages\/plugin-ext\/package\.json$/,
