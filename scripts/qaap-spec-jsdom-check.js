@@ -61,8 +61,10 @@ function packagePreloadsDom(file) {
     if (!preloadCache.has(dir)) {
         let preloads = false;
         try {
-            const test = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).scripts?.test ?? '';
-            preloads = /--require\s+\S*jsdom/i.test(test);
+            const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+            const test = pkg.scripts?.test ?? '';
+            const mochaRequires = Array.isArray(pkg.mocha?.require) ? pkg.mocha.require : [];
+            preloads = /--require\s+\S*jsdom/i.test(test) || mochaRequires.some(entry => typeof entry === 'string' && /jsdom/i.test(entry));
         } catch {
             preloads = false;
         }

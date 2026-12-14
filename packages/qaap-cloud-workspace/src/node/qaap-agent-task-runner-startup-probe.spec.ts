@@ -24,7 +24,12 @@ describe('qaap agent task runner startup probes', function (): void {
     beforeEach(() => {
         sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-qaiq-probe-'));
         qaiq = path.join(sandbox, 'qaiq');
-        fs.writeFileSync(qaiq, '#!/bin/sh\nsleep 0.2\necho "0.0.0-test (QAIQ)"\n');
+        // Block on a gate file created only after logDetectedAgentsExtracted returns, so any synchronous
+        // execution would deadlock until the 5 s probe timeout instead of logging the version.
+        fs.writeFileSync(
+            qaiq,
+            '#!/bin/sh\nGATE="$(dirname "$0")/gate"\nwhile [ ! -f "$GATE" ]; do sleep 0.02; done\necho "0.0.0-test (QAIQ)"\n',
+        );
         fs.chmodSync(qaiq, 0o755);
         logged = [];
         originalLog = console.log;
@@ -40,17 +45,18 @@ describe('qaap agent task runner startup probes', function (): void {
 
     posixIt('logs the qaiq version without blocking the event loop', async () => {
         const ctx = { detectedAgents: new Map([['qaiq', {}]]) } as unknown as QaapAgentTaskRunnerContext;
+        const gate = path.join(sandbox, 'gate');
 
-        const started = Date.now();
         logDetectedAgentsExtracted(ctx, () => qaiq);
-        const blockedMs = Date.now() - started;
 
-        expect(blockedMs, 'qaiq --version must not run synchronously at startup').to.be.lessThan(150);
         expect(logged.some(line => line.includes('detected agents: qaiq'))).to.equal(true);
+        expect(logged.some(line => line.includes('qaiq: 0.0.0-test (QAIQ)'))).to.equal(false);
+
+        fs.writeFileSync(gate, 'go\n');
 
         const deadline = Date.now() + 5_000;
         while (!logged.some(line => line.includes('qaiq: 0.0.0-test (QAIQ)')) && Date.now() < deadline) {
-            await new Promise(resolve => setTimeout(resolve, 50));
+            await new Promise(resolve => setTimeout(resolve, 20));
         }
         expect(logged).to.include('[qaap-agent-tasks] qaiq: 0.0.0-test (QAIQ)');
     });

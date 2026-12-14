@@ -58,6 +58,12 @@ Run a single test file only after compilation, and point Mocha at compiled outpu
 npx mocha ./packages/core/lib/browser/some-file.spec.js
 ```
 
+For packages that declare `"mocha": { "require": [...] }` in their own `package.json` (for example `@theia/qaap-cloud-workspace` isolation hooks or the Qaap UI packages' JSDOM setup), invoke Mocha from that package's directory so Mocha loads its `package.json#mocha` and resolves relative requires:
+
+```sh
+(cd packages/qaap-work-hub && npx mocha ./lib/browser/some-file.spec.js)
+```
+
 ## Verification expectations
 
 For most code changes:
