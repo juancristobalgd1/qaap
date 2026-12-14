@@ -93,8 +93,17 @@ describe('QaapApiRateLimitContribution', () => {
         expect(limited.body).to.deep.equal({ error: 'Too many requests. Wait a moment and try again.', code: 'rate_limited' });
         expect(call(limit, 'POST', '/qaap/api/github/repositories/owner/repo/open')).to.equal(429);
         expect(call(limit, 'POST', '/qaap/api/github/repositories/open')).to.equal(429);
+        expect(call(limit, 'POST', '/qaap/api/github/workspace-jobs')).to.equal(429);
         expect(call(limit, 'POST', '/qaap/api/preview/claim')).to.equal(200);
         expect(call(limit, 'GET', '/qaap/api/agent-conversations')).to.equal(200);
+    });
+
+    it('counts background repository imports against the expensive bucket, but not their status reads or cancels', () => {
+        const limit = new TestRateLimit('alice', 100, 1);
+        expect(call(limit, 'POST', '/qaap/api/github/workspace-jobs')).to.equal(200);
+        expect(call(limit, 'POST', '/qaap/api/github/workspace-jobs/')).to.equal(429);
+        expect(call(limit, 'POST', '/qaap/api/github/workspace-jobs/abc/cancel')).to.equal(200);
+        expect(call(limit, 'GET', '/qaap/api/github/workspace-jobs/abc')).to.equal(200);
     });
 
     it('does not count dev-preview claims or other mutations against the expensive bucket', () => {

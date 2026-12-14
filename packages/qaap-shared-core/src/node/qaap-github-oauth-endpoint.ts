@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named, optional } from '@theia/core/shared/inversify';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { json } from 'body-parser';
@@ -38,7 +39,6 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
 import { QAAP_PLAN_LIMIT_CODE, QAAP_PLAN_REPO_LIMIT_CODE } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import {
-    QAAP_ANONYMOUS_USER_LOGIN,
     isPathUnderUserWorkspace,
     parseGithubFullNameFromWorkspacePath,
     qaapWorktreesContainerSourceName,
@@ -143,6 +143,13 @@ const WORKSPACE_PREPARE_TIMEOUT_MS = 150_000;
  * budget, so a large repository gets a longer overall deadline; the user can cancel at any time.
  */
 const WORKSPACE_JOB_TIMEOUT_MS = 15 * 60_000;
+/** Code of the answer to an import (open or clone) from a caller without a session; it is what clients read. */
+const QAAP_IMPORT_SIGN_IN_REQUIRED_CODE = 'github_sign_in_required';
+
+/** Message of that answer, localized when it is sent. */
+function importSignInRequiredMessage(): string {
+    return nls.localize('theia/qaap/githubImport/signInRequired', 'Sign in with GitHub to import repositories.');
+}
 /** Staging directories older than this belong to a crashed or abandoned clone and are removed. */
 const STALE_CLONE_STAGING_MS = 30 * 60_000;
 
@@ -223,6 +230,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     protected readonly pullRequestSearch = new QaapGithubPullRequestSearchService();
 
     protected readonly workspaceJobTimeoutMs = WORKSPACE_JOB_TIMEOUT_MS;
+    /** Per user (lowercase login): repository paths being cloned under a reserved plan slot, with how many imports hold each. */
+    protected pendingRepositoryClones?: Map<string, Map<string, number>>;
+    /** Per user: tail of the chain that runs their plan checks one at a time (see reserveNewRepositorySlot). */
+    protected repositorySlotQueues?: Map<string, Promise<void>>;
 
     @inject(QaapGithubWorkspaceJobRegistry) @optional()
     protected readonly workspaceJobs: QaapGithubWorkspaceJobRegistry | undefined;
@@ -1997,6 +2008,12 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (this.refuseReservedWorktreesName(parsed.name, res)) {
             return;
         }
+        if (auth.kind === 'unauthorized') {
+            // Importing clones onto this server's disk: never for a caller without a session (it would be an
+            // unauthenticated, unlimited way to spend disk, network and GitHub API quota).
+            res.status(401).json({ error: importSignInRequiredMessage(), code: QAAP_IMPORT_SIGN_IN_REQUIRED_CODE });
+            return;
+        }
         try {
             let repository: QaapGithubRepositorySummary;
             let accessToken: string | undefined;
@@ -2008,16 +2025,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 // not only repositories returned by /user/repos. GitHub still enforces private-repo
                 // access here because the request carries the authenticated user's token.
                 repository = await this.fetchRepositoryForClone(accessToken, parsed.owner, parsed.name);
-            } else if (auth.kind === 'skip') {
+            } else {
                 userLogin = auth.userLogin;
                 repository = await this.fetchRepositoryForClone(undefined, parsed.owner, parsed.name);
-            } else {
-                repository = await this.fetchRepositoryForClone(undefined, parsed.owner, parsed.name);
-                if (repository.private) {
-                    res.status(401).json({ error: 'Sign in with GitHub to clone private repositories' });
-                    return;
-                }
-                userLogin = QAAP_ANONYMOUS_USER_LOGIN;
             }
             const workspacePath = await this.ensureRepositoryWorkspace(repository, accessToken, userLogin, signal);
             this.rememberGithubCloneSession(userLogin, repository);
@@ -2078,8 +2088,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (this.refuseReservedWorktreesName(target.name, res)) {
             return;
         }
-        if (kind === 'open' && auth.kind === 'unauthorized') {
-            res.status(401).json({ error: 'Not signed in' });
+        if (auth.kind === 'unauthorized') {
+            // Same rule for opening and for cloning by URL: an import needs a session (see handleCloneGithubRepository).
+            res.status(401).json({ error: importSignInRequiredMessage(), code: QAAP_IMPORT_SIGN_IN_REQUIRED_CODE });
             return;
         }
         if (kind === 'open' && auth.kind === 'skip') {
@@ -2094,15 +2105,14 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         const identity = {
             accessToken: auth.kind === 'authenticated' ? auth.session.accessToken : undefined,
-            userLogin: auth.kind === 'unauthorized' ? QAAP_ANONYMOUS_USER_LOGIN : auth.userLogin,
-            anonymous: auth.kind === 'unauthorized',
+            userLogin: auth.userLogin,
         };
         const repositoryRequest: QaapGithubWorkspaceJobRequest = kind === 'open'
             ? { kind, owner: target.owner, name: target.name }
             : { kind, repository: `${target.owner}/${target.name}` };
         try {
             const job = registry.start({
-                ownerKey: identity.anonymous ? undefined : identity.userLogin,
+                ownerKey: identity.userLogin,
                 kind,
                 label: `${target.owner}/${target.name}`,
                 dedupeKey: `${target.owner}/${target.name}`,
@@ -2149,7 +2159,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     protected async runWorkspaceJob(
         request: QaapGithubWorkspaceJobRequest,
         target: { owner: string; name: string },
-        identity: { accessToken: string | undefined; userLogin: string; anonymous: boolean },
+        identity: { accessToken: string | undefined; userLogin: string },
         context: QaapGithubWorkspaceJobContext,
     ): Promise<QaapGithubOpenRepositoryResponse> {
         context.report({ phase: 'resolving', percent: 2 });
@@ -2168,9 +2178,6 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         } else {
             // Clone-by-URL accepts any public repository; GitHub enforces private access via the token.
             repository = await this.fetchRepositoryForClone(identity.accessToken, target.owner, target.name);
-            if (identity.anonymous && repository.private) {
-                throw new QaapGithubWorkspaceJobError('Sign in with GitHub to clone private repositories.', 'sign_in_required');
-            }
         }
         context.relabel(repository.fullName);
         if (context.signal.aborted) {
@@ -2353,7 +2360,25 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (targetExists && (await fs.readdir(target)).length > 0) {
             throw new Error(`Workspace path already exists and is not a Git repository: ${target}`);
         }
-        await this.assertBillingAllowsNewRepo(userLogin);
+        // Reserved until this clone is on disk (then the listing counts it) or has failed: concurrent imports of the
+        // same user can no longer all pass the plan check against the same, not yet grown, repository count.
+        const releaseRepositorySlot = await this.reserveNewRepositorySlot(userLogin, target);
+        try {
+            return await this.cloneNewRepositoryWorkspace(repository, accessToken, target, targetExists, gitOptions, report);
+        } finally {
+            releaseRepositorySlot();
+        }
+    }
+
+    /** The clone half of {@link ensureRepositoryWorkspace}, run while the caller holds a repository slot. */
+    protected async cloneNewRepositoryWorkspace(
+        repository: Pick<QaapGithubRepositorySummary, 'owner' | 'name' | 'cloneUrl'>,
+        accessToken: string | undefined,
+        target: string,
+        targetExists: boolean,
+        gitOptions: QaapGitRunOptions,
+        report: QaapWorkspaceProgressReporter,
+    ): Promise<string> {
         // Clone into a hidden sibling and move it into place only once git succeeded. A cancelled or timed-out
         // git (notably inside a tenant container, where killing the exec client does not stop it) may keep
         // writing after we gave up; it must never leave a half-written `.git` at the path the next open
@@ -2704,13 +2729,71 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         });
     }
 
-    protected async assertBillingAllowsNewRepo(userLogin: string): Promise<void> {
+    /**
+     * Checks the plan allows one more repository for `userLogin` and reserves it for the clone at `target` until the
+     * returned release runs. Checks of one user run one after another, and each counts the clones other reservations
+     * still hold, so N concurrent imports can never all pass against the same count. A second import of the same
+     * `target` shares its slot. Throws the plan errors of {@link assertBillingAllowsNewRepo}.
+     */
+    protected async reserveNewRepositorySlot(userLogin: string, target: string): Promise<() => void> {
+        const key = userLogin.toLowerCase();
+        const pendingByOwner = this.pendingRepositoryClones ??= new Map<string, Map<string, number>>();
+        const queues = this.repositorySlotQueues ??= new Map<string, Promise<void>>();
+        const reservation = (queues.get(key) ?? Promise.resolve()).then(async () => {
+            const pending = pendingByOwner.get(key) ?? new Map<string, number>();
+            // Read when the check runs (after the listing), so a clone that has just moved into place is counted once.
+            await this.assertBillingAllowsNewRepo(userLogin, () => [...pending.keys()]
+                .filter(other => other !== target)
+                .map(other => this.repositoryNameOfWorkspace(userLogin, other)));
+            pending.set(target, (pending.get(target) ?? 0) + 1);
+            pendingByOwner.set(key, pending);
+        });
+        const tail = reservation.catch(() => undefined);
+        queues.set(key, tail);
+        void tail.then(() => {
+            if (queues.get(key) === tail) {
+                queues.delete(key);
+            }
+        });
+        await reservation;
+        let released = false;
+        return () => {
+            if (released) {
+                return;
+            }
+            released = true;
+            const pending = pendingByOwner.get(key);
+            const count = (pending?.get(target) ?? 0) - 1;
+            if (count > 0) {
+                pending!.set(target, count);
+            } else {
+                pending?.delete(target);
+            }
+            if (pending && pending.size === 0) {
+                pendingByOwner.delete(key);
+            }
+        };
+    }
+
+    /** `owner/repo` of a repository workspace path of `userLogin`, the form {@link listActiveRepos} returns. */
+    protected repositoryNameOfWorkspace(userLogin: string, workspacePath: string): string {
+        return path.relative(resolveUserReposRoot(this.reposRoot, userLogin), workspacePath).split(path.sep).join('/');
+    }
+
+    /**
+     * `pendingRepositories`: `owner/repo` of this user's clones still in flight (see {@link reserveNewRepositorySlot}),
+     * read after the listing. Each one counts against the plan unless the listing already has it (a clone that has
+     * just moved into place but still holds its slot while it is seeded), so no repository is counted twice.
+     */
+    protected async assertBillingAllowsNewRepo(userLogin: string, pendingRepositories: () => readonly string[] = () => []): Promise<void> {
         if (!this.billingQuota) {
             return;
         }
         const activeRepositories = await this.listActiveRepos(userLogin);
+        const active = new Set(activeRepositories.map(name => name.toLowerCase()));
+        const pendingClones = new Set(pendingRepositories().map(name => name.toLowerCase()).filter(name => !active.has(name))).size;
         try {
-            await this.billingQuota.assertCanAddActiveRepo(userLogin, activeRepositories.length);
+            await this.billingQuota.assertCanAddActiveRepo(userLogin, activeRepositories.length + pendingClones);
         } catch (err) {
             if (err instanceof QaapPlanRepoLimitError) {
                 // Attach what is counted so the refusal can name the repositories the user should remove.

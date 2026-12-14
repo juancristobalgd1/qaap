@@ -60,6 +60,8 @@ const EXPENSIVE_ROUTE_PATTERNS: readonly RegExp[] = [
     new RegExp(`^${escapeRegExp(QAAP_AGENT_TASK_API_PATH)}/improve-prompt/?$`),
     new RegExp(`^${escapeRegExp(QAAP_GITHUB_API_PATH)}/repositories/open/?$`),
     new RegExp(`^${escapeRegExp(QAAP_GITHUB_API_PATH)}/repositories/[^/]+/[^/]+/open/?$`),
+    // Background imports: the route the Work Hub uses to open and clone repositories today.
+    new RegExp(`^${escapeRegExp(QAAP_GITHUB_API_PATH)}/workspace-jobs/?$`),
 ];
 
 function escapeRegExp(value: string): string {

@@ -12,6 +12,7 @@ import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
 import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import type { QaapProjectSessionSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapPlanRepoLimitError, QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
+import { resolveUserReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 
 describe('QaapGithubOauthEndpoint.enrichSessionWithWorkspaceUri', () => {
 
@@ -584,6 +585,141 @@ describe('QaapGithubOauthEndpoint clone-by-URL lookup', () => {
         expect(res.statusCode).to.equal(400);
         expect(res.body).to.deep.include({ code: 'reserved_worktrees_name' });
         expect(looked).to.equal(false);
+    });
+});
+
+describe('QaapGithubOauthEndpoint imports need a session', () => {
+
+    interface FakeResponse {
+        statusCode?: number;
+        body?: unknown;
+        once(): void;
+        status(code: number): { json(body: unknown): void };
+        json(body: unknown): void;
+    }
+
+    function fakeResponse(): FakeResponse {
+        const res: FakeResponse = {
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: unknown) => { res.body = b; } };
+            },
+            json(b: unknown) {
+                res.statusCode = 200;
+                res.body = b;
+            },
+        };
+        return res;
+    }
+
+    function anonymousEndpoint(): { endpoint: QaapGithubOauthEndpoint; touched: string[] } {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const touched: string[] = [];
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'unauthorized' }) },
+            fetchRepositoryForClone: async () => { touched.push('github'); return { private: false }; },
+            ensureRepositoryWorkspace: async () => { touched.push('clone'); return '/workspace/repos/users/_anonymous/o/r'; },
+            workspaceJobs: { start: () => { touched.push('job'); return { id: 'x' }; } },
+        });
+        return { endpoint, touched };
+    }
+
+    it('refuses a clone by URL without a session before looking the repository up', async () => {
+        const { endpoint, touched } = anonymousEndpoint();
+        const res = fakeResponse();
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: FakeResponse): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'torvalds/linux' } }, res);
+        expect(res.statusCode).to.equal(401);
+        expect(res.body).to.deep.include({ code: 'github_sign_in_required' });
+        expect(touched).to.deep.equal([]);
+    });
+
+    for (const body of [{ kind: 'clone', repository: 'torvalds/linux' }, { kind: 'open', owner: 'torvalds', name: 'linux' }]) {
+        it(`refuses a background ${body.kind} import without a session and starts no job`, () => {
+            const { endpoint, touched } = anonymousEndpoint();
+            const res = fakeResponse();
+            (endpoint as unknown as {
+                handleStartWorkspaceJob(req: { body: unknown; headers: object }, response: FakeResponse): void;
+            }).handleStartWorkspaceJob({ body, headers: {} }, res);
+            expect(res.statusCode).to.equal(401);
+            expect(res.body).to.deep.include({ code: 'github_sign_in_required' });
+            expect(touched).to.deep.equal([]);
+        });
+    }
+});
+
+describe('QaapGithubOauthEndpoint repository slot reservation', () => {
+
+    const reposRoot = path.join(os.tmpdir(), 'qaap-slot-reservation-repos');
+    const workspace = (login: string, name: string): string => path.join(resolveUserReposRoot(reposRoot, login), 'o', name);
+
+    /** Endpoint whose plan allows `limit` repositories; `onDisk` lists the clones on disk (`owner/repo`) when asked. */
+    function endpointWithPlan(limit: number, onDisk: string[] = []): { endpoint: QaapGithubOauthEndpoint; checks: number[]; onDisk: string[] } {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const checks: number[] = [];
+        Object.assign(endpoint, {
+            reposRoot,
+            listActiveRepos: async () => { await new Promise(resolve => setImmediate(resolve)); return [...onDisk]; },
+            billingQuota: {
+                assertCanAddActiveRepo: async (_login: string, current: number) => {
+                    checks.push(current);
+                    if (current >= limit) {
+                        throw new QaapPlanRepoLimitError('starter', limit);
+                    }
+                },
+            },
+        });
+        return { endpoint, checks, onDisk };
+    }
+
+    type Reserve = (login: string, target: string) => Promise<() => void>;
+    const reserveOf = (endpoint: QaapGithubOauthEndpoint): Reserve =>
+        (endpoint as unknown as { reserveNewRepositorySlot: Reserve }).reserveNewRepositorySlot.bind(endpoint);
+
+    it('lets only as many concurrent imports through as the plan has room for', async () => {
+        const { endpoint, checks } = endpointWithPlan(3, ['acme/one']);
+        const reserve = reserveOf(endpoint);
+        const outcomes = await Promise.allSettled(['a', 'b', 'c', 'd'].map(name => reserve('alice', workspace('alice', name))));
+        expect(outcomes.map(outcome => outcome.status)).to.deep.equal(['fulfilled', 'fulfilled', 'rejected', 'rejected']);
+        expect(checks).to.deep.equal([1, 2, 3, 3], 'each check counts the clones still in flight');
+        expect((outcomes[2] as PromiseRejectedResult).reason).to.be.instanceOf(QaapPlanRepoLimitError);
+    });
+
+    it('counts a clone once when it is already on disk but still holds its slot (seeding)', async () => {
+        const { endpoint, checks, onDisk } = endpointWithPlan(3, ['acme/one']);
+        const reserve = reserveOf(endpoint);
+        await reserve('alice', workspace('alice', 'seeding'));
+        onDisk.push('o/seeding');
+        (await reserve('alice', workspace('alice', 'third')))();
+        expect(checks).to.deep.equal([1, 2], 'o/seeding is active and pending at once, but counted once');
+    });
+
+    it('frees the slot when the clone ends, and keeps users apart', async () => {
+        const { endpoint } = endpointWithPlan(1);
+        const reserve = reserveOf(endpoint);
+        const release = await reserve('alice', workspace('alice', 'a'));
+        await reserve('bob', workspace('bob', 'b'));
+        let refused = false;
+        await reserve('Alice', workspace('alice', 'c')).catch(() => { refused = true; });
+        expect(refused, 'the login is compared case-insensitively').to.equal(true);
+        release();
+        release();
+        (await reserve('alice', workspace('alice', 'c')))();
+    });
+
+    it('lets a second import of the same repository share its slot', async () => {
+        const { endpoint } = endpointWithPlan(1);
+        const reserve = reserveOf(endpoint);
+        const first = await reserve('alice', workspace('alice', 'a'));
+        const second = await reserve('alice', workspace('alice', 'a'));
+        first();
+        let refused = false;
+        await reserve('alice', workspace('alice', 'b')).catch(() => { refused = true; });
+        expect(refused, 'the slot stays held while one import of it runs').to.equal(true);
+        second();
+        (await reserve('alice', workspace('alice', 'b')))();
     });
 });
 
