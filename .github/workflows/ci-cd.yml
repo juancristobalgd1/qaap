@@ -319,7 +319,7 @@ jobs:
                   exit 0
                 fi
                 # shellcheck disable=SC2086 # one --scope=<name> word per package
-                npx lerna run test --stream --concurrency=1 ${scopes}
+                npx lerna run test --stream --concurrency=1 --no-bail ${scopes}
                 exit 0
               fi
               echo "::warning::Could not compute the affected packages; running the whole suite."

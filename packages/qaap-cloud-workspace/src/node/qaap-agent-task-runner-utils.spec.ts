@@ -243,9 +243,21 @@ describe('harness connection state', () => {
         this.timeout(25_000);
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-agy-slow-'));
         const file = path.join(dir, 'agy');
-        fs.writeFileSync(file, '#!/bin/sh\nsleep 9\necho "gemini-3.8-flash-high"\nexit 0\n', { mode: 0o755 });
+        const timeoutBin = path.join(dir, 'timeout');
+        const recorded = path.join(dir, 'timeout-args');
+        fs.writeFileSync(file, '#!/bin/sh\necho "gemini-3.8-flash-high"\nexit 0\n', { mode: 0o755 });
+        fs.writeFileSync(
+            timeoutBin,
+            '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$(dirname "$0")/timeout-args"\nshift 3\nexec "$@"\n',
+            { mode: 0o755 },
+        );
         try {
-            const result = spawnSync('sh', ['-c', AGY_CLI_CONNECTION_PROBE_SCRIPT, 'agy-probe', file], { encoding: 'utf8', timeout: 22_000 });
+            const result = spawnSync('sh', ['-c', AGY_CLI_CONNECTION_PROBE_SCRIPT, 'agy-probe', file], {
+                encoding: 'utf8',
+                timeout: 22_000,
+                env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH ?? ''}` },
+            });
+            expect(fs.readFileSync(recorded, 'utf8').trim().split('\n')).to.deep.equal(['-k', '2', '20', file, 'models']);
             expect(classifyAgentConnectionProbe('antigravity', result.status, result.stdout, false)).to.equal('connected');
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });

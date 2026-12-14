@@ -324,9 +324,11 @@ describe('QaapStandaloneTaskModelFallback', () => {
         const notFound = (id: string, suggestions = 'Did you mean: mimo-v2.6-flash-free, deepseek-v4.1-flash-free, flint-40b-free?'): string =>
             `ProviderModelNotFoundError: Model not found: opencode/${id}. ${suggestions}\n`;
 
+        let previousStoreDir: string | undefined;
+
         beforeEach(async () => {
             sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-standalone-fallback-'));
-            setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
+            previousStoreDir = setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
             forgetNativeModelMemoryForTests();
             await prepareNativeAgentModels('opencode', {
                 ownerLogin: 'alice',
@@ -336,6 +338,7 @@ describe('QaapStandaloneTaskModelFallback', () => {
 
         afterEach(() => {
             forgetNativeModelMemoryForTests();
+            setNativeModelCatalogStoreDirForTests(previousStoreDir);
             fs.rmSync(sandbox, { recursive: true, force: true });
         });
 

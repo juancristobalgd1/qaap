@@ -236,7 +236,7 @@ changed_tests() {
         return 0
     fi
     # shellcheck disable=SC2086 # one --scope=<name> word per package
-    npx lerna run test --stream --concurrency=1 $scopes
+    npx lerna run test --stream --concurrency=1 --no-bail $scopes
 }
 
 full_lint() { npx lerna run lint --stream --concurrency 2; }

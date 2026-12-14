@@ -59,7 +59,7 @@
     "sync:llm-provider-icons": "node scripts/qaap-llm-provider-icons-sync.js",
     "check:llm-provider-icons": "node scripts/qaap-llm-provider-icons-sync.js --check",
     "lint": "theiaext lint",
-    "test": "nyc mocha --config ../../configs/mocharc.yml --require ./test-support/ensure-jsdom.js \"./lib/**/*.*spec.js\"",
+    "test": "nyc mocha --config ../../configs/mocharc.yml \"./lib/**/*.*spec.js\"",
     "watch": "theiaext watch"
   },
   "devDependencies": {
@@ -69,8 +69,13 @@
     "extends": "../../configs/nyc.json"
   },
   "mocha": {
+    "exit": true,
     "require": [
-      "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root"
+      "ignore-styles",
+      "reflect-metadata/Reflect",
+      "@theia/test-setup",
+      "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root",
+      "./test-support/ensure-jsdom.js"
     ]
   }
 }

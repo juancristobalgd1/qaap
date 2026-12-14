@@ -182,7 +182,7 @@ describe('QaapAgentTaskEndpoint WebSocket models-changed owner scoping', () => {
             '#!/bin/sh\necho "provider  model  context"\necho "groq  llama-3.3-70b-versatile  128K"\n',
             { mode: 0o755 },
         );
-        setNativeModelCatalogStoreDirForTests(nodePath.join(sandbox, 'store'));
+        const previousStoreDir = setNativeModelCatalogStoreDirForTests(nodePath.join(sandbox, 'store'));
         clearNativeAgentModelCache();
 
         const server = http.createServer();
@@ -252,7 +252,7 @@ describe('QaapAgentTaskEndpoint WebSocket models-changed owner scoping', () => {
             bob?.ws.close();
             await new Promise<void>(resolve => server.close(() => resolve()));
             clearNativeAgentModelCache();
-            setNativeModelCatalogStoreDirForTests(undefined);
+            setNativeModelCatalogStoreDirForTests(previousStoreDir);
             fs.rmSync(sandbox, { recursive: true, force: true });
         }
     });

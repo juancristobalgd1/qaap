@@ -18,17 +18,17 @@ import {
 
 describe('qaap-agent-model-fallback-candidates', () => {
     let sandbox: string;
+    let previousStoreDir: string | undefined;
 
     beforeEach(() => {
         sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-fallback-candidates-'));
-        setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
+        previousStoreDir = setNativeModelCatalogStoreDirForTests(path.join(sandbox, 'store'));
         forgetNativeModelMemoryForTests();
     });
 
     afterEach(() => {
-        // Keep the store on the sandbox (removed below, so it reads empty): resetting to the default would load the
-        // developer's real ~/.qaap catalogs into the specs that run after this one.
         forgetNativeModelMemoryForTests();
+        setNativeModelCatalogStoreDirForTests(previousStoreDir);
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
 

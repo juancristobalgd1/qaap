@@ -46,7 +46,7 @@
     "sync:mcp-plugin-icons": "node scripts/qaap-mcp-plugin-icons-sync.js",
     "check:mcp-plugin-icons": "node scripts/qaap-mcp-plugin-icons-sync.js --check",
     "lint": "theiaext lint",
-    "test": "nyc mocha --config ../../configs/mocharc.yml --require ./test-support/ensure-jsdom.js \"./lib/**/*.*spec.js\"",
+    "test": "nyc mocha --config ../../configs/mocharc.yml \"./lib/**/*.*spec.js\"",
     "watch": "theiaext watch"
   },
   "devDependencies": {
@@ -54,5 +54,14 @@
   },
   "nyc": {
     "extends": "../../configs/nyc.json"
+  },
+  "mocha": {
+    "exit": true,
+    "require": [
+      "ignore-styles",
+      "reflect-metadata/Reflect",
+      "@theia/test-setup",
+      "./test-support/ensure-jsdom.js"
+    ]
   }
 }
