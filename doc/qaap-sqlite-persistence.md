@@ -141,8 +141,9 @@ afterEach(() => {
 
 ## Runtime requirement
 
-`node:sqlite` requires Node.js 22.13.0 or newer (22.5–22.12 only expose it behind
-`--experimental-sqlite`, which Qaap does not pass). Node.js 24 is recommended for
+`node:sqlite` is available without flags from Node.js 22.13.0, but the project
+requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` because `node-gyp` 13.2.0
+and `tar` 8 require those minimum runtime releases. Node.js 24 is recommended for
 development and deployment. Compile before executing compiled tests:
 
 ```bash
