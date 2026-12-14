@@ -216,6 +216,35 @@ jobs:
             kill "$(cat test-results/browser-server.pid)" 2>/dev/null || true
           fi
 
+  ci_tests:
+    name: Require Linux Node 22 & 24 unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: resolve_source
+    if: github.repository == 'juancristobalgd1/qaap'
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout CI verification script
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/qaap-verify-ci-unit-tests.mjs
+          sparse-checkout-cone-mode: false
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+      - name: Verify CI/CD Linux Node 22 & 24 unit tests passed for this SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/qaap-verify-ci-unit-tests.mjs \
+            --repo "${{ github.repository }}" \
+            --sha "${{ needs.resolve_source.outputs.sha }}"
+
   publish_image:
     name: Publish immutable GHCR image
     runs-on: ubuntu-24.04
@@ -250,9 +279,11 @@ jobs:
         shell: bash
         run: |
           SOURCE_SHA="$(git rev-parse HEAD)"
-          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${SOURCE_SHA:0:12}" >> "$GITHUB_OUTPUT"
-          echo "tag=${REGISTRY}/${IMAGE_NAME}:${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$SOURCE_SHA"
+            echo "short_sha=${SOURCE_SHA:0:12}"
+            echo "tag=${REGISTRY}/${IMAGE_NAME}:${SOURCE_SHA}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Resolve QAIQ revision
         id: qaiq
@@ -385,20 +416,183 @@ jobs:
           path: test-results/qaap-image-smoke/
           if-no-files-found: warn
 
-  deploy:
-    name: Deploy to VPS
+  stage_and_verify:
+    name: Validate candidate image on staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    needs: [gate, publish_image, verify_image]
-    # Deploy when the gate passed, or when it was intentionally skipped via workflow_dispatch.
-    # A failed/cancelled gate blocks the deploy.
+    timeout-minutes: 35
+    needs: [gate, ci_tests, publish_image, verify_image]
     if: >-
       always()
       && github.repository == 'juancristobalgd1/qaap'
       && needs.gate.result != 'failure'
       && needs.gate.result != 'cancelled'
+      && needs.ci_tests.result == 'success'
       && needs.publish_image.result == 'success'
       && needs.verify_image.result == 'success'
+    environment: Preview
+    concurrency:
+      group: qaap-staging-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Require VPS release configuration
+        id: ready
+        env:
+          QAAP_VPS_HOST: ${{ secrets.QAAP_VPS_HOST }}
+          QAAP_VPS_SSH_KEY: ${{ secrets.QAAP_VPS_SSH_KEY }}
+          QAAP_VPS_PUBLIC_URL: ${{ secrets.QAAP_VPS_PUBLIC_URL }}
+          QAAP_VPS_SSH_FINGERPRINT: ${{ secrets.QAAP_VPS_SSH_FINGERPRINT }}
+        run: |
+          if [ -z "$QAAP_VPS_HOST" ] || [ -z "$QAAP_VPS_SSH_KEY" ] || [ -z "$QAAP_VPS_PUBLIC_URL" ]; then
+            echo "::error::Configure QAAP_VPS_HOST, QAAP_VPS_SSH_KEY and QAAP_VPS_PUBLIC_URL before releasing."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          if [ -z "$QAAP_VPS_SSH_FINGERPRINT" ]; then
+            echo "::warning::QAAP_VPS_SSH_FINGERPRINT is not set: the deploy does not verify the VPS host key."
+          fi
+
+      - name: Checkout staging and verification scripts
+        if: steps.ready.outputs.configured == 'true'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/qaap-staging-update.sh
+            scripts/qaap-vps-normalize-public-url.sh
+            scripts/qaap-verify-launch-readiness.sh
+            scripts/qaap-release-config-check.js
+            scripts/qaap-verify-auth-api-gate.sh
+            scripts/qaap-vps-post-deploy-user-smoke.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Encode staging updater
+        id: staging_script
+        if: steps.ready.outputs.configured == 'true'
+        shell: bash
+        run: |
+          {
+            echo -n "b64="
+            base64 < scripts/qaap-staging-update.sh | tr -d '\n'
+            echo
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Deploy candidate digest to staging over SSH
+        if: steps.ready.outputs.configured == 'true'
+        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          QAAP_STAGING_IMAGE: ${{ needs.publish_image.outputs.image }}
+          STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
+          STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
+          STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
+        with:
+          host: ${{ secrets.QAAP_VPS_HOST }}
+          fingerprint: ${{ secrets.QAAP_VPS_SSH_FINGERPRINT }}
+          username: ${{ secrets.QAAP_VPS_USER }}
+          key: ${{ secrets.QAAP_VPS_SSH_KEY }}
+          port: ${{ secrets.QAAP_VPS_SSH_PORT }}
+          command_timeout: 25m
+          envs: GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
+          script: |
+            set -euo pipefail
+            REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
+            TMP_SCRIPT="$(mktemp)"
+            trap 'rm -f "$TMP_SCRIPT"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            printf '%s' "$STAGING_SCRIPT_B64" | base64 -d > "$TMP_SCRIPT"
+            chmod +x "$TMP_SCRIPT"
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+            cd "$REPO_DIR"
+            bash "$TMP_SCRIPT" deploy --image "$QAAP_STAGING_IMAGE" --copy-operator-data false
+
+      - name: Verify staging endpoint, smoke gates and exact build SHA
+        if: steps.ready.outputs.configured == 'true'
+        env:
+          QAAP_VPS_PUBLIC_URL: ${{ secrets.QAAP_VPS_PUBLIC_URL }}
+          QAAP_EXPECTED_BUILD_SHA: ${{ needs.publish_image.outputs.source_sha }}
+          QAAP_SMOKE_SESSION: ${{ secrets.QAAP_STAGING_SMOKE_SESSION }}
+          QAAP_SMOKE_COOKIE: ${{ secrets.QAAP_STAGING_SMOKE_COOKIE }}
+        run: |
+          # shellcheck source=scripts/qaap-vps-normalize-public-url.sh
+          source ./scripts/qaap-vps-normalize-public-url.sh
+          PROD_URL="$(qaap_normalize_vps_public_url "$QAAP_VPS_PUBLIC_URL")"
+          HOST_ONLY="${PROD_URL#https://}"
+          HOST_ONLY="${HOST_ONLY#http://}"
+          HOST_ONLY="${HOST_ONLY%%/*}"
+          STAGING_URL="https://staging.${HOST_ONLY}"
+          chmod +x ./scripts/qaap-verify-launch-readiness.sh ./scripts/qaap-verify-auth-api-gate.sh ./scripts/qaap-vps-post-deploy-user-smoke.sh
+          for attempt in $(seq 1 24); do
+            if curl -fsS --max-time 70 -o /dev/null "$STAGING_URL"; then
+              echo "OK: $STAGING_URL"
+              QAAP_BASE_URL="$STAGING_URL" QAAP_ENV_FILE=/nonexistent.env QAAP_EXPECTED_BUILD_SHA="$QAAP_EXPECTED_BUILD_SHA" \
+                ./scripts/qaap-verify-launch-readiness.sh
+              QAAP_BASE_URL="$STAGING_URL" ./scripts/qaap-verify-auth-api-gate.sh
+              DEPLOYED="$(curl -fsS --max-time 70 "$STAGING_URL/qaap/api/auth/config" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build") or "")')"
+              if [[ "$DEPLOYED" != "${QAAP_EXPECTED_BUILD_SHA:0:12}" ]]; then
+                echo "::error::Staging build $DEPLOYED does not match candidate $QAAP_EXPECTED_BUILD_SHA"
+                exit 1
+              fi
+              echo "OK: staging serves exact candidate build $DEPLOYED"
+              if [[ -n "$QAAP_SMOKE_SESSION" || -n "$QAAP_SMOKE_COOKIE" ]]; then
+                ./scripts/qaap-vps-post-deploy-user-smoke.sh "$STAGING_URL" "$QAAP_EXPECTED_BUILD_SHA"
+              else
+                echo "Note: signed-in staging user smoke skipped (QAAP_STAGING_SMOKE_SESSION not configured)."
+              fi
+              exit 0
+            fi
+            echo "waiting for $STAGING_URL ($attempt/24)..."
+            sleep 10
+          done
+          echo "Staging health check failed for $STAGING_URL" >&2
+          exit 1
+
+      - name: Rollback staging to previous release on failure
+        if: failure() && steps.ready.outputs.configured == 'true'
+        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
+          STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
+          STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
+        with:
+          host: ${{ secrets.QAAP_VPS_HOST }}
+          fingerprint: ${{ secrets.QAAP_VPS_SSH_FINGERPRINT }}
+          username: ${{ secrets.QAAP_VPS_USER }}
+          key: ${{ secrets.QAAP_VPS_SSH_KEY }}
+          port: ${{ secrets.QAAP_VPS_SSH_PORT }}
+          command_timeout: 20m
+          envs: GHCR_USERNAME,GHCR_TOKEN,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
+          script: |
+            set -euo pipefail
+            REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
+            TMP_SCRIPT="$(mktemp)"
+            trap 'rm -f "$TMP_SCRIPT"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            printf '%s' "$STAGING_SCRIPT_B64" | base64 -d > "$TMP_SCRIPT"
+            chmod +x "$TMP_SCRIPT"
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+            cd "$REPO_DIR"
+            bash "$TMP_SCRIPT" rollback
+
+  deploy:
+    name: Deploy to VPS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    needs: [gate, ci_tests, publish_image, verify_image, stage_and_verify]
+    # Deploy when the gate passed (or was skipped via workflow_dispatch), Linux Node 22 & 24 unit tests
+    # succeeded for this exact SHA, and staging validated the exact same immutable digest.
+    if: >-
+      always()
+      && github.repository == 'juancristobalgd1/qaap'
+      && needs.gate.result != 'failure'
+      && needs.gate.result != 'cancelled'
+      && needs.ci_tests.result == 'success'
+      && needs.publish_image.result == 'success'
+      && needs.verify_image.result == 'success'
+      && needs.stage_and_verify.result == 'success'
     permissions:
       contents: read
       packages: read
@@ -579,34 +773,73 @@ jobs:
           path: test-results/qaap-agent-smoke/
           if-no-files-found: ignore
 
-  sync_staging:
-    # Staging always runs the image production runs (doc/qaap-ci-invariants.md, "Staging mirrors the production image"):
-    # a failure seen on staging then says something about production. Best effort: a staging problem never turns the
-    # production deploy red, it only leaves a warning.
-    name: Mirror the production image on staging
+  reconcile_staging:
+    # Staging was updated to the candidate digest before production. If production deploy fails or is
+    # cancelled, reconcile staging back to the image production is actually serving so they stay in sync.
+    name: Reconcile staging with production on deploy failure
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    needs: [publish_image, deploy]
+    timeout-minutes: 25
+    needs: [stage_and_verify, deploy]
     if: >-
       always()
       && github.repository == 'juancristobalgd1/qaap'
-      && github.ref == 'refs/heads/master'
-      && needs.deploy.result == 'success'
-      && needs.publish_image.outputs.image != ''
+      && needs.stage_and_verify.result == 'success'
+      && needs.deploy.result != 'success'
+    environment: Preview
+    concurrency:
+      group: qaap-staging-deploy
+      cancel-in-progress: false
     permissions:
-      actions: write
       contents: read
+      packages: read
     steps:
-      - name: Deploy the same image on staging
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ needs.publish_image.outputs.image }}
+      - name: Checkout staging updater
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            scripts/qaap-staging-update.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Encode staging updater
+        id: staging_script
+        shell: bash
         run: |
-          if ! [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]]; then
-            echo "::warning::not mirroring to staging: the published image is not an immutable reference"
-            exit 0
-          fi
-          gh workflow run qaap-staging-deploy.yml --repo "$GITHUB_REPOSITORY" --ref master \
-            -f action=deploy -f image="$IMAGE" -f copy_operator_data=false \
-            || echo "::warning::could not start the staging mirror deploy; run qaap-staging-deploy.yml with image=$IMAGE"
+          {
+            echo -n "b64="
+            base64 < scripts/qaap-staging-update.sh | tr -d '\n'
+            echo
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile staging to active production image
+        uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
+        env:
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
+          STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
+          STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
+        with:
+          host: ${{ secrets.QAAP_VPS_HOST }}
+          fingerprint: ${{ secrets.QAAP_VPS_SSH_FINGERPRINT }}
+          username: ${{ secrets.QAAP_VPS_USER }}
+          key: ${{ secrets.QAAP_VPS_SSH_KEY }}
+          port: ${{ secrets.QAAP_VPS_SSH_PORT }}
+          command_timeout: 20m
+          envs: GHCR_USERNAME,GHCR_TOKEN,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
+          script: |
+            set -euo pipefail
+            REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
+            TMP_SCRIPT="$(mktemp)"
+            trap 'rm -f "$TMP_SCRIPT"; docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+            printf '%s' "$STAGING_SCRIPT_B64" | base64 -d > "$TMP_SCRIPT"
+            chmod +x "$TMP_SCRIPT"
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
+            cd "$REPO_DIR"
+            if PROD_IMAGE="$(bash "$TMP_SCRIPT" resolve-prod-image)"; then
+              echo "Reconciling staging to active production image: $PROD_IMAGE"
+              bash "$TMP_SCRIPT" deploy --image "$PROD_IMAGE" --copy-operator-data false
+            else
+              echo "::warning::Could not resolve active production image; rolling staging back to previous state."
+              bash "$TMP_SCRIPT" rollback
+            fi

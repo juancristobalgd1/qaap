@@ -105,6 +105,13 @@ jobs:
       # Fails if the one-command VPS rollback stops pinning the retained release by digest and commit.
       - name: VPS rollback regression
         run: bash scripts/qaap-vps-rollback.test.sh
+      # Fails if production promotion stops requiring Linux Node 22/24 CI unit tests or pre-prod staging validation.
+      - name: CI unit-test gate regression
+        run: node --test scripts/qaap-verify-ci-unit-tests.test.mjs
+      - name: Staging updater and rollback regression
+        run: bash scripts/qaap-staging-update.test.sh
+      - name: Promotion workflow contract regression
+        run: node --test scripts/qaap-promotion-workflows.test.mjs
       # Pre-warmed handoff host tooling: color selector, updater switch/serial/unchanged paths, coordinator, safe restart.
       - name: Theia color selector regression
         run: bash scripts/qaap-theia-service.test.sh
