@@ -37,7 +37,7 @@ describe('MobileProjectsHomeHubUi.resolveHomePinnedProject', () => {
         };
     }
 
-    function createUi(projects: MobileProjectEntry[]): { ui: MobileProjectsHomeHubUi; host: MobileProjectsHomeHubHost } {
+    function createUi(projects: MobileProjectEntry[], missingFolderIds: readonly string[] = []): { ui: MobileProjectsHomeHubUi; host: MobileProjectsHomeHubHost } {
         const host = {
             projects,
             agentsHubSelectedProjectId: undefined,
@@ -45,6 +45,7 @@ describe('MobileProjectsHomeHubUi.resolveHomePinnedProject', () => {
                 // Hosted Work Hub: the workspace is the multi-repo container, so nothing matches.
                 resolveCurrentWorkspaceProject: () => undefined,
                 getProjectCwd: (entry: MobileProjectEntry & { cwd?: string }) => entry.cwd,
+                isProjectFolderKnownMissing: (entry: MobileProjectEntry) => missingFolderIds.includes(entry.id),
             },
         } as unknown as MobileProjectsHomeHubHost;
         return { ui: new MobileProjectsHomeHubUi(host), host };
@@ -89,5 +90,35 @@ describe('MobileProjectsHomeHubUi.resolveHomePinnedProject', () => {
 
         host.projects = [project('github:alice/OpenDots', 'OpenDots')];
         expect(ui.resolveHomePinnedProject()?.name).to.equal('OpenDots');
+    });
+
+    it('moves a new chat off a removed project to the next valid one, and to none when nothing is left', () => {
+        const { ui, host } = createUi([
+            project('github:alice/vyyq', 'vyyq', { cwd: vyyqCwd }),
+            project('github:alice/OpenDots', 'OpenDots'),
+        ]);
+        expect(ui.resolveHomePinnedProject()?.name).to.equal('vyyq');
+
+        // Remove from list: the optimistic delete drops the project from the list.
+        host.projects = host.projects.filter(entry => entry.name !== 'vyyq');
+        expect(ui.resolveHomePinnedProject()?.name).to.equal('OpenDots');
+
+        host.projects = [];
+        expect(ui.resolveHomePinnedProject()).to.equal(undefined);
+    });
+
+    it('skips a project whose folder is known missing when choosing the default', () => {
+        const { ui } = createUi([
+            project('github:alice/vyyq', 'vyyq', { cwd: vyyqCwd }),
+            project('github:alice/OpenDots', 'OpenDots'),
+        ], ['github:alice/vyyq']);
+        expect(ui.resolveHomePinnedProject()?.name).to.equal('OpenDots');
+    });
+
+    it('offers no default when every project is known to be missing', () => {
+        const { ui } = createUi([
+            project('github:alice/vyyq', 'vyyq', { cwd: vyyqCwd }),
+        ], ['github:alice/vyyq']);
+        expect(ui.resolveHomePinnedProject()).to.equal(undefined);
     });
 });

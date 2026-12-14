@@ -11,11 +11,12 @@ export const MISSING_PROJECT_FOLDER_BANNER_CLASS = 'theia-mobile-sticky-composer
 /** Projects whose missing-folder banner the user dismissed this session. Session state only, never persisted. */
 const dismissedProjectIds = new Set<string>();
 
-/** Input for {@link showMissingProjectFolderBanner}: the composer column the banner sits above, and the checks it needs. */
+/**
+ * Input for {@link showMissingProjectFolderBanner}: the composer column the banner sits above, and the checks it needs.
+ * The banner names the project, never its folder path: a path is an internal server location and overflows a phone.
+ */
 export interface MissingProjectFolderBannerInput {
     readonly project: MobileProjectEntry;
-    /** Folder path to name in the banner, when the project has one. */
-    readonly folderPath: string | undefined;
     readonly anchor: HTMLElement;
     readonly folderExists: (project: MobileProjectEntry) => Promise<boolean | undefined>;
     /** Still the composer that was mounted for this project; a remount discards a stale check. */
@@ -56,8 +57,9 @@ function createMissingProjectFolderBannerElement(input: MissingProjectFolderBann
     icon.setAttribute('aria-hidden', 'true');
     const text = document.createElement('span');
     text.className = `${MISSING_PROJECT_FOLDER_BANNER_CLASS}-text`;
-    text.textContent = input.folderPath
-        ? nls.localize('qaap/mobileProjects/missingProjectFolder', 'This project\'s folder no longer exists: {0}', input.folderPath)
+    const projectName = input.project.name.trim();
+    text.textContent = projectName
+        ? nls.localize('qaap/mobileProjects/missingProjectFolderNamed', 'The folder of “{0}” no longer exists.', projectName)
         : nls.localize('qaap/mobileProjects/missingProjectFolderUnnamed', 'This project\'s folder no longer exists.');
     const actions = document.createElement('div');
     actions.className = `${MISSING_PROJECT_FOLDER_BANNER_CLASS}-actions`;

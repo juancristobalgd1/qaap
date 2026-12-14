@@ -35,11 +35,10 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
         document.body.replaceChildren();
     });
 
-    it('shows the banner above the composer with the folder path when the folder is gone', async () => {
+    it('shows the banner above the composer naming the project, never the server path', async () => {
         const { anchor } = setup();
         await showMissingProjectFolderBanner({
             project,
-            folderPath: '/srv/gone',
             anchor,
             folderExists: async () => false,
             stillMounted: () => true,
@@ -47,8 +46,23 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
         const banner = bannerOf(anchor);
         expect(banner).to.not.equal(null);
         expect(banner!.nextElementSibling).to.equal(anchor);
-        expect(banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-text`)?.textContent)
-            .to.equal('This project\'s folder no longer exists: /srv/gone');
+        const text = banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-text`)?.textContent ?? '';
+        expect(text).to.equal('The folder of “Demo” no longer exists.');
+        expect(text).to.not.include('/');
+        expect(banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-icon`)).to.not.equal(null);
+        expect(banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-actions`)).to.not.equal(null);
+    });
+
+    it('falls back to the unnamed wording when the project has no name', async () => {
+        const { anchor } = setup();
+        await showMissingProjectFolderBanner({
+            project: { ...project, name: '  ' },
+            anchor,
+            folderExists: async () => false,
+            stillMounted: () => true,
+        });
+        expect(bannerOf(anchor)!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-text`)?.textContent)
+            .to.equal('This project\'s folder no longer exists.');
     });
 
     it('stays silent when the folder exists or the existence is unknown', async () => {
@@ -56,7 +70,6 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
             const { anchor } = setup();
             await showMissingProjectFolderBanner({
                 project,
-                folderPath: '/srv/here',
                 anchor,
                 folderExists: async () => exists,
                 stillMounted: () => true,
@@ -70,7 +83,6 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
         const removed: string[] = [];
         await showMissingProjectFolderBanner({
             project,
-            folderPath: '/srv/gone',
             anchor,
             folderExists: async () => false,
             stillMounted: () => true,
@@ -86,7 +98,6 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
         const { anchor } = setup();
         const input = {
             project,
-            folderPath: '/srv/gone',
             anchor,
             folderExists: async () => false,
             stillMounted: () => true,
@@ -105,7 +116,6 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
         const { anchor } = setup();
         await showMissingProjectFolderBanner({
             project,
-            folderPath: '/srv/gone',
             anchor,
             folderExists: async () => false,
             stillMounted: () => false,

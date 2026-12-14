@@ -2632,6 +2632,71 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   border-color: color-mix(in srgb, var(--theia-panel-border) 70%, transparent);
 }
 
+/* Missing project folder (qaap-composer mobile-projects-transcript-missing-folder-banner.ts): a warning notice above the composer. */
+.theia-mobile-sticky-composer-missing-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-editorWarning-foreground) 40%, transparent);
+  background: color-mix(in srgb, var(--theia-editorWarning-foreground) 10%, var(--theia-editorWidget-background));
+  color: var(--theia-foreground);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
+
+.theia-mobile-sticky-composer-missing-folder-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--theia-editorWarning-foreground);
+}
+
+.theia-mobile-sticky-composer-missing-folder-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-sticky-composer-missing-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.theia-mobile-sticky-composer-missing-folder-action {
+  min-height: 28px;
+  margin: 0;
+  padding: 2px 10px;
+  border: 1px solid var(--theia-button-border, transparent);
+  border-radius: 6px;
+  background: var(--theia-button-secondaryBackground);
+  color: var(--theia-button-secondaryForeground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theia-mobile-sticky-composer-missing-folder-action:hover:not(:disabled) {
+  background: var(--theia-button-secondaryHoverBackground);
+}
+
+.theia-mobile-sticky-composer-missing-folder-action:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .theia-mobile-sticky-composer-missing-folder-action {
+    min-height: 44px;
+  }
+}
+
 .theia-mobile-sticky-composer-api-key-banner {
   display: flex;
   flex-wrap: wrap;
