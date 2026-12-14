@@ -10,6 +10,17 @@ ENABLED_DIR="${QAAP_STAGING_CADDY_ENABLED_DIR:-$REPO_DIR/deploy/caddy/staging-en
 CADDY_SRC="${QAAP_STAGING_CADDY_SRC:-deploy/caddy/staging.caddy}"
 PREVIEW_CADDY_SRC="${QAAP_STAGING_PREVIEW_CADDY_SRC:-deploy/caddy/staging-previews.caddy}"
 COMPOSE_FILE="${QAAP_STAGING_COMPOSE_FILE:-deploy/staging/compose.staging.yml}"
+# Staging config of the release being deployed (CI): a base64 tar.gz of deploy/staging/compose.staging.yml,
+# deploy/caddy/staging.caddy and deploy/caddy/staging-previews.caddy. Staging is deployed before the VPS
+# checkout moves to the new release, so without it every staging config change applied one deploy late.
+if [[ -n "${QAAP_STAGING_CONFIG_B64:-}" ]]; then
+    STAGING_CONFIG_DIR="$(mktemp -d)"
+    trap 'rm -rf "$STAGING_CONFIG_DIR"' EXIT
+    printf '%s' "$QAAP_STAGING_CONFIG_B64" | base64 -d | tar -xzf - -C "$STAGING_CONFIG_DIR"
+    [[ -f "$STAGING_CONFIG_DIR/deploy/staging/compose.staging.yml" ]] && COMPOSE_FILE="$STAGING_CONFIG_DIR/deploy/staging/compose.staging.yml"
+    [[ -f "$STAGING_CONFIG_DIR/deploy/caddy/staging.caddy" ]] && CADDY_SRC="$STAGING_CONFIG_DIR/deploy/caddy/staging.caddy"
+    [[ -f "$STAGING_CONFIG_DIR/deploy/caddy/staging-previews.caddy" ]] && PREVIEW_CADDY_SRC="$STAGING_CONFIG_DIR/deploy/caddy/staging-previews.caddy"
+fi
 ROOTLESS_SOCK="${QAAP_ROOTLESS_DOCKER_SOCK:-/run/user/1000/docker.sock}"
 HEALTH_URL="${QAAP_STAGING_HEALTH_URL:-http://127.0.0.1:4874/qaap/api/health}"
 HEALTH_ATTEMPTS="${QAAP_STAGING_HEALTH_ATTEMPTS:-60}"
