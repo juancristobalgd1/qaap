@@ -73,7 +73,9 @@
     "open-collaboration-protocol": {
       "fflate": "0.8.3"
     },
-    "pacote": "21.5.1"
+    "pacote": "21.5.1",
+    "handlebars": "^4.7.10",
+    "@azure/identity": "^4.14.1"
   },
   "devDependencies": {
     "@eclipse-dash/nodejs-wrapper": "^0.0.1",
