@@ -7,6 +7,7 @@ import { resolveOpencodePermissionEnv } from '../../../common/qaap-agent-approva
 import type { QaapAgentPromptTransport } from '../../qaap-agent-task-runner-utils';
 import type { QaapHarnessGateWiring, QaapHarnessPromptTransportProbe, QaapHarnessSpawnQuirks } from '../qaap-harness-adapter';
 import { QAAP_NO_HARNESS_SPAWN_QUIRKS, QaapNativeHarnessAdapter } from './qaap-native-harness-adapter';
+import { withOpencodeAttachmentDirectoryAllowed } from '../../qaap-opencode-attachment-permission';
 
 /** OpenCode: Qaap's plugin (`OPENCODE_CONFIG_CONTENT`) awaits the HTTP gate in `tool.execute.before`. */
 export class QaapOpencodeHarnessAdapter extends QaapNativeHarnessAdapter {
@@ -40,6 +41,9 @@ export class QaapOpencodeHarnessAdapter extends QaapNativeHarnessAdapter {
         });
         if (permission) {
             env.OPENCODE_PERMISSION = permission;
+        }
+        if (task.attachmentReadDirectory) {
+            env.OPENCODE_CONFIG_CONTENT = withOpencodeAttachmentDirectoryAllowed(env.OPENCODE_CONFIG_CONTENT, task.attachmentReadDirectory);
         }
     }
 }

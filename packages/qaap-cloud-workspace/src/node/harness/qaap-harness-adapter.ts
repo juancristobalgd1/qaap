@@ -82,9 +82,9 @@ export interface QaapHarnessLaunchHooks {
     formatModelFlags(agentId: string, binding: QaapQaiqModelBinding, antigravityBin?: QaapAntigravityCliBin): string;
     formatEffortFlags(agentId: string, modelId: string | undefined, effort: string | undefined): string;
     /** Env of the harness child that depends on the harness itself (never credentials). */
-    applyChildEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'agentId' | 'command' | 'autoApprove' | 'readOnlyWorkspace'>): void;
+    applyChildEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'agentId' | 'command' | 'autoApprove' | 'readOnlyWorkspace' | 'attachmentReadDirectory'>): void;
     /** Env that carries the permission policy of a harness whose own default would allow everything (OpenCode). */
-    applyPermissionEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'agentId' | 'command' | 'autoApprove' | 'readOnlyWorkspace'>): void;
+    applyPermissionEnv(env: NodeJS.ProcessEnv, task: Pick<QaapAgentTask, 'agentId' | 'command' | 'autoApprove' | 'readOnlyWorkspace' | 'attachmentReadDirectory'>): void;
     /** Live stdout parser for the transcript, or undefined for a harness whose output is plain text. */
     createStreamAccumulator(agentId: string): QaapAgentStreamAccumulator | undefined;
     /** Live stdout to AG-UI event emitter, or undefined when the harness has none. */

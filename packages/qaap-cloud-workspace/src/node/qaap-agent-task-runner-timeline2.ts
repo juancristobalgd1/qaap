@@ -790,6 +790,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                     agentId,
                     ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
                     ...(request.attachmentPromptLines?.length ? { attachmentPromptLines: request.attachmentPromptLines } : {}),
+                    ...(request.attachmentReadDirectory ? { attachmentReadDirectory: request.attachmentReadDirectory } : {}),
                     // Resolved here, not by the caller: only now is the concrete backend known (an
                     // unpinned dispatch falls through to the runner's own default agent).
                     ...(task.readOnlyWorkspace

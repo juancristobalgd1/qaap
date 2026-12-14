@@ -197,6 +197,11 @@ export interface QaapAgentTask {
      * verification fix and adversarial review prompts so those turns can open the same files.
      */
     readonly attachmentPromptLines?: readonly string[];
+    /**
+     * The owner's attachment directory when this turn carries attachments: harnesses that confine file tools to the
+     * workspace are allowed to READ there (OpenCode `external_directory`; others `--add-dir`). The OS keeps it read-only.
+     */
+    readonly attachmentReadDirectory?: string;
     /** Backend self-verification result for QAIQ tasks that edited files. */
     readonly verification?: QaapAgentTaskVerification;
     /** Independent adversarial review verdict for high-risk tasks (second agent, clean context). */
