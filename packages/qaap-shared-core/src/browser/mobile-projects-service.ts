@@ -12,6 +12,7 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { CommandService } from '@theia/core/lib/common/command';
 import { environment } from '@theia/core/lib/common';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { FileOperationError, FileOperationResult } from '@theia/filesystem/lib/common/files';
 import { FileDialogService } from '@theia/filesystem/lib/browser/file-dialog/file-dialog-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import type {
@@ -298,10 +299,16 @@ export class MobileProjectsService {
             return undefined;
         }
         try {
-            const exists = await this.fileService.exists(project.uri);
-            this.recordProjectFolderExists(project, exists);
-            return exists;
-        } catch {
+            await this.fileService.resolve(project.uri, { resolveMetadata: false });
+            this.recordProjectFolderExists(project, true);
+            return true;
+        } catch (error) {
+            // Only a real "not found" marks the folder missing: `exists()` would also answer false for a dropped
+            // connection or a permission error, and the project would stay hidden as a default after it recovers.
+            if (error instanceof FileOperationError && error.fileOperationResult === FileOperationResult.FILE_NOT_FOUND) {
+                this.recordProjectFolderExists(project, false);
+                return false;
+            }
             return undefined;
         }
     }
