@@ -283,6 +283,38 @@ describe('QaapWorkHubConversationTabs (strip)', () => {
         deepLinked.dispose();
     });
 
+    it('after a reload skips the restore when the host declines it (URL named another project)', async () => {
+        let before: string | undefined = 'c1';
+        const first = new QaapWorkHubConversationTabs({
+            activeConversationId: () => before,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: () => undefined,
+            openNewChat: () => undefined,
+        });
+        first.sync();
+        first.dispose();
+        before = undefined;
+        const opened: string[] = [];
+        const asked: string[] = [];
+        const strip = new QaapWorkHubConversationTabs({
+            activeConversationId: () => undefined,
+            describeConversation: id => ({ title: id }),
+            isConversationDeleted: () => false,
+            openConversation: id => { opened.push(id); },
+            shouldRestoreConversation: id => { asked.push(id); return false; },
+            openNewChat: () => undefined,
+        });
+        strip.sync();
+        await Promise.resolve();
+        strip.sync();
+        expect(asked).to.deep.equal(['c1'], 'asked once, then the restore is given up');
+        expect(opened).to.deep.equal([]);
+        const labels = [...strip.node.querySelectorAll('.qaap-work-hub-conversation-tab')].map(tab => tab.textContent);
+        expect(labels).to.include('c1', 'the tab itself stays in the strip');
+        strip.dispose();
+    });
+
     it('after a reload waits for the conversation list to know the thread before reopening it', async () => {
         let before: string | undefined = 'late';
         const first = new QaapWorkHubConversationTabs({

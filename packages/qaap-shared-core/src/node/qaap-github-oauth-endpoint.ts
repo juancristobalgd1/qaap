@@ -150,6 +150,10 @@ const QAAP_IMPORT_SIGN_IN_REQUIRED_CODE = 'github_sign_in_required';
 function importSignInRequiredMessage(): string {
     return nls.localize('theia/qaap/githubImport/signInRequired', 'Sign in with GitHub to import repositories.');
 }
+/** GitHub answered 401 for the stored token (`fetchGithubRepository` attaches the status to its error). */
+function isGithubUnauthorizedError(err: unknown): boolean {
+    return (err as { status?: number } | undefined)?.status === 401;
+}
 /** Staging directories older than this belong to a crashed or abandoned clone and are removed. */
 const STALE_CLONE_STAGING_MS = 30 * 60_000;
 
@@ -929,6 +933,39 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         this.desktopCredential?.reportRejected(auth.session.accessToken);
         return true;
+    }
+
+    /**
+     * GitHub refused the stored token (401) during an import. Answers the same 401 `session_expired` shape the
+     * repository list uses, never the generic 502, so the client offers "sign in with GitHub again". A desktop's
+     * own credential answers `github_sign_in_required` instead. True when it answered.
+     */
+    protected respondGithubTokenRejected(err: unknown, auth: QaapGithubAuthContext, res: Response): boolean {
+        if (!isGithubUnauthorizedError(err)) {
+            return false;
+        }
+        const code = this.reportDesktopCredentialRejected(auth) ? 'github_sign_in_required' : 'session_expired';
+        res.status(401).json({
+            repositories: [],
+            signedIn: false,
+            code,
+            error: code === 'session_expired' ? 'GitHub session expired' : 'GitHub sign-in required',
+        });
+        return true;
+    }
+
+    /** The background-job form of {@link respondGithubTokenRejected}: a failed job whose `errorCode` the client reads. */
+    protected githubTokenRejectedJobError(err: unknown, auth: QaapGithubAuthContext): QaapGithubWorkspaceJobError | undefined {
+        if (!isGithubUnauthorizedError(err)) {
+            return undefined;
+        }
+        if (this.reportDesktopCredentialRejected(auth)) {
+            return new QaapGithubWorkspaceJobError(importSignInRequiredMessage(), 'github_sign_in_required');
+        }
+        return new QaapGithubWorkspaceJobError(
+            nls.localize('theia/qaap/githubImport/sessionExpired', 'Your GitHub session expired. Sign in with GitHub again.'),
+            'session_expired',
+        );
     }
 
     protected handleAuthSession(req: Request, res: Response): void {
@@ -2039,6 +2076,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             if (this.respondBillingQuotaError(err, res)) {
                 return;
             }
+            if (this.respondGithubTokenRejected(err, auth, res)) {
+                return;
+            }
             const message = err instanceof Error ? err.message : 'Failed to clone GitHub repository';
             res.status(502).json({ error: message });
         }
@@ -2117,7 +2157,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 label: `${target.owner}/${target.name}`,
                 dedupeKey: `${target.owner}/${target.name}`,
                 describeError: err => this.describeWorkspaceJobError(err),
-            }, context => this.runWorkspaceJob(repositoryRequest, target!, identity, context));
+            }, context => this.runWorkspaceJob(repositoryRequest, target!, identity, context).catch(err => {
+                throw this.githubTokenRejectedJobError(err, auth) ?? err;
+            }));
             res.status(202).json(job);
         } catch (err) {
             if (err instanceof QaapGithubWorkspaceJobError) {

@@ -8,6 +8,7 @@ STAGE="${QAAP_STAGING_DIR:-/opt/qaap-staging}"
 RUNTIME_DIR="${QAAP_RUNTIME_DIR:-/opt/qaap-runtime}"
 ENABLED_DIR="${QAAP_STAGING_CADDY_ENABLED_DIR:-$REPO_DIR/deploy/caddy/staging-enabled}"
 CADDY_SRC="${QAAP_STAGING_CADDY_SRC:-deploy/caddy/staging.caddy}"
+PREVIEW_CADDY_SRC="${QAAP_STAGING_PREVIEW_CADDY_SRC:-deploy/caddy/staging-previews.caddy}"
 COMPOSE_FILE="${QAAP_STAGING_COMPOSE_FILE:-deploy/staging/compose.staging.yml}"
 ROOTLESS_SOCK="${QAAP_ROOTLESS_DOCKER_SOCK:-/run/user/1000/docker.sock}"
 HEALTH_URL="${QAAP_STAGING_HEALTH_URL:-http://127.0.0.1:4874/qaap/api/health}"
@@ -19,6 +20,23 @@ ENV_FILE="${QAAP_VPS_ENV_FILE:-.env}"
 
 reload_caddy() {
     docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile
+}
+
+# Staging previews get their own hosts (*.staging.<preview domain>, deploy/caddy/staging-previews.caddy).
+# Published only when Caddy already serves the production preview hosts, so its domain and DuckDNS
+# token are set; otherwise the file stays out and staging has no isolated previews, as before.
+publish_staging_caddy() {
+    cp "$CADDY_SRC" "$ENABLED_DIR/staging.caddy"
+    if [[ -f "$PREVIEW_CADDY_SRC" ]] \
+        && [[ "$(docker exec "$CADDY_CONTAINER" printenv QAAP_PREVIEW_CADDY_SITE 2>/dev/null || true)" == "duckdns" ]]; then
+        cp "$PREVIEW_CADDY_SRC" "$ENABLED_DIR/staging-previews.caddy"
+    else
+        rm -f "$ENABLED_DIR/staging-previews.caddy"
+    fi
+}
+
+unpublish_staging_caddy() {
+    rm -f "$ENABLED_DIR/staging.caddy" "$ENABLED_DIR/staging-previews.caddy"
 }
 
 validate_immutable_image() {
@@ -106,7 +124,7 @@ record_previous_state() {
 do_stop() {
     local public_host
     public_host="$(read_public_host)"
-    rm -f "$ENABLED_DIR/staging.caddy"
+    unpublish_staging_caddy
     reload_caddy || true
     QAAP_STAGING_IMAGE=unused QAAP_PUBLIC_HOST="$public_host" \
         docker compose -p qaap-staging -f "$COMPOSE_FILE" down || true
@@ -247,7 +265,7 @@ PY
 
     mkdir -p "$ENABLED_DIR"
     if [[ "$publish_caddy" == "1" ]]; then
-        cp "$CADDY_SRC" "$ENABLED_DIR/staging.caddy"
+        publish_staging_caddy
         reload_caddy
     fi
     ( umask 077; printf '%s\n' "$image" > "$STAGE/.current-image" )
@@ -276,7 +294,7 @@ do_rollback() {
         echo "[qaap-staging] rolling back staging to previous image: $prev_image (published=${prev_published:-1})"
         do_deploy "$prev_image" "false" "${prev_published:-1}" "" "0"
         if [[ "${prev_published:-1}" != "1" ]]; then
-            rm -f "$ENABLED_DIR/staging.caddy"
+            unpublish_staging_caddy
             reload_caddy || true
         fi
         rm -f "$STAGE/.previous-state"

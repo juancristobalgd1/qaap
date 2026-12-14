@@ -425,6 +425,11 @@ export interface QaapWorkHubConversationTabsHost {
     /** True when the conversation was deleted (here or on another device), so its tab goes away. */
     isConversationDeleted(conversationId: string): boolean;
     openConversation(conversationId: string): void | Promise<void>;
+    /**
+     * Asked once the conversation list knows the tab a reload would reopen: false keeps it in the strip but
+     * lands on New chat (e.g. the URL named another project's workspace). Absent means true.
+     */
+    shouldRestoreConversation?(conversationId: string): boolean;
     openNewChat(): void | Promise<void>;
     /** Forks the conversation for the tab menu's "Duplicate" and returns the copy's id (undefined if it failed). */
     duplicateConversation?(conversationId: string): Promise<string | undefined>;
@@ -572,6 +577,9 @@ export class QaapWorkHubConversationTabs {
             return give();
         }
         if (!this.restoreRequested && this.host.describeConversation(pending) !== undefined) {
+            if (this.host.shouldRestoreConversation?.(pending) === false) {
+                return give();
+            }
             this.restoreRequested = true;
             void Promise.resolve()
                 .then(() => this.host.openConversation(pending))
