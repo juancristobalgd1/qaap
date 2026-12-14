@@ -114,6 +114,14 @@ import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetail
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
 import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs, type QaapConversationTabsAction } from './qaap-work-hub-conversation-tabs';
 import {
+    captureQaapExplicitUrlWorkspacePath,
+    findQaapProjectForUrlWorkspace,
+    parseQaapUrlWorkspacePath,
+    rememberQaapUrlWorkspacePath,
+    shouldFollowQaapUrlWorkspaceChange,
+    shouldRestoreConversationForUrlWorkspace,
+} from './qaap-work-hub-url-workspace';
+import {
     QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS,
     QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS,
     QaapWorkHubAutomationsPage,
@@ -890,6 +898,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         window.addEventListener(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, this.onNavigateToConversation);
         window.addEventListener(QAAP_AGENT_SIGNED_OUT_EVENT, this.onAgentSignedOut);
         window.addEventListener(QAAP_AGENT_MODELS_CHANGED_EVENT, this.onAgentModelsChanged);
+        window.addEventListener('hashchange', this.onUrlWorkspaceHashChange);
         this.bindAgentFinishedToastCallbacks();
         // A preview that fails because of the app goes back to the open task's agent, so the task continues.
         this.previewFailureHandoff = this.projectBootstrap
@@ -899,6 +908,80 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     /** @internal Disposed with the panel (see disposeExtracted). */
     public previewFailureHandoff: Disposable | undefined;
+
+    /**
+     * Workspace path this page load was explicitly sent to through the URL fragment (not a plain reload of this
+     * tab): its project becomes the Work Hub selection, and the reload restore only reopens its conversations.
+     */
+    protected readonly explicitUrlWorkspacePath = captureQaapExplicitUrlWorkspacePath(typeof window !== 'undefined' ? window : undefined);
+    /** {@link explicitUrlWorkspacePath} (or a later fragment change) until the project list knows its project. */
+    protected pendingUrlWorkspacePath: string | undefined = this.explicitUrlWorkspacePath;
+
+    /** A fragment change in a loaded tab (WorkspaceService only reads it at boot) moves Work Hub to its project. */
+    protected readonly onUrlWorkspaceHashChange = (): void => {
+        const path = parseQaapUrlWorkspacePath(window.location.hash);
+        if (!path) {
+            // Message anchors and empty fragments name no workspace.
+            return;
+        }
+        let storage: Storage | undefined;
+        try {
+            storage = window.sessionStorage;
+        } catch {
+            storage = undefined;
+        }
+        rememberQaapUrlWorkspacePath(storage, path);
+        if (!shouldFollowQaapUrlWorkspaceChange(path, this.projectsService.getCurrentWorkspaceCwd())) {
+            return;
+        }
+        this.pendingUrlWorkspacePath = path;
+        const project = this.takeUrlWorkspaceProject();
+        if (!project || !this.visible || this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS)) {
+            return;
+        }
+        if (this.agentsHubSelectedProjectId === project.id && this.hubHeaderUi.resolveHeaderProject()?.id === project.id) {
+            return;
+        }
+        // Same path as the sidebar's "New task" on a project row: the idle composer scoped to that project.
+        void this.openEmptyMobileChatSheet(project);
+    };
+
+    /** Project id the URL workspace selected, followed while the first paint's cached ids give way to loaded ones. */
+    protected urlWorkspaceProjectId: string | undefined;
+
+    /**
+     * The project of {@link pendingUrlWorkspacePath} once loaded: it becomes the selection and the pending path
+     * clears. A selection made from the URL is re-resolved when `loadProjects()` replaces the cached entry's id.
+     */
+    protected takeUrlWorkspaceProject(): MobileProjectEntry | undefined {
+        const lostUrlSelection = this.urlWorkspaceProjectId !== undefined
+            && this.agentsHubSelectedProjectId === this.urlWorkspaceProjectId
+            && !this.projects.some(candidate => candidate.id === this.urlWorkspaceProjectId);
+        const path = this.pendingUrlWorkspacePath ?? (lostUrlSelection ? this.urlWorkspaceSelectedPath : undefined);
+        if (!path) {
+            return undefined;
+        }
+        const project = findQaapProjectForUrlWorkspace(this.projects, path,
+            candidate => this.projectsService.getProjectCwd(candidate) ?? this.preparedCwdByProjectId.get(candidate.id));
+        if (project) {
+            this.pendingUrlWorkspacePath = undefined;
+            this.urlWorkspaceSelectedPath = path;
+            this.urlWorkspaceProjectId = project.id;
+            this.agentsHubSelectedProjectId = project.id;
+        }
+        return project;
+    }
+
+    protected urlWorkspaceSelectedPath: string | undefined;
+
+    /** Reload restore guard for the tab strip: an explicit URL workspace only reopens its own conversations. */
+    protected shouldRestoreConversationTab(conversationId: string): boolean {
+        if (!this.explicitUrlWorkspacePath) {
+            return true;
+        }
+        const summary = this.findConversationSummaryById(conversationId);
+        return shouldRestoreConversationForUrlWorkspace(this.explicitUrlWorkspacePath, summary?.cwd || summary?.workspacePath);
+    }
 
     protected bindAgentFinishedToastCallbacks(): void {
         bindAgentFinishedToastCallbacksExtracted(this);
@@ -1114,6 +1197,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     dispose(): void {
+        window.removeEventListener('hashchange', this.onUrlWorkspaceHashChange);
         this.automationsPage?.dispose();
         this.automationsPage = undefined;
         this.issuesPage?.dispose();
@@ -1249,6 +1333,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public render(): void {
+        this.takeUrlWorkspaceProject();
         this.hubRenderUi.render();
         this.scheduleShellSnapshotWrite();
     }
@@ -1767,6 +1852,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                 },
                 isConversationDeleted: id => this.conversations?.deletedConversationIds.has(id) === true,
                 openConversation: id => this.openConversationTab(id),
+                shouldRestoreConversation: id => this.shouldRestoreConversationTab(id),
                 openNewChat: () => this.openHeaderNewChat(),
                 duplicateConversation: async id => {
                     const copy = await this.conversationActionsUi.duplicateConversationForTab(id);
