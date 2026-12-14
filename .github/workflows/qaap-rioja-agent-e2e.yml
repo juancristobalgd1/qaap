@@ -33,6 +33,12 @@ on:
       - 'scripts/qaap-run-rioja-agent-e2e.sh'
   workflow_dispatch:
 
+# A new push to a PR cancels that PR's previous run. Every non-PR run (master push,
+# workflow_dispatch) gets its own group via run_id, so it is never cancelled or replaced.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   rioja-composer-ui-flow:
     name: Rioja composer UI flow (P0)
@@ -48,6 +54,7 @@ jobs:
         with:
           node-version: '24.x'
           registry-url: 'https://registry.npmjs.org'
+          cache: npm
 
       - name: Use Python 3.13
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -61,13 +68,25 @@ jobs:
       - name: Build browser app
         shell: bash
         run: |
-          npm ci
+          bash scripts/qaap-npm-ci-retry.sh
           npm run build:browser
         env:
           NODE_OPTIONS: --max_old_space_size=4096
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
 
       - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         shell: bash
         run: cd examples/playwright && npx playwright install chromium
 
@@ -105,6 +124,11 @@ jobs:
           tail -n 80 "${{ github.workspace }}/test-results/browser-server.log" || true
           exit 1
 
+      # Always run rioja-ui-flow-eval here rather than deduplicating against qaap-vps-deploy.yml:
+      # both workflows start concurrently on push to master (and qaap-vps-deploy may queue under
+      # its concurrency group), so without waiting or elevating permissions (actions: read) there
+      # is no reliable evidence for this exact SHA; git-diff/paths-ignore heuristics cannot
+      # guarantee coverage across multi-commit pushes, filter mismatches, or replaced runs.
       - name: Rioja composer UI flow eval (P0 gate)
         shell: bash
         run: cd examples/playwright && npm run rioja-ui-flow-eval

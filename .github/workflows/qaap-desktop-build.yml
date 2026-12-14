@@ -53,6 +53,17 @@ jobs:
         shell: bash
         run: bash scripts/qaap-ci-install-native-deps.sh
 
+      - name: Cache Electron binary
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
       - name: Install dependencies
         shell: bash
         run: |
