@@ -56,6 +56,9 @@ import {
 import { parseSideChatContextPreamble, parseSideChatCreateFields, type QaapSideChatCreateFields } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import { resolveEffectiveToolApprovalRules } from '../common/qaap-agent-approval-flags';
 import { QaapAgentConversationStore, QaapMaxConcurrentRunsError } from './qaap-agent-conversation-store';
+import { QaapAgentAttachmentStore } from './qaap-agent-attachment-store';
+import { sendQaapAgentAttachment } from './qaap-agent-attachment-endpoint';
+import { isQaapAgentAttachmentId } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { parseRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
 import { QaapRewindConfirmationRequiredError } from './qaap-agent-conversation-rewind-preview-git';
@@ -117,6 +120,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
+
+    @inject(QaapAgentAttachmentStore)
+    protected readonly attachments: QaapAgentAttachmentStore;
 
     /** Theia's WebSocket validators for this endpoint's raw upgrade listener (see {@link QaapRawWebSocketUpgradeGate}). */
     @inject(QaapRawWebSocketUpgradeGate)
@@ -247,6 +253,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handleStream(req, res);
         });
         app.post(QAAP_AGENT_CONVERSATION_API_PATH, QaapAsyncRoute.wrap('qaap-agent-conversation', (req, res) => this.handleCreate(req, res)));
+        // An attachment of one of the conversation's messages (transcript preview). Only ids the conversation references.
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/attachments/:attachmentId`, (req, res) => {
+            this.handleGetAttachment(req, res);
+        });
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/visual-verifications/:evidenceId`, (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
                 return;
@@ -1730,6 +1740,41 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         const rows = aggregateQaapAgentToolUsage(owned);
         this.toolUsageCache.set(key, { at: Date.now(), rows });
         return rows;
+    }
+
+    /**
+     * Bytes of an attachment one of the conversation's messages references (a sent message or a queued one). A
+     * conversation that does not reference the id gets the same 404 as a missing attachment.
+     */
+    protected handleGetAttachment(req: Request, res: Response): void {
+        const conv = this.getConversationIfOwned(req, res, req.params.id);
+        if (!conv) {
+            return;
+        }
+        const attachmentId = req.params.attachmentId;
+        if (!isQaapAgentAttachmentId(attachmentId) || !this.conversationReferencesAttachment(conv, attachmentId)) {
+            res.status(404).json({ error: 'Attachment not found.' });
+            return;
+        }
+        const record = this.attachments.get(attachmentId);
+        const bytes = record ? this.attachments.readVerified(record) : undefined;
+        if (!record || !bytes) {
+            res.status(404).json({ error: 'Attachment not found.' });
+            return;
+        }
+        sendQaapAgentAttachment(res, record, bytes);
+    }
+
+    /** Whether a message or a queued message of the conversation carries the attachment id. */
+    protected conversationReferencesAttachment(conv: QaapAgentConversation, attachmentId: string): boolean {
+        // Read structurally: the message fields that carry attachments are added alongside this route.
+        const carriers = conv as unknown as {
+            readonly messages?: ReadonlyArray<{ readonly attachments?: ReadonlyArray<{ readonly id: string }> }>;
+            readonly pendingUserMessages?: ReadonlyArray<{ readonly attachments?: ReadonlyArray<{ readonly id: string }> }>;
+        };
+        const referenced = (entries: ReadonlyArray<{ readonly attachments?: ReadonlyArray<{ readonly id: string }> }> | undefined): boolean =>
+            !!entries?.some(entry => entry.attachments?.some(attachment => attachment.id === attachmentId));
+        return referenced(carriers.messages) || referenced(carriers.pendingUserMessages);
     }
 
     protected requireAuth(req: Request, res: Response): QaapGithubAuthContext | undefined {

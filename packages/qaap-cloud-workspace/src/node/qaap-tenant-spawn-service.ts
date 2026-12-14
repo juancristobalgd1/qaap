@@ -789,10 +789,11 @@ export class QaapTenantSpawnService {
      * and write, `traverse` to pass through a directory it cannot list. `chgrp -h` never follows a link: the agent can
      * replace entries in the directories it writes to, and a followed link could put a backend file in the agent's group.
      * `backendInherits` (directories of the tenant workspace): see {@link agentDirectoryAcl}; group mode needs nothing more.
+     * `read-directory` / `read-file` are read-only grants (no write, no default entries), used for app-owned attachments.
      */
     protected grantAgentAccess(
         uid: number,
-        access: 'directory' | 'file' | 'traverse',
+        access: 'directory' | 'file' | 'traverse' | 'read-directory' | 'read-file',
         paths: readonly string[],
         backendInherits = false,
     ): QaapTenantAccessCommandResult {
@@ -801,11 +802,45 @@ export class QaapTenantSpawnService {
             if (!group.ok) {
                 return group;
             }
-            const mode = access === 'directory' ? 'g+rwxs' : access === 'file' ? 'g+rw' : 'g=x';
+            const mode = access === 'directory' ? 'g+rwxs'
+                : access === 'file' ? 'g+rw'
+                    : access === 'read-directory' ? 'g=rx'
+                        : access === 'read-file' ? 'g=r'
+                            : 'g=x';
             return this.runTenantAccessCommand('chmod', [mode, ...paths]);
         }
-        const spec = access === 'directory' ? this.agentDirectoryAcl(uid, backendInherits) : access === 'file' ? `u:${uid}:rw` : `u:${uid}:--x`;
+        const spec = access === 'directory' ? this.agentDirectoryAcl(uid, backendInherits)
+            : access === 'file' ? `u:${uid}:rw`
+                : access === 'read-directory' ? `u:${uid}:r-x`
+                    : access === 'read-file' ? `u:${uid}:r--`
+                        : `u:${uid}:--x`;
         return this.runTenantAccessCommand('setfacl', ['-m', spec, ...paths]);
+    }
+
+    /**
+     * Gives the agent uid READ-ONLY access to one composer attachment: `traverse` on the config root and the attachments
+     * root, read on the owner's directory, read on each file. A no-op unless this is a tenant backend running as root with
+     * a configured agent uid (local browser dev and the desktop app keep their plain 0700/0600 files). Never throws.
+     */
+    grantAgentAttachmentReadAccess(configRoot: string, attachmentsRoot: string, ownerDirectory: string, files: readonly string[]): void {
+        const uid = Number.parseInt(process.env.QAAP_AGENT_UID?.trim() ?? '', 10);
+        if (!this.isTenantBackendMode() || !this.isBackendRoot() || !Number.isInteger(uid) || uid <= 0) {
+            return;
+        }
+        try {
+            const results = [
+                this.grantAgentAccess(uid, 'traverse', [configRoot]),
+                this.grantAgentAccess(uid, 'traverse', [attachmentsRoot]),
+                this.grantAgentAccess(uid, 'read-directory', [ownerDirectory]),
+                this.grantAgentAccess(uid, 'read-file', [...files]),
+            ];
+            const failed = results.find(result => !result.ok);
+            if (failed) {
+                console.warn(`[qaap-security] could not grant agent uid ${uid} read access to an attachment: ${failed.reason ?? 'unknown error'}`);
+            }
+        } catch (error) {
+            console.warn(`[qaap-security] attachment read grant failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 
     /** Grants the agent uid access to what the backend already created under `dir`: directories (`d`) or files (`f`). */
