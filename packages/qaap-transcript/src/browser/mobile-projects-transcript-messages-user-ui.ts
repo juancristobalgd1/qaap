@@ -54,7 +54,7 @@ export class MobileProjectsTranscriptMessagesUserUi {
 
         const row = document.createElement('div');
         row.className = 'theia-mobile-agent-transcript-msg theia-mod-user';
-        const messageView = resolveTranscriptUserMessageView(msg);
+        const messageView = resolveTranscriptUserMessageView(msg, { conversationId: conv.id });
         const imagePreviews = messageView.imagePreviews;
         const contextChips = messageView.contextChips;
         const gitActionOnly = !!messageView.gitActionInvocation && isComposerGitActionOnlyMessage(msg.content);
@@ -88,7 +88,7 @@ export class MobileProjectsTranscriptMessagesUserUi {
             }
             row.append(contentEl);
         } else if (!imagePreviews.length && !contextChips.length && !pluginChips.length) {
-            const fallback = resolveTranscriptUserMessageView(msg).displayText;
+            const fallback = resolveTranscriptUserMessageView(msg, { conversationId: conv.id }).displayText;
             if (fallback.trim()) {
                 this.toolUi.renderTranscriptRichContent(contentEl, fallback, { defer, sync: !defer });
                 row.append(contentEl);

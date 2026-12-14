@@ -28,6 +28,7 @@ import {
 import { resolveMessagePreviewText } from './qaap-agent-message-content';
 import { isSuccessfulAgentMessageInConversation } from './qaap-agent-turn-outcome';
 import type { QaapAgentToolApprovalRules } from './qaap-agent-tool-approval-rules';
+import type { QaapAgentAttachmentRef } from './qaap-agent-attachment-contract';
 import type { QaapAgentWireCompressionEncoding } from './qaap-agent-wire-encoding';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { resolveTranscriptEffectiveStatus } from './qaap-transcript-turn-status';
@@ -239,6 +240,8 @@ export interface QaapAgentMessageDTO {
     readonly id: string;
     /** Plugins (`name@marketplace`) the user attached to this message; the server keeps the sanitised list on the stored row. */
     readonly pluginIds?: readonly string[];
+    /** Composer attachments kept outside the project (see `qaap-agent-attachment-contract.ts`); the message text carries no paths for them. */
+    readonly attachments?: readonly QaapAgentAttachmentRef[];
     readonly role: 'user' | 'agent';
     readonly content: string;
     /** Backend-generated visual repair turn: the agent evidence message it re-runs. Never shown as a user bubble. */
@@ -460,6 +463,7 @@ export function isGoalLoopPhaseActive(phase: QaapAgentGoalLoopPhaseDTO | undefin
 /** A user message waiting in the queue (delivery mode 'queue'), not yet in the transcript. */
 export interface QaapPendingUserMessageDTO {
     readonly pluginIds?: readonly string[];
+    readonly attachments?: readonly QaapAgentAttachmentRef[];
     readonly id: string;
     readonly content: string;
     readonly createdAt: number;
@@ -758,6 +762,8 @@ export type QaapAgentConversationIsolation = 'auto' | 'worktree' | 'none';
 
 export interface QaapCreateConversationBody {
     readonly pluginIds?: readonly string[];
+    /** Ids of the composer attachments the first message carries (uploaded beforehand); never paths. */
+    readonly attachments?: ReadonlyArray<{ readonly id: string }>;
     readonly cwd: string;
     /** `'side-chat'` marks a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
     readonly origin?: 'side-chat';
@@ -1187,6 +1193,8 @@ function waitForCreateRetryDelay(delayMs: number, signal: AbortSignal | undefine
 
 export interface QaapPostConversationMessageOptions {
     readonly pluginIds?: readonly string[];
+    /** Ids of the composer attachments this message carries; sent in the body only when non-empty. */
+    readonly attachments?: ReadonlyArray<{ readonly id: string }>;
     readonly agent?: string;
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     readonly autoApprove?: boolean;
@@ -1227,6 +1235,7 @@ export async function postConversationMessage(
             qaiqModel: agentModel,
             clientMessageId: options.clientMessageId,
             pluginIds: options.pluginIds,
+            ...(options.attachments?.length ? { attachments: options.attachments.map(({ id }) => ({ id })) } : {}),
             ...(options.queueOnly ? { queueOnly: true } : {}),
             interactionModeId: options.interactionModeId,
             ...(options.effort ? { effort: options.effort } : {}),

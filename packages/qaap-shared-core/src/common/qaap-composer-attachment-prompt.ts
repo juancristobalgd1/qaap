@@ -10,6 +10,7 @@ import {
     ResolvedAIContextVariable,
 } from '@theia/ai-core';
 import { ImageContextVariable } from '@theia/ai-chat/lib/common/image-context-variable';
+import { composerAttachmentIdFromRequest } from './qaap-composer-context-entry';
 
 const ATTACHMENT_PREAMBLE_HEADER = 'The user attached the following context with this message. Use it to answer; do not claim nothing was provided.';
 const ATTACHMENT_SECTION_SEPARATOR = '\n\n---\n\n';
@@ -204,6 +205,10 @@ export async function resolveComposerContextAttachments(
     }
     const resolved: ResolvedAIContextVariable[] = [];
     for (const request of requests) {
+        // Uploaded attachments travel as ids in the message body; the prompt text never names them.
+        if (composerAttachmentIdFromRequest(request)) {
+            continue;
+        }
         const pinned = await options?.resolvePinnedRequest?.(request);
         if (pinned) {
             resolved.push(pinned);

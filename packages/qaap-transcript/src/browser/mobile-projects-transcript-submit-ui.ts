@@ -18,6 +18,7 @@ import {
     type QaapMessageDeliveryMode,
     type QaapPendingUserMessageDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { composerAttachmentBodyRefs } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { mergePendingUserMessagesWithLocalQueue, resolveQueuedFollowUpBaseConversation } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import {
     resolveAgentModelForSubmit,
@@ -532,6 +533,8 @@ export class MobileProjectsTranscriptSubmitUi {
                     this.host.transcriptComposerToolApprovalRules,
                 ),
                 latencyMarks: this.host.conversations?.getSubmitLatencyMarks(summary.id),
+                // Queued follow-ups keep their variables, so the ids of a queued message reach the server queue too.
+                attachments: composerAttachmentBodyRefs(options.variables),
                 deliveryMode: options.deliveryMode ?? (options.parallel ? 'parallel' : undefined),
             });
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_end');

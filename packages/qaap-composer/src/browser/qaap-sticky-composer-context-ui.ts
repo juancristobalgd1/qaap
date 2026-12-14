@@ -12,9 +12,15 @@ import type { LabelProvider } from '@theia/core/lib/browser';
 import { installMobileHorizontalTouchScroll } from '@theia/qaap-mobile-shell/lib/browser/mobile-horizontal-touch-scroll';
 import { isImageAttachmentFileName } from '../common/qaap-sticky-composer-attachment-utils';
 import {
+    composerAttachmentIdFromRequest,
     isPendingComposerContextArg,
     type StickyComposerContextEntry,
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
+import {
+    isQaapAgentAttachmentImageMime,
+    qaapAgentAttachmentUrl,
+    type QaapAgentAttachmentRef,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import {
     isPreviewFeedbackRequest,
     parsePreviewFeedbackArg,
@@ -55,6 +61,23 @@ export function resolveStickyComposerContextEntry(
             attachmentKind: 'context',
         };
     }
+    if (entry.attachment) {
+        return resolveComposerAttachmentChip(entry, entry.attachment);
+    }
+    const storedAttachmentId = composerAttachmentIdFromRequest(entry.request);
+    if (storedAttachmentId) {
+        // An uploaded attachment added without its ref (annotate screenshots): its arg only names the stored id.
+        const image = ImageContextVariable.isImageContextRequest(entry.request);
+        return {
+            title: entry.displayName ?? (image
+                ? nls.localize('qaap/composer/storedImageAttachment', 'Image')
+                : nls.localize('qaap/composer/storedFileAttachment', 'File')),
+            iconClasses: image ? 'codicon codicon-file-media' : 'codicon codicon-file',
+            kind: image ? IMAGE_CONTEXT_VARIABLE_NAME : FILE_VARIABLE_NAME,
+            attachmentKind: image ? 'image' : 'file',
+            ...(image ? { previewSrc: entry.localPreviewSrc ?? qaapAgentAttachmentUrl(storedAttachmentId) } : {}),
+        };
+    }
     const request = entry.request;
     if (ImageContextVariable.isImageContextRequest(request)) {
         const view = resolveImageContextChip(request, labelProvider, entry);
@@ -84,6 +107,25 @@ export function resolveStickyComposerContextEntry(
         view.pending = true;
     }
     return view;
+}
+
+/**
+ * A finished attachment chip: its name from the stored ref, and for an image the blob thumbnail the pending chip showed.
+ * The request carries only the attachment id, so the path-based chip resolution never applies to it.
+ */
+function resolveComposerAttachmentChip(
+    entry: StickyComposerContextEntry,
+    attachment: QaapAgentAttachmentRef,
+): StickyComposerContextChipView {
+    const image = isQaapAgentAttachmentImageMime(attachment.mimeType);
+    return {
+        title: attachment.name,
+        iconClasses: image ? 'codicon codicon-file-media' : resolveDocumentIconClasses(attachment.name),
+        kind: image ? IMAGE_CONTEXT_VARIABLE_NAME : FILE_VARIABLE_NAME,
+        attachmentKind: image ? 'image' : 'file',
+        // The blob thumbnail of the pending chip, else the stored copy (owner-checked unbound preview route).
+        ...(image ? { previewSrc: entry.localPreviewSrc ?? qaapAgentAttachmentUrl(attachment.id) } : {}),
+    };
 }
 
 /**

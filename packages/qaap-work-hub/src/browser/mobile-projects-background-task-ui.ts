@@ -22,6 +22,7 @@ import {
     cancelConversation,
     QaapDirtyWorkspaceError,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { composerAttachmentBodyRefs } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { beginNewTaskStartup, conversationHasAgentOutput, endNewTaskStartup, QaapNewTaskStartup, resolveNewTaskStartupOutcome } from '../common/qaap-new-task-startup';
 import type { QaapTranscriptUserImagePreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview';
 import { messageRequestsDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
@@ -651,6 +652,8 @@ export class MobileProjectsBackgroundTaskUi {
         // The switches of the project's composer (user MCP servers): the backend stores them as the new conversation's
         // attachments before its first turn; the local copy then moves to the conversation's scope.
         const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
+        // Uploaded attachments of the first message go by id; their paths never enter the prompt text.
+        const attachments = composerAttachmentBodyRefs(options.variables);
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
             cwd,
@@ -659,7 +662,11 @@ export class MobileProjectsBackgroundTaskUi {
             title: draft,
             // "Until done": the goal loop posts the first turn itself (start requires an idle thread). In the cloud: the
             // move starts the first turn there (a move requires an idle thread too).
-            ...(options.untilDone || options.runInCloud ? {} : { message: outbound, pluginIds: options.pluginIds }),
+            ...(options.untilDone || options.runInCloud ? {} : {
+                message: outbound,
+                pluginIds: options.pluginIds,
+                ...(attachments ? { attachments } : {}),
+            }),
             interactionModeId: options.modeId,
             effort: options.effort,
             approvalPolicyId,

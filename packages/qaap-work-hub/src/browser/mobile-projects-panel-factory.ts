@@ -63,7 +63,7 @@ import { resolvePinnedEditorContextVariable } from '@theia/qaap-composer/lib/bro
 import { QaapComposerEditorContextService } from '@theia/qaap-composer/lib/browser/qaap-composer-editor-context-service';
 import type { QaapWorkHubProjectSkillRoots } from './qaap-work-hub-project-skill-roots';
 import { resolvePreviewFeedbackVariable } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-context';
-import { uploadInlineComposerImagesToWorkspace } from '@theia/qaap-composer/lib/browser/qaap-mobile-composer-device-attach';
+import { uploadInlineComposerImages } from '@theia/qaap-composer/lib/browser/qaap-mobile-composer-device-attach';
 import { environment } from '@theia/core/lib/common';
 import type { QaapPluginStartGate } from '@theia/qaap-shared-core/lib/browser/qaap-plugin-start-gate';
 
@@ -248,12 +248,7 @@ export class MobileProjectsPanelFactory {
                     deps.fileService,
                     deps.workspaceService,
                 ),
-                uploadComposerFeedbackImages: (images, targetDir) => uploadInlineComposerImagesToWorkspace(
-                    images,
-                    targetDir,
-                    deps.fileService,
-                    deps.workspaceService,
-                ),
+                uploadComposerFeedbackImages: images => uploadInlineComposerImages(images),
                 getComposerVariables: () => deps.variableService.getVariables(),
                 getComposerSkills: () => deps.skillService.getSkills(),
                 getComposerSlashCommands: agentId => deps.promptService.getCommands(agentId),

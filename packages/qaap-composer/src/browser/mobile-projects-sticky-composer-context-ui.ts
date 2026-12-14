@@ -22,6 +22,7 @@ import {
     composerPluginIds,
     createComposerContextEntry,
     detachComposerPlugin,
+    finalizeComposerContextEntry,
     hasPendingComposerContextEntries,
     revokeComposerContextPreview,
     type StickyComposerContextEntry,
@@ -195,16 +196,12 @@ export class MobileProjectsStickyComposerContextUi {
                 this.host.stickyComposerContext.push(entry);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
-            finalizeOptimistic: (id, request) => {
+            finalizeOptimistic: (id, request, attachment) => {
                 const entry = this.host.stickyComposerContext.find(item => item.id === id);
                 if (!entry) {
                     return;
                 }
-                revokeComposerContextPreview(entry);
-                entry.request = request;
-                entry.pending = false;
-                entry.localPreviewSrc = undefined;
-                entry.displayName = undefined;
+                finalizeComposerContextEntry(entry, request, attachment);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
             removeOptimistic: (id, error) => {
@@ -245,16 +242,12 @@ export class MobileProjectsStickyComposerContextUi {
                 this.host.transcriptComposerContext.push(entry);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
-            finalizeOptimistic: (id, request) => {
+            finalizeOptimistic: (id, request, attachment) => {
                 const entry = this.host.transcriptComposerContext.find(item => item.id === id);
                 if (!entry) {
                     return;
                 }
-                revokeComposerContextPreview(entry);
-                entry.request = request;
-                entry.pending = false;
-                entry.localPreviewSrc = undefined;
-                entry.displayName = undefined;
+                finalizeComposerContextEntry(entry, request, attachment);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
             removeOptimistic: (id, error) => {

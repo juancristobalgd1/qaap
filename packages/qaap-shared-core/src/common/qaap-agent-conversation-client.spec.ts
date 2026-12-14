@@ -453,3 +453,48 @@ describe('createConversation idempotent transient retry', () => {
         expect(calls).to.equal(1);
     });
 });
+
+describe('composer attachment ids in the conversation bodies', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+    });
+
+    const ID_A = '0123456789abcdef0123456789abcdef';
+    const ID_B = 'fedcba9876543210fedcba9876543210';
+
+    it('createConversation sends the attachment ids as [{id}] in the JSON body', async () => {
+        const bodies: Array<Record<string, unknown>> = [];
+        globalThis.fetch = async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            return Response.json({ id: 'conversation-1' });
+        };
+        await createConversation({ cwd: '/repo', message: 'Look', attachments: [{ id: ID_A }, { id: ID_B }] });
+        expect(bodies[0]).to.deep.include({ attachments: [{ id: ID_A }, { id: ID_B }] });
+        expect(bodies[0]?.message).to.equal('Look');
+    });
+
+    it('postConversationMessage sends [{id}] only when attachments are non-empty', async () => {
+        const bodies: Array<Record<string, unknown>> = [];
+        globalThis.fetch = async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            return Response.json({ id: 'conversation-1' });
+        };
+        await postConversationMessage('conversation-1', 'See attached', { attachments: [{ id: ID_A }] });
+        await postConversationMessage('conversation-1', 'No files', { attachments: [] });
+        await postConversationMessage('conversation-1', 'No files either');
+        expect(bodies[0]).to.deep.include({ content: 'See attached', attachments: [{ id: ID_A }] });
+        expect(bodies[1]).to.not.have.property('attachments');
+        expect(bodies[2]).to.not.have.property('attachments');
+    });
+
+    it('postConversationMessage strips any extra keys from each attachment entry', async () => {
+        let body: Record<string, unknown> = {};
+        globalThis.fetch = async (_url, init) => {
+            body = JSON.parse(String(init?.body));
+            return Response.json({ id: 'conversation-1' });
+        };
+        await postConversationMessage('conversation-1', 'x', { attachments: [{ id: ID_A, name: 'secret.png' } as { id: string }] });
+        expect(body.attachments).to.deep.equal([{ id: ID_A }]);
+    });
+});
