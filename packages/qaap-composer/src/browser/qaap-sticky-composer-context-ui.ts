@@ -118,8 +118,12 @@ function resolveComposerAttachmentChip(
     attachment: QaapAgentAttachmentRef,
 ): StickyComposerContextChipView {
     const image = isQaapAgentAttachmentImageMime(attachment.mimeType);
+    const fallback = image
+        ? nls.localize('qaap/composer/storedImageAttachment', 'Image')
+        : nls.localize('qaap/composer/storedFileAttachment', 'File');
     return {
-        title: attachment.name,
+        // The chip label, and the thumbnail's alt text, is the attachment's file name.
+        title: attachment.name.trim() || fallback,
         iconClasses: image ? 'codicon codicon-file-media' : resolveDocumentIconClasses(attachment.name),
         kind: image ? IMAGE_CONTEXT_VARIABLE_NAME : FILE_VARIABLE_NAME,
         attachmentKind: image ? 'image' : 'file',
@@ -177,6 +181,10 @@ export function resolveStickyComposerContextChip(
     request: AIVariableResolutionRequest,
     labelProvider?: LabelProvider,
 ): StickyComposerContextChipView {
+    if (composerAttachmentIdFromRequest(request)) {
+        // A stored attachment's request names only its id: never show the variable name as its label.
+        return resolveStickyComposerContextEntry({ id: '', request });
+    }
     if (ImageContextVariable.isImageContextRequest(request)) {
         return resolveImageContextChip(request, labelProvider);
     }

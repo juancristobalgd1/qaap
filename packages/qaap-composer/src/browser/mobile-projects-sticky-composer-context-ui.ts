@@ -19,6 +19,7 @@ import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/li
 import { applyComposerContextEntryPreview, resolveStickyComposerContextEntry, type StickyComposerContextChipView } from './qaap-sticky-composer-context-ui';
 import {
     attachComposerPlugin,
+    composerAttachmentIdFromRequest,
     composerPluginIds,
     createComposerContextEntry,
     detachComposerPlugin,
@@ -315,7 +316,10 @@ export class MobileProjectsStickyComposerContextUi {
         );
     }
     formatComposerContextEntry(entry: StickyComposerContextEntry): StickyComposerContextChipView {
-        const fromProvider = entry.plugin ? undefined : this.host.formatContextChip?.(entry.request);
+        // An uploaded attachment's request only names its stored id: its chip comes from the entry (file name, thumbnail).
+        const fromProvider = entry.plugin || entry.attachment || composerAttachmentIdFromRequest(entry.request)
+            ? undefined
+            : this.host.formatContextChip?.(entry.request);
         if (!fromProvider) {
             return resolveStickyComposerContextEntry(entry);
         }
