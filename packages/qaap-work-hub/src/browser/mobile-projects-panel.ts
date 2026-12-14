@@ -117,7 +117,9 @@ import {
     captureQaapExplicitUrlWorkspacePath,
     findQaapProjectForUrlWorkspace,
     parseQaapUrlWorkspacePath,
+    qaapUrlWorkspaceStorage,
     rememberQaapUrlWorkspacePath,
+    resolveQaapUrlWorkspaceHashChange,
     shouldFollowQaapUrlWorkspaceChange,
     shouldRestoreConversationForUrlWorkspace,
 } from './qaap-work-hub-url-workspace';
@@ -919,31 +921,32 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     /** A fragment change in a loaded tab (WorkspaceService only reads it at boot) moves Work Hub to its project. */
     protected readonly onUrlWorkspaceHashChange = (): void => {
-        const path = parseQaapUrlWorkspacePath(window.location.hash);
-        if (!path) {
-            // Message anchors and empty fragments name no workspace.
-            return;
+        const fragmentPath = parseQaapUrlWorkspacePath(window.location.hash);
+        // Read before the selection changes: afterwards the idle shell already reports the URL project.
+        const shownProjectId = this.hubHeaderUi.resolveHeaderProject()?.id;
+        const following = !!fragmentPath
+            && shouldFollowQaapUrlWorkspaceChange(fragmentPath, this.projectsService.getCurrentWorkspaceCwd());
+        if (following) {
+            this.pendingUrlWorkspacePath = fragmentPath;
         }
-        let storage: Storage | undefined;
-        try {
-            storage = window.sessionStorage;
-        } catch {
-            storage = undefined;
+        const project = following ? this.takeUrlWorkspaceProject() : undefined;
+        const action = resolveQaapUrlWorkspaceHashChange({
+            fragmentPath,
+            currentWorkspacePath: this.projectsService.getCurrentWorkspaceCwd(),
+            projectFound: !!project,
+            shownProjectId,
+            targetProjectId: project?.id,
+            panelShowing: this.visible && !this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS),
+        });
+        if (action === 'remember') {
+            rememberQaapUrlWorkspacePath(qaapUrlWorkspaceStorage(window), fragmentPath);
+        } else if (action === 'select' && this.visible) {
+            // Repaint the header and composer chip with the new selection (a hidden panel paints on show).
+            this.render();
+        } else if (action === 'open' && project) {
+            // Same path as the sidebar's "New task" on a project row: the idle composer scoped to that project.
+            void this.openEmptyMobileChatSheet(project);
         }
-        rememberQaapUrlWorkspacePath(storage, path);
-        if (!shouldFollowQaapUrlWorkspaceChange(path, this.projectsService.getCurrentWorkspaceCwd())) {
-            return;
-        }
-        this.pendingUrlWorkspacePath = path;
-        const project = this.takeUrlWorkspaceProject();
-        if (!project || !this.visible || this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS)) {
-            return;
-        }
-        if (this.agentsHubSelectedProjectId === project.id && this.hubHeaderUi.resolveHeaderProject()?.id === project.id) {
-            return;
-        }
-        // Same path as the sidebar's "New task" on a project row: the idle composer scoped to that project.
-        void this.openEmptyMobileChatSheet(project);
     };
 
     /** Project id the URL workspace selected, followed while the first paint's cached ids give way to loaded ones. */
@@ -968,6 +971,9 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             this.urlWorkspaceSelectedPath = path;
             this.urlWorkspaceProjectId = project.id;
             this.agentsHubSelectedProjectId = project.id;
+            // Only now does this tab count the URL as seen: a load or hash change that could not select its
+            // project must still switch on the next F5.
+            rememberQaapUrlWorkspacePath(qaapUrlWorkspaceStorage(typeof window !== 'undefined' ? window : undefined), path);
         }
         return project;
     }

@@ -8,6 +8,8 @@ import {
     QAAP_WORK_HUB_LAST_URL_WORKSPACE_KEY,
     captureQaapExplicitUrlWorkspacePath,
     findQaapProjectForUrlWorkspace,
+    rememberQaapUrlWorkspacePath,
+    resolveQaapUrlWorkspaceHashChange,
     parseQaapUrlWorkspacePath,
     resolveQaapExplicitUrlWorkspacePath,
     shouldFollowQaapUrlWorkspaceChange,
@@ -19,6 +21,9 @@ class MemoryStorage {
     getItem(key: string): string | null { return this.values.has(key) ? this.values.get(key)! : null; } // eslint-disable-line no-null/no-null
     setItem(key: string, value: string): void { this.values.set(key, value); }
     removeItem(key: string): void { this.values.delete(key); }
+    get length(): number { return this.values.size; }
+    clear(): void { this.values.clear(); }
+    key(index: number): string | null { return [...this.values.keys()][index] ?? null; } // eslint-disable-line no-null/no-null
 }
 
 const fakeWindow = (hash: string, storage: MemoryStorage): Window =>
@@ -45,14 +50,20 @@ describe('Work Hub URL workspace selection', () => {
         expect(resolveQaapExplicitUrlWorkspacePath(undefined, sandbox)).to.equal(undefined, 'no workspace in the URL');
     });
 
-    it('captures once per window and remembers the fragment for the next reload', () => {
+    it('captures once per window and leaves the fragment unremembered until its project is selected', () => {
         const storage = new MemoryStorage();
         storage.setItem(QAAP_WORK_HUB_LAST_URL_WORKSPACE_KEY, '/workspace/repos/users/me/me/qa-local-access-4');
         const navigated = fakeWindow(`#${sandbox}`, storage);
         expect(captureQaapExplicitUrlWorkspacePath(navigated)).to.equal(sandbox);
         expect(captureQaapExplicitUrlWorkspacePath(navigated)).to.equal(sandbox, 'a second panel of the same load agrees');
-        expect(storage.getItem(QAAP_WORK_HUB_LAST_URL_WORKSPACE_KEY)).to.equal(sandbox);
+        expect(storage.getItem(QAAP_WORK_HUB_LAST_URL_WORKSPACE_KEY)).to.equal('/workspace/repos/users/me/me/qa-local-access-4',
+            'not selected yet: an F5 now must still switch');
 
+        const retried = fakeWindow(`#${sandbox}`, storage);
+        expect(captureQaapExplicitUrlWorkspacePath(retried)).to.equal(sandbox, 'a load that could not select stays explicit');
+
+        // The panel selected the project: from now on an F5 of this URL is a plain reload.
+        rememberQaapUrlWorkspacePath(storage, sandbox);
         const reloaded = fakeWindow(`#${sandbox}`, storage);
         expect(captureQaapExplicitUrlWorkspacePath(reloaded)).to.equal(undefined, 'F5 keeps the restored tab strip');
 
@@ -85,6 +96,36 @@ describe('Work Hub URL workspace selection', () => {
         expect(shouldRestoreConversationForUrlWorkspace(sandbox, `${sandbox}-copy`)).to.equal(false);
         expect(shouldRestoreConversationForUrlWorkspace(sandbox, '/workspace/repos/users/me/me/qa-local-access-4')).to.equal(false);
         expect(shouldRestoreConversationForUrlWorkspace(sandbox, undefined)).to.equal(false);
+    });
+
+    describe('hash change in a loaded tab', () => {
+        const kalea = '/workspace/repos/users/me/me/kalea';
+        const base = {
+            fragmentPath: kalea,
+            currentWorkspacePath: '/workspace/repos/users/me/me/qa-local-access-4',
+            projectFound: true,
+            shownProjectId: 'qa-local-access-4',
+            targetProjectId: 'kalea',
+            panelShowing: true,
+        };
+
+        it('opens the new project when the header showed another one before the selection (staging regression)', () => {
+            expect(resolveQaapUrlWorkspaceHashChange(base)).to.equal('open');
+        });
+
+        it('only selects when the panel is hidden or already shows the project', () => {
+            expect(resolveQaapUrlWorkspaceHashChange({ ...base, panelShowing: false })).to.equal('select');
+            expect(resolveQaapUrlWorkspaceHashChange({ ...base, shownProjectId: 'kalea' })).to.equal('select');
+        });
+
+        it('keeps an unknown project pending, so nothing is remembered for the next F5', () => {
+            expect(resolveQaapUrlWorkspaceHashChange({ ...base, projectFound: false, targetProjectId: undefined })).to.equal('pending');
+        });
+
+        it('remembers the workspace WorkspaceService wrote for the open workspace, and ignores non-workspace fragments', () => {
+            expect(resolveQaapUrlWorkspaceHashChange({ ...base, currentWorkspacePath: `${kalea}/` })).to.equal('remember');
+            expect(resolveQaapUrlWorkspaceHashChange({ ...base, fragmentPath: undefined })).to.equal('ignore');
+        });
     });
 
     it('follows a fragment change only to a workspace other than the open one', () => {
