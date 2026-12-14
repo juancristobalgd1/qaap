@@ -8,6 +8,7 @@ import { QAAP_AGENT_ATTACHMENT_MAX_IMAGE_BYTES } from '@theia/qaap-shared-core/l
 import {
     composerDownscaledImageName,
     computeComposerImageDownscaleSize,
+    decodeComposerImageBitmap,
     downscaleComposerImageForUpload,
     isComposerImageDownscaleCandidate,
 } from './qaap-composer-image-downscale';
@@ -57,6 +58,31 @@ describe('qaap-composer-image-downscale', () => {
         it('is false for an over-cap gif or svg, which are left alone', () => {
             expect(isComposerImageDownscaleCandidate({ name: 'anim.gif', type: 'image/gif', size: OVER_CAP })).to.equal(false);
             expect(isComposerImageDownscaleCandidate({ name: 'logo.svg', type: 'image/svg+xml', size: OVER_CAP })).to.equal(false);
+        });
+    });
+
+    describe('decodeComposerImageBitmap', () => {
+        const globals = globalThis as unknown as { createImageBitmap?: unknown };
+        const original = globals.createImageBitmap;
+        afterEach(() => {
+            globals.createImageBitmap = original;
+        });
+
+        it('decodes with imageOrientation "from-image" so EXIF rotation is applied', async () => {
+            const calls: Array<{ readonly file: unknown; readonly options: unknown }> = [];
+            const bitmap = { width: 10, height: 20, close: () => undefined };
+            globals.createImageBitmap = async (file: unknown, options: unknown) => {
+                calls.push({ file, options });
+                return bitmap;
+            };
+            const file = new Blob(['x'], { type: 'image/jpeg' });
+
+            const result = await decodeComposerImageBitmap(file);
+
+            expect(result as unknown).to.equal(bitmap);
+            expect(calls).to.have.length(1);
+            expect(calls[0].file).to.equal(file);
+            expect(calls[0].options).to.deep.equal({ imageOrientation: 'from-image' });
         });
     });
 

@@ -13,6 +13,8 @@ import { isSvgImagePreviewFileName, type QaapTranscriptUserImagePreview } from '
 import { createTranscriptUserPluginChips } from './qaap-transcript-plugin-chips';
 import { resolveTranscriptImagePreviewSrc } from './qaap-transcript-user-attachment-preview-ui';
 import { promptTranscriptRewindPreview } from './qaap-transcript-rewind-preview-dialog';
+import { rewindAttachmentContextEntries } from './qaap-transcript-rewind-attachment-chips';
+import type { QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { MobileProjectsTranscriptMessagesContentUi } from './mobile-projects-transcript-messages-content-ui';
 import type { MobileProjectsTranscriptMessagesHost } from './mobile-projects-transcript-messages-ui';
@@ -543,11 +545,22 @@ export class MobileProjectsTranscriptMessagesUserUi {
                 this.renderMessages(this.host.transcriptChatHost, updated);
             }
             this.host.transcriptComposerDraft = plainText;
+            this.restoreRewoundAttachmentChips(msg.attachments);
             this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             this.focusTranscriptComposerInput();
         } catch (error) {
             MobileSnackbar.show(error instanceof Error ? error.message : String(error), { kind: 'warning' });
         }
+    }
+
+    /** The edited message's attachments return as chips; they are still bound to the conversation, so a re-send works. */
+    protected restoreRewoundAttachmentChips(attachments: readonly QaapAgentAttachmentRef[] | undefined): void {
+        if (!attachments?.length) {
+            return;
+        }
+        const presentIds = new Set(this.host.transcriptComposerContext.map(entry => entry.attachment?.id));
+        const restored = rewindAttachmentContextEntries(attachments).filter(entry => !presentIds.has(entry.attachment?.id));
+        this.host.transcriptComposerContext = [...restored, ...this.host.transcriptComposerContext];
     }
 
     async undoTranscriptUserMessage(

@@ -5,6 +5,7 @@
 
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { QAAP_AGENT_SIGNED_IN_EVENT } from './qaap-agent-signed-in-event';
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import { QAAP_AGENT_MODELS_CHANGED_EVENT, QAAP_AGENT_SIGNED_OUT_EVENT } from '@theia/qaap-shared-core/lib/common/qaap-harness-sign-out';
 import { nls } from '@theia/core/lib/common/nls';
 import type { AIVariableResolutionRequest } from '@theia/ai-core';
@@ -1223,6 +1224,9 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     }
 
     protected errorMessage(error: unknown): string {
+        if (isQaapAttachmentNotFoundError(error)) {
+            return qaapAttachmentNotFoundMessage();
+        }
         return error instanceof Error && error.message
             ? error.message
             : nls.localize('qaap/workHubAuxPanel/sideChatFailed', 'The side chat could not send the message.');

@@ -1,3 +1,4 @@
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 // *****************************************************************************
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
@@ -462,11 +463,13 @@ export class MobileProjectsBackgroundTaskUi {
             this.host.rollbackTranscriptOptimisticSubmit?.();
             reportQaapClientError('background-task-submit', error);
             const detail = error instanceof Error ? error.message : String(error);
-            this.host.messageService?.error(nls.localize(
-                'qaap/mobileProjects/taskStartFailed',
-                'Could not start task: {0}',
-                detail
-            ));
+            this.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+                ? qaapAttachmentNotFoundMessage()
+                : nls.localize(
+                    'qaap/mobileProjects/taskStartFailed',
+                    'Could not start task: {0}',
+                    detail
+                ));
             return undefined;
         }
     }

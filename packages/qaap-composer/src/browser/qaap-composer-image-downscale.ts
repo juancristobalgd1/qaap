@@ -116,10 +116,18 @@ interface DecodedImage {
     release(): void;
 }
 
+/**
+ * Decodes with `createImageBitmap`, honouring the EXIF orientation so a rotated phone photo is not re-encoded sideways.
+ * Exported so the option is pinned by a spec (the canvas path itself cannot run under mocha).
+ */
+export function decodeComposerImageBitmap(file: Blob): Promise<ImageBitmap> {
+    return createImageBitmap(file, { imageOrientation: 'from-image' });
+}
+
 /** `createImageBitmap` when the browser has it, else an `<img>` over an object URL. */
 async function decodeImage(file: Blob): Promise<DecodedImage> {
     if (typeof createImageBitmap === 'function') {
-        const bitmap = await createImageBitmap(file);
+        const bitmap = await decodeComposerImageBitmap(file);
         return { drawable: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
     }
     const url = URL.createObjectURL(file);

@@ -35,6 +35,7 @@ import {
     THEIA_CODER_AGENT_ID,
     writeStoredAgent,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -377,9 +378,9 @@ export class MobileProjectsTheiaChatSessionUi {
                 widget.clearPendingImageAttachments();
             } catch (error) {
                 const detail = error instanceof Error ? error.message : String(error);
-                this.host.messageService?.error(nls.localize(
-                    'qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail
-                ));
+                this.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+                    ? qaapAttachmentNotFoundMessage()
+                    : nls.localize('qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail));
             }
         };
         widget.onCancel = (requestModel: ChatRequestModel) => {
