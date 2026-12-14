@@ -1509,16 +1509,15 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
-            const repository = await this.getCurrentWorkspaceRepository(stored.accessToken, auth.userLogin);
+            const repository = await this.resolveMergeTargetRepository(stored.accessToken, auth.userLogin, owner, repo);
             if (!repository) {
-                res.status(409).json({ error: 'Open a GitHub repository workspace before merging a pull request' });
-                return;
-            }
-            if (
-                repository.owner.toLowerCase() !== owner.toLowerCase()
-                || repository.name.toLowerCase() !== repo.toLowerCase()
-            ) {
-                res.status(403).json({ error: 'Pull request does not belong to the open QAAP workspace repository' });
+                this.auth.logSecurityEvent('ownership_denied', {
+                    action: 'merge_pull_request',
+                    userLogin: stored.user.login,
+                    owner,
+                    repo,
+                });
+                res.status(403).json({ error: 'Pull request does not belong to one of your QAAP projects' });
                 return;
             }
             const result = await mergeGithubPullRequest(stored.accessToken, { owner, repo, number });
@@ -2323,6 +2322,41 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return undefined;
         }
         return this.resolveAccessibleRepository(accessToken, parsed.owner, parsed.name);
+    }
+
+    /**
+     * The repository a merge may target: one the signed-in user has as a QAAP project, never just any repository
+     * their GitHub token can write to. That is their own clone under their repos root (a task worktree is created
+     * from that clone, so it counts through it) that they have not removed, or else the repository of the open
+     * workspace, as before. The Work Hub runs several projects at once, so the most recently used workspace is
+     * often another project (or a task worktree outside the repos root): it cannot be the only way in.
+     * The token must still reach the repository. Paths come from the server, never from the request.
+     */
+    protected async resolveMergeTargetRepository(
+        accessToken: string,
+        userLogin: string,
+        owner: string,
+        repo: string,
+    ): Promise<QaapGithubRepositorySummary | undefined> {
+        if (this.isOwnGithubProjectClone(userLogin, owner, repo)) {
+            const repository = await this.resolveAccessibleRepository(accessToken, owner, repo);
+            if (repository) {
+                return repository;
+            }
+        }
+        const workspaceRepository = await this.getCurrentWorkspaceRepository(accessToken, userLogin);
+        return workspaceRepository
+            && workspaceRepository.owner.toLowerCase() === owner.toLowerCase()
+            && workspaceRepository.name.toLowerCase() === repo.toLowerCase()
+            ? workspaceRepository
+            : undefined;
+    }
+
+    /** True when `owner/repo` is cloned under this user's own repos root and was not removed as a project. */
+    protected isOwnGithubProjectClone(userLogin: string, owner: string, repo: string): boolean {
+        const repoKey = `github:${owner}/${repo}`.toLowerCase();
+        const clone = this.listOnDiskGithubCloneSessions(userLogin).find(session => session.repoKey.toLowerCase() === repoKey);
+        return !!clone && !this.projectSessions.isRepositoryRemoved(userLogin, clone.repoKey);
     }
 
     protected async resolveAccessibleRepository(
