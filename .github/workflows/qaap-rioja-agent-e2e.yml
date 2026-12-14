@@ -48,9 +48,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          # On push, HEAD^1 is used to check whether qaap-vps-deploy already runs rioja-ui-flow-eval.
-          fetch-depth: 2
 
       - name: Use Node.js 24.x
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
@@ -127,27 +124,12 @@ jobs:
           tail -n 80 "${{ github.workspace }}/test-results/browser-server.log" || true
           exit 1
 
-      - name: Decide whether to run Rioja UI flow eval
-        id: decide-ui-flow
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-        run: |
-          run_ui_flow=true
-          # On master pushes in the upstream repo, qaap-vps-deploy's pre-deploy gate already runs
-          # rioja-ui-flow-eval unless every changed file is in its paths-ignore list.
-          if [[ "${EVENT_NAME}" == "push" && "${REPO}" == "juancristobalgd1/qaap" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
-            changed="$(git diff --name-only HEAD^1 HEAD)"
-            if [[ -n "${changed}" ]] && grep -qvE '^(examples/playwright/|doc/|logo/|\.github/|.*\.md$|.*\.spec\.(ts|tsx|js)$)' <<< "${changed}"; then
-              echo "Skipping duplicate rioja-ui-flow-eval: covered by qaap-vps-deploy Pre-deploy smoke gate."
-              run_ui_flow=false
-            fi
-          fi
-          echo "run_ui_flow=${run_ui_flow}" >> "$GITHUB_OUTPUT"
-
+      # Always run rioja-ui-flow-eval here rather than deduplicating against qaap-vps-deploy.yml:
+      # both workflows start concurrently on push to master (and qaap-vps-deploy may queue under
+      # its concurrency group), so without waiting or elevating permissions (actions: read) there
+      # is no reliable evidence for this exact SHA; git-diff/paths-ignore heuristics cannot
+      # guarantee coverage across multi-commit pushes, filter mismatches, or replaced runs.
       - name: Rioja composer UI flow eval (P0 gate)
-        if: steps.decide-ui-flow.outputs.run_ui_flow == 'true'
         shell: bash
         run: cd examples/playwright && npm run rioja-ui-flow-eval
 
