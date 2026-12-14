@@ -578,3 +578,35 @@ jobs:
           name: qaap-agent-smoke
           path: test-results/qaap-agent-smoke/
           if-no-files-found: ignore
+
+  sync_staging:
+    # Staging always runs the image production runs (doc/qaap-ci-invariants.md, "Staging mirrors the production image"):
+    # a failure seen on staging then says something about production. Best effort: a staging problem never turns the
+    # production deploy red, it only leaves a warning.
+    name: Mirror the production image on staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [publish_image, deploy]
+    if: >-
+      always()
+      && github.repository == 'juancristobalgd1/qaap'
+      && github.ref == 'refs/heads/master'
+      && needs.deploy.result == 'success'
+      && needs.publish_image.outputs.image != ''
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Deploy the same image on staging
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.publish_image.outputs.image }}
+        run: |
+          if ! [[ "$IMAGE" =~ ^ghcr\.io/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::warning::not mirroring to staging: the published image is not an immutable reference"
+            exit 0
+          fi
+          gh workflow run qaap-staging-deploy.yml --repo "$GITHUB_REPOSITORY" --ref master \
+            -f action=deploy -f image="$IMAGE" -f copy_operator_data=false \
+            || echo "::warning::could not start the staging mirror deploy; run qaap-staging-deploy.yml with image=$IMAGE"

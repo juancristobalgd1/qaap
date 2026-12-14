@@ -461,6 +461,24 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 
 ## Staging (`qaap-staging-deploy.yml`)
 
+### Staging mirrors the production image
+
+- **Rule:** staging always runs the image production runs. The last job of `qaap-vps-deploy.yml` (`sync_staging`) dispatches
+  `qaap-staging-deploy.yml` with `action=deploy`, the exact digest production just deployed and `copy_operator_data=false`. It is
+  best effort (`continue-on-error`): a staging failure never turns the production deploy red. Staging a PR image for a test is fine;
+  the next production deploy puts staging back on production's image.
+- **Why:** a failure seen on a staging that lags production says nothing about production (14 Dec 2026: Codex failed on staging
+  and only redeploying the master image on staging showed the failure was not the PR under test).
+
+### Staging keeps file owners
+
+- **Rule:** the staging deploy never runs a blanket `chown -R` over the staging data. The operator-data copy keeps each file's
+  production owner (`os.lchown` to the source uid/gid), and only entries owned by the host's real root (created by the deploy
+  script itself) are handed to the production owner (`find … -uid 0 -exec chown -h`).
+- **Symptom if broken:** agent CLIs fail on staging but not in production, e.g. Codex `failed to initialize in-process app-server
+  client: Operation not permitted (os error 1)`: the agent's CLI home (`.qaap-agent-storage/home/.codex`) became root-owned, and
+  the CLI cannot chmod/rename its own `auth.json`/sqlite files.
+
 ### Staging mirrors prod feature flags (allowlist), never secrets/self-repair
 
 - **Rule:** staging mirrors prod feature flags (allowlist), never secrets/self-repair. On every staging deploy the VPS copies the allowlisted
