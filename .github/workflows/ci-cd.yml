@@ -9,6 +9,8 @@ on:
       - 'doc/**'
       - 'logo/**'
   workflow_dispatch:
+  schedule:
+    - cron: '15 2 * * *'
   # No paths-ignore on pull_request: Lint and the ubuntu Build and Test legs are required checks,
   # and a filtered-out required check never reports (docs-only PRs would stay on "Expected").
   pull_request:
@@ -16,6 +18,9 @@ on:
       - master
     # Default types plus `labeled`, so adding the `ci:full` label starts the windows/macOS legs.
     types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
 
 # Why `opened` and `labeled` are split out. `gh pr create --label ci:full` creates the PR and then
 # adds the label in a second call, so the `opened` payload usually has NO labels. The `labeled`
@@ -160,13 +165,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Only the ubuntu legs are required checks. windows/macOS are the slowest legs (20-29 min) and
-        # saturate the shared runners, so PRs run them only with the `ci:full` label; master pushes
-        # and manual runs always run all three OSes. Redundant runs (gate) are ubuntu-only, with the
-        # same job names. The job name above must stay
-        # "Build and Test (<os>, node-<node>)": branch protection requires the ubuntu contexts by name.
-        os: ${{ fromJSON((needs.gate.outputs.redundant == 'true' && '["ubuntu-22.04"]') || ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && '["windows-2022", "ubuntu-22.04", "macos-15"]') || '["ubuntu-22.04"]') }}
+        # Required checks: ubuntu-22.04 (node-22.x, node-24.x).
+        # Standard PRs and master pushes run 4 legs: ubuntu-22.04 (22.x, 24.x) + windows-2022 (24.x) + macos-15 (24.x).
+        #   Cost vs previous policy: +2 legs on standard PRs (windows/macos 24.x), -2 legs on master pushes
+        #   (windows/macos 22.x moved to nightly/manual/ci:full).
+        # Nightly schedule, workflow_dispatch, and `ci:full` PRs run all 6 legs (all 3 OSes x 22.x, 24.x).
+        # Redundant PR runs (gate) stay ubuntu-only with the same job names so required checks end SUCCESS.
+        # Keep the job name "Build and Test (<os>, node-<node>)": branch protection and #748 require it.
+        os: ${{ fromJSON((needs.gate.outputs.redundant == 'true' && '["ubuntu-22.04"]') || '["windows-2022", "ubuntu-22.04", "macos-15"]') }}
         node: [22.x, 24.x]
+        exclude: ${{ fromJSON((needs.gate.outputs.redundant != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) && '[]' || '[{"os":"windows-2022","node":"22.x"},{"os":"macos-15","node":"22.x"}]') }}
 
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -294,10 +302,11 @@ jobs:
           npm run download:plugins -- --rate-limit 3
           
       - name: Test (headless)
-        if: needs.gate.outputs.redundant != 'true' && matrix.tests != 'skip'
+        if: needs.gate.outputs.redundant != 'true'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          QAAP_RUN_QUARANTINED: ${{ (github.event_name == 'schedule' && '1') || vars.QAAP_RUN_QUARANTINED || '' }}
         run: |
           npm run rebuild:browser
           # PRs test only the packages they change plus their dependents, when every changed file is under

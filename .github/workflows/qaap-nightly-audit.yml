@@ -1,0 +1,142 @@
+# Nightly non-LLM quality audits:
+#   1. Production dependency vulnerability audit (`npm audit --omit=dev --audit-level=high`).
+#   2. Work Hub transcript scroll performance harness (`scripts/qaap-transcript-scroll-perf.mjs`,
+#      uses fake qaiq — zero LLM cost).
+#
+# Never triggers deploys and never hides failures: high/critical vulnerabilities fail the job so
+# GitHub notifies the repository owner on scheduled runs.
+name: Qaap nightly audit
+
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  deps-audit:
+    name: Dependency audit (production)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Run npm audit (production, high/critical)
+        shell: bash
+        run: |
+          mkdir -p test-results
+          set +e
+          npm audit --omit=dev --audit-level=high --json > test-results/npm-audit.json
+          audit_exit=$?
+          set -e
+          node <<'EOF'
+            const fs = require('node:fs');
+            const data = JSON.parse(fs.readFileSync('test-results/npm-audit.json', 'utf8'));
+            const counts = data.metadata?.vulnerabilities ?? {};
+            const lines = [
+              '## Production Dependency Audit (`npm audit --omit=dev --audit-level=high`)',
+              '',
+              `- Critical: ${counts.critical ?? 0}`,
+              `- High: ${counts.high ?? 0}`,
+              `- Moderate: ${counts.moderate ?? 0}`,
+              `- Low: ${counts.low ?? 0}`,
+              `- Total: ${counts.total ?? 0}`,
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+          EOF
+          npm audit --omit=dev --audit-level=high || true
+          exit "${audit_exit}"
+
+      - name: Upload npm audit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: qaap-npm-audit-report
+          path: test-results/npm-audit.json
+          retention-days: 14
+
+  transcript-scroll-perf:
+    name: Transcript scroll performance (mobile, fake agent)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max_old_space_size=4096
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+
+      - name: Use Python 3.13
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+
+      - name: Build browser app
+        shell: bash
+        run: |
+          bash scripts/qaap-npm-ci-retry.sh
+          npm run build:browser
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cd examples/playwright && npx playwright install chromium
+
+      - name: Run transcript scroll perf harness
+        shell: bash
+        run: |
+          mkdir -p test-results
+          node scripts/qaap-transcript-scroll-perf.mjs --out test-results/transcript-scroll-perf.json
+          node <<'EOF'
+            const fs = require('node:fs');
+            const runs = JSON.parse(fs.readFileSync('test-results/transcript-scroll-perf.json', 'utf8'));
+            const lines = [
+              '## Work Hub Transcript Scroll Perf (4x CPU throttle)',
+              '',
+              '| Phase | FPS | p95 (ms) | p99 (ms) | Jank ratio | Long tasks (ms) |',
+              '| --- | ---: | ---: | ---: | ---: | ---: |',
+            ];
+            for (const phase of runs[0]?.phases ?? []) {
+              lines.push(`| ${phase.phase} | ${phase.fps} | ${phase.frameP95} | ${phase.frameP99} | ${phase.jankRatio} | ${phase.longTasks}/${phase.longTaskMs} |`);
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
+          EOF
+
+      - name: Upload transcript scroll perf report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: qaap-transcript-scroll-perf
+          path: test-results/transcript-scroll-perf.json
+          retention-days: 14
