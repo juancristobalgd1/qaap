@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn, type ChildProcess } from 'child_process';
 import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
+import { QaapGithubWorkspaceJobError } from './qaap-github-workspace-jobs';
 import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import type { QaapProjectSessionSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapPlanRepoLimitError, QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
@@ -585,6 +586,74 @@ describe('QaapGithubOauthEndpoint clone-by-URL lookup', () => {
         expect(res.statusCode).to.equal(400);
         expect(res.body).to.deep.include({ code: 'reserved_worktrees_name' });
         expect(looked).to.equal(false);
+    });
+
+    it('answers 401 session_expired (never 502) when GitHub rejects the stored token during a clone-by-URL', async () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const res = {
+            statusCode: undefined as number | undefined,
+            body: undefined as Record<string, unknown> | undefined,
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: Record<string, unknown>) => { res.body = b; } };
+            },
+            json(b: Record<string, unknown>) {
+                res.statusCode = 200;
+                res.body = b;
+            },
+        };
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'revoked-token' } }) },
+            fetchRepositoryForClone: async () => {
+                throw Object.assign(new Error('GitHub repository API failed (401)'), { status: 401 });
+            },
+            ensureRepositoryWorkspace: async () => { throw new Error('must not clone'); },
+        });
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: typeof res): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'octocat/Hello-World' } }, res);
+
+        expect(res.statusCode).to.equal(401);
+        expect(res.body).to.deep.include({ signedIn: false, code: 'session_expired', error: 'GitHub session expired' });
+    });
+
+    it('keeps a generic GitHub failure as 502 (only a 401 means the token expired)', async () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const res = {
+            statusCode: undefined as number | undefined,
+            body: undefined as unknown,
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: unknown) => { res.body = b; } };
+            },
+        };
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'github-token' } }) },
+            fetchRepositoryForClone: async () => {
+                throw Object.assign(new Error('GitHub repository API failed (503)'), { status: 503 });
+            },
+        });
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: typeof res): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'octocat/Hello-World' } }, res);
+
+        expect(res.statusCode).to.equal(502);
+    });
+});
+
+describe('QaapGithubOauthEndpoint.githubTokenRejectedJobError', () => {
+    it('maps a GitHub 401 in a background import to a session_expired job error, other errors pass through', () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const mapper = endpoint as unknown as {
+            githubTokenRejectedJobError(err: unknown, auth: unknown): QaapGithubWorkspaceJobError | undefined;
+        };
+        const auth = { kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'revoked-token' } };
+        const expired = mapper.githubTokenRejectedJobError(Object.assign(new Error('GitHub repository API failed (401)'), { status: 401 }), auth);
+        expect(expired).to.be.instanceOf(QaapGithubWorkspaceJobError);
+        expect(expired?.code).to.equal('session_expired');
+        expect(mapper.githubTokenRejectedJobError(new Error('clone failed'), auth)).to.be.undefined;
     });
 });
 
