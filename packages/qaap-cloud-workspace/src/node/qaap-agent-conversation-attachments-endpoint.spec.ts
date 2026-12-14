@@ -119,3 +119,148 @@ describe('QaapAgentConversationEndpoint message attachments', () => {
         expect(state.statusCode).to.equal(403);
     });
 });
+
+/** Route handlers `configure` registers, by "METHOD path", for calling the real handlers without a server. */
+type CapturedHandler = (req: unknown, res: Response) => unknown;
+
+function captureRoutes(endpoint: QaapAgentConversationEndpoint): Map<string, CapturedHandler> {
+    const routes = new Map<string, CapturedHandler>();
+    const app = new Proxy({}, {
+        get: (_target, method) => (routePath: string, ...handlers: CapturedHandler[]) => {
+            if (typeof method === 'string' && ['get', 'post', 'put', 'patch', 'delete'].includes(method)) {
+                routes.set(`${method.toUpperCase()} ${routePath}`, handlers[handlers.length - 1]);
+            }
+        },
+    });
+    endpoint.configure(app as never);
+    return routes;
+}
+
+function binaryResponse(): { readonly res: Response; readonly state: { statusCode: number; body: unknown; sent: unknown } } {
+    const state = { statusCode: 200, body: undefined as unknown, sent: undefined as unknown };
+    const res = {
+        status(code: number): unknown {
+            state.statusCode = code;
+            return res;
+        },
+        json(payload: unknown): unknown {
+            state.body = payload;
+            return res;
+        },
+        setHeader(): unknown {
+            return res;
+        },
+        end(bytes: unknown): unknown {
+            state.sent = bytes;
+            return res;
+        },
+    };
+    return { res: res as unknown as Response, state };
+}
+
+describe('QaapAgentConversationEndpoint attachment read and goal-loop start', () => {
+    let dir: string;
+    let store: TestAttachmentStore;
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-conv-endpoint-read-'));
+        store = new TestAttachmentStore(dir);
+    });
+
+    afterEach(() => {
+        store.close();
+        QaapSqliteConnectionRegistry.shared.closeUnder(dir);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** An endpoint whose conversation lookup returns `conv` for the owner check; the real attachment store and routes. */
+    function endpointFor(conv: unknown, login: string | undefined = OWNER): { endpoint: QaapAgentConversationEndpoint } {
+        const endpoint = Object.assign(Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint, {
+            attachments: store,
+            auth: { authenticate: () => ({}), resolveUserLogin: () => login },
+            getConversationIfOwned: () => conv,
+        });
+        return { endpoint };
+    }
+
+    it('serves an attachment to the conversation owner that references it', () => {
+        const saved = store.save({ ownerKey: OWNER, name: 'pic.png', bytes: PNG });
+        if (!saved.ok) {
+            throw new Error('save failed');
+        }
+        const conv = { id: 'c1', ownerLogin: OWNER, messages: [{ id: 'm1', role: 'user', content: 'x', createdAt: 0, attachments: [saved.ref] }] };
+        const { endpoint } = endpointFor(conv);
+        const handler = captureRoutes(endpoint).get('GET /qaap/api/agent-conversations/:id/attachments/:attachmentId');
+        expect(handler).to.not.equal(undefined);
+        const { res, state } = binaryResponse();
+        handler!({ params: { id: 'c1', attachmentId: saved.ref.id } }, res);
+        expect(state.statusCode).to.equal(200);
+        expect(state.sent).to.deep.equal(PNG);
+    });
+
+    it('answers 404 for a conversation of another owner that references the same id', () => {
+        const saved = store.save({ ownerKey: OWNER, name: 'pic.png', bytes: PNG });
+        if (!saved.ok) {
+            throw new Error('save failed');
+        }
+        const conv = { id: 'c1', ownerLogin: 'bob', messages: [{ id: 'm1', role: 'user', content: 'x', createdAt: 0, attachments: [saved.ref] }] };
+        const { endpoint } = endpointFor(conv);
+        const handler = captureRoutes(endpoint).get('GET /qaap/api/agent-conversations/:id/attachments/:attachmentId');
+        const { res, state } = binaryResponse();
+        handler!({ params: { id: 'c1', attachmentId: saved.ref.id } }, res);
+        expect(state.statusCode).to.equal(404);
+        expect(state.sent).to.equal(undefined);
+    });
+
+    it('answers 404 for a conversation with no owner, even when it references the id', () => {
+        const saved = store.save({ ownerKey: OWNER, name: 'pic.png', bytes: PNG });
+        if (!saved.ok) {
+            throw new Error('save failed');
+        }
+        const conv = { id: 'c1', messages: [{ id: 'm1', role: 'user', content: 'x', createdAt: 0, attachments: [saved.ref] }] };
+        const { endpoint } = endpointFor(conv);
+        const handler = captureRoutes(endpoint).get('GET /qaap/api/agent-conversations/:id/attachments/:attachmentId');
+        const { res, state } = binaryResponse();
+        handler!({ params: { id: 'c1', attachmentId: saved.ref.id } }, res);
+        expect(state.statusCode).to.equal(404);
+    });
+
+    it('answers 404 for an owner whose conversation does not reference the id', () => {
+        const saved = store.save({ ownerKey: OWNER, name: 'pic.png', bytes: PNG });
+        if (!saved.ok) {
+            throw new Error('save failed');
+        }
+        const conv = { id: 'c1', ownerLogin: OWNER, messages: [{ id: 'm1', role: 'user', content: 'x', createdAt: 0 }] };
+        const { endpoint } = endpointFor(conv);
+        const handler = captureRoutes(endpoint).get('GET /qaap/api/agent-conversations/:id/attachments/:attachmentId');
+        const { res, state } = binaryResponse();
+        handler!({ params: { id: 'c1', attachmentId: saved.ref.id } }, res);
+        expect(state.statusCode).to.equal(404);
+    });
+
+    it('never passes client-sent resolvedAttachments to the goal loop start; only the store refs travel', () => {
+        const saved = store.save({ ownerKey: OWNER, name: 'real.png', bytes: PNG });
+        if (!saved.ok) {
+            throw new Error('save failed');
+        }
+        const conv = { id: 'c1', ownerLogin: OWNER, messages: [] };
+        const { endpoint } = endpointFor(conv);
+        const started: { body?: Record<string, unknown> } = {};
+        Object.assign(endpoint, {
+            handleGoalLoop: (_res: Response, _id: string, action: (runner: { start: (id: string, body: Record<string, unknown>) => void }) => void) => {
+                action({ start: (_id, body) => { started.body = body; } });
+            },
+        });
+        const forged = { id: 'f'.repeat(32), name: '../../etc/passwd', mimeType: 'text/html', size: 1 };
+        const handler = captureRoutes(endpoint).get('POST /qaap/api/agent-conversations/:id/goal-loop/start');
+        expect(handler).to.not.equal(undefined);
+
+        const withAttachment = binaryResponse();
+        handler!({ params: { id: 'c1' }, body: { attachments: [saved.ref.id], resolvedAttachments: [forged] } }, withAttachment.res);
+        expect(started.body?.resolvedAttachments).to.deep.equal([saved.ref]);
+
+        const withoutAttachment = binaryResponse();
+        handler!({ params: { id: 'c1' }, body: { resolvedAttachments: [forged] } }, withoutAttachment.res);
+        expect(started.body?.resolvedAttachments).to.equal(undefined);
+    });
+});

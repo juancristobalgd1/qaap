@@ -61,6 +61,7 @@ import {
 } from './qaap-agent-delegation-launch';
 import { appendQaapAgentPluginArgs } from './qaap-agent-plugin-injection';
 import { insertQaapCodexImageArgs } from './qaap-codex-image-args';
+import { insertQaapAttachmentReadDirArgs } from './qaap-attachment-read-dir-args';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { formatQaapUserMcpDetachedHintNote } from './user-mcp/qaap-user-mcp-detached-hint-note';
 import { finishTaskWithPauseCause, logCancelExitExtracted, releaseStoppingTaskSlotOnExitExtracted } from './qaap-agent-task-runner-streaming2';
@@ -773,10 +774,19 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                     ctx.promptTempDirs.set(task.id, promptTempDir);
                 }
                 const commandTask = ctx.tasks.get(task.id) ?? task;
+                // Codex is decided by the harness adapter the command speaks, not by the id: harness instances carry other ids.
+                const harnessKind = QAAP_HARNESS_ADAPTER_REGISTRY.forApprovalProtocol(command, agentId).agentId;
+                const isCodexHarness = harnessKind === 'codex';
+                // A turn with attachments: harnesses that confine file tools to the workspace get the owner's attachment
+                // directory as one extra directory (flag right after the binary). The OS keeps it read-only: the directory
+                // is backend-owned and the agent uid only holds r-x / r-- on it.
+                const withAttachmentDir = request.attachmentReadDirectory
+                    ? insertQaapAttachmentReadDirArgs(command, harnessKind, request.attachmentReadDirectory, quoteShellArg)
+                    : command;
                 const next: QaapAgentTask = {
                     ...commandTask,
                     // Codex reads the turn's images natively (`--image`); every harness also has their path lines in the prompt.
-                    command: appendQaapAgentPluginArgs(insertQaapCodexImageArgs(command, agentId, request.imagePaths, quoteShellArg), pluginTurn),
+                    command: appendQaapAgentPluginArgs(insertQaapCodexImageArgs(withAttachmentDir, isCodexHarness, request.imagePaths, quoteShellArg), pluginTurn),
                     agentId,
                     ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
                     ...(request.attachmentPromptLines?.length ? { attachmentPromptLines: request.attachmentPromptLines } : {}),

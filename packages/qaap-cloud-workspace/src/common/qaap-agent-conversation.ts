@@ -327,6 +327,11 @@ export interface QaapConversationDelegation {
     readonly rootTurnId?: string;
     /** First message of a child waiting for a concurrency slot. Durable: the queue survives a restart. */
     readonly pendingPrompt?: string;
+    /**
+     * Attachment refs of the parent's latest user message, snapshotted when the child was queued (not re-read at
+     * drain time, when the parent may have posted a newer message). Dropped with `pendingPrompt` at drain or cancel.
+     */
+    readonly pendingAttachments?: readonly QaapAgentAttachmentRef[];
     /** Why the child could never start (its first message failed, or it was lost before starting). */
     readonly startFailure?: string;
     /** The parent (or a cancel of the parent's turn) stopped this child. */
@@ -348,7 +353,7 @@ export interface QaapConversationDelegation {
  * The part of {@link QaapConversationDelegation} that list views and the live feed carry: everything but the
  * queued first message (a prompt of up to tens of KB per child), which `queued` stands in for.
  */
-export type QaapConversationDelegationSummary = Omit<QaapConversationDelegation, 'pendingPrompt'> & { readonly queued?: true };
+export type QaapConversationDelegationSummary = Omit<QaapConversationDelegation, 'pendingPrompt' | 'pendingAttachments'> & { readonly queued?: true };
 
 /** Durable delegation bookkeeping of a PARENT conversation (absent until it delegates). */
 export interface QaapConversationDelegationParent {
@@ -926,7 +931,7 @@ function turnAgentIdsField(messages: ReadonlyArray<{ readonly role: string; read
 }
 
 function summarizeDelegation(delegation: QaapConversationDelegation): QaapConversationDelegationSummary {
-    const { pendingPrompt, ...rest } = delegation;
+    const { pendingPrompt, pendingAttachments: _pendingAttachments, ...rest } = delegation;
     return pendingPrompt !== undefined ? { ...rest, queued: true } : rest;
 }
 

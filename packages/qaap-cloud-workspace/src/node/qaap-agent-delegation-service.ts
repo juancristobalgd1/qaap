@@ -867,7 +867,16 @@ export class QaapAgentDelegationService {
         };
         try {
             if (queued) {
-                const queuedChild = this.store.create({ ...common, delegation: { ...delegation, pendingPrompt: this.childPrompt(request.prompt, isolation) } }, parent.ownerLogin);
+                // Snapshot the parent's attachments now: the drain posts what the parent sent with the delegating turn.
+                const pendingAttachments = this.parentTurnAttachments(parent.id);
+                const queuedChild = this.store.create({
+                    ...common,
+                    delegation: {
+                        ...delegation,
+                        pendingPrompt: this.childPrompt(request.prompt, isolation),
+                        ...(pendingAttachments.length ? { pendingAttachments } : {}),
+                    },
+                }, parent.ownerLogin);
                 this.store.rename(queuedChild.id, { title });
                 return queuedChild.id;
             }
@@ -924,18 +933,19 @@ export class QaapAgentDelegationService {
             if (this.occupancy(parentId) >= this.maxConcurrent()) {
                 return;
             }
-            const prompt = this.store.get(child.id)?.delegation?.pendingPrompt;
+            const queuedDelegation = this.store.get(child.id)?.delegation;
+            const prompt = queuedDelegation?.pendingPrompt;
             if (prompt === undefined) {
                 continue;
             }
+            const snapshot = queuedDelegation?.pendingAttachments ?? [];
             // Dequeue durably first: a crash between the two steps loses the start (reconcile marks it failed)
             // rather than starting the same child twice.
-            this.patchChild(child.id, { pendingPrompt: undefined });
+            this.patchChild(child.id, { pendingPrompt: undefined, pendingAttachments: undefined });
             try {
                 // Pinned to the child's harness: the prompt is model-written, its `@mentions` never route the turn.
-                const parentAttachments = this.parentTurnAttachments(parentId);
                 this.store.postUserMessage(child.id, prompt, child.agentId, undefined, undefined, child.interactionModeId ?? 'agent',
-                    undefined, undefined, undefined, { noMentionRouting: true, ...(parentAttachments.length ? { attachments: parentAttachments } : {}) });
+                    undefined, undefined, undefined, { noMentionRouting: true, ...(snapshot.length ? { attachments: snapshot } : {}) });
             } catch (error) {
                 this.patchChild(child.id, { startFailure: this.describe(error) });
             }
@@ -972,7 +982,7 @@ export class QaapAgentDelegationService {
     /** Stops one child: dequeues a queued one, cancels a running one. Its report never wakes the parent. */
     protected stopChild(child: QaapAgentConversation): void {
         const wasQueued = child.delegation?.pendingPrompt !== undefined;
-        this.patchChild(child.id, { pendingPrompt: undefined, cancelRequested: true, deliveredAt: child.delegation?.deliveredAt ?? Date.now() });
+        this.patchChild(child.id, { pendingPrompt: undefined, pendingAttachments: undefined, cancelRequested: true, deliveredAt: child.delegation?.deliveredAt ?? Date.now() });
         if (!wasQueued && this.lastUserMessageId(child)) {
             this.store.cancel(child.id);
         }

@@ -1774,7 +1774,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(404).json({ error: 'Attachment not found.' });
             return;
         }
-        const record = this.attachments.get(attachmentId);
+        // Owner-scoped: a referenced id still answers 404 unless the conversation's owner holds the record.
+        const owner = QaapAgentAttachmentStore.ownerKey(conv.ownerLogin);
+        const record = owner ? this.attachments.getOwned(attachmentId, owner) : undefined;
         const bytes = record ? this.attachments.readVerified(record) : undefined;
         if (!record || !bytes) {
             res.status(404).json({ error: 'Attachment not found.' });
