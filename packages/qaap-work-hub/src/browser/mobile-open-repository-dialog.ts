@@ -487,7 +487,7 @@ export class MobileOpenRepositoryDialog {
         this.progressSignIn = document.createElement('button');
         this.progressSignIn.type = 'button';
         this.progressSignIn.hidden = true;
-        this.progressSignIn.className = 'theia-mobile-open-repo-progress-action theia-mod-primary theia-mobile-github-device-button';
+        this.progressSignIn.className = 'theia-mobile-open-repo-progress-action theia-mod-primary theia-mobile-open-repo-progress-signin';
         this.progressSignIn.textContent = nls.localize('qaap/mobileOpenRepo/githubSignInAgain', 'Sign in with GitHub again');
         this.progressSignIn.addEventListener('click', () => void this.signInToGithubAgain());
 
@@ -593,8 +593,10 @@ export class MobileOpenRepositoryDialog {
         this.progressDetail.textContent = running ? job.detail ?? '' : '';
         this.progressDetail.hidden = !this.progressDetail.textContent;
         const planLimited = job.state === 'failed' && QaapPlanLimit.isPlanLimitCode(job.errorCode);
+        // `github_sign_in_required` is the desktop app's code (no stored GitHub credential); on the web only an
+        // expired session gets the reconnect action, as in the repository list.
         const signInAgain = job.state === 'failed'
-            && (job.errorCode === 'session_expired' || job.errorCode === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE);
+            && (job.errorCode === 'session_expired' || (environment.electron.is() && job.errorCode === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE));
         this.progressError.textContent = planLimited
             ? QaapPlanLimit.describe('repo_limit', { limit: job.limit, activeRepositories: job.activeRepositories })
             : signInAgain
