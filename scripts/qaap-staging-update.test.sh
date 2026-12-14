@@ -154,23 +154,86 @@ else
     fail "deploy-prev failed: $(cat "$FAKE_STATE/out")"
 fi
 
-# 3) Failed candidate deploy followed by rollback restores IMG_PREV
-reset_state deploy-fail-rollback
+# 3) Early failure before recording state (stale .previous-state from op-old) does NOT touch healthy staging
+reset_state early-fail-stale-op
+printf 'OP_ID=op-old\nTARGET_IMAGE=%s\nPREV_IMAGE=%s\nPREV_PUBLISHED=1\n' "$IMG_PREV" "ghcr.io/juancristobalgd1/qaap:$(hex 9 40)@${DIGEST_PREV}" > "$STAGE/.previous-state"
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "ghcr.io/juancristobalgd1/qaap:mutable" --op-id "op-early" >/dev/null 2>&1; then
+    fail "early invalid image should fail"
+fi
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-early" >"$FAKE_STATE/rb-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "early failure rollback leaves healthy staging untouched" || fail "early failure touched .current-image"
+    grep -q "rollback skipped" "$FAKE_STATE/rb-out" && pass "early failure rollback logs skip reason" || fail "missing rollback skipped message"
+    ! grep -q "docker pull" "$FAKE_STATE/calls" && pass "early failure rollback does not pull stale image" || fail "early failure pulled stale image"
+else
+    fail "early failure rollback exited non-zero"
+fi
+
+# 4) Early failure with no .previous-state at all does NOT stop healthy staging
+reset_state early-fail-no-state
+rm -f "$STAGE/.previous-state"
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-early-2" >"$FAKE_STATE/rb-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "early failure without .previous-state does not stop healthy staging" || fail "stopped healthy staging"
+    [[ -f "$ENABLED/staging.caddy" ]] && pass "staging.caddy preserved on early failure" || fail "staging.caddy removed on early failure"
+else
+    fail "early failure without .previous-state failed"
+fi
+
+# 5) Partial failure (unhealthy candidate) -> rollback fails once on pull -> .previous-state preserved -> retry succeeds
+reset_state deploy-fail-rollback-retry
 export FAKE_UNHEALTHY=1
-if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false >"$FAKE_STATE/out" 2>&1; then
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-partial" >"$FAKE_STATE/out" 2>&1; then
     fail "unhealthy candidate should have failed"
 else
     pass "unhealthy candidate fails deploy"
 fi
 unset FAKE_UNHEALTHY
-if bash "$REPO/scripts/qaap-staging-update.sh" rollback >"$FAKE_STATE/rb-out" 2>&1; then
-    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "rollback restores previous staging image" || fail "rollback did not restore .current-image"
-    grep -q "docker pull $IMG_PREV" "$FAKE_STATE/calls" && pass "rollback pulls previous immutable image" || fail "rollback did not pull previous image"
+export FAKE_FAIL_PULL=1
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-partial" >"$FAKE_STATE/rb1-out" 2>&1; then
+    fail "rollback with failing pull should fail"
 else
-    fail "rollback failed: $(cat "$FAKE_STATE/rb-out")"
+    grep -q "^PREV_IMAGE=$IMG_PREV$" "$STAGE/.previous-state" && pass "failed rollback preserves PREV_IMAGE (not overwritten with candidate)" || fail "PREV_IMAGE lost during failed rollback"
+    grep -q "^OP_ID=op-partial$" "$STAGE/.previous-state" && pass "failed rollback preserves OP_ID for retry" || fail "OP_ID lost during failed rollback"
+fi
+unset FAKE_FAIL_PULL
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-partial" >"$FAKE_STATE/rb2-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "retried rollback restores previous staging image" || fail "rollback did not restore .current-image"
+    grep -q "docker pull $IMG_PREV" "$FAKE_STATE/calls" && pass "rollback pulls previous immutable image" || fail "rollback did not pull previous image"
+    [[ ! -f "$STAGE/.previous-state" ]] && pass "successful rollback clears consumed .previous-state" || fail ".previous-state still present after rollback"
+else
+    fail "rollback retry failed: $(cat "$FAKE_STATE/rb2-out")"
 fi
 
-# 4) Rollback with no previous image stops staging
+# 6) Later failure (candidate deploy succeeds, post-deploy verification fails) -> rollback restores IMG_PREV
+reset_state later-verify-fail
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --copy-operator-data false --op-id "op-later" >"$FAKE_STATE/out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_CAND" ]] && pass "candidate deployed before verification failure" || fail "candidate not recorded"
+else
+    fail "candidate deploy failed unexpectedly"
+fi
+if bash "$REPO/scripts/qaap-staging-update.sh" rollback --op-id "op-later" >"$FAKE_STATE/rb-out" 2>&1; then
+    [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "later failure rollback restores IMG_PREV" || fail "later failure rollback did not restore IMG_PREV"
+else
+    fail "later failure rollback failed"
+fi
+
+# 7) Mirror script absent warns and succeeds; failing mirror script fails deploy
+reset_state mirror-absent-and-fail
+mv "$REPO/scripts/qaap-staging-mirror-prod-flags.sh" "$REPO/scripts/qaap-staging-mirror-prod-flags.sh.bak"
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false --op-id "op-old-checkout" >"$FAKE_STATE/out" 2>&1; then
+    grep -q "::warning::staging feature-flag mirror skipped: script not in checkout yet" "$FAKE_STATE/out" && pass "absent mirror script warns and succeeds" || fail "missing warning when mirror script absent"
+else
+    fail "deploy failed when mirror script was absent"
+fi
+printf '#!/usr/bin/env bash\nexit 1\n' > "$REPO/scripts/qaap-staging-mirror-prod-flags.sh"
+chmod +x "$REPO/scripts/qaap-staging-mirror-prod-flags.sh"
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false --op-id "op-mirror-fail" >"$FAKE_STATE/out2" 2>&1; then
+    fail "failing mirror script must fail deploy"
+else
+    pass "failing mirror script fails deploy without swallowing error"
+fi
+mv "$REPO/scripts/qaap-staging-mirror-prod-flags.sh.bak" "$REPO/scripts/qaap-staging-mirror-prod-flags.sh"
+
+# 8) Rollback without --op-id and no previous image stops staging
 reset_state rollback-empty
 rm -f "$STAGE/.previous-state" "$STAGE/.current-image"
 if bash "$REPO/scripts/qaap-staging-update.sh" rollback >"$FAKE_STATE/out" 2>&1; then
@@ -179,7 +242,7 @@ else
     fail "rollback-empty failed: $(cat "$FAKE_STATE/out")"
 fi
 
-# 5) resolve-prod-image returns exact immutable ref of active prod container
+# 9) resolve-prod-image returns exact immutable ref of active prod container
 reset_state resolve-prod
 resolved="$(bash "$REPO/scripts/qaap-staging-update.sh" resolve-prod-image)"
 if [[ "$resolved" == "$IMG_PREV" ]]; then

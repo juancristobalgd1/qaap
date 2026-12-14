@@ -78,18 +78,27 @@ resolve_staging_running_image() {
 
 record_previous_state() {
     local target_image="$1"
+    local op_id="${2:-}"
     local prev_image prev_published=0
+    local existing_target="" existing_prev="" existing_prev_pub=""
+    if [[ -f "$STAGE/.previous-state" ]]; then
+        existing_target="$(sed -n 's/^TARGET_IMAGE=//p' "$STAGE/.previous-state" | head -n 1)"
+        existing_prev="$(sed -n 's/^PREV_IMAGE=//p' "$STAGE/.previous-state" | head -n 1)"
+        existing_prev_pub="$(sed -n 's/^PREV_PUBLISHED=//p' "$STAGE/.previous-state" | head -n 1)"
+    fi
     prev_image="$(resolve_staging_running_image || true)"
     if [[ -f "$ENABLED_DIR/staging.caddy" ]]; then
         prev_published=1
     fi
-    # Do not overwrite .previous-state with the same broken candidate if a retry happens mid-failure.
-    if [[ -n "$prev_image" && "$prev_image" == "$target_image" && -f "$STAGE/.previous-state" ]]; then
-        return 0
+    # Do not overwrite PREV_IMAGE with the same broken candidate if a retry happens mid-failure.
+    if [[ -n "$prev_image" && "$prev_image" == "$target_image" && -f "$STAGE/.previous-state" && "$existing_target" == "$target_image" && -n "$existing_prev" && "$existing_prev" != "$target_image" ]]; then
+        prev_image="$existing_prev"
+        prev_published="${existing_prev_pub:-$prev_published}"
     fi
     (
         umask 077
-        printf 'PREV_IMAGE=%s\nPREV_PUBLISHED=%s\n' "$prev_image" "$prev_published" > "$STAGE/.previous-state"
+        printf 'OP_ID=%s\nTARGET_IMAGE=%s\nPREV_IMAGE=%s\nPREV_PUBLISHED=%s\n' \
+            "$op_id" "$target_image" "$prev_image" "$prev_published" > "$STAGE/.previous-state"
     )
 }
 
@@ -111,6 +120,8 @@ do_deploy() {
     local image="$1"
     local copy_data="${2:-false}"
     local publish_caddy="${3:-1}"
+    local op_id="${4:-}"
+    local record_prev="${5:-1}"
     validate_immutable_image "$image"
 
     local public_host
@@ -120,7 +131,14 @@ do_deploy() {
         return 1
     fi
 
-    record_previous_state "$image"
+    if [[ -z "${STAGING_CLIENT_ID:-}" || -z "${STAGING_CLIENT_SECRET:-}" ]] && [[ ! -f "$STAGE/staging.env" ]]; then
+        echo "::error::no staging OAuth app: set QAAP_STAGING_GITHUB_CLIENT_ID/SECRET in the Preview environment" >&2
+        return 1
+    fi
+
+    if [[ "$record_prev" == "1" ]]; then
+        record_previous_state "$image" "$op_id"
+    fi
 
     mkdir -p "$STAGE"/{workspace/repos,worktrees,parallel,auth/users,theia-user,tenant-homes}
     if [[ ! -s "$STAGE/tenant-secret.env" ]]; then
@@ -144,7 +162,7 @@ do_deploy() {
         grep -E '^[A-Z][A-Z0-9_]*=' "$STAGE/staging.extra.env" | grep -vE '^(QAAP_GITHUB_CLIENT_ID|QAAP_GITHUB_CLIENT_SECRET|QAAP_SECRETS_KEYS|QAAP_TENANT_CONTAINER_[UG]ID)=' >> "$STAGE/staging.env" || true
     fi
 
-    if [[ -f scripts/qaap-staging-mirror-prod-flags.sh ]]; then
+    if [ -f scripts/qaap-staging-mirror-prod-flags.sh ]; then
         bash scripts/qaap-staging-mirror-prod-flags.sh "$STAGE/staging.env"
     else
         echo "::warning::staging feature-flag mirror skipped: script not in checkout yet"
@@ -236,21 +254,35 @@ PY
 }
 
 do_rollback() {
-    local prev_image="" prev_published="1"
+    local req_op_id="${1:-}"
+    local recorded_op_id="" prev_image="" prev_published="1"
+    if [[ -n "$req_op_id" ]]; then
+        if [[ ! -f "$STAGE/.previous-state" ]]; then
+            echo "[qaap-staging] rollback skipped: no state recorded for operation $req_op_id (staging untouched)"
+            return 0
+        fi
+        recorded_op_id="$(sed -n 's/^OP_ID=//p' "$STAGE/.previous-state" | head -n 1)"
+        if [[ "$recorded_op_id" != "$req_op_id" ]]; then
+            echo "[qaap-staging] rollback skipped: state belongs to operation '${recorded_op_id:-none}', not '$req_op_id' (staging untouched)"
+            return 0
+        fi
+    fi
     if [[ -f "$STAGE/.previous-state" ]]; then
         prev_image="$(sed -n 's/^PREV_IMAGE=//p' "$STAGE/.previous-state" | head -n 1)"
         prev_published="$(sed -n 's/^PREV_PUBLISHED=//p' "$STAGE/.previous-state" | head -n 1)"
     fi
     if [[ -n "$prev_image" ]]; then
         echo "[qaap-staging] rolling back staging to previous image: $prev_image (published=${prev_published:-1})"
-        do_deploy "$prev_image" "false" "${prev_published:-1}"
+        do_deploy "$prev_image" "false" "${prev_published:-1}" "" "0"
         if [[ "${prev_published:-1}" != "1" ]]; then
             rm -f "$ENABLED_DIR/staging.caddy"
             reload_caddy || true
         fi
+        rm -f "$STAGE/.previous-state"
     else
         echo "[qaap-staging] no previous staging image recorded; stopping staging to avoid leaving a broken candidate live"
         do_stop
+        rm -f "$STAGE/.previous-state"
     fi
 }
 
@@ -296,20 +328,28 @@ main() {
 
     case "$cmd" in
         deploy)
-            local image="" copy_data="false"
+            local image="" copy_data="false" op_id=""
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --image) image="${2:-}"; shift 2 ;;
                     --copy-operator-data) copy_data="${2:-false}"; shift 2 ;;
+                    --op-id) op_id="${2:-}"; shift 2 ;;
                     *) echo "Unknown deploy option: $1" >&2; exit 2 ;;
                 esac
             done
             with_staging_lock
-            do_deploy "$image" "$copy_data" 1
+            do_deploy "$image" "$copy_data" 1 "$op_id" 1
             ;;
         rollback)
+            local op_id=""
+            while [[ $# -gt 0 ]]; do
+                case "$1" in
+                    --op-id) op_id="${2:-}"; shift 2 ;;
+                    *) echo "Unknown rollback option: $1" >&2; exit 2 ;;
+                esac
+            done
             with_staging_lock
-            do_rollback
+            do_rollback "$op_id"
             ;;
         stop)
             with_staging_lock

@@ -186,14 +186,17 @@ if [ "$(cat "$STG")" = 'QAAP_PUBLIC_HOST=staging.example' ]; then pass 'no produ
 
 # ---- 6b. The deploy workflow keeps the guard: a missing script warns, a failing script fails the deploy ----
 WF="$ROOT/.github/workflows/qaap-staging-deploy.yml"
-if grep -qF 'if [ -f scripts/qaap-staging-mirror-prod-flags.sh ]; then' "$WF" \
-    && grep -qF 'bash scripts/qaap-staging-mirror-prod-flags.sh "$STAGE/staging.env"' "$WF" \
-    && grep -qF '::warning::staging feature-flag mirror skipped: script not in checkout yet' "$WF"; then
+UPDATER="$ROOT/scripts/qaap-staging-update.sh"
+if grep -qF 'scripts/qaap-staging-update.sh' "$WF" \
+    && grep -qF 'bash "$TMP_SCRIPT" deploy' "$WF" \
+    && grep -qF 'if [ -f scripts/qaap-staging-mirror-prod-flags.sh ]; then' "$UPDATER" \
+    && grep -qF 'bash scripts/qaap-staging-mirror-prod-flags.sh "$STAGE/staging.env"' "$UPDATER" \
+    && grep -qF '::warning::staging feature-flag mirror skipped: script not in checkout yet' "$UPDATER"; then
     pass 'deploy workflow skips the mirror with a warning only when the script is absent'
 else
     fail 'deploy workflow skips the mirror with a warning only when the script is absent'
 fi
-if grep -q 'qaap-staging-mirror-prod-flags.sh.*||' "$WF"; then
+if grep -q 'qaap-staging-mirror-prod-flags.sh.*||' "$WF" "$UPDATER"; then
     fail 'deploy workflow never swallows a mirror failure (|| on the script call)'
 else
     pass 'deploy workflow never swallows a mirror failure (|| on the script call)'

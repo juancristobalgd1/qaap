@@ -52,12 +52,13 @@ test('qaap-vps-deploy stage_and_verify validates immutable digest on staging bef
     assert.match(stage, /group:\s*qaap-staging-deploy/);
     assert.match(stage, /cancel-in-progress:\s*false/);
     assert.match(stage, /QAAP_STAGING_IMAGE:\s*\$\{\{ needs\.publish_image\.outputs\.image \}\}/);
-    assert.match(stage, /--copy-operator-data false/);
+    assert.match(stage, /--copy-operator-data false --op-id "\$STAGE_OP_ID"/);
+    assert.match(stage, /scripts\/qaap-theia-service\.sh/);
     assert.match(stage, /QAAP_EXPECTED_BUILD_SHA:\s*\$\{\{ needs\.publish_image\.outputs\.source_sha \}\}/);
     assert.match(stage, /qaap-verify-launch-readiness\.sh/);
     assert.match(stage, /qaap-verify-auth-api-gate\.sh/);
-    assert.match(stage, /if:\s*failure\(\)/);
-    assert.match(stage, /bash "\$TMP_SCRIPT" rollback/);
+    assert.match(stage, /steps\.deploy_staging\.outcome == 'failure' \|\| steps\.verify_staging\.outcome == 'failure'/);
+    assert.match(stage, /bash "\$TMP_SCRIPT" rollback --op-id "\$STAGE_OP_ID"/);
 });
 
 test('qaap-vps-deploy production deploy requires ci_tests and stage_and_verify success', () => {

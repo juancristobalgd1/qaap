@@ -461,6 +461,7 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: |
             scripts/qaap-staging-update.sh
+            scripts/qaap-theia-service.sh
             scripts/qaap-vps-normalize-public-url.sh
             scripts/qaap-verify-launch-readiness.sh
             scripts/qaap-release-config-check.js
@@ -480,12 +481,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Deploy candidate digest to staging over SSH
+        id: deploy_staging
         if: steps.ready.outputs.configured == 'true'
         uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
         env:
           GHCR_USERNAME: ${{ github.actor }}
           GHCR_TOKEN: ${{ github.token }}
           QAAP_STAGING_IMAGE: ${{ needs.publish_image.outputs.image }}
+          STAGE_OP_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
           STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
           STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
@@ -496,7 +499,7 @@ jobs:
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
           command_timeout: 25m
-          envs: GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
+          envs: GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,STAGE_OP_ID,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
           script: |
             set -euo pipefail
             REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
@@ -506,9 +509,10 @@ jobs:
             chmod +x "$TMP_SCRIPT"
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
             cd "$REPO_DIR"
-            bash "$TMP_SCRIPT" deploy --image "$QAAP_STAGING_IMAGE" --copy-operator-data false
+            bash "$TMP_SCRIPT" deploy --image "$QAAP_STAGING_IMAGE" --copy-operator-data false --op-id "$STAGE_OP_ID"
 
       - name: Verify staging endpoint, smoke gates and exact build SHA
+        id: verify_staging
         if: steps.ready.outputs.configured == 'true'
         env:
           QAAP_VPS_PUBLIC_URL: ${{ secrets.QAAP_VPS_PUBLIC_URL }}
@@ -550,11 +554,16 @@ jobs:
           exit 1
 
       - name: Rollback staging to previous release on failure
-        if: failure() && steps.ready.outputs.configured == 'true'
+        if: >-
+          failure()
+          && steps.ready.outputs.configured == 'true'
+          && steps.staging_script.outputs.b64 != ''
+          && (steps.deploy_staging.outcome == 'failure' || steps.verify_staging.outcome == 'failure')
         uses: appleboy/ssh-action@2ead5e36573f08b82fbfce1504f1a4b05a647c6f # v1.2.2
         env:
           GHCR_USERNAME: ${{ github.actor }}
           GHCR_TOKEN: ${{ github.token }}
+          STAGE_OP_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
           STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
           STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
@@ -565,7 +574,7 @@ jobs:
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
           command_timeout: 20m
-          envs: GHCR_USERNAME,GHCR_TOKEN,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
+          envs: GHCR_USERNAME,GHCR_TOKEN,STAGE_OP_ID,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
           script: |
             set -euo pipefail
             REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
@@ -575,7 +584,7 @@ jobs:
             chmod +x "$TMP_SCRIPT"
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USERNAME" --password-stdin
             cd "$REPO_DIR"
-            bash "$TMP_SCRIPT" rollback
+            bash "$TMP_SCRIPT" rollback --op-id "$STAGE_OP_ID"
 
   deploy:
     name: Deploy to VPS
@@ -662,6 +671,7 @@ jobs:
         with:
           ref: ${{ needs.publish_image.outputs.source_sha }}
           sparse-checkout: |
+            scripts/qaap-theia-service.sh
             scripts/qaap-vps-normalize-public-url.sh
             scripts/qaap-verify-launch-readiness.sh
             scripts/qaap-release-config-check.js
@@ -816,6 +826,7 @@ jobs:
         env:
           GHCR_USERNAME: ${{ github.actor }}
           GHCR_TOKEN: ${{ github.token }}
+          STAGE_OP_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           STAGING_CLIENT_ID: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_ID }}
           STAGING_CLIENT_SECRET: ${{ secrets.QAAP_STAGING_GITHUB_CLIENT_SECRET }}
           STAGING_SCRIPT_B64: ${{ steps.staging_script.outputs.b64 }}
@@ -826,7 +837,7 @@ jobs:
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
           command_timeout: 20m
-          envs: GHCR_USERNAME,GHCR_TOKEN,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
+          envs: GHCR_USERNAME,GHCR_TOKEN,STAGE_OP_ID,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64
           script: |
             set -euo pipefail
             REPO_DIR="${{ secrets.QAAP_VPS_REPO_DIR || '/opt/qaap' }}"
@@ -841,5 +852,5 @@ jobs:
               bash "$TMP_SCRIPT" deploy --image "$PROD_IMAGE" --copy-operator-data false
             else
               echo "::warning::Could not resolve active production image; rolling staging back to previous state."
-              bash "$TMP_SCRIPT" rollback
+              bash "$TMP_SCRIPT" rollback --op-id "$STAGE_OP_ID"
             fi
