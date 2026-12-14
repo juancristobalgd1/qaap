@@ -159,11 +159,6 @@ const ALLOWED = [
     /^packages\/file-search\/src\/browser\/quick-file-open\.ts$/,
     // Regression coverage for the Qaap keybinding bootstrap seam above.
     /^packages\/file-search\/src\/browser\/quick-file-open\.spec\.ts$/,
-    // Security dependency bumps that cannot be overridden from root package.json
-    // because npm ignores overrides that cross a workspace's direct dependency semver boundary.
-    /^packages\/ai-ide\/package\.json$/,
-    /^packages\/electron\/package\.json$/,
-    /^dev-packages\/ffmpeg\/package\.json$/,
     // Archive extraction seam: route plugin, VSIX, and remote-native archives through
     // @theia/qaap-archive so the unmaintained decompress package is removed from runtime.
     /^packages\/plugin-ext\/package\.json$/,
@@ -343,11 +338,11 @@ const ALLOWED = [
     // ai-ide drops @theia/file-search (single-root policy: the multi-root search
     // provider that needed it is replaced by the fork's primary-root provider).
     /^packages\/ai-ide\/package\.json$/,
-    // Security-only dependency floors (August 2026): patched Electron, Undici,
-    // MCP SDK, body-parser and js-yaml releases. No product behavior lives in
+    // Security-only dependency floors (August/December 2026): patched Electron, Undici,
+    // MCP SDK, body-parser, js-yaml and unzipper releases. No product behavior lives in
     // these manifests; generated re-export docs mirror the Electron floor. Remove
     // each seam once the pinned upstream base catches up.
-    /^dev-packages\/request\/package\.json$/,
+    /^dev-packages\/(?:ffmpeg|request)\/package\.json$/,
     /^packages\/(ai-core|ai-google|ai-mcp|ai-mcp-server|core|dev-container|electron|filesystem|scanoss)\/package\.json$/,
     /^packages\/(core|electron)\/README\.md$/,
     // Security migration seams (August 2026): AI SDK 7 changes the provider,

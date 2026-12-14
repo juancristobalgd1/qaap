@@ -69,3 +69,49 @@ test('a Git diff failure cannot report a clean tree', t => {
     assert.match(result.stderr, /Git diff failed/);
     assert.doesNotMatch(result.stdout, /OK/);
 });
+
+test('security-bumped allowlisted manifests only differ from upstream in justified fields', t => {
+    const repoRoot = path.join(__dirname, '..');
+    const upstreamBaseFile = path.join(__dirname, 'qaap-upstream-base.txt');
+    const baseSha = fs.readFileSync(upstreamBaseFile, 'utf8')
+        .split(/\r?\n/)
+        .map(line => line.replace(/#.*$/, '').trim())
+        .filter(Boolean)[0];
+    assert.match(baseSha, /^[0-9a-f]{40}$/i);
+
+    const hasCommit = spawnSync('git', ['cat-file', '-e', `${baseSha}^{commit}`], { cwd: repoRoot }).status === 0;
+    if (!hasCommit) {
+        t.skip('upstream base commit is not present in this clone');
+        return;
+    }
+
+    const diffKeys = (objA, objB, prefix = '') => {
+        const keys = new Set([...Object.keys(objA || {}), ...Object.keys(objB || {})]);
+        const changed = [];
+        for (const key of keys) {
+            const full = prefix ? `${prefix}.${key}` : key;
+            const a = objA ? objA[key] : undefined;
+            const b = objB ? objB[key] : undefined;
+            if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+                changed.push(...diffKeys(a, b, full));
+            } else if (JSON.stringify(a) !== JSON.stringify(b)) {
+                changed.push(full);
+            }
+        }
+        return changed.sort();
+    };
+
+    const allowedFields = {
+        'dev-packages/ffmpeg/package.json': ['dependencies.unzipper'],
+        'packages/electron/package.json': ['peerDependencies.electron'],
+        'packages/ai-ide/package.json': ['dependencies.@theia/file-search', 'dependencies.simple-git'],
+    };
+
+    for (const [manifestPath, expected] of Object.entries(allowedFields)) {
+        const upstreamJson = JSON.parse(
+            execFileSync('git', ['show', `${baseSha}:${manifestPath}`], { cwd: repoRoot, encoding: 'utf8' })
+        );
+        const currentJson = JSON.parse(fs.readFileSync(path.join(repoRoot, manifestPath), 'utf8'));
+        assert.deepEqual(diffKeys(upstreamJson, currentJson), expected, `${manifestPath} drifted beyond justified fields`);
+    }
+});
