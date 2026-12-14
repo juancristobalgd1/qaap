@@ -96,6 +96,7 @@ export class MobileOpenRepositoryDialog {
     protected progressDetail!: HTMLElement;
     protected progressError!: HTMLElement;
     protected progressUpgrade!: HTMLButtonElement;
+    protected progressSignIn!: HTMLButtonElement;
     protected progressHint!: HTMLElement;
     protected progressCancel!: HTMLButtonElement;
     protected progressRetry!: HTMLButtonElement;
@@ -482,6 +483,14 @@ export class MobileOpenRepositoryDialog {
             void this.delegate.openBillingSheet?.();
         });
 
+        // GitHub refused the stored token during the import: the same reconnect action the list offers.
+        this.progressSignIn = document.createElement('button');
+        this.progressSignIn.type = 'button';
+        this.progressSignIn.hidden = true;
+        this.progressSignIn.className = 'theia-mobile-open-repo-progress-action theia-mod-primary theia-mobile-github-device-button';
+        this.progressSignIn.textContent = nls.localize('qaap/mobileOpenRepo/githubSignInAgain', 'Sign in with GitHub again');
+        this.progressSignIn.addEventListener('click', () => void this.signInToGithubAgain());
+
         this.progressHint = document.createElement('p');
         this.progressHint.className = 'theia-mobile-open-repo-progress-hint';
         this.progressHint.textContent = nls.localize(
@@ -499,7 +508,7 @@ export class MobileOpenRepositoryDialog {
             nls.localize('qaap/mobileOpenRepo/progressRetry', 'Retry'), 'theia-mod-primary', () => this.onProgressRetry());
         actions.append(this.progressBack, this.progressCancel, this.progressRetry);
 
-        view.append(this.progressTitle, phaseRow, this.progressBar, this.progressDetail, this.progressError, this.progressUpgrade, this.progressHint, actions);
+        view.append(this.progressTitle, phaseRow, this.progressBar, this.progressDetail, this.progressError, this.progressUpgrade, this.progressSignIn, this.progressHint, actions);
         return view;
     }
 
@@ -584,11 +593,16 @@ export class MobileOpenRepositoryDialog {
         this.progressDetail.textContent = running ? job.detail ?? '' : '';
         this.progressDetail.hidden = !this.progressDetail.textContent;
         const planLimited = job.state === 'failed' && QaapPlanLimit.isPlanLimitCode(job.errorCode);
+        const signInAgain = job.state === 'failed'
+            && (job.errorCode === 'session_expired' || job.errorCode === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE);
         this.progressError.textContent = planLimited
             ? QaapPlanLimit.describe('repo_limit', { limit: job.limit, activeRepositories: job.activeRepositories })
-            : job.state === 'failed' ? job.error ?? '' : '';
+            : signInAgain
+                ? nls.localize('qaap/mobileOpenRepo/githubImportSessionExpired', 'Your GitHub access expired. Sign in with GitHub again to import this repository.')
+                : job.state === 'failed' ? job.error ?? '' : '';
         this.progressError.hidden = !this.progressError.textContent;
         this.progressUpgrade.hidden = !(planLimited && this.delegate.openBillingSheet);
+        this.progressSignIn.hidden = !signInAgain;
         this.progressHint.hidden = !running;
         this.progressCancel.hidden = !running;
         this.progressRetry.hidden = !failed;
