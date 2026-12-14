@@ -12,15 +12,32 @@ import { QaapTenantSpawnService, type QaapTenantAccessCommandResult } from './qa
 const AGENT_UID = '1001';
 const ENV_KEYS = ['QAAP_AGENT_UID', 'QAAP_AGENT_GID', 'QAAP_TENANT_AGENT_ACCESS', 'QAAP_TENANT_BACKEND_MODE'] as const;
 
-/** Records the grant commands instead of running them; `root` answers the backend-is-root check. */
+/**
+ * Records the grant commands instead of running them. The backend identity is explicit (`root`, `uid`), never the test
+ * runner's own: CI runs as uid 1001, the same value as the agent uid here.
+ */
 class AttachmentGrantService extends QaapTenantSpawnService {
     readonly commands: Array<{ file: string; args: readonly string[] }> = [];
+    readonly identityCwds: string[] = [];
 
-    constructor(protected readonly root: boolean = true) {
+    constructor(
+        protected readonly root: boolean = true,
+        protected readonly uid: number = root ? 0 : 4242,
+        protected readonly ownerIdentity?: { uid?: number; gid?: number },
+    ) {
         super();
     }
 
     protected override isBackendRoot(): boolean { return this.root; }
+    protected override backendUid(): number | undefined { return this.uid; }
+    protected override attachmentPlatform(): NodeJS.Platform { return 'linux'; }
+    override resolveSpawnIdentity(cwd: string): { uid?: number; gid?: number } {
+        this.identityCwds.push(cwd);
+        if (!this.ownerIdentity) {
+            throw new Error('no owner identity in this spec');
+        }
+        return this.ownerIdentity;
+    }
     protected override runTenantAccessCommand(file: string, args: readonly string[]): QaapTenantAccessCommandResult {
         this.commands.push({ file, args: [...args] });
         return { ok: true };
@@ -208,13 +225,9 @@ describe('QaapTenantSpawnService attachment read grants', () => {
             expect(service.commands).to.deep.equal([]);
         });
 
-        it('needs no grant when the agent uid is the backend uid', function (): void {
-            const own = process.getuid?.();
-            if (own === undefined) {
-                this.skip();
-            }
-            process.env.QAAP_AGENT_UID = String(own);
-            const service = new AttachmentGrantService();
+        it('needs no grant when the agent uid is the backend uid', () => {
+            process.env.QAAP_AGENT_UID = '1001';
+            const service = new AttachmentGrantService(true, 1001);
             expect(service.grantAgentAttachmentDirectoryAccess(configRoot, attachmentsRoot, ownerDirectory)).to.equal(true);
             expect(service.commands).to.deep.equal([]);
         });
@@ -231,11 +244,61 @@ describe('QaapTenantSpawnService attachment read grants', () => {
             expect(service.commands).to.deep.equal([]);
         });
 
+        it('needs no grant on Windows', () => {
+            class WindowsService extends AttachmentGrantService {
+                protected override attachmentPlatform(): NodeJS.Platform { return 'win32'; }
+            }
+            const service = new WindowsService();
+            expect(service.grantAgentAttachmentDirectoryAccess(configRoot, attachmentsRoot, ownerDirectory)).to.equal(true);
+            expect(service.commands).to.deep.equal([]);
+        });
+
         it('does not depend on the tenant backend mode', () => {
             process.env.QAAP_TENANT_BACKEND_MODE = '0';
             const service = new AttachmentGrantService();
             expect(service.grantAgentAttachmentDirectoryAccess(configRoot, attachmentsRoot, ownerDirectory)).to.equal(true);
             expect(service.commands.length).to.equal(3);
+        });
+    });
+
+    describe('owner identity', () => {
+        it("grants the uid the owner's agents run as (uid-per-user), resolved from the owner's repositories", () => {
+            const service = new AttachmentGrantService(true, 0, { uid: 2042, gid: 3042 });
+            expect(service.grantAgentAttachmentDirectoryAccess(configRoot, attachmentsRoot, ownerDirectory, 'Alice')).to.equal(true);
+            expect(service.commands.map(command => command.args[2])).to.deep.equal(['u:2042:--x', 'u:2042:--x', 'u:2042:r-x']);
+            expect(service.identityCwds).to.have.length(1);
+            // The login keeps its case: per-user repository segments are case-sensitive.
+            expect(service.identityCwds[0]).to.contain('Alice');
+        });
+
+        it("uses the owner's group for the descriptor in group mode", () => {
+            process.env.QAAP_TENANT_AGENT_ACCESS = 'group';
+            const fd = fs.openSync(file, 'r');
+            const owned: unknown[][] = [];
+            const modes: unknown[][] = [];
+            try {
+                const service = new AttachmentGrantService(true, 0, { uid: 2042, gid: 3042 });
+                withFsStub('fchownSync', owned, () => {
+                    withFsStub('fchmodSync', modes, () => {
+                        expect(service.grantAgentAttachmentFileAccess(fd, file, 'Alice')).to.equal(true);
+                    });
+                });
+                expect(owned).to.deep.equal([[fd, -1, 3042]]);
+            } finally {
+                fs.closeSync(fd);
+            }
+        });
+
+        it('falls back to QAAP_AGENT_UID when the owner identity cannot be resolved', () => {
+            const service = new AttachmentGrantService(true, 0);
+            expect(service.grantAgentAttachmentDirectoryAccess(configRoot, attachmentsRoot, ownerDirectory, 'alice')).to.equal(true);
+            expect(service.commands[0].args[2]).to.equal(`u:${AGENT_UID}:--x`);
+        });
+
+        it('needs no grant when the owner identity is the backend itself', () => {
+            const service = new AttachmentGrantService(true, 0, {});
+            expect(service.grantAgentAttachmentDirectoryAccess(configRoot, attachmentsRoot, ownerDirectory, 'alice')).to.equal(true);
+            expect(service.commands).to.deep.equal([]);
         });
     });
 });

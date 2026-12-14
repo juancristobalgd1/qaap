@@ -26,7 +26,7 @@ describe('insertQaapCodexImageArgs', () => {
     it('inserts one --image per path right after `codex exec`, before the other flags', () => {
         const command = insertQaapCodexImageArgs(CODEX_COMMAND, true, ['/x/a.png', '/x/b.png'], quoteShellArg);
         expect(command).to.equal(
-            "codex exec --image '/x/a.png' --image '/x/b.png' --json --skip-git-repo-check -c check_for_update_on_startup=false -m gpt-5.6-luna -",
+            `codex exec --image ${quoteShellArg('/x/a.png')} --image ${quoteShellArg('/x/b.png')} --json --skip-git-repo-check -c check_for_update_on_startup=false -m gpt-5.6-luna -`,
         );
     });
 
