@@ -42,6 +42,7 @@ import {
     type QaapAgentTaskCwdGroup,
     type QaapAgentTaskDetail,
     type QaapAgentTaskEvent,
+    type QaapAgentTaskPromptSuggestionEvent,
     type QaapAgentTaskKind,
     type QaapAgentTaskReview,
     type QaapAgentTaskState,
@@ -486,6 +487,14 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * cross-project UIs subscribe here to update their views without polling.
      */
     readonly onDidChangeTask: Event<QaapAgentTaskEvent> = this.onDidChangeTaskEmitter.event;
+
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public readonly onDidReceivePromptSuggestionEmitter = new Emitter<QaapAgentTaskPromptSuggestionEvent>();
+    /**
+     * Fires when a harness sends its predicted next prompt (Claude Code `--prompt-suggestions`). It arrives a few
+     * seconds after the task settled, while the CLI process is still finishing; see `qaap-claude-prompt-suggestions.ts`.
+     */
+    readonly onDidReceivePromptSuggestion: Event<QaapAgentTaskPromptSuggestionEvent> = this.onDidReceivePromptSuggestionEmitter.event;
 
     @postConstruct()
     protected init(): void {

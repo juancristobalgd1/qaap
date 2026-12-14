@@ -59,6 +59,7 @@ import { capturePreTurnCheckpointGate, capturePreTurnCheckpointThenPrepare } fro
 import { combineTurnSpawnGates } from './qaap-agent-conversation-store-attachment-seed';
 import { childProcessEnv } from './qaap-child-process-env';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
+import { recordConversationPromptSuggestion } from './qaap-agent-conversation-store-prompt-suggestion';
 import { QaapNeutralGit } from './qaap-neutral-git';
 
 /**
@@ -146,6 +147,8 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
     });
     ctx.restoreReady = ctx.restoreFromDisk();
     ctx.taskRunner.onDidChangeTask(event => ctx.onTaskChanged(event));
+    // Optional: partial task-runner doubles in specs have no prompt-suggestion event.
+    ctx.taskRunner.onDidReceivePromptSuggestion?.(event => recordConversationPromptSuggestion(ctx, event));
     // Let completion pushes deep-link into the conversation session that spawned the task.
     ctx.taskRunner.conversationIdForTask = (taskId: string) => ctx.taskToConversation.get(taskId)?.conversationId;
     // A goal loop sends one push when it ends; per-turn completion pushes stay quiet meanwhile.
