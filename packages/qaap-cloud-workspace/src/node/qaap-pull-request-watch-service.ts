@@ -73,6 +73,12 @@ export const QAAP_PR_WATCH_MAX_WAKES_PER_HOUR = 6;
 const QAAP_PR_WATCH_WAKE_WINDOW_MS = 60 * 60 * 1000;
 /** Stop watching after this many consecutive auth/not-found failures. */
 export const QAAP_PR_WATCH_MAX_CONSECUTIVE_FAILURES = 3;
+/**
+ * How long a watch waits silently for its owner's token before it reports the sign-in pause. A per-tenant backend
+ * only learns the token from the owner's next request, so right after a restart or deploy the token is briefly
+ * unknown although the GitHub session is fine; only a token GitHub rejects (401) pauses at once.
+ */
+export const QAAP_PR_WATCH_MISSING_TOKEN_GRACE_MS = 15 * 60_000;
 /** An autofix pull request with nothing in flight is polled this often instead of every minute. */
 export const QAAP_PR_AUTOFIX_IDLE_INTERVAL_MS = 5 * 60_000;
 /** The busy probe keeps a tenant awake for an autofix loop at most this long after the head last moved. */
@@ -592,9 +598,12 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         try {
             token = this.resolveToken(conv);
             if (!token) {
-                this.pauseForToken(conversationId, watch);
+                if (this.hasTokenBeenMissingPastGrace(conversationId, now)) {
+                    this.pauseForToken(conversationId, watch);
+                }
                 return;
             }
+            this.tokenMissingSince.delete(conversationId);
             const pull = await this.github.getPull(token, watch.owner, watch.repo, watch.number);
             this.lastPolledAt.set(conversationId, now);
             const prState: QaapPullRequestWatchSnapshot['prState'] = pull.merged ? 'merged' : pull.state;
@@ -649,6 +658,13 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 return;
             }
             const currentWatch = fresh.pullRequestWatch;
+            if (currentWatch.pausedForToken) {
+                // Supersedes the "paused until you sign in" note in the transcript, which would otherwise stay.
+                this.store.recordPullRequestWatch(conversationId, { ...currentWatch, pausedForToken: undefined }, {
+                    traceNote: nls.localize('qaap/prWatch/noticeResumed', 'Watching pull request #{0} again.', String(currentWatch.number)),
+                    traceNotice: true,
+                });
+            }
             const baseNext: QaapPullRequestWatch = {
                 ...currentWatch,
                 url,
@@ -1334,6 +1350,22 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             return;
         }
         this.store.recordPullRequestWatch(conversationId, next, options);
+    }
+
+    /** Since when (this process) each conversation's poll found no owner token; cleared once one is found. */
+    protected get tokenMissingSince(): Map<string, number> {
+        const self = this as unknown as { tokenMissingSinceMap?: Map<string, number> };
+        return self.tokenMissingSinceMap ??= new Map<string, number>();
+    }
+
+    /** True once a missing owner token outlasted {@link QAAP_PR_WATCH_MISSING_TOKEN_GRACE_MS} in this process. */
+    protected hasTokenBeenMissingPastGrace(conversationId: string, now: number): boolean {
+        const since = this.tokenMissingSince.get(conversationId);
+        if (since === undefined) {
+            this.tokenMissingSince.set(conversationId, now);
+            return false;
+        }
+        return now - since >= QAAP_PR_WATCH_MISSING_TOKEN_GRACE_MS;
     }
 
     /** No usable token: polling waits for the next sign-in, without counting failures (B1 of the review). */
