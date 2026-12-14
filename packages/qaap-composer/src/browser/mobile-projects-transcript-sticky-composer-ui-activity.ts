@@ -13,6 +13,7 @@ import {
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import { getQaapDefaultAgentId } from '@theia/qaap-shared-core/lib/common/qaap-default-agent-id';
 import { isTranscriptSummaryAgentWorking } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import {
@@ -78,9 +79,9 @@ export async function startPeerRunOrQueueExtracted(ctx: MobileProjectsTranscript
             }
             if (!isMaxConcurrentRunsError(error)) {
                 const detail = error instanceof Error ? error.message : String(error);
-                ctx.host.messageService?.error(nls.localize(
-                    'qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail,
-                ));
+                ctx.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+                    ? qaapAttachmentNotFoundMessage()
+                    : nls.localize('qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail));
                 return false;
             }
             return ctx.queuePeerRunMessage(summary, entry);
@@ -116,9 +117,9 @@ export async function startPeerRunOrQueueExtracted(ctx: MobileProjectsTranscript
         }
         if (!isMaxConcurrentRunsError(error)) {
             const detail = error instanceof Error ? error.message : String(error);
-            ctx.host.messageService?.error(nls.localize(
-                'qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail,
-            ));
+            ctx.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+                ? qaapAttachmentNotFoundMessage()
+                : nls.localize('qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail));
             return false;
         }
         // Session is already at the agent limit — hold the message in the queue, where it
@@ -229,9 +230,9 @@ export async function submitQueuedFollowUpEntryExtracted(ctx: MobileProjectsTran
     } catch (error) {
         ctx.host.transcriptFollowUpQueue.unshift(summary.id, entry);
         const detail = error instanceof Error ? error.message : String(error);
-        ctx.host.messageService?.error(nls.localize(
-            'qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail,
-        ));
+        ctx.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+            ? qaapAttachmentNotFoundMessage()
+            : nls.localize('qaap/mobileProjects/transcriptSendFailed', 'Could not send: {0}', detail));
     } finally {
         ctx.host.transcriptFollowUpFlushInFlight = false;
         ctx.remountTranscriptStickyComposer();

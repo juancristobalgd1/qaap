@@ -5,6 +5,7 @@
 
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { QAAP_AGENT_SIGNED_IN_EVENT } from './qaap-agent-signed-in-event';
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import { QAAP_AGENT_MODELS_CHANGED_EVENT, QAAP_AGENT_SIGNED_OUT_EVENT } from '@theia/qaap-shared-core/lib/common/qaap-harness-sign-out';
 import { nls } from '@theia/core/lib/common/nls';
 import type { AIVariableResolutionRequest } from '@theia/ai-core';
@@ -28,6 +29,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { describeAgentTurnFailure } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import { composerAttachmentBodyRefs } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { QaapLiveFeedFrame } from '@theia/qaap-shared-core/lib/common/qaap-live-feed-cursor';
 import {
     QaapHarnessModelAvailability,
@@ -517,11 +519,14 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
         this.setStatus('');
         this.appendPendingRow(shown);
         this.followBottom();
+        // Uploaded attachments travel as ids; the outbound text above never names them.
+        const attachments = composerAttachmentBodyRefs(ready);
         try {
             if (this.conversationId) {
                 await this.api.post(this.conversationId, outbound, {
                     ...(selection.agentId ? { agent: selection.agentId } : {}),
                     ...(selection.agentModel ? { agentModel: selection.agentModel } : {}),
+                    ...(attachments ? { attachments } : {}),
                 });
             } else if (parent) {
                 const preamble = await this.loadPreamble(parent);
@@ -532,6 +537,7 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
                     ...(selection.agentId ? { agent: selection.agentId } : {}),
                     ...(selection.agentModel ? { agentModel: selection.agentModel } : {}),
                     message: outbound,
+                    ...(attachments ? { attachments } : {}),
                     ...(preamble ? { contextPreamble: preamble } : {}),
                     origin: 'side-chat',
                     sideChatParentId: parent.id,
@@ -578,14 +584,14 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
                 this.attachments.push({ id: entry.id, label: entry.displayName ?? nls.localize('qaap/workHubAuxPanel/sideChatAttachUploadingLabel', 'Uploading…'), pending: true });
                 this.renderAttachments();
             },
-            finalizeOptimistic: (id, request) => {
+            finalizeOptimistic: (id, request, attachment) => {
                 const item = this.attachments.find(candidate => candidate.id === id);
                 if (!item) {
                     return;
                 }
                 item.request = request;
                 item.pending = false;
-                item.label = this.attachmentLabel(request);
+                item.label = attachment?.name ?? this.attachmentLabel(request);
                 this.renderAttachments();
             },
             removeOptimistic: (id, error) => {
@@ -1218,6 +1224,9 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
     }
 
     protected errorMessage(error: unknown): string {
+        if (isQaapAttachmentNotFoundError(error)) {
+            return qaapAttachmentNotFoundMessage();
+        }
         return error instanceof Error && error.message
             ? error.message
             : nls.localize('qaap/workHubAuxPanel/sideChatFailed', 'The side chat could not send the message.');

@@ -70,6 +70,8 @@ import { QaapProjectFolderTrustEndpoint } from './qaap-project-folder-trust-endp
 import { QaapProjectFolderTrustStore } from './qaap-project-folder-trust-store';
 import { QaapAgentPostToolUseHookBridge } from './qaap-agent-post-tool-use-hook-bridge';
 import { QaapAgentConversationEndpoint } from './qaap-agent-conversation-endpoint';
+import { QaapAgentAttachmentEndpoint } from './qaap-agent-attachment-endpoint';
+import { QaapAgentAttachmentStore } from './qaap-agent-attachment-store';
 import { QaapConversationReadMarkEndpoint } from './qaap-conversation-read-mark-endpoint';
 import { QaapConversationReadMarkStore } from './qaap-conversation-read-mark-store';
 import { QaapUserComposerPreferencesEndpoint } from './qaap-user-composer-preferences-endpoint';
@@ -514,6 +516,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapExternalTaskEndpoint);
     bind(QaapAgentConversationEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentConversationEndpoint);
+    // Composer attachments kept outside projects (per owner, read-only for the agent).
+    bind(QaapAgentAttachmentStore).toSelf().inSingletonScope();
+    bind(QaapAgentAttachmentEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentAttachmentEndpoint);
     // Per-user read marks behind the Work Hub unread dot (shared by every device of the user).
     bind(QaapConversationReadMarkStore).toSelf().inSingletonScope();
     bind(QaapAgentLastTurnStore).toSelf().inSingletonScope();

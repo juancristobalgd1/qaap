@@ -1,3 +1,4 @@
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 // *****************************************************************************
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
@@ -22,6 +23,7 @@ import {
     cancelConversation,
     QaapDirtyWorkspaceError,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { composerAttachmentBodyRefs } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { beginNewTaskStartup, conversationHasAgentOutput, endNewTaskStartup, QaapNewTaskStartup, resolveNewTaskStartupOutcome } from '../common/qaap-new-task-startup';
 import type { QaapTranscriptUserImagePreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview';
 import { messageRequestsDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
@@ -461,11 +463,13 @@ export class MobileProjectsBackgroundTaskUi {
             this.host.rollbackTranscriptOptimisticSubmit?.();
             reportQaapClientError('background-task-submit', error);
             const detail = error instanceof Error ? error.message : String(error);
-            this.host.messageService?.error(nls.localize(
-                'qaap/mobileProjects/taskStartFailed',
-                'Could not start task: {0}',
-                detail
-            ));
+            this.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+                ? qaapAttachmentNotFoundMessage()
+                : nls.localize(
+                    'qaap/mobileProjects/taskStartFailed',
+                    'Could not start task: {0}',
+                    detail
+                ));
             return undefined;
         }
     }
@@ -651,6 +655,16 @@ export class MobileProjectsBackgroundTaskUi {
         // The switches of the project's composer (user MCP servers): the backend stores them as the new conversation's
         // attachments before its first turn; the local copy then moves to the conversation's scope.
         const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
+        // Uploaded attachments of the first message go by id; their paths never enter the prompt text.
+        const attachments = composerAttachmentBodyRefs(options.variables);
+        if (attachments && options.runInCloud && !options.untilDone) {
+            // The cloud side has its own attachment store: carrying stored attachments across the move is not built yet
+            // (handoff phase), so refuse instead of starting the task without them.
+            throw new Error(nls.localize(
+                'qaap/composer/attachmentsNotInCloudYet',
+                'Attachments cannot be sent with a task started in Qaaq cloud yet. Remove them or run the task here.',
+            ));
+        }
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
             cwd,
@@ -659,7 +673,11 @@ export class MobileProjectsBackgroundTaskUi {
             title: draft,
             // "Until done": the goal loop posts the first turn itself (start requires an idle thread). In the cloud: the
             // move starts the first turn there (a move requires an idle thread too).
-            ...(options.untilDone || options.runInCloud ? {} : { message: outbound, pluginIds: options.pluginIds }),
+            ...(options.untilDone || options.runInCloud ? {} : {
+                message: outbound,
+                pluginIds: options.pluginIds,
+                ...(attachments ? { attachments } : {}),
+            }),
             interactionModeId: options.modeId,
             effort: options.effort,
             approvalPolicyId,
@@ -697,7 +715,7 @@ export class MobileProjectsBackgroundTaskUi {
             return { summary: movedSummary, outbound };
         }
         if (options.untilDone) {
-            const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds);
+            const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds, attachments);
             const startedSummary = conversationToSummary(started);
             this.host.conversations?.recordSnapshot(startedSummary);
             return { summary: startedSummary, outbound };
@@ -734,10 +752,16 @@ export class MobileProjectsBackgroundTaskUi {
         draft: string,
         outbound: string,
         pluginIds?: readonly string[],
+        attachments?: ReadonlyArray<{ readonly id: string }>,
     ): Promise<QaapAgentConversationDTO> {
         try {
             await this.boundedSubmitStage(
-                startGoalLoop(conversationId, { goal: draft.trim() || outbound, initialPrompt: outbound, pluginIds }),
+                startGoalLoop(conversationId, {
+                    goal: draft.trim() || outbound,
+                    initialPrompt: outbound,
+                    pluginIds,
+                    ...(attachments?.length ? { attachments } : {}),
+                }),
                 30_000,
                 'starting the goal loop',
             );

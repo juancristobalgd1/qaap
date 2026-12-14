@@ -51,8 +51,11 @@ import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-
 import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapWebPushService } from './qaap-web-push-service';
 
-/** Fields a moved message may never bring: they point at the other side's processes. */
-const MACHINE_LOCAL_MESSAGE_FIELDS = ['taskId', 'runActive'] as const;
+/**
+ * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
+ * owning backend's attachment store, so they are unbound on the other side and are dropped both ways.
+ */
+const MACHINE_LOCAL_MESSAGE_FIELDS = ['taskId', 'runActive', 'attachments'] as const;
 const MAX_MESSAGES = 5000;
 const MAX_PENDING = 100;
 const CLIENT_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,160}$/;
@@ -559,7 +562,7 @@ export class QaapHandoffConversationService {
             title: conv.title,
             agentId: conv.agentId,
             ...(conv.agentModel ? { agentModel: conv.agentModel } : {}),
-            ...(conv.pendingUserMessages?.length ? { pendingUserMessages: conv.pendingUserMessages } : {}),
+            ...(conv.pendingUserMessages?.length ? { pendingUserMessages: conv.pendingUserMessages.map(withoutPendingAttachments) } : {}),
             ...(conv.contextCompaction ? { contextCompaction: conv.contextCompaction } : {}),
             updatedAt: conv.updatedAt,
         };
@@ -636,6 +639,12 @@ export function appendHandoffNotice(messages: readonly QaapAgentMessage[], text:
         return [...messages.slice(0, -1), { ...last, traceEvents: [...(last.traceEvents ?? []), notice] }];
     }
     return [...messages, { id: `handoff-${at}`, role: 'agent', content: '', createdAt: at, traceEvents: [notice] }];
+}
+
+/** A queued message as it travels: its attachment refs point at the sender's store, so they never leave it. */
+function withoutPendingAttachments(message: QaapPendingUserMessage): QaapPendingUserMessage {
+    const { attachments: _attachments, ...rest } = message;
+    return rest;
 }
 
 function sanitizePending(raw: readonly unknown[]): QaapPendingUserMessage[] {

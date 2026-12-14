@@ -388,13 +388,15 @@ function createTranscriptQueuedMessageRow(
 
     const bubble = document.createElement('div');
     bubble.className = 'theia-mobile-agent-transcript-msg theia-mod-user theia-mod-queued';
-    const previews = pending.optimisticImagePreviews ?? [];
+    // Same view as a sent user row: attachment preambles (preview feedback, files) become a
+    // collapsed chip instead of their raw outbound payload (selectors, URLs, positions). Stored
+    // attachments (queued follow-ups) come through the conversation-scoped route; optimistic
+    // client previews, when present, win for images.
+    const view = resolveTranscriptUserMessageView({ role: 'user', content: pending.content, attachments: pending.attachments }, { conversationId: conv.id });
+    const previews = pending.optimisticImagePreviews?.length ? pending.optimisticImagePreviews : view.imagePreviews;
     if (previews.length) {
         bubble.append(ctx.userUi.createTranscriptUserImagePreviews(previews));
     }
-    // Same view as a sent user row: attachment preambles (preview feedback, files) become a
-    // collapsed chip instead of their raw outbound payload (selectors, URLs, positions).
-    const view = resolveTranscriptUserMessageView({ role: 'user', content: pending.content });
     const pluginChips = createTranscriptUserPluginChips(pending.pluginIds);
     if (view.contextChips.length || pluginChips.length) {
         const chipList = ctx.userUi.createTranscriptUserContextChips(view.contextChips, { collapsed: true });

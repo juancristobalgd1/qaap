@@ -56,6 +56,9 @@ import {
 import { parseSideChatContextPreamble, parseSideChatCreateFields, type QaapSideChatCreateFields } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import { resolveEffectiveToolApprovalRules } from '../common/qaap-agent-approval-flags';
 import { QaapAgentConversationStore, QaapMaxConcurrentRunsError } from './qaap-agent-conversation-store';
+import { QaapAgentAttachmentStore } from './qaap-agent-attachment-store';
+import { sendQaapAgentAttachment } from './qaap-agent-attachment-endpoint';
+import { isQaapAgentAttachmentId, parseQaapAgentAttachmentIds, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { parseRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
 import { QaapRewindConfirmationRequiredError } from './qaap-agent-conversation-rewind-preview-git';
@@ -117,6 +120,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
+
+    @inject(QaapAgentAttachmentStore)
+    protected readonly attachments: QaapAgentAttachmentStore;
 
     /** Theia's WebSocket validators for this endpoint's raw upgrade listener (see {@link QaapRawWebSocketUpgradeGate}). */
     @inject(QaapRawWebSocketUpgradeGate)
@@ -247,6 +253,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handleStream(req, res);
         });
         app.post(QAAP_AGENT_CONVERSATION_API_PATH, QaapAsyncRoute.wrap('qaap-agent-conversation', (req, res) => this.handleCreate(req, res)));
+        // An attachment of one of the conversation's messages (transcript preview). Only ids the conversation references.
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/attachments/:attachmentId`, (req, res) => {
+            this.handleGetAttachment(req, res);
+        });
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/visual-verifications/:evidenceId`, (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
                 return;
@@ -523,7 +533,13 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
                 return;
             }
-            const body = (req.body ?? {}) as Partial<QaapStartAgentGoalLoopRequest>;
+            const raw = (req.body ?? {}) as Partial<QaapStartAgentGoalLoopRequest>;
+            const resolvedAttachments = this.resolveRequestAttachments(res, this.auth.resolveUserLogin(this.auth.authenticate(req)), raw.attachments);
+            if (!resolvedAttachments) {
+                return;
+            }
+            // Never the client's own `resolvedAttachments`: only refs the store resolved for this owner.
+            const body: Partial<QaapStartAgentGoalLoopRequest> = { ...raw, resolvedAttachments: resolvedAttachments.length ? resolvedAttachments : undefined };
             this.handleGoalLoop(res, req.params.id, runner => runner.start(req.params.id, body), 201);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/goal-loop/cancel`, (req, res) => {
@@ -811,6 +827,11 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (this.rejectUnavailableHarness(res, body.agent, body.message, false)) {
             return;
         }
+        // Ids only; the refs stored on the first message come from the attachment store, owner-checked.
+        const messageAttachments = this.resolveRequestAttachments(res, ownerLogin, body.attachments);
+        if (!messageAttachments) {
+            return;
+        }
         // Idempotency: if this exact client submit (same clientRequestId) already produced a
         // conversation, return it instead of creating a duplicate + a second worktree/task.
         const clientRequestId = typeof (req.body as { clientRequestId?: unknown }).clientRequestId === 'string'
@@ -842,7 +863,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         try {
             const baseRef = typeof body.baseRef === 'string' ? body.baseRef.trim() || undefined : undefined;
             const textKey = typeof body.message === 'string' && body.message.trim()
-                ? `${ownerLogin ?? '_'}\u0000${resolvedCwd.cwd}\u0000${baseRef ?? ''}\u0000${body.message.trim()}`
+                ? `${ownerLogin ?? '_'}\u0000${resolvedCwd.cwd}\u0000${baseRef ?? ''}\u0000${body.message.trim()}\u0000${messageAttachments.map(ref => ref.id).join(',')}`
                 : undefined;
             if (textKey) {
                 const recent = this.recentTextCreates.get(textKey);
@@ -933,6 +954,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 title: body.title,
                 message: body.message,
                 ...(pluginIds ? { pluginIds } : {}),
+                ...(messageAttachments.length ? { messageAttachments } : {}),
                 // A person is sending this from the composer: the first turn may ask them questions.
                 interactiveQuestions: true,
                 agentModel: body.agentModel ?? body.qaiqModel,
@@ -1133,7 +1155,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         const body = (req.body ?? {}) as Partial<QaapPostAgentMessageRequest>;
         const content = typeof body.content === 'string' ? body.content.trim() : '';
         const pluginIds = readQaapPluginIds(body.pluginIds);
-        if (!content) {
+        const attachments = this.resolveRequestAttachments(res, this.auth.resolveUserLogin(this.auth.authenticate(req)), body.attachments);
+        if (!attachments) {
+            return;
+        }
+        // A message may be only attachments (an image with no text).
+        if (!content && !attachments.length) {
             res.status(400).json({ error: '"content" must be a non-empty string.' });
             return;
         }
@@ -1178,6 +1205,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 {
                     interactiveQuestions: true,
                     ...(pluginIds ? { pluginIds } : {}),
+                    ...(attachments.length ? { attachments } : {}),
                     ...(clientMessageId ? { clientMessageId } : {}),
                     ...(queueOnly ? { queueOnly: true } : {}),
                 },
@@ -1730,6 +1758,64 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         const rows = aggregateQaapAgentToolUsage(owned);
         this.toolUsageCache.set(key, { at: Date.now(), rows });
         return rows;
+    }
+
+    /**
+     * Bytes of an attachment one of the conversation's messages references (a sent message or a queued one). A
+     * conversation that does not reference the id gets the same 404 as a missing attachment.
+     */
+    protected handleGetAttachment(req: Request, res: Response): void {
+        const conv = this.getConversationIfOwned(req, res, req.params.id);
+        if (!conv) {
+            return;
+        }
+        const attachmentId = req.params.attachmentId;
+        if (!isQaapAgentAttachmentId(attachmentId) || !this.conversationReferencesAttachment(conv, attachmentId)) {
+            res.status(404).json({ error: 'Attachment not found.' });
+            return;
+        }
+        // Owner-scoped: a referenced id still answers 404 unless the conversation's owner holds the record.
+        const owner = QaapAgentAttachmentStore.ownerKey(conv.ownerLogin);
+        const record = owner ? this.attachments.getOwned(attachmentId, owner) : undefined;
+        const bytes = record ? this.attachments.readVerified(record) : undefined;
+        if (!record || !bytes) {
+            res.status(404).json({ error: 'Attachment not found.' });
+            return;
+        }
+        sendQaapAgentAttachment(res, record, bytes);
+    }
+
+    /**
+     * The stored refs of a request body's `attachments` ids, owner-checked. `undefined` after answering 400 (malformed),
+     * 403 (no owner) or the store's refusal (404 missing or foreign, 413 too large). No field → `[]`.
+     */
+    protected resolveRequestAttachments(res: Response, ownerLogin: string | undefined, raw: unknown): QaapAgentAttachmentRef[] | undefined {
+        const ids = parseQaapAgentAttachmentIds(raw);
+        if (!ids) {
+            res.status(400).json({ error: '"attachments" must be a list of at most 8 attachment ids.' });
+            return undefined;
+        }
+        if (!ids.length) {
+            return [];
+        }
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        if (!owner) {
+            res.status(403).json({ error: 'Attachments are not available for this account.' });
+            return undefined;
+        }
+        const resolved = this.attachments.resolveForMessage(ids, owner);
+        if (!resolved.ok) {
+            res.status(resolved.status).json({ error: resolved.error });
+            return undefined;
+        }
+        return resolved.refs;
+    }
+
+    /** Whether a message or a queued message of the conversation carries the attachment id. */
+    protected conversationReferencesAttachment(conv: QaapAgentConversation, attachmentId: string): boolean {
+        const referenced = (entries: ReadonlyArray<{ readonly attachments?: readonly QaapAgentAttachmentRef[] }> | undefined): boolean =>
+            !!entries?.some(entry => entry.attachments?.some(attachment => attachment.id === attachmentId));
+        return referenced(conv.messages) || referenced(conv.pendingUserMessages);
     }
 
     protected requireAuth(req: Request, res: Response): QaapGithubAuthContext | undefined {

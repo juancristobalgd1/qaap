@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 
 import { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage, toConversationSummary } from '../common/qaap-agent-conversation';
+import { formatQaapAgentAttachmentPromptLine } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 
 import { DEFAULT_QAAP_CONTEXT_WINDOW, totalTokensFromContextUsage } from '@theia/qaap-shared-core/lib/common/qaap-agent-context-usage';
 
@@ -53,9 +54,30 @@ import { isGoalLoopStateActive } from '../common/qaap-agent-goal-loop';
 import { TURN_WATCHDOG_SWEEP_MS, QAAP_AUTO_RESUME_TURNS_ENABLED, MAX_RESTART_RESUMES } from './qaap-agent-conversation-store-constants';
 import { turnSpawnOptions } from './qaap-agent-conversation-store-attachment-seed';
 
-export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, conv: QaapAgentConversation, turnAgentId = conv.agentId): string {
+/**
+ * The text the agent reads for one message: its content plus one line per composer attachment (absolute storage
+ * path). Earlier turns replay their lines too, since each turn is a fresh process reading a text transcript.
+ */
+export function messageContentWithAttachmentLines(ctx: QaapAgentConversationStoreContext, message: QaapAgentMessage, ownerLogin: string | undefined): string {
+    const refs = message.role === 'user' ? message.attachments ?? [] : [];
+    if (!refs.length) {
+        return message.content;
+    }
+    const lines = ctx.attachmentPromptLines?.(refs, ownerLogin) ?? refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
+    return message.content.trim() ? `${message.content}\n\n${lines.join('\n')}` : lines.join('\n');
+}
+
+export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sourceConv: QaapAgentConversation, turnAgentId = sourceConv.agentId): string {
+    const skipDelegation = isTeamSynthesisUserMessage(sourceConv.messages[sourceConv.messages.length - 1].content);
+    const conv: QaapAgentConversation = sourceConv.messages.some(message => message.role === 'user' && message.attachments?.length)
+        ? {
+            ...sourceConv,
+            messages: sourceConv.messages.map(message => message.role === 'user' && message.attachments?.length
+                ? { ...message, content: messageContentWithAttachmentLines(ctx, message, sourceConv.ownerLogin) }
+                : message),
+        }
+        : sourceConv;
     const lastUser = conv.messages[conv.messages.length - 1];
-    const skipDelegation = isTeamSynthesisUserMessage(lastUser.content);
     const compaction = conv.contextCompaction?.status === 'complete' && conv.contextCompaction.summary?.trim()
         ? conv.contextCompaction
         : undefined;

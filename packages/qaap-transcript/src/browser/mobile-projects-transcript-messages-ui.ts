@@ -18,6 +18,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { MobileProjectsTranscriptUi } from '@theia/qaap-transcript-overlay/lib/browser/mobile-projects-transcript-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
 import { MobileProjectsTranscriptMessagesArtifactsUi, type TranscriptActivityTimelineOptions } from './mobile-projects-transcript-messages-artifacts-ui';
@@ -54,6 +55,8 @@ export interface MobileProjectsTranscriptMessagesHost {
     transcriptLastTransportEventAt: number | undefined;
     transcriptChatHost: HTMLElement | undefined;
     transcriptComposerDraft: string;
+    /** Composer chips; an edit or rewind puts the message's attachments back here. */
+    transcriptComposerContext: StickyComposerContextEntry[];
     transcriptComposerHost: HTMLElement | undefined;
     transcriptComposerProject: MobileProjectEntry | undefined;
     transcriptComposerSummary: QaapAgentConversationSummaryDTO | undefined;

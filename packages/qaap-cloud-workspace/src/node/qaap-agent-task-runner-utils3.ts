@@ -664,7 +664,12 @@ export async function reviewSuccessfulAgentTask(
     const diffForReview = sensitiveChanges.length > 0
         ? `${diff.stdout}\n# gitignored sensitive files CHANGED by this task (not shown above — inspect them):\n${sensitiveChanges.map(name => `#   ${name}`).join('\n')}\n`
         : diff.stdout;
-    const prompt = buildAgentReviewPrompt({ originalCommand: task.command, diff: diffForReview, verification });
+    const prompt = buildAgentReviewPrompt({
+        originalCommand: task.command,
+        diff: diffForReview,
+        verification,
+        ...(task.attachmentPromptLines?.length ? { attachmentPromptLines: task.attachmentPromptLines } : {}),
+    });
     // Composer tasks share the workflow judge's brain: routing picks an INDEPENDENT reviewer
     // (not the agent that wrote the change), health cooldowns skip backends whose CLI is down,
     // and an infra-failed reviewer fails over to the next candidate instead of burning the

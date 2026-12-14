@@ -19,9 +19,11 @@ import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/li
 import { applyComposerContextEntryPreview, resolveStickyComposerContextEntry, type StickyComposerContextChipView } from './qaap-sticky-composer-context-ui';
 import {
     attachComposerPlugin,
+    composerAttachmentIdFromRequest,
     composerPluginIds,
     createComposerContextEntry,
     detachComposerPlugin,
+    finalizeComposerContextEntry,
     hasPendingComposerContextEntries,
     revokeComposerContextPreview,
     type StickyComposerContextEntry,
@@ -195,16 +197,12 @@ export class MobileProjectsStickyComposerContextUi {
                 this.host.stickyComposerContext.push(entry);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
-            finalizeOptimistic: (id, request) => {
+            finalizeOptimistic: (id, request, attachment) => {
                 const entry = this.host.stickyComposerContext.find(item => item.id === id);
                 if (!entry) {
                     return;
                 }
-                revokeComposerContextPreview(entry);
-                entry.request = request;
-                entry.pending = false;
-                entry.localPreviewSrc = undefined;
-                entry.displayName = undefined;
+                finalizeComposerContextEntry(entry, request, attachment);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
             removeOptimistic: (id, error) => {
@@ -245,16 +243,12 @@ export class MobileProjectsStickyComposerContextUi {
                 this.host.transcriptComposerContext.push(entry);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
-            finalizeOptimistic: (id, request) => {
+            finalizeOptimistic: (id, request, attachment) => {
                 const entry = this.host.transcriptComposerContext.find(item => item.id === id);
                 if (!entry) {
                     return;
                 }
-                revokeComposerContextPreview(entry);
-                entry.request = request;
-                entry.pending = false;
-                entry.localPreviewSrc = undefined;
-                entry.displayName = undefined;
+                finalizeComposerContextEntry(entry, request, attachment);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
             removeOptimistic: (id, error) => {
@@ -322,7 +316,10 @@ export class MobileProjectsStickyComposerContextUi {
         );
     }
     formatComposerContextEntry(entry: StickyComposerContextEntry): StickyComposerContextChipView {
-        const fromProvider = entry.plugin ? undefined : this.host.formatContextChip?.(entry.request);
+        // An uploaded attachment's request only names its stored id: its chip comes from the entry (file name, thumbnail).
+        const fromProvider = entry.plugin || entry.attachment || composerAttachmentIdFromRequest(entry.request)
+            ? undefined
+            : this.host.formatContextChip?.(entry.request);
         if (!fromProvider) {
             return resolveStickyComposerContextEntry(entry);
         }

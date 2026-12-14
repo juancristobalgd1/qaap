@@ -4,6 +4,11 @@
 // *****************************************************************************
 
 import type { QaapAgentMessageDTO } from './qaap-agent-conversation-client';
+import {
+    isQaapAgentAttachmentImageMime,
+    qaapAgentConversationAttachmentUrl,
+    type QaapAgentAttachmentRef,
+} from './qaap-agent-attachment-contract';
 import { PI_AGENT_ID, QAIQ_AGENT_ID } from './qaap-agent-task-client';
 import { parseAgentLogForTranscript } from './qaap-cli-transcript-stream';
 import { resolveAgentMessageSegments } from './qaap-transcript-trace-model';
@@ -148,8 +153,13 @@ function basenameFromWorkspacePath(path: string): string {
 export function resolveTranscriptUserMessageView(
     message: MessagePreviewLike & {
         readonly id?: string;
+        readonly attachments?: readonly QaapAgentAttachmentRef[];
         readonly optimisticImagePreviews?: readonly QaapTranscriptUserImagePreview[];
     } | undefined,
+    options?: {
+        /** Conversation the message belongs to: its stored attachments are previewed through that conversation's URL. */
+        readonly conversationId?: string;
+    },
 ): TranscriptUserMessageView {
     const raw = resolveMessagePreviewText(message);
     const feedbackSections = extractComposerAttachmentPreviewFeedbackSections(raw);
@@ -170,6 +180,31 @@ export function resolveTranscriptUserMessageView(
             contextChips,
             ...(display.skillInvocation ? { skillInvocation: display.skillInvocation } : {}),
             ...(display.gitActionInvocation ? { gitActionInvocation: display.gitActionInvocation } : {}),
+        };
+    }
+    const attachments = message?.attachments ?? [];
+    if (attachments.length) {
+        // Stored attachments: the message text carries no paths, so the previews come from the ids on the row.
+        const conversationId = options?.conversationId;
+        const images = conversationId ? attachments.filter(ref => isQaapAgentAttachmentImageMime(ref.mimeType)) : [];
+        const display = resolveTranscriptUserDisplay(stripComposerAttachmentPreamble(raw));
+        return {
+            displayText: display.displayText,
+            ...(display.skillInvocation ? { skillInvocation: display.skillInvocation } : {}),
+            ...(display.gitActionInvocation ? { gitActionInvocation: display.gitActionInvocation } : {}),
+            imagePreviews: images.map(ref => ({
+                src: qaapAgentConversationAttachmentUrl(conversationId!, ref.id),
+                fileName: ref.name,
+            })),
+            // Files, and images without a conversation to preview them through, appear by name with the other chips.
+            contextChips: [
+                ...contextChips,
+                ...attachments.filter(ref => !images.includes(ref)).map(ref => ({
+                    title: ref.name,
+                    kind: 'file',
+                    iconClasses: 'codicon codicon-file',
+                })),
+            ],
         };
     }
     const imagePaths = extractComposerAttachmentImagePaths(raw);

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import { nls } from '@theia/core/lib/common/nls';
 import { resolveStreamingTranscriptPatchKind, TRANSCRIPT_ACTIVITY_ROW_ATTR, type QaapTranscriptStreamingPatchNoneReason } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-incremental-update';
 import { type QaapTranscriptRenderMetricKind } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-render-metrics';
@@ -292,9 +293,9 @@ export class MobileProjectsTranscriptMessagesRenderUi {
                 }
             }
             const detail = error instanceof Error ? error.message : String(error);
-            this.host.messageService?.error(
-                nls.localize('qaap/mobileProjects/dispatchQueuedFailed', 'Could not send queued message: {0}', detail),
-            );
+            this.host.messageService?.error(isQaapAttachmentNotFoundError(error)
+                ? qaapAttachmentNotFoundMessage()
+                : nls.localize('qaap/mobileProjects/dispatchQueuedFailed', 'Could not send queued message: {0}', detail));
         }
     }
 

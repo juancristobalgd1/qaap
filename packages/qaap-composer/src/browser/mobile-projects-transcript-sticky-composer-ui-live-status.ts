@@ -27,6 +27,7 @@ import {
     resolveBusyFollowUpDeliveryMode,
     shouldBypassLocalFollowUpQueue,
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-composer-delivery-mode';
+import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { writeProjectComposerDraft } from '../common/qaap-project-composer-draft';
 import { clearComposerDraftRestored, markComposerDraftRestored, resolveComposerRestoredDraftKey } from '../common/qaap-composer-restored-draft';
@@ -361,6 +362,9 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 'qaap/mobileProjects/maxConcurrentRuns',
                 'This task already has the maximum number of agents running. Wait for one to finish, then resend.',
             ));
+        } else if (isQaapAttachmentNotFoundError(error)) {
+            // A draft attachment vanished from the store: the chips stay so the user can remove and re-attach.
+            ctx.host.messageService?.error(qaapAttachmentNotFoundMessage());
         } else {
             const detail = error instanceof Error ? error.message : String(error);
             ctx.host.messageService?.error(nls.localize(

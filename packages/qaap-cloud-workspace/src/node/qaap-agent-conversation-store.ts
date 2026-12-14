@@ -132,6 +132,8 @@ import type { QaapPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qa
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { qaapGitReadEnv } from './qaap-child-process-env';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
+import { QaapAgentAttachmentStore } from './qaap-agent-attachment-store';
+import { formatQaapAgentAttachmentPromptLine, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { seedWorktreeTurnAttachments } from './qaap-agent-conversation-store-attachment-seed';
 
 /**
@@ -163,6 +165,48 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** Copies composer attachments into a worktree conversation's worktree before each turn. Optional for test harnesses. */
     @inject(QaapConversationWorktreeService) @optional()
     protected readonly conversationWorktrees: QaapConversationWorktreeService | undefined;
+
+    /** Composer attachments kept outside projects. Optional for test harnesses. */
+    @inject(QaapAgentAttachmentStore) @optional()
+    protected readonly attachmentStore: QaapAgentAttachmentStore | undefined;
+
+    /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
+    public attachmentPromptLines(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[] {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        return this.attachmentStore && owner
+            ? this.attachmentStore.promptLines(refs, owner)
+            : refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
+    }
+
+    /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
+    public attachmentImagePaths(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[] {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        return this.attachmentStore && owner ? this.attachmentStore.imagePaths(refs, owner) : [];
+    }
+
+    /** @internal Owner directory of the attachments of `ownerLogin`, a harness's read-only extra directory. */
+    public attachmentReadDirectory(ownerLogin: string | undefined): string | undefined {
+        const owner = QaapAgentAttachmentStore.ownerKey(ownerLogin);
+        return this.attachmentStore && owner ? this.attachmentStore.agentReadDirectory(owner) : undefined;
+    }
+
+    /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
+    public bindConversationAttachments(conversationId: string, attachmentIds: readonly string[]): void {
+        try {
+            this.attachmentStore?.bind(conversationId, attachmentIds);
+        } catch (error) {
+            console.warn(`[qaap-agent-conversation] could not bind attachments of ${conversationId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
+    public releaseConversationAttachments(conversationId: string): void {
+        try {
+            this.attachmentStore?.releaseConversation(conversationId);
+        } catch (error) {
+            console.warn(`[qaap-agent-conversation] could not release attachments of ${conversationId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public seedWorktreeTurnAttachments(conv: QaapAgentConversation): Promise<void> | undefined {

@@ -18,6 +18,7 @@ import {
 } from '../common/qaap-agent-conversation';
 import type { QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import { agentSupportsModelPicker } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { formatQaapAgentAttachmentPromptLine, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { isExplicitAutoApprovePolicy } from '../common/qaap-agent-auto-approve';
 import {
     createComposerGitActionDisplayMarker,
@@ -82,6 +83,12 @@ export function markTurnFailed(
 export interface BuildTaskCreateRequestDeps {
     stripLeadingAgentMention(content: string): string;
     buildPrompt(conv: QaapAgentConversation, agentId: string): string;
+    /** Prompt lines of composer attachments (absolute storage paths). Absent in harnesses without an attachment store. */
+    attachmentPromptLines?(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[];
+    /** Absolute storage paths of the agent-readable image attachments whose files exist. */
+    attachmentImagePaths?(refs: readonly QaapAgentAttachmentRef[], ownerLogin: string | undefined): string[];
+    /** Absolute owner directory of the attachments, a harness's read-only extra directory. */
+    attachmentReadDirectory?(ownerLogin: string | undefined): string | undefined;
 }
 
 export function buildTaskCreateRequest(
@@ -126,6 +133,20 @@ export function buildTaskCreateRequest(
         // Clean latest user message (mention-stripped) for opt-in relevance retrieval.
         ...(lastUser?.content ? { userQuery: deps.stripLeadingAgentMention(lastUser.content) } : {}),
         ...(lastUser?.pluginIds?.length ? { pluginIds: lastUser.pluginIds } : {}),
+        ...(() => {
+            const refs = lastUser?.attachments ?? [];
+            if (!refs.length) {
+                return {};
+            }
+            const lines = deps.attachmentPromptLines?.(refs, requestConv.ownerLogin) ?? refs.map(ref => formatQaapAgentAttachmentPromptLine(ref, undefined));
+            const imagePaths = deps.attachmentImagePaths?.(refs, requestConv.ownerLogin) ?? [];
+            const readDirectory = deps.attachmentReadDirectory?.(requestConv.ownerLogin);
+            return {
+                attachmentPromptLines: lines,
+                ...(imagePaths.length ? { imagePaths } : {}),
+                ...(readDirectory ? { attachmentReadDirectory: readDirectory } : {}),
+            };
+        })(),
         ...(requestConv.autoApprove === false && !isExplicitAutoApprovePolicy(requestConv.approvalPolicyId)
             ? { autoApprove: false }
             : {}),
