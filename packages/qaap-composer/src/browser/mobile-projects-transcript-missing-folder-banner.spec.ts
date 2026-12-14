@@ -47,7 +47,7 @@ describe('mobile-projects-transcript-missing-folder-banner', () => {
         expect(banner).to.not.equal(null);
         expect(banner!.nextElementSibling).to.equal(anchor);
         const text = banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-text`)?.textContent ?? '';
-        expect(text).to.equal('The folder of “Demo” no longer exists. It may have been removed to free a repository slot.');
+        expect(text).to.equal('The folder of “Demo” no longer exists.');
         expect(text).to.not.include('/');
         expect(banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-icon`)).to.not.equal(null);
         expect(banner!.querySelector(`.${MISSING_PROJECT_FOLDER_BANNER_CLASS}-actions`)).to.not.equal(null);

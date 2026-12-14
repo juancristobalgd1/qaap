@@ -59,7 +59,7 @@ function createMissingProjectFolderBannerElement(input: MissingProjectFolderBann
     text.className = `${MISSING_PROJECT_FOLDER_BANNER_CLASS}-text`;
     const projectName = input.project.name.trim();
     text.textContent = projectName
-        ? nls.localize('qaap/mobileProjects/missingProjectFolderNamed', 'The folder of “{0}” no longer exists. It may have been removed to free a repository slot.', projectName)
+        ? nls.localize('qaap/mobileProjects/missingProjectFolderNamed', 'The folder of “{0}” no longer exists.', projectName)
         : nls.localize('qaap/mobileProjects/missingProjectFolderUnnamed', 'This project\'s folder no longer exists.');
     const actions = document.createElement('div');
     actions.className = `${MISSING_PROJECT_FOLDER_BANNER_CLASS}-actions`;
