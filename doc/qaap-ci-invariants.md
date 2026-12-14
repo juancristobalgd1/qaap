@@ -299,11 +299,28 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   failed. So a required job has no job-level `if:`: its steps are guarded with `if:` instead, and
   the job still finishes SUCCESS.
 - **Rule:** the `Build and Test` matrix is computed inline (`fromJSON(...)` in
-  `strategy.matrix.os` of `ci-cd.yml`): PRs run only `ubuntu-22.04`; master pushes,
-  `workflow_dispatch` and PRs labeled **`ci:full`** also run `windows-2022` and `macos-15`
-  (advisory, 20-29 min, few shared macOS runners). `pull_request` includes the `labeled` type so
-  adding `ci:full` starts them (any other label also re-runs the workflow). Keep the job name
-  `Build and Test (${{ matrix.os }}, node-${{ matrix.node }})`.
+  `strategy.matrix.os` and `strategy.matrix.exclude` of `ci-cd.yml`):
+  - Standard PRs and `master` pushes run **4 legs**: `ubuntu-22.04` (`node-22.x`, `node-24.x`),
+    `windows-2022` (`node-24.x`), and `macos-15` (`node-24.x`).
+    - Cost vs prior policy: **+2 legs on standard PRs** (added `windows-2022` and `macos-15` on
+      `node-24.x`, ~20–29 min advisory legs) and **-2 legs on `master` pushes** (`windows-2022`
+      and `macos-15` on `node-22.x` moved to nightly/`ci:full`/manual).
+  - Nightly `schedule` (`15 2 * * *`), `workflow_dispatch`, and PRs labeled **`ci:full`** run all
+    **6 legs** (`ubuntu-22.04`, `windows-2022`, `macos-15` × `22.x`, `24.x`).
+  - `pull_request` includes the `labeled` type so adding `ci:full` starts the full 6-leg matrix.
+  - Keep the job name `Build and Test (${{ matrix.os }}, node-${{ matrix.node }})` and the step name
+    `Test (headless)` (never skipped on `master` or `schedule`).
+  - On `schedule`, `Test (headless)` sets `QAAP_RUN_QUARANTINED=1` so quarantined mocha specs
+    (`ops/flaky.md`) run nightly without blocking PRs.
+- **Nightly audits & known gaps:**
+  - `qaap-rioja-agent-e2e.yml` (`45 2 * * *`) and `qaap-mobile-playwright.yml` (`15 3 * * *`) run
+    nightly with `mock-qaiq-rioja-agent` (zero LLM cost).
+  - `qaap-nightly-audit.yml` (`30 4 * * *`) runs `npm audit --omit=dev --audit-level=high` and
+    `scripts/qaap-transcript-scroll-perf.mjs` (fake agent, zero LLM cost).
+  - **Gaps:** upstream `performance-tests.yml` (browser/Electron startup benchmark) is protected by
+    drift check and remains `workflow_dispatch`-only; `scripts/qaap-task-sandbox-startup-bench.mjs`
+    requires a Docker daemon and is manual; `qaap-agent-benchmark-nightly.yml` stays opt-in via
+    `QAAP_BENCHMARK_ANTHROPIC_API_KEY` (zero LLM cost unless configured).
 - **Rule:** `ci-cd`, `playwright`, `production-smoke-test`, `qaap-mobile-playwright` and
   `qaap-drift-check` use `concurrency: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`
   with `cancel-in-progress` only for `pull_request`: a new push cancels the PR's previous run;

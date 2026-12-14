@@ -71,6 +71,8 @@ jobs:
       # Keep workflows for the retired Theia release pipeline out of Qaap.
       - name: Legacy workflow cleanup regression
         run: node --test scripts/qaap-legacy-workflows.test.js
+      - name: CI matrix and nightly audit policy regression
+        run: node --test scripts/qaap-ci-matrix.test.js
 
       # The VPS launch gate must accept the SETUID/SETGID agent-uid drop and nothing more.
       - name: Tenant backend isolation check regression

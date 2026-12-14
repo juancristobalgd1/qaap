@@ -8,6 +8,11 @@ on:
     branches:
       - master
   workflow_dispatch:
+  schedule:
+    - cron: '15 3 * * *'
+
+permissions:
+  contents: read
 
 # A new push to a PR cancels that PR's previous run. Every non-PR run (master push, schedule,
 # workflow_dispatch) gets its own group via run_id, so it is never cancelled or replaced.
