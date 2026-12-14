@@ -8,6 +8,7 @@ import type { QaapGithubOpenRepositoryResponse } from '@theia/qaap-adapters/lib/
 import {
     QaapGithubWorkspaceJobError,
     QaapGithubWorkspaceJobRegistry,
+    resolveQaapWorkspaceJobsMaxRunning,
     type QaapGithubWorkspaceJobContext,
 } from './qaap-github-workspace-jobs';
 
@@ -120,6 +121,52 @@ describe('QaapGithubWorkspaceJobRegistry', () => {
         expect(registry.list(undefined)).to.deep.equal([]);
         expect(registry.get(undefined, anonymous.id)?.id).to.equal(anonymous.id);
         expect(registry.get('alice', anonymous.id)).to.equal(undefined);
+    });
+
+    it('applies the dedupe and the per-owner bound to jobs without an owner too', () => {
+        const registry = new QaapGithubWorkspaceJobRegistry();
+        const never = (): Promise<QaapGithubOpenRepositoryResponse> => new Promise(() => undefined);
+        const anonymous = { ...options, ownerKey: undefined };
+        const first = registry.start(anonymous, never);
+        expect(registry.start(anonymous, never).id).to.equal(first.id, 'the same repository joins the running import');
+        for (let i = 1; i < 4; i++) {
+            registry.start({ ...anonymous, dedupeKey: `o/r${i}` }, never);
+        }
+        expect(() => registry.start({ ...anonymous, dedupeKey: 'o/r4' }, never))
+            .to.throw(QaapGithubWorkspaceJobError).with.property('code', 'too_many_imports');
+        expect(() => registry.start(options, never), 'a signed-in owner keeps their own bound').not.to.throw();
+    });
+
+    it('refuses a new import once the backend runs its global bound, whoever started them', () => {
+        const registry = new QaapGithubWorkspaceJobRegistry();
+        Object.assign(registry, { maxRunningJobs: 3 });
+        const never = (): Promise<QaapGithubOpenRepositoryResponse> => new Promise(() => undefined);
+        registry.start({ ...options, ownerKey: 'alice', dedupeKey: 'o/a' }, never);
+        registry.start({ ...options, ownerKey: 'bob', dedupeKey: 'o/b' }, never);
+        registry.start({ ...options, ownerKey: 'carol', dedupeKey: 'o/c' }, never);
+        expect(() => registry.start({ ...options, ownerKey: 'dave', dedupeKey: 'o/d' }, never))
+            .to.throw(QaapGithubWorkspaceJobError).with.property('code', 'server_busy');
+        expect(registry.start({ ...options, ownerKey: 'alice', dedupeKey: 'o/a' }, never).state,
+            'joining a running import is not a new one').to.equal('running');
+    });
+
+    it('frees a global slot when an import finishes', async () => {
+        const registry = new QaapGithubWorkspaceJobRegistry();
+        Object.assign(registry, { maxRunningJobs: 1 });
+        const body = deferred<QaapGithubOpenRepositoryResponse>();
+        const job = registry.start(options, () => body.promise);
+        expect(() => registry.start({ ...options, ownerKey: 'bob' }, () => new Promise(() => undefined)))
+            .to.throw(QaapGithubWorkspaceJobError);
+        body.resolve(RESULT);
+        await registry.whenSettled(job.id);
+        expect(registry.start({ ...options, ownerKey: 'bob' }, () => new Promise(() => undefined)).state).to.equal('running');
+    });
+
+    it('reads the global bound from QAAP_WORKSPACE_JOBS_MAX_RUNNING with a safe default', () => {
+        expect(resolveQaapWorkspaceJobsMaxRunning({})).to.equal(8);
+        expect(resolveQaapWorkspaceJobsMaxRunning({ QAAP_WORKSPACE_JOBS_MAX_RUNNING: '3' })).to.equal(3);
+        expect(resolveQaapWorkspaceJobsMaxRunning({ QAAP_WORKSPACE_JOBS_MAX_RUNNING: '0' })).to.equal(8);
+        expect(resolveQaapWorkspaceJobsMaxRunning({ QAAP_WORKSPACE_JOBS_MAX_RUNNING: 'lots' })).to.equal(8);
     });
 
     it('limits concurrent imports per owner', () => {

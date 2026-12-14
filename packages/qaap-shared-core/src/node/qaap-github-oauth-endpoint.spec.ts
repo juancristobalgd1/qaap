@@ -587,6 +587,128 @@ describe('QaapGithubOauthEndpoint clone-by-URL lookup', () => {
     });
 });
 
+describe('QaapGithubOauthEndpoint imports need a session', () => {
+
+    interface FakeResponse {
+        statusCode?: number;
+        body?: unknown;
+        once(): void;
+        status(code: number): { json(body: unknown): void };
+        json(body: unknown): void;
+    }
+
+    function fakeResponse(): FakeResponse {
+        const res: FakeResponse = {
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: unknown) => { res.body = b; } };
+            },
+            json(b: unknown) {
+                res.statusCode = 200;
+                res.body = b;
+            },
+        };
+        return res;
+    }
+
+    function anonymousEndpoint(): { endpoint: QaapGithubOauthEndpoint; touched: string[] } {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const touched: string[] = [];
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'unauthorized' }) },
+            fetchRepositoryForClone: async () => { touched.push('github'); return { private: false }; },
+            ensureRepositoryWorkspace: async () => { touched.push('clone'); return '/workspace/repos/users/_anonymous/o/r'; },
+            workspaceJobs: { start: () => { touched.push('job'); return { id: 'x' }; } },
+        });
+        return { endpoint, touched };
+    }
+
+    it('refuses a clone by URL without a session before looking the repository up', async () => {
+        const { endpoint, touched } = anonymousEndpoint();
+        const res = fakeResponse();
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: FakeResponse): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'torvalds/linux' } }, res);
+        expect(res.statusCode).to.equal(401);
+        expect(res.body).to.deep.include({ code: 'github_sign_in_required' });
+        expect(touched).to.deep.equal([]);
+    });
+
+    for (const body of [{ kind: 'clone', repository: 'torvalds/linux' }, { kind: 'open', owner: 'torvalds', name: 'linux' }]) {
+        it(`refuses a background ${body.kind} import without a session and starts no job`, () => {
+            const { endpoint, touched } = anonymousEndpoint();
+            const res = fakeResponse();
+            (endpoint as unknown as {
+                handleStartWorkspaceJob(req: { body: unknown; headers: object }, response: FakeResponse): void;
+            }).handleStartWorkspaceJob({ body, headers: {} }, res);
+            expect(res.statusCode).to.equal(401);
+            expect(res.body).to.deep.include({ code: 'github_sign_in_required' });
+            expect(touched).to.deep.equal([]);
+        });
+    }
+});
+
+describe('QaapGithubOauthEndpoint repository slot reservation', () => {
+
+    /** Endpoint whose plan allows `limit` repositories, with `onDisk` already cloned; the listing answers after a tick. */
+    function endpointWithPlan(limit: number, onDisk: string[] = []): { endpoint: QaapGithubOauthEndpoint; checks: number[] } {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const checks: number[] = [];
+        Object.assign(endpoint, {
+            listActiveRepos: async () => { await new Promise(resolve => setImmediate(resolve)); return [...onDisk]; },
+            billingQuota: {
+                assertCanAddActiveRepo: async (_login: string, current: number) => {
+                    checks.push(current);
+                    if (current >= limit) {
+                        throw new QaapPlanRepoLimitError('starter', limit);
+                    }
+                },
+            },
+        });
+        return { endpoint, checks };
+    }
+
+    type Reserve = (login: string, target: string) => Promise<() => void>;
+    const reserveOf = (endpoint: QaapGithubOauthEndpoint): Reserve =>
+        (endpoint as unknown as { reserveNewRepositorySlot: Reserve }).reserveNewRepositorySlot.bind(endpoint);
+
+    it('lets only as many concurrent imports through as the plan has room for', async () => {
+        const { endpoint, checks } = endpointWithPlan(3, ['acme/one']);
+        const reserve = reserveOf(endpoint);
+        const outcomes = await Promise.allSettled(['a', 'b', 'c', 'd'].map(name => reserve('alice', `/repos/alice/o/${name}`)));
+        expect(outcomes.map(outcome => outcome.status)).to.deep.equal(['fulfilled', 'fulfilled', 'rejected', 'rejected']);
+        expect(checks).to.deep.equal([1, 2, 3, 3], 'each check counts the clones still in flight');
+        expect((outcomes[2] as PromiseRejectedResult).reason).to.be.instanceOf(QaapPlanRepoLimitError);
+    });
+
+    it('frees the slot when the clone ends, and keeps users apart', async () => {
+        const { endpoint } = endpointWithPlan(1);
+        const reserve = reserveOf(endpoint);
+        const release = await reserve('alice', '/repos/alice/o/a');
+        await reserve('bob', '/repos/bob/o/b');
+        let refused = false;
+        await reserve('Alice', '/repos/alice/o/c').catch(() => { refused = true; });
+        expect(refused, 'the login is compared case-insensitively').to.equal(true);
+        release();
+        release();
+        (await reserve('alice', '/repos/alice/o/c'))();
+    });
+
+    it('lets a second import of the same repository share its slot', async () => {
+        const { endpoint } = endpointWithPlan(1);
+        const reserve = reserveOf(endpoint);
+        const first = await reserve('alice', '/repos/alice/o/a');
+        const second = await reserve('alice', '/repos/alice/o/a');
+        first();
+        let refused = false;
+        await reserve('alice', '/repos/alice/o/b').catch(() => { refused = true; });
+        expect(refused, 'the slot stays held while one import of it runs').to.equal(true);
+        second();
+        (await reserve('alice', '/repos/alice/o/b'))();
+    });
+});
+
 describe('QaapGithubOauthEndpoint clone workspace cleanup', () => {
 
     it('removes a partial target when git clone fails', async () => {

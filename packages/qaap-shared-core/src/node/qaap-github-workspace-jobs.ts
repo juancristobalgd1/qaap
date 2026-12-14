@@ -76,6 +76,18 @@ const FINISHED_JOB_RETENTION_MS = 15 * 60_000;
 /** Bound per owner so a client cannot grow the registry without limit. */
 const MAX_JOBS_PER_OWNER = 20;
 const MAX_RUNNING_JOBS_PER_OWNER = 4;
+/** Default bound on imports running at once on this backend, across every owner (each one is a git process, network and disk). */
+const DEFAULT_MAX_RUNNING_JOBS = 8;
+
+/**
+ * Reads `QAAP_WORKSPACE_JOBS_MAX_RUNNING`: how many repository imports may run at once on this backend, whoever started
+ * them. Falls back to {@link DEFAULT_MAX_RUNNING_JOBS} when unset or not a positive integer.
+ */
+export function resolveQaapWorkspaceJobsMaxRunning(env: NodeJS.ProcessEnv = process.env): number {
+    const raw = env.QAAP_WORKSPACE_JOBS_MAX_RUNNING?.trim();
+    const value = raw ? Number(raw) : NaN;
+    return Number.isInteger(value) && value > 0 ? value : DEFAULT_MAX_RUNNING_JOBS;
+}
 
 /**
  * In-memory registry of background repository imports. Jobs are owned by a user login and every
@@ -86,6 +98,7 @@ const MAX_RUNNING_JOBS_PER_OWNER = 4;
 export class QaapGithubWorkspaceJobRegistry {
 
     protected readonly jobs = new Map<string, QaapGithubWorkspaceJobRecord>();
+    protected readonly maxRunningJobs = resolveQaapWorkspaceJobsMaxRunning();
 
     /** Overridable clock for tests. */
     protected now(): number {
@@ -97,27 +110,33 @@ export class QaapGithubWorkspaceJobRegistry {
         body: (context: QaapGithubWorkspaceJobContext) => Promise<QaapGithubOpenRepositoryResponse>,
     ): QaapGithubWorkspaceJob {
         this.prune();
-        if (options.ownerKey !== undefined && options.dedupeKey) {
+        // Jobs without an owner share one bucket: the dedupe and the per-owner bounds apply to them too, so callers
+        // without an identity can never start more imports than one signed-in user.
+        if (options.dedupeKey) {
             const running = this.findRunning(options.ownerKey, options.dedupeKey);
             if (running) {
                 return this.snapshot(running);
             }
         }
-        if (options.ownerKey !== undefined) {
-            const owned = [...this.jobs.values()].filter(job => job.ownerKey === options.ownerKey);
-            if (owned.filter(job => job.state === 'running').length >= MAX_RUNNING_JOBS_PER_OWNER) {
-                throw new QaapGithubWorkspaceJobError(
-                    'Too many repository imports are running. Wait for one to finish and try again.',
-                    'too_many_imports',
-                );
-            }
-            // Drop the oldest finished jobs beyond the per-owner bound.
-            const finished = owned.filter(job => job.state !== 'running').sort((a, b) => a.updatedAt - b.updatedAt);
-            while (owned.length >= MAX_JOBS_PER_OWNER && finished.length > 0) {
-                const oldest = finished.shift()!;
-                this.jobs.delete(oldest.id);
-                owned.splice(owned.indexOf(oldest), 1);
-            }
+        const owned = [...this.jobs.values()].filter(job => job.ownerKey === options.ownerKey);
+        if (owned.filter(job => job.state === 'running').length >= MAX_RUNNING_JOBS_PER_OWNER) {
+            throw new QaapGithubWorkspaceJobError(
+                'Too many repository imports are running. Wait for one to finish and try again.',
+                'too_many_imports',
+            );
+        }
+        if ([...this.jobs.values()].filter(job => job.state === 'running').length >= this.maxRunningJobs) {
+            throw new QaapGithubWorkspaceJobError(
+                'The server is busy importing other repositories. Try again in a minute.',
+                'server_busy',
+            );
+        }
+        // Drop the oldest finished jobs beyond the per-owner bound.
+        const finished = owned.filter(job => job.state !== 'running').sort((a, b) => a.updatedAt - b.updatedAt);
+        while (owned.length >= MAX_JOBS_PER_OWNER && finished.length > 0) {
+            const oldest = finished.shift()!;
+            this.jobs.delete(oldest.id);
+            owned.splice(owned.indexOf(oldest), 1);
         }
         const controller = new AbortController();
         const startedAt = this.now();
@@ -226,7 +245,7 @@ export class QaapGithubWorkspaceJobRegistry {
         return record.ownerKey === ownerKey ? record : undefined;
     }
 
-    protected findRunning(ownerKey: string, dedupeKey: string): QaapGithubWorkspaceJobRecord | undefined {
+    protected findRunning(ownerKey: string | undefined, dedupeKey: string): QaapGithubWorkspaceJobRecord | undefined {
         const key = dedupeKey.toLowerCase();
         return [...this.jobs.values()].find(job =>
             job.state === 'running' && job.ownerKey === ownerKey && job.dedupeKey === key);
