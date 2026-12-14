@@ -1,0 +1,26 @@
+# Staging preview hosts: <hostLabel>.staging.QAAP_PREVIEW_BASE_DOMAIN, proxied to the staging container.
+# Staging must not share the production preview hosts: *.QAAP_PREVIEW_BASE_DOMAIN goes to the production
+# backend, which does not know staging previews and answers "Preview not found" (Dec 14 2026).
+# scripts/qaap-staging-update.sh copies this file into staging-enabled/ next to staging.caddy, and only when
+# Caddy serves the production preview hosts (QAAP_PREVIEW_CADDY_SITE=duckdns), so the domain and the
+# DuckDNS token below are always set. DuckDNS answers every sub-subdomain, and its DNS-01 challenge covers
+# this second wildcard certificate.
+*.staging.{$QAAP_PREVIEW_BASE_DOMAIN} {
+	tls {
+		dns duckdns {$DUCKDNS_TOKEN}
+	}
+	encode zstd gzip
+	header X-Content-Type-Options "nosniff"
+	request_body {
+		max_size {$QAAP_REQUEST_BODY_MAX_SIZE:512MB}
+	}
+	reverse_proxy qaap-staging-theia:4874 {
+		# Staging restarts (deploy, hot-patch): hold requests instead of answering 502.
+		lb_try_duration 60s
+		lb_try_interval 250ms
+		stream_close_delay 5m
+		transport http {
+			keepalive 30s
+		}
+	}
+}

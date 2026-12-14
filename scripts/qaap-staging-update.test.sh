@@ -45,6 +45,9 @@ EOF
 cat > "$REPO/deploy/caddy/staging.caddy" <<'EOF'
 # staging caddy
 EOF
+cat > "$REPO/deploy/caddy/staging-previews.caddy" <<'EOF'
+# staging previews caddy
+EOF
 cat > "$REPO/deploy/staging/compose.staging.yml" <<'EOF'
 name: qaap-staging
 EOF
@@ -97,6 +100,10 @@ case "$1" in
         exit 0
         ;;
     exec)
+        if [[ "${3:-}" == "printenv" && "${4:-}" == "QAAP_PREVIEW_CADDY_SITE" ]]; then
+            [[ -n "${FAKE_PREVIEW_SITE:-}" ]] && echo "$FAKE_PREVIEW_SITE"
+            exit 0
+        fi
         exit 0
         ;;
     logs)
@@ -137,7 +144,7 @@ reset_state() {
     export FAKE_STATE="$TEST_ROOT/state-$1"
     mkdir -p "$FAKE_STATE"
     : > "$FAKE_STATE/calls"
-    unset FAKE_UNHEALTHY FAKE_FAIL_PULL FAKE_NO_PROD || true
+    unset FAKE_UNHEALTHY FAKE_FAIL_PULL FAKE_NO_PROD FAKE_PREVIEW_SITE || true
 }
 
 # 1) Reject mutable image tag (no @sha256:...)
@@ -153,6 +160,7 @@ reset_state deploy-prev
 if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >"$FAKE_STATE/out" 2>&1; then
     [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && pass "records .current-image on deploy" || fail "missing .current-image"
     [[ -f "$ENABLED/staging.caddy" ]] && pass "enables staging.caddy" || fail "missing staging.caddy"
+    [[ ! -f "$ENABLED/staging-previews.caddy" ]] && pass "no staging preview hosts without production preview hosts" || fail "published staging-previews.caddy without QAAP_PREVIEW_CADDY_SITE=duckdns"
     grep -q "mirror-flags $STAGE/staging.env" "$FAKE_STATE/calls" && pass "mirrors prod feature flags" || fail "did not mirror flags"
     grep -q "pull-tenant qaap-staging-theia" "$FAKE_STATE/calls" && pass "seeds rootless tenant image" || fail "did not seed tenant image"
 else
@@ -238,11 +246,22 @@ else
 fi
 mv "$REPO/scripts/qaap-staging-mirror-prod-flags.sh.bak" "$REPO/scripts/qaap-staging-mirror-prod-flags.sh"
 
+# 2b) With production preview hosts, staging publishes its own preview hosts too
+reset_state deploy-previews
+export FAKE_PREVIEW_SITE=duckdns
+if bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_PREV" --copy-operator-data false >"$FAKE_STATE/out" 2>&1; then
+    [[ -f "$ENABLED/staging-previews.caddy" ]] && pass "publishes staging-previews.caddy when Caddy serves preview hosts" || fail "missing staging-previews.caddy"
+else
+    fail "deploy-previews failed: $(cat "$FAKE_STATE/out")"
+fi
+unset FAKE_PREVIEW_SITE
+
 # 8) Rollback without --op-id and no previous image stops staging
 reset_state rollback-empty
 rm -f "$STAGE/.previous-state" "$STAGE/.current-image"
 if bash "$REPO/scripts/qaap-staging-update.sh" rollback >"$FAKE_STATE/out" 2>&1; then
     [[ ! -f "$ENABLED/staging.caddy" ]] && pass "rollback with no previous image unpublishes staging" || fail "staging.caddy still present"
+    [[ ! -f "$ENABLED/staging-previews.caddy" ]] && pass "unpublishing staging also removes its preview hosts" || fail "staging-previews.caddy still present"
 else
     fail "rollback-empty failed: $(cat "$FAKE_STATE/out")"
 fi

@@ -67,8 +67,10 @@ services:
       QAAP_TENANT_CPU_LIMIT: "2"
       QAAP_TENANT_PIDS_LIMIT: "256"
       QAAP_TENANT_TMPFS_SIZE: 256m
-      # Previews only for the two operators, as in production.
-      QAAP_PREVIEW_BASE_DOMAIN: qaaq-preview.duckdns.org
+      # Previews only for the two operators, as in production, but on staging's own hosts: the production
+      # preview hosts (*.qaaq-preview.duckdns.org) reach the production backend, which answered every
+      # staging preview with "Preview not found". deploy/caddy/staging-previews.caddy serves these.
+      QAAP_PREVIEW_BASE_DOMAIN: staging.qaaq-preview.duckdns.org
       QAAP_PREVIEW_ALLOW_SAME_SITE: "0"
     volumes:
       - /opt/qaap-staging/workspace:/workspace
