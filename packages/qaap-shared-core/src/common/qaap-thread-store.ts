@@ -143,7 +143,9 @@ export class QaapThreadStore {
             && document.updatedAt >= summary.updatedAt
             && JSON.stringify(document.contextCompaction) === JSON.stringify(summary.contextCompaction)
             && JSON.stringify(document.turnPhase) === JSON.stringify(summary.turnPhase)
-            && document.discardCheckpointId === summary.discardCheckpointId) {
+            && document.discardCheckpointId === summary.discardCheckpointId
+            && document.promptSuggestion?.taskId === summary.promptSuggestion?.taskId
+            && document.promptSuggestion?.text === summary.promptSuggestion?.text) {
             return;
         }
         this.documents.set(conversationId, {
@@ -153,6 +155,7 @@ export class QaapThreadStore {
             contextCompaction: summary.contextCompaction,
             turnPhase: summary.turnPhase,
             discardCheckpointId: summary.discardCheckpointId,
+            promptSuggestion: summary.promptSuggestion,
         });
     }
 

@@ -42,6 +42,7 @@ import type { ComposerGitActionDisplayMetadata } from './qaap-composer-git-actio
 import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from './qaap-conversation-rewind-preview';
 import { resolveQaapConversationAgentActivityAt, type QaapConversationActivityMessage } from './qaap-conversation-read-marks';
 import { resolveTaskBaselineCommit } from './qaap-turn-diff-stats';
+import { promptSuggestionSummaryField, type QaapPromptSuggestion } from './qaap-prompt-suggestion';
 
 /**
  * HTTP helpers for the persistent VPS agent-conversation API.
@@ -195,6 +196,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
     readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt'>;
+    /** The harness's predicted next prompt; present only while its turn is the latest and nothing runs. */
+    readonly promptSuggestion?: QaapPromptSuggestion;
 }
 
 /**
@@ -395,6 +398,8 @@ export interface QaapAgentConversationDTO {
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
     readonly handoff?: QaapConversationHandoffState;
+    /** As received from the harness (see `QaapAgentConversation.promptSuggestion`); summaries filter it. */
+    readonly promptSuggestion?: QaapPromptSuggestion;
 }
 
 // ─── Goal loop ("Until done") ────────────────────────────────────────────────
@@ -744,6 +749,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.providerRetry && status === 'streaming' ? { providerRetry: conv.providerRetry } : {}),
         ...(conv.discardCheckpointId ? { discardCheckpointId: conv.discardCheckpointId } : {}),
         ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}) } } : {}),
+        ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
     };
 }
 
