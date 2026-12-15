@@ -256,10 +256,19 @@ export function readProcessCommandName(pid: number): string | undefined {
     }
     let name: string | undefined;
     if (process.platform === 'linux') {
+        // argv[0], not `comm`: `comm` is the main thread's name, which Node 24 renames to "MainThread".
+        // Only the executable is kept below (basename); the arguments, which can hold tokens, are dropped.
         try {
-            name = fs.readFileSync(path.join('/proc', String(pid), 'comm'), 'utf8').trim();
+            name = fs.readFileSync(path.join('/proc', String(pid), 'cmdline'), 'utf8').split('\u0000')[0].trim() || undefined;
         } catch {
             name = undefined;
+        }
+        if (!name) {
+            try {
+                name = fs.readFileSync(path.join('/proc', String(pid), 'comm'), 'utf8').trim();
+            } catch {
+                name = undefined;
+            }
         }
     } else {
         try {
