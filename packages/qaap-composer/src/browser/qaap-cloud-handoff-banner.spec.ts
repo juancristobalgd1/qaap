@@ -49,15 +49,23 @@ function composerColumn(): HTMLElement {
     return column;
 }
 
-function fakeService(available: boolean, calls: string[] = [], inFlight?: 'moving' | 'returning', cloudSide = false): QaapCloudHandoffService {
+function fakeService(available: boolean, calls: string[] = [], inFlight?: 'moving' | 'returning', cloudSide = false,
+    preparing = false, moveFails = false): QaapCloudHandoffService {
     return {
+        isPreparing: () => preparing,
         isAvailable: () => available,
         isCloudSide: () => cloudSide,
         showContinueOnPhone: (id: string) => { calls.push(`phone:${id}`); },
         stateOf: (conversation: { id: string; handoff?: { state: QaapCloudHandoffUiState['phase'] } }) =>
             resolveQaapCloudHandoffUiState(conversation.handoff, inFlight),
         bringBack: async (id: string) => { calls.push(`bring-back:${id}`); return 'returned'; },
-        moveToCloud: async (request: { conversationId: string; projectKey: string }) => { calls.push(`move:${request.conversationId}:${request.projectKey}`); return 'moved'; },
+        moveToCloud: async (request: { conversationId: string; projectKey: string }) => {
+            calls.push(`move:${request.conversationId}:${request.projectKey}`);
+            if (moveFails) {
+                throw new Error('unexpected');
+            }
+            return 'moved';
+        },
         openOnWeb: (id?: string) => { calls.push(id ? `open-web:${id}` : 'open-web'); },
     } as unknown as QaapCloudHandoffService;
 }
@@ -270,6 +278,27 @@ describe('cloud handoff banner and read-only composer', () => {
             expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true), 'local', idle).ctx, false)).to.equal(undefined);
             const chat = { ...summary, source: 'theia-chat' } as QaapAgentConversationSummaryDTO;
             expect(resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true), 'local', chat).ctx, false)).to.equal(undefined);
+        });
+
+        it('turns the chip into a busy "Preparing…" while the click is being prepared', () => {
+            const busy = resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true, [], undefined, false, true), 'local').ctx, false);
+            expect(busy).to.include({ disabled: true, busy: true });
+            expect(busy?.title).to.contain('Preparing');
+        });
+
+        it('logs a click whose move rejects instead of leaving an unhandled rejection', async () => {
+            const calls: string[] = [];
+            const logged: unknown[][] = [];
+            const original = console.error;
+            console.error = (...args: unknown[]) => { logged.push(args); };
+            try {
+                resolveTranscriptComposerCloudMoveExtracted(context(fakeService(true, calls, undefined, false, false, true), 'local').ctx, false)!.onMove();
+                await new Promise(resolve => setTimeout(resolve, 0));
+            } finally {
+                console.error = original;
+            }
+            expect(calls).to.deep.equal(['move:c1:/repo']);
+            expect(logged).to.have.length(1);
         });
     });
 });

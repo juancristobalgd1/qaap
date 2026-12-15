@@ -127,6 +127,8 @@ export interface StickyComposerActivityStackOptions {
 /** The composer's "Move to cloud" chip. */
 export interface StickyComposerCloudMoveAction {
     readonly disabled: boolean;
+    /** The click is being prepared (link check + dry run): "Preparing…" with a spinner, not clickable. */
+    readonly busy?: boolean;
     /** Tooltip and accessible name: what the move does, or why it has to wait. */
     readonly title: string;
     readonly onMove: () => void;
@@ -254,7 +256,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.onKeepAll ? 1 : 0,
         options.onUndoAll ? 1 : 0,
         options.changedFilesBulkBusy ? 1 : 0,
-        options.cloudMove ? (options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
+        options.cloudMove ? (options.cloudMove.busy ? 'cloud-busy' : options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
         options.pushCreatePr ? 1 : 0,
     ].join('|');
 }
@@ -627,15 +629,23 @@ function appendRunPreviewNextAction(group: HTMLElement, options: StickyComposerA
     }
 }
 
-function createCloudMoveNextActionButton(action: StickyComposerCloudMoveAction): HTMLButtonElement {
+/**
+ * "Move to cloud", "Preparing…" (busy, while the link check and the dry run run) or a disabled chip whose tooltip says
+ * why. Disabled chips also carry `aria-disabled` so the reason is announced, never a silent dead click.
+ */
+export function createCloudMoveNextActionButton(action: StickyComposerCloudMoveAction): HTMLButtonElement {
     const btn = createChangesNextActionButton({
-        className: 'theia-mod-cloud-move',
-        label: nls.localize('qaap/handoff/header/moveToCloud', 'Move to cloud'),
+        className: action.busy ? 'theia-mod-cloud-move theia-mod-cloud-move-busy' : 'theia-mod-cloud-move',
+        label: action.busy
+            ? nls.localize('qaap/handoff/header/movePreparing', 'Preparing…')
+            : nls.localize('qaap/handoff/header/moveToCloud', 'Move to cloud'),
         hint: action.title,
-        iconClass: 'codicon-cloud-upload',
+        iconClass: action.busy ? 'codicon-loading' : 'codicon-cloud-upload',
+        busy: action.busy,
         onClick: action.onMove,
     });
-    btn.disabled = action.disabled;
+    btn.disabled = action.disabled || !!action.busy;
+    btn.setAttribute('aria-disabled', btn.disabled ? 'true' : 'false');
     return btn;
 }
 

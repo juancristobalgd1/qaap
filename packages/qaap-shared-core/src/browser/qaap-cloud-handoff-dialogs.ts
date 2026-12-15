@@ -9,6 +9,13 @@ import type { QaapLocalHandoffPreview } from '@theia/qaap-adapters/lib/common/qa
 import { formatQaapCloudHandoffBytes } from '../common/qaap-cloud-handoff-ui-model';
 import { renderQaapQrSvgElement } from '../common/qaap-qr-svg';
 
+/**
+ * Class on the overlay of every cloud-handoff dialog (link this computer, move confirmation, force bring back, continue
+ * on phone). `qaap-cloud-handoff.css` lifts it above the Work Hub and the open conversation, below the Work Hub snackbar,
+ * whatever the body's sidebar/overlay classes say: a dialog the user cannot see is a click that "does nothing".
+ */
+export const QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS = 'qaap-cloud-handoff-dialog-overlay';
+
 /** How many paths a list in the move dialog names; the count always covers all of them. */
 const LISTED_PATH_LIMIT = 6;
 
@@ -105,6 +112,7 @@ export class QaapCloudHandoffMoveDialog extends AbstractDialog<QaapCloudHandoffM
 
     constructor(preview: QaapLocalHandoffPreview) {
         super({ title: nls.localize('qaap/handoff/dialog/title', 'Move this conversation to Qaaq cloud?') } as DialogProps);
+        this.node.classList.add(QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS);
         this.contentNode.append(createQaapCloudHandoffPreviewContent(preview, this.node.ownerDocument));
         const label = this.node.ownerDocument.createElement('label');
         label.className = 'qaap-cloud-handoff-dialog-remember';
@@ -143,6 +151,7 @@ export class QaapCloudHandoffChoiceDialog extends AbstractDialog<boolean> {
 
     constructor(options: QaapCloudHandoffChoiceDialogOptions) {
         super({ title: options.title } as DialogProps);
+        this.node.classList.add(QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS);
         const message = this.node.ownerDocument.createElement('p');
         message.className = 'qaap-cloud-handoff-dialog-intro';
         message.textContent = options.message;
@@ -234,6 +243,7 @@ export class QaapCloudHandoffPhoneDialog extends AbstractDialog<void> {
 
     constructor(options: QaapCloudHandoffPhoneDialogOptions) {
         super({ title: nls.localize('qaap/handoff/phoneDialog/title', 'Continue on phone') } as DialogProps);
+        this.node.classList.add(QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS);
         this.contentNode.append(createQaapCloudHandoffPhoneContent(options, this.node.ownerDocument));
         this.appendAcceptButton(nls.localizeByDefault('Done'));
     }
