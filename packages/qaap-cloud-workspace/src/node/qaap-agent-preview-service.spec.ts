@@ -17,7 +17,7 @@ import {
     resolveQaapAgentPreviewIdleMs,
     type QaapAgentPreviewCaller,
 } from './qaap-agent-preview-service';
-import type { QaapPreviewHttpProbe, QaapPreviewPortOwnership } from './qaap-preview-readiness';
+import type { QaapPreviewHttpProbe, QaapPreviewPortListener, QaapPreviewPortOwnership, QaapPreviewPortOwnershipResult } from './qaap-preview-readiness';
 
 interface FakeRecord {
     status: 'starting' | 'running' | 'exited';
@@ -97,10 +97,17 @@ class FakeRegistry {
 
 class FakePreviewEndpoint {
     allocatedPort: number | undefined = 4100;
+    /** When set, the allocation honours the preferred port (as the real one does when it is free). */
+    honourPreferred = false;
+    readonly preferred: number[] = [];
     readonly allocated: Array<{ previewId: string; projectId: string; workspaceId: string; root: string }> = [];
     readonly superseded: string[] = [];
-    async allocatePreviewPort(registration: { previewId: string; projectId: string; workspaceId: string; root: string }): Promise<unknown> {
+    async allocatePreviewPort(registration: { previewId: string; projectId: string; workspaceId: string; root: string }, preferredPort: number): Promise<unknown> {
         this.allocated.push(registration);
+        this.preferred.push(preferredPort);
+        if (this.honourPreferred && this.allocated.length > 1) {
+            return { ...registration, port: preferredPort };
+        }
         return this.allocatedPort === undefined ? undefined : { ...registration, port: this.allocatedPort };
     }
     supersedeConversationPreviews(scope: { previewId: string }): void {
@@ -122,6 +129,9 @@ class TestService extends QaapAgentPreviewService {
     envValues: NodeJS.ProcessEnv = { QAAP_AGENT_PREVIEW_TOOLS: '1' };
     probes = new Map<number, QaapPreviewHttpProbe>();
     ownership: QaapPreviewPortOwnership = 'owned';
+    /** Per-port override of {@link ownership}. */
+    ownershipByPort = new Map<number, QaapPreviewPortOwnership>();
+    foreignListeners: QaapPreviewPortListener[] = [];
     sandbox: unknown = undefined;
     readonly leases: string[] = [];
     readonly releasedLeases: string[] = [];
@@ -162,8 +172,9 @@ class TestService extends QaapAgentPreviewService {
     protected override async probe(_entry: unknown, port: number): Promise<QaapPreviewHttpProbe> {
         return this.probes.get(port) ?? { kind: 'refused' };
     }
-    protected override portOwnership(): QaapPreviewPortOwnership {
-        return this.ownership;
+    protected override portOwnershipDetail(_entry: unknown, port: number): QaapPreviewPortOwnershipResult {
+        const ownership = this.ownershipByPort.get(port) ?? this.ownership;
+        return { ownership, foreignListeners: ownership === 'foreign' ? this.foreignListeners : [] };
     }
 }
 
@@ -243,13 +254,43 @@ describe('QaapAgentPreviewService', () => {
         expect(state.warning).to.include('404');
     });
 
-    it('refuses a port answered by a process outside the supervised tree', async () => {
+    it('refuses a port answered by a process outside the supervised tree, naming it, after one retry on a free port', async () => {
         const service = new TestService();
         service.probes.set(4100, { kind: 'answered', status: 200 });
         service.ownership = 'foreign';
+        service.foreignListeners = [{ pid: 777, command: 'node' }];
         const state = await service.start(caller, {});
         expect(state.status).to.equal('failed');
         expect(state.failure?.kind).to.equal('port-foreign');
+        expect(state.failure?.message).to.contain('pid 777 (node)');
+        expect(service.fakeSupervisor.starts, 'one automatic retry, no loop').to.have.length(2);
+        expect(service.fakeEndpoint.preferred[1], 'the retry asks for another port').to.equal(4101);
+        expect(state.hint).to.contain('process.env.PORT').and.to.contain('Do not stop a process');
+        // Qaap stops only its own child, never the foreign listener (it only knows it by pid).
+        expect(service.fakeSupervisor.stops.length).to.be.greaterThan(0);
+    });
+
+    it('moves the preview to a free port when the allocated one is held by another process', async () => {
+        const service = new TestService();
+        service.fakeEndpoint.honourPreferred = true;
+        service.probes.set(4100, { kind: 'answered', status: 200 });
+        service.probes.set(4101, { kind: 'answered', status: 200 });
+        service.ownershipByPort.set(4100, 'foreign');
+        service.foreignListeners = [{ pid: 777, command: 'python3' }];
+        const state = await service.start(caller, {});
+        expect(state.status).to.equal('ready');
+        expect(state.port).to.equal(4101);
+        expect(state.warning).to.contain('pid 777 (python3)').and.to.contain('port 4101');
+        expect(service.fakeSupervisor.starts.map(start => start.port)).to.deep.equal([4100, 4101]);
+    });
+
+    it('trusts the probe when ownership is unknown (inconclusive process tree)', async () => {
+        const service = new TestService();
+        service.probes.set(4100, { kind: 'answered', status: 200 });
+        service.ownership = 'unknown';
+        const state = await service.start(caller, {});
+        expect(state.status).to.equal('ready');
+        expect(service.fakeSupervisor.starts).to.have.length(1);
     });
 
     it('is idempotent for the same plan and restarts on request', async () => {

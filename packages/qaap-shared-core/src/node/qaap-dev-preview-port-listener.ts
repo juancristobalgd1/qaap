@@ -212,6 +212,67 @@ export function readProcessGroupId(pid: number): number | undefined {
 }
 
 /**
+ * Parent process id of `pid`, or undefined when it cannot be read. Linux reads /proc/<pid>/stat (parsed after the last
+ * `)`, like {@link readProcessGroupId}); elsewhere `ps -o ppid=`.
+ */
+export function readProcessParentId(pid: number): number | undefined {
+    if (!Number.isInteger(pid) || pid <= 0) {
+        return undefined;
+    }
+    if (process.platform === 'linux') {
+        try {
+            const stat = fs.readFileSync(path.join('/proc', String(pid), 'stat'), 'utf8');
+            const fields = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/);
+            const ppid = Number(fields[1]);
+            return Number.isInteger(ppid) && ppid >= 0 ? ppid : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+    try {
+        const output = execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], {
+            encoding: 'utf8',
+            timeout: 2000,
+        }).trim();
+        if (!/^\d+$/.test(output)) {
+            return undefined;
+        }
+        return Number(output);
+    } catch {
+        return undefined;
+    }
+}
+
+/** Longest executable name {@link readProcessCommandName} returns. */
+const PROCESS_COMMAND_NAME_MAX = 64;
+
+/**
+ * Executable name of `pid` (basename only, at most 64 characters), or undefined when it cannot be read. Never the full
+ * argument list: a foreign process's arguments can carry tokens and are not ours to report.
+ */
+export function readProcessCommandName(pid: number): string | undefined {
+    if (!Number.isInteger(pid) || pid <= 0) {
+        return undefined;
+    }
+    let name: string | undefined;
+    if (process.platform === 'linux') {
+        try {
+            name = fs.readFileSync(path.join('/proc', String(pid), 'comm'), 'utf8').trim();
+        } catch {
+            name = undefined;
+        }
+    } else {
+        try {
+            name = execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000 }).trim();
+        } catch {
+            name = undefined;
+        }
+    }
+    const base = name?.split('/').pop()?.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    return base ? base.slice(0, PROCESS_COMMAND_NAME_MAX) : undefined;
+}
+
+/**
  * True when signalling `pid` could hit this process: not a positive integer above 1 (0, 1, negatives
  * and NaN would address groups or every process), or this process itself.
  */
