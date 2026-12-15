@@ -54,7 +54,9 @@ import {
     classifyQaapPreviewHttpStatus,
     extractQaapAnnouncedPorts,
     probeQaapPreviewHttp,
-    resolveQaapPreviewPortOwnership,
+    describeQaapPreviewPortListeners,
+    resolveQaapPreviewPortOwnershipDetail,
+    type QaapPreviewPortOwnershipResult,
     type QaapPreviewHttpProbe,
     type QaapPreviewPortOwnership,
 } from './qaap-preview-readiness';
@@ -179,7 +181,9 @@ const FAILURE_HINTS: Readonly<Record<QaapAgentPreviewFailureKind, string>> = {
     'timeout': 'Still starting: call preview_status with waitSec, or read preview_logs to see where it is stuck.',
     'http-5xx': 'The server runs but answers with a server error: read preview_logs, fix the app, then call preview_restart if hot reload does not pick it up.',
     'http-4xx': 'The server answers but readyPath returns a client error: check the route, or pass readyPath for an app without "/".',
-    'port-foreign': 'Another process answers on the allocated port: call preview_restart; if it repeats, stop the other server.',
+    'port-foreign': 'Another process (named in failure.message) holds the port and Qaap already retried once on a free port, so the app '
+        + 'most likely ignores the port Qaap passes: make it listen on process.env.PORT, then call preview_start again. Do not stop a process '
+        + 'you did not start; ask the user about it instead.',
     'no-port': 'The process runs but nothing answers on the port Qaap passed: make the app listen on process.env.PORT, then call preview_restart.',
     'unknown': 'Read preview_logs, fix the cause, then call preview_start again.',
 };
@@ -305,11 +309,42 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             }
             return this.launch(caller, plan);
         });
-        const state = await this.awaitReadiness(entry, timeoutMs);
+        let state = await this.awaitReadiness(entry, timeoutMs);
+        if (state.status === 'failed' && entry.failure?.kind === 'port-foreign' && entry.port > 0) {
+            state = await this.retryOnFreePort(caller, entry, timeoutMs);
+        }
         if (state.status === 'ready' && caller.ownership === 'agent') {
             this.notifyLiveEnsureOpen(caller, entry, request.restart ? 'restart' : 'start', request, state.url);
         }
         return state;
+    }
+
+    /**
+     * The allocated port turned out to be held by a process outside the supervised tree (it bound after allocation):
+     * start once more on another free port, so the agent is not sent into a restart loop. Allocation skips ports that
+     * answer, so the next candidate after the held one is free. A second `port-foreign` (an app that ignores `PORT`) is
+     * reported as is. Qaap never stops the foreign process.
+     */
+    protected async retryOnFreePort(caller: QaapAgentPreviewCaller, failed: QaapAgentPreviewEntry, timeoutMs: number): Promise<QaapAgentPreviewState> {
+        const heldPort = failed.port;
+        const heldBy = failed.failure?.message ?? '';
+        const key = this.keyOf(caller);
+        const retry = await this.withLock(key, async () => {
+            if (this.entries.get(key) !== failed) {
+                // Something else (a stop, another start) took over meanwhile.
+                return undefined;
+            }
+            return this.launch(caller, { ...failed.plan, preferredPort: heldPort + 1 });
+        });
+        if (!retry) {
+            return this.toState(failed);
+        }
+        const state = await this.awaitReadiness(retry, timeoutMs);
+        if (state.status !== 'ready') {
+            return state;
+        }
+        retry.warning = `${heldBy} Qaap moved the preview to port ${retry.port}.`;
+        return this.toState(retry);
     }
 
     async restart(caller: QaapAgentPreviewCaller, request: QaapPreviewStartRequest): Promise<QaapAgentPreviewState> {
@@ -791,10 +826,19 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             entry.failure = { kind: 'http-5xx', message: `The server answers HTTP ${status} on ${entry.plan.readyPath}.` };
             return;
         }
-        const ownership = this.portOwnership(entry, port);
-        if (ownership === 'foreign') {
+        const ownership = this.portOwnershipDetail(entry, port);
+        if (ownership.ownership === 'foreign') {
+            const holder = describeQaapPreviewPortListeners(ownership.foreignListeners);
+            console.warn('[qaap-agent-preview] port held by a process outside the preview tree', {
+                previewId: entry.identity.previewId, port, childPid: entry.pid, listeners: ownership.foreignListeners,
+            });
             entry.status = 'failed';
-            entry.failure = { kind: 'port-foreign', message: `Port ${port} is answered by a process Qaap did not start for this preview.` };
+            entry.failure = {
+                kind: 'port-foreign',
+                message: holder
+                    ? `Port ${port} is answered by a process Qaap did not start for this preview (${holder}).`
+                    : `Port ${port} is answered by a process Qaap did not start for this preview.`,
+            };
             this.supervisor.stop(entry.identity.previewId);
             this.registry.releasePreview(entry.identity.previewId, entry.ownerLogin);
             this.releaseLease(entry);
@@ -849,11 +893,26 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
     }
 
     protected portOwnership(entry: QaapAgentPreviewEntry, port: number): QaapPreviewPortOwnership {
+        return this.portOwnershipDetail(entry, port).ownership;
+    }
+
+    /**
+     * Who answers on `port`: the supervised tree, a process outside it (with its pid and executable name), or unknown.
+     * The child's own log announcing this exact port overrules a `foreign` verdict (see
+     * {@link resolveQaapPreviewPortOwnershipDetail}).
+     */
+    protected portOwnershipDetail(entry: QaapAgentPreviewEntry, port: number): QaapPreviewPortOwnershipResult {
         // In a task sandbox the listener lives in the container: the forwarder on the backend proves nothing.
         if (this.tenantSpawn.agentSandboxFor(entry.plan.runDir)) {
-            return 'unknown';
+            return { ownership: 'unknown', foreignListeners: [] };
         }
-        return resolveQaapPreviewPortOwnership(port, entry.pid);
+        return resolveQaapPreviewPortOwnershipDetail(port, entry.pid, { announcedByChild: this.childAnnouncedPort(entry, port) });
+    }
+
+    /** The supervised child's recent output printed `port` as its URL (`Local: http://127.0.0.1:3001/`). */
+    protected childAnnouncedPort(entry: QaapAgentPreviewEntry, port: number): boolean {
+        const ring = this.supervisor.logOf(entry.identity.previewId) ?? entry.log;
+        return extractQaapAnnouncedPorts(ring?.tail(200).map(line => line.text) ?? []).includes(port);
     }
 
     /**

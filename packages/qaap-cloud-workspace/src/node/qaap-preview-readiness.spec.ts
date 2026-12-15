@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { spawn, type ChildProcess } from 'child_process';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { QaapPreviewLogRing, stripQaapAnsi } from '../common/qaap-preview-supervisor-types';
@@ -11,9 +12,22 @@ import {
     classifyQaapPreviewHttpStatus,
     extractQaapAnnouncedPorts,
     probeQaapPreviewHttp,
+    describeQaapPreviewPortListeners,
     resolveQaapPreviewPortOwnership,
+    resolveQaapPreviewPortOwnershipDetail,
+    type QaapPreviewPortOwnershipDeps,
     waitForQaapPreviewServer,
 } from './qaap-preview-readiness';
+
+/** A fake process table: pid → { ppid, pgid, comm }. A pid missing from it cannot be read (exited, another uid). */
+function processTable(table: Record<number, { ppid: number; pgid: number; comm?: string }>, listeners: number[]): QaapPreviewPortOwnershipDeps {
+    return {
+        listeningPids: () => listeners,
+        processGroupOf: pid => table[pid]?.pgid,
+        parentOf: pid => table[pid]?.ppid,
+        commandOf: pid => table[pid]?.comm,
+    };
+}
 
 describe('qaap-preview-readiness', () => {
     describe('probeQaapPreviewHttp', () => {
@@ -59,16 +73,113 @@ describe('qaap-preview-readiness', () => {
     });
 
     describe('resolveQaapPreviewPortOwnership', () => {
+        const init = { 1: { ppid: 0, pgid: 1, comm: 'launchd' } };
+
         it('owns a listener that is the child or in the child\'s process group', () => {
-            expect(resolveQaapPreviewPortOwnership(3000, 100, { listeningPids: () => [100], processGroupOf: () => 1 })).to.equal('owned');
-            expect(resolveQaapPreviewPortOwnership(3000, 100, { listeningPids: () => [105], processGroupOf: () => 100 })).to.equal('owned');
+            expect(resolveQaapPreviewPortOwnership(3000, 100, processTable({ ...init, 100: { ppid: 50, pgid: 100 } }, [100]))).to.equal('owned');
+            expect(resolveQaapPreviewPortOwnership(3000, 100, processTable({ ...init, 105: { ppid: 100, pgid: 100 } }, [105]))).to.equal('owned');
         });
 
-        it('is foreign only on positive evidence, unknown otherwise', () => {
-            expect(resolveQaapPreviewPortOwnership(3000, 100, { listeningPids: () => [7], processGroupOf: () => 7 })).to.equal('foreign');
-            expect(resolveQaapPreviewPortOwnership(3000, 100, { listeningPids: () => [], processGroupOf: () => undefined })).to.equal('unknown');
-            expect(resolveQaapPreviewPortOwnership(3000, undefined, { listeningPids: () => [7], processGroupOf: () => 7 })).to.equal('unknown');
-            expect(resolveQaapPreviewPortOwnership(3000, 100, { listeningPids: () => { throw new Error('no lsof'); }, processGroupOf: () => undefined })).to.equal('unknown');
+        it('owns a descendant that a package manager or shell put in its own process group (parent chain reaches the child)', () => {
+            // child 100 (pnpm, leader of group 100) → 200 (sh, new group 200) → 300 (node vite, group 200)
+            const table = {
+                ...init,
+                50: { ppid: 1, pgid: 50, comm: 'Qaap' },
+                100: { ppid: 50, pgid: 100, comm: 'pnpm' },
+                200: { ppid: 100, pgid: 200, comm: 'sh' },
+                300: { ppid: 200, pgid: 200, comm: 'node' },
+            };
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(table, [300]))).to.equal('owned');
+            // Ancestor's group is the child: a middle process re-parented to init but still in the child's group.
+            const reparented = { ...init, 100: { ppid: 50, pgid: 100 }, 400: { ppid: 1, pgid: 100 }, 401: { ppid: 400, pgid: 401 } };
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(reparented, [401]))).to.equal('owned');
+        });
+
+        it('owns the port when any listener is in the tree (IPv4 and IPv6 sockets of different processes)', () => {
+            const table = { ...init, 7: { ppid: 1, pgid: 7, comm: 'other' }, 300: { ppid: 100, pgid: 300 } };
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(table, [7, 300]))).to.equal('owned');
+        });
+
+        it('is foreign only when the parent chain of every listener reaches init without meeting the child', () => {
+            const table = { ...init, 60: { ppid: 1, pgid: 60, comm: 'zsh' }, 77: { ppid: 60, pgid: 77, comm: 'node' } };
+            const detail = resolveQaapPreviewPortOwnershipDetail(3001, 100, {}, processTable(table, [77]));
+            expect(detail).to.deep.equal({ ownership: 'foreign', foreignListeners: [{ pid: 77, command: 'node' }] });
+            expect(describeQaapPreviewPortListeners(detail.foreignListeners)).to.equal('pid 77 (node)');
+            expect(describeQaapPreviewPortListeners([{ pid: 1 }, { pid: 2, command: 'a' }, { pid: 3 }, { pid: 4 }])).to.equal('pid 1, pid 2 (a), pid 3');
+        });
+
+        it('is unknown when any link of the chain cannot be read, loops, or is too deep', () => {
+            // 300's parent 200 cannot be read (exited, another uid): no positive evidence.
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable({ ...init, 300: { ppid: 200, pgid: 300 } }, [300]))).to.equal('unknown');
+            // Listener itself unreadable (the old resolver called this foreign).
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(init, [300]))).to.equal('unknown');
+            const cycle = { 10: { ppid: 11, pgid: 10 }, 11: { ppid: 10, pgid: 11 } };
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(cycle, [10]))).to.equal('unknown');
+            const deep: Record<number, { ppid: number; pgid: number }> = {};
+            for (let pid = 1000; pid < 1100; pid++) {
+                deep[pid] = { ppid: pid + 1, pgid: pid };
+            }
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(deep, [1000]))).to.equal('unknown');
+            const throwing: QaapPreviewPortOwnershipDeps = { ...processTable(init, [5]), parentOf: () => { throw new Error('ps failed'); } };
+            expect(resolveQaapPreviewPortOwnership(3001, 100, throwing)).to.equal('unknown');
+        });
+
+        it('never calls the port foreign when the child announced it (strictPort cannot announce a port someone else holds)', () => {
+            const table = { ...init, 77: { ppid: 1, pgid: 77, comm: 'node' } };
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(table, [77]), { announcedByChild: true })).to.equal('unknown');
+            expect(resolveQaapPreviewPortOwnership(3001, 100, processTable(table, [77]), { announcedByChild: false })).to.equal('foreign');
+        });
+
+        it('is unknown without a child pid, without listeners, or when listeners cannot be listed', () => {
+            expect(resolveQaapPreviewPortOwnership(3000, 100, processTable(init, []))).to.equal('unknown');
+            expect(resolveQaapPreviewPortOwnership(3000, undefined, processTable(init, [7]))).to.equal('unknown');
+            expect(resolveQaapPreviewPortOwnership(3000, 100, { ...processTable(init, []), listeningPids: () => { throw new Error('no lsof'); } })).to.equal('unknown');
+        });
+    });
+
+    describe('resolveQaapPreviewPortOwnership on the real process table', () => {
+        const spawned: ChildProcess[] = [];
+        afterEach(() => {
+            for (const child of spawned.splice(0)) {
+                try {
+                    process.kill(-child.pid!, 'SIGKILL');
+                } catch {
+                    child.kill('SIGKILL');
+                }
+            }
+        });
+
+        /** A detached parent (own group) whose child starts its own process group and listens, like pnpm → sh → vite can. */
+        function spawnSplitGroupTree(): Promise<{ parent: ChildProcess; port: number; listenerPid: number }> {
+            const listener = "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>console.log(process.pid+' '+s.address().port));"
+                + 'setTimeout(()=>{},60000);';
+            const parentScript = `const c=require('child_process').spawn(process.execPath,['-e',${JSON.stringify(listener)}],`
+                + "{detached:true,stdio:['ignore','inherit','ignore']});setTimeout(()=>{},60000);process.on('SIGTERM',()=>{c.kill('SIGKILL');process.exit(0)});";
+            const parent = spawn(process.execPath, ['-e', parentScript], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+            spawned.push(parent);
+            return new Promise((resolve, reject) => {
+                parent.once('error', reject);
+                parent.stdout!.once('data', (data: Buffer) => {
+                    const [pid, port] = data.toString().trim().split(' ').map(Number);
+                    spawned.push({ pid, kill: () => { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } } as unknown as ChildProcess);
+                    resolve({ parent, port, listenerPid: pid });
+                });
+            });
+        }
+
+        it('owns a listener in its own process group under the supervised child; foreign for another tree', async function (): Promise<void> {
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+            this.timeout(10_000);
+            const { parent, port } = await spawnSplitGroupTree();
+            expect(resolveQaapPreviewPortOwnership(port, parent.pid)).to.equal('owned');
+            // A sibling tree (its own detached process, unrelated to the listener) does not own it.
+            const other = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { detached: true, stdio: 'ignore' });
+            spawned.push(other);
+            const detail = resolveQaapPreviewPortOwnershipDetail(port, other.pid);
+            expect(detail.ownership).to.equal('foreign');
+            expect(detail.foreignListeners[0].command).to.match(/node/i);
         });
     });
 
