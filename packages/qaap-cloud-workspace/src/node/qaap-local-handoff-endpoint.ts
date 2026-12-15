@@ -42,6 +42,7 @@ const STATUS_BY_CODE: Partial<Record<QaapHandoffErrorCode, number>> = {
     bundle_too_large: 413,
     return_too_large: 413,
     no_remote_base: 422,
+    no_remote: 422,
     secrets_in_unpushed_commits: 422,
     not_github_remote: 422,
     bundle_invalid: 422,

@@ -298,7 +298,14 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         write(lonely, 'a.txt', 'a\n');
         git(lonely, 'add', '-A');
         git(lonely, 'commit', '-q', '-m', 'a');
+        // No remote at all: pushing cannot help, it needs a GitHub remote first.
+        await expectHandoffError(createQaapHandoffSnapshot(qaapLocalHandoffGit, lonely, CONV), 'no_remote');
+        // A GitHub remote that has nothing of this branch yet (empty repository, never fetched): push it first.
+        git(lonely, 'remote', 'add', 'origin', 'https://github.com/octo/empty.git');
         await expectHandoffError(createQaapHandoffSnapshot(qaapLocalHandoffGit, lonely, CONV), 'no_remote_base');
+        // The same with a remote that is not GitHub: pushing there would not make it movable.
+        git(lonely, 'remote', 'set-url', 'origin', 'https://gitlab.com/octo/empty.git');
+        await expectHandoffError(createQaapHandoffSnapshot(qaapLocalHandoffGit, lonely, CONV), 'not_github_remote');
         git(local, 'remote', 'set-url', 'origin', 'https://gitlab.com/octo/repo.git');
         await expectHandoffError(createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV), 'not_github_remote');
     });

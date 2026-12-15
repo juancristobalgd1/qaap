@@ -108,6 +108,47 @@ function listPaths(paths: readonly string[] | undefined, fallback: string | unde
     return fallback ?? '';
 }
 
+/**
+ * The action a failure toast offers. `push-branch`: the branch is not on its GitHub remote yet, and pushing it is the
+ * fix ("Try again" alone could never succeed). `retry`: a transient failure. `none`: the user must change something
+ * first (connect a GitHub remote, remove secrets or large files).
+ */
+export type QaapCloudHandoffFailureAction = 'push-branch' | 'retry' | 'none';
+
+const NO_RETRY_HANDOFF_FAILURES = new Set(['not_github_remote', 'no_remote', 'secrets_in_unpushed_commits', 'bundle_too_large', 'not_found', 'already_in_cloud']);
+
+/** What a failure toast offers for `code` (see {@link QaapCloudHandoffFailureAction}). */
+export function resolveQaapCloudHandoffFailureAction(code: string): QaapCloudHandoffFailureAction {
+    if (code === 'no_remote_base') {
+        return 'push-branch';
+    }
+    return NO_RETRY_HANDOFF_FAILURES.has(code) ? 'none' : 'retry';
+}
+
+/** Why pushing the branch for a move failed (`QaapGitPushBranchErrorCode`), as a sentence with the next step. */
+export function describeQaapCloudHandoffPushFailure(code: string, message: string | undefined): string {
+    switch (code) {
+        case 'auth':
+            return nls.localize('qaap/handoff/push/auth',
+                'GitHub refused the push: this computer\'s git credentials for the remote are missing or expired. Sign in again (for example with "gh auth login"), then push the branch.');
+        case 'non-fast-forward':
+            return nls.localize('qaap/handoff/push/nonFastForward',
+                'GitHub already has newer commits on this branch. Pull (or rebase onto) the remote branch first, then move the conversation.');
+        case 'rejected':
+            return nls.localize('qaap/handoff/push/rejected',
+                'GitHub rejected the push (for example a protected branch or a server hook): {0}', message || nls.localize('qaap/handoff/push/noDetail', 'no details'));
+        case 'detached':
+            return nls.localize('qaap/handoff/push/detached', 'This conversation is not on a branch (detached HEAD), so there is nothing to push. Check out a branch first.');
+        case 'no-remote':
+            return message || nls.localize('qaap/handoff/error/noRemote',
+                'This project is not connected to GitHub yet. Add a GitHub repository as its "origin" remote, then move the conversation.');
+        default:
+            return message
+                ? nls.localize('qaap/handoff/push/failed', 'Could not push the branch: {0}', message)
+                : nls.localize('qaap/handoff/push/failedRetry', 'Could not push the branch. Try again.');
+    }
+}
+
 /** A friendly, localized sentence for a handoff failure (per error code). */
 export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure): string {
     switch (failure.code) {
@@ -115,7 +156,11 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
             return nls.localize('qaap/handoff/error/noRemoteBase',
                 'This branch has nothing on GitHub yet. Push it to its GitHub remote first, then move the conversation.');
         case 'not_github_remote':
-            return nls.localize('qaap/handoff/error/notGithubRemote', 'Only repositories with a GitHub remote can move to Qaaq cloud.');
+            return nls.localize('qaap/handoff/error/notGithubRemoteNextStep',
+                'Only repositories with a GitHub remote can move to Qaaq cloud. Connect this project to a GitHub repository ("origin" remote), then try again.');
+        case 'no_remote':
+            return nls.localize('qaap/handoff/error/noRemote',
+                'This project is not connected to GitHub yet. Add a GitHub repository as its "origin" remote, then move the conversation.');
         case 'secrets_in_unpushed_commits':
             return nls.localize('qaap/handoff/error/secretsInUnpushedCommits',
                 'Commits that are not pushed yet contain secret files: {0}. Remove them from those commits (or push the branch first if they belong in the repository), then try again.',

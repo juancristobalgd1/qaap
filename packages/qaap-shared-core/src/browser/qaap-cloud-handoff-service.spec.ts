@@ -12,7 +12,12 @@ import { expect } from 'chai';
 import type { QaapCloudLinkStatus } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import type { QaapLocalHandoffPreview } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { QaapCloudHandoffRequestError, QaapCloudHandoffService, type QaapCloudHandoffMoveRequest } from './qaap-cloud-handoff-service';
+import {
+    QaapCloudHandoffPushError,
+    QaapCloudHandoffRequestError,
+    QaapCloudHandoffService,
+    type QaapCloudHandoffMoveRequest,
+} from './qaap-cloud-handoff-service';
 import type { QaapCloudHandoffMoveChoice } from './qaap-cloud-handoff-dialogs';
 import {
     canOfferQaapBringBack,
@@ -22,6 +27,8 @@ import {
     resolveQaapCloudHandoffUiState,
     resolveQaapCloudOpenUrl,
     resolveQaapCloudWebHandoffUiState,
+    resolveQaapCloudHandoffFailureAction,
+    describeQaapCloudHandoffPushFailure,
     resolveQaapMoveToCloudChip,
 } from '../common/qaap-cloud-handoff-ui-model';
 
@@ -55,6 +62,10 @@ class TestHandoffService extends QaapCloudHandoffService {
     successes: string[] = [];
     failures: unknown[] = [];
     retries: Array<(() => void) | undefined> = [];
+    pushActions: Array<(() => void) | undefined> = [];
+    pushFailures: Array<{ message: string; retry: (() => void) | undefined }> = [];
+    pushes: string[] = [];
+    pushReply: (cwd: string) => Promise<string | undefined> = async () => 'feature/login';
     notices: string[] = [];
     preparingAtConfirm: boolean[] = [];
     progress: string[] = [];
@@ -124,9 +135,22 @@ class TestHandoffService extends QaapCloudHandoffService {
         this.successes.push(message);
     }
 
-    protected override notifyFailure(error: unknown, retry?: () => void): void {
+    /** The toast's single action, as the real notifyFailure picks it. */
+    protected override notifyFailure(error: unknown, actions: { readonly retry?: () => void; readonly pushBranch?: () => void } = {}): void {
         this.failures.push(error);
-        this.retries.push(retry);
+        const code = error instanceof QaapCloudHandoffRequestError ? error.code : 'unexpected';
+        const offered = resolveQaapCloudHandoffFailureAction(code);
+        this.retries.push(offered === 'retry' ? actions.retry : undefined);
+        this.pushActions.push(offered === 'push-branch' ? actions.pushBranch : undefined);
+    }
+
+    protected override notifyPushFailure(message: string, retry: (() => void) | undefined): void {
+        this.pushFailures.push({ message, retry });
+    }
+
+    protected override async pushBranch(cwd: string): Promise<string | undefined> {
+        this.pushes.push(cwd);
+        return this.pushReply(cwd);
     }
 
     protected override notifyNotice(message: string): void {
@@ -369,12 +393,12 @@ describe('QaapCloudHandoffService', () => {
             expect(service.notices).to.have.length(1);
         });
 
-        it('a refused dry run clears "Preparing…" and shows the reason with Try again', async () => {
+        it('a dry run that fails transiently clears "Preparing…" and shows the reason with Try again', async () => {
             const service = await ready(new TestHandoffService(LINKED));
-            service.replies.push(() => { throw new QaapCloudHandoffRequestError('no_remote_base', undefined, 422); });
+            service.replies.push(() => { throw new QaapCloudHandoffRequestError('local_backend_unreachable', undefined, 0); });
             expect(await service.moveToCloud(MOVE)).to.equal('failed');
             expect(service.isPreparing('conv-1')).to.equal(false);
-            expect((service.failures[0] as QaapCloudHandoffRequestError).code).to.equal('no_remote_base');
+            expect((service.failures[0] as QaapCloudHandoffRequestError).code).to.equal('local_backend_unreachable');
             const retry = service.retries[0];
             expect(retry).to.be.a('function');
             service.moveChoice = undefined;
@@ -457,6 +481,115 @@ describe('QaapCloudHandoffService', () => {
             expect(resolveQaapMoveToCloudChip(resolveQaapCloudHandoffUiState({ state: 'cloud' }, undefined), options)).to.equal(undefined);
             expect(resolveQaapMoveToCloudChip(resolveQaapCloudHandoffUiState(undefined, 'moving'), options)).to.equal(undefined);
             expect(resolveQaapMoveToCloudChip({ phase: 'local', inFlight: false, returnedToDesktop: true }, options)).to.equal(undefined);
+        });
+    });
+
+    describe('Move to cloud: "Push branch" for a branch GitHub does not have yet', () => {
+        const LINKED = { linked: { login: 'octo', deviceName: 'Mac' } };
+        const WITH_CWD: QaapCloudHandoffMoveRequest = { ...MOVE, cwd: '/Users/me/.qaap/worktrees/conv-1' };
+        const noRemoteBase = (): never => { throw new QaapCloudHandoffRequestError('no_remote_base', 'no commit in common', 422); };
+        const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+        it('offers Push branch for no_remote_base, a message only when a GitHub remote is missing, Try again when transient', () => {
+            expect(resolveQaapCloudHandoffFailureAction('no_remote_base')).to.equal('push-branch');
+            for (const code of ['not_github_remote', 'no_remote', 'secrets_in_unpushed_commits', 'bundle_too_large', 'not_found']) {
+                expect(resolveQaapCloudHandoffFailureAction(code), code).to.equal('none');
+            }
+            for (const code of ['cloud_unreachable', 'preview_timeout', 'status_unavailable', 'transfer_interrupted', 'unexpected']) {
+                expect(resolveQaapCloudHandoffFailureAction(code), code).to.equal('retry');
+            }
+            expect(describeQaapCloudHandoffFailure({ code: 'not_github_remote' })).to.contain('Connect this project to a GitHub repository');
+            expect(describeQaapCloudHandoffFailure({ code: 'no_remote' })).to.contain('not connected to GitHub');
+        });
+
+        it('a refused dry run for no_remote_base offers Push branch (not Try again); without a cwd, only the message', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.replies.push(noRemoteBase);
+            expect(await service.moveToCloud(WITH_CWD)).to.equal('failed');
+            expect(service.pushActions[0]).to.be.a('function');
+            expect(service.retries[0]).to.equal(undefined);
+
+            service.replies.push(noRemoteBase);
+            expect(await service.moveToCloud(MOVE)).to.equal('failed');
+            expect(service.pushActions[1]).to.equal(undefined);
+            expect(service.retries[1]).to.equal(undefined);
+
+            service.replies.push(() => { throw new QaapCloudHandoffRequestError('not_github_remote', undefined, 422); });
+            expect(await service.moveToCloud(WITH_CWD)).to.equal('failed');
+            expect(service.pushActions[2]).to.equal(undefined);
+            expect(service.retries[2]).to.equal(undefined);
+        });
+
+        it('Push branch pushes the conversation\'s checkout, shows progress, then resumes the move up to the confirmation', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.replies.push(noRemoteBase);
+            await service.moveToCloud(WITH_CWD);
+            service.moveChoice = undefined;
+            service.replies.push(() => PREVIEW);
+            const pushing = service.pushBranchThenMove(WITH_CWD);
+            expect(service.isPreparing('conv-1'), 'busy chip while pushing').to.equal(true);
+            expect(await pushing).to.equal('cancelled');
+            expect(service.pushes).to.deep.equal(['/Users/me/.qaap/worktrees/conv-1']);
+            expect(service.progress).to.deep.equal(['Pushing branch…', 'Pushed feature/login. Preparing the move…']);
+            expect(service.posts.map(call => call.path.split('/').pop())).to.deep.equal(['preview', 'preview']);
+            expect(service.confirms).to.deep.equal([PREVIEW]);
+            expect(service.isPreparing('conv-1')).to.equal(false);
+        });
+
+        it('the toast action itself runs the push and the resumed move', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.replies.push(noRemoteBase);
+            await service.moveToCloud(WITH_CWD);
+            service.replies.push(() => PREVIEW, () => ({ ok: true, state: 'cloud', epoch: 1 }));
+            service.pushActions[0]!();
+            for (let i = 0; i < 5; i++) {
+                await settle();
+            }
+            expect(service.pushes).to.have.length(1);
+            expect(service.successes).to.deep.equal(['Moved to Qaaq cloud']);
+        });
+
+        it('a failed push says why, offers Try again only when it can help, and never resumes the move', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.pushReply = async () => { throw new QaapCloudHandoffPushError('non-fast-forward', 'rejected'); };
+            expect(await service.pushBranchThenMove(WITH_CWD)).to.equal('failed');
+            expect(service.pushFailures[0].message).to.contain('newer commits');
+            expect(service.pushFailures[0].retry).to.equal(undefined);
+            expect(service.posts).to.deep.equal([]);
+            expect(service.isPreparing('conv-1')).to.equal(false);
+
+            service.pushReply = async () => { throw new QaapCloudHandoffPushError('auth', 'Authentication failed'); };
+            expect(await service.pushBranchThenMove(WITH_CWD)).to.equal('failed');
+            expect(service.pushFailures[1].message).to.contain('credentials');
+            expect(service.pushFailures[1].retry).to.be.a('function');
+
+            service.pushReply = async () => { throw new TypeError('Failed to fetch'); };
+            expect(await service.pushBranchThenMove(WITH_CWD)).to.equal('failed');
+            expect(service.pushFailures[2].message).to.contain('Failed to fetch');
+            expect(service.pushFailures[2].retry).to.be.a('function');
+        });
+
+        it('a second Push branch (or Move) while pushing starts nothing and says so', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            let release: (branch: string) => void = () => undefined;
+            service.pushReply = () => new Promise(resolve => { release = resolve; });
+            service.moveChoice = undefined;
+            service.replies.push(() => PREVIEW);
+            const first = service.pushBranchThenMove(WITH_CWD);
+            expect(await service.pushBranchThenMove(WITH_CWD)).to.equal('cancelled');
+            expect(await service.moveToCloud(WITH_CWD)).to.equal('cancelled');
+            expect(service.pushes).to.have.length(1);
+            expect(service.notices).to.have.length(2);
+            release('main');
+            await first;
+            expect(service.confirms).to.have.length(1);
+        });
+
+        it('maps push failure codes to next steps', () => {
+            expect(describeQaapCloudHandoffPushFailure('rejected', 'protected branch hook declined')).to.contain('protected branch hook declined');
+            expect(describeQaapCloudHandoffPushFailure('detached', undefined)).to.contain('detached HEAD');
+            expect(describeQaapCloudHandoffPushFailure('no-remote', 'Add an "origin" remote before pushing.')).to.contain('origin');
+            expect(describeQaapCloudHandoffPushFailure('failed', undefined)).to.contain('Try again');
         });
     });
 });

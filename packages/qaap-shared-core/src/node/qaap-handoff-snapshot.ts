@@ -213,6 +213,17 @@ export async function resolveQaapHandoffRemoteBase(git: QaapHandoffGit, repoRoot
         }
         return { remote: candidate.remote, repoIdentity, baseSha, baseRef: candidate.baseRef };
     }
+    // No base on any candidate. Say what the user can act on: pushing the branch only helps a GitHub remote.
+    if (remotes.length === 0) {
+        throw new QaapHandoffError('no_remote', nls.localize('theia/qaap/handoff/noRemote',
+            'This repository has no git remote. Connect it to a GitHub repository first.'));
+    }
+    if (primary) {
+        const primaryUrl = await gitTry(git, repoRoot, ['remote', 'get-url', primary]);
+        if (!primaryUrl || !parseQaapGithubRepoIdentity(primaryUrl)) {
+            throw new QaapHandoffError('not_github_remote', nls.localize('theia/qaap/handoff/onlyRepositoriesWithAGithub', 'Only repositories with a GitHub remote can move to the cloud.'));
+        }
+    }
     throw new QaapHandoffError('no_remote_base', nls.localize('theia/qaap/handoff/thisBranchHasNoCommit', 'This branch has no commit in common with its GitHub remote. Push the branch (or fetch the remote) first.'));
 }
 

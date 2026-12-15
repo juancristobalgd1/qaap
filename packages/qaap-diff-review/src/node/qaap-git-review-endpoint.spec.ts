@@ -8,7 +8,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { isBinaryGitPatch, parseUnifiedDiff, type QaapGitChangedFile, type QaapGitPushDestination } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import { classifyQaapGitPushFailure, isBinaryGitPatch, parseUnifiedDiff, type QaapGitChangedFile, type QaapGitPushDestination } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import type { QaapGithubAuthContext, QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import type { QaapGithubStoredSession } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
 import { QaapGitReviewEndpoint } from './qaap-git-review-endpoint';
@@ -664,6 +664,110 @@ describe('qaap-git-review-endpoint commit-workflow without a remote', function (
 
         expect(result.status).to.equal(422);
         expect(String(result.json.error)).to.include('no git remote configured');
+    });
+});
+
+describe('qaap-git-review-endpoint push-branch (Move to cloud of a branch GitHub does not have yet)', function (): void {
+    this.timeout(20_000);
+
+    class PushBranchEndpoint extends QaapGitReviewEndpoint {
+        constructor() {
+            super();
+            Object.assign(this, {
+                auth: {
+                    assertWorkspacePathOwned: () => true,
+                    authenticate: () => ({ kind: 'skip' }),
+                } as unknown as QaapGithubAuthGuard,
+            });
+        }
+
+        async runPushBranch(body: Record<string, unknown>): Promise<{ status: number; json: Record<string, unknown> }> {
+            let statusCode = 200;
+            let payload: Record<string, unknown> = {};
+            const res = {
+                status: (code: number) => { statusCode = code; return res; },
+                json: (data: Record<string, unknown>) => { payload = data; return res; },
+            } as unknown as Parameters<QaapGitReviewEndpoint['handleCommitWorkflow']>[1];
+            await this.handlePushBranch({ body } as unknown as Parameters<QaapGitReviewEndpoint['handleCommitWorkflow']>[0], res);
+            return { status: statusCode, json: payload };
+        }
+    }
+
+    let tmp: string;
+    let repo: string;
+    let remote: string;
+    const git = (cwd: string, args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
+
+    beforeEach(() => {
+        tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-git-push-branch-'));
+        remote = path.join(tmp, 'remote.git');
+        repo = path.join(tmp, 'repo');
+        execFileSync('git', ['init', '-q', '--bare', remote]);
+        fs.mkdirSync(repo);
+        git(repo, ['init', '-q', '-b', 'feature']);
+        git(repo, ['config', 'user.email', 'spec@qaap.test']);
+        git(repo, ['config', 'user.name', 'qaap spec']);
+        fs.writeFileSync(path.join(repo, 'index.js'), 'console.log(1);\n');
+        git(repo, ['add', 'index.js']);
+        git(repo, ['commit', '-qm', 'init']);
+        git(repo, ['remote', 'add', 'origin', remote]);
+    });
+
+    afterEach(() => {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    it('pushes the current branch with upstream set, without committing uncommitted changes', async () => {
+        fs.writeFileSync(path.join(repo, 'index.js'), 'console.log(2);\n');
+        const head = git(repo, ['rev-parse', 'HEAD']).trim();
+        const result = await new PushBranchEndpoint().runPushBranch({ root: repo });
+        expect(result.status).to.equal(200);
+        expect(result.json).to.include({ ok: true, branch: 'feature' });
+        expect(git(remote, ['rev-parse', 'refs/heads/feature']).trim()).to.equal(head);
+        expect(git(repo, ['rev-parse', '--abbrev-ref', '@{u}']).trim()).to.equal('origin/feature');
+        expect(git(repo, ['status', '--short']).trim()).to.equal('M index.js');
+        expect(git(repo, ['rev-parse', 'HEAD']).trim()).to.equal(head);
+    });
+
+    it('never forces: a branch behind the remote is refused as non-fast-forward', async () => {
+        await new PushBranchEndpoint().runPushBranch({ root: repo });
+        // The remote moves on (another clone pushed), the local branch rewrites its history.
+        const other = path.join(tmp, 'other');
+        execFileSync('git', ['clone', '-q', '-b', 'feature', remote, other]);
+        git(other, ['config', 'user.email', 'spec@qaap.test']);
+        git(other, ['config', 'user.name', 'qaap spec']);
+        fs.writeFileSync(path.join(other, 'b.txt'), 'b\n');
+        git(other, ['add', 'b.txt']);
+        git(other, ['commit', '-qm', 'other']);
+        git(other, ['push', '-q']);
+        fs.writeFileSync(path.join(repo, 'c.txt'), 'c\n');
+        git(repo, ['add', 'c.txt']);
+        git(repo, ['commit', '-qm', 'local']);
+        const remoteHead = git(remote, ['rev-parse', 'refs/heads/feature']).trim();
+        const result = await new PushBranchEndpoint().runPushBranch({ root: repo });
+        expect(result.status).to.equal(409);
+        expect(result.json.code).to.equal('non-fast-forward');
+        expect(git(remote, ['rev-parse', 'refs/heads/feature']).trim()).to.equal(remoteHead);
+    });
+
+    it('refuses a detached HEAD and reports a missing remote', async () => {
+        git(repo, ['checkout', '-q', '--detach']);
+        const detached = await new PushBranchEndpoint().runPushBranch({ root: repo });
+        expect(detached.status).to.equal(409);
+        expect(detached.json.code).to.equal('detached');
+        git(repo, ['checkout', '-q', 'feature']);
+        git(repo, ['remote', 'remove', 'origin']);
+        const noRemote = await new PushBranchEndpoint().runPushBranch({ root: repo });
+        expect(noRemote.status).to.equal(422);
+        expect(noRemote.json.code).to.equal('no-remote');
+    });
+
+    it('classifies push failures from git stderr', () => {
+        expect(classifyQaapGitPushFailure('fatal: Authentication failed for \'https://github.com/o/r.git/\'')).to.equal('auth');
+        expect(classifyQaapGitPushFailure('fatal: could not read Username for \'https://github.com\': terminal prompts disabled')).to.equal('auth');
+        expect(classifyQaapGitPushFailure(' ! [rejected]        feature -> feature (fetch first)\nerror: failed to push some refs')).to.equal('non-fast-forward');
+        expect(classifyQaapGitPushFailure(' ! [remote rejected] main -> main (protected branch hook declined)')).to.equal('rejected');
+        expect(classifyQaapGitPushFailure('fatal: unable to access: Could not resolve host')).to.equal('failed');
     });
 });
 

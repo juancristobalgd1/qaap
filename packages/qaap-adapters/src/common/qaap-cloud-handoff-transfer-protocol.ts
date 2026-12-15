@@ -255,6 +255,8 @@ export interface QaapHandoffLease {
 /** Error codes of the transfer routes (`{ error, message? }`). */
 export type QaapHandoffErrorCode =
     | 'no_remote_base'
+    /** The repository has no git remote at all: it must be connected to GitHub first (pushing cannot help). */
+    | 'no_remote'
     | 'secrets_in_unpushed_commits'
     | 'snapshot_failed'
     | 'not_github_remote'
