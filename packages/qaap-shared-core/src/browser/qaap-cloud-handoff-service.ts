@@ -25,6 +25,8 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QAAP_GIT_PUSH_BRANCH_API_PATH } from '../common/qaap-git-review';
 import {
+    buildQaapCloudHandoffRemoveLargeFilesPrompt,
+    isQaapCloudHandoffLargeFilesFailure,
     describeQaapCloudHandoffFailure,
     describeQaapCloudHandoffPushFailure,
     resolveQaapCloudHandoffFailureAction,
@@ -36,6 +38,8 @@ import {
 } from '../common/qaap-cloud-handoff-ui-model';
 import {
     QaapCloudHandoffChoiceDialog,
+    QaapCloudHandoffLargeFilesDialog,
+    type QaapCloudHandoffLargeFilesChoice,
     QaapCloudHandoffMoveDialog,
     QaapCloudHandoffPhoneDialog,
     type QaapCloudHandoffMoveChoice,
@@ -43,7 +47,8 @@ import {
 
 /** A refused or failed request to the desktop backend's handoff routes. */
 export class QaapCloudHandoffRequestError extends Error implements QaapCloudHandoffFailure {
-    constructor(readonly code: string, message: string | undefined, readonly status: number, readonly paths?: readonly string[]) {
+    constructor(readonly code: string, message: string | undefined, readonly status: number, readonly paths?: readonly string[],
+        readonly files?: ReadonlyArray<{ readonly path: string; readonly bytes: number }>, readonly limitBytes?: number) {
         super(message ?? code);
         this.name = 'QaapCloudHandoffRequestError';
     }
@@ -66,6 +71,8 @@ export interface QaapCloudHandoffMoveRequest {
      * gets a "Push branch" action that pushes it and resumes the move.
      */
     readonly cwd?: string;
+    /** "Move without these files": repository paths left out of the upload (the confirmation lists them). */
+    readonly omitPaths?: readonly string[];
 }
 
 /** Pushing the branch for a move failed; `code` is a `QaapGitPushBranchErrorCode`. */
@@ -122,6 +129,7 @@ export class QaapCloudHandoffService {
     protected readonly newTaskTargets = new Map<string, QaapCloudHandoffNewTaskTarget>();
     protected rememberedProjects: Promise<Set<string>> | undefined;
     protected linkSettingsOpener: (() => unknown) | undefined;
+    protected composerPrefiller: ((conversationId: string, text: string) => boolean) | undefined;
 
     protected readonly onDidChangeEmitter = new Emitter<string | undefined>();
     /** Fires with a conversation id when its handoff state may have changed, or `undefined` when availability did. */
@@ -194,6 +202,14 @@ export class QaapCloudHandoffService {
     /** Opens Settings → Profile → Qaaq cloud account; set by the Work Hub that owns the settings sheet. */
     setLinkSettingsOpener(opener: (() => unknown) | undefined): void {
         this.linkSettingsOpener = opener;
+    }
+
+    /**
+     * Puts text in the open conversation's composer (not sent); returns false when that conversation's composer is not on
+     * screen. Set by the Work Hub that owns the composer.
+     */
+    setComposerPrefiller(prefiller: ((conversationId: string, text: string) => boolean) | undefined): void {
+        this.composerPrefiller = prefiller;
     }
 
     /** Deep link to this conversation on qaaq.dev (or the Work Hub root when no id is passed). */
@@ -299,8 +315,10 @@ export class QaapCloudHandoffService {
                 await this.promptLink();
                 return 'cancelled';
             }
-            if (!(await this.isProjectRemembered(request.projectKey))) {
-                const preview = await this.post<QaapLocalHandoffPreview>(qaapLocalHandoffPreviewPath(conversationId), {}, this.previewTimeoutMs);
+            // Leaving files out is always confirmed (the dialog lists them), even for a remembered project.
+            if (request.omitPaths?.length || !(await this.isProjectRemembered(request.projectKey))) {
+                const preview = await this.post<QaapLocalHandoffPreview>(qaapLocalHandoffPreviewPath(conversationId),
+                    request.omitPaths?.length ? { omitPaths: request.omitPaths } : {}, this.previewTimeoutMs);
                 this.setPreparing(conversationId, false);
                 const choice = await this.confirmMove(preview);
                 if (!choice) {
@@ -313,7 +331,9 @@ export class QaapCloudHandoffService {
         } catch (error) {
             this.setPreparing(conversationId, false);
             console.error('[qaap-cloud-handoff] preparing the move failed', error);
-            this.notifyFailure(error, { retry, pushBranch });
+            if (!this.offerLargeFileChoices(request, error)) {
+                this.notifyFailure(error, { retry, pushBranch });
+            }
             return 'failed';
         }
         this.setPreparing(conversationId, false);
@@ -325,7 +345,10 @@ export class QaapCloudHandoffService {
         }
         try {
             const start = request.start?.trim();
-            await this.post<QaapLocalHandoffResult>(qaapLocalHandoffMovePath(conversationId), start ? { start: { message: start } } : {});
+            await this.post<QaapLocalHandoffResult>(qaapLocalHandoffMovePath(conversationId), {
+                ...(start ? { start: { message: start } } : {}),
+                ...(request.omitPaths?.length ? { omitPaths: request.omitPaths } : {}),
+            });
             this.notifySuccess(nls.localize('qaap/handoff/moved', 'Moved to Qaaq cloud'));
             return 'moved';
         } catch (error) {
@@ -333,7 +356,9 @@ export class QaapCloudHandoffService {
                 this.endProgress();
             }
             console.error('[qaap-cloud-handoff] move to cloud failed', error);
-            this.notifyFailure(error);
+            if (!this.offerLargeFileChoices(request, error)) {
+                this.notifyFailure(error);
+            }
             return 'failed';
         } finally {
             this.setInFlight(conversationId, undefined);
@@ -377,6 +402,37 @@ export class QaapCloudHandoffService {
             ? nls.localize('qaap/handoff/push/doneNamed', 'Pushed {0}. Preparing the move…', branch)
             : nls.localize('qaap/handoff/push/done', 'Branch pushed. Preparing the move…'));
         return this.moveToCloud(request);
+    }
+
+    /**
+     * A move refused for oversized files in the unpushed commits: the files with their sizes, then "Move without these
+     * files" (the move resumes, leaving exactly those paths out) or "Ask the agent to remove them" (a ready prompt in the
+     * composer, not sent). Returns false for any other failure. Never "Try again": it cannot succeed unchanged.
+     */
+    protected offerLargeFileChoices(request: QaapCloudHandoffMoveRequest, error: unknown): boolean {
+        // A new task created for the cloud is removed again when its move fails (its draft returns to the composer):
+        // nothing is left to move without the files, so it only gets the message with the sizes.
+        if (request.start || !(error instanceof QaapCloudHandoffRequestError) || !isQaapCloudHandoffLargeFilesFailure(error) || !error.files) {
+            return false;
+        }
+        const files = error.files;
+        const limitBytes = error.limitBytes ?? 5 * 1024 * 1024;
+        const canAskAgent = !!this.composerPrefiller;
+        void this.chooseLargeFilesAction(files, limitBytes, canAskAgent).then(choice => {
+            if (choice === 'move-without') {
+                const omitPaths = [...new Set([...(request.omitPaths ?? []), ...files.map(file => file.path)])];
+                return this.moveToCloud({ ...request, omitPaths });
+            }
+            if (choice === 'ask-agent') {
+                const prompt = buildQaapCloudHandoffRemoveLargeFilesPrompt(files, limitBytes);
+                if (!this.composerPrefiller?.(request.conversationId, prompt)) {
+                    this.notifyNotice(nls.localize('qaap/handoff/largeFiles/openConversation',
+                        'Open the conversation to ask the agent to remove the large files.'));
+                }
+            }
+            return undefined;
+        }).catch(failure => console.error('[qaap-cloud-handoff] large files choice failed', failure));
+        return true;
     }
 
     /** "Bring back": when a cloud turn is running, offers to stop it ("Bring back now"). */
@@ -434,6 +490,11 @@ export class QaapCloudHandoffService {
                     'Link this computer to your qaaq.dev account first (Settings → Profile → Qaaq cloud account).'));
             }
         }
+    }
+
+    protected chooseLargeFilesAction(files: ReadonlyArray<{ readonly path: string; readonly bytes: number }>, limitBytes: number,
+        canAskAgent: boolean): Promise<QaapCloudHandoffLargeFilesChoice | undefined> {
+        return new QaapCloudHandoffLargeFilesDialog(files, limitBytes, canAskAgent).open();
     }
 
     protected confirmMove(preview: QaapLocalHandoffPreview): Promise<QaapCloudHandoffMoveChoice | undefined> {
@@ -562,8 +623,14 @@ export class QaapCloudHandoffService {
         }
         if (!response.ok || payload.ok === false) {
             const paths = Array.isArray(payload.paths) ? payload.paths.filter((item): item is string => typeof item === 'string') : undefined;
+            const files = Array.isArray(payload.files)
+                ? payload.files.filter((item): item is { path: string; bytes: number } => !!item && typeof item === 'object'
+                    && typeof (item as { path?: unknown }).path === 'string' && typeof (item as { bytes?: unknown }).bytes === 'number')
+                    .map(item => ({ path: item.path, bytes: item.bytes }))
+                : undefined;
+            const limitBytes = typeof payload.limitBytes === 'number' && payload.limitBytes > 0 ? payload.limitBytes : undefined;
             throw new QaapCloudHandoffRequestError(typeof payload.error === 'string' ? payload.error : `http_${response.status}`,
-                typeof payload.message === 'string' ? payload.message : undefined, response.status, paths);
+                typeof payload.message === 'string' ? payload.message : undefined, response.status, paths, files, limitBytes);
         }
         return payload as T;
     }

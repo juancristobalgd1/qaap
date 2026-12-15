@@ -361,6 +361,10 @@ export interface QaapLocalHandoffPreview {
     readonly excluded: readonly string[];
     /** Changed paths left out because they are over the per-file cap. */
     readonly skipped: readonly string[];
+    /** Paths left out at the user's request ("Move without these files"): not in the cloud copy. */
+    readonly omitted?: readonly string[];
+    /** With `omitted`: the unpushed commits arrive in the cloud as uncommitted changes (their history stays here). */
+    readonly commitsAsChanges?: boolean;
 }
 
 export type QaapLocalHandoffResult =

@@ -15,6 +15,7 @@ import {
     createQaapCloudHandoffPreviewContent,
     QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS,
     QaapCloudHandoffChoiceDialog,
+    QaapCloudHandoffLargeFilesDialog,
     QaapCloudHandoffMoveDialog,
     QaapCloudHandoffPhoneDialog,
 } from './qaap-cloud-handoff-dialogs';
@@ -35,7 +36,7 @@ describe('Move to cloud confirmation contents', () => {
             'Repository octo/repo · branch feature/login',
             '4 changed files (uncommitted changes travel as they are)',
             '2 commits not pushed to GitHub yet',
-            'About 3.0 MB to upload',
+            'About 3 MB to upload',
         ]);
         const excluded = Array.from(content.querySelectorAll('.qaap-mod-excluded li')).map(item => item.textContent);
         expect(excluded).to.deep.equal(['.env', 'config/.env.local', 'id_rsa', 'a.pem', 'b.key', 'c.p12', '…and 1 more']);
@@ -78,6 +79,40 @@ describe('Move to cloud confirmation contents', () => {
             }
         } finally {
             dialogs.forEach(dialog => dialog.dispose());
+        }
+    });
+
+    it('lists the files the user left out as not in the cloud copy, and says unpushed commits arrive as changes', () => {
+        const content = createQaapCloudHandoffPreviewContent({
+            ok: true, repoIdentity: 'github:octo/repo', branch: 'main', changedFiles: 4, unpushedCommits: 2, bytes: 2048,
+            excluded: [], skipped: [], omitted: ['Downloads/app.dmg', 'anim.gif'], commitsAsChanges: true,
+        });
+        const omitted = content.querySelector('.qaap-mod-omitted')!;
+        expect(omitted.textContent).to.contain('Won\'t be in the cloud copy').and.to.contain('Downloads/app.dmg').and.to.contain('anim.gif');
+        expect(content.textContent).to.contain('unpushed commits arrive as uncommitted changes');
+        expect(content.textContent).to.not.contain('2 commits not pushed');
+    });
+
+    it('"Some files are too large to move" lists sizes and the limit, with Move without / Ask the agent / Cancel', () => {
+        const MB = 1024 * 1024;
+        const dialog = new QaapCloudHandoffLargeFilesDialog([{ path: 'Downloads/app.dmg', bytes: 180 * MB }, { path: 'anim.gif', bytes: 7.5 * MB }], 5 * MB, true);
+        try {
+            expect(dialog.node.classList.contains(QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS)).to.equal(true);
+            const items = [...dialog.node.querySelectorAll('.qaap-mod-too-large li')].map(item => item.textContent);
+            expect(items).to.deep.equal(['Downloads/app.dmg (180 MB)', 'anim.gif (7.5 MB)']);
+            expect(dialog.node.textContent).to.contain('over the 5 MB per-file limit');
+            const buttons = [...dialog.node.querySelectorAll('button.theia-button')].map(button => button.textContent);
+            expect(buttons).to.deep.equal(['Cancel', 'Ask the agent to remove them', 'Move without these files']);
+            dialog.pick('ask-agent');
+            expect(dialog.value).to.equal('ask-agent');
+        } finally {
+            dialog.dispose();
+        }
+        const noAgent = new QaapCloudHandoffLargeFilesDialog([{ path: 'a.bin', bytes: 6 * 1024 * 1024 }], 5 * 1024 * 1024, false);
+        try {
+            expect(noAgent.node.querySelector('.qaap-cloud-handoff-ask-agent')).to.equal(null);
+        } finally {
+            noAgent.dispose();
         }
     });
 

@@ -14,7 +14,9 @@ import {
     createQaapHandoffSnapshot,
     createQaapReturnBundle,
     importQaapHandoffBundle,
+    previewQaapHandoffSnapshot,
     isQaapHandoffDeniedPath,
+    normalizeQaapHandoffOmitPaths,
     parseDiffIndexZ,
     parseQaapGithubRepoIdentity,
     parseQaapHandoffBundle,
@@ -289,6 +291,86 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
             ensureBase: ensureBaseFromBare(cloud), createWorktree: async sha => { worktrees++; return createWorktree(cloud)(sha); },
         }), 'bundle_too_large');
         expect(worktrees).to.equal(0);
+    });
+
+    it('reports each oversized file in the unpushed commits with its size and the per-file limit', async () => {
+        write(local, 'big/app.dmg', Buffer.alloc(3000, 1));
+        write(local, 'big/anim.gif', Buffer.alloc(2000, 2));
+        write(local, 'src/small.ts', 'export const small = 1;\n');
+        git(local, 'add', '-A');
+        git(local, 'commit', '-q', '-m', 'oops, binaries');
+        try {
+            await previewQaapHandoffSnapshot(qaapLocalHandoffGit, local, { maxFileBytes: 1024 });
+            expect.fail('expected bundle_too_large');
+        } catch (error) {
+            const refusal = error as QaapHandoffError;
+            expect(refusal.code).to.equal('bundle_too_large');
+            expect(refusal.details.files).to.deep.equal([{ path: 'big/app.dmg', bytes: 3000 }, { path: 'big/anim.gif', bytes: 2000 }]);
+            expect(refusal.details.limitBytes).to.equal(1024);
+            expect(refusal.details.paths).to.deep.equal(['big/app.dmg', 'big/anim.gif']);
+        }
+    });
+
+    it('"Move without these files" uploads everything else, never the omitted blobs, and leaves the local branch alone', async () => {
+        write(local, 'big/app.dmg', Buffer.alloc(3000, 1));
+        write(local, 'src/small.ts', 'export const small = 1;\n');
+        git(local, 'add', '-A');
+        git(local, 'commit', '-q', '-m', 'feature + an accidental binary');
+        write(local, 'src/keep.ts', 'export const keep = 3;\n');
+        write(local, 'README.md', 'base\nmore\n');
+        git(local, 'add', 'README.md');
+        git(local, 'commit', '-q', '-m', 'second unpushed commit');
+        const headSha = git(local, 'rev-parse', 'HEAD');
+        const bigSha = git(local, 'rev-parse', 'HEAD:big/app.dmg');
+        const logBefore = git(local, 'log', '--format=%H', 'main');
+        const statusBefore = git(local, 'status', '--porcelain');
+        const options = { maxFileBytes: 1024, omitPaths: ['big/app.dmg'] };
+
+        const preview = await previewQaapHandoffSnapshot(qaapLocalHandoffGit, local, options);
+        expect(preview.omitted).to.deep.equal(['big/app.dmg']);
+        expect(preview.commitsAsChanges).to.equal(true);
+        expect(preview.unpushedCommits).to.equal(2);
+        expect(preview.skipped).to.deep.equal([]);
+
+        const { manifest, bundle } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV, options);
+        // The upload sits on the pushed base; the user's commits did not travel as commits.
+        expect(manifest.headSha).to.equal(baseSha);
+        expect(manifest.skipped).to.deep.equal(['big/app.dmg']);
+        expect(git(local, 'rev-parse', `${manifest.snapshotSha}^1`)).to.equal(baseSha);
+        // Exactly the omitted path differs from the full snapshot: everything else travels.
+        const changed = git(local, 'diff-tree', '-r', '--name-only', baseSha, manifest.snapshotSha).split('\n').sort();
+        expect(changed).to.deep.equal(['README.md', 'src/keep.ts', 'src/small.ts']);
+        // The bundle does not carry the omitted blob.
+        const objects = git(local, 'rev-list', '--objects', manifest.snapshotSha, `^${baseSha}`);
+        expect(objects).to.not.contain(bigSha);
+        // Local branch, history, index and working tree untouched.
+        expect(git(local, 'rev-parse', 'HEAD')).to.equal(headSha);
+        expect(git(local, 'log', '--format=%H', 'main')).to.equal(logBefore);
+        expect(git(local, 'status', '--porcelain')).to.equal(statusBefore);
+        expect(fs.existsSync(path.join(local, 'big/app.dmg'))).to.equal(true);
+
+        // The cloud gets the work as uncommitted changes on the base, without the binary.
+        const target = await applyQaapHandoffSnapshotIntoWorktree({
+            git: qaapLocalHandoffGit, repoRoot: cloud, bundle, manifest, conversationId: CONV, maxFileBytes: 1024,
+            ensureBase: ensureBaseFromBare(cloud), createWorktree: createWorktree(cloud),
+        });
+        expect(git(target.worktreePath, 'rev-parse', 'HEAD')).to.equal(baseSha);
+        expect(read(target.worktreePath, 'src/small.ts')).to.contain('small');
+        expect(read(target.worktreePath, 'src/keep.ts')).to.equal('export const keep = 3;\n');
+        expect(fs.existsSync(path.join(target.worktreePath, 'big/app.dmg'))).to.equal(false);
+    });
+
+    it('an omitted path that the pushed base already has keeps its pushed version in the cloud copy', async () => {
+        write(local, 'README.md', Buffer.alloc(3000, 7));
+        git(local, 'add', '-A');
+        git(local, 'commit', '-q', '-m', 'huge readme');
+        const { manifest } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV, { maxFileBytes: 1024, omitPaths: ['README.md'] });
+        expect(git(local, 'rev-parse', `${manifest.snapshotSha}:README.md`)).to.equal(git(local, 'rev-parse', `${baseSha}:README.md`));
+    });
+
+    it('validates omitted paths from the client', () => {
+        expect(normalizeQaapHandoffOmitPaths(['big/a.dmg', './b.gif', 'big/a.dmg', '/etc/passwd', '../x', 'a//b', 'c\u0000d', 3, '']))
+            .to.deep.equal(['big/a.dmg', 'b.gif']);
     });
 
     it('refuses a repository without a remote base, or whose remote is not GitHub', async () => {

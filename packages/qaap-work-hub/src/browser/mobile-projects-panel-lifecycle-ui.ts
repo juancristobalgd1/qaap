@@ -4,6 +4,8 @@
 // *****************************************************************************
 
 import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { prefillStickyComposerInput } from '@theia/qaap-composer/lib/browser/mobile-projects-transcript-sticky-composer-helpers';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { ChatService } from '@theia/ai-chat';
 import { dismissQaapAccountMenu } from './qaap-workbench-account-menu';
@@ -430,6 +432,9 @@ export class MobileProjectsPanelLifecycleUi {
             const cloudHandoff = this.host.cloudHandoff;
             if (cloudHandoff) {
                 cloudHandoff.setLinkSettingsOpener(() => this.host.openPreferencesSheet?.(workHubSettingsSectionQuery('profile')));
+                // "Ask the agent to remove them": only into the composer of that very conversation, never sent.
+                cloudHandoff.setComposerPrefiller((conversationId, text) => this.host.transcriptOpenSummaryId === conversationId
+                    && prefillStickyComposerInput(MobileSnackbar.findVisibleStickyComposer(document), text));
                 conversationUpdates.push(cloudHandoff.onDidChange(id => this.refreshCloudHandoffChrome(id)));
             }
             this.host.conversationsDispose = conversationUpdates;

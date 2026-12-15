@@ -52,8 +52,17 @@ export interface QaapHandoffGitOptions {
 export type QaapHandoffGit = (cwd: string, args: string[], options?: QaapHandoffGitOptions) => Promise<QaapHandoffGitResult>;
 
 /** A refusal with a stable code (the HTTP layers send `{ error: code, message }`). */
+/** Extra, typed details of a {@link QaapHandoffError} (sent to the client with the code). */
+export interface QaapHandoffErrorDetails {
+    readonly paths?: readonly string[];
+    /** `bundle_too_large` for single files: each oversized path with its size. */
+    readonly files?: ReadonlyArray<{ readonly path: string; readonly bytes: number }>;
+    /** The per-file cap those files exceed. */
+    readonly limitBytes?: number;
+}
+
 export class QaapHandoffError extends Error {
-    constructor(readonly code: QaapHandoffErrorCode, message: string, readonly details: { readonly paths?: readonly string[] } = {}) {
+    constructor(readonly code: QaapHandoffErrorCode, message: string, readonly details: QaapHandoffErrorDetails = {}) {
         super(message);
         this.name = 'QaapHandoffError';
     }
@@ -229,6 +238,12 @@ export async function resolveQaapHandoffRemoteBase(git: QaapHandoffGit, repoRoot
 
 export interface QaapHandoffSnapshotOptions {
     readonly maxFileBytes?: number;
+    /**
+     * "Move without these files": paths (repository-relative) left out of this upload. When set, the upload is a
+     * working-tree snapshot on the pushed base instead of the unpushed commits (see {@link deriveQaapHandoffUploadWithout}).
+     * Only the upload of a move honours it.
+     */
+    readonly omitPaths?: readonly string[];
     /** Removal of throwaway index files when git runs as another uid (see {@link snapshotWorktreeTree}). */
     readonly fileOps?: QaapTreeSnapshotFileOps;
     readonly now?: () => number;
@@ -403,10 +418,21 @@ export async function listQaapHandoffIntroducedBlobs(git: QaapHandoffGit, cwd: s
 /** Refuses (`bundle_too_large`) blobs above the per-file cap or a total above {@link QAAP_HANDOFF_MAX_INFLATED_BYTES}. */
 export function assertQaapHandoffBlobSizes(blobs: readonly QaapHandoffIntroducedBlob[], maxFileBytes = QAAP_HANDOFF_MAX_FILE_BYTES,
     maxTotalBytes = QAAP_HANDOFF_MAX_INFLATED_BYTES): void {
-    const large = blobs.filter(blob => blob.size > maxFileBytes).map(blob => blob.path || blob.sha);
-    if (large.length > 0) {
-        throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/fileTooLarge',
-            'Files over {0} MB cannot move: {1}', String(Math.floor(maxFileBytes / 1024 / 1024)), large.slice(0, 10).join(', ')), { paths: large.slice(0, 50) });
+    // One entry per path (its largest version: the same path can be oversized in several unpushed commits).
+    const largest = new Map<string, number>();
+    for (const blob of blobs) {
+        if (blob.size > maxFileBytes) {
+            const key = blob.path || blob.sha;
+            largest.set(key, Math.max(largest.get(key) ?? 0, blob.size));
+        }
+    }
+    if (largest.size > 0) {
+        const files = [...largest].map(([filePath, bytes]) => ({ path: filePath, bytes })).sort((a, b) => b.bytes - a.bytes).slice(0, 50);
+        const mb = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+        throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/fileTooLargeSized',
+            'These files exceed the {0} MB per-file limit: {1}', String(Math.floor(maxFileBytes / 1024 / 1024)),
+            files.slice(0, 10).map(file => `${file.path} (${mb(file.bytes)})`).join(', ')),
+        { paths: files.map(file => file.path), files, limitBytes: maxFileBytes });
     }
     const total = blobs.reduce((sum, blob) => sum + blob.size, 0);
     if (total > maxTotalBytes) {
@@ -522,6 +548,88 @@ export async function importQaapHandoffBundle(git: QaapHandoffGit, cwd: string, 
 // Desktop → cloud
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Repository-relative paths a client asked to leave out, validated (no absolute paths, no `..`, no NUL), deduped. */
+export function normalizeQaapHandoffOmitPaths(paths: readonly unknown[] | undefined): string[] {
+    const out = new Set<string>();
+    for (const value of paths ?? []) {
+        if (typeof value !== 'string') {
+            continue;
+        }
+        const clean = value.replace(/\\/g, '/').replace(/^\.\//, '');
+        if (!clean || clean.length > 4096 || clean.startsWith('/') || /[\0\n]/.test(clean) || clean.split('/').some(part => part === '..' || part === '')) {
+            continue;
+        }
+        out.add(clean);
+        if (out.size >= 200) {
+            break;
+        }
+    }
+    return [...out];
+}
+
+/**
+ * The upload of a move that leaves `omitPaths` out, built from derived objects only (the user's branch, history, index
+ * and working tree are never touched): one commit `U` whose parent is the pushed base `P` and whose tree is the snapshot
+ * S's tree with each omitted path put back to its version in `P` (or removed when `P` does not have it). The unpushed
+ * commits do not travel as commits (they would still carry the omitted blobs, and rewriting them is not ours to do):
+ * their changes arrive in the cloud as uncommitted changes on top of `P`, like the working-tree changes always do.
+ * The manifest then names `P` as the head, so bringing the work back lands in a review worktree, never on the branch.
+ */
+async function deriveQaapHandoffUploadWithout(git: QaapHandoffGit, cwd: string, snapshotSha: string, baseSha: string,
+    omitPaths: readonly string[], options: QaapHandoffSnapshotOptions): Promise<string> {
+    const indexDir = await resolveTemporaryIndexDir(cwd, (dir, args) => git(dir, [...args]));
+    if (!indexDir) {
+        throw new QaapHandoffError('snapshot_failed', nls.localize('theia/qaap/handoff/notAGitRepository', 'Not a git repository.'));
+    }
+    const index = path.join(indexDir, `qaap-handoff-omit-${randomUUID()}.index`);
+    const env = { GIT_INDEX_FILE: assertTemporaryIndexFile(index, cwd) };
+    const remove = options.fileOps?.remove ?? (async (files: readonly string[]) => {
+        await Promise.all(files.map(file => fs.promises.rm(file, { force: true }).catch(() => undefined)));
+    });
+    try {
+        await gitOk(git, cwd, ['read-tree', `${snapshotSha}^{tree}`], { env });
+        const lines: string[] = [];
+        for (const omitted of omitPaths) {
+            // `ls-tree -z P -- path`: "<mode> <type> <sha>\t<path>\0" when the pushed base has it.
+            const listed = await gitOk(git, cwd, ['ls-tree', '-z', baseSha, '--', omitted]);
+            const entry = listed.split('\0').find(line => line.endsWith(`\t${omitted}`));
+            const match = entry ? /^(\d+) blob ([0-9a-f]+)\t/.exec(entry) : undefined;
+            lines.push(match ? `${match[1]} ${match[2]}\t${omitted}\0` : `0 ${'0'.repeat(snapshotSha.length)}\t${omitted}\0`);
+        }
+        if (lines.length > 0) {
+            await gitOk(git, cwd, ['update-index', '-z', '--index-info'], { env, input: lines.join('') });
+        }
+        const tree = (await gitOk(git, cwd, ['write-tree'], { env })).trim();
+        const at = `${Math.floor((options.now?.() ?? Date.now()) / 1000)} +0000`;
+        const upload = (await gitOk(git, cwd, ['-c', 'user.name=Qaap', '-c', 'user.email=qaap@localhost', '-c', 'commit.gpgsign=false',
+            'commit-tree', tree, '-p', baseSha, '-m', 'qaap: handoff snapshot (unpushed commits as changes, large files left out)'], {
+            env: { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at },
+            input: EMPTY_TREE_INPUT,
+        })).trim();
+        return assertSha(upload, 'upload snapshot');
+    } finally {
+        await remove([index, `${index}.lock`]).catch(() => undefined);
+    }
+}
+
+/** What a move uploads: the snapshot as is, or (with omitted paths) the derived upload on the pushed base. */
+interface QaapHandoffUploadPlan {
+    readonly headSha: string;
+    readonly snapshotSha: string;
+    readonly skipped: readonly string[];
+    readonly omitted: readonly string[];
+}
+
+async function planQaapHandoffUpload(git: QaapHandoffGit, repoRoot: string, snapshot: QaapHandoffSnapshotCommit, baseSha: string,
+    options: QaapHandoffSnapshotOptions): Promise<QaapHandoffUploadPlan> {
+    const omitted = normalizeQaapHandoffOmitPaths(options.omitPaths);
+    if (omitted.length === 0) {
+        return { headSha: snapshot.headSha, snapshotSha: snapshot.snapshotSha, skipped: snapshot.skipped, omitted };
+    }
+    const snapshotSha = await deriveQaapHandoffUploadWithout(git, repoRoot, snapshot.snapshotSha, baseSha, omitted, options);
+    return { headSha: baseSha, snapshotSha, skipped: [...new Set([...snapshot.skipped, ...omitted])], omitted };
+}
+
 export interface QaapCreatedHandoffSnapshot {
     readonly manifest: QaapHandoffManifest;
     readonly bundle: Buffer;
@@ -545,22 +653,25 @@ export async function createQaapHandoffSnapshot(git: QaapHandoffGit, repoRoot: s
             'Commits that are not pushed yet contain secret files ({0}). Remove them from those commits before moving to the cloud.',
             secrets.slice(0, 10).join(', ')), { paths: secrets.slice(0, 50) });
     }
-    assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.snapshotSha, base.baseSha),
+    const upload = await planQaapHandoffUpload(git, repoRoot, snapshot, base.baseSha, options);
+    assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, upload.snapshotSha, base.baseSha),
         options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES);
-    await gitOk(git, repoRoot, ['update-ref', outRef, snapshot.snapshotSha]);
+    await gitOk(git, repoRoot, ['update-ref', outRef, upload.snapshotSha]);
     const bundle = await writeQaapHandoffBundle(git, repoRoot, outRef, base.baseSha, options.maxBundleBytes);
     return {
         bundle,
         manifest: {
             repoIdentity: base.repoIdentity,
             ...(snapshot.branch ? { branch: snapshot.branch } : {}),
-            headSha: snapshot.headSha,
+            headSha: upload.headSha,
             baseSha: base.baseSha,
             baseRef: base.baseRef,
-            snapshotSha: snapshot.snapshotSha,
+            snapshotSha: upload.snapshotSha,
             excluded: snapshot.excluded,
-            skipped: snapshot.skipped,
-            changedFiles: snapshot.changedFiles,
+            skipped: upload.skipped,
+            changedFiles: upload.omitted.length > 0
+                ? await countChangedPaths(git, repoRoot, base.baseSha, upload.snapshotSha)
+                : snapshot.changedFiles,
             bytes: bundle.length,
         },
     };
@@ -576,6 +687,10 @@ export interface QaapHandoffSnapshotPreview {
     readonly bytes: number;
     readonly excluded: readonly string[];
     readonly skipped: readonly string[];
+    /** Paths left out at the user's request ("Move without these files"). */
+    readonly omitted?: readonly string[];
+    /** With omitted paths: the unpushed commits arrive as uncommitted changes (their history stays here). */
+    readonly commitsAsChanges?: boolean;
 }
 
 /**
@@ -594,18 +709,26 @@ export async function previewQaapHandoffSnapshot(git: QaapHandoffGit, repoRoot: 
             'Commits that are not pushed yet contain secret files ({0}). Remove them from those commits before moving to the cloud.',
             secrets.slice(0, 10).join(', ')), { paths: secrets.slice(0, 50) });
     }
-    const introduced = await listQaapHandoffIntroducedBlobs(git, repoRoot, snapshot.snapshotSha, base.baseSha);
+    const upload = await planQaapHandoffUpload(git, repoRoot, snapshot, base.baseSha, options);
+    const introduced = await listQaapHandoffIntroducedBlobs(git, repoRoot, upload.snapshotSha, base.baseSha);
     assertQaapHandoffBlobSizes(introduced, options.maxFileBytes ?? QAAP_HANDOFF_MAX_FILE_BYTES);
     const count = await gitTry(git, repoRoot, ['rev-list', '--count', snapshot.headSha, `^${base.baseSha}`]);
+    const commitsAsChanges = upload.omitted.length > 0;
     return {
         repoIdentity: base.repoIdentity,
         ...(snapshot.branch ? { branch: snapshot.branch } : {}),
-        changedFiles: snapshot.changedFiles,
+        changedFiles: commitsAsChanges ? await countChangedPaths(git, repoRoot, base.baseSha, upload.snapshotSha) : snapshot.changedFiles,
         unpushedCommits: count && /^\d+$/.test(count) ? Number(count) : 0,
         bytes: introduced.reduce((sum, blob) => sum + blob.size, 0),
         excluded: snapshot.excluded,
-        skipped: snapshot.skipped,
+        skipped: upload.skipped.filter(item => !upload.omitted.includes(item)),
+        ...(commitsAsChanges ? { omitted: upload.omitted, commitsAsChanges } : {}),
     };
+}
+
+async function countChangedPaths(git: QaapHandoffGit, cwd: string, from: string, to: string): Promise<number> {
+    const out = await gitTry(git, cwd, ['diff-tree', '-r', '--no-renames', '-z', '--name-only', from, to]);
+    return out ? out.split('\0').filter(Boolean).length : 0;
 }
 
 /** Validates a manifest received over the wire (shape and commit ids). */

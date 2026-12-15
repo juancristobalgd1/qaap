@@ -29,6 +29,7 @@ import {
     resolveQaapCloudWebHandoffUiState,
     resolveQaapCloudHandoffFailureAction,
     describeQaapCloudHandoffPushFailure,
+    buildQaapCloudHandoffRemoveLargeFilesPrompt,
     resolveQaapMoveToCloudChip,
 } from '../common/qaap-cloud-handoff-ui-model';
 
@@ -66,6 +67,9 @@ class TestHandoffService extends QaapCloudHandoffService {
     pushFailures: Array<{ message: string; retry: (() => void) | undefined }> = [];
     pushes: string[] = [];
     pushReply: (cwd: string) => Promise<string | undefined> = async () => 'feature/login';
+    largeFilesChoice: 'move-without' | 'ask-agent' | undefined = undefined;
+    largeFilesAsked: Array<{ files: ReadonlyArray<{ path: string; bytes: number }>; limitBytes: number; canAskAgent: boolean }> = [];
+    prefilled: Array<{ conversationId: string; text: string }> = [];
     notices: string[] = [];
     preparingAtConfirm: boolean[] = [];
     progress: string[] = [];
@@ -142,6 +146,12 @@ class TestHandoffService extends QaapCloudHandoffService {
         const offered = resolveQaapCloudHandoffFailureAction(code);
         this.retries.push(offered === 'retry' ? actions.retry : undefined);
         this.pushActions.push(offered === 'push-branch' ? actions.pushBranch : undefined);
+    }
+
+    protected override async chooseLargeFilesAction(files: ReadonlyArray<{ path: string; bytes: number }>, limitBytes: number,
+        canAskAgent: boolean): Promise<'move-without' | 'ask-agent' | undefined> {
+        this.largeFilesAsked.push({ files, limitBytes, canAskAgent });
+        return this.largeFilesChoice;
     }
 
     protected override notifyPushFailure(message: string, retry: (() => void) | undefined): void {
@@ -590,6 +600,110 @@ describe('QaapCloudHandoffService', () => {
             expect(describeQaapCloudHandoffPushFailure('detached', undefined)).to.contain('detached HEAD');
             expect(describeQaapCloudHandoffPushFailure('no-remote', 'Add an "origin" remote before pushing.')).to.contain('origin');
             expect(describeQaapCloudHandoffPushFailure('failed', undefined)).to.contain('Try again');
+        });
+    });
+
+    describe('Move to cloud: files too large to move', () => {
+        const LINKED = { linked: { login: 'octo', deviceName: 'Mac' } };
+        const MB = 1024 * 1024;
+        const FILES = [{ path: 'Downloads/Superconductor-nightly-arm64.dmg', bytes: 180 * MB }, { path: 'ascii-magic-2.gif', bytes: 7.5 * MB }];
+        const tooLarge = (): never => {
+            throw new QaapCloudHandoffRequestError('bundle_too_large', 'too large', 413, FILES.map(file => file.path), FILES, 5 * MB);
+        };
+        const settle = async (): Promise<void> => {
+            for (let i = 0; i < 6; i++) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+        };
+
+        it('names each file with its size and the per-file limit, and never offers Try again', () => {
+            const text = describeQaapCloudHandoffFailure({ code: 'bundle_too_large', files: FILES, limitBytes: 5 * MB });
+            expect(text).to.contain('Downloads/Superconductor-nightly-arm64.dmg (180 MB)')
+                .and.to.contain('ascii-magic-2.gif (7.5 MB)').and.to.contain('5 MB per-file limit');
+            expect(describeQaapCloudHandoffFailure({ code: 'bundle_too_large', files: [FILES[0]], limitBytes: 5 * MB }))
+                .to.equal('Downloads/Superconductor-nightly-arm64.dmg (180 MB) exceeds the 5 MB per-file limit for moving to Qaaq cloud.');
+            expect(resolveQaapCloudHandoffFailureAction('bundle_too_large')).to.equal('none');
+        });
+
+        it('offers "Move without these files" / "Ask the agent" instead of a toast', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.setComposerPrefiller(() => true);
+            service.replies.push(tooLarge);
+            expect(await service.moveToCloud(MOVE)).to.equal('failed');
+            await settle();
+            expect(service.largeFilesAsked).to.deep.equal([{ files: FILES, limitBytes: 5 * MB, canAskAgent: true }]);
+            expect(service.failures, 'no toast for this failure').to.deep.equal([]);
+        });
+
+        it('"Move without these files" resumes the move leaving exactly those paths out, confirmed even for a remembered project', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            await service['rememberProject'](MOVE.projectKey);
+            service.largeFilesChoice = 'move-without';
+            // Remembered project: the failure comes from the move itself.
+            service.replies.push(tooLarge, () => ({ ...PREVIEW, omitted: FILES.map(file => file.path), commitsAsChanges: true }),
+                () => ({ ok: true, state: 'cloud', epoch: 1 }));
+            expect(await service.moveToCloud(MOVE)).to.equal('failed');
+            await settle();
+            const paths = service.posts.map(call => call.path.split('/').pop());
+            expect(paths).to.deep.equal(['move-to-cloud', 'preview', 'move-to-cloud']);
+            expect(service.posts[1].body).to.deep.equal({ omitPaths: FILES.map(file => file.path) });
+            expect(service.posts[2].body).to.deep.equal({ omitPaths: FILES.map(file => file.path) });
+            expect(service.confirms[0].omitted).to.deep.equal(FILES.map(file => file.path));
+            expect(service.successes).to.deep.equal(['Moved to Qaaq cloud']);
+        });
+
+        it('"Ask the agent to remove them" prefills the composer with the prompt (not sent); without a composer it says so', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.setComposerPrefiller((conversationId, text) => {
+                service.prefilled.push({ conversationId, text });
+                return true;
+            });
+            service.largeFilesChoice = 'ask-agent';
+            service.replies.push(tooLarge);
+            await service.moveToCloud(MOVE);
+            await settle();
+            expect(service.prefilled).to.deep.equal([{ conversationId: 'conv-1', text: buildQaapCloudHandoffRemoveLargeFilesPrompt(FILES, 5 * MB) }]);
+            expect(service.posts).to.have.length(1);
+
+            service.setComposerPrefiller(() => false);
+            service.replies.push(tooLarge);
+            await service.moveToCloud(MOVE);
+            await settle();
+            expect(service.notices[service.notices.length - 1]).to.contain('Open the conversation');
+        });
+
+        it('the agent prompt asks to clean only the unpushed commits, without force-pushing or deleting the user\'s copies', () => {
+            const prompt = buildQaapCloudHandoffRemoveLargeFilesPrompt(FILES, 5 * MB);
+            expect(prompt).to.contain('Downloads/Superconductor-nightly-arm64.dmg, ascii-magic-2.gif');
+            expect(prompt).to.contain('limit 5 MB per file');
+            expect(prompt).to.contain('not pushed to the remote yet');
+            expect(prompt).to.contain('never force-push history that is already pushed');
+            expect(prompt).to.contain('do not delete my copies');
+        });
+
+        it('a new task created for the cloud only gets the message (its conversation is removed again)', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.setComposerPrefiller(() => true);
+            service.replies.push(() => PREVIEW, tooLarge);
+            expect(await service.moveToCloud({ ...MOVE, start: 'build it' })).to.equal('failed');
+            await settle();
+            expect(service.largeFilesAsked).to.deep.equal([]);
+            expect((service.failures[0] as QaapCloudHandoffRequestError).files).to.deep.equal(FILES);
+        });
+
+        it('reads the file sizes and the limit from the desktop backend\'s refusal', async () => {
+            const service = new RealPostHandoffService(LINKED);
+            const originalFetch = globalThis.fetch;
+            try {
+                globalThis.fetch = (async () => new Response(JSON.stringify({
+                    ok: false, error: 'bundle_too_large', message: 'm', paths: ['a.dmg'], files: [{ path: 'a.dmg', bytes: 9 }, { path: 3 }], limitBytes: 5,
+                }), { status: 413, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+                const refusal = await service.callPost('/x').catch((error: unknown) => error) as QaapCloudHandoffRequestError;
+                expect(refusal.files).to.deep.equal([{ path: 'a.dmg', bytes: 9 }]);
+                expect(refusal.limitBytes).to.equal(5);
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
         });
     });
 });
