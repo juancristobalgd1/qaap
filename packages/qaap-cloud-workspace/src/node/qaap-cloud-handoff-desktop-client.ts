@@ -86,7 +86,8 @@ export class QaapCloudHandoffDesktopClient {
         return Date.now();
     }
 
-    async moveToCloud(conversationId: string, options: { readonly start?: { readonly message: string } } = {}): Promise<QaapLocalHandoffResult> {
+    async moveToCloud(conversationId: string,
+        options: { readonly start?: { readonly message: string }; readonly omitPaths?: readonly string[] } = {}): Promise<QaapLocalHandoffResult> {
         return this.exclusive(conversationId, async () => {
             const conv = this.requireConversation(conversationId);
             // A `moving` lease seen here is an attempt whose outcome is unknown (answer lost, crash, quit): no move of this
@@ -120,7 +121,8 @@ export class QaapCloudHandoffDesktopClient {
             };
             let snapshot: Awaited<ReturnType<typeof createQaapHandoffSnapshot>>;
             try {
-                snapshot = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId);
+                snapshot = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId,
+                    options.omitPaths?.length ? { omitPaths: options.omitPaths } : {});
             } catch (error) {
                 giveUp();
                 throw error;
@@ -362,9 +364,9 @@ export class QaapCloudHandoffDesktopClient {
      * Dry run of {@link moveToCloud} for the confirmation dialog: the same snapshot and checks, nothing uploaded, no lease
      * or ref changed.
      */
-    async preview(conversationId: string): Promise<QaapLocalHandoffPreview> {
+    async preview(conversationId: string, options: { readonly omitPaths?: readonly string[] } = {}): Promise<QaapLocalHandoffPreview> {
         const conv = this.requireConversation(conversationId);
-        const preview = await previewQaapHandoffSnapshot(this.git(), conv.cwd);
+        const preview = await previewQaapHandoffSnapshot(this.git(), conv.cwd, options.omitPaths?.length ? { omitPaths: options.omitPaths } : {});
         return { ok: true, ...preview };
     }
 

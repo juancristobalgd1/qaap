@@ -6,7 +6,7 @@
 import { AbstractDialog, DialogProps } from '@theia/core/lib/browser/dialogs';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapLocalHandoffPreview } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
-import { formatQaapCloudHandoffBytes } from '../common/qaap-cloud-handoff-ui-model';
+import { formatQaapCloudHandoffBytes, formatQaapCloudHandoffLargeFile } from '../common/qaap-cloud-handoff-ui-model';
 import { renderQaapQrSvgElement } from '../common/qaap-qr-svg';
 
 /**
@@ -74,11 +74,14 @@ export function createQaapCloudHandoffPreviewContent(preview: QaapLocalHandoffPr
         preview.changedFiles === 1
             ? nls.localize('qaap/handoff/dialog/oneFile', '1 changed file (uncommitted changes travel as they are)')
             : nls.localize('qaap/handoff/dialog/files', '{0} changed files (uncommitted changes travel as they are)', String(preview.changedFiles)),
-        ...(preview.unpushedCommits === 1
-            ? [nls.localize('qaap/handoff/dialog/oneCommit', '1 commit not pushed to GitHub yet')]
-            : preview.unpushedCommits > 1
-                ? [nls.localize('qaap/handoff/dialog/commits', '{0} commits not pushed to GitHub yet', String(preview.unpushedCommits))]
-                : []),
+        ...(preview.commitsAsChanges && preview.unpushedCommits > 0
+            ? [nls.localize('qaap/handoff/dialog/commitsAsChanges',
+                'Your unpushed commits arrive as uncommitted changes (their history stays on this computer)')]
+            : preview.unpushedCommits === 1
+                ? [nls.localize('qaap/handoff/dialog/oneCommit', '1 commit not pushed to GitHub yet')]
+                : preview.unpushedCommits > 1
+                    ? [nls.localize('qaap/handoff/dialog/commits', '{0} commits not pushed to GitHub yet', String(preview.unpushedCommits))]
+                    : []),
         nls.localize('qaap/handoff/dialog/size', 'About {0} to upload', formatQaapCloudHandoffBytes(preview.bytes)),
     ];
     for (const text of rows) {
@@ -88,6 +91,8 @@ export function createQaapCloudHandoffPreviewContent(preview: QaapLocalHandoffPr
     }
     root.append(summary);
 
+    appendPathList(root, doc, nls.localize('qaap/handoff/dialog/omitted', 'Won\'t be in the cloud copy (you left them out; they stay on this computer):'),
+        preview.omitted ?? [], 'qaap-mod-omitted');
     appendPathList(root, doc, nls.localize('qaap/handoff/dialog/excluded', 'Not uploaded (secrets):'), preview.excluded, 'qaap-mod-excluded');
     appendPathList(root, doc, nls.localize('qaap/handoff/dialog/skipped', 'Not uploaded (over 5 MB):'), preview.skipped, 'qaap-mod-skipped');
 
@@ -167,6 +172,72 @@ export class QaapCloudHandoffChoiceDialog extends AbstractDialog<boolean> {
 
     get value(): boolean {
         return this.confirmed;
+    }
+}
+
+/** What the user picked in {@link QaapCloudHandoffLargeFilesDialog}. */
+export type QaapCloudHandoffLargeFilesChoice = 'move-without' | 'ask-agent';
+
+/**
+ * "Some files are too large to move": each file with its size and the per-file limit, then "Move without these files"
+ * (primary), "Ask the agent to remove them", or Cancel. A dialog rather than a toast: two actions, and the list.
+ */
+export class QaapCloudHandoffLargeFilesDialog extends AbstractDialog<QaapCloudHandoffLargeFilesChoice | undefined> {
+
+    protected choice: QaapCloudHandoffLargeFilesChoice | undefined;
+    protected readonly askAgentButton: HTMLButtonElement | undefined;
+
+    constructor(files: ReadonlyArray<{ readonly path: string; readonly bytes: number }>, limitBytes: number, canAskAgent: boolean) {
+        super({ title: nls.localize('qaap/handoff/largeFiles/title', 'Some files are too large to move') } as DialogProps);
+        this.node.classList.add(QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS);
+        const doc = this.node.ownerDocument;
+        const root = doc.createElement('div');
+        root.className = 'qaap-cloud-handoff-dialog qaap-cloud-handoff-large-files-dialog';
+        const intro = doc.createElement('p');
+        intro.className = 'qaap-cloud-handoff-dialog-intro';
+        intro.textContent = nls.localize('qaap/handoff/largeFiles/intro',
+            'Commits on this branch that are not pushed yet contain files over the {0} per-file limit:', formatQaapCloudHandoffBytes(limitBytes));
+        const list = doc.createElement('ul');
+        list.className = 'qaap-cloud-handoff-dialog-paths qaap-mod-too-large';
+        for (const file of files.slice(0, 20)) {
+            const item = doc.createElement('li');
+            item.textContent = formatQaapCloudHandoffLargeFile(file);
+            list.append(item);
+        }
+        if (files.length > 20) {
+            const more = doc.createElement('li');
+            more.className = 'qaap-cloud-handoff-dialog-more';
+            more.textContent = nls.localize('qaap/handoff/dialog/morePaths', '…and {0} more', String(files.length - 20));
+            list.append(more);
+        }
+        const note = doc.createElement('p');
+        note.className = 'qaap-cloud-handoff-dialog-note';
+        note.textContent = nls.localize('qaap/handoff/largeFiles/note',
+            'Move without them: they stay on this computer and are not in the cloud copy; your branch and its commits are not changed.');
+        root.append(intro, list, note);
+        this.contentNode.append(root);
+        this.appendCloseButton(nls.localizeByDefault('Cancel'));
+        if (canAskAgent) {
+            this.askAgentButton = this.appendButton(nls.localize('qaap/handoff/largeFiles/askAgent', 'Ask the agent to remove them'), false);
+            this.askAgentButton.classList.add('qaap-cloud-handoff-ask-agent');
+            this.askAgentButton.addEventListener('click', () => this.pick('ask-agent'));
+        }
+        this.appendAcceptButton(nls.localize('qaap/handoff/largeFiles/moveWithout', 'Move without these files'));
+    }
+
+    /** Picks `choice` and closes (exposed to the specs through the buttons). */
+    pick(choice: QaapCloudHandoffLargeFilesChoice): void {
+        this.choice = choice;
+        void super.accept();
+    }
+
+    protected override accept(): Promise<void> {
+        this.choice = this.choice ?? 'move-without';
+        return super.accept();
+    }
+
+    get value(): QaapCloudHandoffLargeFilesChoice | undefined {
+        return this.choice;
     }
 }
 

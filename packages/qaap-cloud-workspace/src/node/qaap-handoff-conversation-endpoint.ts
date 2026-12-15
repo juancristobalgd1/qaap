@@ -56,6 +56,7 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
     return_too_large: 413,
     bundle_invalid: 422,
     no_remote_base: 422,
+    no_remote: 422,
     secrets_in_unpushed_commits: 422,
     not_github_remote: 422,
     repository_unavailable: 422,

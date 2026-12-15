@@ -28,7 +28,7 @@ export function buildCloudHandoffMenuItem(service: QaapCloudHandoffService | und
     const state = service.stateOf(summary);
     const move = (): void => {
         onSelected();
-        void service.moveToCloud({ conversationId: summary.id, projectKey: resolveCloudHandoffProjectKey(summary) });
+        void service.moveToCloud({ conversationId: summary.id, projectKey: resolveCloudHandoffProjectKey(summary), ...(summary.cwd ? { cwd: summary.cwd } : {}) });
     };
     if (state.inFlight) {
         return {

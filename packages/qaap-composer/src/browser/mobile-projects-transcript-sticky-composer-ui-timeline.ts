@@ -292,7 +292,7 @@ export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsT
                 ? nls.localize('qaap/handoff/menu/moveWaitTitle', 'Wait for the current turn to finish, then move the conversation.')
                 : nls.localize('qaap/handoff/header/moveToCloudTitle', 'Move this conversation to Qaaq cloud to continue on your phone.'),
         onMove: () => {
-            service.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd })
+            service.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd, cwd: mounted.cwd })
                 .catch(error => console.error('[qaap-cloud-handoff] Move to cloud failed unexpectedly', error));
         },
     };
@@ -321,7 +321,7 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
             state,
             onBringBack: () => { void service?.bringBack(mounted.id); },
             onRetryMove: () => {
-                void service?.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd });
+                void service?.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd, cwd: mounted.cwd });
             },
             onOpenWeb: () => service?.openOnWeb(mounted.id),
             onContinueOnPhone: service?.isAvailable() ? () => service.showContinueOnPhone(mounted.id) : undefined,

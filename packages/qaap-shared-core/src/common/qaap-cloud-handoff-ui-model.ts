@@ -98,6 +98,37 @@ export interface QaapCloudHandoffFailure {
     readonly message?: string;
     readonly paths?: readonly string[];
     readonly status?: number;
+    /** `bundle_too_large` for single files: each oversized path with its size. */
+    readonly files?: ReadonlyArray<{ readonly path: string; readonly bytes: number }>;
+    /** The per-file cap those files exceed. */
+    readonly limitBytes?: number;
+}
+
+/** "big/app.dmg (180 MB)" for the large-file messages. */
+export function formatQaapCloudHandoffLargeFile(file: { readonly path: string; readonly bytes: number }): string {
+    return nls.localize('qaap/handoff/largeFile', '{0} ({1})', file.path, formatQaapCloudHandoffBytes(file.bytes));
+}
+
+/**
+ * True when a move was refused for single oversized files it can leave out ("Move without these files" / "Ask the
+ * agent to remove them"). A move refused for its total size has no files to leave out.
+ */
+export function isQaapCloudHandoffLargeFilesFailure(failure: QaapCloudHandoffFailure): boolean {
+    return failure.code === 'bundle_too_large' && !!failure.files?.length;
+}
+
+/**
+ * The prompt "Ask the agent to remove them" puts in the composer (not sent): remove the files from this branch's
+ * unpushed commits only, never force-push pushed history, keep the user's copies on disk.
+ */
+export function buildQaapCloudHandoffRemoveLargeFilesPrompt(files: ReadonlyArray<{ readonly path: string; readonly bytes: number }>, limitBytes: number): string {
+    return nls.localize('qaap/handoff/largeFiles/agentPrompt',
+        'These files are too large to move this conversation to Qaaq cloud (limit {0} per file): {1}. '
+        + 'Remove them from the commits on this branch that are not pushed to the remote yet, so the unpushed history no longer contains them. '
+        + 'Only rewrite commits that are not on the remote, and never force-push history that is already pushed. '
+        + 'Keep the files on disk (for example add them to .gitignore or move them out of the repository); do not delete my copies. '
+        + 'Tell me when it is done so I can move the conversation again.',
+        formatQaapCloudHandoffBytes(limitBytes), files.map(file => file.path).join(', '));
 }
 
 function listPaths(paths: readonly string[] | undefined, fallback: string | undefined): string {
@@ -108,6 +139,50 @@ function listPaths(paths: readonly string[] | undefined, fallback: string | unde
     return fallback ?? '';
 }
 
+/**
+ * The action a failure toast offers. `push-branch`: the branch is not on its GitHub remote yet, and pushing it is the
+ * fix ("Try again" alone could never succeed). `retry`: a transient failure. `none`: the user must change something
+ * first (connect a GitHub remote, remove secrets or large files).
+ */
+export type QaapCloudHandoffFailureAction = 'push-branch' | 'retry' | 'none';
+
+const NO_RETRY_HANDOFF_FAILURES = new Set(['not_github_remote', 'no_remote', 'secrets_in_unpushed_commits', 'bundle_too_large', 'not_found', 'already_in_cloud']);
+
+/** What a failure toast offers for `code` (see {@link QaapCloudHandoffFailureAction}). */
+export function resolveQaapCloudHandoffFailureAction(code: string): QaapCloudHandoffFailureAction {
+    if (code === 'no_remote_base') {
+        return 'push-branch';
+    }
+    return NO_RETRY_HANDOFF_FAILURES.has(code) ? 'none' : 'retry';
+}
+
+/** Why pushing the branch for a move failed (`QaapGitPushBranchErrorCode`), as a sentence with the next step. */
+export function describeQaapCloudHandoffPushFailure(code: string, message: string | undefined): string {
+    switch (code) {
+        case 'auth':
+            return nls.localize('qaap/handoff/push/auth',
+                'GitHub refused the push: this computer\'s git credentials for the remote are missing or expired. Sign in again (for example with "gh auth login"), then push the branch.');
+        case 'non-fast-forward':
+            return nls.localize('qaap/handoff/push/nonFastForward',
+                'GitHub already has newer commits on this branch. Pull (or rebase onto) the remote branch first, then move the conversation.');
+        case 'rejected':
+            return nls.localize('qaap/handoff/push/rejected',
+                'GitHub rejected the push (for example a protected branch or a server hook): {0}', message || nls.localize('qaap/handoff/push/noDetail', 'no details'));
+        case 'detached':
+            return nls.localize('qaap/handoff/push/detached', 'This conversation is not on a branch (detached HEAD), so there is nothing to push. Check out a branch first.');
+        case 'no-remote':
+            return message || nls.localize('qaap/handoff/error/noRemote',
+                'This project is not connected to GitHub yet. Add a GitHub repository as its "origin" remote, then move the conversation.');
+        default:
+            return message
+                ? nls.localize('qaap/handoff/push/failed', 'Could not push the branch: {0}', message)
+                : nls.localize('qaap/handoff/push/failedRetry', 'Could not push the branch. Try again.');
+    }
+}
+
+/** The per-file cap when the server did not say (QAAP_HANDOFF_MAX_FILE_BYTES). */
+const QAAP_CLOUD_HANDOFF_DEFAULT_FILE_LIMIT_BYTES = 5 * 1024 * 1024;
+
 /** A friendly, localized sentence for a handoff failure (per error code). */
 export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure): string {
     switch (failure.code) {
@@ -115,12 +190,26 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
             return nls.localize('qaap/handoff/error/noRemoteBase',
                 'This branch has nothing on GitHub yet. Push it to its GitHub remote first, then move the conversation.');
         case 'not_github_remote':
-            return nls.localize('qaap/handoff/error/notGithubRemote', 'Only repositories with a GitHub remote can move to Qaaq cloud.');
+            return nls.localize('qaap/handoff/error/notGithubRemoteNextStep',
+                'Only repositories with a GitHub remote can move to Qaaq cloud. Connect this project to a GitHub repository ("origin" remote), then try again.');
+        case 'no_remote':
+            return nls.localize('qaap/handoff/error/noRemote',
+                'This project is not connected to GitHub yet. Add a GitHub repository as its "origin" remote, then move the conversation.');
         case 'secrets_in_unpushed_commits':
             return nls.localize('qaap/handoff/error/secretsInUnpushedCommits',
                 'Commits that are not pushed yet contain secret files: {0}. Remove them from those commits (or push the branch first if they belong in the repository), then try again.',
                 listPaths(failure.paths, failure.message));
         case 'bundle_too_large':
+            if (failure.files?.length) {
+                const limit = formatQaapCloudHandoffBytes(failure.limitBytes ?? QAAP_CLOUD_HANDOFF_DEFAULT_FILE_LIMIT_BYTES);
+                const shown = failure.files.slice(0, 5).map(formatQaapCloudHandoffLargeFile).join(', ');
+                const more = failure.files.length > 5
+                    ? nls.localize('qaap/handoff/pathsAndMore', '{0} and {1} more', shown, String(failure.files.length - 5))
+                    : shown;
+                return failure.files.length === 1
+                    ? nls.localize('qaap/handoff/error/fileOverLimit', '{0} exceeds the {1} per-file limit for moving to Qaaq cloud.', more, limit)
+                    : nls.localize('qaap/handoff/error/filesOverLimit', 'These files exceed the {1} per-file limit for moving to Qaaq cloud: {0}.', more, limit);
+            }
             return failure.paths?.length
                 ? nls.localize('qaap/handoff/error/filesTooLarge', 'These files are too large to move: {0}. Remove them from the unpushed commits, then try again.',
                     listPaths(failure.paths, undefined))
@@ -175,7 +264,9 @@ export function formatQaapCloudHandoffBytes(bytes: number): string {
     if (bytes < 1024 * 1024) {
         return nls.localize('qaap/handoff/kilobytes', '{0} KB', String(Math.round(bytes / 1024)));
     }
-    return nls.localize('qaap/handoff/megabytes', '{0} MB', (bytes / 1024 / 1024).toFixed(1));
+    const megabytes = bytes / 1024 / 1024;
+    // "5 MB" for the cap and "180 MB" for a large file; one decimal only where it says something ("1.2 MB").
+    return nls.localize('qaap/handoff/megabytes', '{0} MB', megabytes >= 10 || Number.isInteger(megabytes) ? String(Math.round(megabytes)) : megabytes.toFixed(1));
 }
 
 /**

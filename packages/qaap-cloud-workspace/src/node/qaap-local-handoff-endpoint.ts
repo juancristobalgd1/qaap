@@ -13,7 +13,7 @@ import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-te
 import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QAAP_LOCAL_HANDOFF_API_PATH, type QaapHandoffErrorCode } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
-import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
+import { QaapHandoffError, normalizeQaapHandoffOmitPaths } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 
@@ -42,6 +42,7 @@ const STATUS_BY_CODE: Partial<Record<QaapHandoffErrorCode, number>> = {
     bundle_too_large: 413,
     return_too_large: 413,
     no_remote_base: 422,
+    no_remote: 422,
     secrets_in_unpushed_commits: 422,
     not_github_remote: 422,
     bundle_invalid: 422,
@@ -130,14 +131,16 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
             return;
         }
         try {
-            const body = (req.body ?? {}) as { start?: { message?: unknown }; force?: unknown };
+            const body = (req.body ?? {}) as { start?: { message?: unknown }; force?: unknown; omitPaths?: unknown };
+            // "Move without these files": validated repository-relative paths (anything else is dropped).
+            const omitPaths = normalizeQaapHandoffOmitPaths(Array.isArray(body.omitPaths) ? body.omitPaths : undefined);
             if (route === 'move') {
                 const message = typeof body.start?.message === 'string' ? body.start.message : undefined;
-                res.json(await this.client.moveToCloud(id, message ? { start: { message } } : {}));
+                res.json(await this.client.moveToCloud(id, { ...(message ? { start: { message } } : {}), ...(omitPaths.length ? { omitPaths } : {}) }));
             } else if (route === 'bring-back') {
                 res.json(await this.client.bringBack(id, { force: body.force === true }));
             } else if (route === 'preview') {
-                res.json(await this.client.preview(id));
+                res.json(await this.client.preview(id, omitPaths.length ? { omitPaths } : {}));
             } else {
                 res.json(await this.client.lease(id));
             }
@@ -145,6 +148,8 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
             if (error instanceof QaapHandoffError) {
                 res.status(STATUS_BY_CODE[error.code] ?? 500).json({
                     ok: false, error: error.code, message: error.message, ...(error.details.paths?.length ? { paths: error.details.paths } : {}),
+                    ...(error.details.files?.length ? { files: error.details.files } : {}),
+                    ...(error.details.limitBytes ? { limitBytes: error.details.limitBytes } : {}),
                 });
                 return;
             }
