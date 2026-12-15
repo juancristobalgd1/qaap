@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as fs from 'fs';
 import * as path from 'path';
-import { QaapFrontendStaticServer, qaapIsImmutableHashedChunkPath, resolveQaapLegalPagesDir } from './qaap-immutable-chunk-cache-contribution';
+import { QaapFrontendStaticServer, qaapIsImmutableHashedChunkPath, qaapIsMissingFrontendChunkRequest, resolveQaapLegalPagesDir } from './qaap-immutable-chunk-cache-contribution';
 
 describe('qaap-immutable-chunk-cache-contribution patterns', () => {
 
@@ -153,4 +153,48 @@ describe('qaap-immutable-chunk-cache-contribution patterns', () => {
         });
     });
 
+    describe('missing hashed chunks after a deploy', () => {
+
+        it('claims only top-level hashed chunks on the Qaap host', () => {
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/chunk-ABC123.js', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(true);
+            expect(qaapIsMissingFrontendChunkRequest('HEAD', '/chunk-ABC123.css?v=1', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(true);
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/chunk-ABC123.js.map', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(true);
+            expect(qaapIsMissingFrontendChunkRequest('POST', '/chunk-ABC123.js', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(false);
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/bundle.js', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(false);
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(false);
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/workspace', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(false, 'app routes keep their handlers');
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/plugin/x/chunk-ABC123.js', 'qaaq.dev', 'preview.qaaq.dev')).to.equal(false, 'nested paths belong to other routes');
+        });
+
+        it('leaves isolated preview hosts to the previewed app', () => {
+            expect(qaapIsMissingFrontendChunkRequest('GET', '/chunk-ABC123.js', `${'a'.repeat(32)}.preview.qaaq.dev`, 'preview.qaaq.dev')).to.equal(false);
+        });
+
+        const run = (url: string, host = 'qaaq.dev'): { status?: number; headers: Record<string, string>; body?: string; nexted: boolean } => {
+            const result: { status?: number; headers: Record<string, string>; body?: string; nexted: boolean } = { headers: {}, nexted: false };
+            const req = { method: 'GET', url, originalUrl: url, headers: { host } };
+            const res = {
+                status: (code: number) => { result.status = code; },
+                setHeader: (name: string, value: string) => { result.headers[name] = value; },
+                end: (body: string) => { result.body = body; },
+            };
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (new QaapFrontendStaticServer() as any).rejectMissingFrontendChunk(req, res, () => { result.nexted = true; });
+            return result;
+        };
+
+        it('answers an unknown chunk with an explicit, uncached 404 instead of falling through to HTML', () => {
+            const result = run('/chunk-DEADBEEF.js');
+            expect(result.nexted).to.equal(false);
+            expect(result.status).to.equal(404);
+            expect(result.headers['Content-Type']).to.equal('text/plain; charset=utf-8');
+            expect(result.headers['Cache-Control']).to.equal('no-store');
+            expect(result.headers['X-Content-Type-Options']).to.equal('nosniff');
+        });
+
+        it('passes every other request on', () => {
+            expect(run('/workspace/repos').nexted).to.equal(true);
+            expect(run('/qaap/api/auth/config').nexted).to.equal(true);
+        });
+    });
 });

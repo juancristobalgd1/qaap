@@ -31,6 +31,7 @@ import {
     resolvePullRequestWatchIntervalMs,
     QAAP_PR_WATCH_DEFAULT_INTERVAL_MS,
     QAAP_PR_WATCH_MIN_INTERVAL_MS,
+    QAAP_PR_WATCH_MISSING_TOKEN_GRACE_MS,
     type QaapPullRequestWatchGithub,
 } from './qaap-pull-request-watch-service';
 
@@ -459,28 +460,61 @@ describe('QaapPullRequestWatchService', () => {
         expect(h.posted[0].content).to.not.include('do evil');
     });
 
-    it('pauses without counting failures when the token is missing or rejected, and resumes on the next sign-in', async () => {
+    const traceNotes = (h: TestHarness): string[] => (h.conversations.get('conv-1')?.messages ?? [])
+        .flatMap(message => message.traceEvents ?? [])
+        .map(event => (event as { message?: string }).message ?? '');
+
+    it('waits silently while the owner token is not known yet (backend just restarted), then resumes', async () => {
         const h = createHarness();
         await h.service.startWatch('conv-1');
         h.token = undefined;
         for (let i = 0; i < 4; i++) {
             await h.service.sweep(h.clock + i * 60_000);
         }
-        let watch = h.conversations.get('conv-1')?.pullRequestWatch;
+        const watch = h.conversations.get('conv-1')?.pullRequestWatch;
         expect(watch?.state).to.equal('watching');
-        expect(watch?.pausedForToken).to.equal(true);
+        expect(watch?.pausedForToken).to.equal(undefined, 'no sign-in pause for a token that is only not loaded yet');
         expect(watch?.consecutiveFailures ?? 0).to.equal(0);
+        expect(traceNotes(h).some(note => note.includes('sign in'))).to.equal(false);
 
         h.token = 'gho_back';
+        await h.service.sweep(h.clock + 5 * 60_000);
+        expect(h.conversations.get('conv-1')?.pullRequestWatch?.lastPolledAt).to.not.equal(undefined);
+        expect(traceNotes(h).some(note => note.includes('sign in'))).to.equal(false);
+    });
+
+    it('pauses with the sign-in note once the token stays missing past the grace period', async () => {
+        const h = createHarness();
+        await h.service.startWatch('conv-1');
+        h.token = undefined;
+        await h.service.sweep(h.clock);
+        await h.service.sweep(h.clock + QAAP_PR_WATCH_MISSING_TOKEN_GRACE_MS + 60_000);
+        const watch = h.conversations.get('conv-1')?.pullRequestWatch;
+        expect(watch?.pausedForToken).to.equal(true);
+        expect(watch?.consecutiveFailures ?? 0).to.equal(0);
+        expect(traceNotes(h).filter(note => note.includes('paused until you sign in'))).to.have.length(1);
+    });
+
+    it('pauses at once on a token GitHub rejects (401), and notes the resume after a valid session', async () => {
+        const h = createHarness();
+        await h.service.startWatch('conv-1');
         h.getPullError = new GithubApiError('Bad credentials', 401, false);
-        await h.service.sweep(h.clock + 300_000);
-        expect(h.conversations.get('conv-1')?.pullRequestWatch?.consecutiveFailures ?? 0).to.equal(0);
+        await h.service.sweep(h.clock + 60_000);
+        let watch = h.conversations.get('conv-1')?.pullRequestWatch;
+        expect(watch?.pausedForToken).to.equal(true);
+        expect(watch?.consecutiveFailures ?? 0).to.equal(0);
+        expect(traceNotes(h).filter(note => note.includes('paused until you sign in'))).to.have.length(1);
 
         h.getPullError = undefined;
-        await h.service.sweep(h.clock + 360_000);
+        await h.service.sweep(h.clock + 120_000);
         watch = h.conversations.get('conv-1')?.pullRequestWatch;
         expect(watch?.pausedForToken).to.equal(undefined);
         expect(watch?.lastPolledAt).to.not.equal(undefined);
+        const notes = traceNotes(h);
+        expect(notes[notes.length - 1]).to.equal('Watching pull request #42 again.', 'the resume supersedes the pause note');
+
+        await h.service.sweep(h.clock + 180_000);
+        expect(traceNotes(h).filter(note => note === 'Watching pull request #42 again.')).to.have.length(1, 'noted once, not on every poll');
     });
 
     it('refuses an agent marker that points at another repository', async () => {
