@@ -305,3 +305,11 @@
     animation: none;
   }
 }
+
+/* Cloud-handoff dialogs (QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS) always render above the Work Hub (9550) and the open
+   conversation (2147483002), without depending on the body's sidebar / overlay / Work Hub-visible classes (set in a
+   microtask, and absent on some surfaces); below the Work Hub snackbar (2147483020) so a failure still shows on top.
+   Same layer as the generic Work Hub dialog rule in mobile-workbench-conversation.css. */
+.lm-Widget.dialogOverlay.qaap-cloud-handoff-dialog-overlay {
+  z-index: 2147483015 !important;
+}

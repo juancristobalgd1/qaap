@@ -10,7 +10,14 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { createQaapCloudHandoffPhoneContent, createQaapCloudHandoffPreviewContent, QaapCloudHandoffMoveDialog } from './qaap-cloud-handoff-dialogs';
+import {
+    createQaapCloudHandoffPhoneContent,
+    createQaapCloudHandoffPreviewContent,
+    QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS,
+    QaapCloudHandoffChoiceDialog,
+    QaapCloudHandoffMoveDialog,
+    QaapCloudHandoffPhoneDialog,
+} from './qaap-cloud-handoff-dialogs';
 
 disableImportJSDOM();
 
@@ -56,6 +63,22 @@ describe('Move to cloud confirmation contents', () => {
         });
         const summary = Array.from(content.querySelectorAll('.qaap-cloud-handoff-dialog-summary li')).map(item => item.textContent);
         expect(summary).to.include('1 changed file (uncommitted changes travel as they are)').and.to.include('1 commit not pushed to GitHub yet');
+    });
+
+    it('marks the overlay of every handoff dialog so it renders above the Work Hub and the open conversation', () => {
+        const dialogs = [
+            new QaapCloudHandoffMoveDialog({ ok: true, repoIdentity: 'github:octo/repo', changedFiles: 1, unpushedCommits: 0, bytes: 10, excluded: [], skipped: [] }),
+            new QaapCloudHandoffChoiceDialog({ title: 'Link this computer to qaaq.dev', message: 'Link first', confirmLabel: 'Link to qaaq.dev' }),
+            new QaapCloudHandoffPhoneDialog({ url: 'https://qaaq.dev/', onOpenBrowser: () => undefined, onCopyUrl: async () => undefined }),
+        ];
+        try {
+            for (const dialog of dialogs) {
+                expect(dialog.node.classList.contains('dialogOverlay')).to.equal(true);
+                expect(dialog.node.classList.contains(QAAP_CLOUD_HANDOFF_DIALOG_OVERLAY_CLASS)).to.equal(true);
+            }
+        } finally {
+            dialogs.forEach(dialog => dialog.dispose());
+        }
     });
 
     it('renders "Remember for this project" as a native checkbox with its label next to it (not a stretched theia-input)', () => {
