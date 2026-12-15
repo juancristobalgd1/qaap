@@ -289,3 +289,19 @@
   background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
   border-color: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
 }
+
+/* "Preparing…": the click is being handled (link check + dry run) before the confirmation shows. Busy, not greyed out. */
+.theia-mobile-sticky-composer-next-action.theia-mod-cloud-move.theia-mod-cloud-move-busy:disabled {
+  opacity: 1;
+  cursor: wait;
+}
+
+.theia-mobile-sticky-composer-next-action.theia-mod-cloud-move-busy .codicon-loading {
+  animation: qaap-sticky-composer-preview-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theia-mobile-sticky-composer-next-action.theia-mod-cloud-move-busy .codicon-loading {
+    animation: none;
+  }
+}

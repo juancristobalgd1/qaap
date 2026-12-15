@@ -58,6 +58,35 @@ export function canOfferQaapMoveToCloud(state: QaapCloudHandoffUiState, status: 
     return state.phase === 'local' && !state.inFlight && status !== 'streaming';
 }
 
+/** Why the composer's "Move to cloud" chip renders the way it does. */
+export type QaapMoveToCloudChipReason = 'ready' | 'preparing' | 'turn-running';
+
+/** The composer's "Move to cloud" chip: hidden, busy (the click is being prepared), disabled with a reason, or ready. */
+export interface QaapMoveToCloudChipView {
+    readonly disabled: boolean;
+    readonly busy: boolean;
+    readonly reason: QaapMoveToCloudChipReason;
+}
+
+/**
+ * Decides the chip from the conversation's handoff state. `undefined` hides it (the conversation is not here, or a
+ * transfer owns the banner). A click being prepared (status check + dry run) shows a busy chip, never a silent one, and a
+ * running turn disables it with its reason instead of letting the click fail.
+ */
+export function resolveQaapMoveToCloudChip(state: QaapCloudHandoffUiState | undefined,
+    options: { readonly agentWorking: boolean; readonly preparing: boolean }): QaapMoveToCloudChipView | undefined {
+    if (!state || state.phase !== 'local' || state.inFlight || state.returnedToDesktop) {
+        return undefined;
+    }
+    if (options.preparing) {
+        return { disabled: true, busy: true, reason: 'preparing' };
+    }
+    if (!canOfferQaapMoveToCloud(state, options.agentWorking ? 'streaming' : undefined)) {
+        return { disabled: true, busy: false, reason: 'turn-running' };
+    }
+    return { disabled: false, busy: false, reason: 'ready' };
+}
+
 /** "Bring back": the conversation is in the cloud, or a return was interrupted (retry). */
 export function canOfferQaapBringBack(state: QaapCloudHandoffUiState): boolean {
     return !state.inFlight && (state.phase === 'cloud' || state.phase === 'returning');
@@ -115,6 +144,15 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
         case 'transfer_interrupted':
             return nls.localize('qaap/handoff/error/interrupted',
                 'The connection to Qaaq cloud dropped before it answered. Try again: the transfer picks up where it stopped.');
+        case 'preview_timeout':
+            return nls.localize('qaap/handoff/error/previewTimeout',
+                'Preparing the move took too long. Check that the project folder is reachable, then try again.');
+        case 'status_unavailable':
+            return nls.localize('qaap/handoff/error/statusUnavailable',
+                'Could not check your Qaaq cloud link. Check your connection and try again.');
+        case 'local_backend_unreachable':
+            return nls.localize('qaap/handoff/error/localBackendUnreachable',
+                'The desktop app could not prepare the move. Try again in a moment.');
         case 'cloud_unreachable':
             return nls.localize('qaap/handoff/error/unreachable', 'Could not reach qaaq.dev. Check your connection and try again.');
         case 'repository_unavailable':

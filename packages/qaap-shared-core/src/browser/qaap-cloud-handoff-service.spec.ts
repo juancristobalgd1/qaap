@@ -22,6 +22,7 @@ import {
     resolveQaapCloudHandoffUiState,
     resolveQaapCloudOpenUrl,
     resolveQaapCloudWebHandoffUiState,
+    resolveQaapMoveToCloudChip,
 } from '../common/qaap-cloud-handoff-ui-model';
 
 disableImportJSDOM();
@@ -36,6 +37,9 @@ interface PostCall {
     /** What the views show for conv-1 while the request runs. */
     readonly phaseDuring: string;
     readonly inFlightDuring: boolean;
+    /** The chip showed "Preparing…" for conv-1 while the request ran. */
+    readonly preparingDuring: boolean;
+    readonly timeoutMs?: number;
 }
 
 /** The service with its seams (desktop check, HTTP, dialogs, notifications) replaced. */
@@ -50,14 +54,27 @@ class TestHandoffService extends QaapCloudHandoffService {
     forcePrompts = 0;
     successes: string[] = [];
     failures: unknown[] = [];
+    retries: Array<(() => void) | undefined> = [];
+    notices: string[] = [];
+    preparingAtConfirm: boolean[] = [];
     progress: string[] = [];
     stored = new Map<string, unknown>();
+    statusError: Error | undefined;
+    statusHangs = false;
 
     constructor(status: Partial<QaapCloudLinkStatus> | undefined) {
         super();
         const fields = this as unknown as Record<string, unknown>;
         fields.linkService = status === undefined ? undefined : {
-            getStatus: async () => ({ enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status }),
+            getStatus: async () => {
+                if (this.statusError) {
+                    throw this.statusError;
+                }
+                if (this.statusHangs) {
+                    return new Promise(() => undefined);
+                }
+                return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status };
+            },
         };
         fields.storage = {
             getData: async (key: string, fallback: unknown) => this.stored.get(key) ?? fallback,
@@ -69,9 +86,12 @@ class TestHandoffService extends QaapCloudHandoffService {
         return this.desktop;
     }
 
-    protected override async post<T>(path: string, body: object): Promise<T> {
+    protected override async post<T>(path: string, body: object, timeoutMs?: number): Promise<T> {
         const state = this.stateOf({ id: 'conv-1' });
-        const call: PostCall = { path, body: body as Record<string, unknown>, phaseDuring: state.phase, inFlightDuring: state.inFlight };
+        const call: PostCall = {
+            path, body: body as Record<string, unknown>, phaseDuring: state.phase, inFlightDuring: state.inFlight,
+            preparingDuring: this.isPreparing('conv-1'), timeoutMs,
+        };
         this.posts.push(call);
         const reply = this.replies.shift();
         return (reply ? reply(call) : { ok: true, state: 'cloud', epoch: 1 }) as T;
@@ -83,6 +103,7 @@ class TestHandoffService extends QaapCloudHandoffService {
 
     protected override async confirmMove(preview: QaapLocalHandoffPreview): Promise<QaapCloudHandoffMoveChoice | undefined> {
         this.confirms.push(preview);
+        this.preparingAtConfirm.push(this.isPreparing('conv-1'));
         return this.moveChoice;
     }
 
@@ -103,8 +124,25 @@ class TestHandoffService extends QaapCloudHandoffService {
         this.successes.push(message);
     }
 
-    protected override notifyFailure(error: unknown): void {
+    protected override notifyFailure(error: unknown, retry?: () => void): void {
         this.failures.push(error);
+        this.retries.push(retry);
+    }
+
+    protected override notifyNotice(message: string): void {
+        this.notices.push(message);
+    }
+}
+
+/** The service with a short link-check timeout, to cover a hung Electron IPC call. */
+class ShortTimeoutHandoffService extends TestHandoffService {
+    protected override readonly statusCheckTimeoutMs = 20;
+}
+
+/** Keeps the real HTTP seam (`post`) so its timeout and transport errors are covered with a stubbed `fetch`. */
+class RealPostHandoffService extends TestHandoffService {
+    callPost<T>(path: string, timeoutMs?: number): Promise<T> {
+        return QaapCloudHandoffService.prototype['post'].call(this, path, {}, timeoutMs) as Promise<T>;
     }
 }
 
@@ -177,6 +215,8 @@ describe('QaapCloudHandoffService', () => {
             expect(await service.bringBack('conv-1')).to.equal('unavailable');
             expect(service.newTaskTarget('p')).to.equal('local');
             expect(service.posts).to.deep.equal([]);
+            // A click on a stale chip still says why nothing happens.
+            expect(service.notices).to.have.length(1);
         }
     });
 
@@ -202,7 +242,8 @@ describe('QaapCloudHandoffService', () => {
         expect(service.posts[0]).to.include({ phaseDuring: 'local', inFlightDuring: false });
         expect(service.posts[1]).to.include({ phaseDuring: 'moving', inFlightDuring: true });
         expect(service.stateOf({ id: 'conv-1', handoff: { state: 'cloud' } })).to.deep.equal({ phase: 'cloud', inFlight: false });
-        expect(changes).to.deep.equal(['conv-1', 'conv-1']);
+        // "Preparing…" on and off, then the transfer's spinner on and off.
+        expect(changes).to.deep.equal(['conv-1', 'conv-1', 'conv-1', 'conv-1']);
         expect(service.successes).to.have.length(1);
     });
 
@@ -296,5 +337,126 @@ describe('QaapCloudHandoffService', () => {
         expect(linked.newTaskTarget('p1')).to.equal('cloud');
         expect(linked.newTaskTarget('p2')).to.equal('local');
         expect(await linked.chooseNewTaskTarget('p1', 'local')).to.equal('local');
+    });
+
+    describe('Move to cloud: every click gives visible feedback', () => {
+        const LINKED = { linked: { login: 'octo', deviceName: 'Mac' } };
+
+        it('shows "Preparing…" while the dry run runs, and hands over to the confirmation', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            const changes: Array<string | undefined> = [];
+            service.onDidChange(id => changes.push(id));
+            service.moveChoice = undefined;
+            service.replies.push(() => PREVIEW);
+            const pending = service.moveToCloud(MOVE);
+            expect(service.isPreparing('conv-1')).to.equal(true);
+            expect(await pending).to.equal('cancelled');
+            expect(service.posts[0]).to.include({ preparingDuring: true });
+            expect(service.posts[0].timeoutMs).to.be.a('number');
+            expect(service.preparingAtConfirm).to.deep.equal([false]);
+            expect(service.isPreparing('conv-1')).to.equal(false);
+            expect(changes).to.deep.equal(['conv-1', 'conv-1']);
+        });
+
+        it('a second click while preparing starts nothing new and says so', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.moveChoice = undefined;
+            service.replies.push(() => PREVIEW);
+            const first = service.moveToCloud(MOVE);
+            expect(await service.moveToCloud(MOVE)).to.equal('cancelled');
+            await first;
+            expect(service.posts).to.have.length(1);
+            expect(service.notices).to.have.length(1);
+        });
+
+        it('a refused dry run clears "Preparing…" and shows the reason with Try again', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.replies.push(() => { throw new QaapCloudHandoffRequestError('no_remote_base', undefined, 422); });
+            expect(await service.moveToCloud(MOVE)).to.equal('failed');
+            expect(service.isPreparing('conv-1')).to.equal(false);
+            expect((service.failures[0] as QaapCloudHandoffRequestError).code).to.equal('no_remote_base');
+            const retry = service.retries[0];
+            expect(retry).to.be.a('function');
+            service.moveChoice = undefined;
+            service.replies.push(() => PREVIEW);
+            retry!();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(service.posts).to.have.length(2);
+        });
+
+        it('an unexpected error while preparing is still reported, never swallowed', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.replies.push(() => { throw new TypeError('boom'); });
+            expect(await service.moveToCloud(MOVE)).to.equal('failed');
+            expect(service.failures[0]).to.be.instanceOf(TypeError);
+            expect(describeQaapCloudHandoffFailure({ code: 'unexpected', message: 'boom' })).to.contain('boom');
+        });
+
+        it('a failing link check reports "could not check your link" with Try again, and sends nothing', async () => {
+            const service = await ready(new TestHandoffService(LINKED));
+            service.statusError = new Error('IPC closed');
+            expect(await service.moveToCloud(MOVE)).to.equal('unavailable');
+            expect((service.failures[0] as QaapCloudHandoffRequestError).code).to.equal('status_unavailable');
+            expect(service.retries[0]).to.be.a('function');
+            expect(service.posts).to.deep.equal([]);
+            expect(service.isPreparing('conv-1')).to.equal(false);
+            expect(describeQaapCloudHandoffFailure({ code: 'status_unavailable' })).to.contain('Qaaq cloud link');
+        });
+
+        it('a hung link check times out instead of leaving the chip busy forever', async () => {
+            const service = await ready(new ShortTimeoutHandoffService(LINKED));
+            service.statusHangs = true;
+            expect(await service.moveToCloud(MOVE)).to.equal('failed');
+            expect((service.failures[0] as QaapCloudHandoffRequestError).code).to.equal('status_unavailable');
+            expect(service.isPreparing('conv-1')).to.equal(false);
+        });
+
+        it('not linked: clears "Preparing…" before the link prompt opens', async () => {
+            const service = await ready(new TestHandoffService({}));
+            expect(await service.moveToCloud(MOVE)).to.equal('cancelled');
+            expect(service.linkPrompts).to.equal(1);
+            expect(service.isPreparing('conv-1')).to.equal(false);
+        });
+
+        it('maps a dry-run timeout and an unreachable desktop backend to their own messages', async () => {
+            const service = new RealPostHandoffService(LINKED);
+            const originalFetch = globalThis.fetch;
+            try {
+                globalThis.fetch = ((_input: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+                    init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+                })) as typeof fetch;
+                const timedOut = await service.callPost('/x', 10).catch((error: unknown) => error);
+                expect((timedOut as QaapCloudHandoffRequestError).code).to.equal('preview_timeout');
+
+                globalThis.fetch = (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch;
+                const unreachable = await service.callPost('/x').catch((error: unknown) => error);
+                expect((unreachable as QaapCloudHandoffRequestError).code).to.equal('local_backend_unreachable');
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+            expect(describeQaapCloudHandoffFailure({ code: 'preview_timeout' })).to.contain('took too long');
+            expect(describeQaapCloudHandoffFailure({ code: 'local_backend_unreachable' })).to.contain('desktop app');
+        });
+    });
+
+    describe('Move to cloud chip decision', () => {
+        const local = resolveQaapCloudHandoffUiState(undefined, undefined);
+
+        it('is ready while local and idle, busy while preparing, disabled with a reason during a turn', () => {
+            expect(resolveQaapMoveToCloudChip(local, { agentWorking: false, preparing: false }))
+                .to.deep.equal({ disabled: false, busy: false, reason: 'ready' });
+            expect(resolveQaapMoveToCloudChip(local, { agentWorking: false, preparing: true }))
+                .to.deep.equal({ disabled: true, busy: true, reason: 'preparing' });
+            expect(resolveQaapMoveToCloudChip(local, { agentWorking: true, preparing: false }))
+                .to.deep.equal({ disabled: true, busy: false, reason: 'turn-running' });
+        });
+
+        it('hides when the conversation is not here or a transfer owns the banner', () => {
+            const options = { agentWorking: false, preparing: false };
+            expect(resolveQaapMoveToCloudChip(undefined, options)).to.equal(undefined);
+            expect(resolveQaapMoveToCloudChip(resolveQaapCloudHandoffUiState({ state: 'cloud' }, undefined), options)).to.equal(undefined);
+            expect(resolveQaapMoveToCloudChip(resolveQaapCloudHandoffUiState(undefined, 'moving'), options)).to.equal(undefined);
+            expect(resolveQaapMoveToCloudChip({ phase: 'local', inFlight: false, returnedToDesktop: true }, options)).to.equal(undefined);
+        });
     });
 });

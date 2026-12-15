@@ -90,7 +90,16 @@ export class QaapCloudHandoffService {
     @inject(WindowService) @optional()
     protected readonly windowService: WindowService | undefined;
 
+    /** The link check asks qaaq.dev (its own 15 s timeout) through Electron IPC: never wait on it longer than this. */
+    protected readonly statusCheckTimeoutMs: number = 30_000;
+    /** The dry run snapshots the working tree on this computer; a hung git must not leave the chip busy forever. */
+    protected readonly previewTimeoutMs: number = 120_000;
+
     protected status: QaapCloudLinkStatus | undefined;
+    /** The last link check threw or timed out (as opposed to answering "not enabled" / "not linked"). */
+    protected statusCheckFailed = false;
+    /** Conversations whose "Move to cloud" click is being prepared (link check + dry run), before any dialog shows. */
+    protected readonly preparing = new Set<string>();
     protected readonly inFlight = new Map<string, 'moving' | 'returning'>();
     protected readonly newTaskTargets = new Map<string, QaapCloudHandoffNewTaskTarget>();
     protected rememberedProjects: Promise<Set<string>> | undefined;
@@ -142,13 +151,21 @@ export class QaapCloudHandoffService {
         const wasLinked = this.isLinked();
         try {
             this.status = await this.linkService.getStatus();
-        } catch {
+            this.statusCheckFailed = false;
+        } catch (error) {
+            console.warn('[qaap-cloud-handoff] link status check failed', error);
             this.status = undefined;
+            this.statusCheckFailed = true;
         }
         if (wasAvailable !== this.isAvailable() || wasLinked !== this.isLinked()) {
             this.onDidChangeEmitter.fire(undefined);
         }
         return this.status;
+    }
+
+    /** True while a "Move to cloud" click is being prepared: the chip shows "Preparing…" until a dialog or message takes over. */
+    isPreparing(conversationId: string): boolean {
+        return this.preparing.has(conversationId);
     }
 
     /** What the views show for a conversation: its lease, or the transfer this window has in flight. */
@@ -225,36 +242,62 @@ export class QaapCloudHandoffService {
     /**
      * "Move to cloud": link first when needed, confirm with a dry-run preview (skipped for a remembered project), then
      * move (and start a cloud turn with `start`).
+     *
+     * Every call ends in something the user sees: the chip turns busy ("Preparing…") while the link check and the dry
+     * run run, then the link prompt, the confirmation, or a message saying why the move cannot happen (with "Try
+     * again" where retrying can help). It never rejects.
      */
     async moveToCloud(request: QaapCloudHandoffMoveRequest): Promise<QaapCloudHandoffMoveOutcome> {
+        const { conversationId } = request;
         if (!this.isAvailable()) {
+            this.notifyNotice(nls.localize('qaap/handoff/unavailable', 'Moving to Qaaq cloud is not available in this app right now.'));
             return 'unavailable';
         }
-        const { conversationId } = request;
         if (this.inFlight.has(conversationId)) {
+            // The banner and the sidebar row already show the spinner of the running transfer.
             return 'cancelled';
         }
-        await this.refreshStatus();
-        if (!this.isLinked()) {
-            await this.promptLink();
+        if (this.preparing.has(conversationId)) {
+            // The chip shows "Preparing…"; another entry point (the sidebar menu) gets told why nothing new starts.
+            this.notifyNotice(nls.localize('qaap/handoff/alreadyPreparing', 'Already preparing the move to Qaaq cloud…'));
             return 'cancelled';
         }
-        if (!(await this.isProjectRemembered(request.projectKey))) {
-            let preview: QaapLocalHandoffPreview;
-            try {
-                preview = await this.post<QaapLocalHandoffPreview>(qaapLocalHandoffPreviewPath(conversationId), {});
-            } catch (error) {
-                this.notifyFailure(error);
-                return 'failed';
+        const retry = (): void => { void this.moveToCloud(request); };
+        this.setPreparing(conversationId, true);
+        try {
+            await this.withTimeout(this.refreshStatus(), this.statusCheckTimeoutMs, () => { this.statusCheckFailed = true; });
+            if (!this.isAvailable()) {
+                this.setPreparing(conversationId, false);
+                if (this.statusCheckFailed) {
+                    this.notifyFailure(new QaapCloudHandoffRequestError('status_unavailable', undefined, 0), retry);
+                } else {
+                    this.notifyNotice(nls.localize('qaap/handoff/unavailable', 'Moving to Qaaq cloud is not available in this app right now.'));
+                }
+                return 'unavailable';
             }
-            const choice = await this.confirmMove(preview);
-            if (!choice) {
+            if (!this.isLinked()) {
+                this.setPreparing(conversationId, false);
+                await this.promptLink();
                 return 'cancelled';
             }
-            if (choice.remember) {
-                await this.rememberProject(request.projectKey);
+            if (!(await this.isProjectRemembered(request.projectKey))) {
+                const preview = await this.post<QaapLocalHandoffPreview>(qaapLocalHandoffPreviewPath(conversationId), {}, this.previewTimeoutMs);
+                this.setPreparing(conversationId, false);
+                const choice = await this.confirmMove(preview);
+                if (!choice) {
+                    return 'cancelled';
+                }
+                if (choice.remember) {
+                    await this.rememberProject(request.projectKey);
+                }
             }
+        } catch (error) {
+            this.setPreparing(conversationId, false);
+            console.error('[qaap-cloud-handoff] preparing the move failed', error);
+            this.notifyFailure(error, retry);
+            return 'failed';
         }
+        this.setPreparing(conversationId, false);
         this.setInFlight(conversationId, 'moving');
         // A new task for the cloud is not open yet (no banner): say what is happening until the move answers.
         const progress = !!request.start?.trim();
@@ -270,6 +313,7 @@ export class QaapCloudHandoffService {
             if (progress) {
                 this.endProgress();
             }
+            console.error('[qaap-cloud-handoff] move to cloud failed', error);
             this.notifyFailure(error);
             return 'failed';
         } finally {
@@ -324,7 +368,13 @@ export class QaapCloudHandoffService {
             confirmLabel: nls.localize('qaap/handoff/link', 'Link to qaaq.dev'),
         }).open();
         if (link) {
-            this.linkSettingsOpener?.();
+            if (this.linkSettingsOpener) {
+                this.linkSettingsOpener();
+            } else {
+                // No Work Hub settings sheet to open (never a silent "Link" button): say where the link lives.
+                this.notifyNotice(nls.localize('qaap/handoff/error/notLinked',
+                    'Link this computer to your qaaq.dev account first (Settings → Profile → Qaaq cloud account).'));
+            }
         }
     }
 
@@ -354,33 +404,65 @@ export class QaapCloudHandoffService {
         MobileSnackbar.show(message, { kind: 'success', duration: 2400 });
     }
 
-    protected notifyFailure(error: unknown): void {
+    /** A neutral explanation (nothing failed, the move just cannot happen now). */
+    protected notifyNotice(message: string): void {
+        MobileSnackbar.show(message, { kind: 'warning', duration: 6000 });
+    }
+
+    /**
+     * A refused or failed request, in the Work Hub's own toast (lifted above the composer, where the click happened).
+     * With `retry`, the toast carries "Try again".
+     */
+    protected notifyFailure(error: unknown, retry?: () => void): void {
         const failure: QaapCloudHandoffFailure = error instanceof QaapCloudHandoffRequestError
             ? error
-            : { code: 'cloud_unreachable', message: error instanceof Error ? error.message : String(error) };
+            : { code: 'unexpected', message: error instanceof Error ? error.message : String(error) };
         const text = describeQaapCloudHandoffFailure(failure);
-        if (this.messageService) {
-            void this.messageService.error(text);
-        } else {
-            MobileSnackbar.show(text, { kind: 'warning', duration: 6000 });
-        }
+        MobileSnackbar.show(text, {
+            kind: 'warning',
+            duration: retry ? 10_000 : 6000,
+            ...(retry ? { actionLabel: nls.localize('qaap/handoff/tryAgain', 'Try again'), onAction: retry } : {}),
+        });
+    }
+
+    /** Resolves like `promise`, or calls `onTimeout` and rejects with `status_unavailable` after `ms`. */
+    protected withTimeout<T>(promise: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                onTimeout();
+                reject(new QaapCloudHandoffRequestError('status_unavailable', undefined, 0));
+            }, ms);
+            promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+        });
     }
 
     /** Same-origin JSON POST to the desktop backend (the Electron security cookie goes with it). */
-    protected async post<T>(path: string, body: object): Promise<T> {
+    protected async post<T>(path: string, body: object, timeoutMs?: number): Promise<T> {
         let response: Response;
+        const controller = timeoutMs ? new AbortController() : undefined;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
         try {
             response = await fetch(path, {
                 method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+                ...(controller ? { signal: controller.signal } : {}),
             });
         } catch (error) {
-            throw new QaapCloudHandoffRequestError('cloud_unreachable', error instanceof Error ? error.message : undefined, 0);
+            clearTimeout(timer);
+            if (controller?.signal.aborted) {
+                throw new QaapCloudHandoffRequestError('preview_timeout', undefined, 0);
+            }
+            throw new QaapCloudHandoffRequestError('local_backend_unreachable', error instanceof Error ? error.message : undefined, 0);
         }
         let payload: Record<string, unknown> = {};
         try {
             payload = await response.json() as Record<string, unknown>;
         } catch {
+            if (controller?.signal.aborted) {
+                throw new QaapCloudHandoffRequestError('preview_timeout', undefined, 0);
+            }
             payload = {};
+        } finally {
+            clearTimeout(timer);
         }
         if (!response.ok || payload.ok === false) {
             const paths = Array.isArray(payload.paths) ? payload.paths.filter((item): item is string => typeof item === 'string') : undefined;
@@ -388,6 +470,18 @@ export class QaapCloudHandoffService {
                 typeof payload.message === 'string' ? payload.message : undefined, response.status, paths);
         }
         return payload as T;
+    }
+
+    protected setPreparing(conversationId: string, preparing: boolean): void {
+        if (preparing === this.preparing.has(conversationId)) {
+            return;
+        }
+        if (preparing) {
+            this.preparing.add(conversationId);
+        } else {
+            this.preparing.delete(conversationId);
+        }
+        this.onDidChangeEmitter.fire(conversationId);
     }
 
     protected setInFlight(conversationId: string, phase: 'moving' | 'returning' | undefined): void {

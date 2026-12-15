@@ -15,10 +15,10 @@ import { syncTaskPullRequestConsentBanner } from './qaap-task-pr-consent-banner'
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner } from './qaap-cloud-handoff-banner';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
-    canOfferQaapMoveToCloud,
     isQaapCloudHandoffComposerReadOnly,
     resolveQaapCloudWebHandoffUiState,
     type QaapCloudHandoffUiState,
+    resolveQaapMoveToCloudChip,
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -276,18 +276,24 @@ export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsT
     if (!service?.isAvailable() || !mounted || mounted.source === 'theia-chat') {
         return undefined;
     }
-    const state = resolveTranscriptCloudHandoffStateExtracted(ctx);
-    if (!state || state.phase !== 'local' || state.inFlight || state.returnedToDesktop) {
+    const chip = resolveQaapMoveToCloudChip(resolveTranscriptCloudHandoffStateExtracted(ctx), {
+        agentWorking,
+        preparing: service.isPreparing(mounted.id),
+    });
+    if (!chip) {
         return undefined;
     }
-    const disabled = !canOfferQaapMoveToCloud(state, agentWorking ? 'streaming' : undefined);
     return {
-        disabled,
-        title: disabled
-            ? nls.localize('qaap/handoff/menu/moveWaitTitle', 'Wait for the current turn to finish, then move the conversation.')
-            : nls.localize('qaap/handoff/header/moveToCloudTitle', 'Move this conversation to Qaaq cloud to continue on your phone.'),
+        disabled: chip.disabled,
+        busy: chip.busy,
+        title: chip.reason === 'preparing'
+            ? nls.localize('qaap/handoff/header/movePreparingTitle', 'Preparing the move to Qaaq cloud…')
+            : chip.reason === 'turn-running'
+                ? nls.localize('qaap/handoff/menu/moveWaitTitle', 'Wait for the current turn to finish, then move the conversation.')
+                : nls.localize('qaap/handoff/header/moveToCloudTitle', 'Move this conversation to Qaaq cloud to continue on your phone.'),
         onMove: () => {
-            void service.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd });
+            service.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd })
+                .catch(error => console.error('[qaap-cloud-handoff] Move to cloud failed unexpectedly', error));
         },
     };
 }
