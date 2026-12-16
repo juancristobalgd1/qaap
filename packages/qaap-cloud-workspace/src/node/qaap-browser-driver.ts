@@ -1,0 +1,107 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
+import { inject, injectable, named, optional } from '@theia/core/shared/inversify';
+import { QAAP_BROWSER_PLUGIN_ID } from '@theia/qaap-plugins/lib/common/qaap-browser-plugin';
+import { QaapInstalledPluginsReader } from '@theia/qaap-plugins/lib/node/qaap-installed-plugins-reader';
+import type {
+    QaapAgentPreviewConsoleResult,
+    QaapAgentPreviewEvaluateResult,
+    QaapAgentPreviewSnapshotResult,
+    QaapPreviewConsoleRequest,
+    QaapPreviewEvaluateRequest,
+    QaapPreviewInteractRequest,
+    QaapPreviewNavigateRequest,
+    QaapPreviewSnapshotRequest,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-service';
+
+/** Target metadata passed to a {@link QaapBrowserDriver} for a ready preview. */
+export interface QaapBrowserDriverTarget {
+    readonly ownerLogin: string;
+    readonly conversationId: string;
+    readonly ownership: 'agent' | 'user';
+    readonly previewId: string;
+    readonly entryKey: string;
+    readonly previewPath: string;
+    readonly publicUrl?: string;
+    readonly baseUrl: string;
+    readonly httpStatus?: number;
+}
+
+/**
+ * Pluggable controller for Qaaq's integrated Preview browser.
+ *
+ * Each implementation is bound to a plugin id in `packages/qaap-plugins` so users can toggle Qaaq's
+ * built-in browser driver (`qaaq-browser@qaaq-builtin`) off — or swap in a future driver plugin
+ * (such as Freefall / Skydive-style vision automation) — without affecting the Preview tab or dev
+ * server lifecycle (`preview_start`, `preview_status`, `preview_logs`, `preview_restart`, `preview_stop`).
+ */
+export const QaapBrowserDriver = Symbol('QaapBrowserDriver');
+export interface QaapBrowserDriver {
+    /** Short stable driver identifier (e.g. `'qaaq-browser'`, `'freefall'`). */
+    readonly id: string;
+    /** Plugin id controlling activation for each owner (e.g. `'qaaq-browser@qaaq-builtin'`). */
+    readonly pluginId: string;
+    /** True for bundled drivers that start enabled until explicitly toggled off; false for opt-in plugins. */
+    readonly defaultEnabled?: boolean;
+    /** Higher priority wins when multiple browser driver plugins are enabled for the same owner. */
+    readonly priority?: number;
+    /** Optional runtime availability check (e.g. external daemon or platform requirement). */
+    isAvailable?(ownerLogin: string | undefined): boolean;
+    snapshot(target: QaapBrowserDriverTarget, request: QaapPreviewSnapshotRequest): Promise<QaapAgentPreviewSnapshotResult>;
+    navigate(target: QaapBrowserDriverTarget, request: QaapPreviewNavigateRequest): Promise<QaapAgentPreviewSnapshotResult>;
+    interact(target: QaapBrowserDriverTarget, request: QaapPreviewInteractRequest): Promise<QaapAgentPreviewSnapshotResult>;
+    evaluate(target: QaapBrowserDriverTarget, request: QaapPreviewEvaluateRequest): Promise<QaapAgentPreviewEvaluateResult>;
+    console(
+        target: QaapBrowserDriverTarget | undefined,
+        entryKey: string,
+        request: QaapPreviewConsoleRequest,
+    ): Promise<QaapAgentPreviewConsoleResult>;
+}
+
+/**
+ * Resolves the active {@link QaapBrowserDriver} for a given user based on their enabled plugins.
+ */
+@injectable()
+export class QaapBrowserDriverRegistry {
+
+    @inject(ContributionProvider) @named(QaapBrowserDriver)
+    protected readonly driverContributions: ContributionProvider<QaapBrowserDriver>;
+
+    @inject(QaapInstalledPluginsReader) @optional()
+    protected readonly plugins?: QaapInstalledPluginsReader;
+
+    /** Returns the highest-priority enabled and available browser driver for `ownerLogin`, or `undefined` if all are disabled. */
+    resolveForOwner(ownerLogin: string | undefined): QaapBrowserDriver | undefined {
+        const candidates = this.driverContributions.getContributions()
+            .filter(driver => this.isDriverActive(ownerLogin, driver))
+            .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0));
+        return candidates[0];
+    }
+
+    /** True when at least one browser driver plugin is enabled and available for `ownerLogin`. */
+    hasActiveDriver(ownerLogin: string | undefined): boolean {
+        return this.resolveForOwner(ownerLogin) !== undefined;
+    }
+
+    /** Returns the built-in fallback driver regardless of plugin toggle (used for manual user-triggered checks). */
+    findBuiltinDriver(): QaapBrowserDriver | undefined {
+        return this.driverContributions.getContributions().find(driver => driver.pluginId === QAAP_BROWSER_PLUGIN_ID);
+    }
+
+    protected isDriverActive(ownerLogin: string | undefined, driver: QaapBrowserDriver): boolean {
+        const defaultEnabled = driver.defaultEnabled ?? false;
+        const resolvedOwner = resolveQaapUserMcpAgentOwner(ownerLogin);
+        const pluginEnabled = this.plugins
+            ? this.plugins.isPluginEnabled(resolvedOwner, driver.pluginId, defaultEnabled)
+            : defaultEnabled;
+        if (!pluginEnabled) {
+            return false;
+        }
+        return driver.isAvailable ? driver.isAvailable(resolvedOwner) : true;
+    }
+}

@@ -1418,7 +1418,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         }
                         continue;
                     }
-                    const previewToolsMode = delegation?.toolsets?.includes('preview')
+                    const previewToolsMode = (delegation?.toolsets?.includes('preview') || delegation?.toolsets?.includes('preview-server'))
                         ? 'mcp' as const
                         : (previewCliStaged ? 'cli' as const : undefined);
                     const gateOutcome = (ctx.toolGate ?? DEFAULT_QAAP_TOOL_GATE_SERVICE).evaluateQaiqControlRequest({

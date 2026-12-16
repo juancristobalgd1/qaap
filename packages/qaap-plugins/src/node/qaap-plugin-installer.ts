@@ -19,7 +19,9 @@ import {
     QaapPluginSource,
 } from '../common/qaap-plugin-manifest';
 import { QaapPluginComponentDetails, QaapPluginDetailsDTO, QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { isQaapOfficeAppName, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } from '../common/qaap-office-apps';
+import { browserPluginInstalledRecord } from './qaap-browser-plugin';
 import { officeAppInstalledRecord, renderOfficeApp } from './qaap-office-apps';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginComponents } from './qaap-plugin-components';
@@ -209,7 +211,7 @@ export class QaapPluginInstaller {
     update(owner: string, id: string): Promise<QaapInstalledPluginRecord> {
         return this.serialize(owner, async () => {
             const current = this.requireInstalled(owner, id);
-            if (current.marketplace === QAAP_OFFICE_MARKETPLACE) {
+            if (current.marketplace === QAAP_OFFICE_MARKETPLACE || current.marketplace === QAAP_BUILTIN_MARKETPLACE) {
                 return current;
             }
             const { name, marketplace } = parsePluginId(id);
@@ -241,8 +243,8 @@ export class QaapPluginInstaller {
     uninstall(owner: string, id: string): Promise<void> {
         return this.serialize(owner, async () => {
             const current = this.requireInstalled(owner, id);
-            if (current.marketplace === QAAP_OFFICE_MARKETPLACE) {
-                throw new QaapPluginError('invalid-input', 'Bundled apps can be disabled but cannot be uninstalled.');
+            if (current.marketplace === QAAP_OFFICE_MARKETPLACE || current.marketplace === QAAP_BUILTIN_MARKETPLACE) {
+                throw new QaapPluginError('invalid-input', 'Bundled plugins can be disabled but cannot be uninstalled.');
             }
             this.store.deleteInstalled(owner, id);
             this.removeCopy(owner, current.path);
@@ -259,6 +261,9 @@ export class QaapPluginInstaller {
 
     protected getInstalled(owner: string, id: string): QaapInstalledPluginRecord | undefined {
         const record = this.store.getInstalled(owner, id);
+        if (id === QAAP_BROWSER_PLUGIN_ID) {
+            return browserPluginInstalledRecord(owner, id, record);
+        }
         return id.endsWith(`@${QAAP_OFFICE_MARKETPLACE}`) ? officeAppInstalledRecord(owner, id, record) : record;
     }
 

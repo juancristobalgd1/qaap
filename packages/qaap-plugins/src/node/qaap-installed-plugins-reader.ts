@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { isValidQaapPluginName, normalizeQaapPluginRelativePath } from '../common/qaap-plugin-manifest';
 import { normalizeQaapPluginOwner } from '../common/qaap-plugin-owner';
+import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
 import { QaapPluginComponents } from './qaap-plugin-components';
 import { QaapPluginStore } from './qaap-plugin-store';
@@ -59,7 +60,7 @@ export class QaapInstalledPluginsReader {
         }
         const plugins: QaapEnabledPlugin[] = [];
         for (const record of this.store.listInstalled(normalizeQaapPluginOwner(owner))) {
-            if (!record.enabled || record.marketplace === QAAP_OFFICE_MARKETPLACE || !fs.existsSync(record.path)) {
+            if (!record.enabled || record.marketplace === QAAP_OFFICE_MARKETPLACE || record.marketplace === QAAP_BUILTIN_MARKETPLACE || !fs.existsSync(record.path)) {
                 continue;
             }
             plugins.push({
@@ -74,6 +75,24 @@ export class QaapInstalledPluginsReader {
             });
         }
         return plugins;
+    }
+
+    /**
+     * Whether a specific plugin id is enabled for `owner`. Built-in runtime drivers (such as `qaaq-browser@qaaq-builtin`)
+     * pass `defaultWhenUninstalled = true` so they stay active until explicitly toggled off; third-party drivers pass
+     * `false` so they activate only when installed and enabled. When `QAAP_PLUGINS` is off, returns
+     * `defaultWhenUninstalled` without touching the plugin SQLite database.
+     */
+    isPluginEnabled(owner: string | undefined, pluginId: string, defaultWhenUninstalled = false): boolean {
+        if (!isQaapPluginsEnabled()) {
+            return defaultWhenUninstalled;
+        }
+        const trimmedOwner = owner?.trim();
+        if (!trimmedOwner) {
+            return defaultWhenUninstalled;
+        }
+        const record = this.store.getInstalled(normalizeQaapPluginOwner(trimmedOwner), pluginId);
+        return record ? record.enabled : defaultWhenUninstalled;
     }
 
     /** The directories the installer validated; a row stored before they were kept falls back to the default folder. */

@@ -434,6 +434,8 @@ export interface QaapAgentTaskRunnerContext {
     agentPreviewToolsAvailable?(agentId: string): boolean;
     /** Transport carrying agent preview tools (`mcp`, `cli`, or `none`). */
     agentPreviewToolsTransport?(agentId: string): import('@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol').QaapAgentPreviewTransport;
+    /** Whether at least one browser-driver plugin is enabled for `ownerLogin`. */
+    agentBrowserDriverEnabled?(ownerLogin: string | undefined): boolean;
     /** Issues preview-only credentials for harnesses using the `qaaq-preview` CLI fallback. */
     applyAgentPreviewCliEnv?(
         env: NodeJS.ProcessEnv,

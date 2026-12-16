@@ -83,6 +83,7 @@ import { isQaapAgentGitCliEnabled } from '../common/qaap-agent-git-protocol';
 import { isQaapAgentBgCliEnabled } from '../common/qaap-agent-bg-protocol';
 import { QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS, releaseQaapAgentPluginStages, releaseQaapDelegationMcpConfigFile, resolveQaapDelegationPlacement, type QaapDelegationWiring } from './qaap-agent-delegation-launch';
 import { QaapAgentPluginInjection, type QaapAgentPluginTurn } from './qaap-agent-plugin-injection';
+import { QaapBrowserDriverRegistry } from './qaap-browser-driver';
 import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 
@@ -299,6 +300,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** Enabled plugins of the owner, staged per turn (absent: no plugins module, nothing is injected). */
     @inject(QaapAgentPluginInjection) @optional()
     protected readonly pluginInjection: QaapAgentPluginInjection | undefined;
+
+    @inject(QaapBrowserDriverRegistry) @optional()
+    protected readonly browserDrivers: QaapBrowserDriverRegistry | undefined;
 
     @inject(QaapBillingStore) @optional()
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -2728,9 +2732,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (hasUserSnapshot && !wantsUser) {
             this.noteUserMcpSkipped(task.id, 'no-sandbox-shared-root');
         }
+        const wantsPreviewBrowser = wantsPreview && this.agentBrowserDriverEnabled(task.ownerLogin);
         const toolsets: QaapAgentMcpToolset[] = [
             ...(wantsDelegate ? ['delegate' as const] : []),
-            ...(wantsPreview ? ['preview' as const] : []),
+            ...(wantsPreview ? [wantsPreviewBrowser ? 'preview' as const : 'preview-server' as const] : []),
             ...(wantsOffice ? ['office' as const] : []),
             ...(wantsTerminal ? ['terminal' as const] : []),
             ...(wantsAutomations ? ['automations' as const] : []),
@@ -2753,8 +2758,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return skip('no-gate-token');
         }
         const origin = this.resolveAgentReachableOrigin(task.cwd);
-        // The `user` toolset's token scope is `mcp`.
-        const scopes = toolsets.map(toolset => toolset === 'user' ? 'mcp' as const : toolset);
+        // The `user` toolset's token scope is `mcp`; `preview-server` shares the `preview` token scope.
+        const scopes = toolsets.map(toolset => toolset === 'user' ? 'mcp' as const : toolset === 'preview-server' ? 'preview' as const : toolset);
         const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, scopes, 0) : undefined;
         if (!origin || !issued) {
             return skip(origin ? 'no-token-issued' : 'no-reachable-origin');
@@ -2769,7 +2774,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             env.MCP_TOOL_TIMEOUT = String(QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS);
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
-        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
+        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         return {
             transport: transport as QaapDelegationWiring['transport'],
@@ -2928,6 +2933,15 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      */
     agentPreviewToolsAvailable(agentId: string): boolean {
         return this.agentPreviewToolsTransport(agentId) !== 'none';
+    }
+
+    /**
+     * Whether at least one browser-driver plugin (such as `qaaq-browser@qaaq-builtin`) is active for `ownerLogin`.
+     * Defaults to `true` when no driver registry is wired (legacy unit tests).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentBrowserDriverEnabled(ownerLogin: string | undefined): boolean {
+        return this.browserDrivers ? this.browserDrivers.hasActiveDriver(ownerLogin) : true;
     }
 
     /**

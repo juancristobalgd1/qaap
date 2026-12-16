@@ -78,6 +78,14 @@ export const PREVIEW_TOOLS = Object.freeze({
     'preview_evaluate': 'evaluate',
     'preview_console': 'console',
 });
+/** Dev-server lifecycle subset (QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS), used when browser-driver plugins are off. */
+export const PREVIEW_LIFECYCLE_TOOLS = Object.freeze({
+    'preview_start': 'start',
+    'preview_status': 'status',
+    'preview_logs': 'logs',
+    'preview_stop': 'stop',
+    'preview_restart': 'restart',
+});
 /** HTTP base path of the agent integrated-terminal API (QAAP_AGENT_TERMINAL_API_PATH). Same token header as delegation. */
 export const TERMINAL_API_PATH = '/qaap/api/agent-terminal';
 /** Route per integrated-terminal operation (QAAP_AGENT_TERMINAL_ROUTES). */
@@ -805,7 +813,9 @@ function readDelegationConfig(env) {
 /** Toolsets this process lists, from TOOLSETS_ENV; unknown names are ignored, absent means `delegate`. */
 export function readToolsets(env) {
     const raw = typeof env[TOOLSETS_ENV] === 'string' ? env[TOOLSETS_ENV] : '';
-    const names = raw.split(',').map(name => name.trim()).filter(name => name === 'delegate' || name === 'preview' || name === 'user' || name === 'automations' || name === 'terminal' || name === 'office');
+    const names = raw.split(',').map(name => name.trim()).filter(name =>
+        name === 'delegate' || name === 'preview' || name === 'preview-server' || name === 'user' || name === 'automations' || name === 'terminal' || name === 'office',
+    );
     return new Set(raw.trim() ? names : ['delegate']);
 }
 
@@ -855,9 +865,14 @@ export function createQaapDelegateServer(options = {}) {
     const log = options.log ?? (text => process.stderr.write(`qaap-delegate-mcp: ${text}\n`));
     const heartbeatMs = resolveHeartbeatMs(env);
     const toolsets = readToolsets(env);
+    const previewDefs = toolsets.has('preview')
+        ? PREVIEW_TOOL_DEFINITIONS
+        : toolsets.has('preview-server')
+            ? PREVIEW_TOOL_DEFINITIONS.filter(def => Object.hasOwn(PREVIEW_LIFECYCLE_TOOLS, def.name))
+            : [];
     const listedTools = [
         ...(toolsets.has('delegate') ? TOOL_DEFINITIONS : []),
-        ...(toolsets.has('preview') ? PREVIEW_TOOL_DEFINITIONS : []),
+        ...previewDefs,
         ...(toolsets.has('automations') ? AUTOMATIONS_TOOL_DEFINITIONS : []),
         ...(toolsets.has('terminal') ? TERMINAL_TOOL_DEFINITIONS : []),
         ...(toolsets.has('office') ? OFFICE_TOOL_DEFINITIONS : []),
@@ -985,7 +1000,8 @@ export function createQaapDelegateServer(options = {}) {
             return callUserTool(id, name, params);
         }
         const isDelegation = toolsets.has('delegate') && Object.hasOwn(DELEGATION_TOOLS, name);
-        const isPreview = toolsets.has('preview') && Object.hasOwn(PREVIEW_TOOLS, name);
+        const isPreview = (toolsets.has('preview') && Object.hasOwn(PREVIEW_TOOLS, name))
+            || (toolsets.has('preview-server') && Object.hasOwn(PREVIEW_LIFECYCLE_TOOLS, name));
         const isAutomations = toolsets.has('automations') && Object.hasOwn(AUTOMATIONS_TOOLS, name);
         const isTerminal = toolsets.has('terminal') && Object.hasOwn(TERMINAL_TOOLS, name);
         const isOffice = toolsets.has('office') && Object.hasOwn(OFFICE_TOOLS, name);

@@ -20,6 +20,7 @@ import type {
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
 import { QaapPluginDisplayName } from '../common/qaap-plugin-display-name';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { createQaapPluginIcon } from './qaap-plugin-icon';
 import { QaapPluginsClient } from './qaap-plugins-client';
 import { QaapPluginsAddMarketplaceDialog } from './qaap-plugins-add-marketplace-dialog';
@@ -507,8 +508,13 @@ export class QaapPluginsMarketplacePage {
             return nodes;
         }
         const bundled = matches.filter(entry => entry.bundled);
-        if (bundled.length) {
-            nodes.push(this.renderSection('bundled-apps', nls.localize('qaap/plugins/officeAppsCategory', 'Office apps'), bundled));
+        const builtInDrivers = bundled.filter(entry => entry.marketplace === QAAP_BUILTIN_MARKETPLACE);
+        const bundledOfficeApps = bundled.filter(entry => entry.marketplace !== QAAP_BUILTIN_MARKETPLACE);
+        if (builtInDrivers.length) {
+            nodes.push(this.renderSection('built-in-drivers', nls.localize('qaap/plugins/builtInDriversCategory', 'Built-in drivers'), builtInDrivers));
+        }
+        if (bundledOfficeApps.length) {
+            nodes.push(this.renderSection('bundled-apps', nls.localize('qaap/plugins/officeAppsCategory', 'Office apps'), bundledOfficeApps));
         }
         for (const section of groupCatalogEntriesBySection(matches.filter(entry => !entry.bundled))) {
             nodes.push(this.renderSection(section.id, section.title, section.entries));
@@ -648,8 +654,8 @@ export class QaapPluginsMarketplacePage {
         return row;
     }
 
-    protected renderIcon(entry: { readonly name: string; readonly iconUrl?: string }): HTMLElement {
-        return createQaapPluginIcon(entry.iconUrl, 'qaap-plugins-icon');
+    protected renderIcon(entry: { readonly id?: string; readonly name: string; readonly iconUrl?: string }): HTMLElement {
+        return createQaapPluginIcon(entry.iconUrl, 'qaap-plugins-icon', entry.id === QAAP_BROWSER_PLUGIN_ID ? 'codicon-browser' : 'codicon-extensions');
     }
 
     protected renderEntryText(entry: QaapPluginCatalogEntryDTO): HTMLElement {
@@ -956,7 +962,7 @@ export class QaapPluginsMarketplacePage {
         const title = document.createElement('h2');
         title.id = 'qaap-plugins-detail-title';
         title.textContent = name;
-        heading.append(this.renderIcon({ name, iconUrl }), title);
+        heading.append(this.renderIcon({ id: pluginId, name, iconUrl }), title);
 
         const actions = document.createElement('div');
         actions.className = 'qaap-plugins-details-actions';
