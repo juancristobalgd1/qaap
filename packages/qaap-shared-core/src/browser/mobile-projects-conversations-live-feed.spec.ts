@@ -114,7 +114,28 @@ describe('MobileProjectsConversations live transport', () => {
         conversations.cacheDocument({ id: 'a', cwd: '/workspace/project', agentId: 'qaiq', title: 'A', status: 'idle', createdAt: 1, updatedAt: 1, messages: [], epoch: 'boot-1', seq: 9 } as never);
         const focus = conversations.focusThread('a');
         expect(socket.sent.at(-1)).to.deep.equal({ op: 'focus', id: 'a', sinceSeq: 9, epoch: 'boot-1' });
+        expect(conversations.canResumeThreadIncrementally('a')).to.equal(true);
+        expect(conversations.canResumeThreadIncrementally('unfocused')).to.equal(false);
+
+        // Reconnect sends hello + focus(sinceSeq) before firing onDidReconnectTransport, and reports resumable=true.
+        let resumableDuringReconnect: boolean | undefined;
+        let sentBeforeReconnectEvent = 0;
+        conversations.onDidReconnectTransport(() => {
+            resumableDuringReconnect = conversations.canResumeThreadIncrementally('a');
+            sentBeforeReconnectEvent = FakeWebSocket.instances[1].sent.length;
+        });
+        socket.close();
+        expect(conversations.canResumeThreadIncrementally('a')).to.equal(false);
+        conversations.openWebSocket();
+        const second = FakeWebSocket.instances[1];
+        second.open();
+        expect(resumableDuringReconnect).to.equal(true);
+        expect(sentBeforeReconnectEvent).to.be.greaterThanOrEqual(2);
+        expect(second.sent[0]).to.deep.equal({ op: 'hello', epoch: 'boot-1', lastSeq: 10, focus: [] });
+        expect(second.sent[1]).to.deep.equal({ op: 'focus', id: 'a', sinceSeq: 9, epoch: 'boot-1' });
+
         focus.dispose();
-        expect(socket.sent.at(-1)).to.deep.equal({ op: 'unfocus', id: 'a' });
+        expect(second.sent.at(-1)).to.deep.equal({ op: 'unfocus', id: 'a' });
+        expect(conversations.canResumeThreadIncrementally('a')).to.equal(false);
     });
 });

@@ -366,12 +366,14 @@ export function openWebSocketExtracted(ctx: MobileProjectsConversationsContext):
                 ctx.wsReconnectAttempt = 0;
                 ctx.transport = 'ws';
                 ctx.closeSse();
+                ctx.markStreamingTransports('ws');
+                // Queue `hello` / `focus(sinceSeq)` before firing reconnect listeners so listeners
+                // observe the live v2 transport and avoid redundant full-thread HTTP refetches.
+                feed?.onSocketOpen();
                 if (ctx.transportWasDisconnected) {
                     ctx.transportWasDisconnected = false;
                     ctx.onDidReconnectTransportEmitter.fire();
                 }
-                ctx.markStreamingTransports('ws');
-                feed?.onSocketOpen();
                 // The server primes an equivalent `snapshot` on connect — only fall back to the
                 // HTTP /all prime if that snapshot never arrives (saves ~340KB per (re)connect).
                 ctx.wsSnapshotFallbackHandle = window.setTimeout(() => {
@@ -444,7 +446,14 @@ export function openSseStreamExtracted(ctx: MobileProjectsConversationsContext):
                     ctx.transportWasDisconnected = false;
                     ctx.onDidReconnectTransportEmitter.fire();
                 }
-                ctx.schedulePrimeFromAll();
+                // Protocol v2 SSE opens with `?lastEventId=<epoch>:<seq>`: the server replays missed
+                // events or sends `resync`, so skip an unconditional `GET /all` when a cursor exists.
+                if (ensureLiveFeedExtracted(ctx)?.epoch === undefined) {
+                    ctx.schedulePrimeFromAll();
+                } else if (ctx.snapshotState !== 'ready') {
+                    ctx.snapshotState = 'ready';
+                    ctx.emitConversationChange({ kind: 'snapshot' });
+                }
             });
             source.addEventListener('error', () => {
                 if (ctx.source !== source || ctx.transport === 'ws') {

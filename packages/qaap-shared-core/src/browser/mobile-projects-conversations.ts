@@ -343,6 +343,15 @@ export class MobileProjectsConversations {
         return focusThreadExtracted(this, conversationId);
     }
 
+    /**
+     * True when the active WebSocket v2 connection can replay missed frames for `conversationId`
+     * incrementally from its `{epoch, threadSeq}` cursor, avoiding an unconditional full `GET /:id`
+     * on reconnect.
+     */
+    canResumeThreadIncrementally(conversationId: string): boolean {
+        return this.transport === 'ws' && this.liveFeed?.canResumeThreadIncrementally(conversationId) === true;
+    }
+
     cacheDocument(document: QaapAgentConversationDTO): boolean {
         return cacheDocumentExtracted(this, document);
     }

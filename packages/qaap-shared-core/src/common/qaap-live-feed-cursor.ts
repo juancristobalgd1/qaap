@@ -141,6 +141,19 @@ export class QaapLiveFeedCursor {
         return this.focused.has(id);
     }
 
+    /**
+     * True when protocol v2 already holds an active epoch and a per-thread sequence cursor for this
+     * focused thread, so a WebSocket reconnect can replay missed frames via `hello`/`focus(sinceSeq)`
+     * instead of forcing an unconditional full `GET /:id` (falling back to `fetchThread` automatically
+     * if the server answers `resync` or `thread_resync`).
+     */
+    canResumeThreadIncrementally(id: string): boolean {
+        return this.epoch !== undefined
+            && this.focused.has(id)
+            && !this.refetching.has(id)
+            && this.threadSeq.has(id);
+    }
+
     /** The thread's document is now needed live (transcript opened). */
     focus(id: string): void {
         if (this.focused.has(id)) {
