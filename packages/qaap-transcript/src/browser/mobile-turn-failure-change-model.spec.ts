@@ -28,6 +28,7 @@ describe('failure card "Change model" action', () => {
     } as unknown as MobileProjectsTranscriptMessagesToolUiContext;
 
     const changeModelButton = (card: HTMLElement): HTMLButtonElement | null => card.querySelector<HTMLButtonElement>('.theia-mobile-agent-turn-failure-change-model');
+    const switchHarnessButton = (card: HTMLElement): HTMLButtonElement | null => card.querySelector<HTMLButtonElement>('.theia-mobile-agent-turn-failure-switch-harness');
 
     it('offers Change model on a usage limit and opens the model picker', () => {
         let opened = 0;
@@ -37,6 +38,34 @@ describe('failure card "Change model" action', () => {
         expect(button?.textContent).to.equal('Change model');
         button!.click();
         expect(opened).to.equal(1);
+    });
+
+    it('offers 1-click Continue with <fallback harness> on a weekly limit and includes the reset time in the hint', () => {
+        const switchedTo: string[] = [];
+        const raw = 'You\'ve hit your weekly limit · resets Dec 18, 5am (UTC)';
+        const card = createTranscriptAgentFailureDialogExtracted(ctx, raw, raw, {
+            agentId: 'claude',
+            fallbackHarness: { agentId: 'codex', label: 'Codex' },
+            onContinueWithFallbackHarness: agentId => { switchedTo.push(agentId); },
+            onChangeModel: () => undefined,
+        });
+        const button = switchHarnessButton(card);
+        expect(button?.textContent).to.equal('Continue with Codex');
+        expect(button?.dataset.fallbackAgentId).to.equal('codex');
+        expect(card.querySelector('.theia-mobile-agent-auth-login-hint')?.textContent).to.include('Dec 18, 5am (UTC)');
+        expect(card.querySelector('.theia-mobile-agent-auth-login-hint')?.textContent).to.include('Codex');
+        button!.click();
+        expect(switchedTo).to.deep.equal(['codex']);
+    });
+
+    it('omits Continue with <fallback harness> on non-quota/non-model failures', () => {
+        const raw = 'Something unexpected went wrong while writing the file.';
+        const card = createTranscriptAgentFailureDialogExtracted(ctx, raw, raw, {
+            fallbackHarness: { agentId: 'codex', label: 'Codex' },
+            onContinueWithFallbackHarness: () => undefined,
+            onChangeModel: () => undefined,
+        });
+        expect(switchHarnessButton(card)).to.equal(null);
     });
 
     it('offers Change model when the model is unavailable at its provider', () => {
@@ -57,11 +86,13 @@ describe('failure card "Change model" action', () => {
         expect(changeModelButton(card)).to.equal(null);
     });
 
-    it('overrides the codicon font on Change model and Retry task buttons so labels never fall back to serif', () => {
+    it('overrides the codicon font on Continue, Change model and Retry task buttons so labels never fall back to serif', () => {
         const css = fs.readFileSync(
             path.join(__dirname, '..', '..', 'src', 'browser', 'style', 'mobile-workbench-transcript.css'),
             'utf8',
         );
+        expect(css).to.match(/\.theia-mobile-agent-turn-failure-switch-harness\.codicon[\s\S]*?font-family:\s*var\(--theia-ui-font-family/);
+        expect(css).to.match(/\.theia-mobile-agent-turn-failure-switch-harness\.codicon::before[\s\S]*?font-family:\s*codicon;/);
         expect(css).to.match(/\.theia-mobile-agent-turn-failure-change-model\.codicon[\s\S]*?font-family:\s*var\(--theia-ui-font-family/);
         expect(css).to.match(/\.theia-mobile-agent-turn-failure-change-model\.codicon::before[\s\S]*?font-family:\s*codicon;/);
         expect(css).to.match(/\.theia-mobile-agent-turn-failure-summary-retry\.codicon[\s\S]*?font-family:\s*var\(--theia-ui-font-family/);

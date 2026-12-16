@@ -25,6 +25,7 @@ import {
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveStoredAgentModelForSubmit } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { reportQaapClientError } from '@theia/qaap-shared-core/lib/common/qaap-client-error-report';
 import { buildAutoApprovePatch } from '../common/mobile-projects-auto-approve-patch';
 import { qaapStopAck, type QaapStopAckDetail, type QaapStopAckOutcome } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
@@ -526,9 +527,14 @@ export class MobileProjectsConversationActionsUi {
                     this.host.transcriptLiveUi.scheduleTranscriptConversationRefresh(project, summary, chatHost);
                 }
             }
+            const switchedLabel = options?.agentId?.trim()
+                ? resolveAgentDisplayLabel(options.agentId.trim())
+                : undefined;
             MobileSnackbar.show(
-                nls.localize('qaap/mobileProjects/taskRetried', 'Task restarted'),
-                { kind: 'success', duration: 1400 }
+                switchedLabel
+                    ? nls.localize('qaap/mobileProjects/taskContinuedWithHarness', 'Continuing with {0}', switchedLabel)
+                    : nls.localize('qaap/mobileProjects/taskRetried', 'Task restarted'),
+                { kind: 'success', duration: 1800 }
             );
         } catch (error) {
             this.host.conversations?.recordSnapshot(rollbackSnapshot);

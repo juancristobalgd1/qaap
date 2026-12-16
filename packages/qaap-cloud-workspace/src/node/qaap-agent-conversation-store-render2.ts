@@ -1108,6 +1108,10 @@ export interface QaapConversationRetryOptions {
      * wait for the agent process to exit, then re-post the last user message.
      */
     readonly force?: boolean;
+    /** Optional explicit harness override for 1-click fallback continuation of a failed turn. */
+    readonly agentId?: string;
+    /** Optional model override paired with `agentId` (never reuses a previous harness's model). */
+    readonly agentModel?: QaapCreateAgentTaskRequest['agentModel'];
 }
 
 export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id: string, options?: QaapConversationRetryOptions): Promise<QaapAgentConversation> {
@@ -1152,7 +1156,18 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     if (failedIndex < 0) {
         throw new Error('No failed message to retry.');
     }
+    const requestedAgentId = options?.agentId?.trim() || undefined;
+    if (requestedAgentId && !ctx.isKnownAgentId(requestedAgentId)) {
+        throw new Error(`Unknown agent: ${requestedAgentId}`);
+    }
     const failedMessage = conv.messages[failedIndex];
+    const previousAgentId = (failedMessage.turnAgentId ?? conv.agentId).trim();
+    const switchingAgent = !!requestedAgentId && requestedAgentId.toLowerCase() !== previousAgentId.toLowerCase();
+    const targetAgentId = requestedAgentId ?? failedMessage.turnAgentId;
+    // Never carry the failed harness's model onto a different harness (e.g. a Claude model onto Codex).
+    const targetAgentModel = switchingAgent
+        ? options?.agentModel
+        : (options?.agentModel ?? failedMessage.turnAgentModel);
     // Trim back to just before the failed turn (also removes any partial agent reply that followed)
     const trimmed: QaapAgentConversation = {
         ...conv,
@@ -1163,13 +1178,13 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     ctx.conversations.set(id, trimmed);
     ctx.fire({ type: 'updated', conversation: toConversationSummary(trimmed) });
     // Retry is a recovery action for the failed turn, not a new composer submission. Preserve
-    // the execution identity sealed on that user message so changing the conversation picker
-    // after the failure cannot silently run the retry with a different agent or model.
+    // the execution identity sealed on that user message unless the caller explicitly passed a
+    // fallback harness/model override (e.g. 1-click "Continue with <other harness>" on quota limit).
     return ctx.postUserMessage(
         id,
         failedMessage.content,
-        failedMessage.turnAgentId,
-        failedMessage.turnAgentModel,
+        targetAgentId,
+        targetAgentModel,
         undefined,
         undefined,
         undefined,
@@ -1177,6 +1192,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
         undefined,
         {
             retryAttempt: nextRetryAttempt(failedMessage),
+            ...(switchingAgent ? { noMentionRouting: true } : {}),
             ...(failedMessage.contextPreamble ? { contextPreamble: failedMessage.contextPreamble } : {}),
             ...(failedMessage.pluginIds?.length ? { pluginIds: failedMessage.pluginIds } : {}),
             ...(failedMessage.attachments?.length ? { attachments: failedMessage.attachments } : {}),

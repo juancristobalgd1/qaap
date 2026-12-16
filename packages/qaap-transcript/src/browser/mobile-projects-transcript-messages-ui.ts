@@ -115,6 +115,10 @@ export interface MobileProjectsTranscriptMessagesHost {
     turnResultApi?: TranscriptTurnResultApi;
     /** Opens the composer's agent and model picker ("Change model" on usage-limit and model-unavailable failures). */
     openTranscriptModelPicker?(): void;
+    /** Picks a ready alternate harness for the 1-click "Continue with <harness>" quota/model fallback CTA. */
+    resolveFallbackHarnessForOpenConversation?(failedAgentId?: string): import('@theia/qaap-shared-core/lib/common/qaap-harness-handoff-fallback').QaapFallbackHarnessChoice | undefined;
+    /** Switches the composer to `agentId` and immediately retries the failed turn in the open conversation. */
+    continueOpenFailedConversationWithHarness?(agentId: string): void | Promise<void>;
     /** Removes a project from the Work Hub list through the existing confirmed remove flow (missing-folder banner). */
     removeTranscriptProject?(project: MobileProjectEntry): void | Promise<void>;
 }

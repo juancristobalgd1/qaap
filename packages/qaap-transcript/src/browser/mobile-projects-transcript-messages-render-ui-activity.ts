@@ -272,6 +272,10 @@ export function buildTranscriptAgentFailureDialogOptionsExtracted(ctx: MobilePro
                 : undefined,
             onOpenBilling: ctx.host.openBillingSheet ? () => ctx.host.openBillingSheet?.() : undefined,
             onChangeModel: ctx.host.openTranscriptModelPicker ? () => ctx.host.openTranscriptModelPicker?.() : undefined,
+            fallbackHarness: input.canRetry ? ctx.host.resolveFallbackHarnessForOpenConversation?.(input.agentId) : undefined,
+            onContinueWithFallbackHarness: input.canRetry && ctx.host.continueOpenFailedConversationWithHarness
+                ? (nextAgentId: string) => ctx.host.continueOpenFailedConversationWithHarness?.(nextAgentId)
+                : undefined,
             agentLabel: input.agentId ? resolveAgentDisplayLabel(input.agentId) : undefined,
             agentId: input.agentId,
             agentMessage: input.agentMessage,

@@ -12,6 +12,7 @@ import {
     detectAgentFailureKind,
     detectAgentFailureProviderLabel,
     extractAgentBillingFailure,
+    extractAgentUsageLimitResetText,
     formatStoredAgentFailureMessage,
     isAgentBillingFailureKind,
     isAgentUsageLimitText,
@@ -24,6 +25,7 @@ import {
     resolveAgentTurnFailureMessage,
     summarizeCollapsedAgentFailure,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
+import type { QaapFallbackHarnessChoice } from '@theia/qaap-shared-core/lib/common/qaap-harness-handoff-fallback';
 import { shouldOpenTranscriptToolDetails as shouldOpenTranscriptToolDetailsSegment } from '../common/qaap-agent-transcript-segments';
 import { isTranscriptErrorOutput, isTranscriptTerminalOutputText } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
 import type { QaapAgentMessageDTO, QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -99,6 +101,10 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
             readonly onOpenBilling?: () => void | Promise<void>;
             /** Opens the composer's model picker; backs "Change model" on usage-limit and model-unavailable failures. */
             readonly onChangeModel?: () => void;
+            /** Ready alternate harness offered as a 1-click "Continue with <harness>" CTA on quota/model failures. */
+            readonly fallbackHarness?: QaapFallbackHarnessChoice;
+            /** Switches the composer and immediately retries the failed turn on `agentId` in the same conversation. */
+            readonly onContinueWithFallbackHarness?: (agentId: string) => void | Promise<void>;
             readonly agentMessage?: Pick<QaapAgentMessageDTO, 'role' | 'content' | 'error' | 'segments' | 'traceEvents'>;
             /**
              * The failed turn this card stands for. A turn that just failed for a missing sign-in opens the harness
@@ -362,30 +368,79 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
                 window.open(billingUrl, '_blank', 'noopener,noreferrer');
             });
             body.append(billingBtn);
-        } else if (isQuotaFailure) {
+        }
+
+        // A usage limit or a retired/unavailable model is cured by another harness or model, not by retrying the same one.
+        const canChangeModel = !authChallenge && (isAgentUsageLimitText(authSample) || failureKind === 'model_unavailable' || !!billingFailure);
+        const fallbackHarness = canChangeModel && options?.onContinueWithFallbackHarness ? options.fallbackHarness : undefined;
+
+        if (isQuotaFailure && !planLimit && !authChallenge && !isProviderKeyFailure && !billingFailure?.url) {
             const hint = document.createElement('p');
             hint.className = 'theia-mobile-agent-auth-login-hint';
-            hint.textContent = nls.localize(
-                'qaap/mobileProjects/quotaLimitHint',
-                'Pick another model or effort in the composer, then retry. We do not change effort automatically.',
-            );
+            const resetText = extractAgentUsageLimitResetText(authSample);
+            if (fallbackHarness && resetText) {
+                hint.textContent = nls.localize(
+                    'qaap/mobileProjects/quotaLimitHintWithResetAndFallback',
+                    'Limit resets {0}. Continue immediately with {1}, or pick another model in the composer.',
+                    resetText,
+                    fallbackHarness.label,
+                );
+            } else if (fallbackHarness) {
+                hint.textContent = nls.localize(
+                    'qaap/mobileProjects/quotaLimitHintWithFallback',
+                    'Continue immediately with {0}, or pick another model in the composer.',
+                    fallbackHarness.label,
+                );
+            } else {
+                hint.textContent = nls.localize(
+                    'qaap/mobileProjects/quotaLimitHint',
+                    'Pick another model or effort in the composer, then retry. We do not change effort automatically.',
+                );
+            }
             body.append(hint);
         }
 
-        // A usage limit or a retired/unavailable model is cured by another model, not by retrying this one.
-        const canChangeModel = !authChallenge && (isAgentUsageLimitText(authSample) || failureKind === 'model_unavailable' || !!billingFailure);
-        if (canChangeModel && options?.onChangeModel) {
-            const changeModelBtn = document.createElement('button');
-            changeModelBtn.type = 'button';
-            changeModelBtn.className = 'theia-mobile-agent-turn-failure-change-model codicon codicon-settings-gear';
-            changeModelBtn.textContent = nls.localize('qaap/mobileProjects/transcriptChangeModel', 'Change model');
-            changeModelBtn.setAttribute('aria-label', changeModelBtn.textContent);
-            changeModelBtn.addEventListener('click', event => {
-                event.stopPropagation();
-                event.preventDefault();
-                options.onChangeModel?.();
-            });
-            body.append(changeModelBtn);
+        if (canChangeModel && (fallbackHarness || options?.onChangeModel)) {
+            const recoveryActions = document.createElement('div');
+            recoveryActions.className = 'theia-mobile-agent-turn-failure-actions';
+            if (fallbackHarness && options?.onContinueWithFallbackHarness) {
+                const switchBtn = document.createElement('button');
+                switchBtn.type = 'button';
+                switchBtn.className = 'theia-mobile-agent-turn-failure-switch-harness theia-mod-primary codicon codicon-arrow-swap';
+                switchBtn.textContent = nls.localize(
+                    'qaap/mobileProjects/transcriptContinueWithHarness',
+                    'Continue with {0}',
+                    fallbackHarness.label,
+                );
+                switchBtn.setAttribute('aria-label', switchBtn.textContent);
+                switchBtn.dataset.fallbackAgentId = fallbackHarness.agentId;
+                switchBtn.addEventListener('click', event => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    if (switchBtn.disabled) {
+                        return;
+                    }
+                    switchBtn.disabled = true;
+                    void Promise.resolve(options.onContinueWithFallbackHarness!(fallbackHarness.agentId)).finally(() => {
+                        switchBtn.disabled = false;
+                    });
+                });
+                recoveryActions.append(switchBtn);
+            }
+            if (options?.onChangeModel) {
+                const changeModelBtn = document.createElement('button');
+                changeModelBtn.type = 'button';
+                changeModelBtn.className = 'theia-mobile-agent-turn-failure-change-model codicon codicon-settings-gear';
+                changeModelBtn.textContent = nls.localize('qaap/mobileProjects/transcriptChangeModel', 'Change model');
+                changeModelBtn.setAttribute('aria-label', changeModelBtn.textContent);
+                changeModelBtn.addEventListener('click', event => {
+                    event.stopPropagation();
+                    event.preventDefault();
+                    options.onChangeModel?.();
+                });
+                recoveryActions.append(changeModelBtn);
+            }
+            body.append(recoveryActions);
         }
 
         const technical = technicalContent?.trim();
