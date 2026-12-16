@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as crypto from 'crypto';
 import type { ChildProcess } from 'child_process';
 import { quoteShellArg } from './qaap-agent-task-runner-utils';
 
@@ -208,12 +209,23 @@ export class QaapCodexAppServerPool {
         return Math.max(100, this.options.idleTtlMs ?? QAAP_CODEX_APP_SERVER_IDLE_TTL_MS);
     }
 
-    /** Computes the tenant- and workspace-scoped pool key. */
+    /** Computes the tenant-, workspace-, and effective-environment-scoped pool key (hashed so secrets stay out of keys). */
     static buildKey(options: Pick<QaapCodexAppServerSpawnOptions, 'codexBin' | 'cwd' | 'env' | 'poolKey'>): string {
         const codexBin = options.codexBin?.trim() || 'codex';
-        const codexHome = options.env.CODEX_HOME ?? '';
         const scope = options.poolKey ?? '';
-        return `${codexBin}\0${codexHome}\0${options.cwd}\0${scope}`;
+        const envHash = crypto.createHash('sha256');
+        const keys = Object.keys(options.env).sort();
+        for (const key of keys) {
+            const value = options.env[key];
+            if (value === undefined) {
+                continue;
+            }
+            envHash.update(key);
+            envHash.update('=');
+            envHash.update(value);
+            envHash.update('\0');
+        }
+        return `${codexBin}\0${options.cwd}\0${scope}\0${envHash.digest('hex')}`;
     }
 
     /** Current number of warm idle workers held in the pool (for diagnostics/tests). */

@@ -395,6 +395,7 @@ async function sampleViaPooledAppServer(
         return undefined;
     }
     let keepWorker = false;
+    let threadLoaded = false;
     try {
         const resumed = await lease.worker.call('thread/resume', {
             threadId: options.threadId,
@@ -403,6 +404,7 @@ async function sampleViaPooledAppServer(
             approvalPolicy: 'never',
             persistExtendedHistory: false,
         }, remainingMs()) as { thread?: { turns?: Array<{ id?: unknown }> } } | undefined;
+        threadLoaded = true;
         const turns = resumed?.thread?.turns;
         const lastTurnId = Array.isArray(turns) && turns.length > 0 ? turns[turns.length - 1]?.id : undefined;
         if (typeof lastTurnId !== 'string' || !lastTurnId.trim()) {
@@ -433,6 +435,16 @@ async function sampleViaPooledAppServer(
         }
         return undefined;
     } finally {
+        if (keepWorker && threadLoaded && lease.worker.isAlive()) {
+            try {
+                await lease.worker.call('thread/unsubscribe', {
+                    threadId: options.threadId,
+                }, Math.min(2_000, remainingMs()));
+            } catch {
+                // Unloading failed: discard the worker so loaded thread histories never accumulate.
+                keepWorker = false;
+            }
+        }
         if (keepWorker && lease.worker.isAlive()) {
             lease.release();
         } else {

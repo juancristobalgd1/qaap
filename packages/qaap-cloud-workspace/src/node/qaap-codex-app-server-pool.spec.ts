@@ -197,4 +197,46 @@ describe('QaapCodexAppServerPool', () => {
             pool.disposeAll();
         }
     });
+
+    it('isolates workers when effective harness env differs (e.g. OPENAI_API_KEY / OPENAI_BASE_URL)', async () => {
+        const pool = new QaapCodexAppServerPool({ maxIdleWorkers: 2, idleTtlMs: 60_000 });
+        const spawned: FakeAppServer[] = [];
+        const spawnAppServer = (): ChildProcess => {
+            const fake = createFakeAppServer();
+            spawned.push(fake);
+            return fake.child;
+        };
+        const killProcessTree = (child: ChildProcess): void => {
+            const target = spawned.find(entry => entry.child === child);
+            if (target) {
+                target.killed = true;
+                (target.child as unknown as { killed: boolean }).killed = true;
+            }
+        };
+
+        try {
+            const lease1 = await pool.lease({
+                cwd: '/repo/a',
+                env: { CODEX_HOME: '/home/u1/.codex', OPENAI_API_KEY: 'sk-first', OPENAI_BASE_URL: 'https://a.example' },
+                poolKey: 'uid:1001',
+                spawnAppServer,
+                killProcessTree,
+            });
+            lease1.release();
+
+            const lease2 = await pool.lease({
+                cwd: '/repo/a',
+                env: { CODEX_HOME: '/home/u1/.codex', OPENAI_API_KEY: 'sk-second', OPENAI_BASE_URL: 'https://b.example' },
+                poolKey: 'uid:1001',
+                spawnAppServer,
+                killProcessTree,
+            });
+            expect(lease2.worker.reused).to.equal(false);
+            expect(spawned).to.have.lengthOf(2);
+            expect(lease2.worker.key).to.not.contain('sk-second');
+            lease2.release();
+        } finally {
+            pool.disposeAll();
+        }
+    });
 });

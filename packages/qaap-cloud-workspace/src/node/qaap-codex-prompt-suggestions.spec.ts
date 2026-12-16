@@ -253,6 +253,8 @@ describe('qaap-codex-prompt-suggestions', () => {
                     respond({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: 'thr-codex-1', turns: [{ id: 'turn-codex-1' }] } } });
                 } else if (msg.method === 'thread/sample') {
                     respond({ jsonrpc: '2.0', id: msg.id, result: { text: 'Run npm test to verify' } });
+                } else if (msg.method === 'thread/unsubscribe') {
+                    respond({ jsonrpc: '2.0', id: msg.id, result: { status: 'unsubscribed' } });
                 }
             });
             const task: QaapAgentTask = {
@@ -345,6 +347,8 @@ describe('qaap-codex-prompt-suggestions', () => {
                         respond({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: 'thr-1', turns: [{ id: 'turn-1' }] } } });
                     } else if (msg.method === 'thread/sample') {
                         respond({ jsonrpc: '2.0', id: msg.id, result: { text: 'Add a regression test' } });
+                    } else if (msg.method === 'thread/unsubscribe') {
+                        respond({ jsonrpc: '2.0', id: msg.id, result: { status: 'unsubscribed' } });
                     }
                 });
                 return fakeServer.child;
@@ -375,6 +379,44 @@ describe('qaap-codex-prompt-suggestions', () => {
                 expect(spawns).to.equal(1);
                 expect(seenMethods.filter(m => m === 'initialize')).to.have.lengthOf(1);
                 expect(seenMethods.filter(m => m === 'thread/sample')).to.have.lengthOf(2);
+                expect(seenMethods.filter(m => m === 'thread/unsubscribe')).to.have.lengthOf(2);
+            } finally {
+                pool.disposeAll();
+            }
+        });
+
+        it('discards the pooled worker when thread/unsubscribe fails so thread memory cannot accumulate', async () => {
+            const pool = new QaapCodexAppServerPool({ maxIdleWorkers: 1, idleTtlMs: 60_000 });
+            const support = new QaapCodexPromptSuggestionSupport();
+            let killed = 0;
+            const spawnAppServer = (): ChildProcess => {
+                const fakeServer = createFakeAppServer((msg, respond) => {
+                    if (msg.method === 'initialize') {
+                        respond({ jsonrpc: '2.0', id: msg.id, result: {} });
+                    } else if (msg.method === 'thread/resume') {
+                        respond({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: 'thr-1', turns: [{ id: 'turn-1' }] } } });
+                    } else if (msg.method === 'thread/sample') {
+                        respond({ jsonrpc: '2.0', id: msg.id, result: { text: 'Add a regression test' } });
+                    } else if (msg.method === 'thread/unsubscribe') {
+                        respond({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'cleanup failed' } });
+                    }
+                });
+                return fakeServer.child;
+            };
+            try {
+                const text = await sampleCodexPromptSuggestion({
+                    cwd: logDir,
+                    threadId: 'thr-1',
+                    env: { CODEX_HOME: '/home/u/.codex' },
+                    pool,
+                    poolKey: 'u:1000',
+                    support,
+                    spawnAppServer,
+                    killProcessTree: () => { killed++; },
+                });
+                expect(text).to.equal('Add a regression test');
+                expect(killed).to.equal(1);
+                expect(pool.idleCount()).to.equal(0);
             } finally {
                 pool.disposeAll();
             }
