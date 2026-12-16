@@ -298,6 +298,12 @@ export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsT
     };
 }
 
+/** {@link isTranscriptComposerHandoffReadOnlyExtracted} for a task conversation (never the new-task composer). */
+export function isTranscriptComposerHandoffLockedExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    summary: QaapAgentConversationSummaryDTO): boolean {
+    return !isAgentsHubIdleConversationSummary(summary) && isTranscriptComposerHandoffReadOnlyExtracted(ctx);
+}
+
 /** True while the composer must not send (the conversation lives on the other side or is moving). */
 export function isTranscriptComposerHandoffReadOnlyExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): boolean {
     const state = resolveTranscriptCloudHandoffStateExtracted(ctx);
@@ -314,6 +320,10 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     const state = resolveTranscriptCloudHandoffStateExtracted(ctx, latest);
     const chatHost = ctx.host.transcriptChatHost;
     const service = ctx.host.cloudHandoff;
+    const column = ctx.host.transcriptComposerHost?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
+    // Text typed before the lock (or a send the lock refused) stays in the composer as a draft: offer to copy it.
+    const draft = readTranscriptComposerHandoffDraft(ctx, column);
+    const offerDraft = state?.phase === 'cloud' && !state.inFlight && !state.returnedToDesktop && !!draft.trim();
     if (chatHost?.isConnected && mounted) {
         syncQaapCloudHandoffBanner({
             anchor: chatHost,
@@ -325,11 +335,35 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
             },
             onOpenWeb: () => service?.openOnWeb(mounted.id),
             onContinueOnPhone: service?.isAvailable() ? () => service.showContinueOnPhone(mounted.id) : undefined,
+            onCopyDraft: offerDraft ? () => { void copyQaapCloudHandoffDraft(readTranscriptComposerHandoffDraft(ctx, column)); } : undefined,
         });
     }
-    const column = ctx.host.transcriptComposerHost?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
     if (column) {
         applyQaapCloudHandoffComposerReadOnly(column, state);
+    }
+}
+
+/** The composer's unsent text: what the input shows, else the draft state (the input may not be rebuilt yet). */
+export function readTranscriptComposerHandoffDraft(ctx: MobileProjectsTranscriptStickyComposerUiContext, column: HTMLElement | null | undefined): string {
+    const input = column?.querySelector<HTMLTextAreaElement>('textarea.theia-mobile-projects-sticky-composer-input');
+    return input?.value.trim() ? input.value : (ctx.host.transcriptComposerDraft ?? '');
+}
+
+/** "Copy your draft": the clipboard gets the text, and a toast says whether it worked. Never sends it anywhere. */
+export async function copyQaapCloudHandoffDraft(draft: string,
+    clipboard: Pick<Clipboard, 'writeText'> | undefined = typeof navigator !== 'undefined' ? navigator.clipboard : undefined): Promise<boolean> {
+    try {
+        if (!clipboard || !draft.trim()) {
+            throw new Error('clipboard unavailable');
+        }
+        await clipboard.writeText(draft);
+        MobileSnackbar.show(nls.localize('qaap/handoff/draftCopied', 'Draft copied. Paste it in the cloud conversation.'), { kind: 'success', duration: 2400 });
+        return true;
+    } catch (error) {
+        console.warn('[qaap-cloud-handoff] could not copy the draft', error);
+        MobileSnackbar.show(nls.localize('qaap/handoff/draftCopyFailed',
+            'Could not copy the draft. It stays in the composer and is there again when you bring the conversation back.'), { kind: 'warning', duration: 5000 });
+        return false;
     }
 }
 
@@ -422,16 +456,18 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
 }
 
 export function refreshTranscriptComposerActivityIfNeededExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, conv: QaapAgentConversationDTO): void {
-    if (!ctx.isComposerBackgroundWorkAllowed()) {
-        return;
-    }
     const summary = ctx.host.transcriptComposerSummary;
     const project = ctx.host.transcriptComposerProject;
     if (!summary || summary.id !== conv.id || !project || !ctx.host.transcriptComposerHost?.isConnected) {
         return;
     }
-    syncTranscriptTaskPrConsentBannerExtracted(ctx, conv);
+    // The cloud lock is cheap (keyed DOM) and must follow the lease even while the window is in the background: a user
+    // coming back to it must never type into a composer whose conversation already lives in the cloud.
     syncTranscriptCloudHandoffExtracted(ctx, conv);
+    if (!ctx.isComposerBackgroundWorkAllowed()) {
+        return;
+    }
+    syncTranscriptTaskPrConsentBannerExtracted(ctx, conv);
     const turnSettled = conv.status !== 'streaming';
     if (turnSettled && ctx.hasComposerFileActivity(conv)) {
         if (ctx.shouldRefetchComposerGitSnapshot(conv.id, conv)) {

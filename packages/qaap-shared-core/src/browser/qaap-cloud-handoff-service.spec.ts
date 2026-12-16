@@ -135,6 +135,13 @@ class TestHandoffService extends QaapCloudHandoffService {
         this.progress.push('<end>');
     }
 
+    movedNotices: string[] = [];
+
+    protected override notifyMoved(conversationId: string): void {
+        this.movedNotices.push(conversationId);
+        this.successes.push('Moved to Qaaq cloud');
+    }
+
     protected override notifySuccess(message: string): void {
         this.successes.push(message);
     }
@@ -704,6 +711,29 @@ describe('QaapCloudHandoffService', () => {
             } finally {
                 globalThis.fetch = originalFetch;
             }
+        });
+    });
+
+    describe('after a move', () => {
+        it('"Moved to Qaaq cloud" offers "Open in cloud" with this conversation\'s cloud URL', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            const opened: Array<{ url: string; external?: boolean }> = [];
+            (service as unknown as { windowService: unknown }).windowService = {
+                openNewWindow: (url: string, options?: { external?: boolean }) => { opened.push({ url, external: options?.external }); },
+            };
+            QaapCloudHandoffService.prototype['notifyMoved'].call(service, 'conv 1');
+            const action = document.querySelector<HTMLButtonElement>('.theia-mobile-snackbar-action');
+            expect(document.querySelector('.theia-mobile-snackbar')?.textContent).to.contain('Moved to Qaaq cloud');
+            expect(action?.textContent).to.equal('Open in cloud');
+            action!.click();
+            expect(opened).to.deep.equal([{ url: 'https://qaaq.dev/?qaap_conversation=conv%201', external: true }]);
+        });
+
+        it('the move reports success through it for the moved conversation', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            service.replies.push(() => PREVIEW, () => ({ ok: true, state: 'cloud', epoch: 1 }));
+            expect(await service.moveToCloud(MOVE)).to.equal('moved');
+            expect(service.movedNotices).to.deep.equal(['conv-1']);
         });
     });
 });

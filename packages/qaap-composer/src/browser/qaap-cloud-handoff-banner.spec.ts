@@ -21,6 +21,9 @@ import {
     syncQaapCloudHandoffBanner,
 } from './qaap-cloud-handoff-banner';
 import {
+    copyQaapCloudHandoffDraft,
+    readTranscriptComposerHandoffDraft,
+    refreshTranscriptComposerActivityIfNeededExtracted,
     isTranscriptComposerHandoffReadOnlyExtracted,
     resolveTranscriptComposerCloudMoveExtracted,
     syncTranscriptCloudHandoffExtracted,
@@ -45,7 +48,12 @@ function composerColumn(): HTMLElement {
     input.placeholder = 'Follow up on this task…';
     const send = document.createElement('button');
     send.className = 'theia-mobile-projects-sticky-composer-send';
-    column.append(input, send);
+    const controls = document.createElement('div');
+    controls.className = 'theia-mobile-projects-sticky-composer-controls-row';
+    const picker = document.createElement('button');
+    picker.className = 'theia-mobile-projects-sticky-composer-agent';
+    controls.append(picker);
+    column.append(input, send, controls);
     return column;
 }
 
@@ -76,7 +84,7 @@ describe('cloud handoff banner and read-only composer', () => {
 
     useSuiteJSDOM();
 
-    it('shows "Running in the cloud" with Open on qaaq.dev and a primary Bring back, above the transcript', () => {
+    it('shows "Running in Qaaq cloud" with Open in cloud and a primary "Bring back to this Mac", above the transcript', () => {
         const { parent, chatHost } = transcript();
         const calls: string[] = [];
         const banner = syncQaapCloudHandoffBanner({
@@ -85,9 +93,11 @@ describe('cloud handoff banner and read-only composer', () => {
         })!;
         expect(parent.firstElementChild).to.equal(banner);
         expect(banner.querySelector('.codicon-cloud')).to.not.equal(null);
-        expect(banner.textContent).to.contain('Running in the cloud').and.to.contain('Open on qaaq.dev');
+        expect(banner.textContent).to.contain('Running in Qaaq cloud').and.to.contain('Open in cloud');
         const bringBack = banner.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-bring-back')!;
+        expect(bringBack.textContent).to.equal('Bring back to this Mac');
         expect(bringBack.classList.contains('main')).to.equal(true);
+        expect(banner.querySelector('.qaap-cloud-handoff-banner-copy-draft'), 'no draft, no Copy').to.equal(null);
         bringBack.click();
         banner.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-open')!.click();
         expect(calls).to.deep.equal(['bring-back', 'open-web']);
@@ -159,10 +169,16 @@ describe('cloud handoff banner and read-only composer', () => {
         applyQaapCloudHandoffComposerReadOnly(column, { phase: 'cloud', inFlight: false });
         expect(column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS)).to.equal(true);
         expect(input.disabled).to.equal(true);
-        expect(input.placeholder).to.equal('This conversation is running in the cloud. Bring it back to continue here.');
+        expect(input.placeholder).to.equal('This conversation is in Qaaq cloud. Bring it back to this Mac to continue here.');
         expect(column.querySelector<HTMLButtonElement>('button')!.disabled).to.equal(true);
+        // Model picker, attachments and Send are inert while locked.
+        const controls = column.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-controls-row')!;
+        expect(controls.hasAttribute('inert')).to.equal(true);
+        expect(controls.getAttribute('aria-disabled')).to.equal('true');
         applyQaapCloudHandoffComposerReadOnly(column, { phase: 'local', inFlight: false });
         expect(input.disabled).to.equal(false);
+        expect(controls.hasAttribute('inert')).to.equal(false);
+        expect(controls.hasAttribute('aria-disabled')).to.equal(false);
         expect(input.placeholder).to.equal('Follow up on this task…');
         expect(column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS)).to.equal(false);
     });
@@ -203,6 +219,46 @@ describe('cloud handoff banner and read-only composer', () => {
             syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2 } });
             expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
             expect(column.querySelector('textarea')!.disabled).to.equal(false);
+        });
+
+        it('keeps text typed before the lock and offers "Copy your draft" in the banner (never sent)', async () => {
+            const calls: string[] = [];
+            const { ctx, parent, column } = context(fakeService(true, calls), 'cloud');
+            const input = column.querySelector('textarea')!;
+            input.value = 'please also fix the footer';
+            syncTranscriptCloudHandoffExtracted(ctx);
+            expect(input.disabled).to.equal(true);
+            expect(input.value, 'the draft stays in the composer').to.equal('please also fix the footer');
+            expect(readTranscriptComposerHandoffDraft(ctx, column)).to.equal('please also fix the footer');
+            const copy = parent.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-copy-draft')!;
+            expect(copy.textContent).to.equal('Copy your draft');
+            expect(calls.filter(call => call.startsWith('move')), 'nothing sent or moved').to.deep.equal([]);
+            // From the draft state when the input was rebuilt empty.
+            input.value = '';
+            (ctx.host as { transcriptComposerDraft?: string }).transcriptComposerDraft = 'saved draft';
+            expect(readTranscriptComposerHandoffDraft(ctx, column)).to.equal('saved draft');
+        });
+
+        it('copies the draft to the clipboard and says so; a failing clipboard keeps it in the composer', async () => {
+            const written: string[] = [];
+            expect(await copyQaapCloudHandoffDraft('my draft', { writeText: async (text: string) => { written.push(text); } })).to.equal(true);
+            expect(written).to.deep.equal(['my draft']);
+            expect(document.querySelector('.theia-mobile-snackbar')?.textContent).to.contain('Draft copied');
+            expect(await copyQaapCloudHandoffDraft('my draft', { writeText: async () => { throw new Error('denied'); } })).to.equal(false);
+            expect(document.querySelector('.theia-mobile-snackbar')?.textContent).to.contain('stays in the composer');
+            expect(await copyQaapCloudHandoffDraft('my draft', undefined)).to.equal(false);
+        });
+
+        it('locks from a lease-only update even when the window is in the background, and unlocks when brought back', () => {
+            const { ctx, parent, column } = context(fakeService(true), undefined);
+            Object.assign(ctx.host, { transcriptComposerProject: { id: 'p1' } });
+            Object.assign(ctx, { isComposerBackgroundWorkAllowed: () => false });
+            refreshTranscriptComposerActivityIfNeededExtracted(ctx, { id: 'c1', handoff: { state: 'cloud', epoch: 1 } } as never);
+            expect(column.querySelector('textarea')!.disabled).to.equal(true);
+            expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.not.equal(null);
+            refreshTranscriptComposerActivityIfNeededExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2 } } as never);
+            expect(column.querySelector('textarea')!.disabled).to.equal(false);
+            expect(parent.querySelector(`.${QAAP_CLOUD_HANDOFF_BANNER_CLASS}`)).to.equal(null);
         });
 
         it('wires Continue on phone and Open on qaaq.dev to this conversation on the desktop', () => {

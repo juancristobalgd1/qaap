@@ -14,6 +14,8 @@ import {
 export const QAAP_CLOUD_HANDOFF_BANNER_CLASS = 'qaap-cloud-handoff-banner';
 /** Set on the sticky composer column while the conversation cannot take turns on this computer. */
 export const QAAP_CLOUD_HANDOFF_READONLY_CLASS = 'qaap-mod-handoff-readonly';
+/** Composer controls made inert while the conversation lives on the other side (picker, attachments, Send…). */
+export const QAAP_CLOUD_HANDOFF_LOCKED_CONTROLS_SELECTOR = '.theia-mobile-projects-sticky-composer-controls-row, .theia-mobile-projects-sticky-composer-input-actions';
 
 export interface QaapCloudHandoffBannerActions {
     readonly onBringBack: () => void;
@@ -22,6 +24,11 @@ export interface QaapCloudHandoffBannerActions {
     readonly onOpenWeb: () => void;
     /** Opens the "Continue on phone" QR + deep-link dialog for this moved conversation. */
     readonly onContinueOnPhone?: () => void;
+    /**
+     * The composer still holds text the user typed (before the lock, or a send the lock refused): the banner offers
+     * "Copy your draft" so it is never lost. Never sent anywhere.
+     */
+    readonly onCopyDraft?: () => void;
 }
 
 export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerActions {
@@ -32,8 +39,8 @@ export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerAct
     readonly state: QaapCloudHandoffUiState | undefined;
 }
 
-function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean): string {
-    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${hasPhoneAction ? 1 : 0}`;
+function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean, hasDraft: boolean): string {
+    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}`;
 }
 
 /**
@@ -55,7 +62,7 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
         existing?.remove();
         return undefined;
     }
-    const key = bannerKey(options.conversationId, state, !!options.onContinueOnPhone);
+    const key = bannerKey(options.conversationId, state, !!options.onContinueOnPhone, !!options.onCopyDraft);
     if (existing?.dataset.handoffKey === key) {
         return existing;
     }
@@ -121,12 +128,18 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
             : nls.localize('qaap/handoff/banner/returning', 'Bringing it back to this computer…');
     } else if (state.phase === 'cloud') {
         icon.className = 'codicon codicon-cloud';
-        text.textContent = nls.localize('qaap/handoff/banner/inCloud', 'Running in the cloud');
+        text.textContent = nls.localize('qaap/handoff/banner/inQaaqCloud', 'Running in Qaaq cloud');
+        if (options.onCopyDraft) {
+            actions.append(button(nls.localize('qaap/handoff/banner/copyDraft', 'Copy your draft'), 'qaap-cloud-handoff-banner-copy-draft', options.onCopyDraft));
+        }
         const phoneBtn = continueOnPhone();
         if (phoneBtn) {
             actions.append(phoneBtn);
         }
-        actions.append(openWeb(), button(nls.localize('qaap/handoff/bringBack', 'Bring back'), 'qaap-cloud-handoff-banner-bring-back', options.onBringBack, true));
+        actions.append(
+            button(nls.localize('qaap/handoff/banner/openInCloud', 'Open in cloud'), 'qaap-cloud-handoff-banner-open', options.onOpenWeb),
+            button(nls.localize('qaap/handoff/banner/bringBackToMac', 'Bring back to this Mac'), 'qaap-cloud-handoff-banner-bring-back', options.onBringBack, true),
+        );
     } else if (state.phase === 'moving') {
         icon.className = 'codicon codicon-warning';
         text.textContent = nls.localize('qaap/handoff/banner/moveInterrupted',
@@ -161,6 +174,19 @@ export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state
     const reason = !readOnly ? '' : state?.returnedToDesktop ? 'desktop' : 'cloud';
     const input = column.querySelector<HTMLTextAreaElement>('textarea.theia-mobile-projects-sticky-composer-input');
     const send = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send');
+    // Model picker, attachments, approvals and Send: inert while locked (no clicks, no focus), live again when local.
+    // Re-applied on every sync, so a control row the composer rebuilt meanwhile is covered too.
+    for (const controls of Array.from(column.querySelectorAll<HTMLElement>(QAAP_CLOUD_HANDOFF_LOCKED_CONTROLS_SELECTOR))) {
+        controls.toggleAttribute('inert', readOnly);
+        if (readOnly) {
+            controls.setAttribute('aria-disabled', 'true');
+        } else {
+            controls.removeAttribute('aria-disabled');
+        }
+    }
+    if (readOnly && send) {
+        send.disabled = true;
+    }
     const wasReadOnly = column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS);
     const prevReason = column.dataset.qaapHandoffReadonlyReason ?? '';
     if (readOnly === wasReadOnly && reason === prevReason) {
@@ -182,8 +208,8 @@ export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state
         input.placeholder = state?.returnedToDesktop
             ? nls.localize('qaap/handoff/composerReturnedDesktop',
                 'This conversation is back on your computer. Move it to the cloud from your desktop app to continue here.')
-            : nls.localize('qaap/handoff/composerReadOnly',
-                'This conversation is running in the cloud. Bring it back to continue here.');
+            : nls.localize('qaap/handoff/composerInQaaqCloud',
+                'This conversation is in Qaaq cloud. Bring it back to this Mac to continue here.');
         input.setAttribute('aria-label', input.placeholder);
         input.disabled = true;
         if (send) {

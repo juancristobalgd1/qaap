@@ -77,6 +77,13 @@
   pointer-events: none;
 }
 
+/* Model picker, attachments and the other composer controls: inert (set from TS) and visibly so. */
+.theia-mobile-projects-sticky-composer-column.qaap-mod-handoff-readonly .theia-mobile-projects-sticky-composer-controls-row,
+.theia-mobile-projects-sticky-composer-column.qaap-mod-handoff-readonly .theia-mobile-projects-sticky-composer-input-actions {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 /* Transcript: "Moved to cloud · …" / "Back on this computer · …" rows and the "ran in the cloud" badge. */
 .qaap-transcript-handoff-notice {
   display: flex;
