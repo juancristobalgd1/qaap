@@ -686,18 +686,23 @@ export class QaapConversationWorktreeService {
     }
 
     /**
-     * Removes a managed conversation worktree after its linked pull request was merged, ONLY when
-     * the working tree has zero uncommitted changes. Never discards dirty edits.
+     * Removes a managed conversation worktree after its linked pull request was merged, ONLY when:
+     * 1. the working tree has zero uncommitted changes, AND
+     * 2. the worktree's local `HEAD` is confirmed to be at (or an ancestor of) `mergedHeadSha`,
+     *    so newer local commits made after the PR's last push are never lost.
      */
     async removeCleanWorktreeAfterMerge(input: {
         readonly worktreePath: string;
         readonly branch: string;
         readonly baseCwd: string;
+        /** Commit SHA of the merged PR head; required to verify no unmerged local commits exist. */
+        readonly mergedHeadSha?: string;
     }): Promise<'removed' | 'dirty' | 'missing'> {
         try {
             const worktreePath = path.resolve(input.worktreePath ?? '');
             const baseCwd = path.resolve(input.baseCwd ?? '');
             const branch = (input.branch ?? '').trim();
+            const mergedHeadSha = (input.mergedHeadSha ?? '').trim();
             if (!branch || !this.isManagedWorktreePath(worktreePath) || worktreePath === baseCwd || !this.isDirectory(baseCwd)) {
                 return 'missing';
             }
@@ -706,9 +711,24 @@ export class QaapConversationWorktreeService {
                 await this.mutatingGit(baseCwd, ['worktree', 'prune']).catch(() => undefined);
                 return 'missing';
             }
+            if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/i.test(mergedHeadSha)) {
+                return 'dirty';
+            }
             const status = await this.git(worktreePath, ['status', '--porcelain']);
             if (status.trim().length > 0) {
                 return 'dirty';
+            }
+            const localHead = (await this.git(worktreePath, ['rev-parse', 'HEAD'])).trim();
+            if (!localHead) {
+                return 'dirty';
+            }
+            if (localHead.toLowerCase() !== mergedHeadSha.toLowerCase()) {
+                const included = await this.git(worktreePath, ['merge-base', '--is-ancestor', localHead, mergedHeadSha])
+                    .then(() => true)
+                    .catch(() => false);
+                if (!included) {
+                    return 'dirty';
+                }
             }
             await this.ensureTenantContainerReady(baseCwd);
             await this.removeWorktree(baseCwd, worktreePath);

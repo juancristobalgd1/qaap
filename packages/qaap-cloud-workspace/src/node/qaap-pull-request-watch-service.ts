@@ -621,17 +621,24 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                     reviews: [],
                     comments: [],
                 });
+                // Re-read the conversation after the async GitHub call so a turn that started
+                // while `getPull` was in flight never loses its working directory.
+                const latestConv = this.store.get(conversationId);
                 let cleanedWorktree = false;
                 if (prState === 'merged'
-                    && conv.worktreeBranch
-                    && conv.parallelBaseCwd
-                    && conv.cwd !== conv.parallelBaseCwd
-                    && conv.status !== 'streaming'
+                    && latestConv
+                    && latestConv.worktreeBranch
+                    && latestConv.parallelBaseCwd
+                    && latestConv.cwd !== latestConv.parallelBaseCwd
+                    && latestConv.status !== 'streaming'
+                    && !(latestConv.pendingUserMessages?.length)
+                    && pull.headSha
                     && this.worktrees?.removeCleanWorktreeAfterMerge) {
                     const cleanup = await this.worktrees.removeCleanWorktreeAfterMerge({
-                        worktreePath: conv.cwd,
-                        branch: conv.worktreeBranch,
-                        baseCwd: conv.parallelBaseCwd,
+                        worktreePath: latestConv.cwd,
+                        branch: latestConv.worktreeBranch,
+                        baseCwd: latestConv.parallelBaseCwd,
+                        mergedHeadSha: pull.headSha,
                     }).catch(() => 'dirty' as const);
                     cleanedWorktree = cleanup === 'removed';
                 }

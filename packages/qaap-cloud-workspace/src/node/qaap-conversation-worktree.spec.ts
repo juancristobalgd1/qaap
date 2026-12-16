@@ -781,22 +781,41 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
         expect(fs.readFileSync(path.join(created.worktreePath, 'remote.txt'), 'utf8')).to.equal('from origin\n');
     });
 
-    it('removes a clean worktree after PR merge and preserves a dirty worktree', async () => {
+    it('removes a clean worktree only when local HEAD is included in mergedHeadSha and preserves dirty or ahead trees', async () => {
         const service = createService();
         const dirty = await service.create(baseRepo, 'alice');
+        const dirtySha = git(dirty.worktreePath, 'rev-parse', 'HEAD').trim();
         fs.writeFileSync(path.join(dirty.worktreePath, 'uncommitted.txt'), 'wip\n');
         expect(await service.removeCleanWorktreeAfterMerge({
             worktreePath: dirty.worktreePath,
             branch: dirty.branch,
             baseCwd: baseRepo,
+            mergedHeadSha: dirtySha,
         })).to.equal('dirty');
         expect(fs.existsSync(dirty.worktreePath)).to.equal(true);
 
+        // Clean tree with a newer local commit NOT included in the merged PR head must be preserved.
+        const ahead = await service.create(baseRepo, 'alice');
+        const mergedSha = git(ahead.worktreePath, 'rev-parse', 'HEAD').trim();
+        fs.writeFileSync(path.join(ahead.worktreePath, 'extra.txt'), 'unpushed commit\n');
+        git(ahead.worktreePath, 'add', 'extra.txt');
+        git(ahead.worktreePath, 'commit', '-q', '-m', 'local commit after push');
+        expect(await service.removeCleanWorktreeAfterMerge({
+            worktreePath: ahead.worktreePath,
+            branch: ahead.branch,
+            baseCwd: baseRepo,
+            mergedHeadSha: mergedSha,
+        })).to.equal('dirty');
+        expect(fs.existsSync(ahead.worktreePath)).to.equal(true);
+
+        // Clean tree whose HEAD matches mergedHeadSha is removed cleanly.
         const clean = await service.create(baseRepo, 'alice');
+        const cleanSha = git(clean.worktreePath, 'rev-parse', 'HEAD').trim();
         expect(await service.removeCleanWorktreeAfterMerge({
             worktreePath: clean.worktreePath,
             branch: clean.branch,
             baseCwd: baseRepo,
+            mergedHeadSha: cleanSha,
         })).to.equal('removed');
         expect(fs.existsSync(clean.worktreePath)).to.equal(false);
     });
