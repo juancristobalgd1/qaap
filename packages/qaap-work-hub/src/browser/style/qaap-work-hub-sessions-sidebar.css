@@ -3549,8 +3549,38 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
   --qaap-ct-accent: var(--theia-textLink-foreground, #3794ff);
 }
 
-.qaap-work-hub-control-tower-clear {
+.qaap-work-hub-control-tower-active-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qaap-work-hub-control-tower-bulk-action {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 16%, transparent);
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  color: var(--theia-foreground);
+  border-radius: 6px;
+  padding: 2px 7px;
+  height: 22px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.qaap-work-hub-control-tower-bulk-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+}
+
+.qaap-work-hub-control-tower-bulk-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.qaap-work-hub-control-tower-clear {
   display: inline-flex;
   align-items: center;
   justify-content: center;
