@@ -147,12 +147,12 @@ describe('qaap-work-hub-control-tower', () => {
         const fpWorking = buildQaapControlTowerFingerprint(model, 'working', false, 'fail-1');
         expect(fpNeeds).to.not.equal(fpOtherCurrent);
         expect(fpNeeds).to.not.equal(fpWorking);
-        // Streaming title changes do not churn the structural fingerprint.
+        // Streaming title changes (e.g. auto-summarized titles) refresh the Working tray row.
         const modelStreamingTitleChanged = buildQaapControlTowerModel([
             candidate('fail-1', 'failed', { title: 'Fix build' }),
             candidate('run-1', 'running', { title: 'Different streaming title' }),
         ]);
         expect(buildQaapControlTowerFingerprint(modelStreamingTitleChanged, 'working', false, 'fail-1'))
-            .to.equal(fpWorking);
+            .to.not.equal(fpWorking);
     });
 });

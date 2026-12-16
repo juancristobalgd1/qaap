@@ -221,9 +221,8 @@ export function buildQaapControlTowerFingerprint<TProject, TSummary>(
         const visible = expandedAll ? items : items.slice(0, QAAP_CONTROL_TOWER_PREVIEW_LIMIT);
         for (const item of visible) {
             const isCurrent = currentConversationId === item.conversationId ? 1 : 0;
-            const title = item.visualStatus.id === 'running' ? '' : item.title;
             parts.push(
-                `${item.conversationId}:${item.projectId}:${item.visualStatus.id}:${item.unreadReply ? 1 : 0}:${item.failedDuplicateCount ?? 0}:${isCurrent}:${title}`,
+                `${item.conversationId}:${item.projectId}:${item.visualStatus.id}:${item.unreadReply ? 1 : 0}:${item.failedDuplicateCount ?? 0}:${isCurrent}:${item.title}`,
             );
         }
     }
