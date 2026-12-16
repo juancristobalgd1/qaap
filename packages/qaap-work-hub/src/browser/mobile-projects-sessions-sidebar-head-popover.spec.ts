@@ -160,6 +160,13 @@ describe('sessions sidebar head popovers', () => {
         expect(ctx.controlTowerSelectedBucket).to.equal('needs-you');
         expect(refreshes).to.equal(1);
         expect(document.querySelector('[role="menu"]')).to.equal(null);
+
+        // While searching, status filters are omitted so the popover matches the search-filtered list.
+        ctx.host.query = 'Broken';
+        toggleSessionsSidebarProjectSortPopoverExtracted(ctx, anchor);
+        expect(document.querySelectorAll('[data-qaap-sidebar-status-filter]').length).to.equal(0);
+        expect(document.querySelectorAll('[role="menuitemradio"]').length).to.equal(4);
+        ctx.closeSessionsSidebarHeadPopovers();
     });
 
 });

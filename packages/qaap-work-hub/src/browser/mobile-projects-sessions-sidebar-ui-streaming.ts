@@ -877,14 +877,16 @@ export function toggleSessionsSidebarProjectSortPopoverExtracted(ctx: MobileProj
         const popover = document.createElement('div');
         popover.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover theia-mod-sort';
         popover.setAttribute('role', 'menu');
-        popover.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/filterAndSort/title', 'Filter and sort'));
-
+        const hasSearchQuery = (ctx.host?.query ?? '').trim().length > 0;
         const projects = Array.isArray(ctx.host?.projects)
             ? [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b))
             : [];
-        const controlTowerModel = ctx.host?.conversationIndexUi
+        const controlTowerModel = !hasSearchQuery && ctx.host?.conversationIndexUi
             ? collectWorkHubControlTowerModel(ctx, projects)
             : undefined;
+        popover.setAttribute('aria-label', controlTowerModel
+            ? nls.localize('qaap/sessionsSidebar/filterAndSort/title', 'Filter and sort')
+            : nls.localize('qaap/sessionsSidebar/sort/title', 'Sort projects'));
         const activeBucket = controlTowerModel
             ? resolveActiveQaapControlTowerBucket(controlTowerModel, ctx.controlTowerSelectedBucket)
             : undefined;
