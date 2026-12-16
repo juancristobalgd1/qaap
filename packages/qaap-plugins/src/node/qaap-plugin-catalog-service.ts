@@ -9,9 +9,9 @@ import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
-import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
-import { browserPluginInstalledRecord } from './qaap-browser-plugin';
+import { listBuiltinBrowserPlugins } from './qaap-browser-plugin';
 import {
     parseQaapMarketplace,
     QAAP_MARKETPLACE_MANIFEST_PATH,
@@ -246,16 +246,17 @@ export class QaapPluginCatalogService {
     }
 
     protected builtinPlugins(owner: string): QaapInstalledPluginRecord[] {
-        const browser = browserPluginInstalledRecord(owner, QAAP_BROWSER_PLUGIN_ID, this.store.getInstalled(owner, QAAP_BROWSER_PLUGIN_ID));
-        return browser ? [browser] : [];
+        return listBuiltinBrowserPlugins(owner, id => this.store.getInstalled(owner, id));
     }
 
     protected toBuiltinEntryDto(plugin: QaapInstalledPluginRecord): QaapPluginCatalogEntryDTO {
         const { id, name, marketplace, version, sha, enabled, installedAt } = plugin;
+        const manifestAuthor = plugin.manifest.details?.manifest?.author;
+        const author = typeof manifestAuthor === 'string' && manifestAuthor.trim() ? manifestAuthor : 'Qaaq';
         return {
             id, name, marketplace, version,
             description: plugin.manifest.description ?? '',
-            author: 'Qaaq',
+            author,
             category: nls.localize('qaap/plugins/builtInDriversCategory', 'Built-in drivers'),
             keywords: ['browser', 'preview', 'playwright', 'automation', 'skydive', 'freefall'],
             iconUrl: qaapPluginIconUrl(name, marketplace, undefined),

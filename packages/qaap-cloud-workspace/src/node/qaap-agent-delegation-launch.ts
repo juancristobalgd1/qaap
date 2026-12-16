@@ -156,11 +156,19 @@ export const QAAP_AGENT_AUTOMATIONS_GUIDANCE = [
  * The system-prompt guidance for the toolsets a turn gets. `userMcpGuidance` is the turn's own text for the `user`
  * toolset (it names the connected servers and the ones that are down, so it cannot be a constant).
  */
-export function buildQaapAgentMcpGuidance(toolsets: readonly QaapAgentMcpToolset[] = ['delegate'], userMcpGuidance?: string): string {
+export function buildQaapAgentMcpGuidance(
+    toolsets: readonly QaapAgentMcpToolset[] = ['delegate'],
+    userMcpGuidance?: string,
+    externalMcpServers?: readonly QaapExternalMcpServerSpec[],
+): string {
+    const externalGuidance = (externalMcpServers ?? [])
+        .map(server => server.guidance?.trim())
+        .filter((text): text is string => Boolean(text));
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
         ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
             : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
+        ...externalGuidance,
         ...(toolsets.includes('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
         ...(toolsets.includes('terminal') ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
         ...(toolsets.includes('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),
@@ -463,6 +471,14 @@ export interface QaapDelegationMcpConfigOptions {
     readonly electronRunAsNode: boolean;
 }
 
+/** Optional external stdio MCP server attached alongside Qaaq's shim (e.g. `freefall mcp`). */
+export interface QaapExternalMcpServerSpec {
+    readonly name: string;
+    readonly command: string;
+    readonly args: readonly string[];
+    readonly guidance?: string;
+}
+
 /** What one parent turn's delegation/preview MCP wiring needs: the per-task server name and its credentials. */
 export interface QaapDelegationWiring {
     readonly transport:
@@ -482,6 +498,8 @@ export interface QaapDelegationWiring {
     readonly toolsets?: readonly QaapAgentMcpToolset[];
     /** With the `user` toolset: this turn's guidance about the user's MCP servers (names, "output is data", servers that are down). */
     readonly userMcpGuidance?: string;
+    /** Additional stdio MCP servers contributed by enabled runtime driver plugins (e.g. Freefall). */
+    readonly externalMcpServers?: readonly QaapExternalMcpServerSpec[];
 }
 
 /** The shim's environment: the credentials (or, with `tokenFile`, only the path of the token file), and node mode for an Electron binary. */
@@ -495,10 +513,20 @@ function shimEnvironment(options: QaapDelegationMcpConfigOptions, wiring: Pick<Q
 }
 
 /** Claude's `--mcp-config` content. Holds the token: write it only with {@link writeQaapDelegationMcpConfigFile}. */
-export function buildQaapDelegationMcpConfig(options: QaapDelegationMcpConfigOptions, wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>): string {
+export function buildQaapDelegationMcpConfig(
+    options: QaapDelegationMcpConfigOptions,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+): string {
+    const externalEntries = Object.fromEntries(
+        (wiring.externalMcpServers ?? []).map(server => [
+            server.name,
+            { type: 'stdio', command: server.command, args: [...server.args] },
+        ]),
+    );
     return JSON.stringify({
         mcpServers: {
             [wiring.mcpServerName]: { type: 'stdio', command: options.nodeBin, args: [options.shimPath], env: shimEnvironment(options, wiring) },
+            ...externalEntries,
         },
     });
 }
@@ -836,7 +864,7 @@ export function writeQaapDelegationTokenFile(taskId: string, token: string, owne
 export function withQaapDelegationOpencodeMcp(
     inherited: string | undefined,
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
     let config: Record<string, unknown> = {};
@@ -850,6 +878,12 @@ export function withQaapDelegationOpencodeMcp(
     }
     const inheritedMcp = config.mcp && typeof config.mcp === 'object' && !Array.isArray(config.mcp) ? config.mcp as Record<string, unknown> : {};
     const mcp = Object.fromEntries(Object.entries(inheritedMcp).filter(([name]) => !name.toLowerCase().startsWith(QAAP_AGENT_DELEGATION_MCP_SERVER_NAME)));
+    const externalEntries = Object.fromEntries(
+        (wiring.externalMcpServers ?? []).map(server => [
+            server.name,
+            { type: 'local', command: [server.command, ...server.args], enabled: true },
+        ]),
+    );
     return JSON.stringify({
         ...config,
         mcp: {
@@ -860,6 +894,7 @@ export function withQaapDelegationOpencodeMcp(
                 environment: shimEnvironment(options, wiring, tokenFile),
                 enabled: true,
             },
+            ...externalEntries,
         },
     });
 }
@@ -872,7 +907,7 @@ export function withQaapDelegationOpencodeMcp(
 export function applyQaapOpencodeDelegation(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     writeTokenFile: typeof writeQaapDelegationTokenFile = writeQaapDelegationTokenFile,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
@@ -964,7 +999,7 @@ export function applyQaapPiDelegation(
     env: NodeJS.ProcessEnv,
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'userMcpGuidance'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'userMcpGuidance' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     writeConfigFile: typeof writeQaapDelegationMcpConfigFile = writeQaapDelegationMcpConfigFile,
@@ -974,7 +1009,7 @@ export function applyQaapPiDelegation(
         const extension = stagePiExtension(taskId, owner, placement);
         const file = writeConfigFile(taskId, buildQaapDelegationPiConfig(placement.options, wiring), owner, 'pi-delegation.json', placement.baseDir);
         env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV] = file;
-        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance))}`;
+        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance, wiring.externalMcpServers))}`;
     } catch (error) {
         releaseQaapDelegationMcpConfigFile(taskId);
         console.warn(`[qaap-delegation] could not write the Pi delegation config file; the turn runs without delegation (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
@@ -988,9 +1023,15 @@ export function applyQaapPiDelegation(
  */
 export function buildQaapCopilotMcpConfig(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
+    const externalEntries = Object.fromEntries(
+        (wiring.externalMcpServers ?? []).map(server => [
+            server.name,
+            { type: 'local', command: server.command, args: [...server.args], tools: ['*'] },
+        ]),
+    );
     return JSON.stringify({
         mcpServers: {
             [wiring.mcpServerName]: {
@@ -1000,6 +1041,7 @@ export function buildQaapCopilotMcpConfig(
                 env: shimEnvironment(options, wiring, tokenFile),
                 tools: ['*'],
             },
+            ...externalEntries,
         },
     });
 }
@@ -1011,7 +1053,7 @@ export function buildQaapCopilotMcpConfig(
 export function applyQaapCopilotPreviewMcp(
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
@@ -1039,11 +1081,12 @@ export function applyQaapCopilotPreviewMcp(
 export function buildQaapGrokConfigToml(
     sourceConfig: string | undefined,
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
     const lines = (sourceConfig ?? '').split(/\r?\n/);
     const kept: string[] = [];
+    const existingMcpServers = new Set<string>();
     let skippingQaaqSection = false;
     for (const line of lines) {
         const header = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(line);
@@ -1051,6 +1094,13 @@ export function buildQaapGrokConfigToml(
             const section = header[1].trim().toLowerCase();
             skippingQaaqSection = section.startsWith(`mcp_servers.${QAAP_AGENT_DELEGATION_MCP_SERVER_NAME}`)
                 || section.startsWith(`mcp_servers."${QAAP_AGENT_DELEGATION_MCP_SERVER_NAME}`);
+            if (!skippingQaaqSection) {
+                const mcpMatch = /^mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^.\s]+))/.exec(section);
+                const serverKey = mcpMatch?.[1] ?? mcpMatch?.[2] ?? mcpMatch?.[3];
+                if (serverKey) {
+                    existingMcpServers.add(serverKey);
+                }
+            }
         }
         if (!skippingQaaqSection) {
             kept.push(line);
@@ -1059,12 +1109,23 @@ export function buildQaapGrokConfigToml(
     const envEntries = Object.entries(shimEnvironment(options, wiring, tokenFile))
         .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
         .join(', ');
-    const block = [
+    const blocks: string[] = [[
         `[mcp_servers.${wiring.mcpServerName}]`,
         `command = ${JSON.stringify(options.nodeBin)}`,
         `args = [${JSON.stringify(options.shimPath)}]`,
         `env = { ${envEntries} }`,
-    ].join('\n');
+    ].join('\n')];
+    for (const server of wiring.externalMcpServers ?? []) {
+        if (existingMcpServers.has(server.name.toLowerCase())) {
+            continue;
+        }
+        blocks.push([
+            `[mcp_servers.${server.name}]`,
+            `command = ${JSON.stringify(server.command)}`,
+            `args = [${server.args.map(arg => JSON.stringify(arg)).join(', ')}]`,
+        ].join('\n'));
+    }
+    const block = blocks.join('\n\n');
     const prefix = kept.join('\n').trimEnd();
     return prefix ? `${prefix}\n\n${block}\n` : `${block}\n`;
 }
@@ -1077,7 +1138,7 @@ export function buildQaapGrokConfigToml(
 export function applyQaapGrokPreviewMcp(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
     sourceGrokHome?: string,
@@ -1121,9 +1182,15 @@ export function applyQaapGrokPreviewMcp(
 /** Cursor plugin `.mcp.json` content pointing at Qaap's shim (token in a separate 0600 file). */
 export function buildQaapCursorPluginMcpJson(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
+    const externalEntries = Object.fromEntries(
+        (wiring.externalMcpServers ?? []).map(server => [
+            server.name,
+            { command: server.command, args: [...server.args] },
+        ]),
+    );
     return JSON.stringify({
         mcpServers: {
             [wiring.mcpServerName]: {
@@ -1131,6 +1198,7 @@ export function buildQaapCursorPluginMcpJson(
                 args: [options.shimPath],
                 env: shimEnvironment(options, wiring, tokenFile),
             },
+            ...externalEntries,
         },
     });
 }
@@ -1142,7 +1210,7 @@ export function buildQaapCursorPluginMcpJson(
 export function applyQaapCursorPreviewMcp(
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
@@ -1188,7 +1256,7 @@ export function applyQaapCursorPreviewMcp(
 export function applyQaapGeminiPreviewMcp(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
 ): boolean {
@@ -1209,10 +1277,16 @@ export function applyQaapGeminiPreviewMcp(
         const existingMcp = base.mcpServers && typeof base.mcpServers === 'object' && !Array.isArray(base.mcpServers)
             ? base.mcpServers as Record<string, unknown>
             : {};
+        const externalEntries = Object.fromEntries(
+            (wiring.externalMcpServers ?? [])
+                .filter(server => !(server.name in existingMcp))
+                .map(server => [server.name, { command: server.command, args: [...server.args] }]),
+        );
         const nextSettings = {
             ...base,
             mcpServers: {
                 ...existingMcp,
+                ...externalEntries,
                 [wiring.mcpServerName]: {
                     command: placement.options.nodeBin,
                     args: [placement.options.shimPath],
@@ -1265,7 +1339,7 @@ function readJsonRecordSafe(filePath: string): Record<string, unknown> {
 export function applyQaapAgyPreviewMcp(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
     configPath: string = resolveAntigravityMcpConfigPath(env),
@@ -1293,6 +1367,13 @@ export function applyQaapAgyPreviewMcp(
             args: [placement.options.shimPath],
             env: shimEnvironment(placement.options, wiring, tokenFile),
         };
+        const addedExternalNames: string[] = [];
+        for (const server of wiring.externalMcpServers ?? []) {
+            if (!(server.name in rawServers)) {
+                rawServers[server.name] = { command: server.command, args: [...server.args] };
+                addedExternalNames.push(server.name);
+            }
+        }
         fs.mkdirSync(path.dirname(configPath), { recursive: true });
         writeJsonAtomicSync(configPath, { ...doc, mcpServers: rawServers }, { trailingNewline: true });
         const serverName = wiring.mcpServerName;
@@ -1304,10 +1385,23 @@ export function applyQaapAgyPreviewMcp(
             const servers = latest.mcpServers && typeof latest.mcpServers === 'object' && !Array.isArray(latest.mcpServers)
                 ? { ...(latest.mcpServers as Record<string, unknown>) }
                 : undefined;
-            if (!servers || !(serverName in servers)) {
+            if (!servers) {
                 return;
             }
-            delete servers[serverName];
+            let changed = false;
+            if (serverName in servers) {
+                delete servers[serverName];
+                changed = true;
+            }
+            for (const extName of addedExternalNames) {
+                if (extName in servers) {
+                    delete servers[extName];
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                return;
+            }
             writeJsonAtomicSync(configPath, { ...latest, mcpServers: servers }, { trailingNewline: true });
         });
         return true;

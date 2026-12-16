@@ -465,7 +465,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
     protected resolveBrowserDriver(caller: QaapAgentPreviewCaller): QaapBrowserDriver {
         if (this.browserDrivers) {
             const active = this.browserDrivers.resolveForOwner(caller.ownerLogin);
-            if (active) {
+            if (active && (!active.usesExternalMcpTools || caller.ownership !== 'user')) {
                 return active;
             }
             if (caller.ownership === 'user') {
@@ -473,6 +473,9 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
                 if (builtin) {
                     return builtin;
                 }
+            }
+            if (active) {
+                return active;
             }
             throw new QaapAgentPreviewError(
                 'disabled',

@@ -229,18 +229,26 @@ export function qaapAcpFlavorPrintsStreamJson(flavor: QaapAcpFlavorId | undefine
  */
 export function buildQaapAcpDelegationMcpServers(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'toolsets'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'toolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
-    return JSON.stringify([{
-        name: wiring.mcpServerName,
-        command: options.nodeBin,
-        args: [options.shimPath],
-        env: [
-            ...(wiring.toolsets ? [{ name: QAAP_AGENT_MCP_TOOLSETS_ENV, value: wiring.toolsets.join(',') }] : []),
-            { name: QAAP_AGENT_DELEGATION_URL_ENV, value: wiring.url },
-            { name: QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV, value: tokenFile },
-            ...(options.electronRunAsNode ? [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] : []),
-        ],
-    }]);
+    return JSON.stringify([
+        {
+            name: wiring.mcpServerName,
+            command: options.nodeBin,
+            args: [options.shimPath],
+            env: [
+                ...(wiring.toolsets ? [{ name: QAAP_AGENT_MCP_TOOLSETS_ENV, value: wiring.toolsets.join(',') }] : []),
+                { name: QAAP_AGENT_DELEGATION_URL_ENV, value: wiring.url },
+                { name: QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV, value: tokenFile },
+                ...(options.electronRunAsNode ? [{ name: 'ELECTRON_RUN_AS_NODE', value: '1' }] : []),
+            ],
+        },
+        ...(wiring.externalMcpServers ?? []).map(server => ({
+            name: server.name,
+            command: server.command,
+            args: [...server.args],
+            env: [],
+        })),
+    ]);
 }

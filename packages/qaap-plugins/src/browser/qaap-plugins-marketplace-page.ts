@@ -20,7 +20,7 @@ import type {
     QaapPluginMarketplaceDTO,
 } from '../common/qaap-plugin-types';
 import { QaapPluginDisplayName } from '../common/qaap-plugin-display-name';
-import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { isQaapBuiltinBrowserDriverPluginId, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { createQaapPluginIcon } from './qaap-plugin-icon';
 import { QaapPluginsClient } from './qaap-plugins-client';
 import { QaapPluginsAddMarketplaceDialog } from './qaap-plugins-add-marketplace-dialog';
@@ -655,7 +655,8 @@ export class QaapPluginsMarketplacePage {
     }
 
     protected renderIcon(entry: { readonly id?: string; readonly name: string; readonly iconUrl?: string }): HTMLElement {
-        return createQaapPluginIcon(entry.iconUrl, 'qaap-plugins-icon', entry.id === QAAP_BROWSER_PLUGIN_ID ? 'codicon-browser' : 'codicon-extensions');
+        return createQaapPluginIcon(entry.iconUrl, 'qaap-plugins-icon',
+            entry.id && isQaapBuiltinBrowserDriverPluginId(entry.id) ? 'codicon-browser' : 'codicon-extensions');
     }
 
     protected renderEntryText(entry: QaapPluginCatalogEntryDTO): HTMLElement {

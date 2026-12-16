@@ -175,14 +175,14 @@ describe('QaapPluginInstaller', () => {
         catalog.setMarketplaceEnabled('alice', 'claude-plugins-community', false);
         const entries = await catalog.getCatalog('alice', { tab: 'community' });
         expect(entries.filter(entry => entry.bundled).map(entry => entry.name))
-            .to.deep.equal(['qaaq-browser', 'pdf', 'presentations', 'spreadsheets', 'documents']);
+            .to.deep.equal(['qaaq-browser', 'freefall', 'pdf', 'presentations', 'spreadsheets', 'documents']);
         const matching = await catalog.getCatalog('alice', { tab: 'community', q: 'spreadsheets' });
         expect(matching.map(entry => entry.name)).to.deep.equal(['spreadsheets']);
     });
 
     it('serves bundled viewers immediately and keeps their enabled setting per owner', async () => {
         const apps = catalog.listInstalled('alice').filter(plugin => plugin.bundled);
-        expect(apps.map(plugin => plugin.name)).to.deep.equal(['qaaq-browser', 'pdf', 'presentations', 'spreadsheets', 'documents']);
+        expect(apps.map(plugin => plugin.name)).to.deep.equal(['qaaq-browser', 'freefall', 'pdf', 'presentations', 'spreadsheets', 'documents']);
         const id = 'pdf@qaaq-office';
         expect(installer.readApp('alice', id, 'viewer')).to.include('accept=".pdf"');
         expect(() => installer.readApp('alice', id, 'bad-surface')).to.throw(QaapPluginError);
