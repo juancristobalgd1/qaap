@@ -43,6 +43,7 @@ import { backfillQaapWorktreeOrdinals, parseQaapWorktreeOrdinalHighWater } from 
 import { resolveAdaptiveStreamingPersistDelayMs } from './qaap-agent-conversation-persist-policy';
 import { formatQaapProjectClosingRulesBlock } from './qaap-agent-verification';
 import { readProjectVerifyConfigSyncForCwd } from './qaap-agent-task-runner-utils2';
+import { isConversationalOnlyMessage } from '../common/qaap-agent-conversational-turn';
 import {
     QAAP_CONVERSATION_HIGH_WATER_ROW_KEY,
     conversationRowKey,
@@ -90,9 +91,13 @@ export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sou
     const latestUser = lastUser.contextPreamble
         ? composeSideChatPrompt(latestUserText, lastUser.contextPreamble, true)
         : latestUserText;
-    const closingRulesBlock = formatQaapProjectClosingRulesBlock(
-        readProjectVerifyConfigSyncForCwd(conv.cwd)?.closingRules,
-    );
+    // Conversational turns ("hi", "thanks") intentionally skip closing rules so they stay on the
+    // fast minimal no-tools conversational prompt and keep their verification exemption.
+    const closingRulesBlock = !lastUser.contextPreamble && isConversationalOnlyMessage(latestUserText)
+        ? undefined
+        : formatQaapProjectClosingRulesBlock(
+            readProjectVerifyConfigSyncForCwd(conv.cwd)?.closingRules,
+        );
     const appendClosingRules = (text: string): string => closingRulesBlock
         ? `${text}\n\n${closingRulesBlock}`
         : text;
