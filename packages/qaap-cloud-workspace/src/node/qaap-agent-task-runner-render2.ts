@@ -750,6 +750,7 @@ export function warmForCwdExtracted(ctx: QaapAgentTaskRunnerContext, cwd: string
         ctx.readAgentInstructions(resolved);
         ctx.readRepoMap(resolved);
         ctx.resolveProjectName(resolved);
+        ctx.warmTenantWorkspaceAccess?.(resolved);
         const qaiqProbed = ctx.probeAgentBinOnce(QAIQ_AGENT_ID, () => ctx.resolveQaiqBin());
         return {
             cwd: resolved,

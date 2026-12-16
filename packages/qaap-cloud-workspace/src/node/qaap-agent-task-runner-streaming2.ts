@@ -408,7 +408,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         readOnlyWorkspace?: boolean,
         ownerLogin?: string,
         effort?: QaapAgentEffortLevel,
-        interactiveQuestions?: boolean,): QaapAgentCommandBuildResult {
+        interactiveQuestions?: boolean,
+        precomputedGitStatus?: string,): QaapAgentCommandBuildResult {
         const id = ctx.resolveAgentId(prompt, agentId, ownerLogin);
         const turnPrompt = ctx.stripLeadingAgentMention(prompt);
         // Fail the turn rather than send a blank message: workflow and repo context added below
@@ -456,12 +457,19 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         const resolvedCwd = cwd ? path.resolve(cwd) : undefined;
         // A greeting or thanks needs no workspace context: skip it so the reply cannot echo the repo.
         const conversationalTurn = isConversationalTurn(runnerPrompt, userQuery);
+        // In a trusted folder Claude Code loads CLAUDE.md natively from disk; injecting it again
+        // into the prompt duplicates up to 6 KB of instructions and slows TTFT. Untrusted folders
+        // pass `--setting-sources user`, and repos with only AGENTS.md/.cursorrules still inject.
+        const claudeReadsClaudeMdNatively = id === 'claude'
+            && !!resolvedCwd
+            && ctx.isProjectFolderTrusted?.(ownerLogin, resolvedCwd) === true
+            && hasNonEmptyClaudeMd(resolvedCwd);
         const repoContext: QaapAgentRepoContext | undefined = resolvedCwd && !conversationalTurn
             ? {
-                agentInstructions: ctx.readAgentInstructions(resolvedCwd),
+                agentInstructions: claudeReadsClaudeMdNatively ? undefined : ctx.readAgentInstructions(resolvedCwd),
                 repoMap: ctx.readRepoMap(resolvedCwd),
                 relevantFiles: ctx.readRelevantFiles(resolvedCwd, userQuery),
-                gitStatus: ctx.readGitStatusSnapshot(resolvedCwd),
+                gitStatus: ctx.readGitStatusSnapshot(resolvedCwd, precomputedGitStatus),
                 repoMemory: ctx.readRepoMemory(resolvedCwd),
                 researchLedger: ctx.readResearchLedger(resolvedCwd),
                 isolatedWorktree: QaapTaskWorktreeContainment.shared.isIsolatedWorktree(resolvedCwd),
@@ -565,6 +573,14 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             return { command, stdinPrompt: agentPrompt, stdinPromptMode: 'plain', agentId: id, promptTempDir };
         }
         return { command, agentId: id, promptTempDir };
+}
+
+function hasNonEmptyClaudeMd(cwd: string): boolean {
+    try {
+        return fs.readFileSync(path.join(cwd, 'CLAUDE.md'), 'utf8').trim().length > 0;
+    } catch {
+        return false;
+    }
 }
 
 function isInsideGitCheckout(cwd: string): boolean {

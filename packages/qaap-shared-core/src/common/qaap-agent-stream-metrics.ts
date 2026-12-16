@@ -21,11 +21,25 @@ export type QaapTurnLatencyMark =
     | 'post_message_end'
     | 'backend_user_message_persisted'
     | 'task_created'
+    | 'spawn_gate_start'
+    | 'spawn_gate_end'
+    | 'turn_context_prefetch_start'
+    | 'turn_context_prefetch_end'
+    | 'worktree_baseline_end'
+    | 'pre_turn_hooks_end'
+    | 'sign_in_check_end'
     | 'build_agent_command_start'
     | 'build_agent_command_end'
+    | 'tenant_isolation_start'
+    | 'tenant_isolation_end'
+    | 'task_sandbox_start'
+    | 'task_sandbox_end'
+    | 'user_mcp_start'
+    | 'user_mcp_end'
     | 'spawn_start'
     | 'spawn_end'
     | 'first_stdout_chunk'
+    | 'first_assistant_output'
     | 'first_transcript_delta_rendered'
     | 'cancel_received'
     | 'cancel_settled'
@@ -245,6 +259,10 @@ export interface QaapTurnTimingLogInput {
     readonly spawnAt: number | undefined;
     /** When the first byte of CLI output arrived. */
     readonly firstOutputAt: number | undefined;
+    /** When the first visible assistant/tool output arrived (after CLI init). */
+    readonly firstAssistantOutputAt?: number;
+    /** Optional detailed turn latency marks used to append per-stage breakdown spans. */
+    readonly latencyMarks?: Partial<Record<QaapTurnLatencyMark, number>>;
     /** When the run settled. */
     readonly endedAt: number;
 }
@@ -252,7 +270,7 @@ export interface QaapTurnTimingLogInput {
 export function formatQaapTurnTimingLog(input: QaapTurnTimingLogInput): string {
     const span = (from: number | undefined, to: number | undefined): string =>
         from !== undefined && to !== undefined && to >= from ? `${to - from}ms` : 'na';
-    return [
+    const parts = [
         '[qaap-turn-timing]',
         `conv=${input.conversationId}`,
         `agent=${input.agentId ?? 'na'}`,
@@ -260,7 +278,30 @@ export function formatQaapTurnTimingLog(input: QaapTurnTimingLogInput): string {
         `send_to_spawn=${span(input.sentAt, input.spawnAt)}`,
         `spawn_to_first_output=${span(input.spawnAt, input.firstOutputAt)}`,
         `total=${span(input.sentAt, input.endedAt)}`,
-    ].join(' ');
+    ];
+    const marks = input.latencyMarks;
+    const appendSpan = (label: string, from: number | undefined, to: number | undefined): void => {
+        if (from !== undefined && to !== undefined && to >= from) {
+            parts.push(`${label}=${to - from}ms`);
+        }
+    };
+    if (marks) {
+        appendSpan('gate', marks.spawn_gate_start, marks.spawn_gate_end);
+        appendSpan('prefetch', marks.turn_context_prefetch_start, marks.turn_context_prefetch_end);
+        appendSpan('baseline', marks.turn_context_prefetch_end, marks.worktree_baseline_end);
+        appendSpan('build', marks.build_agent_command_start, marks.build_agent_command_end);
+        appendSpan('isolation', marks.tenant_isolation_start, marks.tenant_isolation_end);
+        appendSpan('sandbox', marks.task_sandbox_start, marks.task_sandbox_end);
+        appendSpan('mcp', marks.user_mcp_start, marks.user_mcp_end);
+        appendSpan('spawn_setup', marks.spawn_start, marks.spawn_end);
+        appendSpan('proc_to_first_out', marks.spawn_end, marks.first_stdout_chunk ?? input.firstOutputAt);
+    }
+    const firstAssistantAt = input.firstAssistantOutputAt ?? marks?.first_assistant_output;
+    if (firstAssistantAt !== undefined) {
+        appendSpan('first_out_to_assistant', input.firstOutputAt ?? marks?.first_stdout_chunk, firstAssistantAt);
+        appendSpan('send_to_assistant', input.sentAt, firstAssistantAt);
+    }
+    return parts.join(' ');
 }
 
 export function logQaapTurnTiming(input: QaapTurnTimingLogInput): void {

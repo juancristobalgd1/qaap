@@ -161,6 +161,8 @@ export function onTaskChangedExtracted(ctx: QaapAgentConversationStoreContext, e
                 sentAt: task.createdAt,
                 spawnAt: task.latencyMarks?.spawn_start,
                 firstOutputAt: task.latencyMarks?.first_stdout_chunk,
+                firstAssistantOutputAt: ref.firstAssistantOutputAt,
+                latencyMarks: task.latencyMarks,
                 endedAt: task.finishedAt ?? Date.now(),
             });
             // The graph settle is DEFERRED until the outcome flow finishes: a retriable failure
@@ -399,6 +401,10 @@ export function applyTaskOutputExtracted(ctx: QaapAgentConversationStoreContext,
         if (!content && (!segments || segments.length === 0) && !(traceEvents?.length)) {
             return;
         }
+        if (ref.firstAssistantOutputAt === undefined) {
+            ref.firstAssistantOutputAt = now;
+            ctx.streamMetrics.recordLatencyMark(ref.conversationId, 'first_assistant_output', now);
+        }
         let agentMessageId = ref.agentMessageId;
         let messages: QaapAgentMessage[];
         if (!agentMessageId) {
@@ -475,6 +481,11 @@ export function applyAgUiTaskOutputExtracted(ctx: QaapAgentConversationStoreCont
             return;
         }
         agUiEmittersWithEvents.add(emitter);
+        if (ref.firstAssistantOutputAt === undefined) {
+            const firstAt = Date.now();
+            ref.firstAssistantOutputAt = firstAt;
+            ctx.streamMetrics.recordLatencyMark(ref.conversationId, 'first_assistant_output', firstAt);
+        }
         let conv = ctx.conversations.get(ref.conversationId);
         if (!conv) {
             return;
