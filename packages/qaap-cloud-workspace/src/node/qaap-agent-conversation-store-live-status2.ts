@@ -41,6 +41,8 @@ import { resolveRunAgentMessageId as resolveRunAgentMessageIdHelper, sweepZombie
 
 import { backfillQaapWorktreeOrdinals, parseQaapWorktreeOrdinalHighWater } from './qaap-worktree-ordinal-allocator';
 import { resolveAdaptiveStreamingPersistDelayMs } from './qaap-agent-conversation-persist-policy';
+import { formatQaapProjectClosingRulesBlock } from './qaap-agent-verification';
+import { readProjectVerifyConfigSyncForCwd } from './qaap-agent-task-runner-utils2';
 import {
     QAAP_CONVERSATION_HIGH_WATER_ROW_KEY,
     conversationRowKey,
@@ -88,11 +90,18 @@ export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sou
     const latestUser = lastUser.contextPreamble
         ? composeSideChatPrompt(latestUserText, lastUser.contextPreamble, true)
         : latestUserText;
+    const closingRulesBlock = formatQaapProjectClosingRulesBlock(
+        readProjectVerifyConfigSyncForCwd(conv.cwd)?.closingRules,
+    );
+    const appendClosingRules = (text: string): string => closingRulesBlock
+        ? `${text}\n\n${closingRulesBlock}`
+        : text;
     if (history.length === 0) {
         const prompt = compaction
             ? `${ctx.contextPreambleWithCompaction(conv.contextPreamble, compaction.summary!)}\n\nNow respond to the latest user message:\n\nUSER: ${latestUser}`
             : latestUser;
-        return skipDelegation ? prompt : ctx.appendTeamDelegation(prompt, turnAgentId, conv.ownerLogin);
+        const withRules = appendClosingRules(prompt);
+        return skipDelegation ? withRules : ctx.appendTeamDelegation(withRules, turnAgentId, conv.ownerLogin);
     }
     const transcript = buildConversationAgentPrompt({
         history,
@@ -102,7 +111,8 @@ export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sou
             : conv.contextPreamble,
         contextWindowSize: conv.contextWindowSize,
     });
-    return skipDelegation ? transcript : ctx.appendTeamDelegation(transcript, turnAgentId, conv.ownerLogin);
+    const withRules = appendClosingRules(transcript);
+    return skipDelegation ? withRules : ctx.appendTeamDelegation(withRules, turnAgentId, conv.ownerLogin);
 }
 
 export function resolveRunAgentMessageIdExtracted(ctx: QaapAgentConversationStoreContext, conv: QaapAgentConversation,

@@ -17,6 +17,8 @@ import { resolveTaskAgentModel } from '../common/qaap-agent-task';
 import { QAAP_AGENT_DEFAULT_WORKFLOW_MARKER } from '../common/qaap-agent-default-workflow';
 import type { QaapWorktreeChange } from '../common/qaap-verification-scope';
 import { hashSensitiveFiles, restoreSensitiveFiles } from './qaap-sensitive-files';
+import { formatQaapProjectClosingRulesBlock } from './qaap-agent-verification';
+import { readProjectVerifyConfigSyncForCwd } from './qaap-agent-task-runner-utils2';
 import {
     reviewSuccessfulAgentTask as reviewSuccessfulAgentTaskHelper,
     verifySuccessfulAgentTask as verifySuccessfulAgentTaskHelper,
@@ -459,6 +461,9 @@ export function buildAgentVerificationFixPromptExtracted(ctx: QaapAgentTaskRunne
         scopePaths: readonly string[] = [],): string {
         const output = ctx.truncateForPrompt(`${failure.stdout}\n${failure.stderr}`.trim(), QAAP_AGENT_FIX_PROMPT_OUTPUT_CHARS);
         const request = task?.userRequest?.trim();
+        const closingRulesBlock = formatQaapProjectClosingRulesBlock(
+            readProjectVerifyConfigSyncForCwd(task?.cwd)?.closingRules,
+        );
         return [
             // Opting out of the default workflow block: its "open a PR" and "reproduce first"
             // guidance turned a scoped fix into an unrelated investigation of the whole repo.
@@ -470,6 +475,10 @@ export function buildAgentVerificationFixPromptExtracted(ctx: QaapAgentTaskRunne
             ...(request ? [
                 "The user's original request (its limits still apply — never do more than it allows):",
                 request,
+                '',
+            ] : []),
+            ...(closingRulesBlock ? [
+                closingRulesBlock,
                 '',
             ] : []),
             ...(task?.attachmentPromptLines?.length ? [

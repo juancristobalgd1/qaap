@@ -34,7 +34,13 @@ import { isQaapSecretPlaceholder } from '@theia/qaap-shared-core/lib/common/qaap
 import { isQaapAiSettingsPrefKey } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
 import type { QaapPreferenceReader } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
 import { PreferenceScope } from '@theia/core/lib/common/preferences/preference-scope';
-import { resolveQaapAgentVerificationScripts } from './qaap-agent-verification';
+import {
+    parseQaapProjectVerifyConfig,
+    QAAP_PROJECT_VERIFY_MAX_BYTES,
+    QAAP_PROJECT_VERIFY_RELATIVE_PATH,
+    resolveQaapProjectVerificationScripts,
+    type QaapProjectVerifyConfig,
+} from './qaap-agent-verification';
 import { QAIQ_AGENT_ID } from './qaap-agent-task-runner';
 import type { AgentCandidate } from './qaap-agent-task-runner-types';
 import { qaapGitReadEnv } from './qaap-child-process-env';
@@ -355,12 +361,66 @@ export function captureWorktreeFingerprint(cwd: string, gitRead: QaapGitReadSync
     return hash.digest('hex');
 }
 
-// ─── Verification scripts ────────────────────────────────────────────────────
+// ─── Verification scripts & per-project closing rules ────────────────────────
+
+/**
+ * Reads `.qaap/verify.json` synchronously without following symlinks or reading oversized files.
+ * Returns `undefined` when absent, malformed, symlinked, or larger than {@link QAAP_PROJECT_VERIFY_MAX_BYTES}.
+ */
+export function readProjectVerifyConfigSyncForCwd(cwd: string | undefined): QaapProjectVerifyConfig | undefined {
+    const root = cwd?.trim();
+    if (!root) {
+        return undefined;
+    }
+    try {
+        const qaapDir = path.join(root, '.qaap');
+        const dirStat = fs.lstatSync(qaapDir);
+        if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+            return undefined;
+        }
+        const filePath = path.join(root, QAAP_PROJECT_VERIFY_RELATIVE_PATH);
+        const fileStat = fs.lstatSync(filePath);
+        if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.size > QAAP_PROJECT_VERIFY_MAX_BYTES) {
+            return undefined;
+        }
+        const raw = fs.readFileSync(filePath, 'utf8');
+        return parseQaapProjectVerifyConfig(JSON.parse(raw) as unknown);
+    } catch {
+        return undefined;
+    }
+}
+
+export async function readProjectVerifyConfigForCwd(cwd: string | undefined): Promise<QaapProjectVerifyConfig | undefined> {
+    const root = cwd?.trim();
+    if (!root) {
+        return undefined;
+    }
+    try {
+        const qaapDir = path.join(root, '.qaap');
+        const dirStat = await fsp.lstat(qaapDir);
+        if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+            return undefined;
+        }
+        const filePath = path.join(root, QAAP_PROJECT_VERIFY_RELATIVE_PATH);
+        const fileStat = await fsp.lstat(filePath);
+        if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.size > QAAP_PROJECT_VERIFY_MAX_BYTES) {
+            return undefined;
+        }
+        const raw = await fsp.readFile(filePath, 'utf8');
+        return parseQaapProjectVerifyConfig(JSON.parse(raw) as unknown);
+    } catch {
+        return undefined;
+    }
+}
 
 export async function resolveVerificationScriptsForCwd(cwd: string): Promise<string[]> {
+    const config = await readProjectVerifyConfigForCwd(cwd);
+    if (config?.disabled) {
+        return [];
+    }
     try {
         const raw = await fsp.readFile(path.join(cwd, 'package.json'), 'utf8');
-        return resolveQaapAgentVerificationScripts(JSON.parse(raw) as unknown);
+        return resolveQaapProjectVerificationScripts(JSON.parse(raw) as unknown, config);
     } catch {
         return [];
     }

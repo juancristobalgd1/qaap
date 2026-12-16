@@ -4,7 +4,21 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { isQaapVerificationScriptName, resolveQaapAgentVerificationScripts, resolveQaapDeclaredVerificationScript } from './qaap-agent-verification';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+    formatQaapProjectClosingRulesBlock,
+    isQaapVerificationScriptName,
+    parseQaapProjectVerifyConfig,
+    resolveQaapAgentVerificationScripts,
+    resolveQaapDeclaredVerificationScript,
+    resolveQaapProjectVerificationScripts,
+} from './qaap-agent-verification';
+import {
+    readProjectVerifyConfigSyncForCwd,
+    resolveVerificationScriptsForCwd,
+} from './qaap-agent-task-runner-utils2';
 
 describe('resolveQaapAgentVerificationScripts', () => {
 
@@ -59,5 +73,66 @@ describe('resolveQaapDeclaredVerificationScript', () => {
         expect(resolveQaapDeclaredVerificationScript(packageJson, 'nope')).to.equal(undefined);
         expect(resolveQaapDeclaredVerificationScript(undefined, 'test')).to.equal(undefined);
         expect(resolveQaapDeclaredVerificationScript(packageJson, undefined)).to.equal(undefined);
+    });
+});
+
+describe('project .qaap/verify.json verification & closing rules', () => {
+    let tempDir: string;
+
+    beforeEach(() => {
+        tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-verify-config-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    });
+
+    it('runs custom declared npm scripts in the exact configured order and drops undeclared/malformed names', async () => {
+        fs.writeFileSync(path.join(tempDir, 'package.json'), JSON.stringify({
+            scripts: { compile: 'tsc', lint: 'eslint .', 'test:unit': 'mocha', build: 'vite build' },
+        }));
+        fs.mkdirSync(path.join(tempDir, '.qaap'), { recursive: true });
+        fs.writeFileSync(path.join(tempDir, '.qaap', 'verify.json'), JSON.stringify({
+            scripts: ['compile', 'test:unit', 'unknown-script', 'lint; rm -rf /', 'lint'],
+            closingRules: ['Run unit tests for touched packages.', 'Attach a preview screenshot if UI changed.'],
+        }));
+
+        expect(await resolveVerificationScriptsForCwd(tempDir)).to.deep.equal(['compile', 'test:unit', 'lint']);
+        const config = readProjectVerifyConfigSyncForCwd(tempDir);
+        expect(config?.closingRules).to.deep.equal([
+            'Run unit tests for touched packages.',
+            'Attach a preview screenshot if UI changed.',
+        ]);
+        const block = formatQaapProjectClosingRulesBlock(config?.closingRules);
+        expect(block).to.include('Project closing rules (.qaap/verify.json):');
+        expect(block).to.include('- Run unit tests for touched packages.');
+    });
+
+    it('disables automatic npm verification when disabled: true is configured', async () => {
+        fs.writeFileSync(path.join(tempDir, 'package.json'), JSON.stringify({
+            scripts: { typecheck: 'tsc', build: 'vite build', test: 'mocha' },
+        }));
+        fs.mkdirSync(path.join(tempDir, '.qaap'), { recursive: true });
+        fs.writeFileSync(path.join(tempDir, '.qaap', 'verify.json'), JSON.stringify({ disabled: true }));
+
+        expect(await resolveVerificationScriptsForCwd(tempDir)).to.deep.equal([]);
+    });
+
+    it('ignores symlinked .qaap/verify.json files', function (): void {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const outside = path.join(tempDir, 'outside.json');
+        fs.writeFileSync(outside, JSON.stringify({ disabled: true, closingRules: ['sneaky'] }));
+        fs.mkdirSync(path.join(tempDir, '.qaap'), { recursive: true });
+        fs.symlinkSync(outside, path.join(tempDir, '.qaap', 'verify.json'));
+
+        expect(readProjectVerifyConfigSyncForCwd(tempDir)).to.equal(undefined);
+    });
+
+    it('falls back to auto-detected package.json scripts when .qaap/verify.json only specifies closingRules', () => {
+        const parsed = parseQaapProjectVerifyConfig({ closingRules: ['Verify mobile layout.'] });
+        expect(resolveQaapProjectVerificationScripts({ scripts: { typecheck: 'tsc', test: 'mocha' } }, parsed))
+            .to.deep.equal(['typecheck', 'test']);
     });
 });
