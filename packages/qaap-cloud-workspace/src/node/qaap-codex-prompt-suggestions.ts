@@ -7,6 +7,7 @@ import type { ChildProcess } from 'child_process';
 import { offerableQaapPromptSuggestion } from '@theia/qaap-shared-core/lib/common/qaap-prompt-suggestion';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import { quoteShellArg } from './qaap-agent-task-runner-utils';
+import type { QaapCodexAppServerPool } from './qaap-codex-app-server-pool';
 
 /** `0`/`false`/`off` disables Codex prompt suggestions; `1`/`true`/`on` also bypasses the unsupported-CLI cache. */
 export const QAAP_CODEX_PROMPT_SUGGESTIONS_ENV = 'QAAP_CODEX_PROMPT_SUGGESTIONS';
@@ -188,6 +189,10 @@ export interface QaapCodexPromptSuggestionSampleOptions {
     readonly killProcessTree: (child: ChildProcess) => unknown;
     readonly timeoutMs?: number;
     readonly support?: QaapCodexPromptSuggestionSupport;
+    /** Optional warm `codex app-server` pool; when provided, reuses an already-initialized worker. */
+    readonly pool?: QaapCodexAppServerPool;
+    /** Tenant / scope discriminator forwarded to {@link pool}. */
+    readonly poolKey?: string;
 }
 
 interface JsonRpcErrorLike {
@@ -218,6 +223,10 @@ export async function sampleCodexPromptSuggestion(options: QaapCodexPromptSugges
     if (!support.isAllowed(binaryKey, options.env)) {
         return undefined;
     }
+    const timeoutMs = Math.max(50, options.timeoutMs ?? QAAP_CODEX_PROMPT_SUGGESTION_TIMEOUT_MS);
+    if (options.pool) {
+        return sampleViaPooledAppServer(options, options.pool, support, binaryKey, codexBin, timeoutMs);
+    }
     const command = codexBin === 'codex'
         ? 'codex app-server'
         : `${quoteShellArg(codexBin)} app-server`;
@@ -233,7 +242,6 @@ export async function sampleCodexPromptSuggestion(options: QaapCodexPromptSugges
         return undefined;
     }
 
-    const timeoutMs = Math.max(50, options.timeoutMs ?? QAAP_CODEX_PROMPT_SUGGESTION_TIMEOUT_MS);
     const pending = new Map<number, { resolve: (value: unknown) => void; reject: (reason: unknown) => void }>();
     let nextId = 1;
     let closed = false;
@@ -358,6 +366,89 @@ export async function sampleCodexPromptSuggestion(options: QaapCodexPromptSugges
         }
         if (child.exitCode === null && child.signalCode === null) {
             options.killProcessTree(child);
+        }
+    }
+}
+
+async function sampleViaPooledAppServer(
+    options: QaapCodexPromptSuggestionSampleOptions,
+    pool: QaapCodexAppServerPool,
+    support: QaapCodexPromptSuggestionSupport,
+    binaryKey: string,
+    codexBin: string,
+    timeoutMs: number,
+): Promise<string | undefined> {
+    const deadlineAt = Date.now() + timeoutMs;
+    const remainingMs = (): number => Math.max(50, deadlineAt - Date.now());
+    let lease: Awaited<ReturnType<QaapCodexAppServerPool['lease']>>;
+    try {
+        lease = await pool.lease({
+            cwd: options.cwd,
+            env: options.env,
+            codexBin,
+            poolKey: options.poolKey,
+            spawnAppServer: options.spawnAppServer,
+            killProcessTree: options.killProcessTree,
+            initTimeoutMs: remainingMs(),
+        });
+    } catch {
+        return undefined;
+    }
+    let keepWorker = false;
+    let threadLoaded = false;
+    try {
+        const resumed = await lease.worker.call('thread/resume', {
+            threadId: options.threadId,
+            cwd: options.cwd,
+            sandbox: 'read-only',
+            approvalPolicy: 'never',
+            persistExtendedHistory: false,
+        }, remainingMs()) as { thread?: { turns?: Array<{ id?: unknown }> } } | undefined;
+        threadLoaded = true;
+        const turns = resumed?.thread?.turns;
+        const lastTurnId = Array.isArray(turns) && turns.length > 0 ? turns[turns.length - 1]?.id : undefined;
+        if (typeof lastTurnId !== 'string' || !lastTurnId.trim()) {
+            keepWorker = true;
+            return undefined;
+        }
+        let sampled: { text?: unknown } | undefined;
+        try {
+            sampled = await lease.worker.call('thread/sample', {
+                threadId: options.threadId,
+                expectedTurnId: lastTurnId,
+                disableMcp: true,
+                stream: false,
+                prompt: QAAP_CODEX_PROMPT_SUGGESTION_PROMPT,
+            }, remainingMs()) as { text?: unknown } | undefined;
+            keepWorker = true;
+        } catch (error) {
+            if (isMethodNotFoundError(error)) {
+                support.markUnsupported(binaryKey);
+                keepWorker = true;
+            }
+            return undefined;
+        }
+        return offerableQaapPromptSuggestion(sampled?.text);
+    } catch (error) {
+        if (isMethodNotFoundError(error)) {
+            support.markUnsupported(binaryKey);
+        }
+        return undefined;
+    } finally {
+        if (keepWorker && threadLoaded && lease.worker.isAlive()) {
+            try {
+                await lease.worker.call('thread/unsubscribe', {
+                    threadId: options.threadId,
+                }, Math.min(2_000, remainingMs()));
+            } catch {
+                // Unloading failed: discard the worker so loaded thread histories never accumulate.
+                keepWorker = false;
+            }
+        }
+        if (keepWorker && lease.worker.isAlive()) {
+            lease.release();
+        } else {
+            lease.discard();
         }
     }
 }

@@ -36,6 +36,8 @@ export type QaapTurnLatencyMark =
     | 'task_sandbox_end'
     | 'user_mcp_start'
     | 'user_mcp_end'
+    | 'codex_overlay_start'
+    | 'codex_overlay_end'
     | 'spawn_start'
     | 'spawn_end'
     | 'first_stdout_chunk'
