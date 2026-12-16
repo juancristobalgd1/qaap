@@ -2,6 +2,7 @@ import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-p
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
 import { nls } from '@theia/core/lib/common/nls';
+import { Disposable } from '@theia/core/lib/common/disposable';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
     type QaapAgentConversationSummaryDTO,
@@ -310,6 +311,25 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             void ctx.host.onCancelConversation(stopProject, target);
         },
         onSendControlMounted: refresh => { ctx.host.transcriptComposerSendRefresh = refresh; },
+        getPromptSuggestion: () => {
+            // Only the conversation this composer still sends to: a cleared or moved target offers nothing.
+            if (isAgentsHubIdleConversationSummary(summary)
+                || resolveComposerSubmitTarget(summary, ctx.host.transcriptComposerSummary) !== 'closure') {
+                return undefined;
+            }
+            const suggestion = ctx.host.conversations?.threadStore.getSummary(summary.id)?.promptSuggestion;
+            return suggestion ? { conversationId: summary.id, suggestion } : undefined;
+        },
+        subscribePromptSuggestion: listener => ctx.host.conversations
+            ? ctx.host.conversations.threadStore.subscribe(
+                () => listener(),
+                snapshot => {
+                    const suggestion = snapshot.summariesById.get(summary.id)?.promptSuggestion;
+                    return suggestion ? `${suggestion.taskId}\u0000${suggestion.text}` : '';
+                },
+                summary.id,
+            )
+            : Disposable.NULL,
         onAttach: anchor => { void ctx.onTranscriptComposerAttach(project, anchor); },
         onDropFiles: files => {
             ctx.host.stickyComposerContextUi.dropTranscriptComposerFiles(

@@ -10,6 +10,7 @@ import { overOwnerOrRepoCapExtracted, sharedWorkingTreeBusyExtracted } from './q
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
+import { QAAP_CLAUDE_PROMPT_SUGGESTIONS_FLAG, QaapClaudePromptSuggestionSupport } from './qaap-claude-prompt-suggestions';
 // Extracted from qaap-agent-task-runner.ts
 
 import { randomUUID } from 'crypto';
@@ -395,6 +396,24 @@ export function withEffortFlags(vars: Record<string, string>, effortFlags: strin
     return { ...vars, model_flags: [vars.model_flags, effortFlags].filter(Boolean).join(' ') };
 }
 
+/**
+ * Claude Code predicts the next prompt after a turn (`--prompt-suggestions`): only on a turn a person started from the
+ * composer (nobody reads a suggestion of an unattended run, and each one costs a model call), never on a read-only
+ * explorer or judge, and only when the installed CLI has the flag (an unknown flag fails the whole turn).
+ */
+export function shouldRequestPromptSuggestions(agentId: string, interactiveQuestions: boolean | undefined, readOnlyWorkspace: boolean | undefined,
+        support: Pick<QaapClaudePromptSuggestionSupport, 'supports'> = QaapClaudePromptSuggestionSupport.shared): boolean {
+    return agentId === 'claude' && interactiveQuestions === true && readOnlyWorkspace !== true && support.supports(process.env);
+}
+
+/** Appends {@link QAAP_CLAUDE_PROMPT_SUGGESTIONS_FLAG} to the `{model_flags}` placeholder when requested. */
+export function withPromptSuggestionFlag(vars: Record<string, string>, requested: boolean): Record<string, string> {
+    if (!requested) {
+        return vars;
+    }
+    return { ...vars, model_flags: [vars.model_flags, QAAP_CLAUDE_PROMPT_SUGGESTIONS_FLAG].filter(Boolean).join(' ') };
+}
+
 export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prompt: string,
         agentId: string | undefined,
         autoApprove: boolean,
@@ -535,7 +554,10 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         }
         const argvPrompt = argvPromptPlan?.prompt ?? agentPrompt;
         if (detected) {
-            const vars = withEffortFlags(ctx.buildTemplateVars(id, agentModel, interaction, ownerLogin, resolvedCwd), effortFlags);
+            const vars = withPromptSuggestionFlag(
+                withEffortFlags(ctx.buildTemplateVars(id, agentModel, interaction, ownerLogin, resolvedCwd), effortFlags),
+                shouldRequestPromptSuggestions(id, interactiveQuestions, readOnlyWorkspace),
+            );
             command = useStdioApprovals
                 ? ctx.applyTemplateWithoutPrompt(detected.template, vars)
                 : usesOffArgvPrompt

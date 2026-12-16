@@ -138,6 +138,7 @@ import {
     QaapOpencodeFinalStepWatcher,
     type QaapAgentFinalResult,
 } from './qaap-agent-final-result-watcher';
+import { commandRequestsQaapPromptSuggestions, QAAP_PROMPT_SUGGESTION_WAIT_MS, QaapPromptSuggestionWatcher } from './qaap-claude-prompt-suggestions';
 
 export function enforceAgentTaskChangeScopeLimitExtracted(
     ctx: QaapAgentTaskRunnerContext,
@@ -1521,6 +1522,30 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const opencodeStderrErrorWatcher = opencodeStdoutErrorWatcher ? createOpencodeSessionErrorWatcher() : undefined;
         let exitAfterResultTimer: ReturnType<typeof setTimeout> | undefined;
         let endedAfterResult: QaapAgentFinalResult | undefined;
+        // Claude Code with `--prompt-suggestions` predicts the next prompt AFTER its `result` (4–11 s, one more model
+        // call) and only exits once it is sent. The turn settles at the result, as it would without the flag; the
+        // process is then only read for that one line, for at most QAAP_PROMPT_SUGGESTION_WAIT_MS.
+        const promptSuggestionWatcher = finalResultWatcher && commandRequestsQaapPromptSuggestions(task.command)
+            ? new QaapPromptSuggestionWatcher()
+            : undefined;
+        let settledBeforeExit = false;
+        let promptSuggestionWaitTimer: ReturnType<typeof setTimeout> | undefined;
+        const readPromptSuggestion = (chunkText: string): void => {
+            const suggestion = promptSuggestionWatcher?.push(chunkText);
+            if (suggestion !== undefined) {
+                ctx.onDidReceivePromptSuggestionEmitter?.fire({ taskId: task.id, text: suggestion });
+                // Suggestion delivered: bound any lingering post-result exit to the short grace window.
+                if (settledBeforeExit && promptSuggestionWaitTimer) {
+                    clearTimeout(promptSuggestionWaitTimer);
+                    promptSuggestionWaitTimer = setTimeout(() => {
+                        if (child.exitCode === null && child.signalCode === null) {
+                            ctx.killAgentProcessTree(child);
+                        }
+                    }, QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS);
+                    promptSuggestionWaitTimer.unref?.();
+                }
+            }
+        };
         // agy without a usable session waits 60 s for a pasted code: stop it on its first sign-in wait line.
         const agySignInWatcher = harnessAdapter.spawnQuirks.watchesSignInWait ? createAgySignInWaitWatcher() : undefined;
         const stopOnAgySignInWait = (chunk: unknown): void => {
@@ -1575,6 +1600,11 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         };
         child.stdout?.on('data', chunk => {
             const chunkText = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+            if (settledBeforeExit) {
+                // The turn is over and its log closed: only the prompt suggestion is still read.
+                readPromptSuggestion(chunkText);
+                return;
+            }
             opencodeSilentStartWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
                 const finalResult = finalResultWatcher.push(chunkText);
@@ -1623,6 +1653,14 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 scanStdioApprovalChunk(chunk);
             }
             stopOnAgySignInWait(chunk);
+            if (promptSuggestionWatcher) {
+                readPromptSuggestion(chunkText);
+                const finalResult = finalResultWatcher?.result;
+                if (finalResult && !finalResult.isError && !settledBeforeExit
+                    && ctx.processes.get(task.id) === child && ctx.tasks.get(task.id)?.state === 'running') {
+                    settleBeforeExit(finalResult);
+                }
+            }
         });
         // OpenCode keeps running after a quota error and prints nothing on stdout: stop the run here
         // so the task settles `failed` with the provider reason in its log, not after the idle timeout.
@@ -1630,6 +1668,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             ? createOpencodeFatalStderrWatcher()
             : undefined;
         child.stderr?.on('data', chunk => {
+            if (settledBeforeExit) {
+                return;
+            }
             bumpIdleTimer();
             ctx.recordTaskLatencyMark(task.id, 'first_stdout_chunk');
             logStream.write(chunk);
@@ -1677,7 +1718,35 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             // The slot of a stopped task is held until the process is really gone.
             releaseStoppingTaskSlotOnExitExtracted(ctx, task.id);
         });
+        /**
+         * Settles the turn at its final result while the CLI is still sending the prompt suggestion: the same settle as
+         * a process ended by Qaap after a complete result, then the process is only read (and ended at the latest after
+         * QAAP_PROMPT_SUGGESTION_WAIT_MS). It runs no tool any more, so nothing it does belongs to the turn.
+         */
+        const settleBeforeExit = (finalResult: QaapAgentFinalResult): void => {
+            settledBeforeExit = true;
+            endedAfterResult = finalResult;
+            clearTimeout(exitAfterResultTimer);
+            exitAfterResultTimer = undefined;
+            const waitMs = promptSuggestionWatcher?.suggestion !== undefined
+                ? QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS
+                : QAAP_PROMPT_SUGGESTION_WAIT_MS;
+            promptSuggestionWaitTimer = setTimeout(() => {
+                if (child.exitCode === null && child.signalCode === null) {
+                    ctx.killAgentProcessTree(child);
+                }
+            }, waitMs);
+            promptSuggestionWaitTimer.unref?.();
+            settleProcessClose(null);
+        };
         child.on('close', exitCode => {
+            clearTimeout(promptSuggestionWaitTimer);
+            if (settledBeforeExit) {
+                return;
+            }
+            settleProcessClose(exitCode);
+        });
+        const settleProcessClose = (exitCode: number | null): void => {
             clearTimeout(exitAfterResultTimer);
             opencodeSilentStartWatch?.stop();
             // The turn's usage from its final result line, kept on the task: the conversation settle copies it to the turn verdict.
@@ -1752,7 +1821,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 return;
             }
             ctx.finishTask(task.id, turnFailed ? 'failed' : 'completed', settledExitCode);
-        });
+        };
 }
 
 /** Upper bound on waiting for the log flush plus the provider preflight before settling. */

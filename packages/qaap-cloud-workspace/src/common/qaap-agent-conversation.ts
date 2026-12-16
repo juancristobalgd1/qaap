@@ -43,6 +43,7 @@ import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaa
 import type { QaapAgentGoalLoopPhase, QaapAgentGoalLoopState } from './qaap-agent-goal-loop';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { promptSuggestionSummaryField, type QaapPromptSuggestion } from '@theia/qaap-shared-core/lib/common/qaap-prompt-suggestion';
 
 /** Where a conversation came from when it is not a plain thread: only a side chat today. */
 export type QaapAgentConversationOrigin = 'side-chat';
@@ -495,6 +496,11 @@ export interface QaapAgentConversation {
      * conversations that never moved. Only the side named by `state` accepts new turns.
      */
     readonly handoff?: QaapConversationHandoffState;
+    /**
+     * Next prompt the harness predicted after a turn (Claude Code `--prompt-suggestions`), tied to that turn's task.
+     * Kept as received; summaries offer it only while that turn is still the latest (`currentQaapPromptSuggestion`).
+     */
+    readonly promptSuggestion?: QaapPromptSuggestion;
 }
 
 /** Summary row used by list endpoints — omits messages to keep payloads small. */
@@ -623,6 +629,8 @@ export interface QaapAgentConversationSummary {
     readonly providerRetry?: QaapProviderRetryStatus;
     /** See {@link QaapAgentConversation.discardCheckpointId}. */
     readonly discardCheckpointId?: string;
+    /** The harness's predicted next prompt, present only while its turn is the latest and nothing runs. */
+    readonly promptSuggestion?: QaapPromptSuggestion;
 }
 
 /** Conversations bucketed by project working directory. */
@@ -1066,6 +1074,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...(conv.externalTask ? { externalTask: conv.externalTask } : {}),
         ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}) } } : {}),
+        ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,
         ...(conv.goalLoop ? {

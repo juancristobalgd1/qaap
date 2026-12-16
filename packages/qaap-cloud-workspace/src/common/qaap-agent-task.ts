@@ -580,6 +580,13 @@ export type QaapAgentTaskEvent =
     | { readonly type: 'created' | 'completed' | 'cancelled' | 'deleted' | 'reordered' | 'updated'; readonly task: QaapAgentTask }
     | { readonly type: 'output'; readonly task: QaapAgentTask; readonly chunk: string };
 
+/** A harness's predicted next prompt for the turn a task ran (see `QaapAgentTaskRunner.onDidReceivePromptSuggestion`). */
+export interface QaapAgentTaskPromptSuggestionEvent {
+    readonly taskId: string;
+    /** Already filtered by `offerableQaapPromptSuggestion`. */
+    readonly text: string;
+}
+
 /** True once the task has stopped and will not change state again. */
 export function isQaapAgentTaskFinished(state: QaapAgentTaskState): boolean {
     return state !== 'running' && state !== 'queued';

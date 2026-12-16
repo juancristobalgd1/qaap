@@ -24,6 +24,7 @@ import type {
     QaapAgentDescriptor,
     QaapAgentTask,
     QaapAgentTaskEvent,
+    QaapAgentTaskPromptSuggestionEvent,
     QaapAgentTaskReview,
     QaapAgentTaskState,
     QaapAgentTaskVerification,
@@ -135,6 +136,8 @@ export interface QaapAgentTaskRunnerContext {
     /** Mutable for the same lazy `??=` initialization as {@link clientRequestTaskIds}. */
     resumingTaskIds: Map<string, string>;
     readonly onDidChangeTaskEmitter: Emitter<QaapAgentTaskEvent>;
+    /** The harness's predicted next prompt, sent after the task already settled (absent on bare test hosts). */
+    readonly onDidReceivePromptSuggestionEmitter?: Emitter<QaapAgentTaskPromptSuggestionEvent>;
 
     helperApiUrl: string;
     cachedNativeModelRoutingTable: QaapNativeModelRoutingTable | undefined;

@@ -2073,6 +2073,8 @@ function buildConversationEtag(
         conv.pendingUserMessages?.length ?? 0,
         conv.pendingUserMessagesPaused ? 1 : 0,
         conv.discardCheckpointId ?? '',
+        // Arrives after the turn settled with nothing else changing: without it a 304 keeps the document without it.
+        conv.promptSuggestion?.taskId ?? '',
         conv.turnPhase?.status ?? '',
         conv.turnPhase?.attempt ?? '',
         conv.contextCompaction?.status ?? '',
