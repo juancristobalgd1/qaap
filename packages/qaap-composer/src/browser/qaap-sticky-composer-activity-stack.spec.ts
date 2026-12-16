@@ -801,6 +801,41 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(moves).to.deep.equal(['move']);
         });
 
+        it('shows "Preparing…" (busy, unclickable, reason in the tooltip) after a click, then goes back to the chip', () => {
+            const moves: string[] = [];
+            const ready = { disabled: false, title: 'Move', onMove: () => { moves.push('move'); } };
+            const preparing = { disabled: true, busy: true, title: 'Preparing the move to Qaaq cloud…', onMove: () => { moves.push('move'); } };
+            const host = renderStickyComposerChangesPill({ cloudMove: ready });
+            document.body.append(host!);
+            const chip = (): HTMLButtonElement => host!.querySelector<HTMLButtonElement>('.theia-mod-cloud-move')!;
+            expect(buildStickyComposerChangesPillFingerprint({ cloudMove: preparing }))
+                .to.not.equal(buildStickyComposerChangesPillFingerprint({ cloudMove: ready }));
+            expect(patchStickyComposerChangesPillHost(host!, { cloudMove: preparing })).to.equal(true);
+            expect(chip().textContent).to.equal('Preparing…');
+            expect(chip().disabled).to.equal(true);
+            expect(chip().getAttribute('aria-busy')).to.equal('true');
+            expect(chip().getAttribute('aria-disabled')).to.equal('true');
+            expect(chip().title).to.equal('Preparing the move to Qaaq cloud…');
+            expect(chip().classList.contains('theia-mod-cloud-move-busy')).to.equal(true);
+            chip().click();
+            expect(moves).to.deep.equal([]);
+
+            expect(patchStickyComposerChangesPillHost(host!, { cloudMove: ready })).to.equal(true);
+            expect(chip().textContent).to.equal('Move to cloud');
+            expect(chip().getAttribute('aria-disabled')).to.equal('false');
+            chip().click();
+            expect(moves).to.deep.equal(['move']);
+        });
+
+        it('a disabled chip carries its reason as tooltip and accessible name', () => {
+            const host = renderStickyComposerChangesPill({ cloudMove: { disabled: true, title: 'Wait for the current turn to finish', onMove: () => undefined } });
+            document.body.append(host!);
+            const chip = host!.querySelector<HTMLButtonElement>('.theia-mod-cloud-move')!;
+            expect(chip.title).to.equal('Wait for the current turn to finish');
+            expect(chip.getAttribute('aria-label')).to.equal('Wait for the current turn to finish');
+            expect(chip.getAttribute('aria-disabled')).to.equal('true');
+        });
+
         it('drops the row once the conversation can no longer move (it moved or the handoff is off)', () => {
             expect(renderStickyComposerChangesPill({ onRunApp: () => undefined })).to.equal(undefined);
             const host = renderStickyComposerChangesPill({ cloudMove: { disabled: false, title: 'Move', onMove: () => undefined } });

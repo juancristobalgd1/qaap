@@ -38,6 +38,43 @@ export interface QaapGitPushPullRequestResponse {
     readonly existing?: boolean;
 }
 
+/**
+ * `POST {root}`: pushes the current branch of `root` to its remote with upstream set, through the same push as "Commit &
+ * Push" (local git credentials on the desktop, the sealed hosted push on qaaq.dev). Never forces; nothing is committed.
+ */
+export const QAAP_GIT_PUSH_BRANCH_API_PATH = `${QAAP_GIT_REVIEW_API_PATH}/push-branch`;
+
+/** Why {@link QAAP_GIT_PUSH_BRANCH_API_PATH} failed, for a next step the user can take. */
+export type QaapGitPushBranchErrorCode = 'no-remote' | 'detached' | 'auth' | 'non-fast-forward' | 'rejected' | 'failed';
+
+/** Response of {@link QAAP_GIT_PUSH_BRANCH_API_PATH}. */
+export interface QaapGitPushBranchResponse {
+    readonly ok: true;
+    readonly branch: string;
+    readonly pushedTo?: QaapGitPushDestination;
+}
+
+/** Error body of {@link QAAP_GIT_PUSH_BRANCH_API_PATH}. */
+export interface QaapGitPushBranchErrorBody {
+    readonly error: string;
+    readonly code: QaapGitPushBranchErrorCode;
+}
+
+/** Classifies `git push` stderr (`auth` / `non-fast-forward` / `rejected`), `failed` otherwise. */
+export function classifyQaapGitPushFailure(stderr: string): QaapGitPushBranchErrorCode {
+    const text = stderr.toLowerCase();
+    if (/authentication failed|could not read username|permission denied|403|repository not found|terminal prompts disabled|invalid username or password/.test(text)) {
+        return 'auth';
+    }
+    if (/non-fast-forward|fetch first|\[rejected\].*\(behind|updates were rejected because the (tip|remote)/.test(text)) {
+        return 'non-fast-forward';
+    }
+    if (/\[rejected\]|\[remote rejected\]|protected branch|pre-receive hook declined/.test(text)) {
+        return 'rejected';
+    }
+    return 'failed';
+}
+
 /** A single file with working-tree changes. */
 export interface QaapGitChangedFile {
     /** Repository-relative POSIX path. */

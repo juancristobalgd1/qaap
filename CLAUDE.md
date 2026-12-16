@@ -162,7 +162,7 @@ For more information also look at:
 
 ## Technical Requirements
 
-- Node.js ≥22.13.0 (`engines` in root `package.json`) — the first release where `node:sqlite` works without `--experimental-sqlite`; `.nvmrc` pins 22, CI tests 22.x and 24.x, Node 24 recommended
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (`engines` in root `package.json`), required by `node-gyp` 13.2.0 and `tar` 8; `.nvmrc` pins 22, CI tests 22.x and 24.x, Node 24 recommended
 - TypeScript ~5.9.3 with strict settings (target ES2022, module CommonJS)
 - React 18.3.1 for UI components (pinned via root `overrides` against core's `^18.3.1 || ^19.0.0` peer range)
 - Monaco Editor for code editing

@@ -11,8 +11,10 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+    QAAP_GIT_PUSH_BRANCH_API_PATH,
     QAAP_GIT_REVIEW_API_PATH,
     buildSingleHunkPatch,
+    classifyQaapGitPushFailure,
     findGitHunkIndexByChanges,
     parseGitPatchHunks,
     computePrReadiness,
@@ -28,6 +30,9 @@ import {
     type QaapGitBranchesResponse,
     type QaapGitHistoryCommit,
     type QaapGitHistoryResponse,
+    type QaapGitPushBranchErrorBody,
+    type QaapGitPushBranchErrorCode,
+    type QaapGitPushBranchResponse,
     type QaapGitPushDestination,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import {
@@ -249,6 +254,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         app.post(`${QAAP_GIT_REVIEW_API_PATH}/discard-hunk`, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handleDiscardHunk(req, res)));
         app.post(`${QAAP_GIT_REVIEW_API_PATH}/discard`, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handleDiscard(req, res)));
         app.post(`${QAAP_GIT_REVIEW_API_PATH}/commit-workflow`, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handleCommitWorkflow(req, res)));
+        app.post(QAAP_GIT_PUSH_BRANCH_API_PATH, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handlePushBranch(req, res)));
         app.get(`${QAAP_GIT_REVIEW_API_PATH}/commit-context`, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handleCommitContext(req, res)));
     }
 
@@ -534,6 +540,38 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                     ? 422
                     : 500;
             res.status(status).json({ error: this.errorMessage(error) });
+        }
+    }
+
+    /**
+     * Pushes the current branch of `root` with upstream set (Move to cloud of a branch GitHub does not have yet), through
+     * {@link pushCurrentBranch}: the same push as "Commit & Push", never forced, nothing committed. A detached HEAD is
+     * refused. Failures carry a {@link QaapGitPushBranchErrorCode} so the client can say what to do next.
+     */
+    protected async handlePushBranch(req: Request, res: Response): Promise<void> {
+        const root = await this.resolveRepositoryBody(req, res);
+        if (!root) {
+            return;
+        }
+        const branch = await this.readCurrentBranch(root);
+        if (!branch) {
+            const body: QaapGitPushBranchErrorBody = { code: 'detached', error: 'This checkout is not on a branch (detached HEAD). Check out a branch, then push it.' };
+            res.status(409).json(body);
+            return;
+        }
+        try {
+            const pushedTo = await this.pushCurrentBranch(root, this.auth.authenticate(req), 'commit-push');
+            const payload: QaapGitPushBranchResponse = { ok: true, branch, ...(pushedTo ? { pushedTo } : {}) };
+            res.json(payload);
+        } catch (error) {
+            const stderr = error && typeof error === 'object' && typeof (error as { stderr?: unknown }).stderr === 'string'
+                ? (error as { stderr: string }).stderr
+                : '';
+            const code: QaapGitPushBranchErrorCode = error instanceof QaapGitNoRemoteError
+                ? 'no-remote'
+                : classifyQaapGitPushFailure(`${stderr}\n${error instanceof Error ? error.message : ''}`);
+            const body: QaapGitPushBranchErrorBody = { code, error: this.errorMessage(error) };
+            res.status(code === 'no-remote' ? 422 : code === 'failed' ? 500 : 409).json(body);
         }
     }
 

@@ -9,6 +9,7 @@ import { injectable } from '@theia/core/shared/inversify';
 import * as express from '@theia/core/shared/express';
 import { BackendApplicationServer, BackendApplicationPath } from '@theia/core/lib/node';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
+import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomainForRequest } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_DESKTOP_DOWNLOAD_LINKS_PATH, resolveQaapDesktopDownloadLinks } from './qaap-desktop-download-links';
 
 /**
@@ -22,6 +23,30 @@ const HASHED_CHUNK_FILE_PATTERN = /^chunk-[A-Z0-9]+\.(js|css)(\.map)?(\.gz|\.br)
 /** @internal Exported for unit tests only. Accepts URL paths and filesystem paths alike. */
 export function qaapIsImmutableHashedChunkPath(filePath: string): boolean {
     return HASHED_CHUNK_FILE_PATTERN.test(path.posix.basename(filePath.replace(/\\/g, '/')));
+}
+
+/**
+ * A GET/HEAD for a top-level hashed chunk (`/chunk-<hash>.js`, `.css`, `.map`, `.gz`, `.br`) that reached the end
+ * of the static server: the file is not in this build. That is a tab opened before a deploy asking for the old
+ * build's chunks; it must get an explicit 404, never another handler's HTML (the browser then reports a module
+ * with MIME type text/html). Isolated preview hosts are left alone: they serve the previewed app's own files.
+ *
+ * @internal Exported for unit tests only.
+ */
+export function qaapIsMissingFrontendChunkRequest(
+    method: string | undefined,
+    rawUrl: string | undefined,
+    host: string | undefined,
+    previewBaseDomain?: string,
+): boolean {
+    if (method !== 'GET' && method !== 'HEAD') {
+        return false;
+    }
+    const pathname = (rawUrl ?? '').split('?', 1)[0];
+    if (!/^\/[^/]+$/.test(pathname) || !qaapIsImmutableHashedChunkPath(pathname)) {
+        return false;
+    }
+    return !parseQaapPreviewHostLabel(host, previewBaseDomain ?? resolveQaapPreviewBaseDomainForRequest(host));
 }
 
 /** Directory of standalone Terms / Privacy HTML served at `/legal/*`. */
@@ -105,6 +130,23 @@ export class QaapFrontendStaticServer implements BackendApplicationServer {
         app.use(express.static(frontendDir, {
             setHeaders: (res, filePath) => this.setStaticHeaders(res, filePath, frontendDir),
         }));
+        app.use((req, res, next) => this.rejectMissingFrontendChunk(req, res, next));
+    }
+
+    /** Explicit 404 for a hashed chunk this build does not have (see {@link qaapIsMissingFrontendChunkRequest}). */
+    protected rejectMissingFrontendChunk(req: express.Request, res: express.Response, next: express.NextFunction): void {
+        const forwardedHost = req.headers?.['x-forwarded-host'];
+        const host = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost)?.split(',')[0]?.trim() ?? req.headers?.host;
+        // `originalUrl`: the gzip / brotli handlers rewrite `req.url` to a companion that may not exist either.
+        if (!qaapIsMissingFrontendChunkRequest(req.method, req.originalUrl ?? req.url, host)) {
+            next();
+            return;
+        }
+        res.status(404);
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.end('Not found');
     }
 
     protected setStaticHeaders(res: express.Response, filePath: string, frontendDir: string): void {

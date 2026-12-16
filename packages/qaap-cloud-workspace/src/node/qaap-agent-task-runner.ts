@@ -1652,8 +1652,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public buildAgentCommand(prompt: string, agentId: string | undefined, autoApprove: boolean, agentModel?: QaapCreateAgentTaskQaiqModel, cwd?: string, contextPreamble?: string, interactionModeId?: string, approvalPolicyId?: string, toolApprovalRules?: QaapCreateAgentTaskRequest['toolApprovalRules'], userQuery?: string, readOnlyWorkspace?: boolean, ownerLogin?: string, effort?: QaapAgentEffortLevel, interactiveQuestions?: boolean,): QaapAgentCommandBuildResult {
-        return buildAgentCommandExtracted(this, prompt, agentId, autoApprove, agentModel, cwd, contextPreamble, interactionModeId, approvalPolicyId, toolApprovalRules, userQuery, readOnlyWorkspace, ownerLogin, effort, interactiveQuestions);
+    public buildAgentCommand(prompt: string, agentId: string | undefined, autoApprove: boolean, agentModel?: QaapCreateAgentTaskQaiqModel, cwd?: string, contextPreamble?: string, interactionModeId?: string, approvalPolicyId?: string, toolApprovalRules?: QaapCreateAgentTaskRequest['toolApprovalRules'], userQuery?: string, readOnlyWorkspace?: boolean, ownerLogin?: string, effort?: QaapAgentEffortLevel, interactiveQuestions?: boolean, precomputedGitStatus?: string,): QaapAgentCommandBuildResult {
+        return buildAgentCommandExtracted(this, prompt, agentId, autoApprove, agentModel, cwd, contextPreamble, interactionModeId, approvalPolicyId, toolApprovalRules, userQuery, readOnlyWorkspace, ownerLogin, effort, interactiveQuestions, precomputedGitStatus);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -1715,8 +1715,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * working tree drifts as the agent edits between turns.
      */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public readGitStatusSnapshot(cwd: string): string | undefined {
-        return readGitStatusSnapshotHelper(cwd, this.readGitSync.bind(this));
+    public readGitStatusSnapshot(cwd: string, precomputedStatus?: string): string | undefined {
+        return readGitStatusSnapshotHelper(cwd, this.readGitSync.bind(this), precomputedStatus);
     }
 
     /**
@@ -2473,12 +2473,21 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** The calls the turn's synchronous readers make for `cwd` and `userQuery`; the prefetch and its discard share this list. */
     protected turnPrefetchCalls(cwd: string, userQuery: string | undefined): TurnPrefetchCall[] {
         const resolved = path.resolve(cwd);
-        const calls: TurnPrefetchCall[] = fs.existsSync(path.join(resolved, '.git')) ? buildTurnGitPrefetchCalls(resolved) : [];
+        // `readGitStatusSnapshot` reuses the baseline's `worktreeBaselineStatus` (captured from
+        // `status --porcelain --untracked-files=all`), so skip the redundant `status --porcelain` scan.
+        const calls: TurnPrefetchCall[] = fs.existsSync(path.join(resolved, '.git'))
+            ? buildTurnGitPrefetchCalls(resolved, { includeStatus: false })
+            : [];
         const rgArgs = buildRelevantFilesRgArgs(userQuery);
         if (rgArgs) {
             calls.push({ kind: 'process', cwd: resolved, file: 'rg', args: rgArgs, maxBuffer: TURN_PREFETCH_RG_MAX_BUFFER });
         }
         return calls;
+    }
+
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public warmTenantWorkspaceAccess(cwd: string): void {
+        this.tenantSpawn.warmTenantBackendWorkspaceAccess(cwd);
     }
 
     /** Async lifecycle gate: Docker tenant creation/inspection must complete before any child spawn. */

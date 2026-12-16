@@ -10203,8 +10203,13 @@ body.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects.theia-mod-
   z-index: 2147483002 !important;
 }
 
-/* WorkspaceInputDialog / SingleTextInputDialog must sit above the full-screen transcript sheet. */
-body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-overlay .lm-Widget.dialogOverlay {
+/* WorkspaceInputDialog / SingleTextInputDialog must sit above the full-screen transcript sheet, and any Theia dialog
+   opened while the Work Hub is visible (z-index 9550; the open conversation's composer sheet is 2147483002) must sit
+   above it too. Theia's own dialog layer is 5000, so without these a dialog opened from the Work Hub with the sessions
+   sidebar closed rendered behind it and the click looked like a no-op. 2147483015 stays below the Work Hub snackbar
+   (2147483020), so an error raised while a dialog is open still shows. */
+body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-overlay .lm-Widget.dialogOverlay,
+body.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-visible .lm-Widget.dialogOverlay {
   z-index: 2147483015 !important;
 }
 

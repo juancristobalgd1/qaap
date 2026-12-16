@@ -224,7 +224,11 @@ export function buildRecentlyChangedFiles(cwd: string, gitRead: QaapGitReadSync 
  * where it stands instead of spending its first tool call on `git status`. Never cached — the
  * working tree drifts as the agent edits between turns.
  */
-export function readGitStatusSnapshot(cwd: string, gitRead: QaapGitReadSync = localGitReadSync): string | undefined {
+export function readGitStatusSnapshot(
+    cwd: string,
+    gitRead: QaapGitReadSync = localGitReadSync,
+    precomputedStatus?: string,
+): string | undefined {
     if (!fs.existsSync(path.join(cwd, '.git'))) {
         return undefined;
     }
@@ -241,7 +245,9 @@ export function readGitStatusSnapshot(cwd: string, gitRead: QaapGitReadSync = lo
     if (branch) {
         sections.push(`Branch: ${branch}`);
     }
-    const status = run(TURN_GIT_STATUS_ARGS);
+    const status = precomputedStatus !== undefined
+        ? (precomputedStatus.trim() || undefined)
+        : run(TURN_GIT_STATUS_ARGS);
     if (status) {
         const lines = status.split('\n');
         const shown = lines.slice(0, 20);

@@ -54,6 +54,30 @@ export function showRestoredComposerDraft(host: ParentNode | undefined, draft: s
     return input.value.trim() === draft.trim();
 }
 
+/**
+ * Puts a ready prompt into the composer's visible input without sending it ("Ask the agent to remove them"): after any
+ * text already typed (a blank line between), caret at the end, focused. The `input` event runs the composer's own draft
+ * bookkeeping and Send button state. Returns false when there is no enabled input under `host`.
+ */
+export function prefillStickyComposerInput(host: ParentNode | undefined, text: string): boolean {
+    const input = host?.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input');
+    if (!input || !input.isConnected || input.disabled || !text.trim()) {
+        return false;
+    }
+    const current = input.value.trimEnd();
+    if (!current.includes(text.trim())) {
+        input.value = current ? `${current}\n\n${text}` : text;
+        input.dispatchEvent(new (input.ownerDocument.defaultView ?? window).Event('input', { bubbles: true }));
+    }
+    input.focus({ preventScroll: true });
+    try {
+        input.setSelectionRange(input.value.length, input.value.length);
+    } catch {
+        /* selection unsupported on this element */
+    }
+    return true;
+}
+
 // ─── Focus steal check ───────────────────────────────────────────────────────
 
 /**

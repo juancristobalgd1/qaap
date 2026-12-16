@@ -653,6 +653,21 @@ export class QaapTenantSpawnService {
     }
 
     /**
+     * Best-effort prewarm of the one-time tenant-backend workspace access sweep during `/warm`,
+     * so the first turn does not wait on `find … -exec setfacl/chgrp` when the user clicks Send.
+     * No-op outside root tenant-backend mode (never starts Docker containers in container mode).
+     * Failures are ignored here; the real spawn still enforces isolation fail-closed.
+     */
+    warmTenantBackendWorkspaceAccess(cwd: string): void {
+        if (!this.isAgentWorkspaceDirectoryGrantApplicable()) {
+            return;
+        }
+        setImmediate(() => {
+            void this.prepareTenantIsolationAsync(cwd).catch(() => undefined);
+        });
+    }
+
+    /**
      * Grants the agent uid access to `directories` that the startup sweep could not have covered (a folder created by
      * a later request). Same entries as the sweep uses for a directory: an ACL with a default ACL for new children, or
      * the shared agent group with `g+rwxs` under gVisor. One command grants all of them, in the order given. Throws

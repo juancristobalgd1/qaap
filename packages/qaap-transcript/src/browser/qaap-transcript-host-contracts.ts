@@ -44,6 +44,8 @@ export interface TranscriptStickyComposerApi {
     refreshComposerQuickActions(): void;
     refreshTranscriptPreviewLaunchStatus?(): void;
     refreshTranscriptComposerActivityIfNeeded(conv: QaapAgentConversationDTO): void;
+    /** Re-syncs the cloud handoff banner and the composer lock from the open conversation's lease. */
+    syncTranscriptCloudHandoff?(): void;
     flushTranscriptFollowUpQueue(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void>;
     applyTranscriptComposerPrefsFromConversation(conv: QaapAgentConversationDTO, project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): void;
     remountTranscriptStickyComposer(): void;

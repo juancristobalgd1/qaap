@@ -255,6 +255,8 @@ export interface QaapHandoffLease {
 /** Error codes of the transfer routes (`{ error, message? }`). */
 export type QaapHandoffErrorCode =
     | 'no_remote_base'
+    /** The repository has no git remote at all: it must be connected to GitHub first (pushing cannot help). */
+    | 'no_remote'
     | 'secrets_in_unpushed_commits'
     | 'snapshot_failed'
     | 'not_github_remote'
@@ -359,6 +361,10 @@ export interface QaapLocalHandoffPreview {
     readonly excluded: readonly string[];
     /** Changed paths left out because they are over the per-file cap. */
     readonly skipped: readonly string[];
+    /** Paths left out at the user's request ("Move without these files"): not in the cloud copy. */
+    readonly omitted?: readonly string[];
+    /** With `omitted`: the unpushed commits arrive in the cloud as uncommitted changes (their history stays here). */
+    readonly commitsAsChanges?: boolean;
 }
 
 export type QaapLocalHandoffResult =

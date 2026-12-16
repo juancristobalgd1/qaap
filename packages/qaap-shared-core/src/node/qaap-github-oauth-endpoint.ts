@@ -150,6 +150,10 @@ const QAAP_IMPORT_SIGN_IN_REQUIRED_CODE = 'github_sign_in_required';
 function importSignInRequiredMessage(): string {
     return nls.localize('theia/qaap/githubImport/signInRequired', 'Sign in with GitHub to import repositories.');
 }
+/** GitHub answered 401 for the stored token (`fetchGithubRepository` attaches the status to its error). */
+function isGithubUnauthorizedError(err: unknown): boolean {
+    return (err as { status?: number } | undefined)?.status === 401;
+}
 /** Staging directories older than this belong to a crashed or abandoned clone and are removed. */
 const STALE_CLONE_STAGING_MS = 30 * 60_000;
 
@@ -931,6 +935,39 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         return true;
     }
 
+    /**
+     * GitHub refused the stored token (401) during an import. Answers the same 401 `session_expired` shape the
+     * repository list uses, never the generic 502, so the client offers "sign in with GitHub again". A desktop's
+     * own credential answers `github_sign_in_required` instead. True when it answered.
+     */
+    protected respondGithubTokenRejected(err: unknown, auth: QaapGithubAuthContext, res: Response): boolean {
+        if (!isGithubUnauthorizedError(err)) {
+            return false;
+        }
+        const code = this.reportDesktopCredentialRejected(auth) ? 'github_sign_in_required' : 'session_expired';
+        res.status(401).json({
+            repositories: [],
+            signedIn: false,
+            code,
+            error: code === 'session_expired' ? 'GitHub session expired' : 'GitHub sign-in required',
+        });
+        return true;
+    }
+
+    /** The background-job form of {@link respondGithubTokenRejected}: a failed job whose `errorCode` the client reads. */
+    protected githubTokenRejectedJobError(err: unknown, auth: QaapGithubAuthContext): QaapGithubWorkspaceJobError | undefined {
+        if (!isGithubUnauthorizedError(err)) {
+            return undefined;
+        }
+        if (this.reportDesktopCredentialRejected(auth)) {
+            return new QaapGithubWorkspaceJobError(importSignInRequiredMessage(), 'github_sign_in_required');
+        }
+        return new QaapGithubWorkspaceJobError(
+            nls.localize('theia/qaap/githubImport/sessionExpired', 'Your GitHub session expired. Sign in with GitHub again.'),
+            'session_expired',
+        );
+    }
+
     protected handleAuthSession(req: Request, res: Response): void {
         // Use the same authentication boundary as every protected endpoint. In a tenant
         // backend this also validates the short-lived control-plane assertion; consulting only
@@ -1472,16 +1509,15 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
-            const repository = await this.getCurrentWorkspaceRepository(stored.accessToken, auth.userLogin);
+            const repository = await this.resolveMergeTargetRepository(stored.accessToken, auth.userLogin, owner, repo);
             if (!repository) {
-                res.status(409).json({ error: 'Open a GitHub repository workspace before merging a pull request' });
-                return;
-            }
-            if (
-                repository.owner.toLowerCase() !== owner.toLowerCase()
-                || repository.name.toLowerCase() !== repo.toLowerCase()
-            ) {
-                res.status(403).json({ error: 'Pull request does not belong to the open QAAP workspace repository' });
+                this.auth.logSecurityEvent('ownership_denied', {
+                    action: 'merge_pull_request',
+                    userLogin: stored.user.login,
+                    owner,
+                    repo,
+                });
+                res.status(403).json({ error: 'Pull request does not belong to one of your QAAP projects' });
                 return;
             }
             const result = await mergeGithubPullRequest(stored.accessToken, { owner, repo, number });
@@ -2039,6 +2075,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             if (this.respondBillingQuotaError(err, res)) {
                 return;
             }
+            if (this.respondGithubTokenRejected(err, auth, res)) {
+                return;
+            }
             const message = err instanceof Error ? err.message : 'Failed to clone GitHub repository';
             res.status(502).json({ error: message });
         }
@@ -2117,7 +2156,9 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 label: `${target.owner}/${target.name}`,
                 dedupeKey: `${target.owner}/${target.name}`,
                 describeError: err => this.describeWorkspaceJobError(err),
-            }, context => this.runWorkspaceJob(repositoryRequest, target!, identity, context));
+            }, context => this.runWorkspaceJob(repositoryRequest, target!, identity, context).catch(err => {
+                throw this.githubTokenRejectedJobError(err, auth) ?? err;
+            }));
             res.status(202).json(job);
         } catch (err) {
             if (err instanceof QaapGithubWorkspaceJobError) {
@@ -2281,6 +2322,41 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return undefined;
         }
         return this.resolveAccessibleRepository(accessToken, parsed.owner, parsed.name);
+    }
+
+    /**
+     * The repository a merge may target: one the signed-in user has as a QAAP project, never just any repository
+     * their GitHub token can write to. That is their own clone under their repos root (a task worktree is created
+     * from that clone, so it counts through it) that they have not removed, or else the repository of the open
+     * workspace, as before. The Work Hub runs several projects at once, so the most recently used workspace is
+     * often another project (or a task worktree outside the repos root): it cannot be the only way in.
+     * The token must still reach the repository. Paths come from the server, never from the request.
+     */
+    protected async resolveMergeTargetRepository(
+        accessToken: string,
+        userLogin: string,
+        owner: string,
+        repo: string,
+    ): Promise<QaapGithubRepositorySummary | undefined> {
+        if (this.isOwnGithubProjectClone(userLogin, owner, repo)) {
+            const repository = await this.resolveAccessibleRepository(accessToken, owner, repo);
+            if (repository) {
+                return repository;
+            }
+        }
+        const workspaceRepository = await this.getCurrentWorkspaceRepository(accessToken, userLogin);
+        return workspaceRepository
+            && workspaceRepository.owner.toLowerCase() === owner.toLowerCase()
+            && workspaceRepository.name.toLowerCase() === repo.toLowerCase()
+            ? workspaceRepository
+            : undefined;
+    }
+
+    /** True when `owner/repo` is cloned under this user's own repos root and was not removed as a project. */
+    protected isOwnGithubProjectClone(userLogin: string, owner: string, repo: string): boolean {
+        const repoKey = `github:${owner}/${repo}`.toLowerCase();
+        const clone = this.listOnDiskGithubCloneSessions(userLogin).find(session => session.repoKey.toLowerCase() === repoKey);
+        return !!clone && !this.projectSessions.isRepositoryRemoved(userLogin, clone.repoKey);
     }
 
     protected async resolveAccessibleRepository(

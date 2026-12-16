@@ -338,11 +338,11 @@ const ALLOWED = [
     // ai-ide drops @theia/file-search (single-root policy: the multi-root search
     // provider that needed it is replaced by the fork's primary-root provider).
     /^packages\/ai-ide\/package\.json$/,
-    // Security-only dependency floors (August 2026): patched Electron, Undici,
-    // MCP SDK, body-parser and js-yaml releases. No product behavior lives in
+    // Security-only dependency floors (August/December 2026): patched Electron, Undici,
+    // MCP SDK, body-parser, js-yaml and unzipper releases. No product behavior lives in
     // these manifests; generated re-export docs mirror the Electron floor. Remove
     // each seam once the pinned upstream base catches up.
-    /^dev-packages\/request\/package\.json$/,
+    /^dev-packages\/(?:ffmpeg|request)\/package\.json$/,
     /^packages\/(ai-core|ai-google|ai-mcp|ai-mcp-server|core|dev-container|electron|filesystem|scanoss)\/package\.json$/,
     /^packages\/(core|electron)\/README\.md$/,
     // Security migration seams (August 2026): AI SDK 7 changes the provider,

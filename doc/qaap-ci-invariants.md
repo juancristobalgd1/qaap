@@ -508,3 +508,10 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   files issues in the real repo), `QAAP_VAPID_*`, `QAAP_EXTERNAL_TASKS_*`, `QAAP_DOCKER_*` (paths, roots, hosts, URLs, images, SHAs, logins,
   allowlists), billing, `QAAP_PREWARM_*` and `QAAP_WRITER_LOCK_*`.
 - **Test:** `scripts/qaap-staging-mirror-prod-flags.test.sh` (required in `qaap-guards`). Flags are read as data, never sourced; only names are logged.
+
+### Staging previews have their own hosts
+
+- **Rule:** staging serves previews on `*.staging.<QAAP_PREVIEW_BASE_DOMAIN>` (`deploy/staging/compose.staging.yml`), never on the production preview hosts. `scripts/qaap-staging-update.sh` publishes `deploy/caddy/staging-previews.caddy` next to `staging.caddy` only when the production Caddy has `QAAP_PREVIEW_CADDY_SITE=duckdns`, and removes both when staging is unpublished.
+- **Why:** until Dec 14 2026 staging used `QAAP_PREVIEW_BASE_DOMAIN=qaaq-preview.duckdns.org`, whose wildcard Caddy site proxies to the production backend. Every staging preview opened "Preview not found" while staging reported "Dev server reachable", so no preview flow could be checked on staging.
+- **Guard:** `scripts/qaap-staging-update.test.sh` (publish only with preview hosts, removed on unpublish).
+- **Rule:** the staging deploy ships staging's own config from the release (`QAAP_STAGING_CONFIG_B64`: a tar of `deploy/staging/compose.staging.yml`, `deploy/caddy/staging.caddy`, `deploy/caddy/staging-previews.caddy`, encoded next to the updater in `qaap-vps-deploy.yml` and `qaap-staging-deploy.yml`). Staging is deployed before the VPS checkout moves to the new release, so the checkout's copies are the previous release's: without the bundle, the #754 preview-host change reached staging only after a manual redeploy. Rollback and reconcile steps do not send it (they restore an older image with the checkout's config).

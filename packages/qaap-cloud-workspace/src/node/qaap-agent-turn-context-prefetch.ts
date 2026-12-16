@@ -67,17 +67,25 @@ export function turnPrefetchKey(call: TurnPrefetchCall): string {
 }
 
 /** Git calls the turn's status snapshot and worktree baseline make for `cwd`. */
-export function buildTurnGitPrefetchCalls(cwd: string): TurnPrefetchCall[] {
+export function buildTurnGitPrefetchCalls(
+    cwd: string,
+    options?: { readonly includeStatus?: boolean },
+): TurnPrefetchCall[] {
     const git = (args: readonly string[], maxBuffer: number): TurnPrefetchCall => ({ kind: 'git', cwd, file: 'git', args, maxBuffer });
-    return [
+    const calls: TurnPrefetchCall[] = [
         git(TURN_GIT_BRANCH_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
-        git(TURN_GIT_STATUS_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
+    ];
+    if (options?.includeStatus !== false) {
+        calls.push(git(TURN_GIT_STATUS_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER));
+    }
+    calls.push(
         git(TURN_GIT_LOG_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
         git(TURN_GIT_WORKTREE_STATUS_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
         git(TURN_GIT_FINGERPRINT_HEAD_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
         git(TURN_GIT_FINGERPRINT_DIFF_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
         git(TURN_GIT_FINGERPRINT_UNTRACKED_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
-    ];
+    );
+    return calls;
 }
 
 // ─── Single-use, bounded, time-limited cache ─────────────────────────────────

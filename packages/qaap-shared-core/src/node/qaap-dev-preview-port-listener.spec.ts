@@ -16,6 +16,8 @@ import {
     findPidsForSocketInodes,
     isSelfOrUnsafeSignalTarget,
     parseProcNetTcpLocalPort,
+    readProcessCommandName,
+    readProcessParentId,
     terminateListenersOnPort,
 } from './qaap-dev-preview-port-listener';
 
@@ -30,6 +32,17 @@ function spawnListeningChild(cwd: string): Promise<{ child: ChildProcess, port: 
 }
 
 describe('qaap-dev-preview-port-listener', () => {
+
+    it('reads the parent pid and the executable name (basename only) of a live process', function (): void {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        expect(readProcessParentId(process.pid)).to.equal(process.ppid);
+        expect(readProcessCommandName(process.pid)).to.match(/node/i);
+        expect(readProcessCommandName(process.pid)).to.not.contain('/');
+        expect(readProcessParentId(0)).to.equal(undefined);
+        expect(readProcessCommandName(-1)).to.equal(undefined);
+    });
 
     it('parses hex local_address ports from /proc/net/tcp', () => {
         expect(parseProcNetTcpLocalPort('0100007F:1428')).to.equal(5160);

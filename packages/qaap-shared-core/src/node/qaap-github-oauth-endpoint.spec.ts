@@ -9,6 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn, type ChildProcess } from 'child_process';
 import { QaapGithubOauthEndpoint } from './qaap-github-oauth-endpoint';
+import { QaapGithubWorkspaceJobError } from './qaap-github-workspace-jobs';
 import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 import type { QaapProjectSessionSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapPlanRepoLimitError, QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
@@ -585,6 +586,74 @@ describe('QaapGithubOauthEndpoint clone-by-URL lookup', () => {
         expect(res.statusCode).to.equal(400);
         expect(res.body).to.deep.include({ code: 'reserved_worktrees_name' });
         expect(looked).to.equal(false);
+    });
+
+    it('answers 401 session_expired (never 502) when GitHub rejects the stored token during a clone-by-URL', async () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const res = {
+            statusCode: undefined as number | undefined,
+            body: undefined as Record<string, unknown> | undefined,
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: Record<string, unknown>) => { res.body = b; } };
+            },
+            json(b: Record<string, unknown>) {
+                res.statusCode = 200;
+                res.body = b;
+            },
+        };
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'revoked-token' } }) },
+            fetchRepositoryForClone: async () => {
+                throw Object.assign(new Error('GitHub repository API failed (401)'), { status: 401 });
+            },
+            ensureRepositoryWorkspace: async () => { throw new Error('must not clone'); },
+        });
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: typeof res): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'octocat/Hello-World' } }, res);
+
+        expect(res.statusCode).to.equal(401);
+        expect(res.body).to.deep.include({ signedIn: false, code: 'session_expired', error: 'GitHub session expired' });
+    });
+
+    it('keeps a generic GitHub failure as 502 (only a 401 means the token expired)', async () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const res = {
+            statusCode: undefined as number | undefined,
+            body: undefined as unknown,
+            once: () => undefined,
+            status(code: number) {
+                res.statusCode = code;
+                return { json: (b: unknown) => { res.body = b; } };
+            },
+        };
+        Object.assign(endpoint, {
+            auth: { authenticate: () => ({ kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'github-token' } }) },
+            fetchRepositoryForClone: async () => {
+                throw Object.assign(new Error('GitHub repository API failed (503)'), { status: 503 });
+            },
+        });
+        await (endpoint as unknown as {
+            handleCloneGithubRepository(req: { body: { repository: string } }, response: typeof res): Promise<void>;
+        }).handleCloneGithubRepository({ body: { repository: 'octocat/Hello-World' } }, res);
+
+        expect(res.statusCode).to.equal(502);
+    });
+});
+
+describe('QaapGithubOauthEndpoint.githubTokenRejectedJobError', () => {
+    it('maps a GitHub 401 in a background import to a session_expired job error, other errors pass through', () => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        const mapper = endpoint as unknown as {
+            githubTokenRejectedJobError(err: unknown, auth: unknown): QaapGithubWorkspaceJobError | undefined;
+        };
+        const auth = { kind: 'authenticated', userLogin: 'alice', session: { accessToken: 'revoked-token' } };
+        const expired = mapper.githubTokenRejectedJobError(Object.assign(new Error('GitHub repository API failed (401)'), { status: 401 }), auth);
+        expect(expired).to.be.instanceOf(QaapGithubWorkspaceJobError);
+        expect(expired?.code).to.equal('session_expired');
+        expect(mapper.githubTokenRejectedJobError(new Error('clone failed'), auth)).to.be.undefined;
     });
 });
 
@@ -1562,5 +1631,93 @@ describe('QaapGithubOauthEndpoint.handleCreateLocalProject agent access', () => 
         expect(res.statusCode).to.equal(200);
         expect(grants).to.deep.equal([]);
         expect(fs.existsSync(path.join(reposRoot, 'users', login, 'local', 'plain-app', '.git'))).to.equal(true);
+    });
+});
+
+describe('QaapGithubOauthEndpoint.resolveMergeTargetRepository (Work Hub PR merge guard)', () => {
+
+    let reposRoot: string;
+    let endpoint: QaapGithubOauthEndpoint;
+    let mostRecentWorkspace: string | undefined;
+    let removed: Set<string>;
+    const login = 'alice';
+    const accessible = ['juancristobalgd1/qaaq-tasks-sandbox', 'juancristobalgd1/kalea', 'acme/not-a-project'];
+
+    const summary = (fullName: string) => {
+        const [owner, name] = fullName.split('/');
+        return { id: 1, fullName, owner, name, cloneUrl: '', htmlUrl: '', defaultBranch: 'main', private: true, updatedAt: '' };
+    };
+    const clone = (user: string, owner: string, repo: string): string => {
+        const dir = path.join(reposRoot, 'users', user, owner, repo);
+        fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+        return dir;
+    };
+    const resolve = (owner: string, repo: string) => (endpoint as unknown as {
+        resolveMergeTargetRepository(t: string, l: string, o: string, r: string): Promise<{ fullName: string } | undefined>;
+    }).resolveMergeTargetRepository('token', login, owner, repo);
+
+    beforeEach(() => {
+        reposRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-merge-guard-'));
+        mostRecentWorkspace = undefined;
+        removed = new Set();
+        endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            reposRoot,
+            projectSessions: { isRepositoryRemoved: (_login: string, key: string) => removed.has(key.toLowerCase()) },
+            workspaceServer: { getMostRecentlyUsedWorkspace: async () => mostRecentWorkspace },
+            // Stands in for the GitHub API: the repositories this token can reach.
+            resolveAccessibleRepository: async (_token: string, owner: string, name: string) =>
+                accessible.find(full => full.toLowerCase() === `${owner}/${name}`.toLowerCase()) ? summary(`${owner}/${name}`) : undefined,
+        });
+    });
+
+    afterEach(() => {
+        fs.rmSync(reposRoot, { recursive: true, force: true });
+    });
+
+    it('allows a project repository while the most recently used workspace is another project', async () => {
+        clone(login, 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        mostRecentWorkspace = `file://${clone(login, 'juancristobalgd1', 'kalea')}`;
+        expect((await resolve('juancristobalgd1', 'qaaq-tasks-sandbox'))?.fullName).to.equal('juancristobalgd1/qaaq-tasks-sandbox');
+    });
+
+    it('allows it from a task worktree of that repository (outside the repos root)', async () => {
+        clone(login, 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        mostRecentWorkspace = 'file:///tmp/qaap-worktrees/alice/aef59ea8';
+        expect((await resolve('JuanCristobalGD1', 'QAAQ-tasks-sandbox'))?.fullName).to.equal('JuanCristobalGD1/QAAQ-tasks-sandbox');
+    });
+
+    it('refuses a repository the token reaches but the user has no project for', async () => {
+        clone(login, 'juancristobalgd1', 'kalea');
+        mostRecentWorkspace = `file://${path.join(reposRoot, 'users', login, 'juancristobalgd1', 'kalea')}`;
+        expect(await resolve('acme', 'not-a-project')).to.equal(undefined);
+    });
+
+    it('refuses a repository only another user has cloned', async () => {
+        clone('bob', 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        mostRecentWorkspace = `file://${path.join(reposRoot, 'users', 'bob', 'juancristobalgd1', 'qaaq-tasks-sandbox')}`;
+        expect(await resolve('juancristobalgd1', 'qaaq-tasks-sandbox')).to.equal(undefined);
+    });
+
+    it('refuses a project the user removed, and a linked worktree that is not a clone of its own', async () => {
+        clone(login, 'juancristobalgd1', 'qaaq-tasks-sandbox');
+        removed.add('github:juancristobalgd1/qaaq-tasks-sandbox');
+        expect(await resolve('juancristobalgd1', 'qaaq-tasks-sandbox')).to.equal(undefined);
+        const linked = path.join(reposRoot, 'users', login, 'juancristobalgd1', 'kalea');
+        fs.mkdirSync(linked, { recursive: true });
+        fs.writeFileSync(path.join(linked, '.git'), 'gitdir: /elsewhere/.git/worktrees/kalea\n');
+        expect(await resolve('juancristobalgd1', 'kalea')).to.equal(undefined);
+    });
+
+    it('refuses a project clone the token can no longer reach', async () => {
+        clone(login, 'gone', 'repo');
+        expect(await resolve('gone', 'repo')).to.equal(undefined);
+    });
+
+    it('still allows the open workspace repository (unchanged check), and only that one', async () => {
+        // A project opened as a folder whose origin is the repository, not an owner/repo clone directory.
+        Object.assign(endpoint, { getCurrentWorkspaceRepository: async () => summary('juancristobalgd1/kalea') });
+        expect((await resolve('juancristobalgd1', 'kalea'))?.fullName).to.equal('juancristobalgd1/kalea');
+        expect(await resolve('acme', 'not-a-project')).to.equal(undefined);
     });
 });

@@ -186,4 +186,29 @@ describe('sticky composer: dirty-workspace dialog after send', () => {
             expect(input.value).to.equal('');
         });
     });
+
+    describe('prefillStickyComposerInput (Move to cloud: "Ask the agent to remove them")', () => {
+        it('puts the prompt in an empty box without sending, focused with the caret at the end', () => {
+            const { host, input, inputEvents } = mountEmptiedComposer();
+            expect(helpersModule.prefillStickyComposerInput(host, 'Remove big.dmg')).to.equal(true);
+            expect(input.value).to.equal('Remove big.dmg');
+            expect(inputEvents).to.have.length(1);
+            expect(input.ownerDocument.activeElement).to.equal(input);
+            expect(input.selectionStart).to.equal(input.value.length);
+        });
+
+        it('keeps what the user typed, adds the prompt after a blank line, and never twice', () => {
+            const { host, input } = mountEmptiedComposer();
+            input.value = 'also fix the tests';
+            helpersModule.prefillStickyComposerInput(host, 'Remove big.dmg');
+            helpersModule.prefillStickyComposerInput(host, 'Remove big.dmg');
+            expect(input.value).to.equal('also fix the tests\n\nRemove big.dmg');
+        });
+
+        it('does nothing without a composer or a prompt', () => {
+            expect(helpersModule.prefillStickyComposerInput(undefined, 'x')).to.equal(false);
+            const { host } = mountEmptiedComposer();
+            expect(helpersModule.prefillStickyComposerInput(host, ' ')).to.equal(false);
+        });
+    });
 });

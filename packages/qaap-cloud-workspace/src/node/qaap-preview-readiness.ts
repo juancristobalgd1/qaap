@@ -4,7 +4,12 @@
 // *****************************************************************************
 
 import * as http from 'http';
-import { findListeningPidsOnPort, readProcessGroupId } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-listener';
+import {
+    findListeningPidsOnPort,
+    readProcessCommandName,
+    readProcessGroupId,
+    readProcessParentId,
+} from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-listener';
 
 /**
  * Readiness of a supervised preview, as the agent tools report it: the app must answer HTTP on the port Qaap gave
@@ -79,45 +84,146 @@ export type QaapPreviewPortOwnership = 'owned' | 'foreign' | 'unknown';
 export interface QaapPreviewPortOwnershipDeps {
     readonly listeningPids: (port: number) => number[];
     readonly processGroupOf: (pid: number) => number | undefined;
+    /** Parent pid, or undefined when it cannot be read. */
+    readonly parentOf: (pid: number) => number | undefined;
+    /** Executable name, for the report about a foreign listener. */
+    readonly commandOf?: (pid: number) => string | undefined;
+}
+
+/** A process listening on the preview port that is not in the supervised tree. */
+export interface QaapPreviewPortListener {
+    readonly pid: number;
+    readonly command?: string;
+}
+
+export interface QaapPreviewPortOwnershipResult {
+    readonly ownership: QaapPreviewPortOwnership;
+    /** With `foreign`: what holds the port, so the agent and the user see it. */
+    readonly foreignListeners: readonly QaapPreviewPortListener[];
+}
+
+export interface QaapPreviewPortOwnershipOptions {
+    /**
+     * The supervised child's own log announced this exact port (`Local: http://127.0.0.1:3001/`). A dev server that binds
+     * with `--strictPort` cannot announce a port another process holds, so this overrules a `foreign` verdict.
+     */
+    readonly announcedByChild?: boolean;
 }
 
 const DEFAULT_OWNERSHIP_DEPS: QaapPreviewPortOwnershipDeps = {
     listeningPids: findListeningPidsOnPort,
     processGroupOf: readProcessGroupId,
+    parentOf: readProcessParentId,
+    commandOf: readProcessCommandName,
 };
 
+/** Ancestors walked per listener: a dev server sits a handful of levels under the child (manager, shell, CLI). */
+const MAX_ANCESTRY_DEPTH = 32;
+
+type QaapListenerVerdict = 'in-tree' | 'outside' | 'unreadable';
+
 /**
- * Whether the process listening on `port` belongs to the supervised child `childPid` (started as the leader of its
- * own process group). `unknown` when the listener cannot be seen from here (task sandbox, another uid without
- * `/proc` access, no `lsof`): the caller then trusts the probe, as before. `foreign` only on positive evidence.
+ * Whether `pid` descends from `childPid`: the pid itself, its process group, or any ancestor (or an ancestor's group) is
+ * the child. Package managers and shells may run scripts in a new process group, so the group alone is not enough.
+ * `outside` only when the parent chain reaches init (pid 1 / 0) without meeting the child; any unreadable link (exited
+ * process, another uid, no `ps`), a cycle or the depth bound leaves it `unreadable`.
  */
-export function resolveQaapPreviewPortOwnership(
+function classifyQaapPortListener(pid: number, childPid: number, deps: QaapPreviewPortOwnershipDeps): QaapListenerVerdict {
+    const seen = new Set<number>();
+    let current = pid;
+    for (let depth = 0; depth <= MAX_ANCESTRY_DEPTH; depth++) {
+        if (current === childPid || deps.processGroupOf(current) === childPid) {
+            return 'in-tree';
+        }
+        seen.add(current);
+        const parent = deps.parentOf(current);
+        if (parent === undefined) {
+            return 'unreadable';
+        }
+        if (parent <= 1) {
+            return parent === childPid ? 'in-tree' : 'outside';
+        }
+        if (seen.has(parent)) {
+            return 'unreadable';
+        }
+        current = parent;
+    }
+    return 'unreadable';
+}
+
+/**
+ * Whether the process listening on `port` belongs to the supervised child `childPid` (see
+ * {@link classifyQaapPortListener}). `unknown` when the listener cannot be seen or its ancestry cannot be read (task
+ * sandbox, another uid without `/proc` access, no `lsof`/`ps`): the caller then trusts the probe, as before. `foreign`
+ * only on positive evidence that every listener lives outside the tree, and never when the child announced this port.
+ */
+export function resolveQaapPreviewPortOwnershipDetail(
     port: number,
     childPid: number | undefined,
+    options: QaapPreviewPortOwnershipOptions = {},
     deps: QaapPreviewPortOwnershipDeps = DEFAULT_OWNERSHIP_DEPS,
-): QaapPreviewPortOwnership {
+): QaapPreviewPortOwnershipResult {
+    const unknown: QaapPreviewPortOwnershipResult = { ownership: 'unknown', foreignListeners: [] };
     if (!childPid || childPid <= 0) {
-        return 'unknown';
+        return unknown;
     }
     let pids: number[];
     try {
         pids = deps.listeningPids(port);
     } catch {
-        return 'unknown';
+        return unknown;
     }
     if (pids.length === 0) {
-        return 'unknown';
+        return unknown;
     }
+    const outside: number[] = [];
+    let unreadable = false;
     for (const pid of pids) {
-        if (pid === childPid) {
-            return 'owned';
+        let verdict: QaapListenerVerdict;
+        try {
+            verdict = classifyQaapPortListener(pid, childPid, deps);
+        } catch {
+            verdict = 'unreadable';
         }
-        const group = deps.processGroupOf(pid);
-        if (group === childPid) {
-            return 'owned';
+        if (verdict === 'in-tree') {
+            return { ownership: 'owned', foreignListeners: [] };
+        }
+        if (verdict === 'outside') {
+            outside.push(pid);
+        } else {
+            unreadable = true;
         }
     }
-    return 'foreign';
+    if (unreadable || options.announcedByChild) {
+        return unknown;
+    }
+    return {
+        ownership: 'foreign',
+        foreignListeners: outside.map(pid => {
+            let command: string | undefined;
+            try {
+                command = deps.commandOf?.(pid);
+            } catch {
+                command = undefined;
+            }
+            return command ? { pid, command } : { pid };
+        }),
+    };
+}
+
+/** {@link resolveQaapPreviewPortOwnershipDetail} without the listener report. */
+export function resolveQaapPreviewPortOwnership(
+    port: number,
+    childPid: number | undefined,
+    deps: QaapPreviewPortOwnershipDeps = DEFAULT_OWNERSHIP_DEPS,
+    options: QaapPreviewPortOwnershipOptions = {},
+): QaapPreviewPortOwnership {
+    return resolveQaapPreviewPortOwnershipDetail(port, childPid, options, deps).ownership;
+}
+
+/** "pid 4242 (node), pid 77" — what holds a port, for a failure message. */
+export function describeQaapPreviewPortListeners(listeners: readonly QaapPreviewPortListener[]): string {
+    return listeners.slice(0, 3).map(listener => listener.command ? `pid ${listener.pid} (${listener.command})` : `pid ${listener.pid}`).join(', ');
 }
 
 /** Outcome of {@link waitForQaapPreviewServer}. */
