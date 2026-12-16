@@ -322,7 +322,9 @@ export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: Mob
         return;
     }
     const now = Date.now();
-    if (!isStickyComposerPushCreatePrStateStale(ctx.composerPushCreatePrStateByConversationId.get(summary.id), now)
+    const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
+    const changedAt = Math.max(conv?.updatedAt ?? 0, summary.updatedAt ?? 0) || undefined;
+    if (!isStickyComposerPushCreatePrStateStale(ctx.composerPushCreatePrStateByConversationId.get(summary.id), now, changedAt)
         || ctx.composerPushCreatePrRequestsInFlight.has(summary.id)) {
         return;
     }
@@ -337,14 +339,16 @@ export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: Mob
             { credentials: 'include' },
         );
         const state = response.ok
-            ? readStickyComposerPushCreatePrState(await response.json() as QaapGitChangesResponse, now)
-            : { clean: false, canCreatePr: false, readAt: now };
+            ? readStickyComposerPushCreatePrState(await response.json() as QaapGitChangesResponse, now, changedAt)
+            : { clean: false, canCreatePr: false, readAt: now, ...(changedAt !== undefined ? { conversationUpdatedAt: changedAt } : {}) };
         ctx.composerPushCreatePrStateByConversationId.set(summary.id, state);
         if (ctx.host.transcriptComposerSummary?.id === summary.id) {
             ctx.refreshComposerActivityStack();
         }
     } catch {
-        ctx.composerPushCreatePrStateByConversationId.set(summary.id, { clean: false, canCreatePr: false, readAt: now });
+        ctx.composerPushCreatePrStateByConversationId.set(summary.id, {
+            clean: false, canCreatePr: false, readAt: now, ...(changedAt !== undefined ? { conversationUpdatedAt: changedAt } : {}),
+        });
     } finally {
         ctx.composerPushCreatePrRequestsInFlight.delete(summary.id);
     }
