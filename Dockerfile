@@ -232,7 +232,7 @@ RUN mkdir /app-out \
 # which needs git 2.40. Debian bookworm ships 2.39.5 and bookworm-backports does not carry git, so the runtime
 # gets a pinned upstream release built here, on the runtime's own base (same glibc and libcurl), and installed
 # in /usr/local, ahead of the distro git on PATH. The source tarball is checked against the sha256 that
-# kernel.org publishes in https://mirrors.edge.kernel.org/pub/software/scm/git/sha256sums.asc; bump both together.
+# kernel.org publishes in https://www.kernel.org/pub/software/scm/git/sha256sums.asc; bump both together.
 # (The code also has a fallback for an older git: qaap-git-tree-merger.ts.)
 # NO_RUST: the Rust parts are still optional before git 3.0 and the stage has no cargo. NO_OPENSSL: git then uses
 # its own SHA-1 (sha1dc) and SHA-256; OpenSSL would only serve imap-send, and the
@@ -244,7 +244,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential ca-certificates curl xz-utils perl \
         libcurl4-gnutls-dev libexpat1-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL -o /tmp/git.tar.xz "https://mirrors.edge.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+    && curl -fsSL -o /tmp/git.tar.xz "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
     && echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c - \
     && tar -xJf /tmp/git.tar.xz -C /tmp \
     && make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_GETTEXT=1 NO_TCLTK=1 NO_PYTHON=1 NO_OPENSSL=1 NO_RUST=1 \
